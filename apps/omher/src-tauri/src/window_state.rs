@@ -454,7 +454,16 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
             Place::System => b,
         };
     }
-    let window = b.build()?;
+    // A window the saved frame cannot make (whatever the system refused) is made as the config describes, so a bad
+    // frame never leaves omher without its window; only a failure of that plain window too stops the start, as
+    // before this module.
+    let window = match b.build() {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("omher: the window could not be made at its saved frame ({e}); making the default window");
+            WebviewWindowBuilder::from_config(app, &conf)?.build()?
+        }
+    };
     // macOS: a maximise asked of the builder is undone by Tauri moving the new frame to the builder's position
     // (measured: the zoom ran, then the window went back to the saved corner at the zoomed size, no longer zoomed).
     // Asked after, it zooms from the saved frame, which is then what un-maximising returns to.
