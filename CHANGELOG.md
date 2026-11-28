@@ -27,6 +27,15 @@ All notable changes will be documented here.
   `apps/omher/src/lib/ansi.ts`, `apps/omher/src/chat/activity/StepText.tsx`; ideas from 2rami/kasaterm (MIT), code
   written fresh)
 
+- **omher: code blocks in a chat are coloured by their language.** A fenced block in TypeScript, TSX, JavaScript,
+  JSX, JSON, Python, Rust, Go, shell, YAML, TOML, HTML, CSS, SQL, a diff or Markdown (also written `py`, `sh`, `zsh`,
+  `yml`, `rs` and the other usual short names) draws its keywords, strings, numbers and comments in the theme's own
+  colours in both themes; any other language, and a block over 20,000 characters, stays plain. The highlighter is
+  refractor 5.0.0 (MIT, Prism's grammars), loaded with each language only when a block of it is first shown, so a
+  chat's first paint does not wait for it; a bot's answer shows a code block once its closing fence arrives, and it is
+  coloured then. (`apps/omher/src/chat/parts/highlight.tsx`, `apps/omher/THIRD_PARTY_NOTICES.md`; ideas from
+  2rami/kasaterm (MIT), code written fresh)
+
 - **omher: a link to another computer that keeps dying backs off, and says what happened.** A remote bridge that
   printed its ready line and died right after was retried every 2 seconds forever, running the remote script each
   time, because any connect started the count again. Now only a link that stayed up 30 seconds does: a link that

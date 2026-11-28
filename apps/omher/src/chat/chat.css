@@ -521,6 +521,65 @@
   overflow-wrap: anywhere;
   display: block;
 }
+/* syntax colours in a code block (parts/highlight.tsx): Prism's token classes drawn with the theme's 16 terminal
+   colours, each 4.5:1 or more on a code block in both themes; punctuation and operators keep the text colour */
+.md pre code[data-hl] .token.comment,
+.md pre code[data-hl] .token.prolog,
+.md pre code[data-hl] .token.doctype,
+.md pre code[data-hl] .token.cdata {
+  color: var(--ansi-8);
+  font-style: italic;
+}
+.md pre code[data-hl] .token.keyword,
+.md pre code[data-hl] .token.atrule,
+.md pre code[data-hl] .token.important,
+.md pre code[data-hl] .token.rule {
+  color: var(--ansi-5);
+}
+.md pre code[data-hl] .token.string,
+.md pre code[data-hl] .token.char,
+.md pre code[data-hl] .token.attr-value,
+.md pre code[data-hl] .token.template-string,
+.md pre code[data-hl] .token.regex,
+.md pre code[data-hl] .token.inserted {
+  color: var(--ansi-2);
+}
+.md pre code[data-hl] .token.number,
+.md pre code[data-hl] .token.boolean,
+.md pre code[data-hl] .token.constant,
+.md pre code[data-hl] .token.symbol,
+.md pre code[data-hl] .token.entity {
+  color: var(--ansi-3);
+}
+.md pre code[data-hl] .token.function,
+.md pre code[data-hl] .token.coord,
+.md pre code[data-hl] .token.title,
+.md pre code[data-hl] .token.url {
+  color: var(--ansi-4);
+}
+.md pre code[data-hl] .token.class-name,
+.md pre code[data-hl] .token.builtin,
+.md pre code[data-hl] .token.namespace {
+  color: var(--ansi-6);
+}
+.md pre code[data-hl] .token.tag,
+.md pre code[data-hl] .token.selector,
+.md pre code[data-hl] .token.deleted,
+.md pre code[data-hl] .token.variable {
+  color: var(--ansi-1);
+}
+.md pre code[data-hl] .token.attr-name,
+.md pre code[data-hl] .token.property,
+.md pre code[data-hl] .token.key {
+  color: var(--ansi-12);
+}
+.md pre code[data-hl] .token.bold,
+.md pre code[data-hl] .token.title {
+  font-weight: 650;
+}
+.md pre code[data-hl] .token.italic {
+  font-style: italic;
+}
 /* `@name` of another bot: ink, a little heavier than the text, underlined on hover; the open chat's own bot
    reads the same but is not a link */
 .mention {
