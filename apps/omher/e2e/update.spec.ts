@@ -30,6 +30,12 @@ type Plan = {
   /** This omher's version (default 0.1.1), and the version the shell already holds downloaded. */
   current?: string;
   held?: string;
+  /** What this copy may do (default "full"), and the failed install the last run left. */
+  mode?: "full" | "restart" | "manual";
+  failed?: { version: string; code: string; message: string };
+  /** Windows, Restart to update: the install fails after the shell stopped everything, so the shell leaves the
+   *  failure record and starts omher again (here: the page reloads). */
+  installFailsWindows?: boolean;
 };
 
 async function stub(page: Page, plan: Plan) {
@@ -76,6 +82,11 @@ async function stub(page: Page, plan: Plan) {
           install: async () => {
             calls.push("install");
             if (plan.installFails) throw new Error(plan.installFails);
+            if (plan.installFailsWindows) {
+              sessionStorage.setItem("__updFailedNext", JSON.stringify({ version: plan.version, code: "permission", message: "Access is denied. (os error 5)" }));
+              location.reload();
+              await new Promise<void>(() => {});
+            }
             if (plan.installExits) {
               gone = true;
               w.__exited = true;
@@ -93,6 +104,12 @@ async function stub(page: Page, plan: Plan) {
       },
       held: async () => plan.held ?? null,
       version: async () => plan.current ?? "0.1.1",
+      mode: async () => plan.mode ?? "full",
+      failed: async () => {
+        const next = sessionStorage.getItem("__updFailedNext");
+        sessionStorage.removeItem("__updFailedNext");
+        return next ? JSON.parse(next) : (plan.failed ?? null);
+      },
     };
   }, plan);
 }
@@ -333,6 +350,63 @@ test("a failed download says why, links the release page, and Retry downloads ag
   expect((await popup).url()).toBe("https://github.com/rlaope/oh-my-hermes/releases/tag/omher-v0.1.2");
   await page.getByTestId("update-btn").click();
   await expect.poll(() => calls(page)).toEqual(["check", "download", "download"]);
+});
+
+test("an install that failed at quit is said as a failure on the next launch, with Retry and the release page", async ({ page }) => {
+  await stub(page, { version: "0.1.2", failed: { version: "0.1.2", code: "permission", message: "Permission denied (os error 13)" } });
+  // the quit marker is there too: the failure wins over downloading again by itself
+  await page.addInitScript(() => localStorage.setItem("omher.update.pending", JSON.stringify({ to: "0.1.2", how: "quit" })));
+  await page.goto("/");
+  await expect(page.getByTestId("update-error")).toHaveText("omher could not install 0.1.2: Permission denied (os error 13)");
+  await expect(page.getByTestId("update-btn")).toHaveText("Retry update");
+  await expect(page.getByTestId("update-releases")).toBeVisible();
+  await expect(page.getByTestId("update-again")).toHaveCount(0);
+  expect(await calls(page)).toEqual(["check"]);
+  await page.getByTestId("update-btn").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  expect(await calls(page)).toEqual(["check", "download"]);
+});
+
+test("Windows: an install that fails after the shell stopped everything relaunches into what was saved and says why, once", async ({ page }) => {
+  await stub(page, { version: "0.1.2", installFailsWindows: true });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await page.getByTestId("composer").first().fill("kept across the failed update");
+  await toReady(page);
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-go").click();
+  // the relaunched omher: the failure and why, the draft back, and nothing downloads or installs by itself
+  await expect(page.getByTestId("update-error")).toHaveText("omher could not install 0.1.2: Access is denied. (os error 5)");
+  await expect(page.getByTestId("composer").first()).toHaveValue("kept across the failed update");
+  await page.waitForTimeout(500);
+  expect(await calls(page)).toEqual(["check"]);
+  // said once: another launch shows the plain offer
+  await page.reload();
+  await expect(page.getByTestId("update-btn")).toHaveText("Update to 0.1.2");
+  await expect(page.getByTestId("update-error")).toHaveCount(0);
+});
+
+test("a .deb install: the card names the version and links the release page, with no download", async ({ page }) => {
+  await stub(page, { version: "0.1.2", mode: "manual" });
+  await page.goto("/");
+  await page.getByTestId("update-btn").click();
+  const offer = page.getByTestId("update-offer");
+  await expect(offer).toContainText("This copy of omher cannot update itself: install the new release from its page.");
+  await expect(page.getByTestId("update-download")).toHaveCount(0);
+  await expect(offer.getByTestId("update-skip")).toBeVisible();
+  const popup = page.waitForEvent("popup");
+  await offer.getByTestId("update-releases").click();
+  expect((await popup).url()).toBe("https://github.com/rlaope/oh-my-hermes/releases/tag/omher-v0.1.2");
+  expect(await calls(page)).toEqual(["check"]);
+});
+
+test("an install that may ask for a password: Restart to update only, no Later at quit", async ({ page }) => {
+  await stub(page, { version: "0.1.2", mode: "restart" });
+  await page.goto("/");
+  await toReady(page);
+  await expect(page.getByTestId("me").getByTestId("update-later")).toHaveCount(0);
+  await expect(page.getByTestId("update-at-quit")).toHaveCount(0);
+  expect(await calls(page)).toEqual(["check", "download"]);
 });
 
 test("a failed install says why and Retry asks again, then installs the same download again", async ({ page }) => {

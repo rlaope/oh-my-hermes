@@ -344,20 +344,23 @@ describe("the shell's side of a download", () => {
       sent.push([cmd, args]);
       if (cmd === "plugin:updater|check") return { rid: 7, currentVersion: "1.2.4", version: "1.2.5", rawJson: {} };
       if (cmd === "update_held") return null;
+      if (cmd === "update_mode") return "full";
       return null;
     };
     vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke, transformCallback: () => ++cb } });
     const host = updateHost()!;
     expect(await host.held()).toBeNull();
+    expect(await host.mode()).toBe("full");
+    expect(await host.failed()).toBeNull();
     const u = (await host.check())!;
     expect(u.version).toBe("1.2.5");
     await u.download(() => {});
     await u.cancel();
     await u.later();
     await u.install();
-    expect(sent.map(([cmd]) => cmd)).toEqual(["update_held", "plugin:updater|check", "update_download", "update_cancel", "update_at_quit", "update_install"]);
+    expect(sent.map(([cmd]) => cmd)).toEqual(["update_held", "update_mode", "update_failed", "plugin:updater|check", "update_download", "update_cancel", "update_at_quit", "update_install"]);
     // the download names the plugin's own resource for the update it found; nothing else reaches the network
-    expect(sent[2][1].rid).toBe(7);
+    expect(sent.find(([cmd]) => cmd === "update_download")![1].rid).toBe(7);
     expect(sent.some(([cmd]) => cmd.includes("download_and_install"))).toBe(false);
   });
 });

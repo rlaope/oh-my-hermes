@@ -30,7 +30,16 @@ export interface UpdateHost {
   held(): Promise<string | null>;
   /** This omher's own version. */
   version(): Promise<string>;
+  /** What this copy does with an update (src-tauri updates.rs `mode`): everything, Restart only (the install may ask
+   *  for a password, so never at quit), or nothing but a link to the release page (a `.deb`, an unknown layout). */
+  mode(): Promise<UpdateMode>;
+  /** The install the last run could not finish where the person could see it (at quit, or on Windows after the
+   *  shell stopped everything), read once: the version, a reason code and a short masked message. */
+  failed(): Promise<FailedInstall | null>;
 }
+
+export type UpdateMode = "full" | "restart" | "manual";
+export type FailedInstall = { version: string; code: string; message: string };
 
 const MIN = 60 * 1000;
 /** After a good check the next one is this far away, unless the person comes back to the window first. */
@@ -80,6 +89,14 @@ function tauriHost(): UpdateHost {
     async version() {
       const { getVersion } = await import("@tauri-apps/api/app");
       return getVersion();
+    },
+    async mode() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return invoke<UpdateMode>("update_mode");
+    },
+    async failed() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return (await invoke<FailedInstall | null>("update_failed")) ?? null;
     },
   };
 }

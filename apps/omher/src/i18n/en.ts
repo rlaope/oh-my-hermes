@@ -2277,6 +2277,8 @@ export const en = {
   "upd.restartTo": "Restart for {version}",
   "upd.found": "omher {version} is available",
   "upd.foundBody": "Download it now. It installs only when you restart omher or quit it.",
+  "upd.manualBody": "This copy of omher cannot update itself: install the new release from its page.",
+  "upd.installFailed": "omher could not install {version}: {reason}",
   "upd.download": "Download",
   "upd.skip": "Skip this version",
   "upd.downloading": "Downloading…",

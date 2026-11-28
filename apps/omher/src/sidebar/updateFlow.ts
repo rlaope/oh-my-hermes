@@ -15,8 +15,14 @@
 //   line saying why the check failed. After an update the first launch says "Updated to <version>" for 6 s.
 // - The downloaded bytes do not outlive the process. After a crash or a quit that did not install, the next launch
 //   that finds the same version downloads it again by itself (the person already chose to take it) and says so.
-//   A page that only reloaded asks the shell first (`held`) and goes straight to Ready.
-import { shortError, installAndRestart, relaunchOrWait, updateHost, watchForUpdates, type PendingUpdate, type UpdateHost } from "./updater";
+//   A page that only reloaded asks the shell first (`held`) and goes straight to Ready. An install the last run could
+//   not finish where the person saw it (at quit, or on Windows after the shell stopped everything) is said as a
+//   failure instead, with Retry (download again) and the release page; nothing downloads by itself then.
+// - What this copy can do (`mode`, from the shell): "restart" never installs at quit (Later is not offered on Ready),
+//   and "manual" (a .deb or .rpm install, an unknown layout) offers no download: the card names the version and
+//   links its release page.
+import { t } from "../i18n";
+import { shortError, installAndRestart, relaunchOrWait, watchForUpdates, type PendingUpdate, type UpdateHost, type UpdateMode } from "./updater";
 
 export type Main =
   | { k: "none" }
@@ -46,16 +52,27 @@ export type UpdState = {
   dismissed: string | null;
   /** This omher's own version, once the host said it. */
   current: string | null;
+  mode: UpdateMode;
 };
 
-export const START: UpdState = { main: { k: "none" }, note: { k: "none" }, dismissed: null, current: null };
+export const START: UpdState = { main: { k: "none" }, note: { k: "none" }, dismissed: null, current: null, mode: "full" };
 
 export type UpdEvent =
   | { t: "version"; version: string }
+  | { t: "mode"; mode: UpdateMode }
   | { t: "checking" }
   /** A check answered. `skipped`: the version Skip remembers; `held`: the version the shell holds downloaded;
-   *  `again`: the version a quit was to install, which a crash or a failed install lost. */
-  | { t: "checked"; update: PendingUpdate | null; manual: boolean; skipped: string | null; held: string | null; again: string | null }
+   *  `again`: the version a quit was to install, which a crash lost; `lost`: an install of that version that failed
+   *  where the person could not see it, and the line that says why. */
+  | {
+      t: "checked";
+      update: PendingUpdate | null;
+      manual: boolean;
+      skipped: string | null;
+      held: string | null;
+      again: string | null;
+      lost?: { version: string; error: string } | null;
+    }
   | { t: "checkFailed"; manual: boolean; error: string }
   | { t: "download" }
   | { t: "progress"; done: number; total: number | null }
@@ -108,6 +125,8 @@ export function step(s: UpdState, e: UpdEvent): UpdState {
   switch (e.t) {
     case "version":
       return { ...s, current: e.version };
+    case "mode":
+      return { ...s, mode: e.mode };
     case "checking":
       return { ...s, note: { k: "checking" } };
     case "checkFailed":
@@ -119,12 +138,14 @@ export function step(s: UpdState, e: UpdEvent): UpdState {
       const u = e.update;
       if (!u) return { ...s, main: { k: "none" }, note: e.manual ? { k: "latest" } : s.note };
       if (e.held === u.version) return { ...s, main: { k: "ready", update: u, atQuit: false }, note };
+      if (e.lost?.version === u.version) return { ...s, main: { k: "failed", update: u, stage: "download", error: e.lost.error }, note };
       const dismissed = e.manual ? null : s.dismissed;
       if (!e.manual && (hides(u.version, e.skipped) || hides(u.version, s.dismissed))) return { ...s, main: { k: "none" }, note, dismissed };
       if (e.again === u.version) return { ...s, main: { k: "downloading", update: u, done: 0, total: null, again: true }, note, dismissed };
       return { ...s, main: { k: "found", update: u }, note, dismissed };
     }
     case "download":
+      if (s.mode === "manual") return s;
       if (m.k === "found" || (m.k === "failed" && m.stage === "download")) {
         return { ...s, main: { k: "downloading", update: m.update, done: 0, total: null, again: false } };
       }
@@ -139,7 +160,7 @@ export function step(s: UpdState, e: UpdEvent): UpdState {
       return m.k === "downloading" ? { ...s, main: { k: "failed", update: m.update, stage: "download", error: e.error } } : s;
     case "later":
       if (m.k === "found") return { ...s, main: { k: "none" }, dismissed: m.update.version };
-      if (m.k === "ready") return { ...s, main: { ...m, atQuit: true } };
+      if (m.k === "ready") return s.mode === "full" ? { ...s, main: { ...m, atQuit: true } } : s;
       return s;
     case "skip":
       return m.k === "found" ? { ...s, main: { k: "none" }, dismissed: m.update.version } : s;
@@ -223,6 +244,8 @@ export function createUpdates(deps: UpdateDeps) {
   let again: string | null = null;
   /** The version the shell held downloaded when the page started, used by the first check that finds it. */
   let held: string | null = null;
+  /** The install the last run could not finish, used by the first check that answers. */
+  let lost: { version: string; error: string } | null = null;
   /** Each download's number: a cancelled or replaced one reports nothing. */
   let dl = 0;
   let menu = false;
@@ -259,8 +282,10 @@ export function createUpdates(deps: UpdateDeps) {
   };
 
   const checked = (u: PendingUpdate | null, manual: boolean) => {
-    set({ t: "checked", update: u, manual, skipped: skipped(), held, again });
+    set({ t: "checked", update: u, manual, skipped: skipped(), held, again, lost });
     if (u && held === u.version) held = null;
+    // said once, with the first answer: the same version shows the failure, any other answer drops it
+    lost = null;
     if (st.main.k === "downloading" && st.main.again) {
       again = null;
       runDownload();
@@ -268,15 +293,23 @@ export function createUpdates(deps: UpdateDeps) {
   };
 
   const boot = async (host: UpdateHost) => {
-    const current = await host.version().catch(() => null);
+    // each answer the host cannot give reads as its safe default, and the checks still start
+    const ask = <T,>(f: () => Promise<T>, fallback: T) => Promise.resolve().then(f).catch(() => fallback);
+    const current = await ask<string | null>(() => host.version(), null);
     if (current !== null) set({ t: "version", version: current });
+    // a copy whose mode cannot be read installs nothing at quit
+    set({ t: "mode", mode: await ask<UpdateMode>(() => host.mode(), "restart") });
+    const failed = await ask(() => host.failed(), null);
     const p = readPending(store());
     if (p) {
       write(store(), PENDING_KEY, null);
       if (current !== null && compareVersions(current, p.to) >= 0) set({ t: "updated", version: current });
-      else if (p.how === "quit") again = p.to;
+      else if (p.how === "quit" && !failed) again = p.to;
     }
-    held = await host.held().catch(() => null);
+    if (failed && (current === null || compareVersions(current, failed.version) < 0)) {
+      lost = { version: failed.version, error: t("upd.installFailed", { version: failed.version, reason: failed.message || failed.code }) };
+    }
+    held = await ask(() => host.held(), null);
     if (users === 0 || stopWatch) return;
     stopWatch = watchForUpdates(host, (u) => checked(u, false), () => busy(st.main));
   };
@@ -338,7 +371,7 @@ export function createUpdates(deps: UpdateDeps) {
     },
     later() {
       const m = st.main;
-      if (m.k === "ready" && !m.atQuit) {
+      if (m.k === "ready" && !m.atQuit && st.mode === "full") {
         write(store(), PENDING_KEY, JSON.stringify({ to: m.update.version, how: "quit" } satisfies Pending));
         void m.update.later().catch(() => {});
       }

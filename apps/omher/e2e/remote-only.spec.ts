@@ -77,6 +77,8 @@ async function stub(page: Page, start: Start) {
           relaunch: async () => {},
           held: async () => null,
           version: async () => "1.0.0",
+          mode: async () => "full",
+          failed: async () => null,
         };
     },
     { start, url: URL_ },

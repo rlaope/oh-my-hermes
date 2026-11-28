@@ -45,6 +45,8 @@ async function stub(page: Page, relaunch: "resolve" | "reject", theme: "dark" | 
         },
         held: async () => null,
         version: async () => "0.2.3",
+        mode: async () => "full",
+        failed: async () => null,
       };
     },
     { relaunch, theme },

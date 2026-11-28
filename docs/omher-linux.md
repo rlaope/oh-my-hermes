@@ -34,7 +34,9 @@ The update button in the sidebar works on Linux too. The updater reads the same 
 `linux-x86_64` entry points at the release's AppImage and its `.sig`; it installs only a build signed with the
 key pinned in `tauri.conf.json`, then replaces the running AppImage file in place and restarts. `latest.json`
 carries no `.deb`, so a `.deb` install is updated by installing the next release's `.deb` by hand
-(`sudo apt install ./omher-<version>-linux-x64.deb`).
+(`sudo apt install ./omher-<version>-linux-x64.deb`). In a `.deb` install the sidebar still says that a new version
+is out, but its card offers only Skip, Later and a link to the release page, with no download. An AppImage in a folder
+you cannot write is treated the same way.
 
 ## What is different on Linux
 

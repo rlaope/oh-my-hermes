@@ -15,7 +15,7 @@ import {
   type UpdEvent,
   type UpdState,
 } from "./updateFlow";
-import type { PendingUpdate, UpdateHost, UpdateProgress } from "./updater";
+import type { FailedInstall, PendingUpdate, UpdateHost, UpdateMode, UpdateProgress } from "./updater";
 
 const upd = (version: string): PendingUpdate => ({
   version,
@@ -166,6 +166,24 @@ describe("the update's states", () => {
     expect(step(START, checked(u, { held: "1.2.5" })).main).toEqual({ k: "ready", update: u, atQuit: false });
   });
 
+  it("an install that failed out of sight is shown as a failure whose Retry downloads again", () => {
+    const lost = { version: "1.2.5", error: "omher could not install 1.2.5: permission denied" };
+    const s = step(START, checked(u, { lost, again: "1.2.5" }));
+    expect(s.main).toEqual({ k: "failed", update: u, stage: "download", error: lost.error });
+    expect(kind(step(s, { t: "download" }))).toBe("downloading");
+    // a newer version than the one that failed is just offered
+    expect(kind(step(START, checked(upd("1.2.6"), { lost })))).toBe("found");
+  });
+
+  it("manual mode offers no download; restart mode never installs at quit", () => {
+    const manual = step({ ...START, mode: "manual" }, checked(u));
+    expect(kind(manual)).toBe("found");
+    expect(step(manual, { t: "download" })).toBe(manual);
+    const ready = run({ ...START, mode: "restart" }, checked(u), { t: "download" }, { t: "downloaded" });
+    expect(step(ready, { t: "later" })).toBe(ready);
+    expect(kind(step(ready, { t: "restart" }))).toBe("restarting");
+  });
+
   it("an update a quit was to install but did not: downloads again by itself and says so", () => {
     const s = step(START, checked(u, { again: "1.2.5" }));
     expect(s.main).toMatchObject({ k: "downloading", again: true });
@@ -186,7 +204,17 @@ describe("the controller", () => {
     }) as unknown as Storage;
 
   /** A host whose check answers `answers` in order (then the last), and whose update records each call. */
-  function make(o: { answers?: (string | null)[]; current?: string; held?: string | null; install?: "returns" | "exits" | "fails"; download?: "hold" | "fail" } = {}) {
+  function make(
+    o: {
+      answers?: (string | null)[];
+      current?: string;
+      held?: string | null;
+      install?: "returns" | "exits" | "fails";
+      download?: "hold" | "fail";
+      mode?: UpdateMode;
+      failed?: FailedInstall;
+    } = {},
+  ) {
     const left = [...(o.answers ?? ["1.2.5"])];
     let go: () => void = () => {};
     let progress: (p: UpdateProgress) => void = () => {};
@@ -219,6 +247,8 @@ describe("the controller", () => {
       relaunch: async () => void calls.push("relaunch"),
       held: async () => o.held ?? null,
       version: async () => o.current ?? "1.2.4",
+      mode: async () => o.mode ?? "full",
+      failed: async () => o.failed ?? null,
     };
     let menu: () => void = () => {};
     const ctl = createUpdates({
@@ -372,6 +402,47 @@ describe("the controller", () => {
     expect(calls).toEqual(["check", "download 1.2.5"]);
     expect(ctl.get().main).toMatchObject({ k: "ready" });
     expect(mem.has(PENDING_KEY)).toBe(false);
+  });
+
+  it("an install that failed at quit (or on Windows after everything stopped) is said as a failure, never downloaded again by itself", async () => {
+    mem.set(PENDING_KEY, JSON.stringify({ to: "1.2.5", how: "quit" }));
+    const { ctl } = make({ failed: { version: "1.2.5", code: "permission", message: "Permission denied (os error 13)" } });
+    ctl.start();
+    await settle();
+    expect(ctl.get().main).toMatchObject({ k: "failed", stage: "download", error: "omher could not install 1.2.5: Permission denied (os error 13)" });
+    expect(calls).toEqual(["check"]);
+    ctl.download();
+    await settle();
+    expect(calls).toEqual(["check", "download 1.2.5"]);
+    expect(ctl.get().main.k).toBe("ready");
+  });
+
+  it("a failure record for a version already installed says nothing", async () => {
+    const { ctl } = make({ current: "1.2.5", answers: [null], failed: { version: "1.2.5", code: "other", message: "x" } });
+    ctl.start();
+    await settle();
+    expect(ctl.get().main.k).toBe("none");
+  });
+
+  it("restart mode: Later on ready asks the shell nothing and leaves no quit marker", async () => {
+    const { ctl } = make({ mode: "restart" });
+    ctl.start();
+    await settle();
+    ctl.download();
+    await settle();
+    ctl.later();
+    expect(calls).toEqual(["check", "download 1.2.5"]);
+    expect(mem.has(PENDING_KEY)).toBe(false);
+    expect(ctl.get().main).toMatchObject({ k: "ready", atQuit: false });
+  });
+
+  it("manual mode: Download does nothing", async () => {
+    const { ctl } = make({ mode: "manual" });
+    ctl.start();
+    await settle();
+    ctl.download();
+    await settle();
+    expect(calls).toEqual(["check"]);
   });
 
   it("a page that reloaded while the shell holds the download goes straight to ready, without downloading", async () => {

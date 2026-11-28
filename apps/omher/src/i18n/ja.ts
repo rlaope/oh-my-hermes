@@ -2273,6 +2273,8 @@ export const ja: Record<Key, string> = {
   "upd.restartTo": "{version} で再起動",
   "upd.found": "omher {version} が出ました",
   "upd.foundBody": "今ダウンロードしておけます。インストールは omher を再起動するか終了するときだけです。",
+  "upd.manualBody": "この omher は自分でアップデートできません。リリースページから新しいバージョンをインストールしてください。",
+  "upd.installFailed": "omher は {version} をインストールできませんでした: {reason}",
   "upd.download": "ダウンロード",
   "upd.skip": "このバージョンをスキップ",
   "upd.downloading": "ダウンロード中…",

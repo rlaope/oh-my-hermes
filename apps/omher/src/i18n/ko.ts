@@ -2273,6 +2273,8 @@ export const ko: Record<Key, string> = {
   "upd.restartTo": "{version}으로 다시 시작",
   "upd.found": "omher {version}이 나왔어요",
   "upd.foundBody": "지금 받아 두세요. 설치는 omher를 다시 시작하거나 종료할 때만 해요.",
+  "upd.manualBody": "이 omher는 스스로 업데이트할 수 없어요. 릴리스 페이지에서 새 버전을 설치하세요.",
+  "upd.installFailed": "omher가 {version}을 설치하지 못했어요: {reason}",
   "upd.download": "받기",
   "upd.skip": "이 버전 건너뛰기",
   "upd.downloading": "받는 중…",

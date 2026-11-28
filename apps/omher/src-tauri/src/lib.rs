@@ -229,7 +229,7 @@ async fn install_engine(shell: State<'_, Shell>, on_event: Channel<InstallEvent>
     outcome
 }
 
-fn user_home() -> Result<PathBuf, String> {
+pub(crate) fn user_home() -> Result<PathBuf, String> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -1323,7 +1323,9 @@ pub fn run() {
             updates::update_cancel,
             updates::update_at_quit,
             updates::update_held,
-            updates::update_install
+            updates::update_install,
+            updates::update_mode,
+            updates::update_failed
         ])
         .setup(|app| {
             // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
@@ -1361,7 +1363,7 @@ pub fn run() {
             app.manage(cpu::Cpu::start(app.handle().clone()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
-            app.manage(updates::Updates::default());
+            app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
             if let Err(e) = tray::build(app.handle()) {
                 // no tray (a Linux desktop without one): the close quits, as before

@@ -373,7 +373,15 @@ RULES = (
     "It installs a build only when its signature matches the public key pinned in `tauri.conf.json`.",
     # rule 20: found, downloaded on Download only, installed on Restart or at the person's quit, skipped per version
     "only says that a newer version exists; nothing is downloaded until the person presses Download.",
-    "keeps it in memory, never on disk; Cancel stops the download and leaves nothing behind,",
+    "holds it in memory until it is installed or omher ends (about 10 MB on macOS, 8 MB on Windows, 90 MB for the"
+    " AppImage); omher writes it nowhere on disk. Cancel stops the download and leaves nothing behind,",
+    "one whose install may ask for an administrator's password (a macOS app the person cannot write, an MSI install)"
+    " installs only on Restart to update, never at quit; and a `.deb` or `.rpm` install or an unknown layout downloads"
+    " nothing and only names the new version with a link to its release page.",
+    "leaves `~/.omher/update-failed.json`, owner-only, holding only the version, a reason code and the error's first"
+    " line with the home folder masked;",
+    "On Windows that failure also starts omher again on the version it has, into what was saved, and nothing is"
+    " downloaded or installed by itself then.",
     "It installs only on the person's Restart to update, after the confirm, with what is open saved first (on Windows,"
     " where the install ends omher inside its own call, the shell also stops every pty and the bridge before it),",
     "or, after the person's Later, at their next explicit quit (rule 36), as the last step of the exit path after every"
@@ -977,7 +985,8 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         self.assertLess(save, updater.index("await update.install();"), "what is open is saved before the install")
         # the page asks the shell for the download, the install and the quit-time install; nothing else installs
         self.assertEqual(sorted(set(re.findall(r'"(update_[a-z_]+)"', updater))),
-                         ["update_at_quit", "update_cancel", "update_download", "update_held", "update_install"])
+                         ["update_at_quit", "update_cancel", "update_download", "update_failed", "update_held", "update_install",
+                          "update_mode"])
         self.assertNotIn("downloadAndInstall", updater)
         # the shell: only updates.rs downloads or installs, and the exit path installs only after its cleanup
         updates = (SHELL / "updates.rs").read_text(encoding="utf-8")

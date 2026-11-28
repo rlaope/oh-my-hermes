@@ -2273,6 +2273,8 @@ export const zh: Record<Key, string> = {
   "upd.restartTo": "重启到 {version}",
   "upd.found": "omher {version} 已发布",
   "upd.foundBody": "现在就可以下载。只有在重启或退出 omher 时才会安装。",
+  "upd.manualBody": "此 omher 无法自行更新，请从发布页面安装新版本。",
+  "upd.installFailed": "omher 无法安装 {version}：{reason}",
   "upd.download": "下载",
   "upd.skip": "跳过此版本",
   "upd.downloading": "正在下载…",

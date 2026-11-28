@@ -63,6 +63,8 @@ async function setup(page: Page, folders: string[] = []) {
       },
       held: async () => null,
       version: async () => "0.2.2",
+      mode: async () => "full",
+      failed: async () => null,
     };
     w.__omherMockAgents = ["claude", "codex", "omh", "pi", "grok", "omp", "agy"];
     // the next folder the native picker "returns" (one per session started)

@@ -143,7 +143,10 @@ export function UpdateButton() {
       </button>
       {m.k === "ready" && (
         <div className="upd-line">
-          {m.atQuit ? (
+          {st.mode !== "full" ? (
+            // this copy never installs at quit (updates.rs `mode`): Restart to update is the only way in
+            <span className="upd-mb">{t("upd.ready")}</span>
+          ) : m.atQuit ? (
             <span className="upd-mb" data-testid="update-at-quit">
               {t("upd.atQuit")}
             </span>
@@ -180,7 +183,7 @@ export function UpdateButton() {
           }}
         >
           <p className="upd-dlg-t">{t("upd.found", { version })}</p>
-          <p className="upd-wait-b">{t("upd.foundBody")}</p>
+          <p className="upd-wait-b">{t(st.mode === "manual" ? "upd.manualBody" : "upd.foundBody")}</p>
           <div className="upd-dlg-f">
             <button type="button" className="upd-dlg-btn" data-testid="update-skip" onClick={() => ctl.skip()}>
               {t("upd.skip")}
@@ -188,9 +191,16 @@ export function UpdateButton() {
             <button type="button" className="upd-dlg-btn" data-testid="update-later" onClick={() => ctl.later()}>
               {t("upd.later")}
             </button>
-            <button type="button" className="upd-dlg-btn primary" data-testid="update-download" autoFocus onClick={() => ctl.download()}>
-              {t("upd.download")}
-            </button>
+            {st.mode === "manual" ? (
+              // a .deb or .rpm install, or an unknown layout: nothing to download, the release page has the package
+              <button type="button" className="upd-dlg-btn primary" data-testid="update-releases" autoFocus onClick={() => void openExternal(releaseUrl(version))}>
+                {t("upd.releasePage")}
+              </button>
+            ) : (
+              <button type="button" className="upd-dlg-btn primary" data-testid="update-download" autoFocus onClick={() => ctl.download()}>
+                {t("upd.download")}
+              </button>
+            )}
           </div>
         </div>
       )}
