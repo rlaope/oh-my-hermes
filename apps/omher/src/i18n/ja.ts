@@ -1216,6 +1216,8 @@ export const ja: Record<Key, string> = {
   "needs.list": "回答待ち",
   "needs.approve": "承認",
   "needs.question": "質問",
+  "needs.termDismiss": "閉じる",
+  "needs.termInTerminal": "エージェントのルールを変えるか入力が必要な選択です。ターミナルで答えてください",
   "needs.checks": "チェック",
   "needs.prFailing": "#{n} のチェック失敗",
   "side.noBot": "「{q}」という名前のボットはありません",

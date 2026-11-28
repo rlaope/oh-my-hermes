@@ -1216,6 +1216,8 @@ export const zh: Record<Key, string> = {
   "needs.list": "等待你的回复",
   "needs.approve": "审批",
   "needs.question": "提问",
+  "needs.termDismiss": "关闭",
+  "needs.termInTerminal": "这个选项会改变代理自己的规则或需要输入，请在终端里回答",
   "needs.checks": "检查",
   "needs.prFailing": "#{n} 检查失败",
   "side.noBot": "没有名为“{q}”的机器人",

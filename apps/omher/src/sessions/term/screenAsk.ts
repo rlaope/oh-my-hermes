@@ -202,8 +202,12 @@ export interface ScreenMenu {
   cursor: number;
   /** the screen row of the first option */
   row: number;
+  /** the dialog's key hints under its options offer Esc (it can be dismissed) */
+  esc: boolean;
   /** the same menu with the cursor on the same option reads the same key */
   key: string;
+  /** the same menu wherever its cursor is reads the same `shape` */
+  shape: string;
 }
 
 /** How far above the last line a menu's options may start when no rule above them is found. */
@@ -292,8 +296,26 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
     context.unshift(s);
   }
   const cursor = opts.findIndex((o) => o.cur);
-  const key = [title, ...options.map((o) => `${o.n}. ${o.label}`), `@${cursor}`].join("\n");
-  return { title, context, options, cursor, row: first, key };
+  const shape = [title, ...options.map((o) => `${o.n}. ${o.label}`)].join("\n");
+  const esc = lines.slice(opts[opts.length - 1]!.y + 1, last + 1).some((l) => /\besc\b/i.test(l));
+  return { title, context, options, cursor, row: first, esc, key: `${shape}\n@${cursor}`, shape };
+}
+
+/** Options that change the agent's own rules or mode from then on ("Yes, and always allow access to …", "Yes, and
+ *  don't ask again for …", "Yes, allow all edits during this session", "Yes, and switch to auto mode"), or that ask
+ *  for typed text ("No, and tell Codex what to do differently", "Type something.", "Chat about this"). */
+const LASTING = /\b(always|don['’]t ask|do not ask|never ask|from now on|this session|during this session|all edits|auto mode|switch to|bypass|remember|trust)\b/i;
+const TYPED = /\b(tell (claude|codex|me) what|type something|chat about this|something else|other\b)/i;
+/** An approval's options the card may answer: a plain yes or no for this one request. */
+const ONCE = /^(yes|yes, proceed|yes, once|yes, run it|yes, allow once|allow once|no|no, cancel|cancel|deny|reject)$/i;
+
+/** Whether option `o` of a `kind` dialog is a once-only choice the Needs-you card may answer (else it is shown and
+ *  answered in the terminal). When unsure: not answerable. */
+export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">): boolean {
+  const text = `${o.label} ${o.note}`.trim();
+  if (LASTING.test(text) || TYPED.test(text)) return false;
+  if (kind === "approve") return ONCE.test(o.label.replace(/\s+\((?:[a-z]|esc|enter|tab)\)$/i, "").trim());
+  return true;
 }
 
 /** Claude Code's folder-trust dialog ("Quick safety check: Is this a project you created or one you trust?"), whose
@@ -310,4 +332,13 @@ export function trustDialog(lines: readonly string[], agent: string | null | und
  *  Text typed now would answer it (or be typed into it). */
 export function screenPicks(lines: readonly string[], agent: string | null | undefined): boolean {
   return !!screenAsk(lines, agent) || !!screenMenu(lines, agent) || trustDialog(lines, agent);
+}
+
+/** The keys that move a menu's cursor from row `from` to row `to`: the arrow keys as xterm sends them in the cursor
+ *  mode the program set (application mode: `ESC O A`). Never a digit: in a multi-select question a digit toggles an
+ *  option instead of moving to it. */
+export function menuKeys(from: number, to: number, app: boolean): string {
+  const n = to - from;
+  const key = n > 0 ? (app ? "\x1bOB" : "\x1b[B") : app ? "\x1bOA" : "\x1b[A";
+  return key.repeat(Math.abs(n));
 }

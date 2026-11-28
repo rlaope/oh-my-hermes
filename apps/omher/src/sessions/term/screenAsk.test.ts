@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { Terminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
-import { createAskDebounce, screenAsk, screenPicks, trustDialog, ASK_CONFIRM_MS, type ScreenAsk } from "./screenAsk";
+import { createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, trustDialog, ASK_CONFIRM_MS, type ScreenAsk } from "./screenAsk";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -125,5 +125,118 @@ describe("screenPicks: something on screen waits for a pick (a bot's prompt is n
     expect(screenPicks(hooks, "codex")).toBe(true);
     expect(screenPicks(await screen(fixture("claude-bash-answered.bin")), "claude")).toBe(false);
     expect(screenPicks(await screen(fixture("codex-exec-cancelled.bin")), "codex")).toBe(false);
+  });
+});
+
+describe("screenMenu: a live numbered menu, read so the Needs-you card can answer it", () => {
+  it("reads Claude Code's Bash dialog: title, context, options, the cursor and Esc", async () => {
+    const m = screenMenu(await screen(fixture("claude-bash-dialog.bin")), "claude")!;
+    expect(m.title).toBe("Do you want to proceed?");
+    expect(m.context).toEqual(["Bash command", 'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below', "Create empty probe.txt file", "touch probe.txt"]);
+    expect(m.options.map((o) => [o.n, o.label])).toEqual([
+      [1, "Yes"],
+      [2, "Yes, and always allow access to"],
+      [3, "Yes, and switch to auto mode · auto mode handles these prompts for you"],
+      [4, "No"],
+    ]);
+    // the wrapped part of option 2 is kept with it
+    expect(m.options[1]!.note).toContain("/work/demo");
+    expect(m.cursor).toBe(0);
+    expect(m.esc).toBe(true);
+  });
+
+  it("reads Codex's command approval", async () => {
+    const m = screenMenu(await screen(fixture("codex-exec-dialog.bin")), "codex")!;
+    expect(m.title).toBe("$ touch probe.txt");
+    expect(m.context).toContain("Would you like to run the following command?");
+    expect(m.options.map((o) => o.label)).toEqual(["Yes, proceed (y)", "Yes, and don't ask again for commands that start with `touch probe.txt` (p)", "No, and tell Codex what to do differently (esc)"]);
+    expect(m.cursor).toBe(0);
+  });
+
+  it("reads a question whose options have description lines", () => {
+    const q = [
+      "─".repeat(60),
+      " ☐ Database",
+      "",
+      " Which database should the app use?",
+      "",
+      " ❯ 1. Postgres",
+      "      The production database; needs a running server.",
+      "   2. SQLite",
+      "      A file next to the app; nothing to run.",
+      "   3. Type something.",
+      "",
+      " Enter to select · ↑/↓ to navigate · Esc to cancel",
+    ];
+    const m = screenMenu(q, "claude")!;
+    expect(m.title).toBe("Which database should the app use?");
+    expect(m.options.map((o) => [o.label, o.note])).toEqual([
+      ["Postgres", "The production database; needs a running server."],
+      ["SQLite", "A file next to the app; nothing to run."],
+      ["Type something.", ""],
+    ]);
+  });
+
+  it("the cursor on each row reads that row, with a key of its own and the same shape", async () => {
+    const lines = await screen(fixture("claude-bash-dialog.bin"));
+    const rows = lines.map((l, y) => [l, y] as const).filter(([l]) => /^\s*(❯\s)?\s*[1-4]\. /.test(l)).map(([, y]) => y);
+    expect(rows).toHaveLength(4);
+    const keys = new Set<string>();
+    const shapes = new Set<string>();
+    for (let k = 0; k < 4; k++) {
+      const moved = lines.map((l, y) => (y === rows[0] ? l.replace("❯", " ") : l)).map((l, y) => (y === rows[k] ? l.replace(/^( *) ( )(\d)\./, "$1❯$2$3.") : l));
+      const m = screenMenu(moved, "claude");
+      expect(m?.cursor, `row ${k}`).toBe(k);
+      keys.add(m!.key);
+      shapes.add(m!.shape);
+    }
+    expect(keys.size).toBe(4);
+    expect(shapes.size).toBe(1);
+  });
+
+  it("a number like 1.1000 is not an option; a menu quoted above a live prompt is not live; scattered numbers are not a menu", () => {
+    expect(screenMenu([" Throughput", " ❯ 1.1000 requests per second", "   2.2000 at peak", "", " Esc to cancel"], "claude")).toBeNull();
+    const quoted = ["⏺ The dialog said:", "  ❯ 1. Yes", "    2. No", "", "─".repeat(40), "❯ ", "─".repeat(40), "  ? for shortcuts"];
+    expect(screenMenu(quoted, "claude")).toBeNull();
+    // Codex: its live composer under a numbered list it printed
+    const codexQuoted = ["• The dialog said:", "  › 1. Yes", "    2. No", "", "› ", "", "  ? for shortcuts"];
+    expect(screenMenu(codexQuoted, "codex")).toBeNull();
+    expect(screenMenu([" Pick", " ❯ 1. One", "   3. Three", "", " Esc to cancel"], "claude")).toBeNull();
+    // no live cursor mark: a numbered list in output
+    expect(screenMenu([" Steps", "   1. Build", "   2. Test", ""], "claude")).toBeNull();
+    // too far apart for options with up to 4 rows each
+    expect(screenMenu([" Pick", " ❯ 1. One", ...Array(8).fill("     more"), "   2. Two", "", " Esc"], "claude")).toBeNull();
+    // only Claude Code and Codex
+    expect(screenMenu([" Pick", " ❯ 1. One", "   2. Two", "", " Esc to cancel"], "shell")).toBeNull();
+  });
+});
+
+describe("answering from the card", () => {
+  it("sends arrow keys from the cursor's row to the chosen one, in the program's cursor mode; never a digit", () => {
+    for (let from = 0; from < 4; from++) {
+      for (let to = 0; to < 4; to++) {
+        const k = menuKeys(from, to, false);
+        expect(k).toBe((to > from ? "\x1b[B" : "\x1b[A").repeat(Math.abs(to - from)));
+        expect(k).not.toMatch(/\d/);
+      }
+    }
+    expect(menuKeys(0, 2, true)).toBe("\x1bOB\x1bOB");
+    expect(menuKeys(3, 1, true)).toBe("\x1bOA\x1bOA");
+  });
+
+  it("answers only once-only options: a plain yes or no; never one that changes the agent's rules or wants typing", async () => {
+    const claude = screenMenu(await screen(fixture("claude-bash-dialog.bin")), "claude")!;
+    expect(claude.options.map((o) => onceOnly("approve", o))).toEqual([true, false, false, true]);
+    const codex = screenMenu(await screen(fixture("codex-exec-dialog.bin")), "codex")!;
+    expect(codex.options.map((o) => onceOnly("approve", o))).toEqual([true, false, false]);
+    expect(onceOnly("approve", { label: "Yes, allow all edits during this session (shift+tab)", note: "" })).toBe(false);
+    expect(onceOnly("approve", { label: "Maybe", note: "" })).toBe(false);
+    // a question's answers are once-only, but not "Type something." or "Chat about this"
+    expect(onceOnly("question", { label: "Postgres", note: "The production database" })).toBe(true);
+    expect(onceOnly("question", { label: "Type something.", note: "" })).toBe(false);
+    expect(onceOnly("question", { label: "Chat about this", note: "" })).toBe(false);
+    // a question option that would change a lasting setting is not answered from the card either
+    expect(onceOnly("question", { label: "Yes, and don't ask again", note: "" })).toBe(false);
+    expect(onceOnly("question", { label: "Use it", note: "Remember this for the project" })).toBe(false);
   });
 });

@@ -32,7 +32,15 @@ RULES = (
     # rule 11: terminal agents' permission and choice dialogs in Needs you, read off omher's own terminal buffer
     "omher reads the visible screen of a TERMINALS row whose foreground program is Claude Code or Codex, only after that"
     " row prints, to see whether the program is waiting on a permission or choice dialog,",
-    "The dialog stays in the terminal and the person answers it there; omher types nothing into it.",
+    # rule 11: answering a terminal agent's dialog from its Needs-you card (2026-11-28)
+    "A click on one of them (or its 1, 2, 3 key while the card has the focus) reads the screen again and acts only when"
+    " the menu there is the one the card showed, with its cursor on the same option;",
+    "it then sends that terminal only the arrow keys from the cursor's option to the one clicked and, 150 ms later and"
+    " only if that menu is still on screen, Enter; Dismiss sends Esc where the dialog offers it.",
+    "omher sends nothing else for a dialog, never a digit, never without that click, and takes at most one click per 1.2"
+    " seconds.",
+    "are shown on the card but answered only in the terminal; an option the card cannot tell is once-only is treated"
+    " the same way.",
     # rule 11: colour edits stay in omher's own record
     "the edits are kept in that same `omher.term` record, one set per app theme (dark, light), and are never written to"
     " another terminal app's settings or theme files.",
@@ -85,8 +93,9 @@ RULES = (
     " not submitted, denied, refused), a reason code from a fixed list",
     "never the prompt's text;",
     # a Shell row puts back the CLI it had in front after a restart (2026-11-24): one fixed line, once, never over the person
-    "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth and last writer to a terminal's"
-    " pseudo-terminal)",
+    "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth writer to a terminal's"
+    " pseudo-terminal), the keys that answer a terminal agent's dialog when the person clicks one of its options on its"
+    " Needs-you card (below; `answerTermAsk`, the fifth and last writer)",
     "types one line and Enter, once: `claude --resume <id>`, `codex resume <id>` or `omh`, made only from that fixed"
     " program name and the checked UUID (`typeRestore`);",
     "a key, paste or dropped file of the person's, a bot's prompt typed there first, or anything but the shell in front"
@@ -2781,7 +2790,27 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # (`typeAllowed`: its paste, and its Enter and the person's held keys through the key hold it makes), and a
         # Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY (the agent host, or the
         # Shell row's login-shell host)
-        self.assertEqual(self.ui.count("io.write("), 5)
+        self.assertEqual(self.ui.count("io.write("), 6)
+        # (rule 11) the keys that answer a terminal agent's dialog on the person's click on its Needs-you card: one
+        # writer, arrow keys (menuKeys), Enter or Esc, after the screen is read again and only for the same menu
+        answer = self.ui.split("const answerTermAsk = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertEqual(answer.count("io.write("), 1)
+        for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) {",
+                       "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
+                       "!onceOnly(now.ask.kind, m.options[pick]!)",
+                       'await send("\\x1b");', 'await send("\\r");',
+                       "const keys = menuKeys(m.cursor, pick, !!t.raw.modes.applicationCursorKeysMode);",
+                       "if (!again || again.shape !== m.shape) return false;"):
+            self.assertIn(needle, answer, needle)
+        self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
+        self.assertIn("export const ANSWER_ENTER_MS = 150;", self.ui)
+        self.assertIn("export const ANSWER_GAP_MS = 1_200;", self.ui)
+        keys = (UI_SRC / "sessions" / "term" / "screenAsk.ts").read_text(encoding="utf-8").split("export function menuKeys(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('const key = n > 0 ? (app ? "\\x1bOB" : "\\x1b[B") : app ? "\\x1bOA" : "\\x1b[A";', keys)
+        # called only from the Needs-you card
+        callers = sorted({p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
+                          if not p.name.endswith((".test.ts", ".test.tsx")) and "answerTermAsk(" in p.read_text(encoding="utf-8")})
+        self.assertEqual(callers, ["sidebar/Needs.tsx"])
         allowed = self.ui.split("const typeAllowed = async", 1)[1].split("\n  };\n", 1)[0]
         self.assertEqual(allowed.count("io.write("), 2)
         self.assertIn("t.keyHold = createKeyHold((d) => t.io.write(pty, d),", allowed)

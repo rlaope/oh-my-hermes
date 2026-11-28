@@ -800,7 +800,9 @@ export class MockHost implements SessionHost {
     this.log({ op: "write", id, data });
     const s = this.live.get(id);
     if (!s) throw new Error("no such session");
-    for (const ch of data) {
+    // the arrow keys move a program's own cursor (a menu's mark): the mock draws nothing for them
+    // eslint-disable-next-line no-control-regex
+    for (const ch of data.replace(/\x1b[[O][ABCD]/g, "")) {
       if (ch === "\r") {
         const line = s.line.trim();
         s.line = "";

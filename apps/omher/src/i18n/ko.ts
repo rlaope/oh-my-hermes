@@ -1216,6 +1216,8 @@ export const ko: Record<Key, string> = {
   "needs.list": "답을 기다리는 중",
   "needs.approve": "승인",
   "needs.question": "질문",
+  "needs.termDismiss": "닫기",
+  "needs.termInTerminal": "에이전트 규칙을 바꾸거나 입력이 필요한 선택이에요. 터미널에서 답하세요",
   "needs.checks": "체크",
   "needs.prFailing": "#{n} 체크 실패",
   "side.noBot": "“{q}”라는 봇이 없어요",

@@ -2,12 +2,26 @@
 // menu (term/screenAsk.ts reads it off the screen, sessions.ts reads on output). They join the bot asks wherever those
 // show: the Needs-you strip and list, ⌘J, the Dock count and the row's mark. One per row at most; it leaves on the
 // first read without it, when the row's program ends or the row closes, and all of them when the setting goes off.
+// When its numbered menu reads whole (term/screenAsk.ts `screenMenu`), the entry also carries the dialog's context and
+// options, with the one the cursor is on: the Needs-you card answers a once-only option from it (sessions.ts
+// `answerTermAsk`), and the same dialog read again with the cursor elsewhere updates it in place.
 import { useSyncExternalStore } from "react";
 import { getStore, notifyEnabled, TERM_ASK } from "../state/store";
 import { showNote, windowWatched } from "../lib/notify";
 import { t } from "../i18n";
 import { onTermSettings, readTermSettings } from "./term/settings";
-import type { ScreenAskKind } from "./term/screenAsk";
+import type { MenuOption, ScreenAskKind } from "./term/screenAsk";
+
+/** A terminal ask's numbered menu as read off the screen, for answering it from the card. */
+export interface TermAskMenu {
+  /** the menu with its cursor where it was read (term/screenAsk.ts `ScreenMenu.key`) */
+  key: string;
+  /** the option the cursor is on (0-based) */
+  cursor: number;
+  options: (MenuOption & { once: boolean })[];
+  /** the dialog offers Esc */
+  esc: boolean;
+}
 
 export interface TermAsk {
   /** the TERMINALS row's session id */
@@ -18,6 +32,10 @@ export interface TermAsk {
   /** one line, as the agent wrote it ("Bash command: touch probe.txt") */
   title: string;
   options: string[];
+  /** the dialog's lines above its question (the command or file it is about), as read */
+  context?: string[];
+  /** its menu, when it read whole: what the card can answer */
+  menu?: TermAskMenu | null;
   /** who asks, as the list names it: "web-app · Claude Code" */
   name: string;
   /** seconds since epoch: when the dialog came up */
@@ -43,7 +61,13 @@ export const termAsksOn = () => readTermSettings().agentAsks;
 export function setTermAsk(session: string, a: Omit<TermAsk, "session" | "ts" | "id">): boolean {
   if (!termAsksOn()) return false;
   const was = asks.get(session);
-  if (was && was.title === a.title && was.kind === a.kind && was.options.join("\n") === a.options.join("\n")) return false;
+  if (was && was.title === a.title && was.kind === a.kind && was.options.join("\n") === a.options.join("\n")) {
+    // the same dialog: its cursor or context may have moved, the entry stays the same one
+    if (was.menu?.key === a.menu?.key && (was.context ?? []).join("\n") === (a.context ?? []).join("\n")) return false;
+    asks.set(session, { ...was, menu: a.menu, context: a.context });
+    changed();
+    return false;
+  }
   asks.set(session, { ...a, session, ts: Date.now() / 1000, id: `term-ask-${++seq}` });
   changed();
   return true;

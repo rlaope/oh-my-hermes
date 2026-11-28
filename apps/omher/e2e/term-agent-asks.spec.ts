@@ -143,6 +143,97 @@ test("the Settings › Terminal switch is on by default", async ({ page }) => {
   await expect(page.getByTestId("term-agent-asks").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
 });
 
+// ---- answering from the card: arrow keys and Enter, only on a click, only while the same menu is on screen ----------
+
+type Answer = { answerTermAsk(id: string, key: string, pick: number | "dismiss"): Promise<boolean> };
+const writes = (page: Page, pty: number) =>
+  page.evaluate((p) => ((window as unknown as { __omherSessionCalls?: { op: string; id?: number; data?: string }[] }).__omherSessionCalls ?? []).filter((c) => c.op === "write" && c.id === p).map((c) => c.data ?? ""), pty);
+/** The menu key the card holds for row `id` now. */
+const cardKey = (page: Page, id: string) =>
+  page.evaluate(async (i) => {
+    const m = (await import("/src/sessions/termAsks.ts" as string)) as { termAsks(): { session: string; menu?: { key: string } | null }[] };
+    return m.termAsks().find((a) => a.session === i)?.menu?.key ?? null;
+  }, id);
+const answer = (page: Page, id: string, key: string, pick: number | "dismiss") =>
+  page.evaluate(([i, k, p, n]) => (window as unknown as Record<string, Answer>)[n as string].answerTermAsk(i as string, k as string, p as number | "dismiss"), [id, key, pick, sessions] as const);
+
+test("the card answers a recorded dialog: its options, the arrow keys to the one clicked, then Enter", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await showDialog(page, a.pty);
+  await page.getByTestId("needs-strip").click();
+  const acts = page.getByTestId("needs-term-acts");
+  await expect(acts.getByTestId("needs-term-context")).toContainText("touch probe.txt");
+  const opts = acts.getByTestId("needs-term-opt");
+  await expect(opts).toHaveCount(4);
+  await expect(opts.nth(0)).toContainText("Yes");
+  // the options that change Claude Code's own rules are shown, answered only in the terminal
+  await expect(opts.nth(1)).toBeDisabled();
+  await expect(opts.nth(2)).toBeDisabled();
+  await expect(opts.nth(1)).toHaveAttribute("title", "This one changes the agent's own rules or needs typing: answer it in the terminal");
+  await expect(acts.getByTestId("needs-term-dismiss")).toBeVisible();
+  const before = (await writes(page, a.pty)).length;
+  await opts.nth(3).click();
+  // from "1. Yes" (the cursor) down three rows to "4. No", then Enter as its own write: never a digit
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B\x1b[B\x1b[B", "\r"]);
+});
+
+test("1, 2, 3 on the entry answer as a click does; Dismiss sends Esc", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await showDialog(page, a.pty);
+  await page.getByTestId("needs-strip").click();
+  const before = (await writes(page, a.pty)).length;
+  await page.getByTestId("needs-term-opt").first().focus();
+  // 2 is "always allow": not answered from here, nothing sent
+  await page.keyboard.press("2");
+  await page.waitForTimeout(400);
+  expect((await writes(page, a.pty)).slice(before)).toEqual([]);
+  await page.keyboard.press("1");
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\r"]);
+  // the next dialog, dismissed (after the 1.2 s between answers)
+  await page.waitForTimeout(1300);
+  await showDialog(page, a.pty);
+  await page.getByTestId("needs-strip").click();
+  const n = (await writes(page, a.pty)).length;
+  await page.getByTestId("needs-term-dismiss").click();
+  await expect.poll(async () => (await writes(page, a.pty)).slice(n)).toEqual(["\x1b"]);
+});
+
+test("a menu that changed since the card read it is not answered, and the card reads it again; a second click within 1.2 s is ignored", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await showDialog(page, a.pty);
+  await page.getByTestId("needs-strip").click();
+  await expect(page.getByTestId("needs-term-opt")).toHaveCount(4);
+  const key = (await cardKey(page, a.id))!;
+  expect(key).toBeTruthy();
+  const before = (await writes(page, a.pty)).length;
+  // the person moved the cursor in the terminal: "❯" is now on row 2
+  await out(page, a.pty, "\x1b[21;2H \x1b[22;2H❯");
+  expect(await answer(page, a.id, key, 3)).toBe(false);
+  expect((await writes(page, a.pty)).slice(before)).toEqual([]);
+  await expect(page.getByTestId("needs-term-opt").nth(1)).toHaveClass(/\bcur\b/);
+  // the menu as it is now: two clicks at once, one answer (from row 2 up to "1. Yes", then Enter)
+  const now = (await cardKey(page, a.id))!;
+  expect(now).not.toBe(key);
+  const both = await page.evaluate(
+    ([i, k, n]) => {
+      const s = (window as unknown as Record<string, Answer>)[n as string];
+      return Promise.all([s.answerTermAsk(i as string, k as string, 0), s.answerTermAsk(i as string, k as string, 0)]);
+    },
+    [a.id, now, sessions] as const,
+  );
+  expect(both).toEqual([true, false]);
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[A", "\r"]);
+  // and the screen without a dialog: nothing is sent, the entry leaves
+  await out(page, a.pty, `\x1b[2J\x1b[H${ANSWERED}`);
+  await page.waitForTimeout(1300);
+  expect(await answer(page, a.id, now, 0)).toBe(false);
+  expect((await writes(page, a.pty)).slice(before)).toEqual(["\x1b[A", "\r"]);
+  await expect(page.getByTestId("needs-strip")).toHaveCount(0);
+});
+
 for (const theme of ["dark", "light"] as const) {
   test(`shot: the Needs-you list with a terminal agent's ask (${theme})`, async ({ page }) => {
     test.skip(!SHOTS, "set OMHER_SHOTS to write screenshots");

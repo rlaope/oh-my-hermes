@@ -1219,6 +1219,8 @@ export const en = {
   "needs.list": "Waiting for your answer",
   "needs.approve": "Approve",
   "needs.question": "Question",
+  "needs.termDismiss": "Dismiss",
+  "needs.termInTerminal": "This one changes the agent's own rules or needs typing: answer it in the terminal",
   "needs.checks": "Checks",
   "needs.prFailing": "checks failing on #{n}",
   "side.noBot": "No bot named “{q}”",

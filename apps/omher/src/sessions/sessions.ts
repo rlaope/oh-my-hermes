@@ -50,10 +50,10 @@ import { getHost, type ChatEvent, type ChatInput, type ConvState, type PastChat,
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
 import { folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
-import { ASK_AGENTS, createAskDebounce, screenAsk, screenPicks } from "./term/screenAsk";
+import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, leavesDraft, passiveReport, type KeyHold, type Look } from "./termDeliver";
-import { clearTermAsk, notifyTermAsk, setTermAsk, termAsks } from "./termAsks";
+import { clearTermAsk, notifyTermAsk, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
@@ -192,6 +192,14 @@ const SAID_MAX = 2_048;
 const OUT_MARK_MS = 500;
 /** A terminal agent's screen is read for a dialog at most this often while it prints (termAsks.ts). */
 const ASK_READ_MS = 250;
+/** Answering a dialog from its card: the gap between the arrow keys and Enter (an Enter sent right after an arrow once
+ *  picked the option before it), and how soon after one click another is taken. */
+export const ANSWER_ENTER_MS = 150;
+export const ANSWER_GAP_MS = 1_200;
+
+/** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
+const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o) })) });
+
 
 /** A terminal's new size goes to its program once it has stopped changing for this long. Dragging a window gives
  *  one size per frame (16.7 ms at 60 Hz), so a wait of one frame or less collapses nothing; two frames does, and
@@ -1620,7 +1628,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (seen.confirmIn !== undefined) askTimer = setTimeout(readAsk, seen.confirmIn);
       if (!seen.live || !r) return clearTermAsk(id);
       const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent!, state.agents)}`;
-      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name })) {
+      const m = screenMenu(lines, agent);
+      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name, context: m?.context, menu: m && askMenu(seen.live.kind, m) })) {
         const a = termAsks().find((x) => x.session === id);
         if (a) notifyTermAsk(a);
       }
@@ -2163,6 +2172,69 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const pty = t.hostId!;
     t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>));
     return t.io.write(pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text).then(() => t.rev, () => null);
+  };
+
+  /** When each row's dialog was last answered from its card (ANSWER_GAP_MS). */
+  const answeredAt = new Map<string, number>();
+
+  /** Answer the dialog of session `id`'s Claude Code or Codex from its Needs-you card, on the person's click: `pick`
+   *  is the option clicked (0-based) or "dismiss" (Esc). It reads the screen again first and acts only when the menu
+   *  there is the one the card showed, cursor and all (`menuKey`); otherwise it sends nothing and the card is read
+   *  again. Only a once-only option is answered (term/screenAsk.ts `onceOnly`), and a click within ANSWER_GAP_MS of
+   *  the last one is ignored. It sends the arrow keys from the cursor's row to the option, then, ANSWER_ENTER_MS later
+   *  and only if that menu is still there in the same program, Enter; for Dismiss, Esc. Nothing else, never a digit.
+   *  True: Enter (or Esc) was sent. Nothing else calls this. */
+  const answerTermAsk = async (id: string, menuKey: string, pick: number | "dismiss"): Promise<boolean> => {
+    const t = terms.get(id);
+    const r = rec(id);
+    if (!t || !r || t.hostId === null || t.closed || t.held || t.keyHold?.holding()) return false;
+    const agent = termMarkAgent(r);
+    const look = () => {
+      const term = t.term;
+      const b = term.buffer.active;
+      const lines: string[] = [];
+      for (let y = 0; y < term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
+      const ask = screenAsk(lines, agent);
+      return { ask, menu: ask ? screenMenu(lines, agent) : null };
+    };
+    const now = look();
+    const ask = termAsks().find((a) => a.session === id);
+    if (!now.ask || !now.menu || now.menu.key !== menuKey) {
+      // not the menu the card showed: the card shows what is there now
+      if (!now.ask) clearTermAsk(id);
+      else if (ask) setTermAsk(id, { ...ask, kind: now.ask.kind, title: now.ask.title, options: now.ask.options, context: now.menu?.context, menu: now.menu && askMenu(now.ask.kind, now.menu) });
+      return false;
+    }
+    const at = Date.now();
+    if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;
+    const m = now.menu;
+    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!)) return false;
+    answeredAt.set(id, at);
+    const pty = t.hostId;
+    const run = t.run;
+    const send = (d: string) => {
+      t.rev++;
+      return t.io.write(pty, d);
+    };
+    try {
+      if (pick === "dismiss") {
+        await send("\x1b");
+        return true;
+      }
+      const keys = menuKeys(m.cursor, pick, !!t.raw.modes.applicationCursorKeysMode);
+      if (keys) {
+        await send(keys);
+        await new Promise((res) => setTimeout(res, ANSWER_ENTER_MS));
+        // still the same menu (its cursor may have moved to the pick already) in the same program
+        if (terms.get(id) !== t || t.run !== run || t.closed || t.held || t.hostId !== pty) return false;
+        const again = look().menu;
+        if (!again || again.shape !== m.shape) return false;
+      }
+      await send("\r");
+      return true;
+    } catch {
+      return false;
+    }
   };
 
   /** One look at session `id`'s terminal for a bot prompt's delivery (termDeliver.ts `Look`): whether it takes input,
@@ -2901,6 +2973,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     dropOnTerminal,
     typeAllowed,
     deliverLook,
+    answerTermAsk,
     /** Session `id`'s terminal program runs and takes input now (what `typeAllowed` needs). */
     canType: (id: string): boolean => {
       const t = terms.get(id);
