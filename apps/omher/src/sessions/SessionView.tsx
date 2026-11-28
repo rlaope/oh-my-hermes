@@ -28,7 +28,7 @@ import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { SessionFace } from "./SessionFace";
 import { agentDef, agentLabel, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, termStatus, tildePath, type AgentId, type OpenAs, type SessionRec, type Unseen } from "./agents";
-import { useTermFace } from "./termActivity";
+import { flowing, useTermFace } from "./termActivity";
 import { usePendingRequests } from "./termShare";
 import { pickTitle } from "./titles";
 import { t as tr, tx, type Key } from "../i18n";
@@ -850,7 +850,7 @@ function SessionModel({ rec, options, note }: { rec: SessionRec; options: ModelO
 function TermHeadState({ rec, unseen }: { rec: SessionRec; unseen: Unseen | undefined }) {
   const { act, now } = useTermFace(rec.id, rec.startedAt, true);
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id);
-  const st = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, lastOut: act.progress ? now : act.lastOut }, unseen, now);
+  const st = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowing(act, now) }, unseen);
   const [cls, key]: [string, Key] = st === "busy" ? ["running", "ss.working"] : st === "bell" ? ["running idle needs", "ss.needsYou"] : ["running idle", "ss.ready"];
   const text = tr(key);
   return (

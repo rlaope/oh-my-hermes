@@ -112,6 +112,20 @@ async function out(page: Page, id: string, text: string) {
   expect(await page.evaluate(([p, t]) => (window as any).__omherMockOut(p, t), [p, text] as const)).toBe(true);
 }
 
+/** `text` printed again and again for a second and a half, as a program at work prints (one line is not work). */
+async function work(page: Page, id: string, text: string) {
+  const p = await pty(page, id);
+  await page.evaluate(
+    async ([p, t]) => {
+      for (let n = 0; n < 6; n++) {
+        (window as any).__omherMockOut(p, t);
+        await new Promise((r) => setTimeout(r, 300));
+      }
+    },
+    [p, text] as const,
+  );
+}
+
 const CLEAR = "\x1b[2J\x1b[3J\x1b[H";
 const CLAUDE_SCREEN =
   CLEAR +
@@ -257,7 +271,7 @@ test.describe("shots", () => {
       // BOTS at its top: every bot in view, so no dock
       await expect(page.getByTestId("dock")).toHaveCount(0);
       // output flowing in both CLIs: their arcs turn
-      await out(page, ids.codex, "\x1b[2m• Running\x1b[0m pnpm test payments\r\n");
+      await work(page, ids.codex, "\x1b[2m• Running\x1b[0m pnpm test payments\r\n");
       await out(page, ids.claude, "");
       await expect(page.getByTestId(`session-${ids.codex}`)).toHaveAttribute("data-term-status", "busy");
       await page.mouse.move(900, 600);
@@ -445,7 +459,7 @@ test("reduced motion: the live frame, the status arc, the dock ring and the dock
   await page.setViewportSize({ width: 1280, height: 700 });
   const a = await newTerm(page, "shell", WEB);
   await fg(page, a, "claude");
-  await out(page, a, "Reading src/checkout/cart.ts\r\n");
+  void work(page, a, "Reading src/checkout/cart.ts\r\n").catch(() => undefined);
   await expect(page.getByTestId(`session-${a}`)).toHaveAttribute("data-term-status", "busy");
   // Kami answering, then scrolled out of view: its tile has the running ring
   await mock("mock.manual", { bot: "kami" });
@@ -475,7 +489,7 @@ test("status glyph from the session events: arc while output flows; a CLI's end 
   await open(page);
   const a = await newTerm(page, "codex", WEB);
   const row = page.getByTestId(`session-${a}`);
-  await out(page, a, "• Ran pnpm test\r\n");
+  void work(page, a, "• Ran pnpm test\r\n").catch(() => undefined);
   await expect(row).toHaveAttribute("data-term-status", "busy");
   await expect(row).toHaveAttribute("data-term-status", "idle", { timeout: 6000 });
   await page.locator(".xterm-helper-textarea").last().focus();
@@ -521,7 +535,7 @@ test("folders: collapse persists across a reload; collapsed header shows count a
   await newTerm(page, "codex", WEB);
   const api = page.locator(`[data-testid=term-group][data-cwd="${API}"]`);
   await expect(api.getByTestId("term-group-toggle")).toHaveAttribute("aria-expanded", "true");
-  await out(page, a, "Reading src/routes/orders.ts\r\n");
+  const working = work(page, a, "Reading src/routes/orders.ts\r\n");
   await api.getByTestId("term-group-toggle").click();
   await expect(api).toHaveAttribute("data-collapsed", "true");
   await expect(api.locator(".ss-row")).toHaveCount(0);
@@ -532,6 +546,7 @@ test("folders: collapse persists across a reload; collapsed header shows count a
   // the folder's name keeps its whole line beside the summary (never "api…")
   expect(await api.locator(".tg-n").evaluate((el) => el.scrollWidth <= el.clientWidth)).toBe(true);
   await expect(api.getByTestId("term-group-summary")).toHaveAttribute("data-busy", "true");
+  await working;
   await expect.poll(() => page.evaluate(() => JSON.parse(localStorage.getItem("omher.term.folders") ?? "{}").collapsed)).toEqual([API]);
   await page.waitForTimeout(600);
   await page.reload();

@@ -19,7 +19,7 @@ import { pressToSplit } from "./splitDrag";
 import { groupSessions, setMapHeight, type SplitGroup } from "./splitState";
 import { CARD_MAX_H, CARD_MIN_H, cardText, cellBoxes, cellState, clampCardHeight, defaultCardHeight, elapsedLabel, GRIP_STEP, type CellState, type CellText } from "./splitCard";
 import { usePendingRequests } from "./termShare";
-import { countRender, useTermFace } from "./termActivity";
+import { countRender, flowing, useTermFace } from "./termActivity";
 import { pickTitle } from "./titles";
 import { getSessions } from "./sessions";
 import type { RowAction } from "./SessionsSection";
@@ -55,7 +55,7 @@ const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focuse
   const wrap = useRef<HTMLDivElement>(null);
   const { act, now } = useTermFace(rec.id, rec.startedAt, ticking);
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id);
-  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, lastOut: act.progress ? now : act.lastOut }, unseen, now);
+  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowing(act, now) }, unseen);
   const state: CellState = cellState({ status, asked, background: rec.background });
   const el = state === "work" ? elapsedLabel(act.busySince, true, now) : null;
   // the corner time steps each minute of the streak while output keeps the rest of the face unchanged

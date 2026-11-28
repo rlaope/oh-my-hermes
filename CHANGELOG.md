@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a terminal reads as working only when it works.** Any output used to light a TERMINALS row's spinner, the
+  split card's working edge and its "busy for" time, the status file bots read and keep awake: the echo of your own
+  typing, a redraw when focus moved, the braille stars Codex scatters while it waits and a status line redrawing its
+  clock every second all counted, and held the computer awake. Now output counts only when it draws words (not just
+  escape codes, spaces or braille), keeps coming for most of a second within the last few seconds, is not the echo of
+  a key you pressed in the last second and a half, and is either a log printing new lines or faster than a clock. A
+  build printing steadily still reads as working; a command that prints one line and exits does not flap. A program's
+  own progress report still counts on its own. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 37; `apps/omher/src/sessions/workSignal.ts`)
+
 - **omher: a Claude Code or Codex session's chat shows what was said and done.** In the Plans session view a Claude
   Code chat no longer shows the harness's own lines as the person's words: reminders, slash command blocks, task
   notices and compaction summaries are left out (a tag the person typed or quoted stays), a paste shows its text, and

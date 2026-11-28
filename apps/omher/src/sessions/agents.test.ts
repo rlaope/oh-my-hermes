@@ -317,12 +317,12 @@ describe("splitPaneName", () => {
 describe("a ring is news, a known wait is the warning", () => {
   const term: SessionRec = { id: "t1", agent: "claude", cwd: "/home/k/web-app", startedAt: 1_700_000_000_000, status: "running", view: "terminal", open: "terminal" };
   it("termStatus says news for an unseen ring, never bell", () => {
-    expect(termStatus({ status: "running" }, "bell", 5_000)).toBe("news");
-    expect(termStatus({ status: "running", lastOut: 4_900 }, "bell", 5_000)).toBe("news");
-    expect(termStatus({ status: "exited", exitCode: 0 }, "bell", 5_000)).toBe("ok");
-    expect(termStatus({ status: "running" }, "end", 5_000)).toBeNull();
+    expect(termStatus({ status: "running" }, "bell")).toBe("news");
+    expect(termStatus({ status: "running", busy: true }, "bell")).toBe("news");
+    expect(termStatus({ status: "exited", exitCode: 0 }, "bell")).toBe("ok");
+    expect(termStatus({ status: "running" }, "end")).toBeNull();
     // a progress done nobody saw is the same news on the row
-    expect(termStatus({ status: "running" }, "quiet", 5_000)).toBe("news");
+    expect(termStatus({ status: "running" }, "quiet")).toBe("news");
     expect(isNews("quiet")).toBe(true);
     expect(isNews("bell")).toBe(true);
     expect(isNews("end")).toBe(false);

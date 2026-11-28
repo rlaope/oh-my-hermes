@@ -39,15 +39,14 @@ describe("power busy edges", () => {
 });
 
 describe("what counts as work", () => {
-  const now = 100_000;
-  it("an agent that printed recently, or reports progress, or a bot turn", () => {
-    expect(working([{ agent: true, running: true, lastOut: now - 1_000 }], false, now, 5_000)).toBe(true);
-    expect(working([{ agent: true, running: true, lastOut: now - 6_000 }], false, now, 5_000)).toBe(false);
-    expect(working([{ agent: true, running: true, progress: true }], false, now, 5_000)).toBe(true);
-    expect(working([], true, now, 5_000)).toBe(true);
+  it("an agent that works (termActivity.ts flowing), or a bot turn", () => {
+    expect(working([{ agent: true, running: true, busy: true }], false)).toBe(true);
+    expect(working([{ agent: true, running: true, busy: false }], false)).toBe(false);
+    expect(working([], true)).toBe(true);
+    expect(working([], false)).toBe(false);
   });
-  it("a plain shell printing, or an ended program, is not", () => {
-    expect(working([{ agent: false, running: true, lastOut: now }], false, now, 5_000)).toBe(false);
-    expect(working([{ agent: true, running: false, lastOut: now }], false, now, 5_000)).toBe(false);
+  it("a plain shell working, or an ended program, is not", () => {
+    expect(working([{ agent: false, running: true, busy: true }], false)).toBe(false);
+    expect(working([{ agent: true, running: false, busy: true }], false)).toBe(false);
   });
 });

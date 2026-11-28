@@ -40,7 +40,8 @@ import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
 import { GIVES_ID, learns, ONE_PER_FOLDER, otherInFolder, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
-import { nextBusySince, termActs } from "./termActivity";
+import { flowing, nextBusySince, termActs, type TermAct } from "./termActivity";
+import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
 import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
@@ -1555,6 +1556,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const stopPrompt = t.restore ? onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS)) : null;
     const { cols, rows } = t.term;
     let marked = 0;
+    let beat = 0;
     // this program's pty id once known, and what was drawn of its output before that
     let pty: number | null = null;
     let owed = 0;
@@ -1606,12 +1608,29 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         else io.ack(pty, bytes);
       });
       histOf.get(id)?.touch();
-      // the TERMINALS row's spinner and age: when output last flowed (throttled)
+      // the TERMINALS row's age: when output last flowed (throttled); and whether it works (the row's spinner, keep
+      // awake): a beat when this output draws something (workSignal.ts), looked at once per BEAT_GAP_MS at most, with
+      // the busy streak's start (the split card's elapsed time) kept while it works. One patch for both, and a beat
+      // that leaves it working (or not) as it was wakes no reader: they look again by their own clock (useTermFace),
+      // and a row would otherwise render per beat.
       const now = Date.now();
-      if (!ofChat && now - marked >= OUT_MARK_MS) {
-        marked = now;
-        // the busy streak's start (the split card's elapsed time): kept while output keeps coming, new after a quiet gap
-        termActs.patch(id, { lastOut: now, busySince: nextBusySince(termActs.get(id), now) });
+      if (!ofChat && (now - marked >= OUT_MARK_MS || now - beat >= BEAT_GAP_MS)) {
+        const prev = termActs.get(id);
+        const p: TermAct = {};
+        if (now - marked >= OUT_MARK_MS) {
+          marked = now;
+          p.lastOut = now;
+        }
+        const bytes = now - beat >= BEAT_GAP_MS ? (typeof d === "string" ? utf8.encode(d) : d) : null;
+        let same = true;
+        if (bytes && drawsText(bytes)) {
+          beat = now;
+          p.beats = addBeat(prev.beats, now, printsLines(bytes));
+          const works = flowing({ ...prev, beats: p.beats }, now);
+          if (works) p.busySince = nextBusySince(prev, now);
+          same = works === flowing(prev, now);
+        }
+        if (p.lastOut !== undefined || p.beats) termActs.patch(id, p, p.lastOut === undefined && same);
       }
       if (!ofChat && lineTimer === null) lineTimer = setTimeout(readLine, OUT_MARK_MS);
     };
@@ -1867,6 +1886,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       el.addEventListener(TERM_INPUT_EVENT, () => {
         if (tt.hostId === null || tt.closed || tt.held) return;
         pressed(id, tt);
+        // what the program draws next is the echo of this key, not work (workSignal.ts); focus reports never come here
+        termActs.patch(id, { keyAt: Date.now() });
       });
       // a parked terminal made again: the same options and handlers, at the size it had, where it was
       tt.remake = ({ cols, rows }) => {
