@@ -32,6 +32,7 @@ mod term_share;
 mod this_host;
 mod tray;
 mod voice;
+mod window_state;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -1171,8 +1172,12 @@ pub fn run() {
                 let _ = app.emit(app_menu::CLOSE_EVENT, ());
             }
         })
-        // the window's close hides it while Settings › General says so (tray.rs)
-        .on_window_event(tray::window_event)
+        // the main window's frame is saved as it moves (window_state.rs), and its close first saves it, then hides
+        // it while Settings › General says so (tray.rs)
+        .on_window_event(|window, event| {
+            window_state::window_event(window, event);
+            tray::window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             bridge_url,
             bridge_status,
@@ -1260,6 +1265,8 @@ pub fn run() {
             disk::disk_watch
         ])
         .setup(|app| {
+            // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
+            window_state::make_main(app.handle(), user_home().ok())?;
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
             #[cfg(target_os = "linux")]
             if let Some(w) = app.get_webview_window("main") {
@@ -1334,6 +1341,10 @@ pub fn run() {
         #[cfg(target_os = "macos")]
         if let RunEvent::Reopen { .. } = event {
             tray::show_main(handle);
+        }
+        // quitting saves the main window's frame once more (window_state.rs)
+        if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+            window_state::flush(handle);
         }
         if let RunEvent::Exit = event {
             if let Some(power) = handle.try_state::<power::Power>() {

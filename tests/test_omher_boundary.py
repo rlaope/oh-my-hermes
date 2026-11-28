@@ -439,6 +439,13 @@ RULES = (
     "It opens and reads no file, runs no program and deletes nothing. The page hears `disk-level`",
     "Quitting is always explicit: tray Quit, ⌘Q / the app menu Quit, or the updater's restart, and each goes through the"
     " one exit path that stops every pty and the bridge. If no tray icon can be made, the close quits.",
+    "omher also keeps where and how big the main window was, in one file, `~/.omher/window.json`, which only the desktop"
+    " shell writes:",
+    "and nothing about what the window shows. It is written owner-only (0600 on macOS and Linux) through a new temporary"
+    " file renamed into place,",
+    "The shell reads it once, to make the window: a missing file, a symlink, a file over 4096 bytes, bad JSON, another"
+    " version, a wrong type, an unknown key or a number out of range reads as no file, and the window opens as before.",
+    "The saved corner is used only when the window's centre lies on a display connected now;",
     "omher holds one OS assertion against idle system sleep: `PreventUserIdleSystemSleep` on macOS, `ES_SYSTEM_REQUIRED`"
     " on Windows, nothing on Linux.",
     "It never prevents lid-close sleep or display sleep, needs no privilege, and the page sends edges only.",
@@ -828,7 +835,8 @@ class DocPins(unittest.TestCase):
         # through the person's own `gh` / `glab`, a fixed read-only argv, no token; Linear only as a config check); 34: rule
         # 34 (a TERMINALS session's owner-only status file under ~/.omher/terminals and its inbox, which only shows rule
         # 11's card); 35: rule 35 (one free-space statistic of the home volume a minute, `disk-level`, deletes
-        # nothing); 36: rule 36 (the window's close hides to the tray, quitting stays explicit); 37: rule 37 (keep
+        # nothing); 36: rule 36 (the window's close hides to the tray, quitting stays explicit; the main window's frame in
+        # one shell-written ~/.omher/window.json, checked on read); 37: rule 37 (keep
         # awake: one idle-sleep assertion while agents work); 38: rule 38 (a program's OSC 52 copy to the clipboard,
         # copy only, never a read, off in Settings › Terminal); 39: rule 39 (a bot whose gateway went away without
         # omher restarting it is looked for through Hermes' own discovery, which starts nothing, and attached again
@@ -4135,6 +4143,36 @@ class DiskTrayAndKeepAwake(unittest.TestCase):
         self.assertIn("api.prevent_close()", tray)
         self.assertIn("OnClose::Hide", tray)
         self.assertIn("Item::Quit => app.exit(0)", tray)
+
+    def test_the_window_frame_is_one_checked_file_only_the_shell_writes(self) -> None:
+        import json
+
+        state = (SHELL / "window_state.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn('home.join(".omher").join("window.json")', state)
+        self.assertIn("pub const MAX_FILE: u64 = 4096;", state)
+        self.assertIn("#[serde(deny_unknown_fields)]", state)
+        self.assertIn("symlink_metadata(&path)", state)
+        self.assertIn(".take(MAX_FILE + 1)", state)
+        self.assertIn("open.mode(0o600);", state)
+        self.assertIn("open.write(true).create_new(true);", state)
+        self.assertIn("std::fs::rename(&tmp, &path)", state)
+        # the only file write is that rename of its own temp file; it runs nothing and deletes nothing else
+        for bad in ("Command::new(", "remove_dir", "fs::write("):
+            self.assertNotIn(bad, state, bad)
+        # every removal is of its own temp file
+        self.assertEqual(state.count("std::fs::remove_file("), state.count("std::fs::remove_file(&tmp)"))
+        # no other shell module names the file
+        others = [p.name for p in SHELL.glob("*.rs") if p.name != "window_state.rs"
+                  and "window.json" in p.read_text(encoding="utf-8")]
+        self.assertEqual(others, [])
+        # the window is made by the shell from the saved frame, not by the config and moved afterwards
+        conf = json.loads(TAURI_CONF.read_text(encoding="utf-8"))
+        self.assertEqual([w.get("create") for w in conf["app"]["windows"]], [False])
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("window_state::make_main(app.handle(), user_home().ok())?;", lib)
+        # its close saves the frame before tray.rs hides the window
+        self.assertIn("window_state::window_event(window, event);\n            tray::window_event(window, event);", lib)
+        self.assertIn("RunEvent::ExitRequested { .. } | RunEvent::Exit = event {\n            window_state::flush(handle);", lib)
 
     def test_keep_awake_is_an_idle_sleep_assertion_released_on_quit(self) -> None:
         power = (SHELL / "power.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
