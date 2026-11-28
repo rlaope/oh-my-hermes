@@ -697,6 +697,7 @@ fn push_tail(tail: &Mutex<Vec<String>>, line: String) {
 
 /// The ONE place a process is started for peers: `ssh` with the argv from [`ssh_args`].
 fn spawn_ssh(args: &[String]) -> std::io::Result<Child> {
+    crate::session_end::may_start().map_err(std::io::Error::other)?; // nothing new starts while omher is quitting
     let mut cmd = Command::new("ssh");
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     no_console_window(&mut cmd);

@@ -21,6 +21,7 @@ mod power;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
+mod session_end;
 mod session_files;
 mod sessions;
 mod setup;
@@ -1131,6 +1132,10 @@ async fn remote_status(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, 
 
 /// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
 /// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
+/// Windows: called first in `main` (session_end.rs).
+#[cfg(windows)]
+pub use session_end::fail_critical_errors;
+
 pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.get(1)?.to_str()? != claude_usage::RELAY_FLAG {
         return None;
@@ -1257,7 +1262,9 @@ pub fn run() {
             power_busy,
             window_prefs,
             term_link::term_link_take,
-            disk::disk_watch
+            disk::disk_watch,
+            session_end::session_end_state,
+            session_end::session_end_saved
         ])
         .setup(|app| {
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
@@ -1324,6 +1331,9 @@ pub fn run() {
                 sessions: Sessions::new(),
                 chats: ChatSessions::new(),
             });
+            // Windows: the end-session query and its cancel, which Tauri does not report (session_end.rs)
+            #[cfg(windows)]
+            session_end::listen(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -1335,7 +1345,14 @@ pub fn run() {
         if let RunEvent::Reopen { .. } = event {
             tray::show_main(handle);
         }
+        // a quit: the page saves first (tray Quit) and nothing new starts from here on (session_end.rs)
+        if let RunEvent::ExitRequested { code, api, .. } = &event {
+            if session_end::exit_requested(handle, *code) {
+                api.prevent_exit();
+            }
+        }
         if let RunEvent::Exit = event {
+            session_end::exiting();
             if let Some(power) = handle.try_state::<power::Power>() {
                 power.quit();
             }

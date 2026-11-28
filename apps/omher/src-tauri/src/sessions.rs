@@ -1032,6 +1032,7 @@ impl Sessions {
     where
         F: FnMut(Output) + Send + 'static,
     {
+        crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }

@@ -69,6 +69,7 @@ fn is_program(p: &Path) -> bool {
 /// handed the window off (or exited).
 pub fn open_terminal(cwd: &str) -> Result<(), String> {
     let dir = folder(cwd)?;
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let os = Os::current();
     let dirs = search_dirs(&host_env, os);
     let desk = Desk::current();
