@@ -33,6 +33,8 @@ zeroize = "1"
 # Continue a past conversation: one key per folder in NFC, and a Claude Code project folder's slug from the cwd's NFC
 # and NFD forms (past_chats.rs); already in the tree via tauri (url's IDNA), with only the baked data it uses there
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
+# Cancel stops the update download task (updates.rs: its abort handle); already in the tree via tauri
+tokio = { version = "1", default-features = false }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

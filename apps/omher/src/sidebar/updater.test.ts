@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { percent, relaunchOrWait, RESTART_WAIT_MS, retryDelay, shortError, updateHost, watchForUpdates, type PendingUpdate } from "./updater";
+import { installAndRestart, percent, relaunchOrWait, RESTART_WAIT_MS, retryDelay, shortError, updateHost, watchForUpdates, type PendingUpdate } from "./updater";
 
 describe("updater helpers", () => {
   it("rounds progress down and caps it at 100", () => {
@@ -30,7 +30,7 @@ let doc: EventTarget & { visibilityState: string };
 
 function open(answers: Answer[], paused: () => boolean = () => false) {
   const left = [...answers];
-  const update = (version: string): PendingUpdate => ({ version, install: async () => {} });
+  const update = (version: string): PendingUpdate => ({ version, download: async () => {}, cancel: async () => {}, install: async () => {}, later: async () => {} });
   const win = Object.assign(new EventTarget(), {
     __omherUpdateHost: {
       check: async () => {
@@ -279,5 +279,88 @@ describe("a restart that does not happen", () => {
     stop();
     await vi.advanceTimersByTimeAsync(1000);
     expect(stuck).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("Restart to update saves what is open before anything that can end omher", () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  /** Records the order; `install` is "returns" (macOS, Linux), "exits" (Windows: the process ends inside it) or "fails". */
+  const stand = (install: "returns" | "exits" | "fails") => {
+    const log: string[] = [];
+    const update = {
+      install: () => {
+        log.push("install");
+        if (install === "exits") return new Promise<void>(() => {}); // the process is gone: nothing after this runs
+        return install === "fails" ? Promise.reject(new Error("permission denied")) : Promise.resolve();
+      },
+    };
+    const host = { relaunch: async () => void log.push("relaunch") };
+    const keep = {
+      saveAndHold: () => {
+        log.push("save");
+        return () => log.push("release");
+      },
+      save: () => log.push("save"),
+    };
+    return { log, update, host, keep };
+  };
+
+  it("Windows: the save comes first, because the install ends the process inside the call", async () => {
+    const { log, update, host, keep } = stand("exits");
+    void installAndRestart(update, host, keep, vi.fn(), 100);
+    await vi.advanceTimersByTimeAsync(1000);
+    // the old order (install, then save and relaunch) never saved here
+    expect(log).toEqual(["save", "install"]);
+  });
+
+  it("macOS and Linux: save and hold, install, let go, then one restart attempt that saves again", async () => {
+    const { log, update, host, keep } = stand("returns");
+    const stuck = vi.fn();
+    await installAndRestart(update, host, keep, stuck, 100);
+    expect(log).toEqual(["save", "install", "release", "save", "relaunch"]);
+    await vi.advanceTimersByTimeAsync(100);
+    expect(stuck).toHaveBeenCalledTimes(1);
+  });
+
+  it("a failed install lets go of the hold, never relaunches, and says why", async () => {
+    const { log, update, host, keep } = stand("fails");
+    const stuck = vi.fn();
+    await expect(installAndRestart(update, host, keep, stuck, 100)).rejects.toThrow("permission denied");
+    expect(log).toEqual(["save", "install", "release"]);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(stuck).not.toHaveBeenCalled();
+  });
+});
+
+describe("the shell's side of a download", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("checks through the plugin, then downloads, cancels, installs and defers through the shell's own commands", async () => {
+    const sent: [string, Record<string, unknown>][] = [];
+    let cb = 0;
+    const invoke = async (cmd: string, args: Record<string, unknown>) => {
+      sent.push([cmd, args]);
+      if (cmd === "plugin:updater|check") return { rid: 7, currentVersion: "1.2.4", version: "1.2.5", rawJson: {} };
+      if (cmd === "update_held") return null;
+      if (cmd === "update_mode") return "full";
+      return null;
+    };
+    vi.stubGlobal("window", { __TAURI_INTERNALS__: { invoke, transformCallback: () => ++cb } });
+    const host = updateHost()!;
+    expect(await host.held()).toBeNull();
+    expect(await host.mode()).toBe("full");
+    expect(await host.failed()).toBeNull();
+    const u = (await host.check())!;
+    expect(u.version).toBe("1.2.5");
+    await u.download(() => {});
+    await u.cancel();
+    await u.later();
+    await u.install();
+    expect(sent.map(([cmd]) => cmd)).toEqual(["update_held", "update_mode", "update_failed", "plugin:updater|check", "update_download", "update_cancel", "update_at_quit", "update_install"]);
+    // the download names the plugin's own resource for the update it found; nothing else reaches the network
+    expect(sent.find(([cmd]) => cmd === "update_download")![1].rid).toBe(7);
+    expect(sent.some(([cmd]) => cmd.includes("download_and_install"))).toBe(false);
   });
 });

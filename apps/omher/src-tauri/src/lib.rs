@@ -34,6 +34,7 @@ mod term_link;
 mod term_share;
 mod this_host;
 mod tray;
+mod updates;
 mod voice;
 mod window_state;
 
@@ -229,7 +230,7 @@ async fn install_engine(shell: State<'_, Shell>, on_event: Channel<InstallEvent>
     outcome
 }
 
-fn user_home() -> Result<PathBuf, String> {
+pub(crate) fn user_home() -> Result<PathBuf, String> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -1232,13 +1233,15 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        // In-app updates: the UI checks the fixed GitHub endpoint in tauri.conf.json and installs only a
-        // build signed with the key whose public half is pinned there; process restarts into it.
+        // In-app updates: the UI checks the fixed GitHub endpoint in tauri.conf.json; updates.rs downloads and holds a
+        // build signed with the key whose public half is pinned there and installs it on Restart or at Quit.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_menu_event(|app, event| {
             if app_menu::is_close(event.id().as_ref()) {
                 let _ = app.emit(app_menu::CLOSE_EVENT, ());
+            } else if app_menu::is_check_updates(event.id().as_ref()) {
+                let _ = app.emit(app_menu::CHECK_UPDATES_EVENT, ());
             }
         })
         // the main window's frame is saved as it moves (window_state.rs), and its close first saves it, then hides
@@ -1334,7 +1337,14 @@ pub fn run() {
             window_prefs,
             term_link::term_link_take,
             disk::disk_watch,
-            cpu::cpu_watch
+            cpu::cpu_watch,
+            updates::update_download,
+            updates::update_cancel,
+            updates::update_at_quit,
+            updates::update_held,
+            updates::update_install,
+            updates::update_mode,
+            updates::update_failed
         ])
         .setup(|app| {
             // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
@@ -1372,6 +1382,7 @@ pub fn run() {
             app.manage(cpu::Cpu::start(app.handle().clone()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
+            app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
             if let Err(e) = tray::build(app.handle()) {
                 // no tray (a Linux desktop without one): the close quits, as before
@@ -1421,23 +1432,33 @@ pub fn run() {
             window_state::flush(handle);
         }
         if let RunEvent::Exit = event {
-            if let Some(power) = handle.try_state::<power::Power>() {
-                power.quit();
-            }
-            if let Some(shell) = handle.try_state::<Shell>() {
-                shell.sessions.close_all();
-                shell.chats.close_all();
-                shell.logins.cancel_all();
-                shell.peers.stop_all();
-                shell.remote.stop();
-                shell.bridge.stop();
-            }
-            // the sessions are gone: so are the status files bots read
-            if let Ok(home) = user_home() {
-                let _ = term_share::prune(&home, &[]);
+            quit_cleanup(handle);
+            // last, now that no pty and no bridge runs: the update the person chose Later for (updates.rs)
+            if let Some(updates) = handle.try_state::<updates::Updates>() {
+                updates.install_at_quit();
             }
         }
     });
+}
+
+/// What every quit does (rule 36): stop every pty, chat, sign-in, peer link and the bridge. The exit path runs it, and
+/// so does Restart to update on Windows, where the updater's install ends the process inside its own call.
+pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
+    if let Some(power) = handle.try_state::<power::Power>() {
+        power.quit();
+    }
+    if let Some(shell) = handle.try_state::<Shell>() {
+        shell.sessions.close_all();
+        shell.chats.close_all();
+        shell.logins.cancel_all();
+        shell.peers.stop_all();
+        shell.remote.stop();
+        shell.bridge.stop();
+    }
+    // the sessions are gone: so are the status files bots read
+    if let Ok(home) = user_home() {
+        let _ = term_share::prune(&home, &[]);
+    }
 }
 
 #[cfg(test)]

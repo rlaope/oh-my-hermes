@@ -1,7 +1,8 @@
 // An update whose restart does not happen. No Tauri here: `window.__omherUpdateHost` stands in for the shell's
 // updater, and its relaunch never ends the page (as when the shell refuses or loses the restart). The page waits
 // (`window.__omherRestartWaitMs`, short here), then shows "Waiting to restart" with Restart again / Later.
-// Restart again relaunches without installing again and saves what is open first, every time.
+// Restart again relaunches without installing again and saves what is open first, every time; the install itself
+// comes right after a save too.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -27,16 +28,25 @@ async function stub(page: Page, relaunch: "resolve" | "reject", theme: "dark" | 
           calls.push("check");
           return {
             version: "0.2.4",
-            install: async (onProgress: (p: { done: number; total: number | null }) => void) => {
-              calls.push("install");
+            download: async (onProgress: (p: { done: number; total: number | null }) => void) => {
+              calls.push("download");
               onProgress({ done: 1000, total: 1000 });
             },
+            cancel: async () => {},
+            install: async () => {
+              calls.push("install");
+            },
+            later: async () => {},
           };
         },
         relaunch: async () => {
           calls.push("relaunch");
           if (relaunch === "reject") throw new Error("restart refused");
         },
+        held: async () => null,
+        version: async () => "0.2.3",
+        mode: async () => "full",
+        failed: async () => null,
       };
     },
     { relaunch, theme },
@@ -47,12 +57,15 @@ const calls = (page: Page) => page.evaluate(() => (window as unknown as { __updC
 /** The calls without the snapshot writes the app makes on its own, and whether a save came right before each relaunch. */
 const sequence = async (page: Page) => {
   const all = await calls(page);
-  const savedFirst = all.every((c, i) => c !== "relaunch" || all[i - 1] === "save");
+  const savedFirst = all.every((c, i) => (c !== "relaunch" && c !== "install") || all[i - 1] === "save");
   return { ops: all.filter((c) => c !== "save"), savedFirst };
 };
 
 async function installAndWait(page: Page) {
   await page.goto("/");
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
   await page.getByTestId("update-btn").click();
   await page.getByTestId("update-go").click();
   await expect(page.getByTestId("update-waiting")).toBeVisible();
@@ -71,12 +84,12 @@ test("a restart that does not happen: Waiting to restart, then Restart again rel
   await expect(page.getByTestId("update-waiting")).toContainText("omher 0.2.4 is installed, but omher has not restarted yet.");
   await expect(page.getByTestId("update-restart-again")).toHaveText("Restart again");
   await expect(page.getByTestId("update-later")).toHaveText("Later");
-  expect(await sequence(page)).toEqual({ ops: ["check", "install", "relaunch"], savedFirst: true });
+  expect(await sequence(page)).toEqual({ ops: ["check", "download", "install", "relaunch"], savedFirst: true });
 
   await page.getByTestId("update-restart-again").click();
   await expect(page.getByTestId("update-progress")).toHaveText("Restarting…");
   await expect(page.getByTestId("update-waiting")).toBeVisible();
-  expect(await sequence(page)).toEqual({ ops: ["check", "install", "relaunch", "relaunch"], savedFirst: true });
+  expect(await sequence(page)).toEqual({ ops: ["check", "download", "install", "relaunch", "relaunch"], savedFirst: true });
 });
 
 test("a refused restart waits too; Later closes the card and the button restarts later, never installing again", async ({ page }) => {
@@ -91,7 +104,7 @@ test("a refused restart waits too; Later closes the card and the button restarts
   await expect(page.getByTestId("update-confirm")).toBeVisible();
   await page.getByTestId("update-go").click();
   await expect(page.getByTestId("update-waiting")).toBeVisible();
-  expect(await sequence(page)).toEqual({ ops: ["check", "install", "relaunch", "relaunch"], savedFirst: true });
+  expect(await sequence(page)).toEqual({ ops: ["check", "download", "install", "relaunch", "relaunch"], savedFirst: true });
 });
 
 test("screenshots: Waiting to restart in dark and light", async ({ page }) => {

@@ -53,6 +53,18 @@ All notable changes will be documented here.
   own progress report still counts on its own. Ideas from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 37; `apps/omher/src/sessions/workSignal.ts`)
 
+- **omher: take an update when it suits you.** "Update to 1.2.5" now opens Download, Later and Skip this version;
+  nothing downloads by itself. A download shows its MB and percent and can be cancelled; once it is downloaded and
+  verified the button reads "Restart to update", which asks first as before. Later instead installs it when you quit
+  omher, after every terminal and the bridge have stopped (a window close that only hides omher does not count).
+  Skip this version is kept on this computer until a newer one comes out. Settings › General has Check for updates,
+  as does the macOS app menu: it says "omher is up to date" or what it found, or why the check failed. A failed
+  download or install says why in one line, with Retry and a link to the release page, and the first launch after an
+  update says "Updated to <version>". On Windows an update no longer loses what was open: it is now saved before the
+  installer takes over, where before the installer ended omher before the save. Ideas from 2rami/kasaterm (MIT), code
+  written fresh. (`docs/OMHER-BOUNDARY.md` rule 20; `apps/omher/src/sidebar/updateFlow.ts`,
+  `apps/omher/src-tauri/src/updates.rs`)
+
 - **omher: the update prompt names only work a restart would break, and keeps it current.** It used to list every
   running session, idle or not. Now it names agents that are working, agents waiting on you (an open approval or
   question, a bot's request to type into a terminal), sessions with work in the background, and a Shell that runs a
