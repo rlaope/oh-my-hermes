@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: search in Settings.** A field at the top of the Settings list finds pages and the settings on them (a
+  Terminal font row, Notifications, a bot's Persona, a keyboard shortcut) by their names and by extra words in your
+  language and in English ("dark mode", "글꼴", "clipboard"). Spaces and letter case do not matter, so "다크 모드" and
+  "다크모드" find the same row. While it holds a query its results replace the list, best match first: the exact name,
+  then names that start with or hold the query, then matches through the page name, then through the extra words.
+  Arrow keys move through them and Enter opens one, which scrolls to its row and lights it for a moment; Escape
+  clears the field; ⌘F (Ctrl+F) jumps to it while Settings is in use, never from a terminal or the chat. Only rows
+  this computer shows are offered (Option as Meta on macOS only, Change server in server mode only). The Bots page
+  keeps its own filter. Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/src/settings/search.ts`)
+
 - **omher: the window opens where and how big it was left.** omher remembers the main window's position, size and
   whether it was maximised (and full screen, on Windows and Linux) and opens that way next time, made at that spot
   rather than opened at the default and moved, so a size meant for a large display is not cut to the built-in one.
