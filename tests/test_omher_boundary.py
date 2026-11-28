@@ -46,6 +46,15 @@ RULES = (
     " gets one.",
     "No shell source is built from any element. Not as root, not on Windows, not for another uid, not when a reported"
     " cwd is gone.",
+    # rule 58: a TERMINALS Claude Code or Codex's own words about its state: one fixed read-only list, a bounded tail
+    "For a Claude Code row the shell runs one more fixed read-only command of the person's own CLI, `claude agents"
+    " --json`: the allow-listed `claude` as a session of it starts, nothing on stdin, stopped after 3 seconds,",
+    "at most once per Claude home per 4 seconds and shared by every row; nothing runs while no such row exists.",
+    "its last 32 KB, then 256 KB, then 2 MB when the smaller window holds no line that decides, and only when the"
+    " file's size or modification time changed since it was last read.",
+    "nothing is written to them, to the CLI's home or anywhere else, and nothing is sent off the computer.",
+    "What leaves the shell is only the turn's state (`open`, `done` or `stopped`), an API error's kind (`limit`,"
+    " `auth`, `transient` or `other`) and its text on one line of at most 120 characters,",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
@@ -912,9 +921,13 @@ class DocPins(unittest.TestCase):
         # 57: rule 57 (a failed step's `tool.end` carries the masked end of the result Hermes' own `tool.complete` gave,
         # at most 400 lines and 16 KB, none for a success, an empty result or a browser or computer step; a peer's is
         # clipped and masked again; drawn as elements, kept in memory only; a step block's copy writes only its text).
+        # 58: rule 58 (a TERMINALS Claude Code or Codex's state from its own words: one fixed read-only
+        # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
+        # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
+        # reason, a model name and an mtime leave the shell; nothing written or sent).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 57, len(rules))
+        self.assertTrue(6 <= len(rules) <= 58, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1002,9 +1015,10 @@ class TheOneInstaller(unittest.TestCase):
         # runs the person's own `gh` / `glab` with a fixed read-only argv (rule 33); claude_usage.rs is the status line
         # relay, which runs the person's own Claude Code status line command as Claude Code would (rule 17);
         # program_resume.rs `exec_command` runs, under `omher --resume-exec`, a program a TERMINALS Shell row's program
-        # asked to be restarted, each element one argument and no shell (rule 55).
+        # asked to be restarted, each element one argument and no shell (rule 55); agent_state.rs runs the allow-listed
+        # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -1907,8 +1921,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # folder_open.rs opens the system terminal in a session's folder with no command (rule 30); peers.rs starts the
         # person's own `ssh` with a fixed argv (rule 31); tasks.rs runs `gh` / `glab` read-only (rule 33);
         # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17);
-        # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55);
+        # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -2285,12 +2300,12 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         sign-in argv), in hermes_auth.rs (rule 23's terminal), in folder_open.rs (rule 30's terminal in a session's
         folder), in peers.rs (rule 31's `ssh`), in tasks.rs (rule 33's read-only `gh` / `glab`) and in claude_usage.rs
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
-        55's `omher --resume-exec`, a Shell row's resumed program with each element one argument); `spawn_command`
-        only in sessions.rs."""
+        55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
+        (rule 58's read-only `claude agents --json`); `spawn_command` only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -2652,6 +2667,23 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
             self.assertIn(word, prod, word)
         for word in ("Command::new", "kill(", "TcpStream", "reqwest"):
             self.assertNotIn(word, prod, word)
+
+    def test_terminal_agent_state_runs_one_fixed_read_and_writes_nothing(self) -> None:
+        # rule 58: `claude agents --json` (the allow-listed claude, nothing on stdin, a 3 s stop, a 4 s cache per home)
+        # and the conversation file's tail in three bounded windows; nothing written, nothing sent
+        state = self._read("src-tauri", "src", "agent_state.rs").split("#[cfg(test)]", 1)[0]
+        self.assertEqual(state.count("Command::new("), 1)
+        self.assertIn('cmd.args(rest).arg("agents").arg("--json").stdin(Stdio::null())', state)
+        self.assertIn('crate::sessions::launch_for("claude")', state)
+        self.assertIn("pub const LIST_KEEP: Duration = Duration::from_secs(4);", state)
+        self.assertIn("pub const LIST_TIMEOUT: Duration = Duration::from_secs(3);", state)
+        self.assertIn("pub const TAIL_WINDOWS: [u64; 3] = [32 * 1024, 256 * 1024, 2 * 1024 * 1024];", state)
+        self.assertIn("pub const REASON_MAX: usize = 120;", state)
+        self.assertIn("crate::past_chats::inside(root, &found)", state)
+        for word in ("fs::write", "OpenOptions", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
+            self.assertNotIn(word, state, word)
+        lib = self._read("src-tauri", "src", "lib.rs")
+        self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
 
     def test_program_resume_token_and_exec(self) -> None:
         sessions = self._read("src-tauri", "src", "sessions.rs")

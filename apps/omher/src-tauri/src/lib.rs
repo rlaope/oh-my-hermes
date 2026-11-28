@@ -1,4 +1,5 @@
 mod accounts;
+mod agent_state;
 mod acp_agents;
 mod acp_chat;
 mod agent_chat;
@@ -986,6 +987,23 @@ async fn claude_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<
         .map_err(|e| e.to_string())?
 }
 
+/// What the Claude Code or Codex in front of each asked TERMINALS row is doing, from the CLI's own words (rule 58):
+/// Claude Code's list of its sessions (`claude agents --json`, at most once per Claude home per 4 s) and the tail of
+/// the row's own conversation file, both in the home of the account that row's session runs with. The page sends
+/// only pty ids, the CLI's name, the conversation id it holds and whether the list may be asked; a status word, a
+/// wait kind, the turn's state, an error's kind and text (120 characters), a question flag, a model name and the
+/// file's mtime come back.
+#[tauri::command]
+async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        Ok(agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
 /// session continues it (rule 30): `exists`, `absent`, or `unknown`, in the home of the account it runs with
 /// (`account`). Only names are looked at. An account whose folder is gone, or a home that cannot be read, is
@@ -1288,6 +1306,7 @@ pub fn run() {
             session_open_terminal,
             past_chats_list,
             conversation_state,
+            agent_state,
             codex_conversation,
             claude_conversation,
             agy_conversation,

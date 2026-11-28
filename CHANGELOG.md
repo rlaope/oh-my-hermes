@@ -4,6 +4,23 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
+  to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
+  from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow
+  the CLI's own words: Claude Code's list of its sessions (`claude agents --json`, read-only, at most once per Claude
+  home every 4 s, only while such a row runs) and the end of the conversation file the row holds (read only when it
+  changed). The row is working (the spinner), waiting for an approval or an answer (the amber needs-you mark, and the
+  wait joins Needs you even when the dialog cannot be read off the screen), done (the quiet green check), limited
+  ("Limited until Nov 30 at 5pm" on its second line, the reset time kept), signed out ("Signed out: sign in again")
+  or stopped on an error (the CLI's own words). The screen's dialogs still decide where the CLI says nothing, and
+  output that means work can still show it working; for 4 s after Enter the turn counts as started, a turn with no
+  sign of life for 6 s counts as over, and "done" waits 5 s. Notifications: a wait only the CLI's words reveal rings
+  once, as a dialog does; a finished turn, a limit, a lost login, an error and a retry ring nothing new. The update
+  prompt names a row waiting on a dialog as waiting. A Claude Code or Codex row's model,
+  read from its conversation, is kept with the session so the account switch's model-scoped limits count TERMINALS
+  sessions too. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 58;
+  `apps/omher/src-tauri/src/agent_state.rs`, `apps/omher/src/sessions/agentState.ts`)
+
 - **omher: search in Settings.** A field at the top of the Settings list finds pages and the settings on them (a
   Terminal font row, Notifications, a bot's Persona, a keyboard shortcut) by their names and by extra words in your
   language and in English ("dark mode", "글꼴", "clipboard"). Spaces and letter case do not matter, so "다크 모드" and

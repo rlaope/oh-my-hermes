@@ -1,0 +1,29 @@
+[
+  {
+    "id": "c0ffee00",
+    "cwd": "/home/person/code/sprites",
+    "kind": "background",
+    "startedAt": 1789458761869,
+    "sessionId": "c0ffee00-1234-4abc-9def-000000000001",
+    "name": "background task",
+    "state": "blocked"
+  },
+  {
+    "pid": 41001,
+    "cwd": "/home/person/code",
+    "kind": "interactive",
+    "startedAt": 1795747641548,
+    "sessionId": "11111111-2222-4333-8444-555555555555",
+    "name": "code-b7",
+    "status": "busy"
+  },
+  {
+    "pid": 41002,
+    "cwd": "/home/person/code/web-app",
+    "kind": "interactive",
+    "startedAt": 1795793022725,
+    "sessionId": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee",
+    "name": "web-app-80",
+    "status": "busy"
+  }
+]
