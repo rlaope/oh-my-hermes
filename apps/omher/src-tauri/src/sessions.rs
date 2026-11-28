@@ -976,9 +976,11 @@ struct FgWatch {
     every: Duration,
     /// ...and at least this often without
     idle: Duration,
-    on_change: Box<dyn FnMut(Option<&'static str>) + Send>,
+    on_change: Box<dyn FnMut(Option<&'static str>, bool) + Send>,
     probe: crate::fg::Probe,
     last: Option<&'static str>,
+    /// the last look found a program other than the session's own in front (a command its shell runs)
+    other: bool,
     /// [`Out::io`] at the last probe, and when that was (`None`: not probed yet)
     io: u64,
     probed: Option<Instant>,
@@ -1259,8 +1261,10 @@ impl Sessions {
     }
 
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or
-    /// `None`: a shell, any other program) only when it differs from the last one it got; it starts from `None`. The
-    /// watch ends when the session ends or is closed, handing on `None` then if an agent was shown.
+    /// `None`: a shell, any other program) and whether any program other than the session's own is in front
+    /// ([`crate::fg::Probe::other`]: a command its shell runs, an agent too), only when either differs from the last it
+    /// got; it starts from `(None, false)`. The watch ends when the session ends or is closed, handing on `(None, false)`
+    /// then if it had handed on anything else.
     ///
     /// One thread (`omher-fg`) watches every session; it starts with the first watch and ends when none is left. It
     /// wakes every `every` and looks at a session's foreground process only when its terminal had output or input since
@@ -1270,9 +1274,9 @@ impl Sessions {
     /// process groups (unix) or the programs' pids (Windows); processes are read outside it.
     pub fn watch_foreground<F>(self: &Arc<Self>, id: u32, every: Duration, on_change: F)
     where
-        F: FnMut(Option<&'static str>) + Send + 'static,
+        F: FnMut(Option<&'static str>, bool) + Send + 'static,
     {
-        let w = FgWatch { id, every, idle: every * FG_IDLE_TICKS, on_change: Box::new(on_change), probe: crate::fg::Probe::default(), last: None, io: 0, probed: None };
+        let w = FgWatch { id, every, idle: every * FG_IDLE_TICKS, on_change: Box::new(on_change), probe: crate::fg::Probe::default(), last: None, other: false, io: 0, probed: None };
         let mut inbox = self.fg.lock().unwrap();
         inbox.pending.push(w);
         if !inbox.running {
@@ -1304,8 +1308,9 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
         s.fg_stats.threads.fetch_add(1, Ordering::SeqCst);
     }
     let mut watches: Vec<FgWatch> = Vec::new();
-    // (the session ended or is gone, else its foreground pid and its I/O count), per watch, read under the lock
-    let mut seen: Vec<Option<(Option<u32>, u64)>> = Vec::new();
+    // (the session ended or is gone, else its foreground pid, its own program's pid and its I/O count), per watch, read
+    // under the lock
+    let mut seen: Vec<Option<(Option<u32>, Option<u32>, u64)>> = Vec::new();
     loop {
         let Some(s) = sessions.upgrade() else { break };
         {
@@ -1328,17 +1333,17 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
         {
             let g = s.live.lock().unwrap();
             seen.extend(watches.iter().map(|w| match g.get(&w.id) {
-                Some(l) if !l.exited.load(Ordering::SeqCst) => Some((l.foreground(), l.out.io.load(Ordering::Relaxed))),
+                Some(l) if !l.exited.load(Ordering::SeqCst) => Some((l.foreground(), l.pid, l.out.io.load(Ordering::Relaxed))),
                 _ => None,
             }));
         }
         let now = Instant::now();
         let mut i = 0;
         for at in seen.iter() {
-            let Some((pid, io)) = *at else {
+            let Some((pid, own, io)) = *at else {
                 let mut gone = watches.remove(i);
-                if gone.last.is_some() {
-                    (gone.on_change)(None);
+                if gone.last.is_some() || gone.other {
+                    (gone.on_change)(None, false);
                 }
                 continue;
             };
@@ -1357,17 +1362,19 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
             #[cfg(test)]
             s.fg_stats.probes.fetch_add(1, Ordering::SeqCst);
             let agent = pid.and_then(|p| w.probe.agent(p));
-            if agent != w.last {
+            let other = w.probe.other(pid, own);
+            if agent != w.last || other != w.other {
                 w.last = agent;
-                (w.on_change)(agent);
+                w.other = other;
+                (w.on_change)(agent, other);
             }
         }
         drop(s);
     }
     // the app is gone: every watch ends
     for mut w in watches {
-        if w.last.is_some() {
-            (w.on_change)(None);
+        if w.last.is_some() || w.other {
+            (w.on_change)(None, false);
         }
     }
     #[cfg(test)]
@@ -2640,8 +2647,26 @@ mod tests {
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let o = seen.clone();
-        s.watch_foreground(id, Duration::from_millis(50), move |a| o.lock().unwrap().push(a));
+        s.watch_foreground(id, Duration::from_millis(50), move |a, _| o.lock().unwrap().push(a));
         (id, seen, exited)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_its_shell_runs_is_another_program_in_front_until_it_ends() {
+        let s = Sessions::new();
+        let argv = vec!["/bin/sh".into(), "-c".into(), "set -m; sleep 1; sleep 2".into()];
+        let id = s.spawn(argv, &std::env::temp_dir().canonicalize().unwrap(), None, &[], 80, 24, |_| {}).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let o = seen.clone();
+        s.watch_foreground(id, Duration::from_millis(50), move |a, other| o.lock().unwrap().push((a, other)));
+        thread::sleep(Duration::from_millis(800));
+        // a shell with job control hands the terminal to the command it runs: no agent, another program in front
+        assert_eq!(seen.lock().unwrap().first(), Some(&(None, true)));
+        s.close(id);
+        thread::sleep(Duration::from_millis(300));
+        // the watch ends handing on nothing in front
+        assert_eq!(seen.lock().unwrap().last(), Some(&(None, false)));
     }
 
     #[cfg(unix)]
@@ -2770,7 +2795,7 @@ mod tests {
         let ids: Vec<u32> = (0..20)
             .map(|_| {
                 let id = s.spawn(argv(), &std::env::temp_dir().canonicalize().unwrap(), None, &[], 80, 24, |_| {}).unwrap();
-                s.watch_foreground(id, Duration::from_secs(1), |_| {});
+                s.watch_foreground(id, Duration::from_secs(1), |_, _| {});
                 id
             })
             .collect();

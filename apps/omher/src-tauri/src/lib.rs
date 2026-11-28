@@ -446,13 +446,15 @@ async fn shells_available(shell: State<'_, Shell>) -> Result<Vec<sessions::Shell
 /// was last looked at is looked at on the next wake, an idle one every `sessions::FG_IDLE_TICKS` wakes (5 s).
 const FOREGROUND_EVERY: Duration = Duration::from_secs(1);
 
-/// The page hears `session-fg` `{id, agent}` when the agent CLI in the foreground of terminal session `id` changes:
-/// its id (`claude`, `codex`, … the ids of src/ui/AgentIcon.tsx) or null (a shell or any other program). Nothing is
-/// sent while it stays the same; a session starts at null, and one that ends goes back to null (`fg.rs`).
+/// The page hears `session-fg` `{id, agent, other}` when the agent CLI in the foreground of terminal session `id`
+/// changes: its id (`claude`, `codex`, … the ids of src/ui/AgentIcon.tsx) or null (a shell or any other program), and
+/// whether any program other than the session's own is in front (`other`: a command its shell runs; no name of it is
+/// sent). Nothing is sent while both stay the same; a session starts at null and false, and one that ends goes back
+/// to them (`fg.rs`).
 fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
     let app = app.clone();
-    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent| {
-        let _ = app.emit("session-fg", SessionFg { id, agent });
+    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent, other| {
+        let _ = app.emit("session-fg", SessionFg { id, agent, other });
     });
 }
 
@@ -461,6 +463,7 @@ fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
 struct SessionFg {
     id: u32,
     agent: Option<&'static str>,
+    other: bool,
 }
 
 /// A started terminal-panel shell: its session id and the folder it started in.

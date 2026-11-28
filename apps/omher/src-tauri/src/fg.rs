@@ -135,6 +135,9 @@ pub struct Probe {
     exe: Vec<u8>,
     args: Vec<u8>,
     last: Option<&'static str>,
+    /// Windows: the last look found a child process under the session's program ([`Probe::other`])
+    #[cfg(windows)]
+    child: bool,
     #[cfg(unix)]
     scratch: Vec<u8>,
     #[cfg(unix)]
@@ -329,9 +332,46 @@ fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
 impl Probe {
     pub fn agent(&mut self, root: u32) -> Option<&'static str> {
         let _ = (&self.exe, &self.args, self.pid);
-        self.last = win::agent_under(root);
+        (self.last, self.child) = win::look(root);
         self.last
     }
+
+    /// Whether a program other than the session's own runs in front of it, as the last [`Probe::agent`] found it: the
+    /// session's program has a child process (Windows has no foreground process group; a shell's command is its child).
+    pub fn other(&self, _fg: Option<u32>, _own: Option<u32>) -> bool {
+        self.child
+    }
+}
+
+#[cfg(unix)]
+impl Probe {
+    /// Whether a program other than the session's own runs in front of it: the terminal's foreground process group
+    /// leader `fg` is not the session's program `own` (a shell with job control, as every interactive one is, gives
+    /// each command its own group and hands it the terminal). Nothing more of that program is read.
+    pub fn other(&self, fg: Option<u32>, own: Option<u32>) -> bool {
+        matches!((fg, own), (Some(f), Some(o)) if f != o)
+    }
+}
+
+/// Whether `root` (a session's program) has a child process now, by `all` ((pid, parent) pairs) and `image` (a
+/// process's image path and creation time): a command its shell runs. A console host (`conhost.exe`,
+/// `OpenConsole.exe`) is no command, and a process created before `root` is no child of it (its own parent ended and
+/// the pid went to `root`, as Windows reuses pids). One whose image cannot be read (another user's, an elevated one)
+/// counts: it runs all the same.
+#[cfg(any(windows, test))]
+fn has_child(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(String, u64)>) -> bool {
+    let born = image(root).map(|(_, t)| t);
+    all.iter().any(|&(pid, parent)| {
+        parent == root
+            && pid != root
+            && match image(pid) {
+                Some((path, t)) => {
+                    let name = stem(file_name(&path)).to_ascii_lowercase();
+                    name != "conhost" && name != "openconsole" && born.is_none_or(|b| t >= b)
+                }
+                None => true,
+            }
+    })
 }
 
 /// The agent a terminal runs, from its process tree: `root` (the session's program, itself included) and every
@@ -447,8 +487,10 @@ mod win {
         }
     }
 
-    pub(super) fn agent_under(root: u32) -> Option<&'static str> {
-        super::outermost_agent(root, &processes(), image)
+    /// The agent under `root` and whether `root` has a child, from one look at the process table.
+    pub(super) fn look(root: u32) -> (Option<&'static str>, bool) {
+        let all = processes();
+        (super::outermost_agent(root, &all, image), super::has_child(root, &all, image))
     }
 }
 
@@ -909,6 +951,39 @@ mod tests {
         for e in &ACP_LIST {
             assert_eq!(agent_for_exe(e.agent.program), Some(e.agent.id), "{}", e.agent.id);
         }
+    }
+
+    /// Whether the Windows probe finds a command under `root` in a fake process tree: (pid, parent, image, time).
+    fn child(root: u32, procs: &[(u32, u32, &str, u64)]) -> bool {
+        let all: Vec<(u32, u32)> = procs.iter().map(|(p, parent, _, _)| (*p, *parent)).collect();
+        has_child(root, &all, |pid| procs.iter().find(|(p, ..)| *p == pid).filter(|(_, _, exe, _)| !exe.is_empty()).map(|(_, _, exe, t)| (exe.to_string(), *t)))
+    }
+
+    #[test]
+    fn a_command_under_the_shell_is_another_program_in_front() {
+        const CARGO: &str = "C:\\Users\\me\\.cargo\\bin\\cargo.exe";
+        const CONHOST: &str = "C:\\Windows\\System32\\conhost.exe";
+        // the shell at its prompt: nothing under it, or only its console host
+        assert!(!child(10, &[(10, 1, CMD, 100)]));
+        assert!(!child(10, &[(10, 1, CMD, 100), (11, 10, CONHOST, 101)]));
+        // a build it runs
+        assert!(child(10, &[(10, 1, CMD, 100), (12, 10, CARGO, 105)]));
+        // a process older than the shell whose parent pid is the shell's reused one is not its child
+        assert!(!child(10, &[(10, 1, CMD, 100), (13, 10, CARGO, 50)]));
+        // one whose image cannot be read runs all the same
+        assert!(child(10, &[(10, 1, CMD, 100), (14, 10, "", 0)]));
+        // a grandchild alone is not looked for: its parent is the child
+        assert!(!child(10, &[(10, 1, CMD, 100), (15, 99, CARGO, 105)]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_another_program_is_a_foreground_leader_that_is_not_the_session_program() {
+        let p = Probe::default();
+        assert!(!p.other(Some(40), Some(40)));
+        assert!(p.other(Some(41), Some(40)));
+        assert!(!p.other(None, Some(40)));
+        assert!(!p.other(Some(41), None));
     }
 
     /// The Windows probe's choice over a fake process tree: (pid, parent, image, creation time).

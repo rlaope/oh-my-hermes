@@ -1644,7 +1644,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (quiet !== null) clearTimeout(quiet);
         stopPrompt?.();
         t.restore = undefined;
-        termActs.patch(id, { progress: undefined, busySince: undefined });
+        termActs.patch(id, { progress: undefined, busySince: undefined, fgOther: undefined });
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
         fgOff.get(id)?.();
@@ -1729,7 +1729,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       pty = hostId;
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
-      fgOff.set(id, onSessionFg(hostId, (agent) => setSessionFg(id, agent)));
+      fgOff.set(id, onSessionFg(hostId, (agent, other) => {
+        setSessionFg(id, agent);
+        // a command its shell runs (the update prompt names it); only that one is, not what it is
+        if (rec(id)) termActs.patch(id, { fgOther: other || undefined });
+      }));
       if (t.closed) {
         // closed while starting
         void io.close(hostId);

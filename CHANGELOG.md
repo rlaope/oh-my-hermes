@@ -14,6 +14,15 @@ All notable changes will be documented here.
   own progress report still counts on its own. Ideas from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 37; `apps/omher/src/sessions/workSignal.ts`)
 
+- **omher: the update prompt names only work a restart would break, and keeps it current.** It used to list every
+  running session, idle or not. Now it names agents that are working, agents waiting on you (an open approval or
+  question, a bot's request to type into a terminal), sessions with work in the background, and a Shell that runs a
+  command (a build in a plain shell counts; Claude Code or Codex sitting idle at its own prompt does not), in one line
+  ("Working: claude in api/ and 2 more") with how they come back. It looks again every 2 seconds while open. While
+  anything is named the button reads "Restart anyway" in amber; with nothing named the prompt is as before. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sidebar/restartRisk.ts`,
+  `apps/omher/src-tauri/src/fg.rs`)
+
 - **omher: a Claude Code or Codex session's chat shows what was said and done.** In the Plans session view a Claude
   Code chat no longer shows the harness's own lines as the person's words: reminders, slash command blocks, task
   notices and compaction summaries are left out (a tag the person typed or quoted stays), a paste shows its text, and

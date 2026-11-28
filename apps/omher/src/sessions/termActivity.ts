@@ -20,6 +20,8 @@ export interface TermAct {
   oscTitle?: string;
   /** The folder its shell last reported (OSC 7), when it reported one: the row's folder, which the start folder was. */
   cwd?: string;
+  /** A program other than the session's own runs in front of it (fg.ts `other`: a command its shell runs, or a CLI). */
+  fgOther?: boolean;
   /** Its program reports progress (OSC 9;4 working) and has not reported done: the row shows it working. */
   progress?: boolean;
   /** ms since epoch the current unbroken busy streak began (working output or progress without a break): the split
