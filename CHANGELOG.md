@@ -36,6 +36,13 @@ All notable changes will be documented here.
   coloured then. (`apps/omher/src/chat/parts/highlight.tsx`, `apps/omher/THIRD_PARTY_NOTICES.md`; ideas from
   2rami/kasaterm (MIT), code written fresh)
 
+- **omher: move between your own messages in a long chat.** In a bot's main chat and its threads, with the chat (not
+  the message box) focused, Alt+ArrowUp and Alt+ArrowDown (⌥↑ ⌥↓ on macOS) bring your previous or next message to the
+  middle of the view and light it for a moment; at the first or the last nothing moves. In the message box the same
+  keys still recall your earlier prompts. While you read back, two small arrows at the top left of the chat do the same,
+  and Settings › General lists the shortcut. (`apps/omher/src/chat/parts/ownNav.ts`; ideas from 2rami/kasaterm (MIT),
+  code written fresh)
+
 - **omher: a link to another computer that keeps dying backs off, and says what happened.** A remote bridge that
   printed its ready line and died right after was retried every 2 seconds forever, running the remote script each
   time, because any connect started the count again. Now only a link that stayed up 30 seconds does: a link that

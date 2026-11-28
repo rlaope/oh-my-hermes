@@ -374,6 +374,7 @@ const SHORTCUTS: [string, Key][] = [
   [`${MOD}.`, "key.details"],
   [`${MOD},`, "key.settings"],
   [`${MOD}J`, "key.nextAsk"],
+  [MOD === "⌘" ? "⌥↑ · ⌥↓" : "Alt+↑ · Alt+↓", "key.ownMessages"],
   [MOD === "⌘" ? `${MOD}N · ${MOD}T` : `${MOD}N`, "key.newSession"],
   [MOD === "⌘" ? "⌘D · ⌘⇧D" : "Ctrl+Shift+D · Alt+Shift+D", "key.splitPane"],
   [MOD === "⌘" ? "⌘W" : "Ctrl+Shift+W", "key.closePane"],

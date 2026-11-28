@@ -150,6 +150,36 @@
 .tl-pin:hover .tl-pin-t {
   color: var(--body);
 }
+/* the arrows to the person's previous and next own message, at the header's left, over its band */
+.tl-own-nav {
+  pointer-events: auto;
+  position: absolute;
+  left: 0;
+  top: 6px;
+  z-index: 1;
+  display: flex;
+  gap: 2px;
+}
+.tl-own-step {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  color: var(--muted);
+  cursor: pointer;
+}
+.tl-own-step:hover {
+  color: var(--body);
+}
+.tl-own-step:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 .tl-jump {
   pointer-events: auto;
   position: absolute;
