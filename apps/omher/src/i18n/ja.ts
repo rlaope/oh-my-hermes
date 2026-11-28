@@ -1771,6 +1771,8 @@ export const ja: Record<Key, string> = {
   "harness.openChild": "{name} を開く",
   "harness.status.interrupted": "中断されました",
   "harness.status.compacted": "会話を圧縮しました",
+  "harness.status.background1": "ターン終了 · バックグラウンドのジョブ 1 件を待っています",
+  "harness.status.backgroundN": "ターン終了 · バックグラウンドのジョブ {n} 件を待っています",
   "harness.status.apiError": "API エラー",
   "harness.status.retry": "再試行 {n}/{max}",
   "harness.moreCommands": "{first} ほか {n} 件",

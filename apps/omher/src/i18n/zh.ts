@@ -1771,6 +1771,8 @@ export const zh: Record<Key, string> = {
   "harness.openChild": "打开 {name}",
   "harness.status.interrupted": "已中断",
   "harness.status.compacted": "对话已压缩",
+  "harness.status.background1": "本轮已结束 · 正在等待 1 个后台任务",
+  "harness.status.backgroundN": "本轮已结束 · 正在等待 {n} 个后台任务",
   "harness.status.apiError": "API 错误",
   "harness.status.retry": "重试 {n}/{max}",
   "harness.moreCommands": "{first} 等另 {n} 条",

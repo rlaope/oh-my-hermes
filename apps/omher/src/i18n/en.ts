@@ -1774,6 +1774,8 @@ export const en = {
   "harness.openChild": "Open {name}",
   "harness.status.interrupted": "Interrupted",
   "harness.status.compacted": "Conversation compacted",
+  "harness.status.background1": "Turn ended · waiting on 1 background job",
+  "harness.status.backgroundN": "Turn ended · waiting on {n} background jobs",
   "harness.status.apiError": "API error",
   "harness.status.retry": "retry {n}/{max}",
   "harness.moreCommands": "{first} + {n} more",

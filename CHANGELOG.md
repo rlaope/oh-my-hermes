@@ -23,6 +23,13 @@ All notable changes will be documented here.
   2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sidebar/restartRisk.ts`,
   `apps/omher/src-tauri/src/fg.rs`)
 
+- **omher: a Claude Code session's chat says when its background work is still running.** In the Plans session view a
+  turn that ended while a command it started with `run_in_background`, or a subagent it launched in the background,
+  still ran read as all done. Now the chat ends on one dim line, "Turn ended · waiting on 2 background jobs", for as
+  long as any is left; the view keeps looking while they run, and the line goes when the last one's notice arrives.
+  Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/bridge/omher_bridge.py` `_claude_items`,
+  `apps/omher/src/harness/session.ts`)
+
 - **omher: a Claude Code or Codex session's chat shows what was said and done.** In the Plans session view a Claude
   Code chat no longer shows the harness's own lines as the person's words: reminders, slash command blocks, task
   notices and compaction summaries are left out (a tag the person typed or quoted stays), a paste shows its text, and

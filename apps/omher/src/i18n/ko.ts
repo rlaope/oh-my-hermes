@@ -1771,6 +1771,8 @@ export const ko: Record<Key, string> = {
   "harness.openChild": "{name} 열기",
   "harness.status.interrupted": "중단됨",
   "harness.status.compacted": "대화 압축됨",
+  "harness.status.background1": "턴 끝남 · 백그라운드 작업 1개를 기다리는 중",
+  "harness.status.backgroundN": "턴 끝남 · 백그라운드 작업 {n}개를 기다리는 중",
   "harness.status.apiError": "API 오류",
   "harness.status.retry": "재시도 {n}/{max}",
   "harness.moreCommands": "{first} 외 {n}개",
