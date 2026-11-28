@@ -16,9 +16,10 @@ All notable changes will be documented here.
   output that means work can still show it working; for 4 s after Enter the turn counts as started, a turn with no
   sign of life for 6 s counts as over, and "done" waits 5 s. Notifications: a wait only the CLI's words reveal rings
   once, as a dialog does; a finished turn, a limit, a lost login, an error and a retry ring nothing new. The update
-  prompt names a row waiting on a dialog as waiting. A Claude Code or Codex row's model,
+  prompt names a row waiting on a dialog as waiting. The status file bots read keeps its states and says what a
+  waiting terminal waits for (`permission` or `question`, never the command). A Claude Code or Codex row's model,
   read from its conversation, is kept with the session so the account switch's model-scoped limits count TERMINALS
-  sessions too. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 58;
+  sessions too. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rules 34 and 58;
   `apps/omher/src-tauri/src/agent_state.rs`, `apps/omher/src/sessions/agentState.ts`)
 
 - **omher: search in Settings.** A field at the top of the Settings list finds pages and the settings on them (a

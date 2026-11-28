@@ -32,13 +32,14 @@ REQUEST_MAX = 16 * 1024
 STATUS_MAX = 16 * 1024
 _LINK = re.compile(r"^(?:omher://terminal/)?([a-z2-7]{10})/?$")
 _CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
-_FIELDS = ("link", "title", "agent", "folder", "state", "started", "last_line", "updated_at")
+# `wait`: what a `waiting` terminal waits for (`permission` or `question`), when its CLI says
+_FIELDS = ("link", "title", "agent", "folder", "state", "wait", "started", "last_line", "updated_at")
 
 OMH_OMHER_TERMINAL_SCHEMA = {
     "name": "omh_omher_terminal",
     "description": (
         "An omher terminal link (omher://terminal/<id>): `status` reads that session's title, CLI, folder, state "
-        "and last printed line; `send` asks omher to type `prompt` into it. omher shows the person a card and "
+        "(with what a waiting one waits for: permission or question) and last printed line; `send` asks omher to type `prompt` into it. omher shows the person a card and "
         "types only if they allow it, so a sent prompt is a request, not a typed one."
     ),
     "parameters": {

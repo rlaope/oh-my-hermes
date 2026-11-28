@@ -55,6 +55,9 @@ RULES = (
     "nothing is written to them, to the CLI's home or anywhere else, and nothing is sent off the computer.",
     "What leaves the shell is only the turn's state (`open`, `done` or `stopped`), an API error's kind (`limit`,"
     " `auth`, `transient` or `other`) and its text on one line of at most 120 characters,",
+    # rule 34: the status file's wait kind, never the command or the dialog's text
+    "the kind of wait, `permission` or `question`, and nothing else of the terminal: never the command or the dialog's"
+    " text.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
@@ -2684,6 +2687,10 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
             self.assertNotIn(word, state, word)
         lib = self._read("src-tauri", "src", "lib.rs")
         self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
+        # the status file's wait kind is one of two words, and only with `waiting`
+        share = self._read("src-tauri", "src", "term_share.rs").split("#[cfg(test)]", 1)[0]
+        self.assertIn('pub const WAITS: [&str; 2] = ["permission", "question"];', share)
+        self.assertIn('if s.wait.as_deref().is_some_and(|w| s.state != "waiting" || !WAITS.contains(&w)) {', share)
 
     def test_program_resume_token_and_exec(self) -> None:
         sessions = self._read("src-tauri", "src", "sessions.rs")
