@@ -17,7 +17,7 @@ type Sessions = {
   startTerminal(a: string, cwd: string): string;
   ptyOf(id: string): number | null;
   getState(): { list: Rec[] };
-  typeAllowed(id: string, p: string): Promise<boolean>;
+  typeAllowed(id: string, part: string, p: string): Promise<number | null>;
   canType(id: string): boolean;
   dropOnTerminal(id: string, f: { name: string; read: () => Promise<Uint8Array> }[], w: boolean): Promise<void>;
   close(id: string): void;
@@ -87,7 +87,7 @@ test("a closed row's program keeps running for the undo window; Undo puts the sa
   await out(page, pb, "marker-during-grace-5512\r\n");
   const s = await S(page);
   expect(await s.evaluate((x, i) => x.canType(i), b)).toBe(false);
-  expect(await s.evaluate((x, i) => x.typeAllowed(i, "echo from a bot"), b)).toBe(false);
+  expect(await s.evaluate((x, i) => x.typeAllowed(i, "paste", "echo from a bot"), b)).toBeNull();
   await s.evaluate((x, i) => x.dropOnTerminal(i, [{ name: "a.txt", read: async () => new Uint8Array([104, 105]) }], false), b);
   expect((await shellCalls(page)).filter((x) => x.op === "write" && x.id === pb)).toEqual([]);
   expect((await sessionCalls(page)).filter((x) => x.op === "file.save")).toEqual([]);

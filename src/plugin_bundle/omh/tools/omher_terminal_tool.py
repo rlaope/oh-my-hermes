@@ -33,13 +33,19 @@ STATUS_MAX = 16 * 1024
 _LINK = re.compile(r"^(?:omher://terminal/)?([a-z2-7]{10})/?$")
 _CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
 _FIELDS = ("link", "title", "agent", "folder", "state", "started", "last_line", "updated_at")
+# What came of the bot's last request (omher writes its id, an outcome, a reason code and a time; never the prompt).
+_REQUEST_KEYS = ("id", "outcome", "reason", "at")
+_REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
+_REQUEST_CODE = re.compile(r"^[a-z_]{0,16}$")
 
 OMH_OMHER_TERMINAL_SCHEMA = {
     "name": "omh_omher_terminal",
     "description": (
         "An omher terminal link (omher://terminal/<id>): `status` reads that session's title, CLI, folder, state "
-        "and last printed line; `send` asks omher to type `prompt` into it. omher shows the person a card and "
-        "types only if they allow it, so a sent prompt is a request, not a typed one."
+        "and last printed line, and what came of your last request (`last_request`: its id, then waiting, typed, "
+        "pasted (not submitted), denied or refused, with a reason code); `send` asks omher to type `prompt` into "
+        "it. omher shows the person a card and types only if they allow it and the terminal is ready, so a sent "
+        "prompt is a request, not a typed one: read `status` before asking again."
     ),
     "parameters": {
         "type": "object",
@@ -116,7 +122,25 @@ def read_status(root: Path, lid: str) -> dict[str, Any] | None:
         return None
     if not isinstance(data, dict):
         return None
-    return {k: data[k] for k in _FIELDS if k in data}
+    out = {k: data[k] for k in _FIELDS if k in data}
+    last = _last_request(data.get("last_request"))
+    if last is not None:
+        out["last_request"] = last
+    return out
+
+
+def _last_request(value: object) -> dict[str, Any] | None:
+    """The status file's ``last_request`` when it has exactly omher's shape (codes and a time), else None."""
+    if not isinstance(value, dict) or set(value) != set(_REQUEST_KEYS):
+        return None
+    rid, outcome, reason, at = (value[k] for k in _REQUEST_KEYS)
+    if not (isinstance(rid, str) and _REQUEST_ID.match(rid)):
+        return None
+    if not all(isinstance(v, str) and _REQUEST_CODE.match(v) for v in (outcome, reason)):
+        return None
+    if not isinstance(at, int) or isinstance(at, bool):
+        return None
+    return {"id": rid, "outcome": outcome, "reason": reason, "at": at}
 
 
 def _bot_name() -> str:
@@ -177,5 +201,7 @@ def omh_omher_terminal_handler(args: dict[str, Any], **kwargs: Any) -> str:
     return _reply({
         "ok": True,
         "requested": name,
-        "text": f"Asked omher to type into \"{title}\". The person sees a card there and it is typed only if they allow it.",
+        "request_id": name.removesuffix(".json"),
+        "text": (f"Asked omher to type into \"{title}\". The person sees a card there and it is typed only if they "
+                 "allow it. `status` says what came of it (`last_request`, by this request_id)."),
     })

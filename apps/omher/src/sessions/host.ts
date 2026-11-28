@@ -556,6 +556,8 @@ type MockGlobals = {
   /** e2e: Settings › Accounts accounts whose folder is gone: a conversation of one is `unknown`, and a CLI started
    *  as one runs in another home, where it finds none of its conversations */
   __omherMockGoneAccounts?: string[];
+  /** e2e: the mock programs draw nothing of what they are sent (the test prints it when it wants) */
+  __omherMockNoEcho?: boolean;
   /** e2e: how long the mock's Codex takes to refuse a conversation it cannot continue, after it set up its screen
    *  (30 ms unless told) */
   __omherMockCodexRefuseMs?: number;
@@ -849,7 +851,9 @@ export class MockHost implements SessionHost {
         }
       } else if (ch >= " ") {
         s.line += ch;
-        s.out(ch);
+        // `__omherMockNoEcho` (e2e): the program draws what it was sent only when the test prints it, as a freshly
+        // started Claude Code that draws its first paste late
+        if (!this.g.__omherMockNoEcho) s.out(ch);
       }
     }
   }

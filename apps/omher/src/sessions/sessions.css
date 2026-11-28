@@ -2027,6 +2027,15 @@ body.split-dragging .xterm {
 [data-theme="light"] .ss-idle > .tshare-cards .tshare-card {
   box-shadow: 0 6px 22px rgba(0, 0, 0, 0.12);
 }
+/* a long prompt opened whole (Show all): the card's own scroll shows the rest */
+.tshare-card .card-cmd.tshare-all {
+  max-height: none;
+}
+/* why an allowed prompt waits ("Waiting: a dialog is on screen"), or that it is being typed */
+.tshare-card .card-note {
+  font-size: 12px;
+  color: var(--muted);
+}
 
 /* the undo toasts of closed TERMINALS rows (CloseToasts.tsx): bottom right, the newest on top */
 .ss-toasts {

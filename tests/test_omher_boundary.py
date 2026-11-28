@@ -65,6 +65,25 @@ RULES = (
     "For a bot on another computer (rule 31) the page asks that computer's own omher bridge over the same SSH link as the"
     " bot's other reads; that bridge reads the files there under this rule and sends them back over the link,",
     "that is the third writer to a terminal's pseudo-terminal (`typeAllowed`).",
+    # rules 11 and 34: a bot's allowed prompt lands where it was meant to, or does not land and says why (2026-11-28)
+    "Allow once types that one prompt and Enter, only into the program it was asked for and only once that terminal is"
+    " ready for it:",
+    "a prompt for a program that is no longer in front (another CLI, the shell after the agent exited, a new run) is"
+    " refused, never typed.",
+    "omher never clears the person's draft to make room.",
+    "It then pastes the prompt alone and presses Enter, as a write of its own, only once it sees the paste in the input"
+    " box (within 15 seconds);",
+    "it does not press Enter, the card says the prompt was pasted and not submitted, and nothing is retried by itself.",
+    "From the paste to the Enter the person's keys in that terminal are held and then sent after the Enter in the order"
+    " typed, for at most 20 seconds.",
+    "Send now on the card skips the waits for the agent's turn, for the previous prompt and for the quiet after typing,"
+    " never a dialog on screen, a changed program, a draft or bracketed paste off with several lines.",
+    "a prompt of several lines for a program with bracketed paste off is refused, never typed line by line.",
+    "While a bot's allowed prompt waits to be typed into a TERMINALS row (above), omher also reads that row's visible"
+    " screen to decide when to type it:",
+    "That last is `last_request`: the request's own id (its inbox file's name), an outcome (waiting, typed, pasted and"
+    " not submitted, denied, refused), a reason code from a fixed list",
+    "never the prompt's text;",
     # a Shell row puts back the CLI it had in front after a restart (2026-11-24): one fixed line, once, never over the person
     "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth and last writer to a terminal's"
     " pseudo-terminal)",
@@ -2759,11 +2778,24 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         drop = self.ui.split("const dropOnTerminal = async", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("shellQuote(await host.saveFile(id, f.name, await f.read()), windows)", drop)
         # xterm's own typing, the dropped path, (rule 11) a bot's prompt the person allowed on its card
-        # (`typeAllowed`), and a Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY
-        # (the agent host, or the Shell row's login-shell host)
-        self.assertEqual(self.ui.count("io.write("), 4)
+        # (`typeAllowed`: its paste, and its Enter and the person's held keys through the key hold it makes), and a
+        # Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY (the agent host, or the
+        # Shell row's login-shell host)
+        self.assertEqual(self.ui.count("io.write("), 5)
         allowed = self.ui.split("const typeAllowed = async", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(allowed.count("io.write("), 1)
+        self.assertEqual(allowed.count("io.write("), 2)
+        self.assertIn("t.keyHold = createKeyHold((d) => t.io.write(pty, d),", allowed)
+        # the paste is written alone; Enter is its own write, made only by the key hold's end, in this order before the
+        # held keys
+        self.assertIn("return t.io.write(pty, bracketed ? `\\x1b[200~${text}\\x1b[201~` : text)", allowed)
+        self.assertNotIn("\\r`", allowed)
+        self.assertIn("if (!bracketed && text.includes(\"\\n\")) return null;", allowed)
+        deliver = (UI_SRC / "sessions" / "termDeliver.ts").read_text(encoding="utf-8")
+        hold = deliver.split("export function createKeyHold(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('const out = enter ? ["\\r"] : [];', hold)
+        self.assertIn("if (held) out.push(held);", hold)
+        # every key goes either to the program or to the hold: onData asks the hold first
+        self.assertIn("if (tt.keyHold?.take(d)) return;", self.ui)
         # the restore line is one fixed program name and a checked UUID (fgResume.ts), typed once, never over the
         # person and never into a CLI in front (a fresh look at the foreground first): called only from startTerm's
         # readiness wait
@@ -2787,8 +2819,8 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                        'return cli === "claude" ? `claude --resume ${id}` : `codex resume ${id}`;'):
             self.assertIn(needle, line)
         self.assertIn("const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;", fg)
-        # typeAllowed is called from one place only: termShare.ts's `type`, reached by the card's Allow (or Resume and
-        # send) on that request's own card; its false (nothing typed) keeps the card
+        # typeAllowed is called from one place only: termShare.ts's delivery (termDeliver.ts), started by the card's
+        # Allow (or Resume and send) on that request's own card
         callers = []
         for path in sorted((UI_SRC).rglob("*.ts*")):
             if path.name.endswith((".test.ts", ".test.tsx")):
@@ -2796,8 +2828,16 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
             for line in path.read_text(encoding="utf-8").splitlines():
                 if "typeAllowed(" in line and "const typeAllowed" not in line:
                     callers.append((path.relative_to(UI_SRC).as_posix(), line.strip()))
-        self.assertEqual(callers, [("sessions/termShare.ts",
-                                    "const type = (r: PendingRequest) => sessions().typeAllowed(r.sessionId, cleanPrompt(r.prompt));")])
+        self.assertEqual(callers, [
+            ("sessions/termShare.ts", 'paste: (id, prompt) => sessions().typeAllowed(id, "paste", cleanPrompt(prompt)),'),
+            ("sessions/termShare.ts", 'enter: async (id) => (await sessions().typeAllowed(id, "enter")) !== null,'),
+            ("sessions/termShare.ts", 'release: (id) => void sessions().typeAllowed(id, "release"),'),
+        ])
+        # the delivery starts only from an answer on the request's own card
+        share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
+        self.assertEqual(share.count("deliver.allow("), 2)
+        answer = share.split("const answer = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertEqual(answer.count("deliver.allow("), 2)
         # files go to chat agents only: an oh-my-hermes session's composer has no onSendFiles
         self.assertIn('onSendFiles={takesFiles ? (t, files) => getSessions().sendFiles(rec.id, t, files) : undefined}', self.view)
         self.assertIn("=== \"chat\";", self.view.split("const takesFiles", 1)[1].split("\n", 1)[0])
@@ -3848,13 +3888,14 @@ class TerminalLinksAndBotRequests(unittest.TestCase):
         # the sender name is self-reported, so nothing may stand in for the person's Allow on each request's own card
         share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
         card = (UI_SRC / "sessions" / "TermShareCard.tsx").read_text(encoding="utf-8")
-        self.assertIn('const answer = async (key: string, choice: "deny" | "once" | "resume") => {', share)
+        self.assertIn('const answer = async (key: string, choice: "deny" | "once" | "resume" | "now" | "dismiss") => {', share)
         for bad in ("granted", "grantKey", '"session"'):
             self.assertNotIn(bad, share, bad)
             self.assertNotIn(bad, card, bad)
         # a request that arrives only ever becomes a card: arrive() types nothing
         arrive = share.split("const arrive = (reqs: ShareRequest[]) => {", 1)[1].split("\n  };\n", 1)[0]
         self.assertNotIn("type(", arrive)
+        self.assertNotIn("deliver.allow(", arrive)
         for lang in ("en", "ja", "ko", "zh"):
             self.assertNotIn('"tshare.thisSession"', (UI_SRC / "i18n" / f"{lang}.ts").read_text(encoding="utf-8"), lang)
 

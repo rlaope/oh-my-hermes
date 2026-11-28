@@ -4,7 +4,7 @@
 import { readFileSync } from "node:fs";
 import { Terminal } from "@xterm/xterm";
 import { describe, expect, it } from "vitest";
-import { createAskDebounce, screenAsk, ASK_CONFIRM_MS, type ScreenAsk } from "./screenAsk";
+import { createAskDebounce, screenAsk, screenPicks, trustDialog, ASK_CONFIRM_MS, type ScreenAsk } from "./screenAsk";
 
 const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
 
@@ -103,5 +103,27 @@ describe("createAskDebounce", () => {
     expect(d.read(null, 310)).toEqual({ live: null });
     // and a new dialog needs its two reads again
     expect(d.read(ask("a"), 320).live).toBeNull();
+  });
+});
+
+describe("screenPicks: something on screen waits for a pick (a bot's prompt is not typed then)", () => {
+  it("Claude Code's folder-trust dialog, recorded from 2.1.332 (its focused first option is No, exit)", async () => {
+    const lines = await screen(fixture("claude-trust-dialog.bin"));
+    expect(lines.some((l) => l.includes("❯ No, exit"))).toBe(true);
+    expect(trustDialog(lines, "claude")).toBe(true);
+    expect(screenPicks(lines, "claude")).toBe(true);
+    // no numbered options: the permission-dialog reader alone would miss it
+    expect(screenAsk(lines, "claude")).toBeNull();
+    expect(trustDialog(lines, "shell")).toBe(false);
+  });
+
+  it("the permission dialogs and a numbered menu without a question; not the screens after them", async () => {
+    expect(screenPicks(await screen(fixture("claude-bash-dialog.bin")), "claude")).toBe(true);
+    expect(screenPicks(await screen(fixture("codex-exec-dialog.bin")), "codex")).toBe(true);
+    const hooks = ["", "  Hooks need review", "", "  5 hooks are new or changed.", "", "› 1. Review hooks", "  2. Trust all and continue", "  3. Continue without trusting (hooks won't run)", "", "  enter to confirm · esc to skip"];
+    expect(screenAsk(hooks, "codex")).toBeNull();
+    expect(screenPicks(hooks, "codex")).toBe(true);
+    expect(screenPicks(await screen(fixture("claude-bash-answered.bin")), "claude")).toBe(false);
+    expect(screenPicks(await screen(fixture("codex-exec-cancelled.bin")), "codex")).toBe(false);
   });
 });

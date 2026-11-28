@@ -151,7 +151,7 @@ test("on the dark sidebar the waiting triangle is the bright needs amber", async
   expect(await tri.evaluate((e) => getComputedStyle(e).color)).toBe("rgb(233, 162, 59)");
 });
 
-test("Allow once types the prompt and Enter once; the next request asks again", async ({ page }) => {
+test("Allow once types the prompt, then Enter as its own write; the next request asks again", async ({ page }) => {
   await open(page);
   const id = await newTerm(page, "shell");
   const link = await linkId(page, id);
@@ -160,11 +160,11 @@ test("Allow once types the prompt and Enter once; the next request asks again", 
   // a control sequence in the prompt never reaches the program
   await ask(page, link, "echo hi\x1b[2J\x07");
   await page.getByTestId("term-share-card").getByRole("button", { name: "Allow once" }).click();
-  await expect.poll(async () => (await writes(page, id)).slice(before)).toEqual(["echo hi[2J\r"]);
+  await expect.poll(async () => (await writes(page, id)).slice(before)).toEqual(["echo hi[2J", "\r"]);
   await ask(page, link, "second");
   await expect(page.getByTestId("term-share-card")).toHaveCount(1);
   await page.waitForTimeout(2000);
-  expect((await writes(page, id)).slice(before)).toEqual(["echo hi[2J\r"]);
+  expect((await writes(page, id)).slice(before)).toEqual(["echo hi[2J", "\r"]);
 });
 
 test("every request asks: two from Kami are two cards, and the second types nothing until its own Allow", async ({ page }) => {
@@ -172,12 +172,16 @@ test("every request asks: two from Kami are two cards, and the second types noth
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
   await expect.poll(async () => Object.keys(await files(page))).toContain(la);
-  const ours = async () => (await writes(page, a)).filter((d) => d === "one\r" || d === "two\r");
+  // each prompt, then its own Enter
+  const ours = async () => {
+    const w = await writes(page, a);
+    return w.flatMap((d, i) => (["one", "two"].includes(d) && w[i + 1] === "\r" ? [d] : []));
+  };
   await ask(page, la, "one");
   const card = page.getByTestId("term-share-card");
   await expect(card.locator("button")).toHaveText(["Deny", "Allow once"]);
   await card.getByRole("button", { name: "Allow once" }).click();
-  await expect.poll(ours).toEqual(["one\r"]);
+  await expect.poll(ours).toEqual(["one"]);
   await expect(card).toHaveCount(0);
   // the same sender name again: its own card, nothing typed while it waits
   await ask(page, la, "two");
@@ -185,13 +189,13 @@ test("every request asks: two from Kami are two cards, and the second types noth
   await expect(card.locator(".card-title")).toHaveText("Kami wants to type into Shell");
   await expect(card.getByTestId("term-share-prompt")).toHaveText("two");
   await page.waitForTimeout(3500);
-  expect(await ours()).toEqual(["one\r"]);
+  expect(await ours()).toEqual(["one"]);
   await card.getByRole("button", { name: "Allow once" }).click();
-  await expect.poll(ours).toEqual(["one\r", "two\r"]);
+  await expect.poll(ours).toEqual(["one", "two"]);
   await expect(card).toHaveCount(0);
 });
 
-test("an allowed many-line prompt is one bracketed paste while its terminal is parked", async ({ page }) => {
+test("an allowed many-line prompt is one bracketed paste, then Enter, while its terminal is parked", async ({ page }) => {
   await open(page);
   const a = await newTerm(page, "shell");
   const la = await linkId(page, a);
@@ -203,7 +207,7 @@ test("an allowed many-line prompt is one bracketed paste while its terminal is p
   }, a);
   await ask(page, la, "first prompt");
   await page.getByTestId("term-share-card").getByRole("button", { name: "Allow once" }).click();
-  await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("prompt"))).toEqual(["\x1b[200~first prompt\x1b[201~\r"]);
+  await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("prompt"))).toEqual(["\x1b[200~first prompt\x1b[201~"]);
   // another session on the page; the first one is parked (short thresholds, as the park tests use)
   await newTerm(page, "shell");
   await page.evaluate(() => (window as unknown as { __omherPark: { set(o: object): void } }).__omherPark.set({ hiddenMs: 200, idleMs: 200, sweepMs: 100 }));
@@ -215,7 +219,7 @@ test("an allowed many-line prompt is one bracketed paste while its terminal is p
     const s = (window as unknown as { __omherShare: { pending(): { key: string }[]; answer(k: string, c: string): Promise<void> } }).__omherShare;
     return s.answer(s.pending()[0]!.key, "once");
   });
-  await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("line"))).toEqual(["\x1b[200~first line\nsecond line\x1b[201~\r"]);
+  await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("line"))).toEqual(["\x1b[200~first line\nsecond line\x1b[201~"]);
 });
 
 test("a request to a paused terminal shows its card there: Deny, or Resume and send, which types it once", async ({ page }) => {
@@ -241,10 +245,10 @@ test("a request to a paused terminal shows its card there: Deny, or Resume and s
   await ask(page, la, "second request");
   await card.getByRole("button", { name: "Resume and send" }).click();
   await expect(page.getByTestId("terminal")).toBeVisible();
-  await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("request")), { timeout: 15_000 }).toEqual(["second request\r"]);
+  await expect.poll(async () => (await writes(page, a)).filter((d) => d.includes("request")), { timeout: 15_000 }).toEqual(["second request"]);
   await expect(card).toHaveCount(0);
   await page.waitForTimeout(1500);
-  expect((await writes(page, a)).filter((d) => d.includes("request"))).toEqual(["second request\r"]);
+  expect((await writes(page, a)).filter((d) => d.includes("request"))).toEqual(["second request"]);
 });
 
 test.describe("shots", () => {
