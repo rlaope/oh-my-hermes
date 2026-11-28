@@ -7,8 +7,10 @@
 //! - **Restart to update** (`update_install`): on macOS and Linux the plugin installs and the page relaunches. On
 //!   Windows the plugin's install starts the installer and ends the process inside the same call
 //!   (`std::process::exit(0)`, after its own `on_before_exit` hook, which only clears Tauri's resource tables), so
-//!   nothing after it runs: the shell first does what a quit does (`crate::quit_cleanup`: the window's frame, every
-//!   pty, the chats, the peers and the bridge) and the page saved what is open before it asked.
+//!   nothing after it runs: the shell first does what a quit does (the window's frame, then `crate::quit_cleanup`:
+//!   every pty, the chats, the peers and the bridge) and the page saved what is open before it asked.
+//! - Payloads (1.2.4): the macOS `.app.tar.gz` about 10 MB, the Windows NSIS setup about 8 MB, the Linux AppImage
+//!   about 90 MB. That much stays in memory from the end of the download until Restart or the quit.
 //! - **Later** (`update_at_quit`): the update is installed on the person's next quit, at the very end of the one
 //!   exit path (`RunEvent::Exit` in lib.rs), after every pty and the bridge have been stopped. On macOS and Linux the
 //!   bundled `omher_bridge.py` lives inside the app that the install replaces, so installing any earlier would swap
@@ -192,7 +194,12 @@ pub async fn update_download(webview: Webview, updates: State<'_, Updates>, rid:
                 || {},
             )
             .await;
-        got.map(|bytes| Held { update, bytes }).map_err(|e| e.to_string())
+        // the buffer grew by doubling: hold only what the payload needs until Restart or the quit
+        got.map(|mut bytes| {
+            bytes.shrink_to_fit();
+            Held { update, bytes }
+        })
+        .map_err(|e| e.to_string())
     });
     if let Some(old) = updates.task.lock().unwrap_or_else(|e| e.into_inner()).replace(task.inner().abort_handle()) {
         old.abort();
