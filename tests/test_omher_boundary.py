@@ -370,8 +370,16 @@ RULES = (
     "reads only the first 8 KB of each `SKILL.md` and keeps only the `name` and `description` of its frontmatter,",
     "A picked skill reaches the bot as `/name` at the start of the text the person sends, through the same `chat.send`;",
     "omher updates itself only through Tauri's updater, and only from one fixed address:",
-    "It installs a build only when its signature matches the public key pinned in `tauri.conf.json`,"
-    " and only after the person presses the update button and confirms the restart; then it restarts omher.",
+    "It installs a build only when its signature matches the public key pinned in `tauri.conf.json`.",
+    # rule 20: found, downloaded on Download only, installed on Restart or at the person's quit, skipped per version
+    "only says that a newer version exists; nothing is downloaded until the person presses Download.",
+    "keeps it in memory, never on disk; Cancel stops the download and leaves nothing behind,",
+    "It installs only on the person's Restart to update, after the confirm, with what is open saved first (on Windows,"
+    " where the install ends omher inside its own call, the shell also stops every pty and the bridge before it),",
+    "or, after the person's Later, at their next explicit quit (rule 36), as the last step of the exit path after every"
+    " pty and the bridge have stopped, and on Windows without starting omher again.",
+    "Skip this version is kept only on this computer, in the page's own storage, and hides that version and older ones"
+    " until a newer one is published; a manual check shows it anyway.",
     "For the Plans graph the bridge asks the person's own GitHub CLI for the state and check result of a pull request a"
     " plan node names",
     "with one fixed read: `gh pr view <number> -R <owner>/<repo> --json state,isDraft,mergedAt,url,statusCheckRollup,headRefOid`.",
@@ -955,12 +963,35 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         )
         self.assertEqual(users, ["sidebar/updater.ts"])
         button = (UI_SRC / "sidebar" / "UpdateButton.tsx").read_text(encoding="utf-8")
-        # install runs only from the confirm's "Update and restart"; the button only opens the confirm, the timer
-        # only checks
-        self.assertEqual(button.count("update.install("), 1)
-        self.assertEqual(button.count("void install("), 1)
-        self.assertIn("onConfirm={() => {\n            setAsking(false);\n            void install(update);", button)
-        self.assertIn("onClick={() => setAsking(true)}", button)
+        flow = (UI_SRC / "sidebar" / "updateFlow.ts").read_text(encoding="utf-8")
+        updater = (UI_SRC / "sidebar" / "updater.ts").read_text(encoding="utf-8")
+        # install runs only from the confirm's "Update and restart" (the controller's restart), after the save;
+        # Download only downloads, the timer and Check for updates only check
+        self.assertEqual(button.count("ctl.restart()"), 2)  # the confirm, and Restart again on the waiting card
+        self.assertIn("onConfirm={() => {\n            setAsking(false);\n            ctl.restart();", button)
+        self.assertNotIn(".install(", button)
+        self.assertEqual(flow.count("installAndRestart("), 1)
+        self.assertNotIn(".install(", flow)
+        self.assertEqual(updater.count("await update.install();"), 1)
+        save = updater.index("const release = keep.saveAndHold();")
+        self.assertLess(save, updater.index("await update.install();"), "what is open is saved before the install")
+        # the page asks the shell for the download, the install and the quit-time install; nothing else installs
+        self.assertEqual(sorted(set(re.findall(r'"(update_[a-z_]+)"', updater))),
+                         ["update_at_quit", "update_cancel", "update_download", "update_held", "update_install"])
+        self.assertNotIn("downloadAndInstall", updater)
+        # the shell: only updates.rs downloads or installs, and the exit path installs only after its cleanup
+        updates = (SHELL / "updates.rs").read_text(encoding="utf-8")
+        updates = updates[:updates.index("#[cfg(test)]")]
+        self.assertEqual(updates.count(".download("), 1)
+        self.assertEqual(updates.count(".install(&"), 2)
+        for p in SHELL.glob("*.rs"):
+            if p.name != "updates.rs":
+                src = p.read_text(encoding="utf-8")
+                self.assertNotIn("tauri_plugin_updater::Update", src, p.name)
+                self.assertNotIn(".install_inner", src, p.name)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        exit_arm = lib[lib.index("if let RunEvent::Exit = event {"):]
+        self.assertLess(exit_arm.index("quit_cleanup(handle);"), exit_arm.index("updates.install_at_quit();"))
 
 
 class TheOneInstaller(unittest.TestCase):
@@ -2642,8 +2673,10 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn("login_expires_at: if logged_in { iso_time(s.login_expires_at) } else { None },", accounts)
 
     def test_a_retried_restart_only_restarts(self) -> None:
-        button = self._read("src", "sidebar", "UpdateButton.tsx")
-        self.assertIn("if (installedUpdate.current === update) return restart(update);", button)
+        # Restart again, and the button after the waiting card's Later, only relaunch: the install already ran
+        flow = self._read("src", "sidebar", "updateFlow.ts")
+        self.assertIn('if (m.k === "waiting" || m.k === "installed") {\n        set({ t: "restart" });\n'
+                      "        stopWait = relaunchOrWait(host, deps.save, stuck);\n        return;", flow)
 
     def test_cpu_watch_reads_cpu_time_and_runs_nothing(self) -> None:
         cpu = self._read("src-tauri", "src", "cpu.rs")

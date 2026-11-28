@@ -1,6 +1,8 @@
 // In-app updates. The Tauri shell's updater plugin reads one fixed endpoint (tauri.conf.json:
 // the `omher-latest` release's latest.json on GitHub) and installs only a build signed with the key whose
-// public half is pinned there. Outside Tauri (browser dev, e2e) there is no updater, unless the page sets
+// public half is pinned there. The page checks through the plugin; the shell (src-tauri updates.rs) downloads that
+// update through the same plugin, holds the verified bytes, and installs them only on Restart to update or, after
+// Later, at the person's quit. Outside Tauri (browser dev, e2e) there is no updater, unless the page sets
 // `window.__omherUpdateHost`, the e2e stand-in.
 import { t } from "../i18n";
 
@@ -9,14 +11,25 @@ export type UpdateProgress = { done: number; total: number | null };
 
 export interface PendingUpdate {
   version: string;
-  /** Download, verify and install; reports progress as it goes. */
-  install(onProgress: (p: UpdateProgress) => void): Promise<void>;
+  /** Download and verify, without installing; reports progress as it goes. Rejects on failure and on cancel. */
+  download(onProgress: (p: UpdateProgress) => void): Promise<void>;
+  /** Stop the running download; the shell holds nothing from it. */
+  cancel(): Promise<void>;
+  /** Install what was downloaded. On Windows this starts the installer and ends omher inside the call, so it never
+   *  returns and nothing after it runs: save what is open before calling it. */
+  install(): Promise<void>;
+  /** Later: install what was downloaded when the person quits omher (after every pty and the bridge stopped). */
+  later(): Promise<void>;
 }
 
 export interface UpdateHost {
   /** A newer signed release, or null when this is the newest. */
   check(): Promise<PendingUpdate | null>;
   relaunch(): Promise<void>;
+  /** The version the shell holds downloaded and verified (the page reloaded since), or null. */
+  held(): Promise<string | null>;
+  /** This omher's own version. */
+  version(): Promise<string>;
 }
 
 const MIN = 60 * 1000;
@@ -40,22 +53,33 @@ function tauriHost(): UpdateHost {
       const { check } = await import("@tauri-apps/plugin-updater");
       const u = await check({ timeout: CHECK_TIMEOUT_MS });
       if (!u) return null;
+      const { Channel, invoke } = await import("@tauri-apps/api/core");
       return {
         version: u.version,
-        async install(onProgress) {
-          let done = 0;
-          let total: number | null = null;
-          await u.downloadAndInstall((e) => {
-            if (e.event === "Started") total = e.data.contentLength ?? null;
-            else if (e.event === "Progress") done += e.data.chunkLength;
-            onProgress({ done, total });
-          });
+        async download(onProgress) {
+          const ch = new Channel<UpdateProgress>();
+          ch.onmessage = (p) => onProgress({ done: p.done, total: p.total ?? null });
+          // the shell takes the plugin's own resource for this update (`u.rid`) and downloads it there
+          await invoke("update_download", { rid: u.rid, onEvent: ch });
+        },
+        cancel: () => invoke<void>("update_cancel"),
+        install: () => invoke<void>("update_install"),
+        later: async () => {
+          await invoke<boolean>("update_at_quit");
         },
       };
     },
     async relaunch() {
       const { relaunch } = await import("@tauri-apps/plugin-process");
       await relaunch();
+    },
+    async held() {
+      const { invoke } = await import("@tauri-apps/api/core");
+      return (await invoke<string | null>("update_held")) ?? null;
+    },
+    async version() {
+      const { getVersion } = await import("@tauri-apps/api/app");
+      return getVersion();
     },
   };
 }
@@ -89,6 +113,30 @@ export function relaunchOrWait(host: Pick<UpdateHost, "relaunch">, save: () => v
     done = true;
     clearTimeout(timer);
   };
+}
+
+/**
+ * Restart to update, in the one order that keeps what is open on every system: save what is open and hold every later
+ * save (`saveAndHold`), install, and only where the install returned (macOS, Linux) let go of the hold and make one
+ * restart attempt (`relaunchOrWait`, which saves again). On Windows the install starts the installer and ends omher
+ * inside the call, so the save before it is the last one, and the hold keeps the ptys the shell stops for the
+ * installer from being saved as ended. A failed install lets go of the hold and rejects. Resolves to the function that
+ * drops the restart's wait.
+ */
+export async function installAndRestart(
+  update: Pick<PendingUpdate, "install">,
+  host: Pick<UpdateHost, "relaunch">,
+  keep: { saveAndHold: () => () => void; save: () => void },
+  onStuck: () => void,
+  waitMs = restartWaitMs(),
+): Promise<() => void> {
+  const release = keep.saveAndHold();
+  try {
+    await update.install();
+  } finally {
+    release();
+  }
+  return relaunchOrWait(host, keep.save, onStuck, waitMs);
 }
 
 export function updateHost(): UpdateHost | null {
