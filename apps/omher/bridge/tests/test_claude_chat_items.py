@@ -172,6 +172,80 @@ class ClaudeChatItems(unittest.TestCase):
         s = ob._ns_finish("claude", self.items([user("go"), said("Rate limited", isApiErrorMessage=True)]))
         self.assertEqual(s["answer"], "")
 
+    def call(self, tid: str, name: str, inp: dict) -> dict:
+        return {"type": "assistant", "timestamp": TS, "message": {"role": "assistant", "content": [
+            {"type": "tool_use", "id": tid, "name": name, "input": inp}]}}
+
+    def result(self, tid: str, text: str, tur: dict) -> dict:
+        return {**user([{"type": "tool_result", "tool_use_id": tid, "content": text}]), "toolUseResult": tur}
+
+    def note(self, task: str, status: str = "completed", tool: str = "") -> dict:
+        tool_tag = f"<tool-use-id>{tool}</tool-use-id>\n" if tool else ""
+        return user(f"<task-notification>\n<task-id>{task}</task-id>\n{tool_tag}<status>{status}</status>\n"
+                    f"<summary>Background command finished</summary>\n</task-notification>")
+
+    def bg(self, lines: list[dict]):
+        got = self.items(lines)
+        return [(i["code"], i.get("n")) for i in got if i["type"] == "status" and i["code"] == "background"], got
+
+    def test_a_background_command_is_waited_on_until_its_notification(self):
+        start = [
+            user("Run the build in the background"),
+            self.call("tu1", "Bash", {"command": "cargo build", "run_in_background": True}),
+            self.result("tu1", "Command running in background with ID: be81yjkbr.", {"stdout": "", "backgroundTaskId": "be81yjkbr"}),
+            said("The build runs in the background; I will report when it ends."),
+        ]
+        # the turn ended with the build still out: one background line, last
+        bg, got = self.bg(start)
+        self.assertEqual(bg, [("background", 1)])
+        self.assertEqual(got[-1]["type"], "status")
+        # its notification ends it; the next turn shows no line
+        bg, got = self.bg(start + [self.note("be81yjkbr"), said("The build passed.")])
+        self.assertEqual(bg, [])
+        self.assertEqual(got[-1], {"type": "assistant", "text": "The build passed."})
+
+    def test_a_later_turn_keeps_counting_what_is_still_out(self):
+        lines = [
+            user("Two jobs"),
+            self.call("tu1", "Bash", {"command": "pnpm test", "run_in_background": True}),
+            self.result("tu1", "running", {"backgroundTaskId": "bk1"}),
+            self.call("tu2", "Agent", {"description": "Check Windows", "run_in_background": True}),
+            self.result("tu2", "Async agent launched", {"status": "async_launched", "agentId": "a0854d54"}),
+            said("Both started."),
+        ]
+        self.assertEqual(self.bg(lines)[0], [("background", 2)])
+        # the agent's notice names it by its tool call; a later turn of the person's comes and goes
+        later = lines + [self.note("x9", tool="tu2"), user("How is it going?"), said("Tests still run.")]
+        bg, got = self.bg(later)
+        self.assertEqual(bg, [("background", 1)])
+        self.assertEqual(got[-1], {"type": "status", "code": "background", "n": 1})
+        # a notice that does not say it ended, or names another task, ends nothing; a task_status attachment does
+        self.assertEqual(self.bg(later + [self.note("bk1", status="running"), self.note("other")])[0], [("background", 1)])
+        att = {"type": "attachment", "timestamp": TS, "attachment": {"type": "task_status", "taskId": "bk1", "status": "killed"}}
+        self.assertEqual(self.bg(later + [att])[0], [])
+
+    def test_a_failed_launch_or_a_plain_command_is_no_background_job(self):
+        lines = [
+            self.call("tu1", "Bash", {"command": "ls"}),
+            self.result("tu1", "a b", {"stdout": "a b"}),
+            self.call("tu2", "Bash", {"command": "sleep 9", "run_in_background": True}),
+            {**user([{"type": "tool_result", "tool_use_id": "tu2", "content": "denied", "is_error": True}]),
+             "toolUseResult": {"backgroundTaskId": "bk2"}},
+        ]
+        self.assertEqual(self.bg(lines)[0], [])
+
+    def test_a_session_with_background_work_reads_as_running_while_its_transcript_moves(self):
+        p = self.dir / "s2.jsonl"
+        lines = [user("go"), self.call("tu1", "Bash", {"command": "make", "run_in_background": True}),
+                 self.result("tu1", "running", {"backgroundTaskId": "bk3"}), said("Started.")]
+        p.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+        ns = ob.NodeSessions(homes={"claude": Path(self.tmp.name)})
+        s = ns.claude_read(p, "claude:-x/s2")
+        self.assertEqual(s["state"], "running")
+        self.assertEqual(s["items"][-1], {"type": "status", "code": "background", "n": 1, "ts": s["items"][-1]["ts"]})
+        p.write_text("".join(json.dumps(x) + "\n" for x in lines + [self.note("bk3")]), encoding="utf-8")
+        self.assertNotIn("state", ns.claude_read(p, "claude:-x/s2"))
+
     def test_status_text_is_masked_on_the_way_out(self):
         secret = "sk-" + "liveTokenABCDEFGH1234"
         s = ob._ns_finish("claude", self.items([said(f"API Error: 401 key {secret} rejected", isApiErrorMessage=True)]))

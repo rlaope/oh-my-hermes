@@ -427,19 +427,16 @@ export function termGroups<T extends Pick<SessionRec, "cwd">>(list: readonly T[]
   return out;
 }
 
-/** The output counts as flowing for this long after the terminal's last output (the row's spinner). */
-export const BUSY_MS = 2_000;
-
-/** What a TERMINALS row's status glyph shows: `busy` (output in the last BUSY_MS), `news` (it rang while unseen: a
+/** What a TERMINALS row's status glyph shows: `busy` (its program works: `busy`, from termActivity.ts `flowing`), `news` (it rang while unseen: a
  *  bell, an OSC 9 message or a progress done; it may have finished or be waiting, omher cannot tell), `bell` (a wait
  *  omher knows: a bot's open request to type into it, which the row passes in itself; termStatus never returns it),
  *  `ok` (exited 0), `err` (exited non-zero or failed to start), or nothing (idle at a prompt, or stopped). */
 export type TermStatus = "busy" | "news" | "bell" | "ok" | "err" | null;
-export function termStatus(rec: Pick<SessionRec, "status" | "exitCode" | "lastOut">, unseen: Unseen | undefined, now: number): TermStatus {
+export function termStatus(rec: Pick<SessionRec, "status" | "exitCode"> & { busy?: boolean }, unseen: Unseen | undefined): TermStatus {
   if (rec.status === "failed") return "err";
   if (rec.status === "exited") return rec.exitCode === 0 ? "ok" : typeof rec.exitCode === "number" ? "err" : null;
   if (isNews(unseen)) return "news";
-  if ((rec.status === "running" || rec.status === "starting") && rec.lastOut && now - rec.lastOut < BUSY_MS) return "busy";
+  if ((rec.status === "running" || rec.status === "starting") && rec.busy) return "busy";
   return null;
 }
 

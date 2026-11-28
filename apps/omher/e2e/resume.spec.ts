@@ -121,10 +121,8 @@ for (const theme of ["dark", "light"] as const) {
       await expect(dlg).toBeVisible();
       await expect(dlg.getByRole("heading")).toHaveText("Update to 0.2.3?");
       await expect(dlg).toContainText("omher will restart. Your chats, panels and sessions pick up where you left off.");
-      // each "folder (Agent)" is kept on one line (no-break spaces)
-      expect((await page.getByTestId("update-running").textContent())!.replace(/\u00a0/g, " ")).toBe(
-        "2 sessions running: api (Codex), web-app (Claude Code). They resume after the restart.",
-      );
+      // both sit at their prompts: a restart breaks nothing, so nothing is named
+      await expect(page.getByTestId("update-risk")).toHaveCount(0);
       await expect(dlg).toHaveAttribute("aria-modal", "true");
       // keyboard: the primary has the focus, Tab stays inside, Esc closes and gives the focus back
       await expect(page.getByTestId("update-go")).toBeFocused();
@@ -182,7 +180,7 @@ test("no session running: the confirm has no sessions line", async ({ page }) =>
   await setup(page);
   await page.getByTestId("update-btn").click();
   await expect(page.getByTestId("update-confirm")).toBeVisible();
-  await expect(page.getByTestId("update-running")).toHaveCount(0);
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
 });
 
 test("after a restart: the bot, its draft and the open panel come back", async ({ page }) => {
@@ -347,7 +345,7 @@ test.skip("a New session chat that never started comes back as a draft after a r
   expect((await sessionCalls(page)).filter((c) => c.op === "file.prune")).toEqual([expect.objectContaining({ keep: ["s1"] })]);
   // the update confirm does not count it as running
   await page.getByTestId("update-btn").click();
-  await expect(page.getByTestId("update-running")).toHaveCount(0);
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
   await page.keyboard.press("Escape");
   // it is still a draft: the first message starts it there, with that text
   await page.getByTestId("composer").press("Enter");

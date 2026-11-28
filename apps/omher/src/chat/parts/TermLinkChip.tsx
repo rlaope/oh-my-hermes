@@ -7,7 +7,7 @@ import logo from "../../assets/omher-mark.png";
 import { t, type Key } from "../../i18n";
 import { getStore } from "../../state/store";
 import { isNews, termFallbackName, termMarkAgent, type SessionRec, type Unseen } from "../../sessions/agents";
-import { flowing, useTermFace } from "../../sessions/termActivity";
+import { flowing, useTermFace, type TermAct } from "../../sessions/termActivity";
 import { useSessions } from "../../sessions/sessions";
 import { TermRowMark } from "../../sessions/TermRowMark";
 import { pickTitle } from "../../sessions/titles";
@@ -19,8 +19,8 @@ export type ShareState = "working" | "news" | "waiting" | "done" | "ended";
 /** The chip's dot: the same states as the status file. */
 export type TermLinkState = ShareState;
 
-/** What a session's status file says of it at `now` (`progress`/`lastOut` from its terminal's activity). Pure. */
-export function termLinkState(rec: Pick<SessionRec, "status" | "exitCode" | "paused">, act: { lastOut?: number; progress?: boolean }, unseen: Unseen | undefined, now: number): ShareState {
+/** What a session's status file says of it at `now` (whether it works, from its terminal's activity: `flowing`). Pure. */
+export function termLinkState(rec: Pick<SessionRec, "status" | "exitCode" | "paused">, act: Pick<TermAct, "progress" | "beats" | "keyAt">, unseen: Unseen | undefined, now: number): ShareState {
   if (rec.paused) return "ended";
   if (rec.status === "exited") return rec.exitCode === 0 ? "done" : "ended";
   if (rec.status === "failed" || rec.status === "draft") return "ended";

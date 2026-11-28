@@ -25,6 +25,32 @@ All notable changes will be documented here.
   missing, damaged or odd file opens the default window. Ideas from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/window_state.rs`)
 
+- **omher: a terminal reads as working only when it works.** Any output used to light a TERMINALS row's spinner, the
+  split card's working edge and its "busy for" time, the status file bots read and keep awake: the echo of your own
+  typing, a redraw when focus moved, the braille stars Codex scatters while it waits and a status line redrawing its
+  clock every second all counted, and held the computer awake. Now output counts only when it draws words (not just
+  escape codes, spaces or braille), keeps coming for most of a second within the last few seconds, is not the echo of
+  a key you pressed in the last second and a half, and is either a log printing new lines or faster than a clock. A
+  build printing steadily still reads as working; a command that prints one line and exits does not flap. A program's
+  own progress report still counts on its own. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 37; `apps/omher/src/sessions/workSignal.ts`)
+
+- **omher: the update prompt names only work a restart would break, and keeps it current.** It used to list every
+  running session, idle or not. Now it names agents that are working, agents waiting on you (an open approval or
+  question, a bot's request to type into a terminal), sessions with work in the background, and a Shell that runs a
+  command (a build in a plain shell counts; Claude Code or Codex sitting idle at its own prompt does not), in one line
+  ("Working: claude in api/ and 2 more") with how they come back. It looks again every 2 seconds while open. While
+  anything is named the button reads "Restart anyway" in amber; with nothing named the prompt is as before. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sidebar/restartRisk.ts`,
+  `apps/omher/src-tauri/src/fg.rs`)
+
+- **omher: a Claude Code session's chat says when its background work is still running.** In the Plans session view a
+  turn that ended while a command it started with `run_in_background`, or a subagent it launched in the background,
+  still ran read as all done. Now the chat ends on one dim line, "Turn ended · waiting on 2 background jobs", for as
+  long as any is left; the view keeps looking while they run, and the line goes when the last one's notice arrives.
+  Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/bridge/omher_bridge.py` `_claude_items`,
+  `apps/omher/src/harness/session.ts`)
+
 - **omher: a Claude Code or Codex session's chat shows what was said and done.** In the Plans session view a Claude
   Code chat no longer shows the harness's own lines as the person's words: reminders, slash command blocks, task
   notices and compaction summaries are left out (a tag the person typed or quoted stays), a paste shows its text, and

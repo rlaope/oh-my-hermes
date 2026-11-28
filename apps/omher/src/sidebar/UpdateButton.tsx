@@ -9,9 +9,8 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { Spinner } from "../ui";
 import { t } from "../i18n";
 import { percent, relaunchOrWait, shortError, updateHost, watchForUpdates, type PendingUpdate } from "./updater";
-import { runningLine, UpdateConfirm } from "./UpdateConfirm";
+import { UpdateConfirm } from "./UpdateConfirm";
 import { getSessions } from "../sessions/sessions";
-import { sessionMode } from "../sessions/agents";
 import { saveResumeNow } from "../app/resumeBoot";
 
 type State =
@@ -142,7 +141,6 @@ export function UpdateButton() {
       {asking && ss && (
         <UpdateConfirm
           version={update.version}
-          running={runningLine(ss.list, (r) => sessionMode(ss.agents, r))}
           onCancel={close}
           onConfirm={() => {
             setAsking(false);

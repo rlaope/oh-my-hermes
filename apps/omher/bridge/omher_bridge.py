@@ -4654,6 +4654,24 @@ def _claude_fold(s: dict, raw: bytes) -> None:
             s["notes"].setdefault(att["taskId"], {"state": state, "text": "", "ended": ts})
 
 
+def _claude_ended_tasks(o: dict) -> set[str]:
+    """The task ids and tool call ids a transcript line says ended: each `<task-notification>` block in its text (its
+    `task-id` and `tool-use-id`, with a status that ends the task) and a `task_status` attachment's `taskId`."""
+    att = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
+    msg = o.get("message") if isinstance(o.get("message"), dict) else {}
+    names: set[str] = set()
+    blob = "\n".join(_texts(msg.get("content")) + _texts(o.get("content")) + _texts(att.get("prompt")))
+    for block in _NOTE.findall(blob):
+        tags: dict[str, str] = {}
+        for k, v in _NOTE_TAG.findall(block):
+            tags.setdefault(k, v.strip())
+        if _NOTE_STATE.get(tags.get("status", "")):
+            names |= {tags.get("task-id", ""), tags.get("tool-use-id", "")}
+    if att.get("type") == "task_status" and _NOTE_STATE.get(str(att.get("status") or "")) and isinstance(att.get("taskId"), str):
+        names.add(att["taskId"])
+    return names - {""}
+
+
 _TOOLS_USED = re.compile(r"<tools-used-before-summary>.*?</tools-used-before-summary>", re.S)
 
 
@@ -5547,11 +5565,19 @@ class NodeSessions:
         """A transcript's chat items: what the person and the agent said, the agent's tool calls, and quiet status
         items (`interrupted`, `compacted`, `api_error`) for what happened to the session; nothing the harness wrote
         into a user turn shows as the person's words. Side-chain lines are skipped in a session's own transcript; a
-        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation."""
+        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation.
+
+        Work the agent left running in the background is counted too: a Bash call started with `run_in_background`
+        (its result names a `backgroundTaskId`) or an Agent call that launched in the background (`async_launched`, its
+        `agentId`) is one job until a `<task-notification>` (or a `task_status` attachment) that names its task id or
+        its tool call says it ended. While any is left, the items end with one `background` status item (`n` jobs):
+        the view's line after the turn ("waiting on 2 background jobs")."""
         items: list[dict] = []
         calls: dict[str, dict] = {}
         info = {"model": "", "started": None, "ended": None, "cwd": ""}
         own = path.parent.name != "subagents"
+        # background jobs still out: each the ids that name it (its task or agent id, its tool call's id)
+        jobs: list[set[str]] = []
 
         def status(code: str, ts) -> None:  # an interrupt or a compaction shows once, however many lines say it
             last = items[-1] if items else {}
@@ -5578,6 +5604,9 @@ class NodeSessions:
                     continue
                 if not isinstance(o, dict) or (own and o.get("isSidechain") is True):
                     continue
+                if jobs and (b"<task-notification>" in raw or b'"task_status"' in raw):
+                    done = _claude_ended_tasks(o)
+                    jobs[:] = [j for j in jobs if not (j & done)]
                 if o.get("type") == "system":
                     ts = _iso_ts(o.get("timestamp"))
                     if o.get("subtype") == "compact_boundary":
@@ -5616,12 +5645,20 @@ class NodeSessions:
                         items.append(step)
                         calls[step["_id"]] = step
                     elif kind == "tool_result":
-                        step = calls.get(str(part.get("tool_use_id") or ""))
+                        tid = str(part.get("tool_use_id") or "")
+                        tur = o.get("toolUseResult") if isinstance(o.get("toolUseResult"), dict) else {}
+                        bg = tur.get("backgroundTaskId") if isinstance(tur.get("backgroundTaskId"), str) else (
+                            tur.get("agentId") if tur.get("status") == "async_launched" and isinstance(tur.get("agentId"), str) else None)
+                        if bg and part.get("is_error") is not True:
+                            jobs.append({bg, tid} - {""})
+                        step = calls.get(tid)
                         if step is not None:
                             res = part.get("content")
                             step["result"] = _ns_clip("\n".join(_texts(res)) if not isinstance(res, str) else res)
                             step["ok"] = part.get("is_error") is not True
                     # `thinking` / `redacted_thinking` parts are never read
+        if jobs and own:
+            items.append({"type": "status", "code": "background", "n": len(jobs), "ts": info["ended"]})
         return items, info
 
     def claude_read(self, path: Path, ref: str, parent_name: str = "") -> dict:
@@ -5655,8 +5692,14 @@ class NodeSessions:
                     rel = f"{path.parent.name}/{path.stem}/{aid}"
                     out.append({"type": "child", "ref": f"claude-sub:{rel}", "kind": "claude", "goal": _one_line(goal, 200),
                                 "summary": _one_line(it["result"], 300), "state": "done" if it["result"] else "running"})
+        # background work still out keeps the view looking (it polls a running session) while the transcript moves
+        bg = bool(out) and out[-1].get("code") == "background"
+        try:
+            fresh = time.time() - path.stat().st_mtime <= CLI_STALE
+        except OSError:
+            fresh = False
         return _ns_finish("claude", out, ref=ref, model=info["model"], parent=parent_name, started=info["started"],
-                          ended=info["ended"], cwd=info["cwd"])
+                          ended=info["ended"], cwd=info["cwd"], state="running" if bg and fresh else None)
 
     @staticmethod
     def _claude_head(path: Path) -> tuple[str, float | None]:

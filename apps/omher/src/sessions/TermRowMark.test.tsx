@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { TermRowMark } from "./TermRowMark";
-import { termCli, termMarkAgent, termStatus, termGroups, BUSY_MS, isTerminalRec, terminalAgents, type AgentInfo } from "./agents";
+import { termCli, termMarkAgent, termStatus, termGroups, isTerminalRec, terminalAgents, type AgentInfo } from "./agents";
 
 const html = (agent: string | null, live = false) => renderToStaticMarkup(<TermRowMark agent={agent} live={live} />);
 
@@ -42,15 +42,15 @@ describe("terminal rows", () => {
     expect(termCli({ agent: "shell", fgAgent: null })).toBe("shell");
     expect(termCli({ agent: "shell", fgAgent: "claude" })).toBe("claude");
   });
-  it("status: spinner while output flows, nothing idle, check on 0, x otherwise", () => {
-    const now = 100_000;
-    expect(termStatus({ status: "running", lastOut: now - 500 }, undefined, now)).toBe("busy");
-    expect(termStatus({ status: "running", lastOut: now - BUSY_MS - 1 }, undefined, now)).toBeNull();
-    expect(termStatus({ status: "exited", exitCode: 0 }, undefined, now)).toBe("ok");
-    expect(termStatus({ status: "exited", exitCode: 2 }, undefined, now)).toBe("err");
-    expect(termStatus({ status: "exited", exitCode: null }, undefined, now)).toBeNull();
-    expect(termStatus({ status: "failed" }, undefined, now)).toBe("err");
-    expect(termStatus({ status: "running" }, "bell", now)).toBe("news");
+  it("status: spinner while it works, nothing idle, check on 0, x otherwise", () => {
+    expect(termStatus({ status: "running", busy: true }, undefined)).toBe("busy");
+    expect(termStatus({ status: "starting", busy: true }, undefined)).toBe("busy");
+    expect(termStatus({ status: "running", busy: false }, undefined)).toBeNull();
+    expect(termStatus({ status: "exited", exitCode: 0 }, undefined)).toBe("ok");
+    expect(termStatus({ status: "exited", exitCode: 2 }, undefined)).toBe("err");
+    expect(termStatus({ status: "exited", exitCode: null }, undefined)).toBeNull();
+    expect(termStatus({ status: "failed" }, undefined)).toBe("err");
+    expect(termStatus({ status: "running" }, "bell")).toBe("news");
   });
   it("groups by folder in first-seen order", () => {
     const g = termGroups([{ cwd: "/a" }, { cwd: "/b" }, { cwd: "/a" }]);

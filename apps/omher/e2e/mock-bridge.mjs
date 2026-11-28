@@ -1419,6 +1419,8 @@ const NS_SESSIONS = {
       { type: "status", code: "api_error", text: "Overloaded", status: 529, retry: 3, retries: 10, ts: now() - 190 },
       { type: "status", code: "compacted", ts: now() - 180 },
       { type: "assistant", text: "Both pages use the tokens now." },
+      // the turn ended with a command it started with run_in_background still out (bridge `_claude_items`)
+      { type: "status", code: "background", n: 1, ts: now() - 170 },
     ],
   }),
 };

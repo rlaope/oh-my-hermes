@@ -1,0 +1,94 @@
+// What a restart for an update would break, as the update prompt names it (UpdateConfirm.tsx). Every TERMINALS
+// program and every chat agent the desktop shell runs ends when omher restarts; most pick up again after it
+// (app/resume.ts), but work under way is lost. So the prompt names only what is mid-work, not every session that is
+// open (ideas from 2rami/kasaterm's update notice, code written fresh):
+//
+// - an agent that works: its terminal's output means work or it reports progress (termActivity.ts `flowing`), or its
+//   chat runs a turn;
+// - an agent waiting on the person: its chat holds an open approval or question, or a bot asks to type into its
+//   terminal (termShare.ts);
+// - a session reporting background work (Claude Code's own count: subagents and commands it runs in the background);
+// - a Shell row that runs a command: a program other than the shell is in its foreground (fg.ts `other`) and it is no
+//   agent CLI (an agent CLI stays in front even while idle, so it counts only by the cases above), or it prints as
+//   work does. This is how a `cargo build` in a plain shell is named.
+//
+// Bot chats are not named: their turns run in the bot's own Hermes, which an omher restart does not stop.
+import { t, type Key } from "../i18n";
+import { folderName, isShell, termCli, type AgentMode, type SessionRec } from "../sessions/agents";
+import { flowing, type TermAct } from "../sessions/termActivity";
+import { continuesItself } from "../app/resume";
+import { termComesBack } from "../sessions/termConv";
+
+/** Why a session is named: it works, it runs a command (a Shell row), it waits on the person, it works in the
+ *  background. The prompt names them in this order. */
+export type RiskWhy = "working" | "command" | "waiting" | "background";
+const ORDER: RiskWhy[] = ["working", "command", "waiting", "background"];
+
+export interface Risk {
+  rec: SessionRec;
+  why: RiskWhy;
+}
+
+export interface RiskInput {
+  list: readonly SessionRec[];
+  modeOf: (r: SessionRec) => AgentMode;
+  /** a session's terminal activity */
+  act: (id: string) => TermAct;
+  /** its chat (`agent:<id>`) runs a turn */
+  chatTurn: (id: string) => boolean;
+  /** sessions that wait on the person: an open approval or question in its chat, a bot's request to type */
+  waiting: ReadonlySet<string>;
+  now: number;
+}
+
+/** What a restart now would break, in the prompt's order (working first), each session once. Pure. */
+export function restartRisks(i: RiskInput): Risk[] {
+  const out: Risk[] = [];
+  for (const rec of i.list) {
+    if (rec.status !== "running" && rec.status !== "starting") continue;
+    const mode = i.modeOf(rec);
+    if (mode !== "terminal" && mode !== "chat") continue;
+    const a = i.act(rec.id);
+    let why: RiskWhy | null = null;
+    if (mode === "terminal" && isShell(rec.agent) && !rec.fgAgent) {
+      if (a.fgOther || flowing(a, i.now)) why = "command";
+    } else if (mode === "terminal" ? flowing(a, i.now) : i.chatTurn(rec.id)) why = "working";
+    if (!why && i.waiting.has(rec.id)) why = "waiting";
+    if (!why && (rec.background ?? 0) > 0) why = "background";
+    if (why) out.push({ rec, why });
+  }
+  return out.sort((x, y) => ORDER.indexOf(x.why) - ORDER.indexOf(y.why));
+}
+
+/** One named session: "claude in api/", "a command in web-app/". */
+export function riskName(r: Risk): string {
+  const what = r.why === "command" ? t("update.riskCommand") : termCli(r.rec);
+  return t("update.riskIn", { what, folder: folderName(r.rec.cwd) });
+}
+
+/** The line's start for one named session, and for one and more. */
+const HEAD: Record<RiskWhy, [Key, Key]> = {
+  working: ["update.risk.working", "update.risk.workingN"],
+  command: ["update.risk.working", "update.risk.workingN"],
+  waiting: ["update.risk.waiting", "update.risk.waitingN"],
+  background: ["update.risk.background", "update.risk.backgroundN"],
+};
+
+/** The prompt's one line: what the first named session does and who it is, how many more, and how they come back
+ *  after the restart. "" when nothing is named. */
+export function riskLine(risks: readonly Risk[], modeOf: (r: SessionRec) => AgentMode): string {
+  if (!risks.length) return "";
+  const first = risks[0]!;
+  const name = riskName(first);
+  const head = risks.length === 1 ? t(HEAD[first.why][0], { what: name }) : t(HEAD[first.why][1], { what: name, n: risks.length - 1 });
+  // a chat that continues its conversation, or a terminal that does (termConv.ts), comes back by itself
+  const auto = risks.filter(({ rec: r }) => (modeOf(r) === "chat" && continuesItself(r)) || (modeOf(r) === "terminal" && termComesBack(r))).length;
+  const one = risks.length === 1;
+  const then =
+    auto === risks.length
+      ? t(one ? "update.thenAuto1" : "update.thenAuto")
+      : auto === 0
+        ? t(one ? "update.thenManual1" : "update.thenManual")
+        : t("update.thenMixed");
+  return `${head} ${then}`;
+}

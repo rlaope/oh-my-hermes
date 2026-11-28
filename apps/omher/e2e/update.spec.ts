@@ -128,6 +128,68 @@ test("a failed install says why and offers a retry", async ({ page }) => {
   await expect.poll(() => calls(page)).toEqual(["check", "install", "install"]);
 });
 
+test("the confirm names only work a restart would break, measured again while it is open", async ({ page }) => {
+  await stub(page, { version: "0.1.2" });
+  await page.addInitScript(() => {
+    for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.term.folders"]) localStorage.removeItem(k);
+    (window as unknown as Record<string, unknown>).__omherMockAgents = ["claude", "codex", "omh"];
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  // two idle terminals: a Shell at its prompt and Claude Code waiting at its own
+  const [shell, claude] = await page.evaluate(async () => {
+    const s = (window as any).__omherSessions;
+    const ids: string[] = [];
+    for (const [agent, cwd] of [["shell", "/home/you/code/web-app"], ["claude", "/home/you/code/api"]]) {
+      const id = s.startTerminal(agent, cwd);
+      ids.push(id);
+      for (let k = 0; k < 300 && s.ptyOf(id) === null; k++) await new Promise((r) => setTimeout(r, 10));
+    }
+    return ids;
+  });
+  for (const id of [shell, claude]) await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-status", "running");
+  const fg = (id: string, agent: string | null, other: boolean) =>
+    page.evaluate(([i, a, o]) => {
+      const w = window as any;
+      w.__omherEmitSessionFg({ id: w.__omherSessions.ptyOf(i), agent: a, other: o });
+    }, [id, agent, other] as const);
+  // Claude Code is always in front, idle or not: that alone is nothing to warn of
+  await fg(claude, null, true);
+  await page.waitForTimeout(600); // the shells' start-up output is behind them
+  const btn = page.getByTestId("update-btn");
+  await btn.click();
+  const go = page.getByTestId("update-go");
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
+  await expect(go).toHaveText("Update and restart");
+  await expect(go).not.toHaveClass(/\bwarn\b/);
+
+  // a build starts in the Shell while the prompt is open: named within the next look
+  await fg(shell, null, true);
+  const risk = page.getByTestId("update-risk");
+  await expect(risk).toHaveText("Working: a command in web-app/. It comes back with a Resume button.", { timeout: 4_000 });
+  await expect(go).toHaveText("Restart anyway");
+  await expect(go).toHaveClass(/\bwarn\b/);
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.getByTestId("update-confirm").screenshot({ path: join(SHOTS, "omher-update-risk.png") });
+  }
+  // Claude Code works too (prints steadily): it leads, the build is counted
+  const pty = await page.evaluate((id) => (window as any).__omherSessions.ptyOf(id) as number, claude);
+  const steady = page.evaluate(async (p) => {
+    for (let n = 0; n < 16; n++) {
+      (window as any).__omherMockOut(p, `Reading src/file-${n}.ts\r\n`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }, pty);
+  await expect(risk).toHaveText(/^Working: claude in api\/ and 1 more\./, { timeout: 4_000 });
+  await steady;
+  // both stop: the plain confirm again
+  await fg(shell, null, false);
+  await expect(risk).toHaveCount(0, { timeout: 6_000 });
+  await expect(go).toHaveText("Update and restart");
+  expect(await calls(page)).toEqual(["check"]);
+});
+
 // An app that is left open. The page's clock is held by the test, so a jump stands in for the hours an open app
 // (or a Mac that slept) lets pass, and a focus or visibility event for the person coming back to the window.
 const MIN = 60_000;

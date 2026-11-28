@@ -1,23 +1,31 @@
-// What a terminal's output says about it, per session: when output last flowed (`lastOut`), the last line its screen
-// shows with text (`lastLine`) and the title it set (`oscTitle`). These change while a program prints, hidden or not,
+// What a terminal's output says about it, per session: when output last flowed (`lastOut`), whether that output
+// means work (its `beats` and the person's last key, `keyAt`: workSignal.ts), the last line its screen shows with text
+// (`lastLine`) and the title it set (`oscTitle`). These change while a program prints, hidden or not,
 // so they live here and not in the sessions list: a change notifies the one session's readers (its TERMINALS row,
 // its collapsed folder's spinner) and never re-renders the list or its other rows.
 import { useEffect, useState } from "react";
-import { BUSY_MS } from "./agents";
+import { outputWorking, workChangeAt, type Beat } from "./workSignal";
 
 export interface TermAct {
-  /** ms since epoch of the terminal's last output (throttled), for the row's spinner and age. */
+  /** ms since epoch of the terminal's last output (throttled): the row's age label and "it printed since" checks. Any
+   *  output moves it, the echo of a key too; it never says the program works (`beats` does). */
   lastOut?: number;
+  /** The recent output that drew something (workSignal.ts `addBeat`): whether the program works. */
+  beats?: readonly Beat[];
+  /** ms since epoch of the person's last key or paste in this terminal: output just after it is its echo. */
+  keyAt?: number;
   /** The last line the terminal shows with text on it (read from its own screen, throttled): the card's second line. */
   lastLine?: string;
   /** The window title the program set (OSC 0/2), when it set one: the second line while nothing is printed yet. */
   oscTitle?: string;
   /** The folder its shell last reported (OSC 7), when it reported one: the row's folder, which the start folder was. */
   cwd?: string;
+  /** A program other than the session's own runs in front of it (fg.ts `other`: a command its shell runs, or a CLI). */
+  fgOther?: boolean;
   /** Its program reports progress (OSC 9;4 working) and has not reported done: the row shows it working. */
   progress?: boolean;
-  /** ms since epoch the current unbroken busy streak began (output or progress with no BUSY_MS gap): the split card's
-   *  elapsed time. A quiet gap ends the streak; the next flow starts a new one. */
+  /** ms since epoch the current unbroken busy streak began (working output or progress without a break): the split
+   *  card's elapsed time. A break ends the streak; the next work starts a new one. */
   busySince?: number;
 }
 
@@ -28,11 +36,13 @@ export function createTermActivity() {
   const subs = new Map<string, Set<() => void>>();
   return {
     get: (id: string): TermAct => acts.get(id) ?? NONE,
-    /** Set fields of session `id`; its readers hear of it only when a value changed. */
-    patch(id: string, p: TermAct) {
+    /** Set fields of session `id`; its readers hear of it only when a value changed, and not at all when `quiet` (a
+     *  new beat that changes nothing they show: they read it when they next look, as their clock makes them). */
+    patch(id: string, p: TermAct, quiet = false) {
       const cur = acts.get(id) ?? NONE;
       if (!(Object.keys(p) as (keyof TermAct)[]).some((k) => cur[k] !== p[k])) return;
       acts.set(id, { ...cur, ...p });
+      if (quiet) return;
       for (const fn of [...(subs.get(id) ?? [])]) fn();
     },
     subscribe(id: string, fn: () => void): () => void {
@@ -52,10 +62,15 @@ export type TermActivityStore = ReturnType<typeof createTermActivity>;
 /** The app's one store (session ids are unique for the page's life). */
 export const termActs: TermActivityStore = createTermActivity();
 
-/** Output flowed within BUSY_MS of `now`, or its program reports progress (the row's spinner, while it runs). */
-export const flowing = (a: TermAct, now: number): boolean => !!a.progress || (!!a.lastOut && now - a.lastOut < BUSY_MS);
+/** The program works at `now`: it reports progress (OSC 9;4, until it reports done), or its output means work
+ *  (workSignal.ts: echo, idle animation and a 1 Hz status line do not). The row's spinner, the split card's working edge,
+ *  keep awake and the status file's `working` all read this. */
+export const flowing = (a: TermAct, now: number): boolean => !!a.progress || outputWorking(a.beats, a.keyAt, now);
 
-/** The busy streak's start once output (or progress) comes at `now`: kept while `prev` was still flowing, else now. */
+/** When `flowing` can next change by the clock alone: Infinity while progress holds it (a report changes it). */
+const flowChangeAt = (a: TermAct, now: number): number => (a.progress ? Infinity : workChangeAt(a.beats, a.keyAt, now));
+
+/** The busy streak's start once work is seen at `now`: kept while `prev` was still working, else now. */
 export const nextBusySince = (prev: TermAct, now: number): number => (flowing(prev, now) && prev.busySince !== undefined ? prev.busySince : now);
 
 /** Which label `ageOf(at, now)` shows ("now", "5m", "3h", "2d"), as a key: equal keys, equal labels. */
@@ -80,13 +95,14 @@ export function faceKey(a: TermAct, startedAt: number, now: number): string {
 /** When `faceKey` next changes by the clock alone (the spinner stops, the age label steps): ms since epoch. */
 export function nextFaceAt(a: TermAct, startedAt: number, now: number): number {
   const age = ageChangeAt(a.lastOut ?? startedAt, now);
-  // progress holds the spinner until the program says otherwise (a store change), not until a time
-  return flowing(a, now) && !a.progress ? Math.min(age, a.lastOut! + BUSY_MS) : age;
+  // progress holds the spinner until the program says otherwise (a store change), not until a time; work that is
+  // not working yet starts only with a new beat (a store change)
+  return flowing(a, now) ? Math.min(age, flowChangeAt(a, now)) : age;
 }
 
 /** Session `id`'s activity, read at render time with the time it was read. The row re-renders only when what it shows
  *  changes: its spinner, its age label or its second line. While `ticking`, the clock moves it (the spinner stops
- *  BUSY_MS after output, the age label steps); a program that keeps printing the same line re-renders nothing. */
+ *  once the output stops meaning work, the age label steps); a program that keeps printing the same line re-renders nothing. */
 export function useTermFace(id: string, startedAt: number, ticking: boolean, store: TermActivityStore = termActs): { act: TermAct; now: number } {
   const [, setKey] = useState(() => faceKey(store.get(id), startedAt, Date.now()));
   useEffect(() => {
@@ -109,7 +125,7 @@ export function useTermFace(id: string, startedAt: number, ticking: boolean, sto
   return { act: store.get(id), now: Date.now() };
 }
 
-/** Output flows in any of sessions `ids` (a collapsed folder's spinner). Re-renders only when that flips. */
+/** Any of sessions `ids` works (a collapsed folder's spinner). Re-renders only when that flips. */
 export function useAnyFlowing(ids: readonly string[], store: TermActivityStore = termActs): boolean {
   const key = ids.join("\n");
   const [on, setOn] = useState(() => ids.some((id) => flowing(store.get(id), Date.now())));
@@ -123,9 +139,10 @@ export function useAnyFlowing(ids: readonly string[], store: TermActivityStore =
       let until = 0;
       for (const id of list) {
         const a = store.get(id);
-        if (flowing(a, now)) until = Math.max(until, a.progress ? Infinity : a.lastOut! + BUSY_MS);
+        if (flowing(a, now)) until = Math.min(until || Infinity, flowChangeAt(a, now));
       }
       setOn(until > 0);
+      // looked at again when one of them can stop by the clock; a store change looks at once
       if (until && until !== Infinity) timer = setTimeout(check, until - now + 5);
     };
     check();

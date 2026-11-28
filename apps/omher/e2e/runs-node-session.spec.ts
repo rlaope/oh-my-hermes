@@ -160,15 +160,17 @@ test("a Codex fanout node opens as a chat with Codex's mark: prompt, commands in
 });
 
 for (const theme of ["dark", "light"] as const)
-  test(`a Claude Code session's interrupt, API error and compaction are dim one-line rows, not anyone's words (${theme})`, async ({ page }) => {
+  test(`a Claude Code session's interrupt, API error, compaction and background work still out are dim one-line rows, not anyone's words (${theme})`, async ({ page }) => {
     const box = await openFull(page, theme);
     await nodeOf(box, "page-styles").click();
     const chat = page.getByTestId("run-session").getByTestId("agent-chat");
     await expect(chat).toHaveAttribute("data-kind", "claude");
     await expect(chat.getByTestId("agent-chat-timeline")).toBeVisible();
-    expect(await sides(chat)).toEqual(["R", "S1", "agent-chat-status", "R", "agent-chat-status", "agent-chat-status", "L"]);
+    expect(await sides(chat)).toEqual(["R", "S1", "agent-chat-status", "R", "agent-chat-status", "agent-chat-status", "L", "agent-chat-status"]);
     const rows = chat.getByTestId("agent-chat-status");
-    await expect(rows).toHaveText(["Interrupted", "API error 529 · retry 3/10 · Overloaded", "Conversation compacted"]);
+    // the last one: the turn ended with a background command still running
+    await expect(rows).toHaveText(["Interrupted", "API error 529 · retry 3/10 · Overloaded", "Conversation compacted", "Turn ended · waiting on 1 background job"]);
+    await expect(rows.nth(3)).toHaveAttribute("data-code", "background");
     await expect(rows.nth(1)).toHaveAttribute("data-code", "api_error");
     // quiet: one line, smaller and dimmer than a bubble's text
     const look = await rows.nth(1).evaluate((el) => {
