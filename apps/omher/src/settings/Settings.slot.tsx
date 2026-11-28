@@ -660,46 +660,6 @@ function AwakeToggle() {
   );
 }
 
-/** Settings › General: omher's version and Check for updates (the update controller of the sidebar's user row). */
-function UpdatesRow() {
-  const u = useUpdates();
-  const ctl = updates();
-  const m = u.main;
-  const n = u.note;
-  const line =
-    n.k === "checking"
-      ? t("upd.checking")
-      : n.k === "latest"
-        ? t("upd.latest")
-        : n.k === "checkFailed"
-          ? t("upd.checkFailed", { error: n.error })
-          : m.k === "found"
-            ? t("upd.rowFound", { version: m.update.version })
-            : m.k === "downloading"
-              ? m.total
-                ? t("upd.downloadingPct", { n: Math.min(100, Math.floor((m.done / m.total) * 100)) })
-                : t("upd.downloading")
-              : m.k === "ready"
-                ? t(m.atQuit ? "upd.atQuitTip" : "upd.rowReady", { version: m.update.version })
-                : m.k === "failed"
-                  ? m.error
-                  : "";
-  return (
-    <Row title={t("upd.row")} hint={t("upd.rowHint", { version: u.current ?? "—" })}>
-      <div className="st-upd">
-        {line && (
-          <span className={`st-upd-note${n.k === "checkFailed" || m.k === "failed" ? " err" : ""}`} data-testid="set-update-note" aria-live="polite">
-            {line}
-          </span>
-        )}
-        <button type="button" className="st-btn" data-testid="set-update-check" disabled={n.k === "checking" || !updateHost()} onClick={() => void ctl.checkNow()}>
-          {t("upd.checkNow")}
-        </button>
-      </div>
-    </Row>
-  );
-}
-
 function GeneralPage() {
   const s = useStore();
   const h = s.hello;
@@ -784,6 +744,46 @@ function GeneralPage() {
       <ServerBlock />
       <RemoteMachines />
     </div>
+  );
+}
+
+/** Settings › General: omher's version and Check for updates (the update controller of the sidebar's user row). */
+function UpdatesRow() {
+  const u = useUpdates();
+  const ctl = updates();
+  const m = u.main;
+  const n = u.note;
+  const line =
+    n.k === "checking"
+      ? t("upd.checking")
+      : n.k === "latest"
+        ? t("upd.latest")
+        : n.k === "checkFailed"
+          ? t("upd.checkFailed", { error: n.error })
+          : m.k === "found"
+            ? t("upd.rowFound", { version: m.update.version })
+            : m.k === "downloading"
+              ? m.total
+                ? t("upd.downloadingPct", { n: Math.min(100, Math.floor((m.done / m.total) * 100)) })
+                : t("upd.downloading")
+              : m.k === "ready"
+                ? t(m.atQuit ? "upd.atQuitTip" : "upd.rowReady", { version: m.update.version })
+                : m.k === "failed"
+                  ? m.error
+                  : "";
+  return (
+    <Row title={t("upd.row")} hint={t("upd.rowHint", { version: u.current ?? "—" })}>
+      <div className="st-upd">
+        {line && (
+          <span className={`st-upd-note${n.k === "checkFailed" || m.k === "failed" ? " err" : ""}`} data-testid="set-update-note" aria-live="polite">
+            {line}
+          </span>
+        )}
+        <button type="button" className="st-btn" data-testid="set-update-check" disabled={n.k === "checking" || !updateHost()} onClick={() => void ctl.checkNow()}>
+          {t("upd.checkNow")}
+        </button>
+      </div>
+    </Row>
   );
 }
 
