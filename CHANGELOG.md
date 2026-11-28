@@ -37,6 +37,33 @@ All notable changes will be documented here.
   `apps/omher/src/harness/session.ts`, `apps/omher/src/chat/activity/diffLines.ts`; ideas from 2rami/kasaterm (MIT),
   code written fresh)
 
+- **omher: a failed step says why, and an opened step can be copied, coloured and read raw.** In a bot's chat a step
+  that failed has a red edge and an "error" chip, and when Hermes' own result for it had text, a click opens an Error
+  block with its first 3 lines and "+N lines" for the rest. The bridge takes that text from the event Hermes already
+  sends, masks secret-shaped text in it and keeps only its last 400 lines and 16 KB; a step that worked and a browser
+  or computer step carry none, and omher keeps it in memory only. Every opened block (that error, and a session view's
+  input and result) has a copy button that says "Copied" for a moment, draws a program's colour codes in the theme's
+  own 16 colours (256 colours and truecolor too, with bold, dim, italic and underline) and drops every other escape
+  code, and a Raw toggle shows the text as it came. (`docs/OMHER-BOUNDARY.md` rule 57;
+  `apps/omher/src/lib/ansi.ts`, `apps/omher/src/chat/activity/StepText.tsx`; ideas from 2rami/kasaterm (MIT), code
+  written fresh)
+
+- **omher: code blocks in a chat are coloured by their language.** A fenced block in TypeScript, TSX, JavaScript,
+  JSX, JSON, Python, Rust, Go, shell, YAML, TOML, HTML, CSS, SQL, a diff or Markdown (also written `py`, `sh`, `zsh`,
+  `yml`, `rs` and the other usual short names) draws its keywords, strings, numbers and comments in the theme's own
+  colours in both themes; any other language, and a block over 20,000 characters, stays plain. The highlighter is
+  refractor 5.0.0 (MIT, Prism's grammars), loaded with each language only when a block of it is first shown, so a
+  chat's first paint does not wait for it; a bot's answer shows a code block once its closing fence arrives, and it is
+  coloured then. (`apps/omher/src/chat/parts/highlight.tsx`, `apps/omher/THIRD_PARTY_NOTICES.md`; ideas from
+  2rami/kasaterm (MIT), code written fresh)
+
+- **omher: move between your own messages in a long chat.** In a bot's main chat and its threads, with the chat (not
+  the message box) focused, Alt+ArrowUp and Alt+ArrowDown (⌥↑ ⌥↓ on macOS) bring your previous or next message to the
+  middle of the view and light it for a moment; at the first or the last nothing moves. In the message box the same
+  keys still recall your earlier prompts. While you read back, two small arrows at the top left of the chat do the same,
+  and Settings › General lists the shortcut. (`apps/omher/src/chat/parts/ownNav.ts`; ideas from 2rami/kasaterm (MIT),
+  code written fresh)
+
 - **omher: a link to another computer that keeps dying backs off, and says what happened.** A remote bridge that
   printed its ready line and died right after was retried every 2 seconds forever, running the remote script each
   time, because any connect started the count again. Now only a link that stayed up 30 seconds does: a link that

@@ -110,6 +110,9 @@ test("a Hermes subagent node opens as a chat: parent right, child left with Herm
   const result = chat.getByTestId("activity-step-result").first();
   expect(await result.textContent()).toContain("muted on bg (dark): 3.9:1  FAIL\nfg on bg (dark)");
   await expect(result).not.toContainText('"output"');
+  // the opened result copies its text, and offers Raw only when the text carries escape codes
+  await expect(result.getByTestId("activity-step-result-copy")).toHaveCount(1);
+  await expect(result.getByTestId("activity-step-result-raw")).toHaveCount(0);
   // a token in a command shows masked, never in full
   await expect(chat).toContainText("sk-•••");
   // the answer is the last left bubble, markdown rendered; no thinking anywhere

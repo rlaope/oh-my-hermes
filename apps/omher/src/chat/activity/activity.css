@@ -216,6 +216,29 @@
 .act-step.fail .s {
   color: var(--danger);
 }
+/* a failed step: a red edge over the details' line and an "error" chip before its time (rule 57 opens it to why) */
+.act-step.fail {
+  margin-left: -15px;
+  padding-left: 13px;
+  border-left: 2px solid var(--danger);
+}
+.act-err-chip {
+  flex: none;
+  align-self: center;
+  padding: 0 5px;
+  border-radius: 3px;
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 13%, transparent);
+}
+.act-err-chip + .s {
+  margin-left: 0;
+  padding-left: 6px;
+}
+.act-step.fail .act-err-chip {
+  margin-left: auto;
+}
 /* stopped by the person: not a failure; its own mark and verb, the time in words */
 .act-step.stopped .k,
 .act-step.stopped .s {
@@ -483,20 +506,74 @@
   color: var(--muted);
 }
 
-/* a read-only session's step, opened: the call's input, then its result (mono, capped, own scroll) */
+/* an opened step: a read-only session's input, then its result, or a failed step's error (mono, capped, own
+   scroll). Each block has a small header: its label, Raw (when the text has escape codes) and copy. */
 .act-io {
   display: grid;
   gap: 4px;
   margin: 2px 0 6px 2px;
   min-width: 0;
 }
-.act-io pre {
+.act-tx {
+  position: relative;
+  min-width: 0;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.act-tx.error {
+  border-color: color-mix(in srgb, var(--danger) 45%, var(--line));
+}
+.act-tx-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 22px;
+  padding: 0 2px 0 8px;
+  font-size: 10.5px;
+  color: var(--quiet);
+}
+.act-tx.error .act-tx-l {
+  color: var(--danger);
+}
+.act-tx-raw {
+  margin-left: auto;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: none;
+  font: inherit;
+  line-height: 16px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.act-tx-raw:hover {
+  color: var(--body);
+}
+.act-tx-raw.on {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+.act-tx-copy {
+  opacity: 1;
+}
+.act-tx-raw + .act-tx-copy {
+  margin-left: 0;
+}
+.act-tx-h .act-tx-copy:first-child,
+.act-tx-l + .act-tx-copy {
+  margin-left: auto;
+}
+.act-tx-note {
+  padding: 0 8px 2px;
+  font-size: 10.5px;
+  color: var(--quiet);
+}
+.act-tx pre {
   margin: 0;
   max-height: 220px;
   overflow: auto;
-  padding: 6px 8px;
-  border: 1px solid var(--line);
-  border-radius: 6px;
+  padding: 2px 8px 6px;
   font-family: var(--mono);
   font-size: 11px;
   line-height: 1.45;
@@ -504,8 +581,26 @@
   overflow-wrap: anywhere;
   color: var(--body);
 }
-.act-io-out {
+.act-tx.out pre {
   color: var(--muted);
+}
+.act-tx.error pre {
+  max-height: 320px;
+}
+.act-tx-more {
+  display: block;
+  margin: -2px 0 4px 8px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.act-tx-more:hover {
+  color: var(--body);
+  text-decoration: underline;
 }
 
 /* a subagent row's "Open as chat": quiet text, it opens the child's own chat under the card */
