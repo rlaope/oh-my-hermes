@@ -574,6 +574,15 @@ describe("modelsInUse", () => {
     expect(modelsInUse(list, "claude")).toEqual({ default: ["claude-opus-4-5"], work: ["claude-sonnet-4-5"] });
     expect(modelsInUse(list, "codex")).toEqual({ default: ["gpt-5.2-codex"] });
   });
+
+  it("counts a TERMINALS row once its transcript named its model, a Shell row for the CLI in its front", () => {
+    const list = [
+      { agent: "claude", status: "running", account: "work", model: "claude-opus-5-5" },
+      { agent: "shell", status: "running", fgAgent: "claude", model: "claude-sonnet-5-5" },
+      { agent: "shell", status: "running", fgAgent: null, model: "claude-haiku-5-5" },
+    ];
+    expect(modelsInUse(list, "claude")).toEqual({ work: ["claude-opus-5-5"], default: ["claude-sonnet-5-5"] });
+  });
 });
 
 describe("Codex: at most one automatic switch every 300 seconds", () => {

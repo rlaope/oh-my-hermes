@@ -7623,6 +7623,10 @@ def term_link_block(lid: str, status: dict | None) -> str:
         v = _one_line(status.get(key) or "", 120)
         if v:
             parts.append(f"{label} {v}")
+    # what a waiting terminal waits for, when its CLI says: only one of the two words omher writes
+    wait = status.get("wait")
+    if status.get("state") == "waiting" and wait in ("permission", "question"):
+        parts[-1] += f" for {'an approval' if wait == 'permission' else 'an answer'}"
     last = _one_line(status.get("last_line") or "", 200)
     if last:
         parts.append(f"last line: {last}")

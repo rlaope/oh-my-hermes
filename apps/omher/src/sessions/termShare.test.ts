@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { cleanPrompt, createTermShare, MockShare, statusOf, type ShareRequest, type ShareStatus } from "./termShare";
 import type { SessionRec } from "./agents";
+import { clearAgentStates, setAgentState } from "./agentState";
 import type { getSessions } from "./sessions";
 
 const rec = (over: Partial<SessionRec> = {}): SessionRec => ({ id: "s1", linkId: "abcdefgh23", agent: "shell", cwd: "/home/you/code/web-app", startedAt: 1_700_000_000_000, status: "running", view: "terminal", ...over });
@@ -155,6 +156,20 @@ describe("the status file", () => {
     expect(statusOf(rec({ status: "exited", exitCode: 2 }), null, undefined, 0)?.state).toBe("ended");
     expect(statusOf(rec({ paused: true }), null, undefined, 0)?.state).toBe("ended");
     expect(statusOf(rec({ linkId: undefined }), null, undefined, 0)).toBeNull();
+  });
+
+  it("says what a waiting Claude Code or Codex waits for, and nothing more of it", () => {
+    const r = rec({ agent: "claude", open: "terminal" });
+    setAgentState("s1", { state: "waiting", wait: "permission", by: "list" });
+    expect(statusOf(r, null, undefined, 0)).toMatchObject({ state: "waiting", wait: "permission" });
+    setAgentState("s1", { state: "working", by: "transcript" });
+    const working = statusOf(r, null, undefined, 0);
+    expect(working?.state).toBe("working");
+    expect(working && "wait" in working).toBe(false);
+    // a limit is no wait for the person: the state as before, no kind
+    setAgentState("s1", { state: "limited", reason: "resets 9pm", by: "transcript" });
+    expect(statusOf(r, null, undefined, 0)).not.toHaveProperty("wait");
+    clearAgentStates();
   });
 });
 

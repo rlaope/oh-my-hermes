@@ -154,15 +154,17 @@ export const CODEX_SWITCH_EVERY_S = 300;
 /** The models running sessions use, by account id (`default` = the CLI's own login). */
 export type ModelsInUse = Record<string, readonly string[]>;
 
-/** The models of the running (or starting) sessions of `cli`, by the account each runs as. A session whose model is
- *  not known (a TERMINALS one) adds none. Only Claude Code's windows are scoped to a model today. */
+/** The models of the running (or starting) sessions of `cli`, by the account each runs as: a chat's, and a TERMINALS
+ *  row's once its own conversation named one (agentState.ts reads it from the transcript's answers; a Shell row counts
+ *  for the CLI in its front). A session whose model is not known adds none. Only Claude Code's windows are scoped to a
+ *  model today. */
 export function modelsInUse(
-  list: readonly { agent: string; status: string; account?: string; model?: string }[],
+  list: readonly { agent: string; status: string; account?: string; model?: string; fgAgent?: string | null }[],
   cli: AccountCli,
 ): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const r of list) {
-    if (r.agent !== cli || (r.status !== "running" && r.status !== "starting") || !r.model) continue;
+    if ((r.fgAgent ?? r.agent) !== cli || (r.status !== "running" && r.status !== "starting") || !r.model) continue;
     const id = r.account || "default";
     const have = (out[id] ??= []);
     if (!have.includes(r.model)) have.push(r.model);
@@ -265,8 +267,8 @@ export type SwitchCheck = { from: number; to: number; soonest?: number; at?: Swi
  * in use is limited, every new session there fails, so any other account that is not limited is better, however full
  * (a fresh reading at 100% counts as limited). A model's window applies by `applies`; a candidate is judged on the
  * models its own sessions use and on those of the account being left, since the sessions started after the move will
- * use those models there. A TERMINALS session reports no model, so a model's window applies only where a chat row
- * reports one: a full Opus week on a candidate is not seen while the person runs Opus only in TERMINALS.
+ * use those models there. A TERMINALS session reports its model once its transcript's answers name one (agentState.ts);
+ * before that it reports none, and a model's window applies only where another row reports one.
  * Returns null when nothing should move, or when there is no other login to move to.
  *
  * With `resetFirst`, the same candidates are ordered by when their limit resets, compared like with like: the

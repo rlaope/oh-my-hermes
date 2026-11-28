@@ -14,6 +14,7 @@ import { steersOf } from "./controls";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { CpuHog, CpuState } from "../lib/cpu";
 import type { ImportApp, ImportProfile } from "./term/import";
+import type { ShellFacts } from "./agentState";
 
 /** What the person did in a chat. Mirrors `Input` in src-tauri/src/agent_chat.rs. `images`: saved copies
  *  (`saveFile`) of attached pictures, for the agent's own image input. */
@@ -135,6 +136,10 @@ export interface SessionHost extends HistoryHost {
    *  Antigravity's own workspace cache names for the folder that session started in, written since it started, or
    *  null while there is none (rule 11; only the id comes back). */
   agyConversation?(id: number): Promise<string | null>;
+  /** What the Claude Code or Codex in front of each asked terminal (its pty) is doing, from the CLI's own words (rule
+   *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
+   *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
+  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
@@ -296,6 +301,10 @@ export class TauriHost implements SessionHost {
   async agyConversation(id: number) {
     const { invoke } = await this.core();
     return invoke<string | null>("agy_conversation", { id });
+  }
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]) {
+    const { invoke } = await this.core();
+    return invoke<ShellFacts[]>("agent_state", { asks });
   }
   async badge(count: number) {
     const { invoke } = await this.core();
@@ -535,6 +544,10 @@ type MockGlobals = {
   /** e2e: the conversation of the Claude Code or Codex a test runs in a Shell row's pty (pty id -> UUID), as the shell
    *  reads it from the CLI in that terminal's foreground */
   __omherMockFgOwn?: Record<number, string>;
+  /** e2e: what the shell would find for a terminal's CLI (agent_state.rs), by pty id; `changedAt` -1 = now */
+  __omherMockAgentFacts?: Record<number, Omit<ShellFacts, "pty">>;
+  /** e2e: every agent-state ask the page sent */
+  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean }[][];
   /** e2e: the Dock / taskbar count omher last set */
   __omherBadge?: number;
   /** e2e: the mock's copy of omher's custom-agents file (`agents` of `~/.omher/custom-agents.json`, as written) */
@@ -1010,6 +1023,19 @@ export class MockHost implements SessionHost {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "claude", pty: id });
     if (this.live.has(id)) return null;
     return this.g.__omherMockFgOwn?.[id] ?? null;
+  }
+  /** As the shell (agent_state.rs): what a test says the CLI in pty `id` is doing (`__omherMockAgentFacts`), and
+   *  nothing for a pty it says nothing of. */
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]> {
+    (this.g.__omherAgentStateAsks ??= []).push(asks);
+    const told = this.g.__omherMockAgentFacts ?? {};
+    const now = Date.now();
+    return asks.flatMap((a) => {
+      const f = told[a.pty];
+      if (!f) return [];
+      const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt } : f.tail;
+      return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), tail }];
+    });
   }
   /** As the shell: the conversation of the Antigravity running in pty `id` (`__omherMockAgyOwn[id]`, set by the test as
    *  that process's Antigravity writes its workspace cache), and nothing once that program ended or is not Antigravity. */

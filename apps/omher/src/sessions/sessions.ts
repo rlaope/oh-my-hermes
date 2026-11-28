@@ -49,9 +49,10 @@ import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type ConvState, type PastChat, type SessionHost } from "./host";
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
-import { folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
+import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
 import { ASK_AGENTS, createAskDebounce, screenAsk } from "./term/screenAsk";
-import { clearTermAsk, notifyTermAsk, setTermAsk, termAsks } from "./termAsks";
+import { clearTermAsk, notifyTermAsk, screenAskOf, setTermAsk, termAsks } from "./termAsks";
+import { needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
@@ -1607,7 +1608,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       const seen = askSeen.read(screenAsk(lines, agent), Date.now());
       if (seen.confirmIn !== undefined) askTimer = setTimeout(readAsk, seen.confirmIn);
-      if (!seen.live || !r) return clearTermAsk(id);
+      // only the screen's own ask leaves here: one the CLI's words told of (agentState.ts) leaves with them
+      if (!seen.live || !r) return clearTermAsk(id, "screen");
       const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent!, state.agents)}`;
       if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name })) {
         const a = termAsks().find((x) => x.session === id);
@@ -1970,6 +1972,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         term.onData((d) => {
           if (tt.hostId === null || tt.closed || tt.held) return;
           void tt.io.write(tt.hostId, d).catch(() => undefined);
+          // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
+          if (d === "\r") termActs.patch(id, { enterAt: Date.now() }, true);
         });
         // the title the program sets (OSC 0/2): the TERMINALS card's second line until it prints a line
         term.onTitleChange((title) => {
@@ -2789,6 +2793,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
+    /** The model TERMINALS session `id`'s own conversation names (agentState.ts): kept with the row, so the account
+     *  switch's model-scoped limits count it (settings/accounts/rules.ts `modelsInUse`). */
+    noteModel(id: string, model: string) {
+      const r = rec(id);
+      if (r && r.model !== model && isTerminalRec(state.agents, r)) patchRec(id, { model });
+    },
     /** Put the keyboard in session `id`'s terminal once its view has drawn (a terminal ask was picked). */
     focusTerm(id: string) {
       const go = () => {
@@ -2907,6 +2917,7 @@ export function getSessions(): SessionsStore {
     });
     s.setNotify((ev) => notifySessionEvent(ev, getStore().getState()));
     s.setNotifyState((id, n) => notifySessionNote(id, n, getStore().getState()));
+    watchAgentStates(s);
   }
   return singleton;
 }
@@ -2914,4 +2925,45 @@ export function getSessions(): SessionsStore {
 export function useSessions(): SessionsState {
   const s = getSessions();
   return useSyncExternalStore(s.subscribe, s.getState, s.getState);
+}
+
+/** Follow what each TERMINALS Claude Code or Codex is doing (agentState.ts, rule 58): every running row with one of
+ *  them in front (its own CLI, or the one its shell runs), with the conversation it holds. A wait for an approval or
+ *  an answer that only the CLI's words tell of (no dialog omher can read on the screen) joins Needs you as a
+ *  terminal ask and notifies as one, once, under the same quiet rules (termAsks.ts `notifyTermAsk`); an error, a
+ *  limit, a retry and a finished turn notify nothing. Claude Code's list is asked only while omher is in view or may
+ *  notify. */
+function watchAgentStates(s: SessionsStore): void {
+  const host = getHost();
+  if (!host.agentState || typeof window === "undefined") return;
+  startAgentStatePoll({
+    rows: () =>
+      s.getState().list.flatMap((r) => {
+        const agent = termMarkAgent(r);
+        const pty = s.ptyOf(r.id);
+        if (r.status !== "running" || pty === null || !agent || !STATE_AGENTS.includes(agent) || !isTerminalRec(s.getState().agents, r)) return [];
+        const conversation = isShell(r.agent) ? r.fgSession : r.agent === agent ? r.agentSession : undefined;
+        return [{ id: r.id, pty, agent, ...(conversation ? { conversation } : {}) }];
+      }),
+    ask: (asks) => host.agentState!(asks),
+    listOk: () => !document.hidden || notifyEnabled(),
+    local: (id, now) => {
+      const a = termActs.get(id);
+      return { screen: screenAskOf(id), working: flowing(a, now), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
+    },
+    changed: (id, st) => {
+      if (!needsYou(st)) return clearTermAsk(id, "state");
+      if (st!.by === "screen") return;
+      const r = s.getState().list.find((x) => x.id === id);
+      const agent = r ? termMarkAgent(r) : null;
+      if (!r || !agent) return;
+      const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent, s.getState().agents)}`;
+      const kind = st!.wait === "permission" ? "approve" : "question";
+      if (setTermAsk(id, { from: "state", agent, kind, title: tr(kind === "approve" ? "astate.askApprove" : "astate.askQuestion"), options: [], name })) {
+        const a = termAsks().find((x) => x.session === id);
+        if (a) notifyTermAsk(a);
+      }
+    },
+    model: (id, model) => s.noteModel(id, model),
+  });
 }

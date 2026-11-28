@@ -1183,6 +1183,19 @@ impl Sessions {
         crate::fg::codex_conversation(fg, &root)
     }
 
+    /// What agent_state.rs needs of session `id` to read what its Claude Code or Codex (`agent`) is doing: the CLI home
+    /// the session's account uses (rule 30's [`crate::past_chats::cli_home`]), that account variable, and its
+    /// foreground process tree ([`crate::fg::tree`]). `None` once the session ended.
+    pub fn agent_seen(&self, id: u32, agent: &str, user_home: &Path) -> Option<crate::agent_state::RowSeen> {
+        let (fg, env) = {
+            let g = self.live.lock().unwrap();
+            let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
+            (l.foreground(), l.account_env.clone())
+        };
+        let home = crate::past_chats::cli_home(user_home, agent, &env, &|k| std::env::var(k).ok())?;
+        Some(crate::agent_state::RowSeen { home, account_env: env, tree: fg.map(crate::fg::tree).unwrap_or_default() })
+    }
+
     /// The conversation the Claude Code in the foreground of session `id` (a Shell row where the person typed `claude`)
     /// runs ([`crate::fg::claude_conversation`]), in the Claude Code home the session started with (its account's,
     /// else the CLI's own: rule 30's [`crate::past_chats::cli_home`]); `None` while none is known, or once the session

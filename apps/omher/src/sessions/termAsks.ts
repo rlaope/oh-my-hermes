@@ -1,7 +1,10 @@
 // Terminal agents' asks: a Claude Code or Codex in a TERMINALS row that stopped on its permission dialog or a choice
-// menu (term/screenAsk.ts reads it off the screen, sessions.ts reads on output). They join the bot asks wherever those
-// show: the Needs-you strip and list, ⌘J, the Dock count and the row's mark. One per row at most; it leaves on the
-// first read without it, when the row's program ends or the row closes, and all of them when the setting goes off.
+// menu (term/screenAsk.ts reads it off the screen, sessions.ts reads on output), or that its CLI's own words say waits
+// for an approval or an answer (agentState.ts: Claude Code's list of its sessions, the conversation's open question)
+// while the screen shows no dialog omher can read. They join the bot asks wherever those show: the Needs-you strip and
+// list, ⌘J, the Dock count and the row's mark. One per row at most, and the screen's wins (it has the dialog's own
+// words); each leaves when its own source no longer sees it, when the row's program ends or the row closes, and all
+// of them when the setting goes off.
 import { useSyncExternalStore } from "react";
 import { getStore, notifyEnabled, TERM_ASK } from "../state/store";
 import { showNote, windowWatched } from "../lib/notify";
@@ -24,6 +27,9 @@ export interface TermAsk {
   ts: number;
   /** this dialog's own id (a new dialog in the same row gets a new one) */
   id: string;
+  /** where it was seen: on the screen (a dialog with its options), or in the CLI's own words (agentState.ts: no
+   *  options, a line saying what it waits for) */
+  from: "screen" | "state";
 }
 
 const asks = new Map<string, TermAsk>();
@@ -39,20 +45,33 @@ function changed() {
 /** Whether the setting lets terminal agents' dialogs show (Settings › Terminal). */
 export const termAsksOn = () => readTermSettings().agentAsks;
 
-/** Row `session` shows this dialog now (a new one, or the same one read again). Returns true when it is new. */
-export function setTermAsk(session: string, a: Omit<TermAsk, "session" | "ts" | "id">): boolean {
+/** Row `session` shows this dialog now (a new one, or the same one read again). Returns true when it is new: a wait
+ *  the CLI's words told of first, then read off the screen, is the same wait (no second notification), and the CLI's
+ *  words never replace a dialog the screen shows. */
+export function setTermAsk(session: string, a: Omit<TermAsk, "session" | "ts" | "id" | "from"> & { from?: TermAsk["from"] }): boolean {
   if (!termAsksOn()) return false;
+  const from = a.from ?? "screen";
   const was = asks.get(session);
-  if (was && was.title === a.title && was.kind === a.kind && was.options.join("\n") === a.options.join("\n")) return false;
-  asks.set(session, { ...a, session, ts: Date.now() / 1000, id: `term-ask-${++seq}` });
+  if (was && was.title === a.title && was.kind === a.kind && was.options.join("\n") === a.options.join("\n") && was.from === from) return false;
+  if (was && was.from === "screen" && from === "state") return false;
+  const same = !!was && was.from === "state" && from === "screen" && was.kind === a.kind;
+  asks.set(session, { ...a, from, session, ts: same ? was.ts : Date.now() / 1000, id: same ? was.id : `term-ask-${++seq}` });
   changed();
-  return true;
+  return !same;
 }
 
-/** Row `session` no longer shows a dialog (answered, cancelled, its program ended, the row closed). */
-export function clearTermAsk(session: string): void {
+/** Row `session` no longer shows a dialog (answered, cancelled, its program ended, the row closed); with `from`, only
+ *  an ask from that source leaves. */
+export function clearTermAsk(session: string, from?: TermAsk["from"]): void {
+  if (from && asks.get(session)?.from !== from) return;
   if (asks.delete(session)) changed();
 }
+
+/** The kind of the dialog row `session`'s screen shows now, if any (agentState.ts reads it as its third source). */
+export const screenAskOf = (session: string): TermAsk["kind"] | null => {
+  const a = asks.get(session);
+  return a?.from === "screen" ? a.kind : null;
+};
 
 export const hasTermAsk = (session: string) => asks.has(session);
 

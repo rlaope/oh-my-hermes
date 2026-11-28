@@ -538,6 +538,29 @@ pub fn codex_conversation(_fg: u32, _home: &Path) -> Option<String> {
     None
 }
 
+/// `fg` and the processes under it, nearest first (breadth first, at most [`TREE_MAX`]): where a terminal's Claude
+/// Code may be, for matching it to Claude Code's own list of its sessions (agent_state.rs). Windows lists no children
+/// here: only `fg` (the session's own program).
+#[cfg(unix)]
+pub fn tree(fg: u32) -> Vec<u32> {
+    let mut tree = vec![fg];
+    let mut i = 0;
+    while i < tree.len() && tree.len() < TREE_MAX {
+        for c in children(tree[i]) {
+            if tree.len() < TREE_MAX && !tree.contains(&c) {
+                tree.push(c);
+            }
+        }
+        i += 1;
+    }
+    tree
+}
+
+#[cfg(windows)]
+pub fn tree(fg: u32) -> Vec<u32> {
+    vec![fg]
+}
+
 // ---------------------------------------------------------------------------------------------
 // The conversation a Shell terminal's Claude Code runs (rule 11)
 // ---------------------------------------------------------------------------------------------
