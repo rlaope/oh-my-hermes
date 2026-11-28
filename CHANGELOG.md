@@ -4,6 +4,27 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: search in Settings.** A field at the top of the Settings list finds pages and the settings on them (a
+  Terminal font row, Notifications, a bot's Persona, a keyboard shortcut) by their names and by extra words in your
+  language and in English ("dark mode", "글꼴", "clipboard"). Spaces and letter case do not matter, so "다크 모드" and
+  "다크모드" find the same row. While it holds a query its results replace the list, best match first: the exact name,
+  then names that start with or hold the query, then matches through the page name, then through the extra words.
+  Arrow keys move through them and Enter opens one, which scrolls to its row and lights it for a moment; Escape
+  clears the field; ⌘F (Ctrl+F) jumps to it while Settings is in use, never from a terminal or the chat. Only rows
+  this computer shows are offered (Option as Meta on macOS only, Change server in server mode only). The Bots page
+  keeps its own filter. Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/src/settings/search.ts`)
+
+- **omher: the window opens where and how big it was left.** omher remembers the main window's position, size and
+  whether it was maximised (and full screen, on Windows and Linux) and opens that way next time, made at that spot
+  rather than opened at the default and moved, so a size meant for a large display is not cut to the built-in one.
+  The spot is used only when the window's centre is on a display that is connected now; otherwise the size is kept,
+  fitted to the main display, and the window is centred there. Sizes are kept in logical pixels, so moving between a
+  Retina and a non-Retina display neither shrinks nor grows the window. It is saved half a second after a move or
+  resize ends and when the window closes, hides or omher quits; a minimised window is not saved, and a maximised one
+  un-maximises to the frame it had before. On Wayland the compositor places the window and only its size is kept. A
+  missing, damaged or odd file opens the default window. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/window_state.rs`)
+
 - **omher: a Claude Code or Codex session's chat shows what was said and done.** In the Plans session view a Claude
   Code chat no longer shows the harness's own lines as the person's words: reminders, slash command blocks, task
   notices and compaction summaries are left out (a tag the person typed or quoted stays), a paste shows its text, and
