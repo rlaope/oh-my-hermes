@@ -6537,6 +6537,114 @@ def peer_shot(fields: dict) -> dict | None:
     return {"tool_id": tool_id, "mime": mime, "data_base64": data, **({"session": session} if session is not None else {})}
 
 
+# Why a step failed (rule 55). A failed step's `tool.end` carries the end of what Hermes' own `tool.complete` gave the
+# bridge for it: the gateway's `result` (gateway/run_turn_progress.py `_tool_complete_payload`: the result text, at most
+# Hermes' event cap, and `is_error`, the executor's verdict). Nothing is asked of Hermes for it. Only the last
+# STEP_ERROR_LINES lines and at most STEP_ERROR_BYTES bytes go to the page, masked by `mask_secrets` first; a step that
+# succeeded, a browser or computer step (rule 53: their results never leave the bridge) and a step whose result has no
+# text carry none. The page keeps it in memory with the step; omher writes it nowhere.
+STEP_ERROR_LINES = 400
+STEP_ERROR_BYTES = 16384
+# what is masked before the tail is cut: the end of the result, from a line start, so a token is never cut in two first
+STEP_ERROR_SCAN = 65536
+# the fields of a JSON result that say what went wrong, in the order they are shown: a denied approval's one human
+# sentence, a terminal command's own output, then the error (Hermes' truncated result keeps its text under `error`)
+_STEP_ERROR_KEYS = ("user_summary", "output", "stderr", "error", "message")
+_STEP_ERROR_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]")
+# a colour code (SGR) stays for the page to render; every other escape sequence (cursor moves, titles, links) goes
+_STEP_ERROR_SGR = re.compile(r"(\x1b\[[0-9;:]*m)")
+_STEP_ERROR_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[ -/]*[0-~])")
+
+
+def _step_error_mask(text: str) -> str:
+    """`mask_secrets` over the text between colour codes, so a code right before a token (`\\x1b[31msk-…`) does not
+    hide it from the token pattern's word boundary; other escape sequences and control characters are removed."""
+    parts = _STEP_ERROR_SGR.split(text)
+    out = []
+    for i, part in enumerate(parts):
+        if i % 2:
+            out.append(part)
+        else:
+            out.append(mask_secrets(_STEP_ERROR_CTRL.sub("", _STEP_ERROR_ESC.sub("", part)).replace("\x1b", "")))
+    return "".join(out)
+
+
+def _step_error_text(result) -> str:
+    """The text of a failed step's result: its known error fields when it is a JSON object, else the text itself."""
+    data = result
+    if isinstance(result, str):
+        try:
+            data = json.loads(result)
+        except ValueError:
+            return result
+    if isinstance(data, dict):
+        parts = []
+        for key in _STEP_ERROR_KEYS:
+            v = data.get(key)
+            if isinstance(v, dict):
+                v = v.get("message") if isinstance(v.get("message"), str) else json.dumps(v, ensure_ascii=False)
+            if isinstance(v, str) and v.strip() and v.strip() not in parts:
+                parts.append(v.strip())
+        if parts or any(k in data for k in _STEP_ERROR_KEYS):
+            return "\n".join(parts)
+        return result if isinstance(result, str) else json.dumps(data, ensure_ascii=False)
+    if isinstance(data, str):
+        return data
+    return result if isinstance(result, str) else ""
+
+
+def step_error_clip(text: str) -> tuple[str, bool]:
+    """The tail of a step's error text as the page gets it: carriage-return overwrites resolved as a terminal shows
+    them, every escape sequence but a colour code and every control character but tab and newline removed, masked, then the
+    last STEP_ERROR_LINES lines within STEP_ERROR_BYTES bytes, cut only at a line start. Returns (text, cut)."""
+    cut = False
+    if len(text) > STEP_ERROR_SCAN:
+        text, cut = text[-STEP_ERROR_SCAN:], True
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+    lines = [ln.rsplit("\r", 1)[-1] for ln in text.replace("\r\n", "\n").split("\n")]
+    text = _step_error_mask("\n".join(lines)).strip("\n")
+    lines = text.split("\n")
+    if len(lines) > STEP_ERROR_LINES:
+        lines, cut = lines[-STEP_ERROR_LINES:], True
+    kept: list[str] = []
+    size = 0
+    for ln in reversed(lines):
+        size += len(ln.encode("utf-8")) + (1 if kept else 0)
+        if size > STEP_ERROR_BYTES:
+            cut = True
+            break
+        kept.append(ln)
+    return "\n".join(reversed(kept)).strip("\n"), cut
+
+
+def step_error(tool: str, p: dict) -> dict:
+    """The `error` (and `error_cut`) fields of a failed step's `tool.end`, from its `tool.complete` payload `p`; empty
+    for a step that succeeded, a browser or computer step, or a result with no text."""
+    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL:
+        return {}
+    raw = _step_error_text(p.get("result"))
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    text, cut = step_error_clip(raw)
+    if not text.strip():
+        return {}
+    return {"error": text, **({"error_cut": True} if cut else {})}
+
+
+def peer_step_end(fields: dict) -> dict:
+    """A `tool.end` another computer's bridge sent (rule 31's link): its error text only on a failed step, as text,
+    clipped and masked again here under the same caps."""
+    out = {k: v for k, v in fields.items() if k not in ("error", "error_cut")}
+    err, tool = fields.get("error"), str(fields.get("name") or "")
+    if fields.get("ok") is False and isinstance(err, str) and err.strip() and not browser_quiet(tool) and tool != COMPUTER_TOOL:
+        text, cut = step_error_clip(err)
+        if text.strip():
+            out["error"] = text
+            if cut or fields.get("error_cut") is True:
+                out["error_cut"] = True
+    return out
+
+
 def tool_detail(tool: str, args: dict, context: str, n: int = 160) -> str:
     """One readable line for a tool call: the real command / path / query when the args carry it. For computer_use only
     the app (computer_step), never what it types nor Hermes' preview; for a browser tool only its label or method
@@ -8419,9 +8527,11 @@ class Bridge:
             dur = p.get("duration_s")
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
-            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it
+            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it; a failed
+            # step's end carries the clipped, masked end of its result (rule 55)
             await out("tool.end", tool_id=tool_id, name=tool,
-                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0)
+                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0,
+                      **step_error(tool, p))
             # rule 53: the capture Hermes names is read now, within this event, so before the next frame (and before the
             # turn's end) and before a later capture is likely to overwrite it; the path comes only from this event
             if tool in SHOT_TOOLS and isinstance(p.get("image_path"), str) and not p.get("is_error"):
@@ -10806,6 +10916,8 @@ class Bridge:
             fields = peer_shot(fields)
             if fields is None:
                 return
+        elif event == "tool.end":  # rule 55: a failed step's error text, clipped and masked again here
+            fields = peer_step_end(fields)
         await self.emit(event, f"{link.peer}:{bot}", **fields)
 
     async def _peer_turns_end(self, link: PeerLink, reason: str) -> None:

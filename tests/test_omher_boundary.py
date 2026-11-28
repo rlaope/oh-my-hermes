@@ -709,6 +709,18 @@ RULES = (
     " over the link, and this computer checks it again (at most 5 MB, an image by its first bytes)",
     "omher shows no live view of the browser, because Hermes offers none: no stream of the page and no read of its"
     " address or title, so there is no Browser tab and no current-page line.",
+    # rule 55: a failed step's reason, from the event Hermes sent, masked, clipped, never stored
+    "When the `tool.complete` Hermes sends for a step of such a chat says the step failed (`is_error`), the bridge passes"
+    " on the end of the result text that same event carries, as that step's `tool.end` `error`, and asks Hermes for"
+    " nothing more.",
+    "masks secret-shaped text as the session view masks it (`mask_secrets`, over at most the last 64 KB of the result,"
+    " from a line start), and sends at most the last 400 lines and 16 KB.",
+    "A step that succeeded, a result with no text, and a browser or computer step (rule 53) carry none.",
+    "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
+    "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
+    " and keeps it in memory with the step; omher writes it nowhere, and a chat read back from Hermes has none.",
+    "An opened step's input, result or error has a copy button that writes only that text (as shown, or as it came under"
+    " Raw) to the clipboard, on a click.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -865,10 +877,13 @@ class DocPins(unittest.TestCase):
         # bot's own gateway's loopback `api_origin`, a one-use `native-http` ticket per request, no Origin, no proxy, no
         # redirect, never `voice-config`; the microphone opened only on a press and closed on stop, cancel, error, chat
         # switch, hide and unmount; no recording or audio kept, the transcript left in the draft like typed text; on
-        # Linux only, WebKitGTK's media stream on and the microphone alone allowed; a peer bot and a server refused).
+        # Linux only, WebKitGTK's media stream on and the microphone alone allowed; a peer bot and a server refused);
+        # 55: rule 55 (a failed step's `tool.end` carries the masked end of the result Hermes' own `tool.complete` gave,
+        # at most 400 lines and 16 KB, none for a success, an empty result or a browser or computer step; a peer's is
+        # clipped and masked again; drawn as elements, kept in memory only; a step block's copy writes only its text).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 54, len(rules))
+        self.assertTrue(6 <= len(rules) <= 55, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -3945,11 +3960,14 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
             self.assertNotIn(key, step, key)
         main = ast.unparse(self.fns["_main_event"])
         self.assertIn("extra['action'] = computer_step(args)[0]", main)
-        # a tool's end carries its id, name, outcome and time: never its result (a capture's screenshot is in it)
+        # a tool's end carries its id, name, outcome and time: never its result (a capture's screenshot is in it); the
+        # one more part, `**step_error(tool, p)`, is rule 55's failed-step text, which a computer step never carries
         ends = [c for c in ast.walk(self.fns["_main_event"]) if isinstance(c, ast.Call) and ast.unparse(c.func) == "out"
                 and c.args and isinstance(c.args[0], ast.Constant) and c.args[0].value == "tool.end"]
         self.assertEqual(len(ends), 1)
-        self.assertEqual({k.arg for k in ends[0].keywords}, {"tool_id", "name", "ok", "ms"})
+        self.assertEqual({k.arg for k in ends[0].keywords}, {"tool_id", "name", "ok", "ms", None})
+        self.assertEqual([ast.unparse(k.value) for k in ends[0].keywords if k.arg is None], ["step_error(tool, p)"])
+        self.assertIn("browser_quiet(tool) or tool == COMPUTER_TOOL", ast.unparse(self.fns["step_error"]))
         # a read-only session view drops what was typed and the whole result (a screenshot, the screen's field text)
         self.assertIn("shown, res = (computer_args(shown), '')", ast.unparse(self.fns["hermes_read"]))
         # a subagent's computer_use step carries no line: Hermes' fallback preview of it is the typed text
@@ -3960,6 +3978,59 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
         page = (UI_SRC / "chat" / "activity" / "computerSteps.ts").read_text(encoding="utf-8")
         for bad in (".text", ".value", ".keys", "args"):
             self.assertNotIn(bad, page, bad)
+
+
+class FailedStepErrors(unittest.TestCase):
+    """Rule 55: a failed step's `tool.end` carries the masked, clipped end of the result Hermes' own `tool.complete`
+    gave the bridge, nothing for a step that succeeded or a browser or computer step; a peer's is checked again here;
+    the page draws it as elements and keeps it in memory only."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def _const(self, name: str):
+        node = next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == name for t in n.targets))
+        return ast.literal_eval(node)
+
+    def test_the_caps_are_the_documented_ones(self) -> None:
+        self.assertEqual((self._const("STEP_ERROR_LINES"), self._const("STEP_ERROR_BYTES"), self._const("STEP_ERROR_SCAN")),
+                         (400, 16384, 65536))
+
+    def test_only_a_failed_step_that_is_no_browser_or_computer_step_carries_its_result(self) -> None:
+        body = self._body("step_error")
+        self.assertTrue(body.startswith("if not p.get('is_error') or browser_quiet(tool) or tool == COMPUTER_TOOL:\n"
+                                        "    return {}"), body)
+        # the text comes from the event's own `result`, nothing else is read for it
+        self.assertIn("raw = _step_error_text(p.get('result'))", body)
+        self.assertNotIn("await", body)
+        # masked before it is clipped, between colour codes, with every other escape removed
+        self.assertIn("_step_error_mask(", self._body("step_error_clip"))
+        self.assertIn("mask_secrets(", self._body("_step_error_mask"))
+        # the one producer is the chat event handler's `tool.end`; a peer's goes through peer_step_end
+        callers = sorted(n for n, f in self.fns.items() if n != "step_error"
+                         and any(isinstance(c, ast.Name) and c.id == "step_error" for c in ast.walk(f)))
+        self.assertEqual(callers, ["_main_event"])
+        self.assertIn("**step_error(tool, p))", self._body("_main_event"))
+        self.assertIn("fields = peer_step_end(fields)", self.src)
+        peer = self._body("peer_step_end")
+        self.assertIn("(not browser_quiet(tool)) and (tool != COMPUTER_TOOL)", peer)
+        self.assertIn("step_error_clip(err)", peer)
+
+    def test_the_page_draws_it_as_elements_and_keeps_it_in_memory(self) -> None:
+        act = UI_SRC / "chat" / "activity"
+        for f in (act / "StepText.tsx", act / "Activity.slot.tsx", UI_SRC / "lib" / "ansi.ts"):
+            text = f.read_text(encoding="utf-8")
+            self.assertNotIn("dangerouslySetInnerHTML", text, f)
+            self.assertNotIn("innerHTML", text, f)
+            self.assertNotIn("localStorage", text, f)
 
 
 class BrowserStepsAndTheirScreenshots(unittest.TestCase):
@@ -4056,10 +4127,11 @@ class BrowserStepsAndTheirScreenshots(unittest.TestCase):
         again = self._body("peer_shot")
         self.assertIn("raw = base64.b64decode(data, validate=True)", again)
         self.assertIn("if len(raw) > SHOT_MAX or mime is None:", again)
-        # a tool's end still carries its id, name, outcome and time; the capture goes in a `tool.shot` of its own
+        # a tool's end still carries its id, name, outcome and time (and rule 55's `**step_error`, none for a browser or
+        # computer step); the capture goes in a `tool.shot` of its own
         outs = {c.args[0].value: {k.arg for k in c.keywords} for c in ast.walk(self.fns["_main_event"])
                 if isinstance(c, ast.Call) and ast.unparse(c.func) == "out" and c.args and isinstance(c.args[0], ast.Constant)}
-        self.assertEqual(outs["tool.end"], {"tool_id", "name", "ok", "ms"})
+        self.assertEqual(outs["tool.end"], {"tool_id", "name", "ok", "ms", None})
         self.assertEqual(outs["tool.shot"], {"tool_id", None})  # `**shot`: read_step_shot's mime and data_base64
 
     def test_no_code_params_or_typed_text_on_any_path(self) -> None:
