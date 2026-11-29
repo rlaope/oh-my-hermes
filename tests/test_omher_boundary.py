@@ -47,7 +47,8 @@ RULES = (
     "are shown on the card but answered only in the terminal, and a dialog with any such option is an approval as a whole"
     " (Claude Code's plan-mode exit asks \"Would you like to proceed?\"), and a dialog with an option about planning (a"
     " plan-mode exit's \"No, keep planning\", whose plain \"Yes\" leaves plan mode) has none of its options answered"
-    " from the card; an option the card cannot tell is once-only is treated the same way.",
+    " from the card, and neither has a question whose title or what it is about mentions a plan (\"Ready to code?\","
+    " \"Here is Claude's plan\"); an option the card cannot tell is once-only is treated the same way.",
     # rule 11: only a positively once-only option is answered from the card (2026-11-29)
     "Only an option the card recognises as once-only is answered from it: of an approval, a plain yes, no, proceed or"
     " cancel, or one that says it is for this once; of a question, an option that is a plain choice.",
@@ -3028,7 +3029,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertEqual(answer.count("io.write("), 1)
         for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) return reread(false);",
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
-                       "!onceOnly(now.ask.kind, m.options[pick]!, m.options)",
+                       "!onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])",
                        'await send("\\x1b");', 'await send("\\r");',
                        "const arrows = send(menuKeys(m.cursor, pick, app));\n        typed = t.rev;\n        await arrows;",
                        "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
@@ -3041,6 +3042,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn("key: `${shape}\\n@${cursor}`, shape", menu)
         # (S3) a plan-mode exit has no option answered from the card
         self.assertIn("if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;", menu)
+        # (A5) a question whose title or context mentions a plan has no option answered from the card; the card's
+        # options are judged by the same title and context
+        self.assertIn("const PLAN_ABOUT = /\\bplan\\b|\\bready to code\\b/i;", menu)
+        self.assertIn("if (!approve && about.some((l) => PLAN_ABOUT.test(l))) return false;", menu)
+        self.assertIn("once: onceOnly(kind, o, m.options, [m.title, ...m.context])", self.ui)
         self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
         # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
         self.assertLess(answer.index("const arrows = send(menuKeys("), answer.index('await send("\\r");'))

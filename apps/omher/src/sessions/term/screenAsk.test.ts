@@ -442,3 +442,38 @@ describe("what a menu is compared by when it is answered (confirm review N2, S2,
     expect(stay.map((o) => onceOnly("approve", o, stay))).toEqual([false, false]);
   });
 });
+
+describe("a plan-mode exit whose options carry no plan word (second pass A5)", () => {
+  const plan = [
+    "─".repeat(70),
+    " Ready to code?",
+    "",
+    " Here is Claude's plan:",
+    "  Add the migration, then update the model and its tests.",
+    "",
+    " Would you like to proceed?",
+    "",
+    " ❯ 1. Yes",
+    "   2. No",
+    "",
+    " Esc to cancel",
+  ];
+
+  it("a question whose title or context mentions a plan has none of its options answered from the card", () => {
+    const a = screenAsk(plan, "claude")!;
+    expect(a.kind).toBe("question");
+    const m = screenMenu(plan, "claude")!;
+    const about = [m.title, ...m.context];
+    expect(m.options.map((o) => onceOnly(a.kind, o, m.options, about))).toEqual([false, false]);
+    // "Ready to code?" alone says it too
+    expect(onceOnly("question", { label: "Yes", note: "" }, [], ["Ready to code?"])).toBe(false);
+  });
+
+  it("a plain question is still answered, a word that only starts like plan is no plan, and approvals are not widened", () => {
+    const q = [{ label: "Postgres", note: "" }, { label: "SQLite", note: "" }];
+    expect(q.map((o) => onceOnly("question", o, q, ["Which database should the app use?"]))).toEqual([true, true]);
+    expect(onceOnly("question", q[0]!, q, ["Which planner view do you want?", "Planet names"])).toBe(true);
+    // an approval about a plan keeps its plain yes and no (it was already strict about lasting options)
+    expect(onceOnly("approve", { label: "Yes", note: "" }, [{ label: "Yes", note: "" }, { label: "No", note: "" }], ["Run the plan step?"])).toBe(true);
+  });
+});

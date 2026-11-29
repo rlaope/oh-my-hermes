@@ -346,6 +346,9 @@ const LASTING =
 /** An option that keeps or leaves plan mode ("No, keep planning", "No, stay in plan mode"): the dialog is Claude Code's
  *  plan-mode exit, whose plain "Yes" leaves plan mode too, so none of its options is answered from the card. */
 const PLAN = /\b(planning|plan mode)\b/i;
+/** A dialog's title or context that says it is about a plan ("Ready to code?", "Here is Claude's plan:"): a question
+ *  there is Claude Code's plan-mode exit, whose plain "Yes" leaves plan mode. */
+const PLAN_ABOUT = /\bplan\b|\bready to code\b/i;
 /** Options that ask for typed text ("No, and tell Codex what to do differently", "Type something.", "Chat about this",
  *  "Type here to tell Claude what to change"). */
 const TYPED = /\b(tell (claude|codex|me) what|type something|type here|chat about this|something else|other\b)/i;
@@ -359,11 +362,13 @@ const bare = (s: string) => s.replace(/\s+\((?:[a-z]|esc|enter|tab|shift\+tab)\)
  *  answered in the terminal). Only an option positively recognised as once-only is: in an approval, a plain yes, no,
  *  proceed or cancel (ONCE); in a question, an option that neither changes the agent's rules nor asks for typed text.
  *  A question menu any of whose options (`all`) changes the agent's rules is an approval as a whole, and a plan-mode
- *  exit (an option about planning) has no option answered from the card. When unsure: not answerable. */
-export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">, all: readonly Pick<MenuOption, "label" | "note">[] = []): boolean {
+ *  exit (an option about planning, or a question whose title or context, `about`, mentions a plan) has no option
+ *  answered from the card. When unsure: not answerable. */
+export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">, all: readonly Pick<MenuOption, "label" | "note">[] = [], about: readonly string[] = []): boolean {
   const lasting = (x: Pick<MenuOption, "label" | "note">) => LASTING.test(bare(x.label)) || LASTING.test(x.note);
   if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;
   const approve = kind === "approve" || all.some(lasting);
+  if (!approve && about.some((l) => PLAN_ABOUT.test(l))) return false;
   if (approve && ONCE.test(bare(o.label)) && !LASTING.test(o.note) && !TYPED.test(o.note)) return true;
   if (approve || lasting(o) || TYPED.test(`${o.label} ${o.note}`)) return false;
   return true;

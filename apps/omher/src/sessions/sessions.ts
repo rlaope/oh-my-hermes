@@ -203,7 +203,7 @@ export const ANSWER_ENTER_MS = 150;
 export const ANSWER_GAP_MS = 1_200;
 
 /** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
-const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o, m.options) })) });
+const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o, m.options, [m.title, ...m.context]) })) });
 
 
 /** A terminal's new size goes to its program once it has stopped changing for this long. Dragging a window gives
@@ -2258,7 +2258,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const at = Date.now();
     if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;
     const m = now.menu;
-    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!, m.options)) return false;
+    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])) return false;
     answeredAt.set(id, at);
     markTermAskUnsent(id, false);
     const pty = t.hostId;
