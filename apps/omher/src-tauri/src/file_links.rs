@@ -4,8 +4,10 @@
 //! (whether it exists, its type, its permission bits) and whether its volume is local, never its contents.
 //!
 //! Nothing here runs what a path names. A regular file is handed to the system opener, which opens it with the
-//! default program for its type; a folder, and any file that could run ([`runs`]: an execute bit, a `.app` bundle,
-//! Windows' `PATHEXT`, the extensions in [`RUNS`]), is only shown selected in the file manager. A terminal whose
+//! default program for its type, only when [`opens`] says so: its extension is on the allow-list [`OPENS`] (shown or
+//! edited, never run, on every system), it has no execute bit, it is not inside a `.app` bundle and (macOS, Linux)
+//! [`trusted`] holds. Everything else, a folder, no extension and an unknown one included, is only shown selected in
+//! the file manager. A terminal whose
 //! foreground process tree holds a program that reaches another computer or hides what runs inside it ([`ELSEWHERE`])
 //! has no file links, since a path there is not one on this computer; neither has one whose tree cannot be read.
 use std::path::{Path, PathBuf};
@@ -33,32 +35,30 @@ pub enum Act {
 pub const ELSEWHERE: &[&str] = &[
     // remote logins and file transfer
     "ssh", "slogin", "autossh", "sshpass", "mosh", "mosh-client", "et", "etterminal", "telnet", "rlogin", "rsh",
-    "plink", "putty", "kitten", "tsh", "sftp", "ftp", "lftp", "session-manager-plugin",
+    "plink", "putty", "kitten", "tsh", "sftp", "ftp", "lftp", "session-manager-plugin", "fly", "flyctl", "heroku",
+    // network and serial connections
+    "nc", "ncat", "netcat", "socat", "picocom", "minicom", "cu",
     // containers, virtual machines, other roots
     "docker", "podman", "nerdctl", "kubectl", "oc", "lxc", "incus", "multipass", "vagrant", "wsl", "wslhost",
-    "distrobox", "toolbox", "chroot", "nsenter", "systemd-nspawn", "machinectl", "flatpak-spawn", "limactl",
+    "distrobox", "toolbox", "chroot", "nsenter", "systemd-nspawn", "machinectl", "flatpak-spawn", "limactl", "lima",
+    "orb", "k9s", "virsh", "bwrap", "firejail", "unshare", "proot",
     // terminal multiplexers
     "tmux", "screen", "zellij", "abduco", "dtach", "byobu",
 ];
 
-/// Extensions of files that run, install, launch or point at something when opened, on some system: such a file is
-/// only revealed, on every system (a `.exe` can run under Wine, a `.desktop` file launches, a `.webloc` opens what it
-/// names). Lowercase, without the dot. Windows also adds every extension in `PATHEXT`.
-pub const RUNS: &[&str] = &[
-    // shells and scripts
-    "sh", "bash", "zsh", "fish", "csh", "tcsh", "ksh", "command", "tool", "py", "pyw", "pyc", "pyo", "pyz", "rb",
-    "pl", "php", "lua", "tcl", "awk", "mjs", "cjs",
-    // Windows programs, scripts, installers and shortcuts
-    "com", "exe", "bat", "cmd", "vbs", "vbe", "js", "jse", "wsf", "wsh", "msc", "lnk", "url", "scr", "msi", "msp",
-    "mst", "reg", "ps1", "psm1", "psd1", "ps1xml", "psc1", "hta", "cpl", "pif", "application", "appref-ms",
-    "gadget", "inf", "scf", "settingcontent-ms", "library-ms", "search-ms", "diagcab", "appx", "appxbundle", "msix",
-    "msixbundle", "appinstaller", "jar", "jnlp",
-    // macOS applications, installers, scripts and pointers
-    "app", "pkg", "mpkg", "dmg", "terminal", "workflow", "action", "scpt", "scptd", "applescript", "webloc",
-    "inetloc", "fileloc", "prefpane", "saver", "mobileconfig", "kext", "plugin", "osax", "service", "bundle", "xpc",
-    "shortcut",
-    // Linux launchers and packages
-    "desktop", "appimage", "run", "bin", "deb", "rpm", "snap", "flatpakref", "flatpakrepo", "elf",
+/// Extensions of the only files a click opens with their default program: on every system that program shows or edits
+/// them and never runs them. Lowercase, without the dot. Any other file is only revealed: no extension (Linux types it
+/// by its content), an unknown extension, a script (`js`, `py`, `sh`, `ps1`, ...), a web page or `svg` (the browser
+/// runs its script), `jsx` (Adobe's ExtendScript runs it), an Office document, an archive, a disk image, a shortcut.
+pub const OPENS: &[&str] = &[
+    // plain text and data
+    "txt", "md", "markdown", "rst", "log", "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "conf", "csv", "tsv",
+    "lock", "diff", "patch",
+    // source that no system runs by a double click
+    "rs", "go", "c", "h", "cc", "cpp", "hpp", "java", "kt", "swift", "m", "mm", "cs", "ts", "tsx", "css", "scss",
+    "sass", "less", "sql", "graphql", "proto", "vue", "svelte",
+    // pictures and PDF
+    "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "heic", "avif", "pdf",
 ];
 
 /// Windows' own `PATHEXT` default, used with the variable's value (a trimmed variable does not make `.exe` safe).
@@ -78,19 +78,28 @@ pub fn reaches_elsewhere(programs: &[String]) -> bool {
     })
 }
 
-/// Whether a file named `name` could run when opened: `exec_bit` (any execute bit, macOS and Linux), its extension in
-/// [`RUNS`], or in `pathext` (Windows' `PATHEXT`, `;`-separated, with or without dots, any case). Trailing dots and
-/// spaces are dropped first, as Windows drops them from a name.
-pub fn runs(name: &str, exec_bit: bool, pathext: &str) -> bool {
+/// Whether a click may open a file named `name` with its default program: its extension is on [`OPENS`], it has no
+/// execute bit (`exec_bit`, macOS and Linux), and its extension is not in `pathext` (Windows' `PATHEXT`,
+/// `;`-separated, with or without dots, any case). Trailing dots and spaces are dropped first, as Windows drops them
+/// from a name. No extension, a dotfile (`.bashrc`) and an unknown extension are never opened.
+pub fn opens(name: &str, exec_bit: bool, pathext: &str) -> bool {
     if exec_bit {
-        return true;
+        return false;
     }
     let name = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
     let Some((stem, ext)) = name.rsplit_once('.') else { return false };
-    if stem.is_empty() {
-        return false; // a dotfile (`.bashrc`) has no extension
+    if stem.is_empty() || !OPENS.contains(&ext) {
+        return false;
     }
-    RUNS.contains(&ext) || pathext.split(';').map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase()).any(|e| !e.is_empty() && e == ext)
+    !pathext.split(';').map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase()).any(|e| e == ext)
+}
+
+/// macOS and Linux: whether `me` may open a file owned by `owner` in a folder owned by `folder_owner` with mode
+/// `folder_mode`. The file belongs to `me` or root, and so does its folder, which group and others may not write, so
+/// nobody else can put another file in its place between the last check and the opener.
+pub fn trusted(owner: u32, folder_owner: u32, folder_mode: u32, me: u32) -> bool {
+    let ours = |uid: u32| uid == me || uid == 0;
+    ours(owner) && ours(folder_owner) && folder_mode & 0o022 == 0
 }
 
 /// A Windows device name (`CON`, `NUL`, `COM1`, `LPT1`, `CONIN$`, ...), with or without an extension: opening one
@@ -168,10 +177,14 @@ fn local_volume(real: &Path) -> Option<bool> {
     Some(st.f_flags & libc::MNT_LOCAL as u32 != 0)
 }
 
-/// Linux filesystem types that are network ones (NFS, SMB/CIFS, AFS, Ceph, Coda, NCP, 9P, FUSE: sshfs and rclone are
-/// FUSE, and a local FUSE filesystem cannot be told from them).
+/// Linux filesystem types that are network or cluster ones (NFS, SMB/CIFS, AFS, kAFS, Ceph, Coda, NCP, 9P, Lustre,
+/// GFS2, FUSE: sshfs and rclone are FUSE, and a local FUSE filesystem cannot be told from them).
 #[cfg(any(target_os = "linux", test))]
-pub const NETWORK_FS: [u32; 10] = [0x6969, 0x517B, 0xFF53_4D42, 0xFE53_4D42, 0x5346_414F, 0x00C3_6400, 0x7375_7245, 0x564C, 0x0102_1997, 0x6573_5546];
+pub const NETWORK_FS: &[u32] = &[
+    0x6969, 0x517B, 0xFF53_4D42, 0xFE53_4D42, 0x5346_414F, 0x00C3_6400, 0x7375_7245, 0x564C, 0x0102_1997, 0x6573_5546,
+    // kAFS, Lustre, GFS2
+    0x6B41_4653, 0x0BD0_0BD0, 0x0116_1970,
+];
 
 #[cfg(target_os = "linux")]
 fn local_volume(real: &Path) -> Option<bool> {
@@ -226,17 +239,19 @@ fn look(path: &Path) -> Option<(PathBuf, Act)> {
         return Some((real, Act::Folder));
     }
     #[cfg(unix)]
-    let exec_bit = {
-        use std::os::unix::fs::PermissionsExt;
-        meta.permissions().mode() & 0o111 != 0
+    let (exec_bit, safe) = {
+        use std::os::unix::fs::{MetadataExt, PermissionsExt};
+        let me = unsafe { libc::getuid() };
+        let folder = real.parent().and_then(|p| std::fs::metadata(p).ok());
+        (meta.permissions().mode() & 0o111 != 0, folder.is_some_and(|f| trusted(meta.uid(), f.uid(), f.mode(), me)))
     };
     #[cfg(not(unix))]
-    let exec_bit = false;
+    let (exec_bit, safe) = (false, true);
     let pathext = if cfg!(windows) { format!("{PATHEXT_DEFAULT};{}", std::env::var("PATHEXT").unwrap_or_default()) } else { String::new() };
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // a file inside an application bundle is part of a program too
     let in_bundle = real.components().any(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase().ends_with(".app"));
-    let act = if in_bundle || runs(&name, exec_bit, &pathext) { Act::Reveal } else { Act::Open };
+    let act = if !in_bundle && safe && opens(&name, exec_bit, &pathext) { Act::Open } else { Act::Reveal };
     Some((real, act))
 }
 
@@ -330,27 +345,50 @@ mod tests {
     }
 
     #[test]
-    fn anything_that_could_run_is_only_revealed() {
-        // an execute bit decides on its own
-        assert!(runs("notes.txt", true, ""));
-        assert!(runs("build", true, ""));
-        for name in ["run.sh", "Open.command", "app.desktop", "tool.py", "setup.EXE", "a.lnk", "b.url", "c.ps1", "d.jar", "Foo.app", "i.msi", "s.scr", "r.reg", "h.hta", "p.cpl", "w.vbs", "x.js", "y.jse", "z.wsf", "go.bat", "go.cmd", "evil.exe.", "evil.exe ", "a.webloc", "b.pkg", "c.AppImage"] {
-            assert!(runs(name, false, ""), "{name}");
+    fn only_an_allow_listed_extension_opens_and_everything_else_is_revealed() {
+        // the allow-list: shown or edited, never run
+        for name in ["notes.txt", "README.md", "a.markdown", "b.rst", "app.log", "data.json", "x.jsonl", "c.yaml", "c.yml", "Cargo.toml", "a.ini", "a.cfg", "a.conf", "t.csv", "t.tsv", "Cargo.lock", "a.diff", "a.patch", "main.rs", "main.go", "a.c", "a.h", "a.cc", "a.cpp", "a.hpp", "A.java", "a.kt", "a.swift", "a.m", "a.mm", "a.cs", "a.ts", "a.tsx", "a.css", "a.scss", "a.sass", "a.less", "q.sql", "s.graphql", "s.proto", "C.vue", "C.svelte", "photo.PNG", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.bmp", "a.ico", "a.tif", "a.tiff", "a.heic", "a.avif", "report.pdf"] {
+            assert!(opens(name, false, ""), "{name}");
         }
-        // Windows' PATHEXT adds its own, with or without dots
-        assert!(runs("tool.xyz", false, ".COM;.EXE;.XYZ"));
-        assert!(runs("tool.abc", false, "abc"));
-        assert!(!runs("tool.xyz", false, ".COM;.EXE"));
-        assert!(runs("setup.exe", false, &format!("{PATHEXT_DEFAULT};")));
-        // plain documents open
-        for name in ["notes.txt", "report.pdf", "main.rs", "photo.PNG", "index.html", "data.json", "Makefile", ".bashrc", "a.ts", "README"] {
-            assert!(!runs(name, false, ""), "{name}");
+        // what the reviews named: handlers that run code on open, on Windows, macOS or Linux
+        let reviewed = ["chm", "theme", "themepack", "deskthemepack", "pyzw", "wsb", "rbw", "ahk", "au3", "html", "htm", "xhtml", "svg", "mht", "webarchive", "js", "mjs", "cjs", "jsx", "py", "rb", "pl", "sh", "ps1", "bat", "cmd", "vbs", "wsf", "php", "lua", "tcl", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "odt", "zip", "tar", "gz", "7z", "rar", "dmg", "iso", "img", "vhd", "vhdx"];
+        // what the earlier deny-list held: still revealed
+        let before = ["bash", "zsh", "fish", "csh", "tcsh", "ksh", "command", "tool", "pyw", "pyc", "pyo", "pyz", "awk", "com", "exe", "vbe", "jse", "wsh", "msc", "lnk", "url", "scr", "msi", "msp", "mst", "reg", "psm1", "psd1", "ps1xml", "psc1", "hta", "cpl", "pif", "application", "appref-ms", "gadget", "inf", "scf", "settingcontent-ms", "library-ms", "search-ms", "diagcab", "appx", "appxbundle", "msix", "msixbundle", "appinstaller", "jar", "jnlp", "app", "pkg", "mpkg", "terminal", "workflow", "action", "scpt", "scptd", "applescript", "webloc", "inetloc", "fileloc", "prefpane", "saver", "mobileconfig", "kext", "plugin", "osax", "service", "bundle", "xpc", "shortcut", "desktop", "appimage", "run", "bin", "deb", "rpm", "snap", "flatpakref", "flatpakrepo", "elf"];
+        for ext in reviewed.iter().chain(&before) {
+            assert!(!OPENS.contains(ext), "{ext} is on the allow-list");
+            assert!(!opens(&format!("file.{ext}"), false, ""), "{ext}");
         }
+        // no extension, a dotfile, an unknown extension, an execute bit, a name Windows trims to another extension
+        for name in ["Makefile", "README", ".bashrc", "a.xyz", "a.", "evil.exe.", "evil.exe ", "a.txt.exe", "a.txt.lnk"] {
+            assert!(!opens(name, false, ""), "{name}");
+        }
+        assert!(!opens("notes.txt", true, ""), "an execute bit");
+        assert!(opens("notes.txt.", false, ""), "Windows drops a trailing dot: still a .txt");
+        // an allow-listed extension that PATHEXT names runs on that computer
+        assert!(!opens("a.txt", false, ".COM;.EXE;.TXT"));
+        assert!(!opens("a.md", false, "md"));
+        assert!(opens("a.md", false, &format!("{PATHEXT_DEFAULT};")));
+    }
+
+    #[test]
+    fn a_file_opens_only_where_nobody_else_can_swap_it() {
+        let me = 501;
+        assert!(trusted(me, me, 0o40755, me));
+        assert!(trusted(0, 0, 0o40755, me), "root's file in root's folder");
+        assert!(trusted(me, 0, 0o40700, me));
+        assert!(!trusted(502, me, 0o40755, me), "another user's file");
+        assert!(!trusted(me, 502, 0o40755, me), "another user's folder");
+        assert!(!trusted(me, me, 0o40775, me), "a folder the group may write");
+        assert!(!trusted(me, 0, 0o41777, me), "a shared folder such as /tmp, sticky or not");
+        assert!(!trusted(me, me, 0o40757, me), "a folder others may write");
     }
 
     #[test]
     fn a_terminal_that_reaches_another_computer_has_no_file_links() {
         let v = |names: &[&str]| names.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        for name in ["fly", "flyctl", "heroku", "k9s", "virsh", "nc", "ncat", "netcat", "socat", "picocom", "minicom", "cu", "bwrap", "firejail", "unshare", "proot", "orb", "limactl", "lima", "multipass", "vagrant", "incus", "lxc", "machinectl", "systemd-nspawn", "toolbox", "distrobox"] {
+            assert!(reaches_elsewhere(&[format!("/usr/local/bin/{name}")]), "{name}");
+        }
         for away in [&["/bin/zsh", "/usr/bin/ssh"][..], &["/opt/homebrew/bin/tmux"], &["C:\\Windows\\System32\\OpenSSH\\SSH.EXE"], &["/usr/local/bin/docker"], &["C:\\Windows\\System32\\wsl.exe"], &["/usr/bin/mosh-client"], &["/usr/bin/kubectl"], &["/usr/bin/screen"]] {
             assert!(reaches_elsewhere(&v(away)), "{away:?}");
         }
@@ -366,6 +404,8 @@ mod tests {
         let d = std::env::temp_dir().join(format!("omher-file-links-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(d.join("sub")).unwrap();
+        // this user's own folder, which nobody else may write (the temp root may be a shared /tmp)
+        std::fs::set_permissions(&d, std::fs::Permissions::from_mode(0o700)).unwrap();
         let doc = d.join("notes.txt");
         std::fs::write(&doc, "x").unwrap();
         let script = d.join("build");
@@ -381,6 +421,18 @@ mod tests {
         assert_eq!(look(&script), Some((real(&script), Act::Reveal)), "an execute bit");
         assert_eq!(look(&d.join("link-to-build.txt")), Some((real(&script), Act::Reveal)), "the target decides, not the link's name");
         assert_eq!(look(&sh), Some((real(&sh), Act::Reveal)), "a script by its extension");
+        let plain = d.join("Makefile");
+        std::fs::write(&plain, "all:\n").unwrap();
+        assert_eq!(look(&plain), Some((real(&plain), Act::Reveal)), "no extension: typed by content, never opened");
+        let page = d.join("index.html");
+        std::fs::write(&page, "<script></script>").unwrap();
+        assert_eq!(look(&page), Some((real(&page), Act::Reveal)), "the browser runs a page's script");
+        // the same document in a folder others may write is only revealed
+        std::fs::create_dir(d.join("shared")).unwrap();
+        std::fs::set_permissions(d.join("shared"), std::fs::Permissions::from_mode(0o777)).unwrap();
+        let swapped = d.join("shared").join("notes.txt");
+        std::fs::write(&swapped, "x").unwrap();
+        assert_eq!(look(&swapped), Some((real(&swapped), Act::Reveal)), "a folder others may write");
         assert_eq!(look(&d.join("sub")), Some((real(&d.join("sub")), Act::Folder)));
         assert_eq!(look(&d.join("missing.txt")), None);
         assert_eq!(look(Path::new("/dev/null")), None, "a device");
@@ -394,8 +446,8 @@ mod tests {
 
     #[test]
     fn network_filesystems_are_listed() {
-        // NFS, SMB, CIFS, SMB2 and FUSE (sshfs) among them
-        for kind in [0x6969, 0x517B, 0xFF53_4D42, 0xFE53_4D42, 0x6573_5546] {
+        // NFS, SMB, CIFS, SMB2, FUSE (sshfs), kAFS, Lustre and GFS2 among them
+        for kind in [0x6969, 0x517B, 0xFF53_4D42, 0xFE53_4D42, 0x6573_5546, 0x6B41_4653, 0x0BD0_0BD0, 0x0116_1970] {
             assert!(NETWORK_FS.contains(&kind), "{kind:#x}");
         }
         // ext4, btrfs, xfs, tmpfs are local

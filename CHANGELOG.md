@@ -30,11 +30,13 @@ All notable changes will be documented here.
 - **omher: file paths in a terminal open on Cmd+click.** A path a program prints in a TERMINALS row or the bottom
   panel (`/abs/x.txt`, `~/notes/plan.md`, `src/app.ts` against the folder the shell last reported, with `:12`,
   `:12:4`, `(12,4)` or Python's `", line 12"` after it, a quoted path with spaces) is underlined on hover once the
-  shell finds it on this computer, and Cmd+click (Ctrl+click on Windows and Linux) opens it with its default app. A
-  folder, and a file that could run (an execute bit, a script, a program, an installer, a shortcut, a `.app` bundle,
-  on Windows anything in `PATHEXT`), is only shown selected in the file manager, never opened. Only the hovered path
+  shell finds it on this computer, and Cmd+click (Ctrl+click on Windows and Linux) opens it with its default app, but
+  only for files that app shows or edits and never runs: plain text and data, source code such as `.rs` or `.ts`,
+  pictures and PDF, owned by you (or root) in a folder nobody else may write. Anything else (a folder, a file with no
+  extension, a script, a web page, an Office document, an archive, anything with an execute bit or inside a `.app`
+  bundle) is only shown selected in the file manager, never opened. Only the hovered path
   is looked up (its existence, type, permission bits and whether its volume is local, never its contents), and a
-  terminal whose foreground runs `ssh`, a container, WSL or a terminal multiplexer gets no file links, since its
+  terminal whose foreground runs `ssh`, `nc`, a container, a sandbox, WSL or a terminal multiplexer gets no file links, since its
   paths are not on this computer. The line and column show in the hover text; omher runs no editor. Settings ›
   Terminal "Open file paths" turns it off. Ideas from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 59; `apps/omher/src-tauri/src/file_links.rs`,
