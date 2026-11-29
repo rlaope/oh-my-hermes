@@ -357,6 +357,20 @@ fn write_private(path: &Path, bytes: &[u8]) -> Option<()> {
 
 /// The exception line of PSReadLine's own failure report ("Oops, something went wrong" ... "### Exception") in a
 /// terminal's output, for a test's failure message: when PSReadLine cannot start, PowerShell has no `C` and `D`.
+/// A real-pty test's "the line editor reads" wait, before anything is typed (a line typed earlier lands before the
+/// line editor; CI showed PowerShell drop its Enter): the `n`th `prompt` is on the screen (`133;B`, which zsh's zle and
+/// bash's readline draw as part of the prompt, or the prompt's own text when omher sends no marks) and, for
+/// PowerShell (`dsr`), PSReadLine has asked where the cursor is after it (`ESC[6n`, sent as its ReadLine starts and
+/// answered by the test's terminal before it shows the text).
+#[cfg(test)]
+pub(crate) fn line_editor_reads(out: &str, prompt: &str, n: usize, dsr: bool) -> bool {
+    out.matches(prompt).count() >= n && (!dsr || out.rfind("\x1b[6n") > out.rfind(prompt))
+}
+
+/// The end-of-prompt mark omher's scripts send.
+#[cfg(test)]
+pub(crate) const MARK_B: &str = "\x1b]133;B\x07";
+
 #[cfg(test)]
 pub(crate) fn psreadline_failure(out: &str) -> Option<String> {
     let at = out.find("### Exception")?;
@@ -958,16 +972,19 @@ mod tests {
     /// and a program the shell starts sees none of omher's variables.
     #[cfg(unix)]
     fn a_session(t: &mut Term, home: &Path, order: &str) {
-        t.wait("first prompt", |o| marks(o).len() >= 2);
+        let reads = |n: usize| move |o: &str| line_editor_reads(o, MARK_B, n, false);
+        t.wait("the line editor at the first prompt", reads(1));
         t.line("echo \"OR\"\"DER=$ORDER\"");
         t.wait("the person's files", |o| o.contains(order));
+        t.wait("the line editor at the second prompt", reads(2));
         t.line("false");
-        t.wait("a prompt", |o| marks(o).iter().filter(|m| *m == "B").count() >= 3);
+        t.wait("the line editor at the third prompt", reads(3));
         t.line("");
-        t.wait("a prompt", |o| marks(o).iter().filter(|m| *m == "B").count() >= 4);
+        t.wait("the line editor at the fourth prompt", reads(4));
         let env = child_env(t, &home.join("env.txt"), "S3");
         let odd = home.join("dir é x");
         std::fs::create_dir_all(&odd).unwrap();
+        t.wait("the line editor at the fifth prompt", reads(5));
         t.line("cd 'dir é x'");
         let want = osc7_of(&odd);
         t.wait("the new folder", |o| folders(o).last() == Some(&want));
@@ -1009,24 +1026,27 @@ mod tests {
         let env_of = |k: &str| (k == "ZDOTDIR").then(|| OsString::from(tz));
         let p = plan(&a, Shell::Zsh, ready(&home, Shell::Zsh).unwrap().parent().unwrap(), &env_of).unwrap();
         let mut t = Term::start(&p.argv, &env_for(&home, &p, &[("ZDOTDIR", tz)]), &home);
-        t.wait("first prompt", |o| marks(o).len() >= 2);
+        t.wait("the line editor at the first prompt", |o| line_editor_reads(o, MARK_B, 1, false));
         t.line("echo \"OR\"\"DER=$ORDER\"");
         t.wait("their files", |o| o.contains("ORDER= their-zshenv their-zshrc"));
+        t.wait("the line editor at the second prompt", |o| line_editor_reads(o, MARK_B, 2, false));
         let env = child_env(&mut t, &home.join("env2.txt"), "S9");
         assert!(env.lines().any(|l| l == format!("ZDOTDIR={tz}")), "{env}");
         assert!(!env.contains("OMHER_SHELL_"), "{env}");
+        t.wait("the line editor at the third prompt", |o| line_editor_reads(o, MARK_B, 3, false));
         t.front_then_replaced(&p.argv, "exec sleep 30");
         drop(t);
 
         // another integration already sends the marks: omher sends none of its own, and still the folder
         std::fs::write(home.join(".zshrc"), "PS1='P> '\nmine_precmd() { print -n '\\e]133;A\\a' }\nprecmd_functions+=(mine_precmd)\n").unwrap();
         let mut t = Term::start(&p.argv, &env_for(&home, &plan(&a, Shell::Zsh, ready(&home, Shell::Zsh).unwrap().parent().unwrap(), &no_env).unwrap(), &[]), &home);
-        t.wait("first prompt", |o| !marks(o).is_empty() && !folders(o).is_empty());
+        // no marks of omher's: the prompt's own text, which zle or readline draws, says the line editor reads
+        t.wait("the line editor at the first prompt", |o| !folders(o).is_empty() && line_editor_reads(o, "P> ", 1, false));
         t.line("true");
-        t.wait("a second prompt", |o| marks(o).len() >= 2);
+        t.wait("the line editor at the second prompt", |o| marks(o).len() >= 2 && line_editor_reads(o, "P> ", 2, false));
         t.line("echo \"S\"\"5\"");
         t.wait("S5", |o| o.contains("S5"));
-        t.wait("a third prompt", |o| marks(o).len() >= 3);
+        t.wait("a third prompt", |o| marks(o).len() >= 3 && line_editor_reads(o, "P> ", 3, false));
         let out = t.text();
         assert!(marks(&out).iter().all(|m| m == "A"), "{out:?}");
         assert!(folders(&out).len() >= 3, "{out:?}");
@@ -1077,8 +1097,9 @@ mod tests {
         for (which, plan) in [("plain", &plain), ("omher", &p)] {
             std::fs::write(home.join(".bash_history"), "echo one\necho two\necho three\n").unwrap();
             let mut t = Term::start(&plan.argv, &env_for(&home, plan, &fun), &home);
-            t.wait("first prompt", |o| o.contains("P> "));
+            t.wait("the line editor at the first prompt", |o| line_editor_reads(o, "P> ", 1, false));
             let state = bash_state(&mut t, &home.parent().unwrap().join(format!("omher-si-state-{which}-{}.txt", std::process::id())), "S1");
+            t.wait("the line editor at the second prompt", |o| line_editor_reads(o, "P> ", 2, false));
             t.line("exit");
             let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while t.child.try_wait().unwrap().is_none() && std::time::Instant::now() < until {
@@ -1132,6 +1153,7 @@ mod tests {
         // still a login shell, POSIX mode off, and its logout file runs
         t.line("shopt -q login_shell && echo \"LOG\"\"IN\"; shopt -oq posix || echo \"NOPO\"\"SIX\"");
         t.wait("login, no posix", |o| o.contains("LOGIN") && o.contains("NOPOSIX"));
+        t.wait("the line editor at the seventh prompt", |o| line_editor_reads(o, MARK_B, 7, false));
         t.line("exit");
         t.wait("the logout file", |o| o.contains("LOGOUT-RAN"));
         drop(t);
@@ -1143,10 +1165,11 @@ mod tests {
         let env_of = |k: &str| (k == "ENV").then(|| OsString::from(te));
         let p2 = plan(&a, Shell::Bash, &ready(&home, Shell::Bash).unwrap(), &env_of).unwrap();
         let mut t = Term::start(&p2.argv, &env_for(&home, &p2, &[("ENV", te)]), &home);
-        t.wait("first prompt", |o| marks(o).len() >= 2);
+        t.wait("the line editor at the first prompt", |o| line_editor_reads(o, MARK_B, 1, false));
         let env = child_env(&mut t, &home.join("env2.txt"), "S9");
         assert!(env.lines().any(|l| l == format!("ENV={te}")), "{env}");
         assert!(!env.contains("OMHER_SHELL_") && !t.text().contains("ENV-READ"), "{env}");
+        t.wait("the line editor at the second prompt", |o| line_editor_reads(o, MARK_B, 2, false));
         // `bash --posix -l` is the shell itself at its prompt (rule 11's foreground check)
         t.front_then_replaced(&p.argv, "exec sleep 30");
         drop(t);
@@ -1154,12 +1177,13 @@ mod tests {
         // another integration already sends the marks: omher sends none of its own, and still the folder
         std::fs::write(home.join(".bash_profile"), "PS1='P> '\nmine() { printf '\\e]133;A\\a'; }\nPROMPT_COMMAND=mine\n").unwrap();
         let mut t = Term::start(&p.argv, &env_for(&home, &p, &[]), &home);
-        t.wait("first prompt", |o| !marks(o).is_empty() && !folders(o).is_empty());
+        // no marks of omher's: the prompt's own text, which zle or readline draws, says the line editor reads
+        t.wait("the line editor at the first prompt", |o| !folders(o).is_empty() && line_editor_reads(o, "P> ", 1, false));
         t.line("true");
-        t.wait("a second prompt", |o| marks(o).len() >= 2);
+        t.wait("the line editor at the second prompt", |o| marks(o).len() >= 2 && line_editor_reads(o, "P> ", 2, false));
         t.line("echo \"S\"\"5\"");
         t.wait("S5", |o| o.contains("S5"));
-        t.wait("a third prompt", |o| marks(o).len() >= 3);
+        t.wait("a third prompt", |o| marks(o).len() >= 3 && line_editor_reads(o, "P> ", 3, false));
         let out = t.text();
         assert!(marks(&out).iter().all(|m| m == "A"), "{out:?}");
         assert!(folders(&out).len() >= 3, "{out:?}");
@@ -1200,7 +1224,7 @@ mod tests {
         // cursor is after it (`ESC[6n`, which `Term` answers before it shows the text), as it does when ReadLine
         // starts. A person types only then; a line typed earlier lands before the line editor and can be lost
         // (CI macOS: typed after `133;A` alone, its Enter never ran).
-        let reading = |o: &str, mark: &str, n: usize| count(o, mark) >= n && o.rfind("\x1b[6n") > o.rfind(&format!("\x1b]133;{mark}\x07"));
+        let reading = |o: &str, mark: &str, n: usize| line_editor_reads(o, &format!("\x1b]133;{mark}\x07"), n, true);
         // a command's end: the `n`th `D` mark
         let ended = |o: &str, n: usize| marks(o).iter().filter(|x| x.starts_with('D')).count() >= n;
         let mut t = Term::start(&p.argv, &env_for(&home, &p, &quiet), &home);
