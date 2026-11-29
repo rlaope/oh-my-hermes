@@ -53,8 +53,12 @@ test("a sent prompt has a copy control that puts exactly that text on the clipbo
   // quiet at rest, shown on hover of the message, like the answer's. Polled: once the bot has it, the read mark
   // arrives and the button moves beside the bubble, so a read in that instant sees the old, detached element
   await expect.poll(() => copy.evaluate((el) => getComputedStyle(el).opacity)).toBe("0");
-  await user.hover();
-  await expect.poll(() => copy.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
+  // hover again until it holds: about 90 ms after the send the bot's turn starts, its activity row is appended and the
+  // list scrolls 28 px, so a mouse that landed just before that is left 8 px below the bubble and nothing moves it
+  await expect(async () => {
+    await user.hover();
+    await expect.poll(() => copy.evaluate((el) => getComputedStyle(el).opacity), { timeout: 1000 }).toBe("1");
+  }).toPass();
 
   await copy.click();
   await expect(copy).toHaveAttribute("aria-label", "Copied");
