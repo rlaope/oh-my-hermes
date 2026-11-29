@@ -1,5 +1,5 @@
-//! Shell integration (docs/OMHER-BOUNDARY.md rule 67): omher's own small script, loaded into the one zsh or bash it
-//! starts for a TERMINALS Shell row or a bottom-panel shell while Settings › Terminal › Shell integration is on (on
+//! Shell integration (docs/OMHER-BOUNDARY.md rule 67): omher's own small script, loaded into the one zsh, bash or
+//! PowerShell it starts for a TERMINALS Shell row or a bottom-panel shell while Settings › Terminal › Shell integration is on (on
 //! by default), so that shell sends the OSC 133 prompt marks (`A`, `B`, `C`, `D;<exit>`) and OSC 7 (its folder) that
 //! the page already reads (rule 11, `engine-marks.ts`). Off, or for any shell or start this module does not know,
 //! the shell starts exactly as before.
@@ -10,15 +10,20 @@
 //!   and `ENV` names omher's script (a bash started in POSIX mode reads only the file `ENV` names); the person's own
 //!   `ENV`, when they had one, rides along as `OMHER_SHELL_ENV`. Each script puts back what was redirected and unsets
 //!   its `OMHER_SHELL_*` variable as its first act, so no program started from that shell sees any of them.
+//!   PowerShell: no variable; three arguments at the end, `-NoExit -EncodedCommand <omher's script>` ([`PWSH`] without
+//!   its comment lines, UTF-16LE in base64: a command, not a file, so no execution policy stops it and nothing is
+//!   written). It wraps `prompt` (the person's own still draws it, with the command's `$?` and `$LASTEXITCODE`) and
+//!   PSReadLine's `PSConsoleHostReadLine`. Its prompt is told by its exact start (`fg.rs` `started_as_omher_did`).
 //! - **The person's own files load as before.** zsh's `.zshenv` is read by the script from the restored `ZDOTDIR` (or
 //!   home), and zsh itself then reads `.zprofile`, `.zshrc` and `.zlogin` from there. bash's script turns POSIX mode
 //!   off and reads `/etc/profile` and the first of `~/.bash_profile`, `~/.bash_login`, `~/.profile`, as a login bash
 //!   does; the shell stays a login shell. The marks start only after all of them (zsh: at its first prompt).
-//! - **Which shells.** On macOS and Linux only, and only omher's own `[<path>, -l]` start of a program whose file is
-//!   named `zsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.`) with N at
+//! - **Which shells.** On macOS and Linux, omher's own `[<path>, -l]` start of a program whose file is named `zsh` or
+//!   `pwsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.`) with N at
 //!   least [`BASH_MIN_MAJOR`] (macOS's `/bin/bash` 3.2 does not read `ENV` in POSIX mode, measured, and holds no such
-//!   string). Not with `POSIXLY_CORRECT` set (bash would stay in POSIX mode by the person's own choice). Every other
-//!   shell (fish, PowerShell, cmd, Git Bash, sh, …) gets nothing.
+//!   string). Not with `POSIXLY_CORRECT` set (bash would stay in POSIX mode by the person's own choice). On Windows,
+//!   omher's own `[<path>, -NoLogo]` start of `powershell.exe` or `pwsh.exe`. Every other shell (fish, cmd, Git Bash,
+//!   WSL, sh, …) gets nothing; fish 4.0 and later send their own marks.
 //! - **The files.** omher's own fixed texts ([`ZSHENV`], [`BASH`], built into the app), written to
 //!   `~/.omher/shell/zsh/.zshenv` and `~/.omher/shell/bash/bash.bash` (folders 0700, files 0600) through a temporary
 //!   file and a rename, and before every start compared byte for byte with the built-in text, owner and mode checked,
@@ -29,8 +34,8 @@
 //!   sends no marks of its own and still reports the folder. No history is read, nothing is sent anywhere, no program
 //!   is run and nothing is started.
 //!
-//! The foreground probe (`fg.rs`) still sees the shell itself at its prompt: zsh's argv is unchanged, and bash's
-//! `--posix` is an option, not a command or a script.
+//! The foreground probe (`fg.rs`) still sees the shell itself at its prompt: zsh's argv is unchanged, bash's
+//! `--posix` is an option, not a command or a script, and PowerShell matches the start omher recorded exactly.
 
 use crate::bridge::Os;
 use std::ffi::OsString;
@@ -40,6 +45,8 @@ use std::path::{Path, PathBuf};
 pub const ZSHENV: &str = include_str!("shell_init/zshenv.zsh");
 /// omher's script for bash, read through `ENV`.
 pub const BASH: &str = include_str!("shell_init/bash.bash");
+/// omher's script for PowerShell, passed as `-EncodedCommand` ([`pwsh_command`]); never written to a file.
+pub const PWSH: &str = include_str!("shell_init/pwsh.ps1");
 
 /// The person's own `ZDOTDIR` while zsh's points at omher's folder (unset by omher's `.zshenv`).
 pub const ZDOTDIR_SAVED: &str = "OMHER_SHELL_ZDOTDIR";
@@ -57,6 +64,7 @@ const PROGRAM_READ_MAX: u64 = 16 * 1024 * 1024;
 pub enum Shell {
     Zsh,
     Bash,
+    Pwsh,
 }
 
 /// How the shell is started instead: its whole argv, the variables set and the variables taken out of what it
@@ -82,18 +90,43 @@ impl Plan {
 /// The integration for a shell omher starts as `argv`: only its own `[<path>, -l]` (sessions.rs `shell_argv`,
 /// `shells_available`) of a program named `zsh` or `bash`, on macOS and Linux. Pure.
 pub fn shell_of(argv: &[OsString], os: Os) -> Option<Shell> {
-    if os != Os::Unix || argv.len() != 2 || argv[1] != "-l" {
+    if argv.len() != 2 {
         return None;
     }
     let p = argv[0].to_str()?;
-    if !p.starts_with('/') {
-        return None;
+    match os {
+        Os::Unix => {
+            if argv[1] != "-l" || !p.starts_with('/') {
+                return None;
+            }
+            match p.rsplit('/').next()? {
+                "zsh" => Some(Shell::Zsh),
+                "bash" => Some(Shell::Bash),
+                "pwsh" => Some(Shell::Pwsh),
+                _ => None,
+            }
+        }
+        // Windows PowerShell and PowerShell 7 as `shells_available` starts them: an absolute path and `-NoLogo`
+        Os::Windows => {
+            let b = p.as_bytes();
+            let absolute = b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && b[2] == b'\\';
+            if argv[1] != "-NoLogo" || !absolute {
+                return None;
+            }
+            match p.rsplit('\\').next()?.to_ascii_lowercase().as_str() {
+                "powershell.exe" | "pwsh.exe" => Some(Shell::Pwsh),
+                _ => None,
+            }
+        }
     }
-    match p.rsplit('/').next()? {
-        "zsh" => Some(Shell::Zsh),
-        "bash" => Some(Shell::Bash),
-        _ => None,
-    }
+}
+
+/// omher's PowerShell script as one `-EncodedCommand` value: its lines without the comment lines, as UTF-16LE in
+/// base64 ("-EncodedCommand | -e | -ec: Accepts a Base64-encoded string version of a command.", about_Pwsh).
+pub fn pwsh_command() -> String {
+    let code: Vec<&str> = PWSH.lines().filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty()).collect();
+    let utf16: Vec<u8> = code.join("\n").encode_utf16().flat_map(u16::to_le_bytes).collect();
+    crate::session_files::base64(&utf16)
 }
 
 /// The argv and variables that load the integration at `file` (zsh: the folder holding omher's `.zshenv`; bash: the
@@ -103,6 +136,13 @@ pub fn plan(argv: &[OsString], shell: Shell, file: &Path, env: &dyn Fn(&str) -> 
     let (redirected, saved) = match shell {
         Shell::Zsh => ("ZDOTDIR", ZDOTDIR_SAVED),
         Shell::Bash => ("ENV", ENV_SAVED),
+        // no variable and no file: three fixed arguments after omher's own ("-NoExit: Doesn't exit after running
+        // startup commands."; a command "must be the last parameter", about_Pwsh)
+        Shell::Pwsh => {
+            let mut argv = argv.to_vec();
+            argv.extend([OsString::from("-NoExit"), OsString::from("-EncodedCommand"), OsString::from(pwsh_command())]);
+            return Some(Plan { argv, set: vec![], remove: vec![] });
+        }
     };
     let mut set = vec![(redirected, file.as_os_str().to_os_string())];
     let mut remove = vec![];
@@ -111,7 +151,7 @@ pub fn plan(argv: &[OsString], shell: Shell, file: &Path, env: &dyn Fn(&str) -> 
         None => remove.push(saved),
     }
     let argv = match shell {
-        Shell::Zsh => argv.to_vec(),
+        Shell::Zsh | Shell::Pwsh => argv.to_vec(),
         Shell::Bash => {
             if env("POSIXLY_CORRECT").is_some() {
                 return None;
@@ -148,23 +188,24 @@ fn bash_major(program: &Path) -> Option<u32> {
 /// (see the module text) or its file is not right. `home`: the person's home, which holds `~/.omher`.
 pub fn for_shell(argv: &[OsString], home: &Path) -> Option<Plan> {
     let shell = shell_of(argv, Os::current())?;
+    if shell == Shell::Pwsh {
+        return plan(argv, shell, Path::new(""), &|_| None);
+    }
     if shell == Shell::Bash && bash_major(Path::new(&argv[0]))? < BASH_MIN_MAJOR {
         return None;
     }
     let file = ready(home, shell)?;
-    let at = match shell {
-        Shell::Zsh => file.parent()?.to_path_buf(),
-        Shell::Bash => file,
-    };
+    let at = if shell == Shell::Zsh { file.parent()?.to_path_buf() } else { file };
     plan(argv, shell, &at, &|k| std::env::var_os(k))
 }
 
-/// `~/.omher/shell/<shell>/<file>` and its text.
-fn file_for(home: &Path, shell: Shell) -> (PathBuf, &'static str) {
+/// `~/.omher/shell/<shell>/<file>` and its text; none for PowerShell, whose script is an argument.
+fn file_for(home: &Path, shell: Shell) -> Option<(PathBuf, &'static str)> {
     let root = home.join(".omher").join("shell");
     match shell {
-        Shell::Zsh => (root.join("zsh").join(".zshenv"), ZSHENV),
-        Shell::Bash => (root.join("bash").join("bash.bash"), BASH),
+        Shell::Zsh => Some((root.join("zsh").join(".zshenv"), ZSHENV)),
+        Shell::Bash => Some((root.join("bash").join("bash.bash"), BASH)),
+        Shell::Pwsh => None,
     }
 }
 
@@ -172,7 +213,7 @@ fn file_for(home: &Path, shell: Shell) -> (PathBuf, &'static str) {
 /// is this user's own regular file, owner-only, in owner-only folders, and holds exactly the built-in text.
 #[cfg(unix)]
 pub fn ready(home: &Path, shell: Shell) -> Option<PathBuf> {
-    let (file, text) = file_for(home, shell);
+    let (file, text) = file_for(home, shell)?;
     let dir = file.parent()?;
     for d in [dir.parent()?, dir] {
         private_dir(d)?;
@@ -261,6 +302,7 @@ mod tests {
     }
 
     /// A new empty folder under the system's temporary folder (taken away by the test that made it).
+    #[cfg(unix)]
     fn scratch(name: &str) -> PathBuf {
         use std::sync::atomic::{AtomicU32, Ordering};
         static N: AtomicU32 = AtomicU32::new(0);
@@ -270,10 +312,10 @@ mod tests {
         std::fs::canonicalize(&d).unwrap()
     }
 
-    /// Only omher's own `[<path>, -l]` start of zsh or bash on macOS and Linux gets an integration; everything else,
-    /// on every platform, starts as before.
+    /// Only omher's own `[<path>, -l]` start of zsh, bash or pwsh on macOS and Linux and its `-NoLogo` start of
+    /// PowerShell on Windows gets an integration; everything else, on every platform, starts as before.
     #[test]
-    fn only_omhers_own_login_zsh_and_bash_on_unix_get_one() {
+    fn only_omhers_own_starts_of_zsh_bash_and_powershell_get_one() {
         assert_eq!(shell_of(&argv(&["/bin/zsh", "-l"]), Os::Unix), Some(Shell::Zsh));
         assert_eq!(shell_of(&argv(&["/opt/homebrew/bin/zsh", "-l"]), Os::Unix), Some(Shell::Zsh));
         assert_eq!(shell_of(&argv(&["/usr/bin/bash", "-l"]), Os::Unix), Some(Shell::Bash));
@@ -283,7 +325,6 @@ mod tests {
             vec!["/bin/dash", "-l"],
             vec!["/bin/ksh", "-l"],
             vec!["/bin/tcsh", "-l"],
-            vec!["/usr/local/bin/pwsh", "-l"],
             vec!["/usr/bin/nu", "-l"],
             vec!["/bin/zsh"],
             vec!["/bin/zsh", "-l", "-i"],
@@ -295,10 +336,8 @@ mod tests {
         ] {
             assert_eq!(shell_of(&argv(&a), Os::Unix), None, "{a:?}");
         }
-        // Windows: PowerShell, PowerShell 7, cmd, Git Bash and WSL get nothing (rule 67)
+        // Windows: cmd, Git Bash and WSL get nothing (rule 67; PowerShell below)
         for a in [
-            vec![r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoLogo"],
-            vec![r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoLogo"],
             vec![r"C:\Windows\System32\cmd.exe"],
             vec![r"C:\Program Files\Git\bin\bash.exe", "--login", "-i"],
             vec![r"C:\Windows\System32\wsl.exe"],
@@ -356,7 +395,7 @@ mod tests {
         use crate::fg::{is_shell_process, ShellProgram};
         let none = |_: &str| None::<String>;
         for (path, name) in [("/bin/zsh", "zsh"), ("/usr/bin/bash", "bash"), ("/opt/homebrew/bin/bash", "bash")] {
-            let shell = ShellProgram { path: path.into(), name: name.into() };
+            let shell = ShellProgram { path: path.into(), name: name.into(), args: vec![] };
             let a = argv(&[path, "-l"]);
             let kind = shell_of(&a, Os::Unix).unwrap();
             let p = plan(&a, kind, Path::new("/h/.omher/shell/x"), &no_env).unwrap();
@@ -382,6 +421,98 @@ mod tests {
         assert_eq!(bash_major(Path::new("/nonexistent/bash")), None);
     }
 
+    /// PowerShell, on every platform: Windows PowerShell and PowerShell 7 as omher starts them on Windows (`-NoLogo`),
+    /// `pwsh -l` on macOS and Linux; it gets three fixed arguments after omher's own and no variable.
+    #[test]
+    fn powershell_gets_noexit_and_omhers_encoded_script_and_no_variable() {
+        for (os, a) in [
+            (Os::Windows, vec![r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoLogo"]),
+            (Os::Windows, vec![r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoLogo"]),
+            (Os::Windows, vec![r"C:\Program Files\PowerShell\7\PWSH.EXE", "-NoLogo"]),
+            (Os::Unix, vec!["/usr/bin/pwsh", "-l"]),
+            (Os::Unix, vec!["/usr/local/microsoft/powershell/7/pwsh", "-l"]),
+        ] {
+            let a = argv(&a);
+            assert_eq!(shell_of(&a, os), Some(Shell::Pwsh), "{a:?}");
+            let p = plan(&a, Shell::Pwsh, Path::new(""), &|k| Some(OsString::from(k))).unwrap();
+            let mut want = a.clone();
+            want.extend(argv(&["-NoExit", "-EncodedCommand"]));
+            want.push(OsString::from(pwsh_command()));
+            assert_eq!(p.argv, want);
+            assert!(p.set.is_empty() && p.remove.is_empty());
+        }
+        for (os, a) in [
+            (Os::Windows, vec![r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe"]),
+            (Os::Windows, vec![r"C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe", "-NoProfile"]),
+            (Os::Windows, vec![r"powershell.exe", "-NoLogo"]),
+            (Os::Windows, vec![r"C:\tools\pwsh-preview.exe", "-NoLogo"]),
+            (Os::Unix, vec!["/usr/bin/pwsh", "-NoLogo"]),
+            (Os::Unix, vec!["/usr/bin/pwsh-preview", "-l"]),
+            (Os::Unix, vec!["/usr/bin/pwsh"]),
+        ] {
+            assert_eq!(shell_of(&argv(&a), os), None, "{a:?}");
+        }
+        // the command is the script without its comments, as PowerShell decodes it (UTF-16LE, base64)
+        let b64 = pwsh_command();
+        let bytes = crate::program_resume::b64_decode(&b64).unwrap();
+        let units: Vec<u16> = bytes.chunks(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+        let code = String::from_utf16(&units).unwrap();
+        assert!(code.starts_with("try {") && code.contains("]133;A") && code.contains("function global:prompt"));
+        assert!(!code.lines().any(|l| l.trim_start().starts_with('#')));
+        // a Windows command line holds at most 32767 characters
+        assert!(b64.len() < 16_000, "{}", b64.len());
+    }
+
+    /// Rule 11's foreground check reads PowerShell started exactly as omher started it as the shell at its prompt (by
+    /// its recorded program, `argv[0]` by real path, and every argument, `-NoExit` among them), and anything else with
+    /// a command as before: the person's own `-NoExit -Command`, `-c`, `-File`, another script, a missing or added
+    /// argument, a recorded start without `-NoExit`, and a program in its place.
+    #[test]
+    fn powershell_is_the_shell_only_when_started_exactly_as_omher_did() {
+        use crate::fg::{is_shell_process, ShellProgram};
+        let real = |p: &str| (p == "/usr/bin/pwsh").then(|| "/opt/microsoft/powershell/7/pwsh".to_string());
+        let ours = plan(&argv(&["/usr/bin/pwsh", "-l"]), Shell::Pwsh, Path::new(""), &no_env).unwrap();
+        let args: Vec<String> = ours.argv[1..].iter().map(|a| a.to_str().unwrap().to_string()).collect();
+        let shell = ShellProgram { path: "/opt/microsoft/powershell/7/pwsh".into(), name: "pwsh".into(), args: args.clone() };
+        let exe = "/opt/microsoft/powershell/7/pwsh";
+        let with = |first: &str, rest: &[&str]| std::iter::once(first.to_string()).chain(rest.iter().map(|s| s.to_string())).collect::<Vec<_>>();
+        let a: Vec<&str> = args.iter().map(String::as_str).collect();
+        // as omher started it, and as pwsh's own login start execs it again by its real path
+        for first in ["/usr/bin/pwsh", "/opt/microsoft/powershell/7/pwsh"] {
+            let v = with(first, &a);
+            let v: Vec<&str> = v.iter().map(String::as_str).collect();
+            assert!(is_shell_process(exe, &v, &shell, real), "{first}");
+        }
+        let b64 = pwsh_command();
+        for rest in [
+            vec!["-l", "-NoExit", "-Command", "Write-Output hi"],
+            vec!["-NoExit", "-Command", "x"],
+            vec!["-l", "-NoExit", "-EncodedCommand", "SQBuAHYAbwBrAGUA"],
+            vec!["-l", "-NoExit", "-File", "x.ps1"],
+            vec!["-l", "-c", "x"],
+            vec!["-l", "-NoExit", "-EncodedCommand"],
+            vec!["-l", "-NoExit", "-EncodedCommand", b64.as_str(), "-Command", "x"],
+            vec!["-NoExit", "-EncodedCommand", b64.as_str()],
+        ] {
+            let v = with("/opt/microsoft/powershell/7/pwsh", &rest);
+            let v: Vec<&str> = v.iter().map(String::as_str).collect();
+            assert!(!is_shell_process(exe, &v, &shell, real), "{rest:?}");
+        }
+        // another program by the same arguments, and a program in its place
+        let v = with("/usr/local/bin/other", &a);
+        let v: Vec<&str> = v.iter().map(String::as_str).collect();
+        assert!(!is_shell_process("/usr/local/bin/other", &v, &shell, real));
+        assert!(!is_shell_process("/usr/bin/ssh", &["ssh", "host"], &shell, real));
+        // a recorded start without -NoExit gives no exception, whatever matches
+        let plain = ShellProgram { args: vec!["-l".into(), "-c".into(), "x".into()], ..shell.clone() };
+        assert!(!is_shell_process(exe, &["/opt/microsoft/powershell/7/pwsh", "-l", "-c", "x"], &plain, real));
+        // Windows paths read the same way (Windows itself tells the front by child processes, not argv)
+        let win = ShellProgram { path: r"C:\Program Files\PowerShell\7\pwsh.exe".into(), name: "pwsh.exe".into(), args: vec!["-NoLogo".into(), "-NoExit".into(), "-EncodedCommand".into(), b64.clone()] };
+        let none = |_: &str| None::<String>;
+        assert!(is_shell_process(r"C:\Program Files\PowerShell\7\pwsh.exe", &[r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoLogo", "-NoExit", "-EncodedCommand", &b64], &win, none));
+        assert!(!is_shell_process(r"C:\Program Files\PowerShell\7\pwsh.exe", &[r"C:\Program Files\PowerShell\7\pwsh.exe", "-NoLogo", "-NoExit", "-Command", "x"], &win, none));
+    }
+
     /// The scripts send only the marks and the folder: no network, no history, no command text, no program run.
     #[test]
     fn the_scripts_hold_only_marks_and_the_folder() {
@@ -397,6 +528,15 @@ mod tests {
             // another integration's marks turn omher's off
             assert!(code.contains("']133;'"));
         }
+        // PowerShell: the same, in its own words; the line read is handed back and only tested for being empty
+        let ps: String = PWSH.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
+        for bad in ["Get-History", "Invoke-WebRequest", "Invoke-RestMethod", "Net.WebClient", "Start-Process", "Invoke-Expression", "iex ", "Set-Content", "Out-File", "$env:"] {
+            assert!(!ps.contains(bad), "{bad}");
+        }
+        for mark in ["]133;A", "]133;B", "]133;C", "]133;D;", "]7;file://", "Contains(']133;')"] {
+            assert!(ps.contains(mark), "{mark}");
+        }
+        assert!(ps.contains("[Console]::Write($global:__omher_si_e + ']133;C' + $global:__omher_si_a)"));
         // C carries no command line: the preexec hook ignores its arguments, PS0 has nothing but the mark
         assert!(ZSHENV.contains("builtin print -rn -- $'\\e]133;C\\a'"));
         assert!(BASH.contains("'${__omher_si_none[__omher_si_ran=1]-}'$'\\e]133;C\\a'"));
@@ -408,7 +548,7 @@ mod tests {
         use std::os::unix::fs::PermissionsExt;
         let home = scratch("files");
         for shell in [Shell::Zsh, Shell::Bash] {
-            let (file, text) = file_for(&home, shell);
+            let (file, text) = file_for(&home, shell).unwrap();
             assert_eq!(ready(&home, shell), Some(file.clone()));
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
             assert_eq!(std::fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
@@ -499,13 +639,17 @@ mod tests {
                 libc::close(s);
                 let master = std::fs::File::from_raw_fd(m);
                 let out = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-                let (mut r, o) = (master.try_clone().unwrap(), out.clone());
+                let (mut r, mut w, o) = (master.try_clone().unwrap(), master.try_clone().unwrap(), out.clone());
                 std::thread::spawn(move || {
-                    use std::io::Read;
+                    use std::io::{Read, Write};
                     let mut buf = [0u8; 8192];
                     while let Ok(n) = r.read(&mut buf) {
                         if n == 0 {
                             break;
+                        }
+                        // a cursor position query (PowerShell's line editor asks) gets an answer, as a terminal gives
+                        if buf[..n].windows(4).any(|x| x == b"\x1b[6n") {
+                            let _ = w.write_all(b"\x1b[1;1R");
                         }
                         o.lock().unwrap().extend_from_slice(&buf[..n]);
                     }
@@ -519,7 +663,7 @@ mod tests {
         }
 
         fn wait(&self, what: &str, ok: impl Fn(&str) -> bool) {
-            let until = std::time::Instant::now() + std::time::Duration::from_secs(15);
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
             while std::time::Instant::now() < until {
                 if ok(&self.text()) {
                     return;
@@ -531,12 +675,14 @@ mod tests {
 
         /// Whether the shell (`program`) is itself at its prompt in front of this terminal, as rule 11's check reads
         /// it (`Sessions::shell_in_front`: the foreground group's leader is the shell's process and still runs a shell).
-        fn shell_in_front(&self, program: &Path) -> Option<bool> {
+        fn shell_in_front(&self, argv: &[OsString]) -> Option<bool> {
             use std::os::fd::AsRawFd;
             // SAFETY: tcgetpgrp only reads the terminal's foreground group.
             let fg = unsafe { libc::tcgetpgrp(self.master.as_raw_fd()) };
             let (fg, pid) = (u32::try_from(fg).ok()?, self.child.id());
-            let shell = crate::fg::ShellProgram { path: std::fs::canonicalize(program).ok()?, name: program.file_name()?.to_string_lossy().into_owned() };
+            let program = Path::new(&argv[0]);
+            let args = argv[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
+            let shell = crate::fg::ShellProgram { path: std::fs::canonicalize(program).ok()?, name: program.file_name()?.to_string_lossy().into_owned(), args };
             let mut probe = crate::fg::Probe::default();
             probe.argv_always = true;
             if fg == pid {
@@ -545,11 +691,12 @@ mod tests {
             probe.other(Some(fg), Some(pid), Some(&shell)).map(|other| !other)
         }
 
-        /// The shell reads as itself at its prompt, and not once `exec` put a program in its place.
-        fn front_then_replaced(&mut self, program: &Path) {
-            self.wait("the shell in front", |_| self.shell_in_front(program) == Some(true));
-            self.line("exec sleep 30");
-            self.wait("another program in front", |_| self.shell_in_front(program) == Some(false));
+        /// The shell started as `argv` reads as itself at its prompt, and not once `replace` (a command that puts
+        /// another program in its place) ran.
+        fn front_then_replaced(&mut self, argv: &[OsString], replace: &str) {
+            self.wait("the shell in front", |_| self.shell_in_front(argv) == Some(true));
+            self.line(replace);
+            self.wait("another program in front", |_| self.shell_in_front(argv) == Some(false));
         }
 
         fn line(&mut self, s: &str) {
@@ -568,16 +715,19 @@ mod tests {
     }
 
     /// The OSC 133 marks in `out`, in order: `A`, `B`, `C`, `D0`, `D1`, … (`D` with its exit code).
+    #[cfg(unix)]
     fn marks(out: &str) -> Vec<String> {
         out.split("\x1b]133;").skip(1).map(|m| m.split('\x07').next().unwrap_or("").replace(';', "")).collect()
     }
 
     /// The folders OSC 7 reported in `out`, as they were sent.
+    #[cfg(unix)]
     fn folders(out: &str) -> Vec<String> {
         out.split("\x1b]7;").skip(1).map(|m| m.split('\x07').next().unwrap_or("").to_string()).collect()
     }
 
     /// `path` as omher's scripts send it: `file://<this computer>` and the path percent-encoded byte by byte.
+    #[cfg(unix)]
     fn osc7_of(path: &Path) -> String {
         let mut s = format!("file://{}", crate::this_host::name());
         for b in path.to_str().unwrap().bytes() {
@@ -684,7 +834,7 @@ mod tests {
         let env = child_env(&mut t, &home.join("env2.txt"), "S9");
         assert!(env.lines().any(|l| l == format!("ZDOTDIR={tz}")), "{env}");
         assert!(!env.contains("OMHER_SHELL_"), "{env}");
-        t.front_then_replaced(Path::new(&a[0]));
+        t.front_then_replaced(&p.argv, "exec sleep 30");
         drop(t);
 
         // another integration already sends the marks: omher sends none of its own, and still the folder
@@ -743,7 +893,7 @@ mod tests {
         assert!(env.lines().any(|l| l == format!("ENV={te}")), "{env}");
         assert!(!env.contains("OMHER_SHELL_") && !t.text().contains("ENV-READ"), "{env}");
         // `bash --posix -l` is the shell itself at its prompt (rule 11's foreground check)
-        t.front_then_replaced(Path::new(&a[0]));
+        t.front_then_replaced(&p.argv, "exec sleep 30");
         drop(t);
 
         // another integration already sends the marks: omher sends none of its own, and still the folder
@@ -758,6 +908,73 @@ mod tests {
         let out = t.text();
         assert!(marks(&out).iter().all(|m| m == "A"), "{out:?}");
         assert!(folders(&out).len() >= 3, "{out:?}");
+        drop(t);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// PowerShell in a real terminal where `pwsh` is on PATH (GitHub's Linux and macOS runners have it; this test
+    /// prints that it did nothing where it is not): started as omher starts it (`pwsh -l` plus the three arguments),
+    /// the person's profile ran first and its prompt still draws, with the command's own `$?`; the marks come in order
+    /// with exit codes, OSC 7 names each folder, the shell reads as itself at its prompt (its exact start), and a
+    /// prompt that already sends marks gets none from omher. Windows PowerShell 5.1 and Windows' pseudo-console are
+    /// not run by any test (the pure tests cover their argv).
+    #[cfg(unix)]
+    #[test]
+    fn powershell_in_a_real_terminal_sends_the_marks_after_the_persons_profile() {
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        let Some(pwsh) = std::env::split_paths(&path).map(|d| d.join("pwsh")).find(|p| crate::sessions::is_program_file(p)) else {
+            eprintln!("no pwsh on PATH: the PowerShell terminal test did nothing here");
+            return;
+        };
+        let home = scratch("pwsh");
+        let profile_dir = home.join(".config").join("powershell");
+        std::fs::create_dir_all(&profile_dir).unwrap();
+        let profile = profile_dir.join("Microsoft.PowerShell_profile.ps1");
+        // the person's own prompt tells a failed command by `$?`
+        std::fs::write(&profile, "$global:ORDER = 'profile'\nfunction prompt { if ($?) { 'P> ' } else { 'E> ' } }\n").unwrap();
+        let a = vec![pwsh.clone().into_os_string(), OsString::from("-l")];
+        let p = plan(&a, Shell::Pwsh, Path::new(""), &no_env).unwrap();
+        let path_env = format!("{}:/usr/bin:/bin", pwsh.parent().unwrap().display());
+        let quiet = [("PATH", path_env.as_str()), ("POWERSHELL_TELEMETRY_OPTOUT", "1"), ("POWERSHELL_UPDATECHECK", "Off")];
+        let mut t = Term::start(&p.argv, &env_for(&home, &p, &quiet), &home);
+        let bs = |o: &str| marks(o).iter().filter(|m| *m == "B").count();
+        t.wait("first prompt", |o| bs(o) >= 1);
+        t.line("Write-Output ('OR'+'DER='+$global:ORDER)");
+        t.wait("the person's profile", |o| o.contains("ORDER=profile"));
+        t.wait("a prompt", |o| bs(o) >= 2);
+        t.line("false");
+        t.wait("a prompt", |o| bs(o) >= 3);
+        t.line("");
+        t.wait("a prompt", |o| bs(o) >= 4);
+        t.line("Write-Output ('S'+'3')");
+        t.wait("S3", |o| o.contains("S3"));
+        t.wait("a prompt", |o| bs(o) >= 5);
+        let odd = home.join("dir é x");
+        std::fs::create_dir_all(&odd).unwrap();
+        t.line("Set-Location 'dir é x'");
+        let want = osc7_of(&odd);
+        t.wait("the new folder", |o| folders(o).last() == Some(&want));
+        t.wait("a prompt", |o| bs(o) >= 6);
+        let out = t.text();
+        let want_marks = ["A", "B", "C", "D0", "A", "B", "C", "D1", "A", "B", "A", "B", "C", "D0", "A", "B", "C", "D0", "A", "B"];
+        assert_eq!(marks(&out), want_marks, "{out:?}");
+        assert_eq!(folders(&out).first(), Some(&osc7_of(&home)));
+        // the person's prompt drew each prompt, and saw `false` fail
+        assert!(out.contains("\x1b]133;A\x07E> \x1b]133;B\x07"), "{out:?}");
+        assert!(out.contains("\x1b]133;A\x07P> \x1b]133;B\x07"), "{out:?}");
+        // exactly as omher started it: the shell itself at its prompt
+        t.wait("the shell in front", |_| t.shell_in_front(&p.argv) == Some(true));
+        drop(t);
+
+        // a prompt that already sends the marks: omher sends none of its own, and still the folder
+        std::fs::write(&profile, "function prompt { \"$([char]27)]133;A$([char]7)P> \" }\n").unwrap();
+        let mut t = Term::start(&p.argv, &env_for(&home, &p, &quiet), &home);
+        t.wait("first prompt", |o| !marks(o).is_empty() && !folders(o).is_empty());
+        t.line("Write-Output ('S'+'5')");
+        t.wait("S5", |o| o.contains("S5"));
+        t.wait("a second prompt", |o| marks(o).len() >= 2 && folders(o).len() >= 2);
+        let out = t.text();
+        assert!(marks(&out).iter().all(|m| m == "A"), "{out:?}");
         drop(t);
         let _ = std::fs::remove_dir_all(&home);
     }

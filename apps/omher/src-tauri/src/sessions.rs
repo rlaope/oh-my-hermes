@@ -1266,12 +1266,13 @@ impl Sessions {
     /// Session `id` runs shell `argv0` (its real path, else the path as given, and the file name it was started by):
     /// the foreground watcher and [`Sessions::shell_in_front`] tell the shell's own prompt from a program `exec` put in
     /// its place.
-    fn mark_shell(&self, id: u32, argv0: Option<&OsString>) {
-        let Some(p) = argv0.map(Path::new) else { return };
+    fn mark_shell(&self, id: u32, argv: &[OsString]) {
+        let Some(p) = argv.first().map(Path::new) else { return };
         let path = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let args = argv[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
         if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
-            l.shell = Some(Arc::new(crate::fg::ShellProgram { path, name }));
+            l.shell = Some(Arc::new(crate::fg::ShellProgram { path, name, args }));
         }
     }
 
@@ -1290,9 +1291,9 @@ impl Sessions {
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
         let at = shell_cwd(cwd, home);
-        let argv0 = argv.first().cloned();
+        let started = argv.clone();
         let id = self.spawn(argv, &at, None, &env, cols, rows, sink)?;
-        self.mark_shell(id, argv0.as_ref());
+        self.mark_shell(id, &started);
         Ok((id, at, missing))
     }
 
@@ -1324,16 +1325,17 @@ impl Sessions {
             }
         }
         let program = resume.map(|r| (r.key, r.store));
-        let argv0 = argv.first().cloned();
-        // Shell integration (rule 67, `integrate`: Settings › Terminal): omher's own script loaded into this zsh or
-        // bash by an argument and variables; any other shell, or a file that is not right, starts as before
+        // Shell integration (rule 67, `integrate`: Settings › Terminal): omher's own script loaded into this zsh, bash
+        // or PowerShell by arguments and variables; any other shell, or a file that is not right, starts as before
         let init = if integrate { crate::shell_init::for_shell(&argv, home) } else { None };
-        let mut cmd = command_for(init.as_ref().map_or(argv, |p| p.argv.clone()), &at, None, &env);
+        let started = init.as_ref().map_or(argv, |p| p.argv.clone());
+        let mut cmd = command_for(started.clone(), &at, None, &env);
         if let Some(p) = &init {
             p.apply(&mut cmd);
         }
         let id = self.spawn_cmd_with(cmd, &at, &env, program, cols, rows, sink)?;
-        self.mark_shell(id, argv0.as_ref());
+        // the argv it was started with: PowerShell's exact start is how its prompt is told (fg.rs `started_as_omher_did`)
+        self.mark_shell(id, &started);
         let (resume_line, resume_label) = line.unzip();
         Ok(ShellStart { id, cwd: at, missing, resume_line, resume_label })
     }
@@ -3768,7 +3770,8 @@ mod tests {
     /// A zsh and a bash started with omher's shell integration (rule 67: bash as `bash --posix -l` with its script in a
     /// variable, zsh with its folder) still read as the shell itself at their prompt, and still not once `exec` put a
     /// shell told to run a command or another program in their place: the foreground check of rule 11 gives the same
-    /// answers as without it. Each shell where `/etc/shells` lists it here (bash only from version 5).
+    /// answers as without it. pwsh, started `-l -NoExit -EncodedCommand <omher's script>`, reads as the shell at its
+    /// prompt by its exact start. Each shell where `/etc/shells` lists it here (bash only from version 5).
     #[cfg(unix)]
     #[test]
     fn a_shell_with_omhers_integration_is_still_the_shell_only_at_its_prompt() {
@@ -3777,9 +3780,11 @@ mod tests {
         let s = Arc::new(Sessions::default());
         let mut ran = vec![];
         for e in s.shells() {
+            // PowerShell has no `exec`: its other direction is fg.rs's pure tests
             let (loaded, replace) = match e.label.as_str() {
-                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", "exec /bin/sh -c 'sleep 30; :'"),
-                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", "exec sleep 30"),
+                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec /bin/sh -c 'sleep 30; :'")),
+                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec sleep 30")),
+                "pwsh" => ("if (Get-Command __omher_si_cwd -ErrorAction Ignore) { Write-Output ('LOA'+'DED') }", None),
                 _ => continue,
             };
             if crate::shell_init::for_shell(&e.argv(), &home).is_none() {
@@ -3799,8 +3804,10 @@ mod tests {
             s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
             assert!(wait_for(|| printed("LOADED")), "{}: {:?}", e.path, String::from_utf8_lossy(&out.lock().unwrap()));
             assert!(wait_for(|| s.shell_in_front(id) == Some(true)), "{}", e.path);
-            s.write(id, format!("{replace}\r").as_bytes()).unwrap();
-            assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
+            if let Some(replace) = replace {
+                s.write(id, format!("{replace}\r").as_bytes()).unwrap();
+                assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
+            }
             s.close(id);
             ran.push(e.path.clone());
         }

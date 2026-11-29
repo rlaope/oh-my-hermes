@@ -73,10 +73,10 @@ export interface TermSettings {
    *  (its shell gets an `OSC7577_TOKEN`; Resume on its paused row runs it again in its folder, once). Off: no token,
    *  no record read. On by default; not on Windows. */
   programResume: boolean;
-  /** Shell integration (rule 67): omher's own script loaded into the zsh or bash it starts for a TERMINALS Shell row or
-   *  a bottom-panel shell, after the person's own startup files, so it sends OSC 133 prompt marks and OSC 7. Off: the
-   *  shell starts exactly as before. On by default; macOS and Linux, zsh and bash 5 or later only. Read when a shell
-   *  starts, so a change applies to shells started after it. */
+  /** Shell integration (rule 67): omher's own script loaded into the zsh, bash or PowerShell it starts for a TERMINALS
+   *  Shell row or a bottom-panel shell, after the person's own startup files, so it sends OSC 133 prompt marks and
+   *  OSC 7. Off: the shell starts exactly as before. On by default; zsh, bash 5 or later and PowerShell only. Read when
+   *  a shell starts, so a change applies to shells started after it. */
   shellIntegration: boolean;
   /** The shell a new TERMINALS Shell row runs: an id from the shell's `shells_available` list. "" = the login shell
    *  (Windows PowerShell on Windows), as before. An id no longer on the list opens the default. */

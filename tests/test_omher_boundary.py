@@ -194,20 +194,28 @@ RULES = (
     " start named below as getting nothing, the shell starts exactly as rule 11 says.",
     "The page sends one more value with `shell_start`, `integrate` (true or false), read from that setting each time a"
     " shell starts, so a change applies to shells started after it.",
-    "It applies only on macOS and Linux, only to rule 11's own `[<path>, -l]` start, and only to a program whose file is"
-    " named `zsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.`, read from the"
-    " file, no program run) with N at least 5 while `POSIXLY_CORRECT` is not set; fish, Windows PowerShell, PowerShell"
-    " 7, cmd, Git Bash, WSL, sh and every other shell, macOS's own `/bin/bash` 3.2 included, get nothing.",
-    "an older fish sends none and omher adds none, a known gap, as are Windows PowerShell and PowerShell 7 (on Windows,"
-    " and on macOS and Linux when `/etc/shells` lists `pwsh`), whose only startup hook, `-NoExit -Command`, rule 11's"
-    " foreground check reads as a shell running a command.",
+    "It applies only to rule 11's own start of these: on macOS and Linux `[<path>, -l]` of a program whose file is named"
+    " `zsh` or `pwsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.`, read from"
+    " the file, no program run) with N at least 5 while `POSIXLY_CORRECT` is not set; on Windows `[<path>, -NoLogo]` of"
+    " Windows PowerShell (`powershell.exe`) and PowerShell 7 (`pwsh.exe`); fish, cmd, Git Bash, WSL, sh and every"
+    " other shell, macOS's own `/bin/bash` 3.2 included, get nothing.",
+    "fish 4.0 and later send their own OSC 133 marks and OSC 7 by themselves (fish's release notes) and work as rule 11"
+    " says; an older fish sends none and omher adds none, a known gap.",
+    "For PowerShell the argv gets three more arguments at its end, `-NoExit -EncodedCommand <omher's script>` (the"
+    " script's text without its comment lines, as UTF-16LE in base64, so no file is written and no execution policy"
+    " applies), and no variable is set;",
+    "PowerShell counts as the shell at its prompt only while its process's program (`argv[0]` by its real path, as"
+    " pwsh's own login start runs it again) and every argument after it are exactly those omher started it with,"
+    " `-NoExit` among them (`fg.rs` `started_as_omher_did`); the person's own `pwsh -NoExit -Command …`, `-c`, `-File`"
+    " or any other argument still counts as a shell running a command.",
     "For zsh the argv stays `[<zsh>, -l]`, and the shell gets `ZDOTDIR=~/.omher/shell/zsh` and, when omher's own"
     " environment holds a `ZDOTDIR`, that value as `OMHER_SHELL_ZDOTDIR`",
     "For bash the argv becomes `[<bash>, --posix, -l]`, and the shell gets `ENV=~/.omher/shell/bash/bash.bash` and,"
     " likewise, the person's own `ENV` as `OMHER_SHELL_ENV`;",
     "So no program started from that shell sees any of these variables, the person's own startup files load as before,"
     " the same files in the same order, and nothing is written into them or into their folders.",
-    "`C` before a command runs (zsh's `preexec`, bash's `PS0`) with no command text,",
+    "`C` before a command runs (zsh's `preexec`, bash's `PS0`, PowerShell's `PSConsoleHostReadLine`) with no command"
+    " text,",
     "the script sends no marks of its own and still reports the folder.",
     "The scripts read no history, send nothing anywhere, run no program and start nothing.",
     "and before every shell start compared byte for byte with the built-in text, with owner, mode and type checked and no"
@@ -272,7 +280,8 @@ RULES = (
     " omher started it with while its first argument still names that program or a shell (busybox runs whichever"
     " program that argument names), for an interpreter the script it runs, and was told to run no command (`-c`, `-lc`,"
     " `-Cc`, `--command`, `--command=…`) and given no script (an argument after it that is no option: `fish x.fish`,"
-    " `tcsh x.csh`), all read from that process's executable and command line, starting nothing, so a shell that `exec`"
+    " `tcsh x.csh`), rule 67's exact PowerShell start excepted, all read from that process's executable and command"
+    " line, starting nothing, so a shell that `exec`"
     " replaced with `ssh`, `tmux`, `psql` or `sh -c '…; …'` counts as a program other than the shell and one replaced"
     " with `zsh` or `bash` as the shell;",
     # rule 11: the limit of telling a prompt by the foreground group (2026-11-29, second pass A1)
@@ -896,8 +905,11 @@ RULES = (
     " those six agents only, never sends both, and refuses every other agent or shape.",
     "omher also listens for three escapes a shell or CLI sends by itself, and puts no hook, script or variable into the"
     " shell for them except as rule 67 says:",
-    "(Windows: `powershell.exe -NoLogo`, else `%COMSPEC%`; rule 67 adds `--posix` for bash), in a pseudo-terminal,",
-    "that is an executable file (`-l`, and `--posix` for bash under rule 67); each only when its file exists.",
+    "(Windows: `powershell.exe -NoLogo`, else `%COMSPEC%`; rule 67 adds its own arguments for bash and PowerShell), in a"
+    " pseudo-terminal,",
+    "that is an executable file (`-l`); each only when its file exists, and rule 67 adds its own arguments for bash and"
+    " PowerShell.",
+    "(an argument after it that is no option: `fish x.fish`, `tcsh x.csh`), rule 67's exact PowerShell start excepted,",
     "None of these is kept beyond the open terminal or sent anywhere, and nothing is run, opened or read from the"
     " reported folder.",
     "none of it is sent anywhere, and it is kept only as the terminal history of rule 26.",
@@ -1741,7 +1753,14 @@ class LinkChipsFetchNothing(unittest.TestCase):
         self.assertIn('pub const ZDOTDIR_SAVED: &str = "OMHER_SHELL_ZDOTDIR";', prod)
         self.assertIn('pub const ENV_SAVED: &str = "OMHER_SHELL_ENV";', prod)
         self.assertIn("pub const BASH_MIN_MAJOR: u32 = 5;", prod)
-        self.assertIn('if os != Os::Unix || argv.len() != 2 || argv[1] != "-l" {', prod)
+        self.assertIn('if argv[1] != "-l" || !p.starts_with(\'/\') {', prod)
+        self.assertIn('if argv[1] != "-NoLogo" || !absolute {', prod)
+        self.assertIn('"powershell.exe" | "pwsh.exe" => Some(Shell::Pwsh),', prod)
+        self.assertIn('argv.extend([OsString::from("-NoExit"), OsString::from("-EncodedCommand"), OsString::from(pwsh_command())]);', prod)
+        self.assertIn('pub const PWSH: &str = include_str!("shell_init/pwsh.ps1");', prod)
+        # fg.rs: PowerShell's command reads as its prompt only by the exact start omher recorded, with -NoExit
+        fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
+        self.assertIn('shell.args.iter().any(|a| a == "-NoExit") && Path::new(exe) == shell.path && named && rest.len() == shell.args.len() && rest.iter().zip(&shell.args).all(|(a, b)| a == b)', fg)
         self.assertIn('vec![argv[0].clone(), OsString::from("--posix"), argv[1].clone()]', prod)
         self.assertIn('if env("POSIXLY_CORRECT").is_some() {', prod)
         self.assertIn(".mode(0o600).custom_flags(libc::O_NOFOLLOW)", prod)
@@ -3662,7 +3681,8 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # (A2) the watcher's "cannot tell" goes out apart from `other`, and the delivery waits on it
         self.assertIn("let (other, unsure) = (seen.unwrap_or(true), seen.is_none());", rs)
         self.assertIn('if (unsureNow(bound, look.front)) return { hold: "front" };', deliver)
-        self.assertEqual(rs.count("self.mark_shell(id, argv0.as_ref());"), 2)
+        # the argv each shell was started with is recorded (rule 67: PowerShell's exact start is its prompt)
+        self.assertEqual(rs.count("self.mark_shell(id, &started);"), 2)
         # a shell session's probe reads the command line of whatever is in front, in the watcher and the fresh look
         self.assertIn("w.probe.argv_always = shell.is_some();", rs)
         self.assertIn("probe.argv_always = true;", rs)

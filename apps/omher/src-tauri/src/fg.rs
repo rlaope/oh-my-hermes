@@ -128,12 +128,13 @@ fn real_path(p: &str) -> Option<String> {
 /// is how its prompt is told from what it runs; elvish has none, so it counts only as the program a session started.
 pub const SHELL_NAMES: [&str; 11] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh", "xonsh"];
 
-/// The shell a session started: its real path, and the name it was started by (`argv[0]`'s file name as spawned, which
-/// a multi-call program such as busybox goes by).
+/// The shell a session started: its real path, the name it was started by (`argv[0]`'s file name as spawned, which
+/// a multi-call program such as busybox goes by), and the arguments omher started it with after the program.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellProgram {
     pub path: std::path::PathBuf,
     pub name: String,
+    pub args: Vec<String>,
 }
 
 /// Whether `arg` tells a shell to run a command rather than read its prompt: `-c`, or a cluster of up to 8 short flags
@@ -162,8 +163,12 @@ pub fn shell_by_name(name: &str) -> bool {
 /// program `argv[0]` names: `vi` is no shell). A shell told to run a command (`-c`, `-lc`: [`runs_a_command`]) or
 /// given a script is not at its prompt: any argument after the program (after the script, for an interpreter that runs
 /// one) that is no option is taken for a script, whichever shell it is (`fish x.fish`, `tcsh x.csh`, `nu x.nu`), so an
-/// option's value (`zsh -o vi`) reads as one too and fails closed.
+/// option's value (`zsh -o vi`) reads as one too and fails closed. One exception, for PowerShell's integration (rule
+/// 67, `shell_init.rs`), whose only startup hook is `-NoExit -EncodedCommand <omher's script>`: [`started_as_omher_did`].
 pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str], shell: &ShellProgram, real: R) -> bool {
+    if started_as_omher_did(exe, argv, shell, &real) {
+        return true;
+    }
     if argv.iter().skip(1).any(|a| runs_a_command(a)) {
         return false;
     }
@@ -183,6 +188,17 @@ pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str],
     }
     let arg0 = argv.first().map(|a| file_name(a.strip_prefix('-').unwrap_or(a)));
     Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))
+}
+
+/// Whether the process is exactly the shell omher started, PowerShell with its `-NoExit`: its program and its
+/// `argv[0]` (by real path, as pwsh's own login start execs it again by its real path) are the recorded program, and
+/// every argument after it equals, element for element, what omher started it with, `-NoExit` among them. A person's
+/// own `pwsh -NoExit -Command x`, `-c`, `-File`, any other argument or a program `exec`ed in its place is not.
+fn started_as_omher_did<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str], shell: &ShellProgram, real: &R) -> bool {
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+    let Some((arg0, rest)) = argv.split_first() else { return false };
+    let named = Path::new(arg0) == shell.path || real(arg0).is_some_and(|r| Path::new(&r) == shell.path);
+    shell.args.iter().any(|a| a == "-NoExit") && Path::new(exe) == shell.path && named && rest.len() == shell.args.len() && rest.iter().zip(&shell.args).all(|(a, b)| a == b)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1261,7 +1277,7 @@ mod tests {
 
     /// The shell a session started, as [`ShellProgram`] records it.
     fn sp(path: &str, name: &str) -> ShellProgram {
-        ShellProgram { path: path.into(), name: name.into() }
+        ShellProgram { path: path.into(), name: name.into(), args: vec![] }
     }
 
     /// The shell itself in front, told by what its process runs (confirm review N1): the program omher started, or a
@@ -1372,7 +1388,7 @@ mod tests {
     fn the_probe_tells_the_shell_from_what_runs_in_its_process() {
         let me = std::process::id();
         let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
-        let mine = ShellProgram { path: exe.clone(), name: file_name(&std::env::args().next().unwrap()).to_string() };
+        let mine = ShellProgram { path: exe.clone(), name: file_name(&std::env::args().next().unwrap()).to_string(), args: vec![] };
         // without its command line it cannot be told
         let mut p = Probe::default();
         let _ = p.agent(me);
