@@ -1807,7 +1807,7 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* the folder's git state after its branch (rule 61): uncommitted files in the amber the running count uses, ahead and
+/* the folder's git state after its branch (rule 62): uncommitted files in the amber the running count uses, ahead and
    behind in the line's own muted colour */
 .tg-gc,
 .tg-ga {
@@ -1921,7 +1921,7 @@ body.split-dragging .xterm {
   white-space: nowrap;
   overflow: hidden;
 }
-/* its agent edited a file another row's agent edited too (rule 63): a small amber diamond, the files in its hover */
+/* its agent edited a file another row's agent edited too (rule 64): a small amber diamond, the files in its hover */
 .tr-overlap {
   flex: none;
   align-self: center;
@@ -2264,7 +2264,7 @@ body.split-dragging .xterm {
   background: var(--hover, rgba(127, 127, 127, 0.14));
   color: inherit;
 }
-/* a row's listening ports (PortChips.tsx, rule 60): small chips at the end of line 2, the line's text stopping before
+/* a row's listening ports (PortChips.tsx, rule 61): small chips at the end of line 2, the line's text stopping before
    them; a dot marks a port other computers can reach */
 .ss-row.tr.has-ports .tr-sub {
   padding-right: var(--ports-w, 0px);

@@ -221,7 +221,7 @@ describe("the poll", () => {
     vi.unstubAllGlobals();
   });
 
-  it("asks for the files edited only while the warning is on, and hands them on per row (rule 63)", async () => {
+  it("asks for the files edited only while the warning is on, and hands them on per row (rule 64)", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
     let on = true;

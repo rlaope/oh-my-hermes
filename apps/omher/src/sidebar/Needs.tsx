@@ -16,7 +16,7 @@
 // ("checks failing on #12", tag Checks); its item opens the thread. It is a display only: the thread's own state is
 // untouched, and ⌘J still steps through the asks alone. It leaves when the checks pass or the PR is merged or closed.
 // Two TERMINALS rows whose agents edited the same file within 10 minutes are listed too, one entry per pair, after the
-// asks (sessions/editOverlap.ts, rule 63): the files, Focus for each row and Dismiss. A display only, like a failing
+// asks (sessions/editOverlap.ts, rule 64): the files, Focus for each row and Dismiss. A display only, like a failing
 // pull request: ⌘J steps through the asks alone and the Dock count does not include it.
 // The restore question after an unclean end, left for later (app/restoreAsk.ts), is listed first, with its own tag
 // (Restore) and the number of saved terminals it holds; its item opens the question again.

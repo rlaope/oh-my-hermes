@@ -998,7 +998,7 @@ async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Opti
 }
 
 /// Whether path `path`, as terminal session `id` printed it with its shell in folder `cwd`, is a file link now, and
-/// what a click would do (`open`, `folder`, `reveal`), or null (rule 59: only for the path the person hovers; only
+/// what a click would do (`open`, `folder`, `reveal`), or null (rule 60: only for the path the person hovers; only
 /// its metadata is read).
 #[tauri::command]
 async fn term_path_probe(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<Option<file_links::Act>, String> {
@@ -1006,7 +1006,7 @@ async fn term_path_probe(shell: State<'_, Shell>, id: u32, path: String, cwd: Op
     tauri::async_runtime::spawn_blocking(move || file_links::probe(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())
 }
 
-/// The person's Cmd/Ctrl+click on a file link (rule 59): every check again, then a regular file opens with its default
+/// The person's Cmd/Ctrl+click on a file link (rule 60): every check again, then a regular file opens with its default
 /// program and a folder or a file that could run is only shown in the file manager.
 #[tauri::command]
 async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<file_links::Act, String> {
@@ -1042,7 +1042,7 @@ async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Re
     .map_err(|e| e.to_string())?
 }
 
-/// The TCP ports the processes of each asked TERMINALS row's terminal listen on (rule 60): the page sends only the pty
+/// The TCP ports the processes of each asked TERMINALS row's terminal listen on (rule 61): the page sends only the pty
 /// ids of the rows it draws, and gets back per row only each port, whether other computers can reach it and the
 /// program's base name. The system's own `lsof` / `ss` / `netstat` runs only when those terminals' processes changed
 /// (ports.rs); each socket is kept only when its process is in that row's tree.
@@ -1055,7 +1055,7 @@ async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports
 }
 
 /// Stop the program of TERMINALS row `pty` that holds `port` under the name `name`, after the person confirmed it
-/// (rule 60): the shell reads the row's tree and the listening sockets again and signals only the one process that
+/// (rule 61): the shell reads the row's tree and the listening sockets again and signals only the one process that
 /// is in that tree, holds that port now and has that name; `gone` when none does, and nothing is sent then.
 #[tauri::command]
 async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {
@@ -1197,7 +1197,7 @@ async fn peers_remove(shell: State<'_, Shell>, id: String) -> Result<(), String>
 }
 
 /// A link in a peer bot's chat to a server on that computer's loopback, opened through a forward of one port after the
-/// person's Open (rule 62). The page names only the computer's id and the link; the shell checks both, starts the
+/// person's Open (rule 63). The page names only the computer's id and the link; the shell checks both, starts the
 /// forward and opens the rewritten `http(s)://localhost:<local>/…` through the system opener. The address it opened.
 #[tauri::command]
 async fn forward_open(shell: State<'_, Shell>, peer: String, url: String) -> Result<String, String> {

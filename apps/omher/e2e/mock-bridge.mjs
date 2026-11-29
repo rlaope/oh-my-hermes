@@ -859,7 +859,7 @@ let skillsLater = { add: [], after: 0 };
 // percentages from omher's own record of what it reported (12 % / 6 %), with an omher login at 81 % and one with no
 // record yet. "claudeNone": Claude Code on PATH with no record yet. Switch with mock.usage {fixture}.
 let usageFixture = "default";
-// TERMINALS folder headers' git state (rule 61): folder -> { stamp, state }. A folder not named here is not in a
+// TERMINALS folder headers' git state (rule 62): folder -> { stamp, state }. A folder not named here is not in a
 // repository. Set with mock.git {folders}; its stamp moves on each set so the page reads it again.
 let gitFolders = {};
 const USAGE = {

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { askingNow, clickForward, closeAsk, forwardFor, forwardPort, forgetRemembered, isPending, isRemembered, peerOf, remember, setForwardHost, type ForwardHost } from "./forward";
 import { peerRemoved } from "./links";
 
-describe("which links go through a peer forward (rule 62)", () => {
+describe("which links go through a peer forward (rule 63)", () => {
   it("takes http(s) on localhost, 127.0.0.1 or [::1] with a written port from 1024 to 65535", () => {
     expect(forwardPort("http://localhost:5173/")).toBe(5173);
     expect(forwardPort("https://127.0.0.1:8000/docs?x=1#y")).toBe(8000);
@@ -81,7 +81,7 @@ function slowHost() {
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
-describe("a click on a peer forward (rule 62)", () => {
+describe("a click on a peer forward (rule 63)", () => {
   it("a second click while a remembered Open runs starts nothing, and the card says it is opening", async () => {
     forgetRemembered();
     const s = slowHost();

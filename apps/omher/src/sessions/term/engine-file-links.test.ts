@@ -5,7 +5,7 @@ import type { CellRow } from "./engine-cell-links";
 const one = (text: string) => findFilePaths(text).map((f) => ({ covers: text.slice(f.start, f.end), path: f.path, line: f.line, col: f.col }));
 const paths = (text: string) => findFilePaths(text).map((f) => f.path);
 
-describe("file links: what is a path (docs/OMHER-BOUNDARY.md rule 59)", () => {
+describe("file links: what is a path (docs/OMHER-BOUNDARY.md rule 60)", () => {
   it("absolute, home and relative paths, with the punctuation a sentence puts after them left out", () => {
     expect(paths("cat /etc/hosts")).toEqual(["/etc/hosts"]);
     expect(paths("see ~/notes/plan.md.")).toEqual(["~/notes/plan.md"]);

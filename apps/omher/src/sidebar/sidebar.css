@@ -1665,7 +1665,7 @@ body.row-dragging .bot-w .bot-new {
   color: var(--danger);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent);
 }
-/* two terminal rows editing the same file (rule 63): an amber tag and mark; its header is not a button (Focus is) */
+/* two terminal rows editing the same file (rule 64): an amber tag and mark; its header is not a button (Focus is) */
 .needs-tag-overlap {
   color: var(--needs);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--needs) 45%, transparent);

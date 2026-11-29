@@ -1,4 +1,4 @@
-// Report a problem (BOUNDARY rule 64): a small dialog over the app that shows, before anything opens, the exact text
+// Report a problem (BOUNDARY rule 65): a small dialog over the app that shows, before anything opens, the exact text
 // that will go into the new-issue address (report.ts builds it), with a checkbox per line. Unticking a line takes it out
 // of that text at once. The input trace (src/sessions/inputTrace.ts) is offered unticked, and only when it holds
 // entries. Open in browser hands the address to the opener a link chip uses (rule 22); Copy puts the shown text on the

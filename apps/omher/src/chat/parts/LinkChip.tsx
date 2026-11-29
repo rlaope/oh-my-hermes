@@ -80,7 +80,7 @@ export function placedLabel(info: LinkInfo, p: LinkPlaces): string {
 function open(e: MouseEvent<HTMLAnchorElement>, url: string) {
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
-  // a localhost link of a bot on another computer, in its chat or thread, asks before it opens (rule 62)
+  // a localhost link of a bot on another computer, in its chat or thread, asks before it opens (rule 63)
   const s = getStore().getState();
   const fwd = forwardFor(url, s.selectedBot, s.ui.view);
   if (fwd) {

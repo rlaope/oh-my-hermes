@@ -1,4 +1,4 @@
-// A TERMINALS row shows the TCP ports its programs listen on (mock host; termPorts.ts, PortChips.tsx, rule 60): the
+// A TERMINALS row shows the TCP ports its programs listen on (mock host; termPorts.ts, PortChips.tsx, rule 61): the
 // test tells the mock shell which ports a row's pty has (`__omherMockPorts`), and the row follows within a poll. Up to
 // two chips (":3000") with the program in the hover text and "+N" beyond; a click opens http://localhost:<port>
 // through the link opener; the row's menu lists every port with its Stop, which asks first, naming the program and

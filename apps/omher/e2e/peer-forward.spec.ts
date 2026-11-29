@@ -1,4 +1,4 @@
-// A peer bot's localhost link (BOUNDARY rule 62), against the mock bridge and the page's mock forward host, which
+// A peer bot's localhost link (BOUNDARY rule 63), against the mock bridge and the page's mock forward host, which
 // plays the shell: it starts nothing, opens the rewritten link in a tab, refuses port 4999 as ssh would, and gives
 // port 3000 another local port.
 // 1. a click asks first, naming the computer and the port; Cancel opens nothing;

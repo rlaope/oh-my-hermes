@@ -1,4 +1,4 @@
-"""BOUNDARY rule 61 (and rule 10's reads): a TERMINALS folder's git state. The porcelain v2 parser on fixtures, the
+"""BOUNDARY rule 62 (and rule 10's reads): a TERMINALS folder's git state. The porcelain v2 parser on fixtures, the
 stamp of HEAD, index and the branch's ref (no program run), and the one `git status` read against real repositories:
 it answers for the folder asked whatever git variables omher inherited, it is cut at its cap, and it writes nothing
 (no `index.lock`, every file of the repository byte-identical after)."""
@@ -352,7 +352,7 @@ class Read(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which("git"), "git not installed")
 class BridgeHoldsTheFloorAndThePool(unittest.TestCase):
-    """The bridge itself, not only the page, keeps rule 61's bounds: no second read of a folder within
+    """The bridge itself, not only the page, keeps rule 62's bounds: no second read of a folder within
     TERM_GIT_FLOOR seconds of its last one, and at most TERM_GIT_POOL reads at once; either answers "not now"
     (`later`), which the page takes as no change."""
 

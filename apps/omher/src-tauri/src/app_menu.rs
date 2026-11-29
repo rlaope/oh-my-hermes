@@ -4,7 +4,7 @@
 //! panel) and otherwise asks back to close the window (`window_close`). The app menu also has "Check for Updates…"
 //! under About, which only tells the page (`menu-check-updates`); the page runs the same manual check as Settings ›
 //! General. Other systems keep Tauri's default menu (their Close is Alt+F4, which no split uses), and their manual
-//! check is the Settings row. Help has "Report a Problem…" (BOUNDARY rule 64), which only tells the page
+//! check is the Settings row. Help has "Report a Problem…" (BOUNDARY rule 65), which only tells the page
 //! (`menu-report-problem`); the page opens Settings › General with the report's dialog, and nothing is sent.
 
 /// The id of omher's Close Window item.

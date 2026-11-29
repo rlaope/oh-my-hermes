@@ -1,6 +1,6 @@
 //! Closing the window keeps omher running (Settings › General "When the window closes", on by default): the close
 //! (red button, Alt+F4, ⌘W reaching the window) hides the window instead, and a tray / menu bar icon offers
-//! "Open omher", "Report a problem…" (BOUNDARY rule 64: it brings the window up and tells the page, which opens the
+//! "Open omher", "Report a problem…" (BOUNDARY rule 65: it brings the window up and tells the page, which opens the
 //! report's dialog; nothing is sent) and "Quit omher". The TERMINALS ptys, the bridge and the bots go on while the window is hidden.
 //! Real quits stay real: ⌘Q, the app menu's Quit, the tray's Quit and the updater's restart all go through the
 //! normal exit (`RunEvent::Exit` in lib.rs), which stops the bridge and kills every pty. With the setting off, the

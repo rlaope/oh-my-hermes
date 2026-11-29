@@ -1218,7 +1218,7 @@ impl Sessions {
     }
 
     /// The executables of session `id`'s foreground process tree ([`crate::fg::front_programs`]), for file links
-    /// (file_links.rs, rule 59); `None` once the session ended, or when that tree cannot be read whole.
+    /// (file_links.rs, rule 60); `None` once the session ended, or when that tree cannot be read whole.
     pub fn front_programs(&self, id: u32) -> Option<Vec<String>> {
         let fg = {
             let g = self.live.lock().unwrap();

@@ -896,7 +896,7 @@ def read_diff(profile_dir: Path, path: str, runs: list[dict] | None = None) -> d
             "patch": patch[:DIFF_MAX], "truncated": truncated}
 
 
-# ---------------------------------------------------------------- TERMINALS folders' git state (rule 61, read-only)
+# ---------------------------------------------------------------- TERMINALS folders' git state (rule 62, read-only)
 # Each TERMINALS folder header shows its repository's branch, changed files and ahead/behind. The page decides when
 # (src/sessions/folderGit.ts: a look every 1.5 s, a read on a change, 5 s apart, 4 a look); the bridge answers two
 # questions: a stamp of what git itself last wrote there (three files' times and sizes, no program run) and one
@@ -10371,7 +10371,7 @@ class Bridge:
         return {"worktrees": await asyncio.to_thread(read_worktrees, bot["path"])}
 
     async def op_term_git_stamps(self, p) -> dict:
-        """Rule 61: the stamps of at most TERM_GIT_LOOK_MAX TERMINALS folders (folder_git_stamp; null outside a
+        """Rule 62: the stamps of at most TERM_GIT_LOOK_MAX TERMINALS folders (folder_git_stamp; null outside a
         repository). Runs no program."""
         folders = p.get("folders")
         if not isinstance(folders, list) or len(folders) > TERM_GIT_LOOK_MAX:
@@ -10380,7 +10380,7 @@ class Bridge:
         return {"stamps": await asyncio.to_thread(lambda: {f: folder_git_stamp(f) for f in folders})}
 
     async def op_term_git_status(self, p) -> dict:
-        """Rule 61: one TERMINALS folder's git state (term_git_read: null when it has none to show, `later` when the
+        """Rule 62: one TERMINALS folder's git state (term_git_read: null when it has none to show, `later` when the
         bridge's own floor or pool held it back)."""
         return await asyncio.to_thread(term_git_read, _term_folder(p.get("folder")))
 

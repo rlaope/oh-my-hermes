@@ -1,4 +1,4 @@
-// The same-file warning's faces (editOverlap.ts, rule 63): the small amber mark on a TERMINALS row whose agent edited
+// The same-file warning's faces (editOverlap.ts, rule 64): the small amber mark on a TERMINALS row whose agent edited
 // a file another row's agent edited too, and the Needs-you entry for such a pair (Focus each row, Dismiss). Both only
 // show; Focus opens a row with the keyboard in its terminal, as a terminal ask's entry does, and types nothing.
 import { t } from "../i18n";

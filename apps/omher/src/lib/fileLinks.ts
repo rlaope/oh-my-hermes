@@ -1,4 +1,4 @@
-// File links in a terminal's output (rule 59): the shell's two commands. `term_path_probe` says whether the one path
+// File links in a terminal's output (rule 60): the shell's two commands. `term_path_probe` says whether the one path
 // the person hovers is a link and what a click does (`open` a regular file with its default program; `folder` or
 // `reveal`: only show it in the file manager); `term_path_open` checks all of it again and does it. Only the terminal's
 // pty id, the path's text and the folder its shell reported go out. In a plain browser (dev, e2e) a mock computer

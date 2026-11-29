@@ -715,7 +715,7 @@ export interface OpMap {
   "panel.terminal": { params: { bot: string }; result: { runs: TerminalRun[] } };
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
-  /** TERMINALS folder headers' git state (BOUNDARY rule 61), on this computer only: a stamp of what git last wrote in
+  /** TERMINALS folder headers' git state (BOUNDARY rule 62), on this computer only: a stamp of what git last wrote in
    *  each folder's repository (null outside one), and one read-only `git status` of a folder (null: nothing to show;
    *  `later`: the bridge's own floor or pool held it back). */
   "term.git_stamps": { params: { folders: string[] }; result: { stamps: Record<string, string | null> } };
@@ -870,7 +870,7 @@ export interface TerminalRun {
   ts: number;
 }
 
-/** Where a TERMINALS folder's repository stands (`term.git_status`, rule 61): no file names, only these. */
+/** Where a TERMINALS folder's repository stands (`term.git_status`, rule 62): no file names, only these. */
 export interface FolderGitState {
   /** The checked-out branch; null when detached. */
   branch: string | null;

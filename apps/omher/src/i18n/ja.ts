@@ -2437,7 +2437,7 @@ export const ja: Record<Key, string> = {
   "upd.rowRestarting": "omher {version} をインストールするため再起動しています…",
   "upd.rowWaiting": "omher {version} はインストール済みで、再起動を待っています。サイドバーからもう一度再起動できます。",
   "upd.rowInstalled": "omher {version} はインストール済みです。使うには omher を再起動してください。",
-  // Report a problem and the input trace (BOUNDARY rule 64)
+  // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "問題を報告",
   "report.rowAlias": "report problem bug issue github feedback 問題 報告 バグ フィードバック",
   "report.rowHint": "ブラウザで GitHub の新しい issue を開き、この omher についていくつかの情報を書き込みます。どの行も先に確認して選べます。omher は何も送信しません。",

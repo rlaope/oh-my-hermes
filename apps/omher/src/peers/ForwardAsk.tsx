@@ -1,4 +1,4 @@
-// The small confirmation under a peer bot's localhost link (BOUNDARY rule 62): "Open port 5173 on Mac mini through
+// The small confirmation under a peer bot's localhost link (BOUNDARY rule 63): "Open port 5173 on Mac mini through
 // SSH?" with Open, Open here instead and Cancel. Cancel (or Escape, or a press outside) opens nothing. Open asks the
 // shell to forward that one port and open the link on it, and says why in one line when it could not, opening
 // nothing; "Don't ask again" keeps Open for that computer until omher restarts. Open here instead opens the link as

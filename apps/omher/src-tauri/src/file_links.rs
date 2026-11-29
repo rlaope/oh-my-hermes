@@ -1,4 +1,4 @@
-//! File paths in a terminal's output (BOUNDARY rule 59). The page finds a path in the text it draws and, only for the
+//! File paths in a terminal's output (BOUNDARY rule 60). The page finds a path in the text it draws and, only for the
 //! one under the pointer, asks here whether it is a link ([`probe`]); a Cmd/Ctrl+click on it asks to open it
 //! ([`open_link`]), and every check runs again then. What is read is the one path's metadata after following its links
 //! (whether it exists, its type, its permission bits) and whether its volume is local, never its contents.

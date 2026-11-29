@@ -88,7 +88,7 @@ RULES = (
     " second ask while one is out (for up to 30 seconds).",
     "What leaves the shell is only the turn's state (`open`, `done` or `stopped`), an API error's kind (`limit`,"
     " `auth`, `transient` or `other`) and its text on one line of at most 120 characters,",
-    # rule 60: a TERMINALS row's listening ports: one fixed read-only command, kept to the row's own processes; open on
+    # rule 61: a TERMINALS row's listening ports: one fixed read-only command, kept to the row's own processes; open on
     # a click; stop one checked process after a confirm (2026-11-29)
     "Settings › Terminal › Listening ports turns this off (it is on by default); while it is off the command below is"
     " never run.",
@@ -112,7 +112,7 @@ RULES = (
     # text
     "the kind of wait, `permission` or `question`, and what came of the bot's last request (below), and nothing else of"
     " the terminal: never the command, the dialog's text or a prompt's text.",
-    # rule 62: a peer bot's localhost link through a forward of one port, asked first, loopback at both ends
+    # rule 63: a peer bot's localhost link through a forward of one port, asked first, loopback at both ends
     "This applies only to a link in that bot's main chat or one of its threads whose scheme is `http` or `https`, whose"
     " host is exactly `localhost`, `127.0.0.1` or `[::1]`, with no user name or password, and whose port is written out"
     " and is from 1024 to 65535;",
@@ -122,7 +122,7 @@ RULES = (
     " that computer is removed; while an Open of a computer and port is under way another click on it does nothing (a"
     " remembered one shows only that it is opening, and when it fails says why unless another card is asking), and"
     " each answer closes only the card that asked.",
-    # rule 62: the person's ssh config is looked at with `ssh -G` before each forward (review F1, F2)
+    # rule 63: the person's ssh config is looked at with `ssh -G` before each forward (review F1, F2)
     "so before each new forward the shell runs `ssh -G` with every word of the start below but its `-L` specs (`-G -o"
     " <each option below> -N -T -x [-p <port>] -- <host>`, so a `Match` on how `ssh` was started, such as `sessiontype"
     " none`, decides as it will for the start; fixed argv, no shell, nothing on stdin, its own process group, at most 5"
@@ -155,7 +155,7 @@ RULES = (
     "Nothing about a forward is written to disk.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
-    # rule 64: Report a problem and the input trace
+    # rule 65: Report a problem and the input trace
     "with `title`, `body` and `labels=omher` in its address, in the system browser through the same opener as a link"
     " (rule 22), only when the person presses Open in browser; omher itself sends nothing.",
     "(the desktop shell reads them from the system, `report_system`, running no program and opening no file, and only"
@@ -178,7 +178,7 @@ RULES = (
     " was turned on, and then its row says so; a quit or a reload ends it.",
     "Every write to a terminal's program goes through one function, `writePty`, and a test lists every writer.",
     # rule 36: the tray's three items
-    'a tray / menu bar icon offers only "Open omher", "Report a problem…" (rule 64) and "Quit omher"',
+    'a tray / menu bar icon offers only "Open omher", "Report a problem…" (rule 65) and "Quit omher"',
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
     "omher reads, never writes, three files of that bot's own profile: its persona `SOUL.md` and Hermes' built-in memory"
     " `memories/MEMORY.md` and `memories/USER.md`,",
@@ -1033,7 +1033,7 @@ RULES = (
     " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
-    # rule 59: file paths in terminal output: one hovered path stat'ed, opened or only revealed on a modified click
+    # rule 60: file paths in terminal output: one hovered path stat'ed, opened or only revealed on a modified click
     "A file path printed in a terminal (a TERMINALS row or a bottom-panel terminal) can be opened by the person, and"
     " nothing in it is ever run.",
     "Only for the one path under the pointer, and only while the person hovers it, the page sends the shell that"
@@ -1046,10 +1046,10 @@ RULES = (
     "Nothing is a link when that terminal's foreground process tree (at most 64 processes: their executables, read as"
     " rule 11's probe reads them, starting nothing) holds a program that reaches another computer or hides what runs"
     " inside it",
-    # rule 59: an allow-list opens, everything else is revealed, and only where nobody else can swap the file (review L1, L2)
+    # rule 60: an allow-list opens, everything else is revealed, and only where nobody else can swap the file (review L1, L2)
     "and only when its extension is one of `file_links::OPENS`, an allow-list of files that program shows or edits and"
     " never runs on any system",
-    # rule 59: Windows alone trims a name; a private group's 0775 folder; Linux opens only in a desktop session; the
+    # rule 60: Windows alone trims a name; a private group's 0775 folder; Linux opens only in a desktop session; the
     # check-then-use window stays open to whoever controls a folder above (second review L8, L10, L11, L12)
     "it has no execute bit, it is not inside a `.app` bundle, on Windows its extension is not in `PATHEXT` (only Windows"
     " drops trailing dots and spaces from a name; elsewhere a name ending in one has no such extension), on macOS and"
@@ -1066,11 +1066,11 @@ RULES = (
     "is only shown selected in the file manager (`reveal_item_in_dir`), never opened.",
     "A line and column are shown in the hover text and passed to nothing: omher runs no editor.",
 
-    # rule 10 widened for rule 61: the same hardened reads, in any absolute folder the page names (it names only the
+    # rule 10 widened for rule 62: the same hardened reads, in any absolute folder the page names (it names only the
     # folders TERMINALS lists; the bridge cannot know that list)
-    "in folders the bot's own terminal runs used and, for rule 61's git state, in an absolute folder the page asks"
+    "in folders the bot's own terminal runs used and, for rule 62's git state, in an absolute folder the page asks"
     " about (the page asks only about the folders TERMINALS lists);",
-    # rule 61: git state on each TERMINALS folder header (2026-11-29)
+    # rule 62: git state on each TERMINALS folder header (2026-11-29)
     "The page asks only the bridge on this computer (`term.git_stamps`, `term.git_status`; in remote-only mode, rule"
     " 47, neither is sent, so nothing shows), and only while Settings › Terminal \"Git state on folders\" is on (the"
     " default), the window is not hidden, the session is not ending (omher quitting, or the system logging off) and the"
@@ -1086,7 +1086,7 @@ RULES = (
     "only when its stamp changed, when the agent in one of its terminals says it stopped working (its own state, rule"
     " 58; output flowing never counts), when it is first shown, or when 30 seconds passed since its last read; never"
     " within 5 seconds of that folder's last read and for at most 4 folders a look.",
-    # rule 61: the bridge keeps the floor and the pool itself (review G1, 2026-11-29)
+    # rule 62: the bridge keeps the floor and the pool itself (review G1, 2026-11-29)
     "The bridge holds the same bounds itself: it runs no read of a folder within 5 seconds of the last one it ran there"
     " and at most 4 at once, and answers any other ask \"not now\", which changes nothing shown.",
     "Each read is stopped after 4 seconds and its output cut at 2 MB (the count then reads as at least that many).",
@@ -1096,7 +1096,7 @@ RULES = (
     " changed files leave the bridge, never a file name.",
     "The read writes nothing: optional locks are off (`--no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`), so it never"
     " takes `index.lock` or writes the index; it never fetches and never changes a repository or its config.",
-    # rule 58 widened for rule 63: the edited files, from the same tail lines, only paths and times (2026-11-29)
+    # rule 58 widened for rule 64: the edited files, from the same tail lines, only paths and times (2026-11-29)
     "the page also asks for the files the CLI edited, and the shell takes them from the same lines of the same window it"
     " read above, reading nothing more for them:",
     "Claude Code's `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls (their `file_path` or `notebook_path`) whose"
@@ -1107,7 +1107,7 @@ RULES = (
     "Of each edit only its path (one line, at most 1024 characters, with no control character, line or paragraph"
     " separator or bidi control) and that time leave the shell, at most 32 per row (the latest), never what was"
     " written; with the setting off the shell takes no path from the tail at all.",
-    # rule 63: two rows' agents editing the same file, shown and never acted on (2026-11-29)
+    # rule 64: two rows' agents editing the same file, shown and never acted on (2026-11-29)
     "The page keeps the paths rule 58's tail read gives for each running Claude Code or Codex row, with their times, in"
     " its memory only: at most 32 per row (the latest), each for 10 minutes after its edit.",
     "nothing on disk is looked at for it, and a relative path with no absolute folder is dropped.",
@@ -1117,7 +1117,7 @@ RULES = (
     "Nothing is typed into either terminal, nothing is paused, blocked or written, no notification is shown and no sound"
     " plays, and the entry adds nothing to ⌘J or the Dock count.",
     "The paths are not written to disk, kept in omher's saved sessions or storage, logged or sent off the computer.",
-    # rule 63: Dismiss quiets the whole pair, marks too; the hover's age keeps time (review O1, O3, 2026-11-29)
+    # rule 64: Dismiss quiets the whole pair, marks too; the hover's age keeps time (review O1, O3, 2026-11-29)
     "and Dismiss, which quiets that pair, its entry and both rows' marks, for every file it lists, those behind \"+N\""
     " too, for as long as they overlap; a new file between the same pair shows it again.",
     "The mark and the entry leave when the 10 minutes pass, either row's CLI ends or the pair is dismissed.",
@@ -1305,26 +1305,26 @@ class DocPins(unittest.TestCase):
         # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
         # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
         # reason, a model name and an mtime leave the shell; nothing written or sent).
-        # 59: rule 59 (a file path in a terminal's output: the one hovered path's existence, type, mode and volume read
+        # 59: rule 60 (a file path in a terminal's output: the one hovered path's existence, type, mode and volume read
         # by the shell, none on a terminal whose foreground tree reaches another computer; a regular file opened with
         # its default program on a Cmd/Ctrl+click, a folder or anything that could run only revealed; nothing run).
-        # 60: rule 60 (a TERMINALS row's listening ports: one fixed read-only `lsof` / `ss` / `netstat` by an absolute
+        # 60: rule 61 (a TERMINALS row's listening ports: one fixed read-only `lsof` / `ss` / `netstat` by an absolute
         # path, 3 s stop, 1 MB, one run for the app, run on a process change and 2 s and 10 s after it; only the row's
         # own processes' port, loopback-or-not and executable name kept; a chip opens `http://localhost:<port>`; a
         # confirmed stop re-reads the tree and the sockets and sends one SIGTERM / TerminateProcess to that process).
-        # 61: rule 61 (git state on each TERMINALS folder header: the bridge's stamps of HEAD, index and the branch's
+        # 61: rule 62 (git state on each TERMINALS folder header: the bridge's stamps of HEAD, index and the branch's
         # ref every 1.5 s for at most 32 folders, one hardened `git status --porcelain=v2` read on a change, a working
         # to idle turn or after 30 s, 5 s floor, 4 a look, 4 s timeout, 2 MB cap; counts and names only; never sent to a
-        # server; Settings › Terminal turns it off). 59 and 60 belong to other wave 3 lanes.
-        # 62: rule 62 (a peer bot's `http(s)://localhost|127.0.0.1|[::1]:<1024-65535>` link opened, after the person's
+        # server; Settings › Terminal turns it off). 60 and 61 belong to other wave 3 lanes.
+        # 62: rule 63 (a peer bot's `http(s)://localhost|127.0.0.1|[::1]:<1024-65535>` link opened, after the person's
         # Open, through one `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<port>` with the peer's fixed options, loopback at
         # both ends, never -R or -D; 12 s wait, one silent check connection, the masked last ssh line on failure;
         # reused per computer and port, 30 minutes after the last click, at most 4, Stop, Remove, quit, session end).
-        # 63: rule 63 (two TERMINALS rows' agents editing the same file: rule 58's tail lines also give the edited
+        # 63: rule 64 (two TERMINALS rows' agents editing the same file: rule 58's tail lines also give the edited
         # paths and times, 32 per row, kept 10 minutes in the page's memory only; compared by `pathKey`; a mark on each
         # row and one Needs-you entry per pair, 8 pairs, 3 files named; nothing typed, written or sent; Settings ›
-        # Terminal turns it off; numbered 64 until rule 63 stayed unused, 2026-11-29).
-        # 64: rule 64 (Report a problem: the new-issue address with an allow-listed body the person sees and ticks first,
+        # Terminal turns it off; numbered 64 until rule 64 stayed unused, 2026-11-29).
+        # 64: rule 65 (Report a problem: the new-issue address with an allow-listed body the person sees and ticks first,
         # opened by the link opener, nothing sent; the input trace: off by default, memory only, 500 entries, 30 minutes,
         # kinds and counts, never text, every terminal write through `writePty`).
         # The rules stay numbered 1..n with no gap or repeat.
@@ -1539,9 +1539,9 @@ class TheOneInstaller(unittest.TestCase):
         # program_resume.rs `exec_command` runs, under `omher --resume-exec`, a program a TERMINALS Shell row's program
         # asked to be restarted, each element one argument and no shell (rule 55); agent_state.rs runs the allow-listed
         # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58); ports.rs runs the system's own `lsof` /
-        # `ss` / `netstat` by an absolute path, read-only, for a TERMINALS row's listening ports (rule 60); forward.rs starts the
+        # `ss` / `netstat` by an absolute path, read-only, for a TERMINALS row's listening ports (rule 61); forward.rs starts the
         # person's own `ssh -G` (the host's config, contacting nothing), then `ssh -N` with loopback `-L`s for a peer
-        # bot's localhost link (rule 62).
+        # bot's localhost link (rule 63).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
         self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
@@ -2186,7 +2186,7 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                           "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
-        # (MessagingPlatformsThroughOmh) and rule 61's capped read of the argv _git built (_git_capped,
+        # (MessagingPlatformsThroughOmh) and rule 62's capped read of the argv _git built (_git_capped,
         # FolderGitStateIsOneHardenedRead)
         for host in ("slack.com/api", "discord.com/api", "api.telegram.org", "hooks.slack.com"):
             self.assertNotIn(host, self.source)
@@ -2449,8 +2449,8 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17);
         # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55);
         # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58); ports.rs runs `lsof` /
-        # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 60); forward.rs runs the person's
-        # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 62).
+        # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 61); forward.rs runs the person's
+        # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63).
         self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
@@ -2829,8 +2829,8 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         folder), in peers.rs (rule 31's `ssh`), in tasks.rs (rule 33's read-only `gh` / `glab`) and in claude_usage.rs
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
         55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
-        (rule 58's read-only `claude agents --json`), in ports.rs (rule 60's read-only `lsof` / `ss` / `netstat`) and
-        in forward.rs (rule 62's `ssh -G` and one-port `ssh -N -L`); `spawn_command` only in sessions.rs."""
+        (rule 58's read-only `claude agents --json`), in ports.rs (rule 61's read-only `lsof` / `ss` / `netstat`) and
+        in forward.rs (rule 63's `ssh -G` and one-port `ssh -N -L`); `spawn_command` only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
@@ -3205,7 +3205,7 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
             self.assertNotIn(word, prod, word)
 
     def test_terminal_ports_run_one_fixed_read_and_stop_one_checked_process(self) -> None:
-        # rule 60: the system's own lsof / ss / netstat, by an absolute path from fixed folders, no shell, 3 s stop,
+        # rule 61: the system's own lsof / ss / netstat, by an absolute path from fixed folders, no shell, 3 s stop,
         # 1 MB; run on a process change and 2 s and 10 s after it; only the asked trees' sockets kept; a stop re-reads
         # the tree and the sockets, then one SIGTERM (TerminateProcess on Windows), never SIGKILL or a group
         # the code only: doc comments name what is never done (`SIGKILL`) and are not code
@@ -3301,7 +3301,7 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn('if last is not None and isinstance(rid, str) and rid == last["id"]:', tool)
 
     def test_edit_overlap_reads_the_same_tail_and_keeps_paths_in_memory_only(self) -> None:
-        # rule 58 widened for rule 63: the edited files come from the lines the tail read already holds, only when asked
+        # rule 58 widened for rule 64: the edited files come from the lines the tail read already holds, only when asked
         state = self._read("src-tauri", "src", "agent_state.rs").split("#[cfg(test)]", 1)[0]
         self.assertIn("pub const EDITS_MAX: usize = 32;", state)
         self.assertIn("pub const EDIT_PATH_MAX: usize = 1024;", state)
@@ -3317,7 +3317,7 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         # still one program and no new read: the window is the one rule 58 reads
         self.assertEqual(state.count("Command::new("), 1)
         self.assertEqual(state.count("tail_lines(&mut f, size, w)"), 1)
-        # rule 63: the page compares in memory, by `pathKey`, and sends, types or stores nothing for it
+        # rule 64: the page compares in memory, by `pathKey`, and sends, types or stores nothing for it
         page = (UI_SRC / "sessions" / "editOverlap.ts").read_text(encoding="utf-8")
         for needle in ("export const OVERLAP_WINDOW_MS = 10 * 60_000;", "export const EDITS_MAX = 32;",
                        "export const PAIRS_MAX = 8;", "export const FILES_SHOWN = 3;",
@@ -3456,7 +3456,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # xterm's own typing, the dropped path, (rule 11) a bot's prompt the person allowed on its card
         # (`typeAllowed`: its paste, and its Enter and the person's held keys through the key hold it makes), and a
         # Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY (the agent host, or the
-        # Shell row's login-shell host); each through `writePty`, which records it for the input trace (rule 64)
+        # Shell row's login-shell host); each through `writePty`, which records it for the input trace (rule 65)
         self.assertEqual(len(re.findall(r"writePty\(t{1,2}\.io, ", self.ui)), 6)
         self.assertNotIn("io.write(", self.ui)
         # (rule 11) the keys that answer a terminal agent's dialog on the person's click on its Needs-you card: one
@@ -3748,7 +3748,7 @@ class RestartOneBotOnAPress(unittest.TestCase):
         for own in ("_run_hermes_argv", "run_omh_read", "_stop_run"):
             rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_windows_kill_tree"]), "")  # rule 49
-        # rule 61: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
+        # rule 62: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_git_capped"]), "")
         for word in ("Popen", "os.kill", "send_signal", "killpg", "launchctl", "systemctl", "schtasks", "os.system"):
             self.assertNotIn(word, rest, word)
@@ -4173,7 +4173,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                       " never writes, only `~/.ssh/config`, and only when it resolves to a regular file of at most 1 MB"
                       " (a pipe or device there is never opened for reading, so the read never blocks): it does not"
                       " follow `Include` or evaluate `Match`, it runs nothing for this (no `ssh -G` for the suggestions or"
-                      " the duplicate check; rule 62 runs `ssh -G` only to check one host's config before a forward),"
+                      " the duplicate check; rule 63 runs `ssh -G` only to check one host's config before a forward),"
                       " and the default user is `USER` (`USERNAME` on Windows).", rule)
         # the link takes the person's config for that host as any `ssh` does, its forwards included (said, not changed)
         self.assertIn("The person's own ssh config for that host applies to this `ssh` as to any, its `LocalForward`,"
@@ -6263,7 +6263,7 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
 
 
 class TerminalFileLinks(unittest.TestCase):
-    """Rule 59: a path in a terminal's output is stat'ed only when hovered, opened with its default program only on a
+    """Rule 60: a path in a terminal's output is stat'ed only when hovered, opened with its default program only on a
     modified click, and anything that could run, or a folder, is only revealed; nothing on a terminal that reaches
     another computer."""
 
@@ -6347,7 +6347,7 @@ class TerminalFileLinks(unittest.TestCase):
         self.assertIn("fileLinks: true,", settings)
 
 class FolderGitStateIsOneHardenedRead(unittest.TestCase):
-    """Rule 61 (and rule 10's reads): a TERMINALS folder header's git state. The bridge stamps three files of the git
+    """Rule 62 (and rule 10's reads): a TERMINALS folder header's git state. The bridge stamps three files of the git
     folder without running anything and reads with rule 10's `_git` only, under its cap and timeout; the page's
     schedule holds the numbers the rule names, asks only this computer's bridge, and stops when off or hidden.
     apps/omher/bridge/tests/test_folder_git.py runs the read against real repositories (no write, no redirect)."""
@@ -6436,7 +6436,7 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
 
 
 class PeerLocalhostForward(unittest.TestCase):
-    """Rule 62: a peer bot's localhost link opens through a forward of one port over the person's own `ssh`, only after
+    """Rule 63: a peer bot's localhost link opens through a forward of one port over the person's own `ssh`, only after
     the person's Open, with a fixed argv, loopback at both ends, bounded in time and number, stopped on every way out."""
 
     APP = ROOT / "apps" / "omher"

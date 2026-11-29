@@ -20,7 +20,7 @@
 //! kind of source 1, and of source 2 the turn's state, an error's kind and its text (at most [`REASON_MAX`]
 //! characters, so a limit's reset time survives), whether a question waits, the model name and the file's mtime.
 //!
-//! When the page asks for them (`Ask::edits`, Settings › Terminal "Same-file edit warning", rule 63), the
+//! When the page asks for them (`Ask::edits`, Settings › Terminal "Same-file edit warning", rule 64), the
 //! same lines of the same window also give the files the CLI edited, as paths and times only ([`claude_edits`],
 //! [`codex_edits`]): the page compares them across rows (`src/sessions/editOverlap.ts`). Nothing more is read for
 //! them, and with the setting off none is taken.
@@ -52,7 +52,7 @@ pub const REASON_MAX: usize = 120;
 const MISS_WAIT: Duration = Duration::from_secs(10);
 /// Rows one ask may name.
 const ASKS_MAX: usize = 64;
-/// Edited files one tail gives, the latest (the page keeps as many per row, rule 63).
+/// Edited files one tail gives, the latest (the page keeps as many per row, rule 64).
 pub const EDITS_MAX: usize = 32;
 /// Characters of an edited file's path; a longer one is not taken.
 pub const EDIT_PATH_MAX: usize = 1024;
@@ -649,7 +649,7 @@ pub struct Ask {
     /// Whether Claude Code's list may be asked (the page says no while it is hidden with nothing to show).
     #[serde(default)]
     pub list: bool,
-    /// Whether the tail also gives the files edited (Settings › Terminal, rule 63; off: none is taken).
+    /// Whether the tail also gives the files edited (Settings › Terminal, rule 64; off: none is taken).
     #[serde(default)]
     pub edits: bool,
 }
@@ -1146,7 +1146,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ---- rule 63: the files edited, from the same tail lines ----------------------------------------------------
+    // ---- rule 64: the files edited, from the same tail lines ----------------------------------------------------
 
     const T0: &str = "2026-11-29T10:00:00.000Z";
     const T1: &str = "2026-11-29T10:01:00.000Z";

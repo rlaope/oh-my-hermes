@@ -2437,7 +2437,7 @@ export const zh: Record<Key, string> = {
   "upd.rowRestarting": "正在重启以安装 omher {version}…",
   "upd.rowWaiting": "omher {version} 已安装，正在等待重启：可在侧边栏再次重启。",
   "upd.rowInstalled": "omher {version} 已安装：重启 omher 即可使用。",
-  // Report a problem and the input trace (BOUNDARY rule 64)
+  // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "报告问题",
   "report.rowAlias": "report problem bug issue github feedback 报告 问题 错误 反馈",
   "report.rowHint": "在浏览器中打开 GitHub 新 issue，并填入这份 omher 的几项信息。每一行都会先给你看、由你选择；omher 不发送任何内容。",

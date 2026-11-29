@@ -661,7 +661,7 @@ pub fn tree(fg: u32) -> Vec<u32> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Every program in a terminal's foreground, for file links (rule 59)
+// Every program in a terminal's foreground, for file links (rule 60)
 // ---------------------------------------------------------------------------------------------
 
 /// Most processes [`front_programs`] names: a tree this large or larger is not known whole, and gives no answer.
@@ -738,7 +738,7 @@ fn front_tree(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(Stri
 }
 
 // ---------------------------------------------------------------------------------------------
-// A terminal's whole process tree, and a process's name (rule 60: the ports its processes listen on)
+// A terminal's whole process tree, and a process's name (rule 61: the ports its processes listen on)
 // ---------------------------------------------------------------------------------------------
 
 /// Session program `root` and every process under it, nearest first (breadth first, at most [`TREE_MAX`]): the
@@ -1091,7 +1091,7 @@ fn open_paths(pid: u32) -> Vec<std::path::PathBuf> {
 mod tests {
     use super::*;
 
-    /// A terminal's whole tree (rule 60): its program and everything under it, nearest first, capped, and on Windows
+    /// A terminal's whole tree (rule 61): its program and everything under it, nearest first, capped, and on Windows
     /// without a process created before the one it names as its parent (a reused pid) or anything under that one.
     #[test]
     fn a_terminals_tree_is_its_program_and_what_runs_under_it() {

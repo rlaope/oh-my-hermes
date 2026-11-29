@@ -67,7 +67,7 @@ interface PanelTerm {
   fgOff?: () => void;
   /** stops following the folder its shell reports */
   cwdOff?: () => void;
-  /** the folder its shell last reported, else the one it started in (file links, rule 59) */
+  /** the folder its shell last reported, else the one it started in (file links, rule 60) */
   cwd?: string;
   /** its history keeping (term/history.ts), once its shell started */
   hist?: { touch: () => void; stop: () => void };
@@ -160,7 +160,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   terms.set(key, p);
   // Shift+Enter makes a new line in the agent in front (engine-input.ts shiftEnterBytes)
   setTermAgent(el, () => (p.ended ? null : p.fg));
-  // file paths in its output (rule 59)
+  // file paths in its output (rule 60)
   setTermPlace(el, () => (p.ended || p.id === null ? null : { pty: p.id, cwd: p.cwd ?? null }));
   wire(first.term);
   // the person's own keys or paste (engine-input.ts, engine-ime.ts, paste-guard.ts)

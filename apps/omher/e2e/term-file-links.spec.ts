@@ -1,4 +1,4 @@
-// File paths in a terminal's output (docs/OMHER-BOUNDARY.md rule 59), on the mock host: the engine's real feed() and
+// File paths in a terminal's output (docs/OMHER-BOUNDARY.md rule 60), on the mock host: the engine's real feed() and
 // link provider, and the mock computer of src/lib/fileLinks.ts, which records every ask (`probe`) and every open it
 // was asked for (`open`, with what the shell would do: open, reveal, folder). Only the hovered path is asked about;
 // it is underlined only when the computer has it; a Cmd/Ctrl+click opens a regular file, only reveals a folder or a

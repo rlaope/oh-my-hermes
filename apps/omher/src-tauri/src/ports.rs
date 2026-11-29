@@ -1,5 +1,5 @@
 //! Which TCP ports the processes of a TERMINALS row's terminal listen on, and stopping the one process that holds one
-//! (BOUNDARY rule 60). Ideas from 2rami/kasaterm (MIT): one listing of every listening socket shared by all rows, kept
+//! (BOUNDARY rule 61). Ideas from 2rami/kasaterm (MIT): one listing of every listening socket shared by all rows, kept
 //! to each row's own processes, read again soon after its processes change because a server opens its port a moment
 //! after it starts; `SIGTERM` (Windows: `TerminateProcess`) for a stop, never `SIGKILL`. Code written fresh.
 //!

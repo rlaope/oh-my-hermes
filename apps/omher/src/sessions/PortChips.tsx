@@ -1,4 +1,4 @@
-// A TERMINALS row's listening ports (termPorts.ts, BOUNDARY rule 60): up to two `:3000` chips on its second line
+// A TERMINALS row's listening ports (termPorts.ts, BOUNDARY rule 61): up to two `:3000` chips on its second line
 // (a click opens http://localhost:3000 in the system browser), "+N" for the rest, every port in the row's menu with
 // its Stop, and the confirm a Stop asks first. The shell checks again before it ends anything: this side only names
 // the row, the port and the program the person confirmed.

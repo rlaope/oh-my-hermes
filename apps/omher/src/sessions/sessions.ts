@@ -1975,7 +1975,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const r = rec(id);
         return r && !tt.closed ? termMarkAgent(r) : null;
       });
-      // file paths in its output (rule 59): its pty, and the folder its shell last reported, else the one it started in
+      // file paths in its output (rule 60): its pty, and the folder its shell last reported, else the one it started in
       setTermPlace(el, () => {
         const r = rec(id);
         return r && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;
@@ -3259,7 +3259,7 @@ function watchAgentStates(s: SessionsStore): void {
       }
     },
     model: (id, model) => s.noteModel(id, model),
-    // the files each CLI edited, for the same-file warning (editOverlap.ts, rule 63): a relative path is taken from the
+    // the files each CLI edited, for the same-file warning (editOverlap.ts, rule 64): a relative path is taken from the
     // folder its shell last reported, else the one it started in
     editsOk: overlapOn,
     edits: (seen, now) =>

@@ -1168,7 +1168,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
   const [branch, setBranch] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const drag = useFolderDrag(cwd, all);
-  // the repository's git state (rule 61, folderGit.ts): read while this header is on screen, again soon after the
+  // the repository's git state (rule 62, folderGit.ts): read while this header is on screen, again soon after the
   // agent in one of its terminals says it stopped working (its own state, never output flowing); null (off, not a
   // repository, a read that failed) keeps the HEAD branch below
   const headRef = useRef<HTMLDivElement>(null);
@@ -1647,7 +1647,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
   const [hand, setHand] = useState<{ x: number; y: number } | null>(null);
-  // the TCP ports its programs listen on (PortChips.tsx, rule 60): chips on line 2, all of them in its menu
+  // the TCP ports its programs listen on (PortChips.tsx, rule 61): chips on line 2, all of them in its menu
   const ports = useRowPorts(rec.id, rec.status === "running");
   const [stopAsk, setStopAsk] = useState<{ p: TermPort; at: { x: number; y: number } } | null>(null);
   const actions = termItems(rec);
@@ -1693,7 +1693,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       </span>
       {/* line 2, muted: the CLI, then what it last printed (else the title it set) */}
       <span className="tr-sub" data-testid="term-meta" title={activity.line || undefined}>
-        {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 63) */}
+        {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 64) */}
         {live && <TermOverlapMark id={rec.id} agents={agents} />}
         <span className="tr-cli">{activity.cli}</span>
         {movedTo && (

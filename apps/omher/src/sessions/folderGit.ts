@@ -1,4 +1,4 @@
-// A TERMINALS folder header's git state (BOUNDARY rule 61): the branch (the short commit when detached), how many files
+// A TERMINALS folder header's git state (BOUNDARY rule 62): the branch (the short commit when detached), how many files
 // are changed and how far the branch is ahead of and behind its upstream as of the person's last fetch, read-only.
 //
 // The page decides when; the bridge on this computer answers (`term.git_stamps`, `term.git_status`; never sent to a

@@ -1001,7 +1001,7 @@ pub struct Peers {
     sinks: Mutex<Vec<Sink>>,
     checks: Mutex<HashMap<String, (Up, Instant)>>,
     generation: Mutex<u64>,
-    /// A peer bot's localhost links opened through a forward of one port (rule 62, forward.rs).
+    /// A peer bot's localhost links opened through a forward of one port (rule 63, forward.rs).
     pub forwards: Arc<crate::forward::Forwards>,
 }
 
@@ -1264,7 +1264,7 @@ impl Peers {
         Ok(())
     }
 
-    /// A link of a peer's bot opened through a forward (rule 62): the computer by its id in peers.json, checked on read.
+    /// A link of a peer's bot opened through a forward (rule 63): the computer by its id in peers.json, checked on read.
     pub fn forward_open(&self, id: &str, url: &str) -> Result<String, String> {
         let peer = read_peers(&self.home).into_iter().find(|p| p.id == id).ok_or("no such remote machine")?;
         self.forwards.open(&peer, url)

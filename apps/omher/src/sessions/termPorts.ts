@@ -1,4 +1,4 @@
-// The TCP ports the programs of a TERMINALS row listen on (BOUNDARY rule 60): a dev server's `:3000` as a small chip
+// The TCP ports the programs of a TERMINALS row listen on (BOUNDARY rule 61): a dev server's `:3000` as a small chip
 // on the row's second line, opened in the browser on a click, and stopped from the row's menu after a confirm.
 // Ideas from 2rami/kasaterm (MIT), code written fresh.
 //

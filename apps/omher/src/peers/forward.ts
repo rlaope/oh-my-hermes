@@ -1,4 +1,4 @@
-// A peer bot's localhost link, opened through a forward of one port over the person's own ssh (BOUNDARY rule 62).
+// A peer bot's localhost link, opened through a forward of one port over the person's own ssh (BOUNDARY rule 63).
 // A bot on another computer answers with `http://localhost:5173/` for a server it started there; clicked here that
 // address is this computer's. A click on such a link in that bot's chat or thread asks first (ForwardAsk.tsx): Open
 // asks the desktop shell (src-tauri/src/forward.rs) to forward the one port and open `localhost:<local>` with the

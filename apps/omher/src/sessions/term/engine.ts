@@ -320,7 +320,7 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
   // links (Cmd/Ctrl+click), find (Cmd/Ctrl+F, the bar listens for the event) and the two clipboard settings
   const finder = makeFinder(term);
   const undoLinks = attachLinks(term);
-  // file paths (rule 59): the owner says where the terminal's paths are (setTermPlace)
+  // file paths (rule 60): the owner says where the terminal's paths are (setTermPlace)
   const undoFileLinks = attachFileLinks(term, el);
   const undoInput = attachInput(term, el, () => {
     const detail: FindRequest = { term, finder };

@@ -1,4 +1,4 @@
-// File paths in a terminal's output (docs/OMHER-BOUNDARY.md rule 59), TERMINALS rows and the bottom panel alike. A
+// File paths in a terminal's output (docs/OMHER-BOUNDARY.md rule 60), TERMINALS rows and the bottom panel alike. A
 // path is found in the text xterm already holds: an absolute path, a `~/` path, or one relative to the folder the
 // terminal's shell last reported, optionally with a line and column (`:12`, `:12:5`, `(12,5)`, Python's
 // `File "x.py", line 12`). Only the path under the pointer is asked about, and only while it is hovered: the shell

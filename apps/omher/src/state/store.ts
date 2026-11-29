@@ -2289,7 +2289,7 @@ export interface Actions {
   cliTitle(agent: "claude" | "codex", session: string, cwd?: string): Promise<{ title: string; model?: string; started?: number }>;
   /** Subscription usage meters (sidebar); the meter keeps its own copy. */
   usage(): Promise<{ providers: UsageProvider[] }>;
-  /** TERMINALS folder headers' git state (rule 61, folderGit.ts): the stamps of `folders`, then one folder's read. */
+  /** TERMINALS folder headers' git state (rule 62, folderGit.ts): the stamps of `folders`, then one folder's read. */
   gitStamps(folders: string[]): Promise<{ stamps: Record<string, string | null> }>;
   gitStatus(folder: string): Promise<{ state: FolderGitState | null; later?: boolean }>;
   /** Settings › Accounts (the page keeps its own copy). */

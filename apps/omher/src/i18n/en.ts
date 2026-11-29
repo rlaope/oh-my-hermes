@@ -2441,7 +2441,7 @@ export const en = {
   "upd.rowRestarting": "Restarting to install omher {version}…",
   "upd.rowWaiting": "omher {version} is installed and waits for a restart: the sidebar offers Restart again.",
   "upd.rowInstalled": "omher {version} is installed: restart omher to use it.",
-  // Report a problem and the input trace (BOUNDARY rule 64)
+  // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "Report a problem",
   "report.rowAlias": "report problem bug issue github feedback",
   "report.rowHint": "Opens a new GitHub issue in your browser with a few facts about this copy of omher filled in. You see and choose every line first; omher sends nothing.",

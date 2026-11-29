@@ -1,4 +1,4 @@
-// TERMINALS folder headers' git state (BOUNDARY rule 61), against the mock bridge's `term.git_stamps` and
+// TERMINALS folder headers' git state (BOUNDARY rule 62), against the mock bridge's `term.git_stamps` and
 // `term.git_status` (mock.git sets each folder's state and moves its stamp):
 // 1. a repository with changes and an upstream it is ahead of and behind shows `branch ±N ↑a ↓b`, the hover spells
 //    them out; a detached one shows its short commit; a clean one with no upstream its branch alone; a folder that is

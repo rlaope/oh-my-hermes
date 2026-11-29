@@ -301,7 +301,7 @@ fn arm<R: Runtime>(app: &AppHandle<R>, cause: Cause, stop_bridge: bool) {
     quiet_errors(true);
     if let Some(shell) = app.try_state::<crate::Shell>() {
         shell.bridge.end_began(stop_bridge);
-        // a peer's forwards stop as the session end begins (rule 62); a click opens one again
+        // a peer's forwards stop as the session end begins (rule 63); a click opens one again
         shell.peers.forwards.stop_all();
     }
     let app = app.clone();

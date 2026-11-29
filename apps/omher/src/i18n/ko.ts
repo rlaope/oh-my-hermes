@@ -2437,7 +2437,7 @@ export const ko: Record<Key, string> = {
   "upd.rowRestarting": "omher {version} 버전을 설치하려고 다시 시작하는 중…",
   "upd.rowWaiting": "omher {version} 버전을 설치했고 다시 시작을 기다리고 있어요. 사이드바에서 다시 시작할 수 있어요.",
   "upd.rowInstalled": "omher {version} 버전을 설치했어요. 쓰려면 omher를 다시 시작하세요.",
-  // Report a problem and the input trace (BOUNDARY rule 64)
+  // Report a problem and the input trace (BOUNDARY rule 65)
   "report.row": "문제 신고",
   "report.rowAlias": "report problem bug issue github feedback 문제 신고 버그 이슈 깃허브 피드백",
   "report.rowHint": "브라우저에서 GitHub 새 이슈를 열고 이 omher의 정보 몇 가지를 채워 둬요. 줄마다 먼저 보고 고를 수 있고, omher는 아무것도 보내지 않아요.",

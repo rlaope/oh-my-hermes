@@ -11,7 +11,7 @@ All notable changes will be documented here.
   that goes into the address, with a checkbox per line; untick what you would rather not share, then Open in browser,
   Copy or Cancel. omher sends nothing itself, and the text never holds a path, a folder or user name, a host, an
   account, a bot's name, a terminal's text or a log line. A long text is cut by whole lines to stay under 8000
-  characters. (`docs/OMHER-BOUNDARY.md` rule 64; `apps/omher/src/settings/report.ts`)
+  characters. (`docs/OMHER-BOUNDARY.md` rule 65; `apps/omher/src/settings/report.ts`)
 
 - **omher: an input trace for "my keys went to the wrong place".** Settings › General has Input trace, off by default.
   While it is on, each write to a terminal (a TERMINALS row or a bottom-panel shell) leaves one line in memory: when
@@ -22,7 +22,7 @@ All notable changes will be documented here.
   next to the trace's checkbox. It keeps the last 500 lines, writes nothing to disk, turns itself off after 30 minutes
   (and says so) and when omher quits; while it is off it costs a keystroke nothing but one check. Copy trace puts the
   lines on the clipboard, and Report a problem offers them, unticked. Ideas from 2rami/kasaterm (MIT), code written
-  fresh. (`docs/OMHER-BOUNDARY.md` rule 64; `apps/omher/src/sessions/inputTrace.ts`)
+  fresh. (`docs/OMHER-BOUNDARY.md` rule 65; `apps/omher/src/sessions/inputTrace.ts`)
 
 - **omher: after a crash, you choose which terminals come back.** omher used to restore every saved TERMINALS row at
   launch, so after a crash it could bring back the very row that caused it and resume agents unattended. Now omher
@@ -59,7 +59,7 @@ All notable changes will be documented here.
   terminal whose foreground runs `ssh`, `nc`, a container, a sandbox, WSL or a terminal multiplexer gets no file links, since its
   paths are not on this computer. The line and column show in the hover text; omher runs no editor. Settings ›
   Terminal "Open file paths" turns it off. Ideas from 2rami/kasaterm (MIT), code written fresh.
-  (`docs/OMHER-BOUNDARY.md` rule 59; `apps/omher/src-tauri/src/file_links.rs`,
+  (`docs/OMHER-BOUNDARY.md` rule 60; `apps/omher/src-tauri/src/file_links.rs`,
   `apps/omher/src/sessions/term/engine-file-links.ts`)
 
 - **omher: a terminal row shows the ports its programs listen on.** A dev server started in a TERMINALS row (`npm run
@@ -71,7 +71,7 @@ All notable changes will be documented here.
   the system's own `lsof` (`ss` on Linux without it, `netstat` on Windows), one run for all rows, only while a row is
   shown and omher is in front, and only when a row's processes changed (again 2 s and 10 s after, as a server opens
   its port a moment late); everything outside the rows' own processes is dropped as it is read. Settings › Terminal ›
-  Listening ports turns it off, and then the tool never runs. BOUNDARY rule 60.
+  Listening ports turns it off, and then the tool never runs. BOUNDARY rule 61.
 
 - **omher: each TERMINALS folder shows where its repository stands.** A folder header now reads `main ±3 ↑2 ↓1`:
   the branch (the short commit when detached, a long name cut in the middle), how many files are changed, and how
@@ -86,7 +86,7 @@ All notable changes will be documented here.
   big repository whose read is slow backs off (1 minute, doubling to 10) and shows nothing rather than holding the
   list. Settings › Terminal › Git state on folders turns it off; with it off, or on a server (remote-only mode), the
   header keeps the branch read from `.git/HEAD`. Intervals from 2rami/kasaterm (MIT), code written fresh.
-  (`docs/OMHER-BOUNDARY.md` rules 10 and 61; `apps/omher/src/sessions/folderGit.ts`, `apps/omher/bridge/omher_bridge.py`)
+  (`docs/OMHER-BOUNDARY.md` rules 10 and 62; `apps/omher/src/sessions/folderGit.ts`, `apps/omher/bridge/omher_bridge.py`)
 
 - **omher: a bot on another computer can hand you its localhost link.** A bot reached over SSH (Settings › Remote
   machines) that answers with `http://localhost:5173/` or `http://127.0.0.1:8000/docs` points at a server it started
@@ -103,7 +103,7 @@ All notable changes will be documented here.
   Settings › Remote machines (which lists it under its computer), when the computer is removed, and when omher quits
   or the session ends; at most 4 run at once, and a fifth replaces the one clicked longest ago unless all were
   clicked in the last minute. Only links with a port from 1024 to 65535 on `localhost`, `127.0.0.1` or `[::1]` qualify;
-  every other link, and every link of a bot on this computer, opens as before (BOUNDARY rule 62).
+  every other link, and every link of a bot on this computer, opens as before (BOUNDARY rule 63).
 
 - **omher: a warning when two terminal agents edit the same file.** Two Claude Code or Codex rows in one repository
   could edit one file minutes apart and overwrite each other's work without either knowing. omher already reads the
@@ -115,7 +115,7 @@ All notable changes will be documented here.
   row and Dismiss; a dismissed pair comes back only for a new file. The same relative file in two worktrees is two
   files and no warning. Nothing is typed, paused or blocked, no sound plays, and the paths stay in memory (32 per row,
   10 minutes). Settings › Terminal "Same-file edit warning" turns it off. Idea from 2rami/kasaterm (MIT),
-  code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 63; `apps/omher/src-tauri/src/agent_state.rs`,
+  code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 64; `apps/omher/src-tauri/src/agent_state.rs`,
   `apps/omher/src/sessions/editOverlap.ts`)
 
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used

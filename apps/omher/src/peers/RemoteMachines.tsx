@@ -3,7 +3,7 @@
 // Under the host, a line with when the link last came up and, while it waits to reconnect, when the next try is;
 // History opens the link's last few events (connected, dropped and why, retrying in N s, stopped), newest first, as
 // the shell keeps them in memory.
-// Under that, the computer's open forwards (rule 62: a localhost link of its bot opened through one port), each with
+// Under that, the computer's open forwards (rule 63: a localhost link of its bot opened through one port), each with
 // the port there, the port here, when it stops unless clicked again, and Stop.
 import { useState } from "react";
 import { t } from "../i18n";

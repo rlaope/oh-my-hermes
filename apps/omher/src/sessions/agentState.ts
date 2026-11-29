@@ -75,7 +75,7 @@ export interface TailFacts {
   model?: string | null;
   /** the file's mtime, ms since the epoch */
   changedAt: number;
-  /** the files the CLI edited in the window read, only when asked (`edits`, rule 63): the path as the CLI wrote it and
+  /** the files the CLI edited in the window read, only when asked (`edits`, rule 64): the path as the CLI wrote it and
    *  when the edit's result came, ms since the epoch; at most 32, the latest */
   edits?: { path: string; at: number }[] | null;
 }
@@ -242,7 +242,7 @@ export interface PollDeps {
   changed(id: string, s: AgentState | null, prev: AgentState | null, facts: ShellFacts | null): void;
   /** the model its transcript names */
   model(id: string, model: string): void;
-  /** whether the tails should also give the files edited (Settings › Terminal, rule 63); absent: never */
+  /** whether the tails should also give the files edited (Settings › Terminal, rule 64); absent: never */
   editsOk?(): boolean;
   /** every row looked at this tick with the edits the shell sent for it (none when it sent none or did not answer);
    *  an empty list when no row is left (editOverlap.ts `noteEdits`) */

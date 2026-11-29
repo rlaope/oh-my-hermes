@@ -143,10 +143,10 @@ export interface SessionHost extends HistoryHost {
    *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
    *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
   agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]): Promise<ShellFacts[]>;
-  /** The TCP ports the processes of each asked terminal (its pty) listen on (rule 60): per port only the number,
+  /** The TCP ports the processes of each asked terminal (its pty) listen on (rule 61): per port only the number,
    *  whether other computers can reach it and the program's name. Only pty ids go out (termPorts.ts). */
   termPorts?(ptys: number[]): Promise<{ pty: number; ports: TermPort[] }[]>;
-  /** Stop the program of terminal `pty` that holds `port` under `name`, after the person confirmed it (rule 60): the
+  /** Stop the program of terminal `pty` that holds `port` under `name`, after the person confirmed it (rule 61): the
    *  shell checks again that this process of that terminal holds that port now; `gone` when none does. */
   termPortStop?(pty: number, port: number, name: string): Promise<PortStop>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
