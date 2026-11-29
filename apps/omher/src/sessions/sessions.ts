@@ -2220,8 +2220,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  again. Only a once-only option is answered (term/screenAsk.ts `onceOnly`), and a click within ANSWER_GAP_MS of
    *  the last one is ignored. It sends the arrow keys from the cursor's row to the option in one write, waits for the
    *  screen to show the cursor on that option (within ANSWER_STEP_MS), then, ANSWER_ENTER_MS later and only if that
-   *  menu is still there in the same program with its cursor on the option clicked, Enter; for Dismiss, Esc. Nothing else, never a digit. A key dropped or merged, or the person's own arrow
-   *  in the terminal meanwhile, stops it before Enter: the card reads the menu again and says the answer was not sent.
+   *  menu is still there in the same program with its cursor on the option clicked, Enter; for Dismiss, Esc. Nothing
+   *  else, never a digit. The menu is compared by what it is about too (its context: the command or file), not only
+   *  its question and options. A key dropped or merged, or any key of the person's in the terminal meanwhile, stops
+   *  it before Enter: the card reads the menu again and says the answer was not sent.
    *  True: Enter (or Esc) was sent. Nothing else calls this. */
   const answerTermAsk = async (id: string, menuKey: string, pick: number | "dismiss"): Promise<boolean> => {
     const t = terms.get(id);
@@ -2281,16 +2283,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return true;
       }
       const app = !!t.raw.modes.applicationCursorKeysMode;
+      // the terminal's input count after omher's own keys: a key of the person's in it meanwhile (an Enter on the
+      // dialog the card showed, and another of the same shape in its place) stops it before Enter
+      let typed = t.rev;
       if (pick !== m.cursor) {
         // the arrow keys in one write, then the screen must show the cursor on the pick (a key dropped or merged, or
         // the person's own arrow meanwhile, leaves it elsewhere)
         await send(menuKeys(m.cursor, pick, app));
+        typed = t.rev;
         if (!(await cursorOn(pick))) return same() ? reread(true) : false;
         await wait(ANSWER_ENTER_MS);
       }
-      // still the same menu in the same program, its cursor on the option clicked
+      // still the same menu in the same program, its cursor on the option clicked, and no key of the person's since
       const again = look().menu;
-      if (!same() || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;
+      if (!same() || t.rev !== typed || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;
       await send("\r");
       return true;
     } catch {

@@ -34,22 +34,25 @@ RULES = (
     " row prints, to see whether the program is waiting on a permission or choice dialog,",
     # rule 11: answering a terminal agent's dialog from its Needs-you card (2026-11-28)
     "A click on one of them (or its 1, 2, 3 key while the card has the focus) reads the screen again and acts only when"
-    " the menu there is the one the card showed, with its cursor on the same option;",
+    " the menu there is the one the card showed (the same question, the same options and the same context the card"
+    " shows: the command or file it is about), with its cursor on the same option;",
     "it then sends that terminal only the arrow keys from the cursor's option to the one clicked, in one write, and, once"
     " the screen shows the cursor on the option clicked (within half a second), 150 ms later and only if that menu is"
-    " still on screen with its cursor on the option clicked, Enter;"
+    " still on screen with its cursor on the option clicked and no key of the person's reached that terminal since its"
+    " arrow keys, Enter;"
     " otherwise it sends nothing more, and the card reads the menu again and says the answer was not sent.",
     "Dismiss sends Esc where the dialog offers it.",
     "omher sends nothing else for a dialog, never a digit, never without that click, and takes at most one click per 1.2"
     " seconds.",
     "are shown on the card but answered only in the terminal, and a dialog with any such option is an approval as a whole"
-    " (Claude Code's plan-mode exit asks \"Would you like to proceed?\"); an option the card cannot tell is once-only is"
-    " treated the same way.",
+    " (Claude Code's plan-mode exit asks \"Would you like to proceed?\"), and a dialog with an option about planning (a"
+    " plan-mode exit's \"No, keep planning\", whose plain \"Yes\" leaves plan mode) has none of its options answered"
+    " from the card; an option the card cannot tell is once-only is treated the same way.",
     # rule 11: only a positively once-only option is answered from the card (2026-11-29)
     "Only an option the card recognises as once-only is answered from it: of an approval, a plain yes, no, proceed or"
     " cancel, or one that says it is for this once; of a question, an option that is a plain choice.",
-    "any that mentions accepting, allowing, approving, always, a permission, a conversation, a session, a project or a"
-    " mode, or begins \"Yes, and\" or \"Yes, clear\")",
+    "any that mentions accepting, allowing, approving, always, a permission, a conversation, a session, a project, a"
+    " mode or planning, or begins \"Yes, and\" or \"Yes, clear\")",
     # rule 11: colour edits stay in omher's own record
     "the edits are kept in that same `omher.term` record, one set per app theme (dark, light), and are never written to"
     " another terminal app's settings or theme files.",
@@ -3005,8 +3008,15 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                        'await send("\\x1b");', 'await send("\\r");',
                        "await send(menuKeys(m.cursor, pick, app));",
                        "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
-                       "if (!same() || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
+                       "typed = t.rev;",
+                       "if (!same() || t.rev !== typed || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
             self.assertIn(needle, answer, needle)
+        # (N2) the menu is compared by what it is about too: its context goes into its shape, and so into its key
+        menu = (UI_SRC / "sessions" / "term" / "screenAsk.ts").read_text(encoding="utf-8")
+        self.assertIn("const shape = [...context, title, ...options.map(", menu)
+        self.assertIn("key: `${shape}\\n@${cursor}`, shape", menu)
+        # (S3) a plan-mode exit has no option answered from the card
+        self.assertIn("if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;", menu)
         self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
         # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
         self.assertLess(answer.index("await send(menuKeys("), answer.index('await send("\\r");'))
