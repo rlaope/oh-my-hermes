@@ -54,6 +54,8 @@ pub const ZDOTDIR_SAVED: &str = "OMHER_SHELL_ZDOTDIR";
 pub const ENV_SAVED: &str = "OMHER_SHELL_ENV";
 /// The oldest bash this is used for: a login bash in POSIX mode reading `ENV` is measured on 5.3, and 3.2 does not.
 pub const BASH_MIN_MAJOR: u32 = 5;
+/// … and its minor version: 5.1 and later (5.3 measured here, 5.1 by the CI's Linux runner; 5.0 and older get nothing).
+pub const BASH_MIN_MINOR: u32 = 1;
 /// The version string every bash build carries (`version.c`'s `sccs_version`).
 const BASH_VERSION_TAG: &[u8] = b"@(#)Bash version ";
 /// A bash program file larger than this is not read (no integration).
@@ -153,7 +155,10 @@ pub fn plan(argv: &[OsString], shell: Shell, file: &Path, env: &dyn Fn(&str) -> 
     let argv = match shell {
         Shell::Zsh | Shell::Pwsh => argv.to_vec(),
         Shell::Bash => {
-            if env("POSIXLY_CORRECT").is_some() {
+            // bash expands `ENV` (parameters, command substitution, arithmetic) before it reads the file: a path
+            // with anything that expands is not used
+            let expands = file.to_str().is_none_or(|p| p.contains(['$', '`', '(', ')', '\\']));
+            if env("POSIXLY_CORRECT").is_some() || expands {
                 return None;
             }
             // long options go before the one-letter ones ("These options must appear on the command line before the
@@ -164,24 +169,67 @@ pub fn plan(argv: &[OsString], shell: Shell, file: &Path, env: &dyn Fn(&str) -> 
     Some(Plan { argv, set, remove })
 }
 
-/// The major version in a bash program file's bytes (`@(#)Bash version 5.3.15(1) release`), or None.
-pub fn bash_major_in(bytes: &[u8]) -> Option<u32> {
+/// The major and minor version in a bash program file's bytes (`@(#)Bash version 5.3.15(1) release`), or None.
+pub fn bash_version_in(bytes: &[u8]) -> Option<(u32, u32)> {
     let at = bytes.windows(BASH_VERSION_TAG.len()).position(|w| w == BASH_VERSION_TAG)? + BASH_VERSION_TAG.len();
-    let digits: Vec<u8> = bytes[at..].iter().take_while(|b| b.is_ascii_digit()).take(3).copied().collect();
-    if digits.is_empty() || bytes.get(at + digits.len()) != Some(&b'.') {
+    let number = |from: usize| -> Option<(u32, usize)> {
+        let digits: Vec<u8> = bytes.get(from..)?.iter().take_while(|b| b.is_ascii_digit()).take(3).copied().collect();
+        if digits.is_empty() || bytes.get(from + digits.len()).is_some_and(u8::is_ascii_digit) {
+            return None;
+        }
+        Some((std::str::from_utf8(&digits).ok()?.parse().ok()?, from + digits.len()))
+    };
+    let (major, dot) = number(at)?;
+    if bytes.get(dot) != Some(&b'.') {
         return None;
     }
-    std::str::from_utf8(&digits).ok()?.parse().ok()
+    Some((major, number(dot + 1)?.0))
 }
 
-/// The major version of the bash at `program`, read from its file (no program is run). None when it cannot be read,
-/// is larger than [`PROGRAM_READ_MAX`] or holds no version string.
-fn bash_major(program: &Path) -> Option<u32> {
+/// The version of the bash at `program`, read from its file (no program is run). None when it cannot be read, is
+/// larger than [`PROGRAM_READ_MAX`] or holds no version string.
+fn bash_version(program: &Path) -> Option<(u32, u32)> {
     let meta = std::fs::metadata(program).ok()?;
     if !meta.is_file() || meta.len() > PROGRAM_READ_MAX {
         return None;
     }
-    bash_major_in(&std::fs::read(program).ok()?)
+    bash_version_in(&std::fs::read(program).ok()?)
+}
+
+/// The system-wide `zshenv` files a zsh at `program` may read before omher's (zsh(1): "Files listed above as being in
+/// /etc may be in another directory, depending on the installation."): `/etc/zshenv`, Debian's `/etc/zsh/zshenv`, and
+/// `<prefix>/etc/zshenv` for a zsh at `<prefix>/bin/zsh` (Homebrew's).
+pub fn global_zshenvs(program: &Path) -> Vec<PathBuf> {
+    let mut v = vec![PathBuf::from("/etc/zshenv"), PathBuf::from("/etc/zsh/zshenv")];
+    if let Some(prefix) = program.parent().filter(|b| b.file_name().is_some_and(|n| n == "bin")).and_then(Path::parent) {
+        let own = prefix.join("etc").join("zshenv");
+        if !v.contains(&own) {
+            v.push(own);
+        }
+    }
+    v
+}
+
+/// Whether a system-wide `zshenv` (its text) names `ZDOTDIR`: zsh would then read the person's files from wherever it
+/// sets, not omher's `.zshenv`, so omher's would never run to unset `OMHER_SHELL_ZDOTDIR`; that zsh gets nothing.
+pub fn zshenv_names_zdotdir(text: &str) -> bool {
+    text.contains("ZDOTDIR")
+}
+
+/// Whether a bash with this version gets the integration.
+fn bash_new_enough(v: Option<(u32, u32)>) -> bool {
+    v.is_some_and(|v| v >= (BASH_MIN_MAJOR, BASH_MIN_MINOR))
+}
+
+/// Whether the environment a bash would inherit (`names`: its variable names, `env`: their values) holds something
+/// bash reads differently when it starts in POSIX mode, so it gets no integration: shell options of the person's own
+/// (`BASHOPTS`, `SHELLOPTS`; POSIX mode turns some on that omher's script turns off), or an exported function whose
+/// name is not a POSIX name (`BASH_FUNC_my-fn%%`, which bash in POSIX mode does not take in).
+pub fn bash_env_blocks(names: &[String], env: &dyn Fn(&str) -> Option<OsString>) -> bool {
+    let posix_name = |n: &str| n.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') && n.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
+    env("BASHOPTS").is_some()
+        || env("SHELLOPTS").is_some()
+        || names.iter().any(|k| k.strip_prefix("BASH_FUNC_").and_then(|f| f.strip_suffix("%%")).is_some_and(|f| !posix_name(f)))
 }
 
 /// What the shell started as `argv` is started with instead, for the integration: None while it does not apply
@@ -191,8 +239,14 @@ pub fn for_shell(argv: &[OsString], home: &Path) -> Option<Plan> {
     if shell == Shell::Pwsh {
         return plan(argv, shell, Path::new(""), &|_| None);
     }
-    if shell == Shell::Bash && bash_major(Path::new(&argv[0]))? < BASH_MIN_MAJOR {
+    if shell == Shell::Zsh && global_zshenvs(Path::new(&argv[0])).iter().any(|f| std::fs::read_to_string(f).is_ok_and(|t| zshenv_names_zdotdir(&t))) {
         return None;
+    }
+    if shell == Shell::Bash {
+        let names: Vec<String> = std::env::vars_os().map(|(k, _)| k.to_string_lossy().into_owned()).collect();
+        if !bash_new_enough(bash_version(Path::new(&argv[0]))) || bash_env_blocks(&names, &|k| std::env::var_os(k)) {
+            return None;
+        }
     }
     let file = ready(home, shell)?;
     let at = if shell == Shell::Zsh { file.parent()?.to_path_buf() } else { file };
@@ -411,14 +465,51 @@ mod tests {
 
     #[test]
     fn bash_version_is_read_from_the_programs_own_string() {
-        assert_eq!(bash_major_in(b"\0junk@(#)Bash version 5.3.15(1) release GNU\0"), Some(5));
-        assert_eq!(bash_major_in(b"@(#)Bash version 4.4.20(1) release GNU"), Some(4));
-        assert_eq!(bash_major_in(b"@(#)Bash version 10.0.0(1) release GNU"), Some(10));
-        for b in [&b"GNU bash, version 3.2.57(1)-release"[..], b"@(#)Bash version ", b"@(#)Bash version x.1", b"@(#)Bash version 5", b"@(#)Bash version 12345.1", b""] {
-            assert_eq!(bash_major_in(b), None, "{}", String::from_utf8_lossy(b));
+        assert_eq!(bash_version_in(b"\0junk@(#)Bash version 5.3.15(1) release GNU\0"), Some((5, 3)));
+        assert_eq!(bash_version_in(b"@(#)Bash version 4.4.20(1) release GNU"), Some((4, 4)));
+        assert_eq!(bash_version_in(b"@(#)Bash version 10.12.0(1) release GNU"), Some((10, 12)));
+        for b in [&b"GNU bash, version 3.2.57(1)-release"[..], b"@(#)Bash version ", b"@(#)Bash version x.1", b"@(#)Bash version 5", b"@(#)Bash version 5.", b"@(#)Bash version 12345.1", b""] {
+            assert_eq!(bash_version_in(b), None, "{}", String::from_utf8_lossy(b));
+        }
+        // 5.1 and later only
+        for (v, ok) in [(Some((5, 3)), true), (Some((5, 1)), true), (Some((6, 0)), true), (Some((5, 0)), false), (Some((4, 4)), false), (None, false)] {
+            assert_eq!(bash_new_enough(v), ok, "{v:?}");
         }
         // a file that is no bash program, or none at all
-        assert_eq!(bash_major(Path::new("/nonexistent/bash")), None);
+        assert_eq!(bash_version(Path::new("/nonexistent/bash")), None);
+    }
+
+    /// A system-wide zshenv that names ZDOTDIR keeps zsh out (review N3); which files are looked at.
+    #[test]
+    fn zsh_gets_nothing_when_a_system_zshenv_names_zdotdir() {
+        assert!(zshenv_names_zdotdir("export ZDOTDIR=$HOME/.config/zsh\n"));
+        assert!(zshenv_names_zdotdir("# ZDOTDIR is set in ~/.zshenv\n"));
+        assert!(!zshenv_names_zdotdir("path=(/usr/local/bin $path)\n"));
+        let set = |p: &str| global_zshenvs(Path::new(p)).into_iter().map(|f| f.to_string_lossy().into_owned()).collect::<Vec<_>>();
+        assert_eq!(set("/opt/homebrew/bin/zsh"), ["/etc/zshenv", "/etc/zsh/zshenv", "/opt/homebrew/etc/zshenv"]);
+        assert_eq!(set("/bin/zsh"), ["/etc/zshenv", "/etc/zsh/zshenv"]);
+        assert_eq!(set("/usr/bin/zsh"), ["/etc/zshenv", "/etc/zsh/zshenv", "/usr/etc/zshenv"]);
+        assert_eq!(set("/opt/zsh"), ["/etc/zshenv", "/etc/zsh/zshenv"]);
+    }
+
+    /// M1 of the wave 4 review: what bash reads differently in POSIX mode keeps it out; an `ENV` path that bash
+    /// would expand is not used.
+    #[test]
+    fn bash_gets_nothing_when_posix_mode_would_read_its_environment_differently() {
+        let names = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(!bash_env_blocks(&names(&["HOME", "PATH", "BASH_FUNC_myfn%%", "BASH_FUNC__x9%%"]), &no_env));
+        for bad in ["BASH_FUNC_my-fn%%", "BASH_FUNC_a.b%%", "BASH_FUNC_9x%%", "BASH_FUNC_%%"] {
+            assert!(bash_env_blocks(&names(&["HOME", bad]), &no_env), "{bad}");
+        }
+        for k in ["BASHOPTS", "SHELLOPTS"] {
+            assert!(bash_env_blocks(&names(&[k]), &|n: &str| (n == k).then(|| OsString::from("x"))), "{k}");
+        }
+        let a = argv(&["/usr/bin/bash", "-l"]);
+        for home in ["/home/a$b", "/home/a`b", "/home/a(b)", "/home/a\\b"] {
+            let file = PathBuf::from(format!("{home}/.omher/shell/bash/bash.bash"));
+            assert_eq!(plan(&a, Shell::Bash, &file, &no_env), None, "{home}");
+        }
+        assert!(plan(&a, Shell::Bash, Path::new("/home/a b/.omher/shell/bash/bash.bash"), &no_env).is_some());
     }
 
     /// PowerShell, on every platform: Windows PowerShell and PowerShell 7 as omher starts them on Windows (`-NoLogo`),
@@ -516,8 +607,11 @@ mod tests {
     /// The scripts send only the marks and the folder: no network, no history, no command text, no program run.
     #[test]
     fn the_scripts_hold_only_marks_and_the_folder() {
+        // the one place a script names the history: bash puts back the history file a plain bash picks (review M1)
+        const PUT_BACK: [&str; 2] = ["if [[ ${HISTFILE@a} != *x* ]]; then", "  HISTFILE=~/.bash_history"];
+        assert!(PUT_BACK.iter().all(|l| BASH.lines().any(|b| b == *l)));
         for text in [ZSHENV, BASH] {
-            let code: String = text.lines().filter(|l| !l.trim_start().starts_with('#')).collect::<Vec<_>>().join("\n");
+            let code: String = text.lines().filter(|l| !l.trim_start().starts_with('#') && !PUT_BACK.contains(l)).collect::<Vec<_>>().join("\n");
             for bad in ["curl", "wget", "/dev/tcp", "nc ", "history", "fc ", "HISTFILE", "$1", "BASH_COMMAND", "exec ", "eval", "nohup", " & ", "&!", "disown", "osascript", "open "] {
                 assert!(!code.contains(bad), "{bad}");
             }
@@ -743,7 +837,7 @@ mod tests {
     /// The programs a test runs: the first of `paths` that is an executable file (and, for bash, new enough).
     #[cfg(unix)]
     fn installed(paths: &[&str], bash: bool) -> Option<PathBuf> {
-        paths.iter().map(PathBuf::from).find(|p| crate::sessions::is_program_file(p) && (!bash || bash_major(p).is_some_and(|v| v >= BASH_MIN_MAJOR)))
+        paths.iter().map(PathBuf::from).find(|p| crate::sessions::is_program_file(p) && (!bash || bash_new_enough(bash_version(p))))
     }
 
     #[cfg(unix)]
@@ -853,15 +947,81 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// What a person can observe of a bash, as one text: its `set -o` and `shopt` options, its variables, its function
+    /// names, what it exports, how much history it loaded and its history file. Variables that change by themselves
+    /// (time, process ids, the last command) and omher's own prompt hooks are left out.
+    #[cfg(unix)]
+    fn bash_state(t: &mut Term, file: &Path, done: &str) -> Vec<String> {
+        t.line(&format!("{{ set -o; shopt; declare -p; declare -F; export -p; history | wc -l; echo \"HF=$HISTFILE\"; }} > '{}' 2>&1; echo \"{}\"\"{}\"", file.display(), &done[..1], &done[1..]));
+        t.wait(done, |o| o.contains(done));
+        const MOVING: [&str; 20] = [
+            "BASH_ARGC", "BASH_ARGV", "BASH_LINENO", "BASH_SOURCE", "FUNCNAME", "RANDOM", "SRANDOM", "SECONDS", "EPOCHREALTIME", "EPOCHSECONDS", "BASHPID", "PPID", "_", "BASH_COMMAND", "COLUMNS", "LINES", "PIPESTATUS", "HISTCMD", "PS1", "BASH_REMATCH",
+        ];
+        let name = |l: &str| -> Option<String> {
+            let rest = l.strip_prefix("declare ")?;
+            let rest = rest.split_once(' ').map(|(flags, r)| if flags.starts_with('-') { r } else { rest }).unwrap_or(rest);
+            Some(rest.split('=').next().unwrap_or(rest).to_string())
+        };
+        std::fs::read_to_string(file).unwrap().lines().filter(|l| !l.contains("__omher_si") && !name(l).is_some_and(|n| MOVING.contains(&n.as_str()))).map(str::to_string).collect()
+    }
+
+    /// M1 of the wave 4 review: a bash started `--posix -l` with omher's `ENV` is, once its first prompt is up, the same
+    /// as a plain `bash -l` in the same home in all a person can observe (options, variables, functions, exports, the
+    /// history file and the history it loaded), apart from omher's prompt hooks; and after it ends, the home holds
+    /// the same files (no `~/.sh_history`).
+    #[cfg(unix)]
+    #[test]
+    fn bash_with_omhers_integration_is_a_plain_login_bash() {
+        let Some(bash) = installed(&BASHES, true) else {
+            eprintln!("no bash {BASH_MIN_MAJOR}.{BASH_MIN_MINOR} or later on this computer: nothing to run");
+            return;
+        };
+        let home = scratch("bash-same");
+        std::fs::write(home.join(".bash_profile"), "PS1='P> '\n").unwrap();
+        let a = vec![bash.into_os_string(), OsString::from("-l")];
+        let p = plan(&a, Shell::Bash, &ready(&home, Shell::Bash).unwrap(), &no_env).unwrap();
+        let plain = Plan { argv: a.clone(), set: vec![], remove: vec![] };
+        // an exported function, as a person's own environment may hold one
+        let fun = [("BASH_FUNC_myfn%%", "() {  echo mine\n}")];
+        let mut seen = vec![];
+        for (which, plan) in [("plain", &plain), ("omher", &p)] {
+            std::fs::write(home.join(".bash_history"), "echo one\necho two\necho three\n").unwrap();
+            let mut t = Term::start(&plan.argv, &env_for(&home, plan, &fun), &home);
+            t.wait("first prompt", |o| o.contains("P> "));
+            let state = bash_state(&mut t, &home.parent().unwrap().join(format!("omher-si-state-{which}-{}.txt", std::process::id())), "S1");
+            t.line("exit");
+            let until = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while t.child.try_wait().unwrap().is_none() && std::time::Instant::now() < until {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            let mut files: Vec<String> = std::fs::read_dir(&home).unwrap().flatten().map(|e| e.file_name().to_string_lossy().into_owned()).filter(|n| n != ".omher").collect();
+            files.sort();
+            seen.push((state, files));
+            drop(t);
+        }
+        let (omher, plain) = (seen.pop().unwrap(), seen.pop().unwrap());
+        assert_eq!(omher.1, plain.1, "the files in the home");
+        let missing: Vec<_> = plain.0.iter().filter(|l| !omher.0.contains(l)).collect();
+        let extra: Vec<_> = omher.0.iter().filter(|l| !plain.0.contains(l)).collect();
+        assert!(missing.is_empty() && extra.is_empty(), "plain only: {missing:#?}\nomher only: {extra:#?}");
+        assert!(plain.0.iter().any(|l| l.trim() == "4"), "the history was loaded: {:?}", plain.0);
+        for f in std::fs::read_dir(home.parent().unwrap()).unwrap().flatten() {
+            if f.file_name().to_string_lossy().starts_with(&format!("omher-si-state-")) && f.file_name().to_string_lossy().ends_with(&format!("-{}.txt", std::process::id())) {
+                let _ = std::fs::remove_file(f.path());
+            }
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     #[cfg(unix)]
     #[test]
     fn bash_in_a_real_terminal_sends_the_marks_after_the_persons_own_files() {
         // macOS's /bin/bash 3.2 gets no integration at all
-        if crate::sessions::is_program_file(Path::new("/bin/bash")) && bash_major(Path::new("/bin/bash")).is_none_or(|v| v < BASH_MIN_MAJOR) {
+        if crate::sessions::is_program_file(Path::new("/bin/bash")) && !bash_new_enough(bash_version(Path::new("/bin/bash"))) {
             assert_eq!(for_shell(&[OsString::from("/bin/bash"), OsString::from("-l")], &scratch("old-bash")), None);
         }
         let Some(bash) = installed(&BASHES, true) else {
-            eprintln!("no bash {BASH_MIN_MAJOR} or later on this computer: nothing to run");
+            eprintln!("no bash {BASH_MIN_MAJOR}.{BASH_MIN_MINOR} or later on this computer: nothing to run");
             return;
         };
         let home = scratch("bash");

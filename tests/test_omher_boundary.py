@@ -195,10 +195,15 @@ RULES = (
     "The page sends one more value with `shell_start`, `integrate` (true or false), read from that setting each time a"
     " shell starts, so a change applies to shells started after it.",
     "It applies only to rule 11's own start of these: on macOS and Linux `[<path>, -l]` of a program whose file is named"
-    " `zsh` or `pwsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.`, read from"
-    " the file, no program run) with N at least 5 while `POSIXLY_CORRECT` is not set; on Windows `[<path>, -NoLogo]` of"
-    " Windows PowerShell (`powershell.exe`) and PowerShell 7 (`pwsh.exe`); fish, cmd, Git Bash, WSL, sh and every"
-    " other shell, macOS's own `/bin/bash` 3.2 included, get nothing.",
+    " `zsh` or `pwsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.M`, read from"
+    " the file, no program run) with version 5.1 or later while the environment holds no `POSIXLY_CORRECT`,"
+    " `BASHOPTS`, `SHELLOPTS` or exported function whose name is not a POSIX name",
+    "and so does a zsh whose system-wide `zshenv` (`/etc/zshenv`, `/etc/zsh/zshenv`, or `<prefix>/etc/zshenv` beside"
+    " its `<prefix>/bin/zsh`) names `ZDOTDIR`,",
+    "puts back what POSIX mode chose instead of a plain bash (`HISTFILE=~/.bash_history` and `MAILCHECK=60` when the"
+    " environment gave none, `inherit_errexit` off),",
+    "apart from omher's hooks it is the same as a plain `bash -l` in its options, variables, functions, exports, history"
+    " file and loaded history (a real-terminal test compares the two).",
     "fish 4.0 and later send their own OSC 133 marks and OSC 7 by themselves (fish's release notes) and work as rule 11"
     " says; an older fish sends none and omher adds none, a known gap.",
     "For PowerShell the argv gets three more arguments at its end, `-NoExit -EncodedCommand <omher's script>` (the"
@@ -1810,7 +1815,11 @@ class LinkChipsFetchNothing(unittest.TestCase):
         fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
         self.assertIn('shell.args.iter().any(|a| a == "-NoExit") && Path::new(exe) == shell.path && named && rest.len() == shell.args.len() && rest.iter().zip(&shell.args).all(|(a, b)| a == b)', fg)
         self.assertIn('vec![argv[0].clone(), OsString::from("--posix"), argv[1].clone()]', prod)
-        self.assertIn('if env("POSIXLY_CORRECT").is_some() {', prod)
+        self.assertIn('if env("POSIXLY_CORRECT").is_some() || expands {', prod)
+        self.assertIn("let expands = file.to_str().is_none_or(|p| p.contains(['$', '`', '(', ')', '\\\\']));", prod)
+        self.assertIn("pub const BASH_MIN_MINOR: u32 = 1;", prod)
+        self.assertIn('env("BASHOPTS").is_some()\n        || env("SHELLOPTS").is_some()', prod)
+        self.assertIn("text.contains(\"ZDOTDIR\")", prod)
         self.assertIn(".mode(0o600).custom_flags(libc::O_NOFOLLOW)", prod)
         self.assertIn("std::fs::rename(&tmp, path)", prod)
         self.assertIn("got == text.as_bytes()", prod)
@@ -1818,7 +1827,9 @@ class LinkChipsFetchNothing(unittest.TestCase):
             self.assertNotIn(bad, prod)
         for name in ("zshenv.zsh", "bash.bash"):
             script = (SHELL / "shell_init" / name).read_text(encoding="utf-8")
-            code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+            # bash's one line naming the history puts back the file a plain bash picks (review M1)
+            put_back = ("if [[ ${HISTFILE@a} != *x* ]]; then", "  HISTFILE=~/.bash_history")
+            code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#") and l not in put_back)
             self.assertIn("builtin unset OMHER_SHELL_", code)
             self.assertIn("']133;'", code)
             for bad in ("history", "HISTFILE", "curl", "/dev/tcp", "eval", "exec ", "BASH_COMMAND"):
