@@ -160,7 +160,10 @@ export function startPortsPoll(d: PortsDeps, every = PORTS_POLL_MS): () => void 
         if (out === mine) out = null;
       });
       // a tick waits at most PORTS_ASK_TIMEOUT_MS; the ask stays out (and holds the next one back) until it ends
-      const got = await Promise.race([mine.p, new Promise<null>((res) => setTimeout(() => res(null), PORTS_ASK_TIMEOUT_MS))]);
+      let wait: ReturnType<typeof setTimeout> | undefined;
+      const got = await Promise.race([mine.p, new Promise<null>((res) => (wait = setTimeout(() => res(null), PORTS_ASK_TIMEOUT_MS)))]);
+      // an answer in time takes its timer with it: no 8 s timer is left behind each tick
+      clearTimeout(wait);
       if (stopped || !got || !d.on()) return;
       // the rows as they are now: one that ended or left while the ask was out is not set again
       const now = new Map(d.rows().map((r) => [r.id, r.pty] as const));
