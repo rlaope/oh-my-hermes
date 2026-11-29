@@ -500,7 +500,7 @@ async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u1
 #[tauri::command]
 async fn rterm_end(shell: State<'_, Shell>, on: String, link: String) -> Result<bool, String> {
     let remote_active = shell.remote.active();
-    tauri::async_runtime::spawn_blocking(move || rterm::end(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &link, rterm::END_WAIT))
+    tauri::async_runtime::spawn_blocking(move || rterm::end(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &link, rterm::LOOK_WAIT, rterm::END_WAIT))
         .await
         .map_err(|e| e.to_string())?
 }

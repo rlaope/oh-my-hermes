@@ -343,15 +343,16 @@ pub fn prepare(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: 
     looked(program, args, wait)
 }
 
-/// "End the session" of row `id` on `on`, on the person's own click: the look, then `ssh` with [`end_args`] (fixed
-/// argv, no shell, nothing on stdin, its own process group, at most `wait`, only its last error line kept).
-pub fn end(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str, wait: Duration) -> Result<bool, String> {
+/// "End the session" of row `id` on `on`, on the person's own click: the look (at most `look_wait`), then `ssh` with
+/// [`end_args`] (fixed argv, no shell, nothing on stdin, its own process group, at most `wait`, only its last error line
+/// kept).
+pub fn end(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str, look_wait: Duration, wait: Duration) -> Result<bool, String> {
     if !valid_id(id) {
         return Err("not a session id omher made".into());
     }
     let (host, port) = target(home, remote_active, on)?;
     let args = end_args(&host, port, id).ok_or("not a host omher can use")?;
-    let args = looked(program, args, LOOK_WAIT.min(wait))?;
+    let args = looked(program, args, look_wait)?;
     let (code, last) = run_end(program, &args, wait)?;
     end_outcome(code, &last)
 }
@@ -427,6 +428,9 @@ mod tests {
     }
 
     const ID: &str = "abcd2345wx";
+    /// The wait a test gives a stand-in that answers: long enough for a loaded machine (several builds at once, a slow
+    /// runner), so only the tests about a timeout meet one, and those make the stand-in block for certain.
+    const ANSWERS: Duration = Duration::from_secs(60);
     const OPTS: [&str; 26] = [
         "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=5", "-o",
         "ServerAliveCountMax=3", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
@@ -659,7 +663,7 @@ exit 0
     fn the_look_runs_with_every_word_of_the_start_and_a_clean_config_passes() {
         let (dir, prog) = fake_ssh("look");
         let home = home_with(&dir, &[("mini", "demo@mini")]);
-        let args = prepare(prog.as_os_str(), &home, false, "mini", ID, LOOK_WAIT).unwrap();
+        let args = prepare(prog.as_os_str(), &home, false, "mini", ID, ANSWERS).unwrap();
         // this ssh prints ForkAfterAuthentication, SessionType and StdinNull, so it knows them: the start sets them too
         for o in ["ForkAfterAuthentication=no", "SessionType=default", "StdinNull=no"] {
             assert!(args.iter().any(|a| a == o), "{o}: {args:?}");
@@ -678,7 +682,7 @@ exit 0
     fn an_ssh_that_does_not_know_the_later_keys_starts_without_them_after_one_look() {
         let (dir, prog) = fake_ssh("old");
         let home = home_with(&dir, &[("mini", "demo@old")]);
-        let args = prepare(prog.as_os_str(), &home, false, "mini", ID, LOOK_WAIT).unwrap();
+        let args = prepare(prog.as_os_str(), &home, false, "mini", ID, ANSWERS).unwrap();
         assert_eq!(args, start_args("demo@old", None, ID).unwrap());
         let looks = written(&dir, "g");
         assert_eq!(looks, vec![look_args(&args)]);
@@ -728,19 +732,19 @@ exit 0
             ("lf", "LocalForward 9001 [10.0.0.5]:22"),
             ("rc", "RemoteCommand uptime"),
         ] {
-            let err = prepare(prog.as_os_str(), &home, false, id, ID, LOOK_WAIT).unwrap_err();
+            let err = prepare(prog.as_os_str(), &home, false, id, ID, ANSWERS).unwrap_err();
             assert!(err.starts_with(&format!("your ssh config for this computer sets {set};")), "{id}: {err}");
             // the end is refused by the same look before its ssh runs
-            let err = end(prog.as_os_str(), &home, false, id, ID, END_WAIT).unwrap_err();
+            let err = end(prog.as_os_str(), &home, false, id, ID, ANSWERS, ANSWERS).unwrap_err();
             assert!(err.starts_with(&format!("your ssh config for this computer sets {set};")), "{id}: {err}");
         }
-        assert_eq!(prepare(prog.as_os_str(), &home, false, "gfail", ID, LOOK_WAIT).unwrap_err(), "ssh: Could not resolve hostname gfail: nodename nor servname provided");
+        assert_eq!(prepare(prog.as_os_str(), &home, false, "gfail", ID, ANSWERS).unwrap_err(), "ssh: Could not resolve hostname gfail: nodename nor servname provided");
         assert_eq!(prepare(prog.as_os_str(), &home, false, "ghang", ID, Duration::from_millis(300)).unwrap_err(), "ssh -G did not answer within 300 ms");
         // a bad id or an unknown computer runs not even the look
         let before = written(&dir, "g").len();
-        assert!(prepare(prog.as_os_str(), &home, false, "mini", "x'; reboot", LOOK_WAIT).is_err());
-        assert!(prepare(prog.as_os_str(), &home, false, "nobody", ID, LOOK_WAIT).is_err());
-        assert!(prepare(prog.as_os_str(), &home, true, "fork", ID, LOOK_WAIT).is_err());
+        assert!(prepare(prog.as_os_str(), &home, false, "mini", "x'; reboot", ANSWERS).is_err());
+        assert!(prepare(prog.as_os_str(), &home, false, "nobody", ID, ANSWERS).is_err());
+        assert!(prepare(prog.as_os_str(), &home, true, "fork", ID, ANSWERS).is_err());
         assert_eq!(written(&dir, "g").len(), before);
         assert!(written(&dir, "run").is_empty());
         let _ = std::fs::remove_dir_all(dir);
@@ -751,13 +755,13 @@ exit 0
     fn the_end_runs_its_fixed_argv_and_says_what_came_of_it() {
         let (dir, prog) = fake_ssh("end");
         let home = home_with(&dir, &[("a", "demo@end0"), ("b", "demo@end1"), ("c", "demo@end97"), ("d", "demo@denied"), ("e", "demo@hang"), ("f", "demo@end98")]);
-        assert_eq!(end(prog.as_os_str(), &home, false, "a", ID, END_WAIT), Ok(true));
-        assert_eq!(end(prog.as_os_str(), &home, false, "f", ID, END_WAIT), Ok(false));
+        assert_eq!(end(prog.as_os_str(), &home, false, "a", ID, ANSWERS, ANSWERS), Ok(true));
+        assert_eq!(end(prog.as_os_str(), &home, false, "f", ID, ANSWERS, ANSWERS), Ok(false));
         // exit 1 is what a shell that could not run the script gives (`/bin/false`, nologin, no `sh`): not "ended"
-        assert!(end(prog.as_os_str(), &home, false, "b", ID, END_WAIT).is_err());
-        assert_eq!(end(prog.as_os_str(), &home, false, "c", ID, END_WAIT), Err("tmux is not on that computer".into()));
-        assert_eq!(end(prog.as_os_str(), &home, false, "d", ID, END_WAIT), Err("demo@denied: Permission denied (publickey).".into()));
-        assert_eq!(end(prog.as_os_str(), &home, false, "e", ID, Duration::from_millis(400)), Err("that computer did not answer in time".into()));
+        assert!(end(prog.as_os_str(), &home, false, "b", ID, ANSWERS, ANSWERS).is_err());
+        assert_eq!(end(prog.as_os_str(), &home, false, "c", ID, ANSWERS, ANSWERS), Err("tmux is not on that computer".into()));
+        assert_eq!(end(prog.as_os_str(), &home, false, "d", ID, ANSWERS, ANSWERS), Err("demo@denied: Permission denied (publickey).".into()));
+        assert_eq!(end(prog.as_os_str(), &home, false, "e", ID, ANSWERS, Duration::from_millis(400)), Err("that computer did not answer in time".into()));
         let runs = written(&dir, "run");
         assert_eq!(runs.len(), 6);
         // this ssh knows the later keys: End session sets them too
@@ -822,7 +826,7 @@ exit 0
         let sessions = || String::from_utf8_lossy(&tmux(&["list-sessions", "-F", "#{session_name}"]).stdout).lines().map(String::from).collect::<Vec<_>>();
         let attached = || String::from_utf8_lossy(&tmux(&["list-clients", "-F", "#{session_name}"]).stdout).lines().count();
         let wait_for = |what: &dyn Fn() -> bool| {
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + Duration::from_secs(30);
             while Instant::now() < until && !what() {
                 thread::sleep(Duration::from_millis(50));
             }
