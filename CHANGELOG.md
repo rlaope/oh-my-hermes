@@ -4,6 +4,10 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a login expiry on a day that does not exist shows nothing.** Settings › Accounts no longer turns a malformed
+  expiry such as 30 November + 1 (`11-31`) into "3 days left": the date is checked against the calendar in the shell and on
+  the page. (`apps/omher/src-tauri/src/accounts.rs`, `apps/omher/src/settings/accounts/loginLeft.ts`)
+
 - **omher: a program's restart request is safer and works in the bottom terminal panel.** A copy of an earlier
   restart report printed again (a saved log shown with `cat`, say) no longer brings back a program that had said it
   no longer wants to be restarted; a different report at the same second still counts. Shells in the bottom terminal

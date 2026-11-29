@@ -30,6 +30,12 @@ describe("login days left", () => {
     expect(loginLeft("not a date", NOW)).toBeNull();
     expect(loginLeft("2026-13-45T99:00:00Z", NOW)).toBeNull();
   });
+  it("a calendar day that does not exist shows nothing (the browser would roll it into the next month)", () => {
+    expect(loginLeft("2026-11-31T00:00:00Z", NOW)).toBeNull();
+    expect(loginLeft("2026-02-29T00:00:00Z", NOW)).toBeNull();
+    expect(loginLeft("2026-04-31T12:00:00+09:00", NOW)).toBeNull();
+    expect(loginLeft("2028-02-29T00:00:00Z", NOW)).not.toBeNull();
+  });
   it("reads an offset time the same as UTC", () => {
     expect(loginLeft("2026-12-01T09:00:00+09:00", NOW)).toEqual({ text: "Login: 3 days left", soon: true });
   });
