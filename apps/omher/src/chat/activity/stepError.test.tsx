@@ -2,7 +2,7 @@
 // the "error" chip and opens to the Error block, and the block draws colour codes as elements, never as HTML.
 import { describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
-import { initialState, reduce, type Action, type AppState, type Step } from "../../state/store";
+import { ERRORS_KEPT, initialState, reduce, type Action, type AppState, type ActivityItem, type Step } from "../../state/store";
 import type { BridgeEvent } from "../../lib/protocol";
 import { StepRow } from "./Activity.slot";
 import { ERROR_SHOWN, StepText } from "./StepText";
@@ -34,6 +34,45 @@ describe("a failed step's error in the store", () => {
     const none = run([...start, { event: "tool.end", bot: "kami", tool_id: "t1", name: "terminal", ok: false, ms: 1 }]);
     expect(stepOf(none).error).toBeUndefined();
     expect(stepOf(none).errorCut).toBeUndefined();
+  });
+});
+
+describe("how many failed steps keep their text", () => {
+  const fail = (id: string): BridgeEvent[] => [
+    { event: "tool.start", bot: "kami", tool_id: id, name: "terminal", detail: id },
+    { event: "tool.end", bot: "kami", tool_id: id, name: "terminal", ok: false, ms: 1, error: `why ${id}`, error_cut: true },
+  ];
+  const turn = (ids: string[]): BridgeEvent[] => [{ event: "turn.start", bot: "kami" }, ...ids.flatMap(fail), { event: "turn.end", bot: "kami", outcome: "done" }];
+  const steps = (s: AppState) =>
+    s.chats.kami.items.filter((i): i is ActivityItem => i.kind === "activity").flatMap((i) => i.turn.steps);
+
+  it("only the newest ERRORS_KEPT of a chat, across its turns; an older one is marked as dropped", () => {
+    const first = Array.from({ length: 8 }, (_, i) => `a${i}`);
+    const second = Array.from({ length: ERRORS_KEPT }, (_, i) => `b${i}`);
+    const s = run([...turn(first), ...turn(second)]);
+    const all = steps(s);
+    expect(all).toHaveLength(8 + ERRORS_KEPT);
+    expect(all.filter((x) => x.error !== undefined).map((x) => x.id)).toEqual(second);
+    for (const x of all.slice(0, 8)) {
+      expect(x).toMatchObject({ ok: false, errorDropped: true });
+      expect(x.error).toBeUndefined();
+      expect(x.errorCut).toBeUndefined();
+    }
+    expect(all[8]).toMatchObject({ error: "why b0", errorCut: true });
+    expect(all[8].errorDropped).toBeUndefined();
+    // the last turn, as the chat keeps it, agrees
+    expect(s.chats.kami.lastTurn?.steps.every((x) => x.error !== undefined)).toBe(true);
+  });
+
+  it("under the cap nothing is dropped", () => {
+    const s = run(turn(Array.from({ length: ERRORS_KEPT }, (_, i) => `c${i}`)));
+    expect(steps(s).every((x) => x.error !== undefined && !x.errorDropped)).toBe(true);
+  });
+
+  it("a step whose text was dropped still opens, and says it is no longer kept", () => {
+    const html = renderToStaticMarkup(<StepRow step={{ id: "t1", name: "terminal", detail: "make", startedAt: T0, endedAt: T0 + 1, ok: false, errorDropped: true }} live={false} now={T0 + 5} />);
+    expect(html).toContain('role="button"');
+    expect(html).toContain("activity-step-error-chip");
   });
 });
 

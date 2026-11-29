@@ -2804,6 +2804,7 @@ function startTurn(bot, text, folder) {
   if (text.startsWith("/delegate")) return scriptDelegate(bot);
   if (text.startsWith("/browser")) return scriptBrowser(bot);
   if (text.startsWith("/diff")) return scriptDiff(bot);
+  if (text.startsWith("/failmany")) return scriptFailMany(bot);
   if (text.startsWith("/fail")) return scriptFail(bot);
   if (peerAsk(text)) return scriptPeer(bot, text);
   scriptNormal(bot, text);
@@ -3016,7 +3017,7 @@ function scriptFail(bot) {
     "\x1b[31merror\x1b[39m TS2322: Type 'string' is not assignable to type 'number'.",
     "  src/calc.ts:12:5",
     "\x1b[38;5;208mwarning\x1b[0m 1 chunk is larger than 500 kB",
-    "  token=•••• was read from .env",
+    "  VITE_MODE was read from .env",
     "\x1b[2K\x1b[1;31mBuild failed in 1.2s\x1b[0m",
   ].join("\n");
   schedule(bot, [
@@ -3029,6 +3030,18 @@ function scriptFail(bot) {
     [420, () => say(bot, "The build fails on a type error in src/calc.ts.")],
     [500, () => endTurn(bot, "done")],
   ]);
+}
+
+// `/failmany`: 22 failed steps, each with its own error: the page keeps the text of the newest 20 only (ERRORS_KEPT)
+function scriptFailMany(bot) {
+  const steps = [];
+  for (let i = 0; i < 22; i++) {
+    steps.push([60 + i * 20, () => ev(bot, "tool.start", { tool_id: `fm${i}`, name: "terminal", detail: `make part${i}` })]);
+    steps.push([70 + i * 20, () => ev(bot, "tool.end", { tool_id: `fm${i}`, name: "terminal", ok: false, ms: 5, error: `part${i} failed` })]);
+  }
+  steps.push([600, () => say(bot, "Every part failed.")]);
+  steps.push([640, () => endTurn(bot, "done")]);
+  schedule(bot, steps);
 }
 
 function scriptDelegate(bot) {

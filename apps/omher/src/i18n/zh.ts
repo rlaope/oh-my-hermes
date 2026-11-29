@@ -1391,6 +1391,7 @@ export const zh: Record<Key, string> = {
   "act.moreLines": "+{n} 行",
   "act.lessLines": "收起",
   "act.errorCut": "前面的输出已省略。",
+  "act.errorDropped": "这段文字已不再保留：每个聊天只保留最近 {n} 个失败步骤的文字。",
   "act.raw": "原文",
   "act.rawTitle": "按收到的原样显示，包括转义码",
   "act.worked0": "处理了 {t}",

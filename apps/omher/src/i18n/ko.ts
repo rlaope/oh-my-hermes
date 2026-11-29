@@ -1391,6 +1391,7 @@ export const ko: Record<Key, string> = {
   "act.moreLines": "+{n}줄",
   "act.lessLines": "접기",
   "act.errorCut": "앞부분 출력은 생략했어요.",
+  "act.errorDropped": "이 내용은 더 이상 보관하지 않아요. 채팅마다 실패한 단계 중 최근 {n}개만 보관해요.",
   "act.raw": "원문",
   "act.rawTitle": "이스케이프 코드를 포함해 받은 그대로 보기",
   "act.worked0": "{t} 동안 작업",

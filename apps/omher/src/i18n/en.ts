@@ -1394,6 +1394,7 @@ export const en = {
   "act.moreLines": "+{n} lines",
   "act.lessLines": "Show less",
   "act.errorCut": "Earlier output was left out.",
+  "act.errorDropped": "Its text is no longer kept: a chat keeps it for its newest {n} failed steps only.",
   "act.raw": "Raw",
   "act.rawTitle": "Show the text as it came, escape codes included",
   "act.worked0": "Worked for {t}",

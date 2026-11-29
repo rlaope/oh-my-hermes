@@ -820,7 +820,8 @@ RULES = (
     "A step that succeeded, a result with no text, and a browser or computer step (rule 53) carry none.",
     "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
     "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
-    " and keeps it in memory with the step; omher writes it nowhere, and a chat read back from Hermes has none.",
+    " and keeps it in memory with the step, on the newest 20 failed steps of a chat only (an older one says its text is"
+    " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
 )
@@ -4309,6 +4310,11 @@ class FailedStepErrors(unittest.TestCase):
         peer = self._body("peer_step_end")
         self.assertIn("(not browser_quiet(tool)) and (tool != COMPUTER_TOOL)", peer)
         self.assertIn("step_error_clip(err)", peer)
+
+    def test_the_page_keeps_the_text_of_the_newest_20_failed_steps_of_a_chat(self) -> None:
+        store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
+        self.assertIn("export const ERRORS_KEPT = 20;", store)
+        self.assertIn("return err.error ? keptErrors(next) : next;", store)
 
     def test_copy_writes_the_whole_text_also_what_a_fold_hides(self) -> None:
         step = (UI_SRC / "chat" / "activity" / "StepText.tsx").read_text(encoding="utf-8")
