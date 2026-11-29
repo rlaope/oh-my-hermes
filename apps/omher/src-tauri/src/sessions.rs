@@ -4163,11 +4163,12 @@ mod tests {
         let s = Arc::new(Sessions::default());
         let mut ran = vec![];
         for e in s.shells() {
-            // PowerShell: never the shell itself, at its prompt too
+            // PowerShell: never the shell itself, at its prompt too. Each check prints LOADED-YES or LOADED-NO, so a
+            // failure tells a missing function from a shell that never answered.
             let (loaded, replace, at_prompt) = match e.label.as_str() {
-                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec /bin/sh -c 'sleep 30; :'"), true),
-                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec sleep 30"), true),
-                "pwsh" => ("if (Get-Command __omher_si_cwd -ErrorAction Ignore) { Write-Output ('LOA'+'DED') }", None, false),
+                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOADED\"\"-YES\" || echo \"LOADED\"\"-NO\"", Some("exec /bin/sh -c 'sleep 30; :'"), true),
+                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOADED\"\"-YES\" || echo \"LOADED\"\"-NO\"", Some("exec sleep 30"), true),
+                "pwsh" => ("if (Get-Command __omher_si_cwd -ErrorAction Ignore) { 'LOADED'+'-YES' } else { 'LOADED'+'-NO' }", None, false),
                 _ => continue,
             };
             if crate::shell_init::for_shell(&e.argv(), &home).is_none() {
@@ -4183,10 +4184,29 @@ mod tests {
                 })
                 .unwrap()
                 .id;
-            let printed = |t: &str| String::from_utf8_lossy(&out.lock().unwrap()).contains(t);
+            let text = || String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            // the terminal's answer to a cursor position request (PowerShell's line editor asks, and waits for it), as
+            // xterm gives in omher
+            let asked = std::sync::atomic::AtomicUsize::new(0);
+            let answer = || {
+                let n = text().matches("\x1b[6n").count();
+                while asked.load(std::sync::atomic::Ordering::SeqCst) < n {
+                    let _ = s.write(id, b"\x1b[1;1R");
+                    asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            };
+            // a folder report (sent at every prompt by omher's script, also when another integration sends the marks):
+            // the shell drew a prompt through it; only then is anything typed
+            let transcript = || {
+                let t = text();
+                let tail: String = t.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
+                format!("{} ({} bytes, last 4000 characters): {tail:?}", e.path, t.len())
+            };
+            assert!(wait_for(|| { answer(); text().contains("\x1b]7;file://") }), "no folder report from omher's script: {}", transcript());
             s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
-            assert!(wait_for(|| printed("LOADED")), "{}: {:?}", e.path, String::from_utf8_lossy(&out.lock().unwrap()));
-            assert!(wait_for(|| s.shell_in_front(id) == Some(at_prompt)), "{}", e.path);
+            assert!(wait_for(|| { answer(); text().contains("LOADED-") }), "no answer to the check: {}", transcript());
+            assert!(text().contains("LOADED-YES"), "the shell has no omher function: {}", transcript());
+            assert!(wait_for(|| { answer(); s.shell_in_front(id) == Some(at_prompt) }), "{}", transcript());
             if let Some(replace) = replace {
                 s.write(id, format!("{replace}\r").as_bytes()).unwrap();
                 assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);

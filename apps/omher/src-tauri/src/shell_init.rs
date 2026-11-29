@@ -1006,7 +1006,10 @@ mod tests {
     /// (time, process ids, the last command) and omher's own prompt hooks are left out.
     #[cfg(unix)]
     fn bash_state(t: &mut Term, file: &Path, done: &str) -> Vec<String> {
-        t.line(&format!("{{ set -o; shopt; declare -p; declare -F; export -p; history | wc -l; echo \"HF=$HISTFILE\"; }} > '{}' 2>&1; echo \"{}\"\"{}\"", file.display(), &done[..1], &done[1..]));
+        // in a subshell without the prompt variables omher's hooks extend: bash before 5.2 prints a value holding a
+        // line feed (omher's PROMPT_COMMAND) across several lines in `declare -p`, which this line-wise comparison
+        // would read as extra lines (CI's bash 5.1 showed one empty line)
+        t.line(&format!("( unset PROMPT_COMMAND PS0 PS1; set -o; shopt; declare -p; declare -F; export -p; history | wc -l; echo \"HF=$HISTFILE\" ) > '{}' 2>&1; echo \"{}\"\"{}\"", file.display(), &done[..1], &done[1..]));
         t.wait(done, |o| o.contains(done));
         const MOVING: [&str; 20] = [
             "BASH_ARGC", "BASH_ARGV", "BASH_LINENO", "BASH_SOURCE", "FUNCNAME", "RANDOM", "SRANDOM", "SECONDS", "EPOCHREALTIME", "EPOCHSECONDS", "BASHPID", "PPID", "_", "BASH_COMMAND", "COLUMNS", "LINES", "PIPESTATUS", "HISTCMD", "PS1", "BASH_REMATCH",
@@ -1016,7 +1019,7 @@ mod tests {
             let rest = rest.split_once(' ').map(|(flags, r)| if flags.starts_with('-') { r } else { rest }).unwrap_or(rest);
             Some(rest.split('=').next().unwrap_or(rest).to_string())
         };
-        std::fs::read_to_string(file).unwrap().lines().filter(|l| !l.contains("__omher_si") && !name(l).is_some_and(|n| MOVING.contains(&n.as_str()))).map(str::to_string).collect()
+        std::fs::read_to_string(file).unwrap().lines().filter(|l| !l.contains("__omher_si") && !name(l).is_some_and(|n| MOVING.contains(&n.as_str()) || n == "BASH_SUBSHELL")).map(str::to_string).collect()
     }
 
     /// M1 of the wave 4 review: a bash started `--posix -l` with omher's `ENV` is, once its first prompt is up, the same
@@ -1057,7 +1060,12 @@ mod tests {
         assert_eq!(omher.1, plain.1, "the files in the home");
         let missing: Vec<_> = plain.0.iter().filter(|l| !omher.0.contains(l)).collect();
         let extra: Vec<_> = omher.0.iter().filter(|l| !plain.0.contains(l)).collect();
-        assert!(missing.is_empty() && extra.is_empty(), "plain only: {missing:#?}\nomher only: {extra:#?}");
+        let shown = |v: &Vec<String>| {
+            let all = v.join("\n");
+            let cut: String = all.chars().take(6000).collect();
+            format!("{} lines, first 6000 characters: {cut:?}", v.len())
+        };
+        assert!(missing.is_empty() && extra.is_empty(), "plain only: {missing:#?}\nomher only: {extra:#?}\nplain: {}\nomher: {}", shown(&plain.0), shown(&omher.0));
         assert!(plain.0.iter().any(|l| l.trim() == "4"), "the history was loaded: {:?}", plain.0);
         for f in std::fs::read_dir(home.parent().unwrap()).unwrap().flatten() {
             if f.file_name().to_string_lossy().starts_with("omher-si-state-") && f.file_name().to_string_lossy().ends_with(&format!("-{}.txt", std::process::id())) {
