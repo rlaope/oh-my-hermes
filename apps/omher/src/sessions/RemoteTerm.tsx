@@ -120,18 +120,19 @@ function EndCard({ rec, at, back }: { rec: SessionRec; at: { x: number; y: numbe
   const [st, setSt] = useState<"ask" | "busy" | "none" | { error: string }>("ask");
   /** Close this row's card only: an answer that comes after the card was dismissed and another row's opened leaves
    *  that one alone. The keyboard goes back to the row (or the New terminal button once the row is gone). */
-  const close = () => {
+  const close = (refocus = true) => {
     if (asking?.rec.id !== rec.id) return;
     asking = null;
     tell();
-    (back?.()?.isConnected ? back() : document.querySelector<HTMLElement>('[data-testid="session-new"]'))?.focus();
+    // a click elsewhere put the keyboard where it went (perhaps a dialog above): it is not pulled back to the row
+    if (refocus) (back?.()?.isConnected ? back() : document.querySelector<HTMLElement>('[data-testid="session-new"]'))?.focus();
   };
   const closeRef = useRef(close);
   closeRef.current = close;
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
     const onDown = (e: globalThis.MouseEvent) => {
-      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current();
+      if (ref.current && !ref.current.contains(e.target as Node)) closeRef.current(false);
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
@@ -163,7 +164,7 @@ function EndCard({ rec, at, back }: { rec: SessionRec; at: { x: number; y: numbe
     >
       <p data-testid="rterm-end-text">{typeof st === "object" ? st.error : st === "none" ? t("rterm.endNone", { computer }) : t("rterm.endAsk", { computer })}</p>
       <div className="th-confirm-b">
-        <button type="button" onClick={close} data-default data-testid="rterm-end-cancel">
+        <button type="button" onClick={() => close()} data-default data-testid="rterm-end-cancel">
           {st === "none" ? t("ports.ok") : t("ss.cancel")}
         </button>
         {(st === "ask" || st === "busy") && (
