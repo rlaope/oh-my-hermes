@@ -129,8 +129,8 @@ test("Copy puts the shown text on the clipboard; Cancel and Esc open nothing", a
 test("private values reach neither the shown text nor the address, with the trace ticked too", async ({ page }) => {
   const SECRET = "hunter2-private-typed";
   const opened = await open(page, {
-    version: "1.2.4 /Users/alice-private/omher",
-    system: { os: "macOS", version: "15.6 alice-macbook.local", arch: "alice-private" },
+    version: "1.2.4 /Users/user2024/omher",
+    system: { os: "macOS", version: "15.6 alice-macbook.local", arch: "user2024" },
   });
   // a few keys into a terminal, with the trace on
   await general(page);
@@ -155,7 +155,7 @@ test("private values reach neither the shown text nor the address, with the trac
   await page.getByTestId("report-go").click();
   const url = opened[0]!;
   for (const text of [shown, decodeURIComponent(url)]) {
-    for (const s of [SECRET, "hunter2", home, "alice-private", "alice-macbook", "Kami", "Friren", "/w/report-check", "report-check"]) {
+    for (const s of [SECRET, "hunter2", home, "user2024", "alice-macbook", "Kami", "Friren", "/w/report-check", "report-check"]) {
       expect(text, s).not.toContain(s);
     }
   }

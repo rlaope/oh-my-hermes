@@ -374,7 +374,7 @@ mod tests {
         assert_eq!(r("src/main.rs", Some("work/app")), None);
         assert_eq!(resolve("~/a.txt", None, None, false), None);
         // `~` alone, `~user`, network and other-system paths, control characters, an empty or too long text
-        for bad in ["", "~", "~/", "~root/x", "//server/share/x", "\\\\server\\share\\x", "C:\\Users\\a.txt", "/tmp/a\u{7}b", "/tmp/a\nb"] {
+        for bad in ["", "~", "~/", "~root/x", "//server/share/x", "\\\\server\\share\\x", "C:\\work\\a.txt", "/tmp/a\u{7}b", "/tmp/a\nb"] {
             assert_eq!(r(bad, Some("/work")), None, "{bad:?}");
         }
         let long = format!("/{}", "a".repeat(PATH_MAX));

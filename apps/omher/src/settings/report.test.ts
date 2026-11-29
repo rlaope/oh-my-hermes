@@ -18,9 +18,9 @@ const plain: ReportSource = {
 
 /** Everything a page holds that must never reach a report, each a value no check lets through. */
 const SECRETS = [
-  "/Users/alice-private",
-  "C:\\Users\\alice-private",
-  "alice-private",
+  "/Users/user2024",
+  "C:\\Users\\user2024",
+  "user2024",
   "alice-macbook.local",
   "alice@example.com",
   "kami-private-bot",
@@ -70,7 +70,7 @@ describe("the report's lines", () => {
         { id: "claude", path: SECRETS[0], label: SECRETS[5] },
         { id: SECRETS[5], path: "/x" },
         { id: "gemini", path: "/x", acp: { custom: true, label: SECRETS[5] } },
-        { id: "custom-alice-private", path: "/x", acp: { custom: true } },
+        { id: "custom-user2024", path: "/x", acp: { custom: true } },
       ],
     } as unknown as ReportSource;
     const lines = reportLines(leaky);
