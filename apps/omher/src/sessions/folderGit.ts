@@ -2,21 +2,25 @@
 // are changed and how far the branch is ahead of and behind its upstream as of the person's last fetch, read-only.
 //
 // The page decides when; the bridge on this computer answers (`term.git_stamps`, `term.git_status`; never sent to a
-// server in remote-only mode, remoteOps.ts). While Settings › Terminal "Git state on folders" is on and the window is
-// not hidden, every GIT_LOOK_MS the folders whose headers are on screen (at most GIT_LOOK_MAX) are looked at: the
-// bridge hashes the modification time and size of HEAD, index and the current branch's ref, running nothing. A folder
-// is read (one hardened `git status`) only when that stamp changed, when one of its terminals went from working to
-// idle, when it is first shown, or GIT_SAFETY_MS after its last read (an editor's save changes none of the three
-// files); never within GIT_FLOOR_MS of its last read and at most GIT_READS_PER_LOOK a look. A read that fails or times
-// out shows nothing and waits GIT_BACKOFF_MS, doubling to GIT_BACKOFF_MAX_MS, so a huge repository costs one slow read
-// every few minutes and never holds the list (the reads are not awaited by anything that draws). The intervals come
+// server in remote-only mode, remoteOps.ts). While Settings › Terminal "Git state on folders" is on, the window is
+// not hidden and the session is not ending (sessionEnd.ts), every GIT_LOOK_MS the folders whose headers are on screen
+// (at most GIT_LOOK_MAX) are looked at: the bridge hashes the modification time and size of HEAD, index and the current
+// branch's ref, running nothing. A folder is read (one hardened `git status`) only when that stamp changed, when the
+// agent in one of its terminals says it stopped working (agentState.ts; output flowing never counts), when it is first
+// shown, or GIT_SAFETY_MS after its last read (an editor's save changes none of the three files); never within
+// GIT_FLOOR_MS of its last read and at most GIT_READS_PER_LOOK a look. The bridge keeps the same floor and runs at
+// most 4 reads at once on its own; what it holds back answers `later`, which changes nothing here. A read that fails
+// or times out shows nothing and waits GIT_BACKOFF_MS, doubling to GIT_BACKOFF_MAX_MS, so a huge repository costs one
+// slow read every few minutes and never holds the list (the reads are not awaited by anything that draws). The intervals come
 // from 2rami/kasaterm's folder git badge (a look every 1.5 s, 5 s between reads on a change, 30 s with nothing
 // changed); code written fresh. `planGitReads` is the schedule as a pure function, `createFolderGit` the store.
 import { useEffect, useRef, useSyncExternalStore, type RefObject } from "react";
 import { remoteOnly } from "../app/remote";
+import { sessionEnding } from "../app/sessionEnd";
 import { t } from "../i18n";
 import type { FolderGitState } from "../lib/protocol";
 import { getStore } from "../state/store";
+import type { AgentState } from "./agentState";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { pathKey } from "./folders";
 
@@ -79,8 +83,11 @@ export interface FolderGitDeps {
   enabled(): boolean;
   /** The window is hidden. */
   hidden(): boolean;
+  /** omher is quitting or the system is logging off (sessionEnd.ts): nothing new starts. */
+  ending(): boolean;
   stamps(folders: string[]): Promise<Record<string, string | null>>;
-  status(folder: string): Promise<FolderGitState | null>;
+  /** One folder's read; `later`: the bridge's own floor or pool held it back, which changes nothing here. */
+  status(folder: string): Promise<{ state: FolderGitState | null; later?: boolean }>;
   now(): number;
 }
 
@@ -136,11 +143,11 @@ export function createFolderGit(deps: FolderGitDeps) {
     },
     /** Off (the setting, or a server): everything shown is dropped, nothing is asked. */
     clear,
-    /** One look: the stamps of the folders on screen, then the reads `planGitReads` picks. Nothing while off, hidden
-     *  or with no folder on screen, and never two looks at once. */
+    /** One look: the stamps of the folders on screen, then the reads `planGitReads` picks. Nothing while off, hidden,
+     *  while the session ends, or with no folder on screen, and never two looks at once. */
     async look(): Promise<void> {
       if (!deps.enabled()) return clear();
-      if (looking || deps.hidden() || shown.size === 0) return;
+      if (looking || deps.hidden() || deps.ending() || shown.size === 0) return;
       looking = true;
       try {
         const list = [...shown].slice(0, GIT_LOOK_MAX);
@@ -161,7 +168,10 @@ export function createFolderGit(deps: FolderGitDeps) {
             const stamp = stamps.get(key)!;
             let state: FolderGitState | null = null;
             try {
-              state = await deps.status(path);
+              const got = await deps.status(path);
+              // the bridge's own floor or pool: not a read, so nothing changes (asked again at a later look)
+              if (got.later) return;
+              state = got.state;
             } catch {
               state = null;
             }
@@ -185,8 +195,9 @@ export type FolderGitStore = ReturnType<typeof createFolderGit>;
 export const folderGit: FolderGitStore = createFolderGit({
   enabled: () => readTermSettings().folderGit && !remoteOnly(),
   hidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",
+  ending: () => sessionEnding(),
   stamps: (folders) => getStore().actions.gitStamps(folders).then((r) => r.stamps),
-  status: (folder) => getStore().actions.gitStatus(folder).then((r) => r.state),
+  status: (folder) => getStore().actions.gitStatus(folder),
   now: () => Date.now(),
 });
 
@@ -211,6 +222,11 @@ function started(): () => void {
   };
 }
 onTermSettings(() => lookSoon());
+
+/** Whether any of a folder's running terminals has an agent that says it is working (agentState.ts, rule 58): what
+ *  the header's re-read follows, so a turn ending reads the folder again. Output alone never counts: a dev server or a
+ *  build log printing all day would re-read the folder every few seconds. */
+export const agentWorking = (states: readonly (Pick<AgentState, "state"> | null | undefined)[]): boolean => states.some((s) => s?.state === "working");
 
 /** Folder `cwd`'s git state for its header `el`: registered while `el` is on screen (the whole header when no
  *  IntersectionObserver), read again soon after `working` turns false. null: show nothing. */

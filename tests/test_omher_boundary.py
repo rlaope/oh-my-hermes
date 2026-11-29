@@ -998,23 +998,32 @@ RULES = (
     "is only shown selected in the file manager (`reveal_item_in_dir`), never opened.",
     "A line and column are shown in the hover text and passed to nothing: omher runs no editor.",
 
-    # rule 10 widened for rule 61: the same hardened reads, in the folders TERMINALS lists
-    "in folders the bot's own terminal runs used and, for rule 61's git state, in the folders TERMINALS lists;",
+    # rule 10 widened for rule 61: the same hardened reads, in any absolute folder the page names (it names only the
+    # folders TERMINALS lists; the bridge cannot know that list)
+    "in folders the bot's own terminal runs used and, for rule 61's git state, in an absolute folder the page asks"
+    " about (the page asks only about the folders TERMINALS lists);",
     # rule 61: git state on each TERMINALS folder header (2026-11-29)
     "The page asks only the bridge on this computer (`term.git_stamps`, `term.git_status`; in remote-only mode, rule"
     " 47, neither is sent, so nothing shows), and only while Settings › Terminal \"Git state on folders\" is on (the"
-    " default), the window is not hidden and the group is on screen; off, nothing is looked at or read.",
+    " default), the window is not hidden, the session is not ending (omher quitting, or the system logging off) and the"
+    " group is on screen; off, nothing is looked at or read.",
     "Every 1.5 seconds the page asks for the stamps of at most 32 folders:",
     "reads that `.git` file and the git folder's `commondir` and `HEAD` files (at most 4 KB each, regular files only,"
-    " never waiting on one), and looks at the modification time and size of three files: `HEAD`, `index` and the loose"
+    " never through a link (`O_NOFOLLOW`, and where the system has none a link is refused before the open) and never"
+    " waiting on one), and looks at the modification time and size of three files: `HEAD`, `index` and the loose"
     " file of the branch `HEAD` names in the common git folder (`packed-refs` when the branch has none); only a hash of"
     " these goes back.",
-    "The bridge runs rule 10's `git status --porcelain=v2 --branch -z --untracked-files=normal"
+    "The page asks the bridge to run rule 10's `git status --porcelain=v2 --branch -z --untracked-files=normal"
     " --ignore-submodules=all`",
-    "only when its stamp changed, when one of its terminals went from working to idle, when it is first shown, or when"
-    " 30 seconds passed since its last read; never within 5 seconds of that folder's last read, for at most 4 folders a"
-    " look, each stopped after 4 seconds and its output cut at 2 MB",
-    "A read that fails or times out waits 60 seconds before that folder is read again, doubling to at most 10 minutes.",
+    "only when its stamp changed, when the agent in one of its terminals says it stopped working (its own state, rule"
+    " 58; output flowing never counts), when it is first shown, or when 30 seconds passed since its last read; never"
+    " within 5 seconds of that folder's last read and for at most 4 folders a look.",
+    # rule 61: the bridge keeps the floor and the pool itself (review G1, 2026-11-29)
+    "The bridge holds the same bounds itself: it runs no read of a folder within 5 seconds of the last one it ran there"
+    " and at most 4 at once, and answers any other ask \"not now\", which changes nothing shown.",
+    "Each read is stopped after 4 seconds and its output cut at 2 MB (the count then reads as at least that many).",
+    "After a read that fails or times out the page waits 60 seconds before asking for that folder again, doubling to at"
+    " most 10 minutes.",
     "Of the output only the branch name, the short commit, the upstream's name, the two counts and the number of"
     " changed files leave the bridge, never a file name.",
     "The read writes nothing: optional locks are off (`--no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`), so it never"
@@ -6135,6 +6144,15 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
         self.assertIn("TERM_GIT_CAP = 2 * 1024 * 1024", self.src)
         self.assertIn("GIT_TIMEOUT = 4.0", self.src)
         self.assertIn("_git(TERM_GIT_STATUS, folder, GIT_TIMEOUT, cap=TERM_GIT_CAP)", self.body("read_folder_git"))
+        # the bridge's own floor and pool, whatever the page asks (term.git_status goes through term_git_read only)
+        self.assertIn("TERM_GIT_FLOOR = 5.0", self.src)
+        self.assertIn("TERM_GIT_POOL = 4", self.src)
+        held = self.body("term_git_read")
+        self.assertIn("if last is not None and now - last < TERM_GIT_FLOOR:\n        return {'state': None, 'later': True}", held)
+        self.assertIn("if not _TERM_GIT_POOL.acquire(blocking=False):\n        return {'state': None, 'later': True}", held)
+        self.assertIn("return await asyncio.to_thread(term_git_read, _term_folder(p.get('folder')))", self.body("op_term_git_status"))
+        callers = sorted({f for f, fn in self.fns.items() for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "read_folder_git"})
+        self.assertEqual(callers, ["term_git_read"])
         # rule 10's path: optional locks off both ways, and the capped runner is reached only from _git
         git = self.body("_git")
         self.assertIn("'GIT_OPTIONAL_LOCKS': '0'", git)
@@ -6158,7 +6176,9 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
         for banned in ("subprocess", "_git(", "write", "unlink", "mkdir", "rename", "Path.open", ".open("):
             self.assertNotIn(banned, stamp.replace("os.open(", "os_open("), banned)
         self.assertIsNone(re.search(r"(?<![\w.])open\(", stamp))  # the builtin open: only os.open, without waiting
-        self.assertIn("os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0)", self.body("_term_git_small"))
+        small = self.body("_term_git_small")
+        self.assertIn("os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0) | getattr(os, 'O_NOFOLLOW', 0)", small)
+        self.assertIn("if not hasattr(os, 'O_NOFOLLOW') and stat.S_ISLNK(os.lstat(path).st_mode):", small)
         self.assertIn("os.read(fd, TERM_GIT_SMALL)", self.body("_term_git_small"))
         self.assertIn("stat.S_ISREG(os.fstat(fd).st_mode)", self.body("_term_git_small"))
         own = self.body("folder_git_stamp")
@@ -6178,7 +6198,10 @@ class FolderGitStateIsOneHardenedRead(unittest.TestCase):
             self.assertIn(line, self.page)
         self.assertIn("enabled: () => readTermSettings().folderGit && !remoteOnly(),", self.page)
         self.assertIn('hidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",', self.page)
-        self.assertIn("if (!deps.enabled()) return clear();\n      if (looking || deps.hidden() || shown.size === 0) return;", self.page)
+        self.assertIn("if (!deps.enabled()) return clear();\n      if (looking || deps.hidden() || deps.ending() || shown.size === 0) return;", self.page)
+        self.assertIn("ending: () => sessionEnding(),", self.page)
+        # a "not now" from the bridge is not a read
+        self.assertIn("if (got.later) return;", self.page)
         remote = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
         for op in ("term.git_stamps", "term.git_status"):
             self.assertRegex(remote, rf'"{re.escape(op)}": \{{ send: "never",')

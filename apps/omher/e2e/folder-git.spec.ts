@@ -91,7 +91,7 @@ test("each folder header shows its repository's git state, and nothing for a fol
   // detached: the short commit
   const lib = head(page, LIB);
   await expect(lib.getByTestId("term-group-branch")).toHaveText(OID);
-  await expect(lib.getByTestId("term-group-git")).toHaveAttribute("title", `detached at ${OID}\nNo changed files\nNo upstream`);
+  await expect(lib.getByTestId("term-group-git")).toHaveAttribute("title", `Detached HEAD at ${OID}\nNo changed files\nNo upstream`);
   await expect(lib.getByTestId("term-group-changed")).toHaveCount(0);
   // clean, no upstream: the branch alone
   const site = head(page, SITE);

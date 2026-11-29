@@ -195,6 +195,27 @@ class Stamp(unittest.TestCase):
         self.assertIsNone(ob.folder_git_stamp(str(repo)))
         self.assertLess(time.monotonic() - t, 2)
 
+    def test_a_link_in_place_of_a_small_file_is_not_followed(self):
+        """HEAD (or a worktree's `.git` file) swapped for a link to a real one reads as nothing: the open does not
+        follow a link (O_NOFOLLOW where the system has it, else a link is refused before the open)."""
+        repo = make_repo(self.root)
+        real = self.root / "elsewhere-HEAD"
+        real.write_bytes((repo / ".git" / "HEAD").read_bytes())
+        (repo / ".git" / "HEAD").unlink()
+        os.symlink(real, repo / ".git" / "HEAD")
+        self.assertIsNone(ob.folder_git_stamp(str(repo)))
+        self.assertIsNone(ob._term_git_small(repo / ".git" / "HEAD"))
+        self.assertIsNotNone(ob._term_git_small(real))
+        # a linked worktree whose `.git` file is a link
+        main = make_repo(self.root, "main")
+        linked = self.root / "linked"
+        git(main, "worktree", "add", "-q", "-b", "side", str(linked))
+        dot = self.root / "dot-file"
+        dot.write_bytes((linked / ".git").read_bytes())
+        (linked / ".git").unlink()
+        os.symlink(dot, linked / ".git")
+        self.assertIsNone(ob.folder_git_stamp(str(linked)))
+
     def test_it_runs_no_program(self):
         repo = make_repo(self.root)
         with mock.patch.object(ob.subprocess, "run", side_effect=AssertionError("ran")), \
@@ -327,6 +348,56 @@ class Read(unittest.TestCase):
         t = time.monotonic()
         self.assertIsNone(ob._git_capped(sleeper, self.root, dict(os.environ), 0.5, 1000, {}))
         self.assertLess(time.monotonic() - t, 5)
+
+
+@unittest.skipUnless(shutil.which("git"), "git not installed")
+class BridgeHoldsTheFloorAndThePool(unittest.TestCase):
+    """The bridge itself, not only the page, keeps rule 61's bounds: no second read of a folder within
+    TERM_GIT_FLOOR seconds of its last one, and at most TERM_GIT_POOL reads at once; either answers "not now"
+    (`later`), which the page takes as no change."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name).resolve()
+        quiet = mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"})
+        quiet.start()
+        self.addCleanup(quiet.stop)
+        ob._TERM_GIT_LAST.clear()
+        self.addCleanup(ob._TERM_GIT_LAST.clear)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_a_second_read_within_the_floor_is_not_run(self):
+        repo = make_repo(self.root)
+        self.assertEqual((ob.TERM_GIT_FLOOR, ob.TERM_GIT_POOL), (5.0, 4))
+        t = [1000.0]
+        runs = []
+        real = ob.read_folder_git
+        with mock.patch.object(ob.time, "monotonic", lambda: t[0]), \
+                mock.patch.object(ob, "read_folder_git", lambda f: (runs.append(f), real(f))[1]):
+            first = ob.term_git_read(str(repo))
+            self.assertEqual(first["state"]["branch"], "main")
+            t[0] += 4.9
+            self.assertEqual(ob.term_git_read(str(repo)), {"state": None, "later": True})
+            # the same folder however it is spelled
+            self.assertEqual(ob.term_git_read(str(repo) + os.sep), {"state": None, "later": True})
+            t[0] += 0.1
+            self.assertEqual(ob.term_git_read(str(repo))["state"]["branch"], "main")
+        self.assertEqual(len(runs), 2)
+
+    def test_at_most_four_reads_at_once(self):
+        repo = make_repo(self.root)
+        taken = [ob._TERM_GIT_POOL.acquire(blocking=False) for _ in range(ob.TERM_GIT_POOL)]
+        try:
+            self.assertEqual(taken, [True] * 4)
+            with mock.patch.object(ob, "read_folder_git", side_effect=AssertionError("ran")):
+                self.assertEqual(ob.term_git_read(str(repo)), {"state": None, "later": True})
+        finally:
+            for _ in taken:
+                ob._TERM_GIT_POOL.release()
+        # a refusal for a full pool does not start the floor: the folder is read as soon as a slot is free
+        self.assertEqual(ob.term_git_read(str(repo))["state"]["branch"], "main")
 
 
 class OnlyThroughGit(unittest.TestCase):

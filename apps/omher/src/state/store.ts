@@ -2291,7 +2291,7 @@ export interface Actions {
   usage(): Promise<{ providers: UsageProvider[] }>;
   /** TERMINALS folder headers' git state (rule 61, folderGit.ts): the stamps of `folders`, then one folder's read. */
   gitStamps(folders: string[]): Promise<{ stamps: Record<string, string | null> }>;
-  gitStatus(folder: string): Promise<{ state: FolderGitState | null }>;
+  gitStatus(folder: string): Promise<{ state: FolderGitState | null; later?: boolean }>;
   /** Settings › Accounts (the page keeps its own copy). */
   accounts(): Promise<{ groups: AccountGroup[] }>;
   addAccount(cli: AccountCli, label: string): Promise<{ id: string; dir: string }>;
