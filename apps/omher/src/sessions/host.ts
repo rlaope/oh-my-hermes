@@ -15,6 +15,7 @@ import type { DiskLevel, DiskState } from "../lib/disk";
 import type { CpuHog, CpuState } from "../lib/cpu";
 import type { ImportApp, ImportProfile } from "./term/import";
 import type { ShellFacts } from "./agentState";
+import type { PortStop, TermPort } from "./termPorts";
 
 /** What the person did in a chat. Mirrors `Input` in src-tauri/src/agent_chat.rs. `images`: saved copies
  *  (`saveFile`) of attached pictures, for the agent's own image input. */
@@ -140,6 +141,12 @@ export interface SessionHost extends HistoryHost {
    *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
    *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
   agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]>;
+  /** The TCP ports the processes of each asked terminal (its pty) listen on (rule 60): per port only the number,
+   *  whether other computers can reach it and the program's name. Only pty ids go out (termPorts.ts). */
+  termPorts?(ptys: number[]): Promise<{ pty: number; ports: TermPort[] }[]>;
+  /** Stop the program of terminal `pty` that holds `port` under `name`, after the person confirmed it (rule 60): the
+   *  shell checks again that this process of that terminal holds that port now; `gone` when none does. */
+  termPortStop?(pty: number, port: number, name: string): Promise<PortStop>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
@@ -305,6 +312,14 @@ export class TauriHost implements SessionHost {
   async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]) {
     const { invoke } = await this.core();
     return invoke<ShellFacts[]>("agent_state", { asks });
+  }
+  async termPorts(ptys: number[]) {
+    const { invoke } = await this.core();
+    return invoke<{ pty: number; ports: TermPort[] }[]>("term_ports", { ptys });
+  }
+  async termPortStop(pty: number, port: number, name: string) {
+    const { invoke } = await this.core();
+    return invoke<PortStop>("term_port_stop", { pty, port, name });
   }
   async badge(count: number) {
     const { invoke } = await this.core();
@@ -549,6 +564,12 @@ type MockGlobals = {
   __omherMockAgentFacts?: Record<number, Omit<ShellFacts, "pty">>;
   /** e2e: every agent-state ask the page sent */
   __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean }[][];
+  /** e2e: the ports the shell would find the processes of a terminal listening on (ports.rs), by pty id */
+  __omherMockPorts?: Record<number, TermPort[]>;
+  /** e2e: every ports ask the page sent (the pty ids) */
+  __omherPortAsks?: number[][];
+  /** e2e: every stop the page asked for */
+  __omherPortStops?: { pty: number; port: number; name: string }[];
   /** e2e: the Dock / taskbar count omher last set */
   __omherBadge?: number;
   /** e2e: the mock's copy of omher's custom-agents file (`agents` of `~/.omher/custom-agents.json`, as written) */
@@ -1071,6 +1092,23 @@ export class MockHost implements SessionHost {
       const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt } : f.tail;
       return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), tail }];
     });
+  }
+  /** As the shell (ports.rs): the ports a test says the processes of pty `id` listen on (`__omherMockPorts`), none
+   *  for a pty it says nothing of. */
+  async termPorts(ptys: number[]): Promise<{ pty: number; ports: TermPort[] }[]> {
+    (this.g.__omherPortAsks ??= []).push(ptys);
+    const told = this.g.__omherMockPorts ?? {};
+    return ptys.map((pty) => ({ pty, ports: (told[pty] ?? []).map((p) => ({ ...p })) }));
+  }
+  /** As the shell: a stop ends the told process when that pty still lists that port under that name (it leaves the
+   *  list), else nothing is sent (`gone`). */
+  async termPortStop(pty: number, port: number, name: string): Promise<PortStop> {
+    (this.g.__omherPortStops ??= []).push({ pty, port, name });
+    const told = this.g.__omherMockPorts?.[pty];
+    const i = told?.findIndex((p) => p.port === port && p.name === name) ?? -1;
+    if (!told || i < 0) return "gone";
+    told.splice(i, 1);
+    return "stopped";
   }
   /** As the shell: the conversation the Antigravity running in pty `id` holds open (`__omherMockAgyOwn[id]`, set by the
    *  test as that process opens it), and nothing once that program ended or is not Antigravity. */

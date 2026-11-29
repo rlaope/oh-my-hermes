@@ -13,7 +13,7 @@
 // Line 1 is the session's name (the person's, the agent's own title, a summary of the first message, else the
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { getStore, useStore } from "../state/store";
 import { CloseIcon, LiveRing, PlusIcon, Popover, TypingDots } from "../ui";
 import { busyFor, shortTime } from "../app/time";
@@ -31,6 +31,8 @@ import type { Layout } from "../terminal/layout";
 import { usePendingRequests } from "./termShare";
 import { useTermAsked } from "./termAsks";
 import { agentStateOf, stateLine, useAgentState, useAgentStatesVersion } from "./agentState";
+import { PortChips, PortMenuLines, PortStopConfirm, portMenuRows, portsWidth, stopPort, useRowPorts } from "./PortChips";
+import type { TermPort } from "./termPorts";
 import { countRender, flowing, useAnyFlowing, useTermFace } from "./termActivity";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
@@ -1378,7 +1380,7 @@ const ROW_ACTION_ID: Record<RowAction, string> = {
 
 /** Right-click menu of a session row (rowMenuItems). Placed at the pointer, inside the window. Arrow keys move,
  *  Home / End jump, Enter picks, Esc closes and gives the keyboard back to `back` (the row or cell that opened it). */
-export function SessionMenu({ at, name, actions, onPick, onDismiss, back }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null }) {
+export function SessionMenu({ at, name, actions, onPick, onDismiss, back, extra }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null; extra?: (dismiss: () => void) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -1412,6 +1414,8 @@ export function SessionMenu({ at, name, actions, onPick, onDismiss, back }: { at
         btns[to % btns.length]?.focus();
       }}
     >
+      {/* a TERMINALS row's listening ports (PortChips.tsx), above its own items */}
+      {extra?.(onDismiss)}
       {actions.map((a) => (
         <button
           key={a}
@@ -1602,6 +1606,9 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
   const [hand, setHand] = useState<{ x: number; y: number } | null>(null);
+  // the TCP ports its programs listen on (PortChips.tsx, rule 60): chips on line 2, all of them in its menu
+  const ports = useRowPorts(rec.id, rec.status === "running");
+  const [stopAsk, setStopAsk] = useState<{ p: TermPort; at: { x: number; y: number } } | null>(null);
   const actions = termItems(rec);
   // Hand to <bot> opens its card at the menu's place (a split card's cells do the same); every other item is the
   // shared row action
@@ -1672,7 +1679,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   return (
     <div
       ref={wrap}
-      className={`ss-row tr${active ? " active" : ""}${running ? " run" : ""}${menu ? " menu-open" : ""}${split ? (active ? " split-focus" : away ? " split split-away" : " split") : ""}`}
+      className={`ss-row tr${active ? " active" : ""}${running ? " run" : ""}${menu ? " menu-open" : ""}${split ? (active ? " split-focus" : away ? " split split-away" : " split") : ""}${ports.length ? " has-ports" : ""}`}
+      style={ports.length ? ({ "--ports-w": `${portsWidth(ports)}px` } as CSSProperties) : undefined}
       data-split={split ? (active ? "focused" : away ? "away" : "in") : undefined}
       data-testid={`session-${rec.id}`}
       data-status={rec.status}
@@ -1695,7 +1703,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
         if (editing) return;
         e.preventDefault();
         // counted now, not at the last render: a bot that came online since adds the Hand row
-        setMenu(menuSpot(e, wrap.current, termItems(rec).length));
+        setMenu(menuSpot(e, wrap.current, termItems(rec).length + portMenuRows(ports)));
       }}
     >
       {editing ? (
@@ -1707,12 +1715,24 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
           {body}
         </button>
       )}
+      {!editing && <PortChips ports={ports} onMore={(e) => setMenu(menuSpot(e, wrap.current, termItems(rec).length + portMenuRows(ports)))} />}
       {!editing && (
         <button type="button" className="ss-x" aria-label={t("ss.close")} title={t("ss.close")} onClick={() => onClose(rec)} data-testid="session-close">
           <CloseIcon />
         </button>
       )}
-      {menu && <SessionMenu at={menu} name={title.title} actions={actions} onPick={pick} onDismiss={() => setMenu(null)} back={opener} />}
+      {menu && (
+        <SessionMenu
+          at={menu}
+          name={title.title}
+          actions={actions}
+          onPick={pick}
+          onDismiss={() => setMenu(null)}
+          back={opener}
+          {...(ports.length ? { extra: (dismiss: () => void) => <PortMenuLines ports={ports} dismiss={dismiss} onStop={(p) => setStopAsk({ p, at: menu })} /> } : {})}
+        />
+      )}
+      {stopAsk && <PortStopConfirm at={stopAsk.at} port={stopAsk.p} stop={() => stopPort(rec.id, stopAsk.p)} back={opener} onClose={() => setStopAsk(null)} />}
       {hand && <TermHand at={hand} rec={rec} back={opener} onClose={() => setHand(null)} />}
     </div>
   );

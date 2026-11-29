@@ -88,6 +88,23 @@ RULES = (
     " second ask while one is out (for up to 30 seconds).",
     "What leaves the shell is only the turn's state (`open`, `done` or `stopped`), an API error's kind (`limit`,"
     " `auth`, `transient` or `other`) and its text on one line of at most 120 characters,",
+    # rule 60: a TERMINALS row's listening ports: one fixed read-only command, kept to the row's own processes; open on
+    # a click; stop one checked process after a confirm (2026-11-29)
+    "Settings › Terminal › Listening ports turns this off (it is on by default); while it is off the command below is"
+    " never run.",
+    "It then runs one fixed read-only command of the system's own: `lsof -nP -iTCP -sTCP:LISTEN -F pcn` on macOS and"
+    " Linux, on Linux `ss -ltnpH` when there is no `lsof`, and `netstat -ano` on Windows.",
+    "A run that has not ended after 3 seconds is stopped together with everything it started and never waited on, and"
+    " its output is read up to 1 MB, a line cut at that end dropped.",
+    "It runs when the processes in the asked terminals changed since the last run or a stop was asked, and again 2 and"
+    " 10 seconds after that (a server opens its port a moment after it starts);",
+    "A process whose name cannot be read is left out. Every other line, address and process is dropped as it is read,"
+    " and is never stored, shown or sent; the pid stays in the shell.",
+    "A click on a chip opens `http://localhost:<port>` in the system browser through rule 22's link opener, and nothing"
+    " else.",
+    "There is no `SIGKILL`, no signal to a process group and no retry, and a remembered pid is never signalled.",
+    "When any check fails nothing is sent and the menu says the program is gone. Nothing is stopped while omher is"
+    " quitting.",
     # rule 34: the status file's wait kind and the last request's outcome, never the command, the dialog's or a prompt's
     # text
     "the kind of wait, `permission` or `question`, and what came of the bot's last request (below), and nothing else of"
@@ -1118,9 +1135,13 @@ class DocPins(unittest.TestCase):
         # 59: rule 59 (a file path in a terminal's output: the one hovered path's existence, type, mode and volume read
         # by the shell, none on a terminal whose foreground tree reaches another computer; a regular file opened with
         # its default program on a Cmd/Ctrl+click, a folder or anything that could run only revealed; nothing run).
+        # 60: rule 60 (a TERMINALS row's listening ports: one fixed read-only `lsof` / `ss` / `netstat` by an absolute
+        # path, 3 s stop, 1 MB, one run for the app, run on a process change and 2 s and 10 s after it; only the row's
+        # own processes' port, loopback-or-not and executable name kept; a chip opens `http://localhost:<port>`; a
+        # confirmed stop re-reads the tree and the sockets and sends one SIGTERM / TerminateProcess to that process).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 59, len(rules))
+        self.assertTrue(6 <= len(rules) <= 60, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1238,9 +1259,10 @@ class TheOneInstaller(unittest.TestCase):
         # relay, which runs the person's own Claude Code status line command as Claude Code would (rule 17);
         # program_resume.rs `exec_command` runs, under `omher --resume-exec`, a program a TERMINALS Shell row's program
         # asked to be restarted, each element one argument and no shell (rule 55); agent_state.rs runs the allow-listed
-        # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58).
+        # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58); ports.rs runs the system's own `lsof` /
+        # `ss` / `netstat` by an absolute path, read-only, for a TERMINALS row's listening ports (rule 60).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2144,8 +2166,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # person's own `ssh` with a fixed argv (rule 31); tasks.rs runs `gh` / `glab` read-only (rule 33);
         # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17);
         # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55);
-        # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58); ports.rs runs `lsof` /
+        # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 60).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -2523,11 +2546,12 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         folder), in peers.rs (rule 31's `ssh`), in tasks.rs (rule 33's read-only `gh` / `glab`) and in claude_usage.rs
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
         55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
-        (rule 58's read-only `claude agents --json`); `spawn_command` only in sessions.rs."""
+        (rule 58's read-only `claude agents --json`) and in ports.rs (rule 60's read-only `lsof` / `ss` / `netstat`);
+        `spawn_command` only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -2896,6 +2920,44 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
             self.assertIn(word, prod, word)
         for word in ("Command::new", "kill(", "TcpStream", "reqwest"):
             self.assertNotIn(word, prod, word)
+
+    def test_terminal_ports_run_one_fixed_read_and_stop_one_checked_process(self) -> None:
+        # rule 60: the system's own lsof / ss / netstat, by an absolute path from fixed folders, no shell, 3 s stop,
+        # 1 MB; run on a process change and 2 s and 10 s after it; only the asked trees' sockets kept; a stop re-reads
+        # the tree and the sockets, then one SIGTERM (TerminateProcess on Windows), never SIGKILL or a group
+        # the code only: doc comments name what is never done (`SIGKILL`) and are not code
+        text = self._read("src-tauri", "src", "ports.rs").replace("\r\n", "\n").split("#[cfg(test)]\nmod tests", 1)[0]
+        ports = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//"))
+        self.assertEqual(ports.count("Command::new("), 1)
+        self.assertIn('Kind::Lsof => &["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"],', ports)
+        self.assertIn('Kind::Ss => &["-ltnpH"],', ports)
+        self.assertIn('Kind::Netstat => &["-ano"],', ports)
+        self.assertIn('const LSOF: [&str; 4] = ["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof", "/bin/lsof"];', ports)
+        self.assertIn('const SS: [&str; 4] = ["/usr/sbin/ss", "/usr/bin/ss", "/sbin/ss", "/bin/ss"];', ports)
+        self.assertIn("pub const RUN_TIMEOUT: Duration = Duration::from_secs(3);", ports)
+        self.assertIn("pub const OUT_MAX: u64 = 1024 * 1024;", ports)
+        self.assertIn("pub const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];", ports)
+        self.assertIn("pub const NAME_MAX: usize = 64;", ports)
+        self.assertIn("crate::session_end::may_start().ok()?;", ports)
+        self.assertIn("cmd.process_group(0);", ports)
+        self.assertIn("let tree = crate::sessions::ProcessTree::adopt(&child);", ports)
+        self.assertIn(".stdin(Stdio::null())", ports)
+        self.assertNotIn(".join()", ports)
+        # the stop: gated, the tree and the sockets read again, one SIGTERM to that pid, never omher itself
+        self.assertIn("libc::kill(pid as libc::pid_t, libc::SIGTERM)", ports)
+        self.assertIn("pid != std::process::id()", ports)
+        for word in ("SIGKILL", "killpg", "kill(-", "taskkill", '"-c"', '"/c"', "fs::write", "TcpStream", "reqwest", "spawn_command"):
+            self.assertNotIn(word, ports, word)
+        lib = self._read("src-tauri", "src", "lib.rs")
+        self.assertIn("async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports::RowPorts>, String> {", lib)
+        self.assertIn("async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {", lib)
+        # the page: the setting gates every ask, a chip opens only http://localhost:<port> through the link opener
+        page = (UI_SRC / "sessions" / "termPorts.ts").read_text(encoding="utf-8")
+        self.assertIn("if (!d.on()) {", page)
+        self.assertIn("export const PORTS_POLL_MS = 2_000;", page)
+        self.assertIn("export const portUrl = (port: number): string => `http://localhost:${port}`;", page)
+        chips = (UI_SRC / "sessions" / "PortChips.tsx").read_text(encoding="utf-8")
+        self.assertIn("void openExternal(portUrl(p.port));", chips)
 
     def test_terminal_agent_state_runs_one_fixed_read_and_writes_nothing(self) -> None:
         # rule 58: `claude agents --json` (the allow-listed claude, nothing on stdin, a 3 s stop, a 4 s cache per home)

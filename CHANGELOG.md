@@ -17,6 +17,17 @@ All notable changes will be documented here.
   (`docs/OMHER-BOUNDARY.md` rule 59; `apps/omher/src-tauri/src/file_links.rs`,
   `apps/omher/src/sessions/term/engine-file-links.ts`)
 
+- **omher: a terminal row shows the ports its programs listen on.** A dev server started in a TERMINALS row (`npm run
+  dev` on `:3000`, say) now shows as a small `:3000` chip at the end of the row's second line, with the program's
+  name in the hover text and "+N" past two; a click opens `http://localhost:3000` in the browser, and a dot marks a
+  port other computers can reach. The row's menu lists every port with a Stop, which asks first, naming the program
+  and the port; omher then checks again that this very process of that row still holds that port and asks it to end
+  (`SIGTERM`; `TerminateProcess` on Windows), or says the program is gone and stops nothing. omher reads the ports with
+  the system's own `lsof` (`ss` on Linux without it, `netstat` on Windows), one run for all rows, only while a row is
+  shown and omher is in front, and only when a row's processes changed (again 2 s and 10 s after, as a server opens
+  its port a moment late); everything outside the rows' own processes is dropped as it is read. Settings › Terminal ›
+  Listening ports turns it off, and then the tool never runs. BOUNDARY rule 60.
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow
