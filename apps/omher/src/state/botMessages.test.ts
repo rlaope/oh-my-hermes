@@ -66,6 +66,8 @@ describe("the sender's card", () => {
     expect(botAskState({ ...at, ack: "failed", reason: "runtime_unavailable" })).toBe("failed");
     expect(botAskState({ ...at, failed: true })).toBe("failed");
     expect(botAskState({ ...at, ack: "ambiguous", delivery: DID })).toBe("uncertain");
+    // Hermes marks a result with an `error` a failed step, an ambiguous one too: the ack still decides
+    expect(botAskState({ ...at, ack: "ambiguous", delivery: DID, failed: true })).toBe("uncertain");
     expect(botAskState({ ...at, ack: "queued", delivery: DID, noWake: true })).toBe("noWake");
     expect(botAskState({ ...at, result: { status: "ambiguous" } })).toBe("uncertain");
     expect(botAskState({ ...at, result: { status: "failed", reason: "runtime_offline" } })).toBe("failed");

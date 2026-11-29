@@ -709,6 +709,26 @@ class Live(unittest.TestCase):
         self.assertEqual(sent[-1], ("bot.sent", {"tool_id": "toolu_01", "status": "failed", "reason": "runtime_unavailable"}))
         self.assertEqual(conn.acked, {})
 
+    def test_a_refused_send_is_said_by_its_card_alone(self):
+        # agent/display.py `_detect_tool_failure`: a result with an `error` is a failed step (`is_error`), so rule 57's
+        # error text would repeat the card's reason in Hermes' prose for the bot
+        tmp, bridge, conn, sent = live_bridge()
+        self.addCleanup(tmp.cleanup)
+        refused = json.dumps({"reason": "runtime_unavailable", "delivery_id": DID,
+                              "error": "canonical Bot Chat target is unavailable — the message was NOT sent; it is safe to resend"})
+        amb = json.dumps({"status": "ambiguous", "delivery_id": DID, "error": "Live delivery admission could not be "
+                          "confirmed: x. Do not resend.", "evidence_file": "/tmp/hermes-dm-1/dm-x1.txt"})
+        for result in (refused, amb):
+            del sent[:]
+            self.run_frames(bridge, conn, [("tool.complete", {"tool_id": "toolu_01", "name": "message_agent", "args": ARGS,
+                                                              "is_error": True, "result": result}, None)])
+            self.assertEqual(sent[0], ("tool.end", {"tool_id": "toolu_01", "name": "message_agent", "ok": False, "ms": 0}))
+            self.assertEqual(sent[1][0], "bot.sent")
+            self.assertNotIn("NOT sent", json.dumps(sent))
+        # a peer's step end is read the same way
+        self.assertEqual(ob.peer_step_end({"tool_id": "t", "name": "message_agent", "ok": False, "ms": 1, "error": "NOT sent"}),
+                         {"tool_id": "t", "name": "message_agent", "ok": False, "ms": 1})
+
     def test_a_withdrawal_is_no_delivery(self):
         tmp, bridge, conn, sent = live_bridge()
         self.addCleanup(tmp.cleanup)

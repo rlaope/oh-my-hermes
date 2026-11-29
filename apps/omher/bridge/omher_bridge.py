@@ -6753,8 +6753,9 @@ def step_error_clip(text: str) -> tuple[str, bool]:
 
 def step_error(tool: str, p: dict) -> dict:
     """The `error` (and `error_cut`) fields of a failed step's `tool.end`, from its `tool.complete` payload `p`; empty
-    for a step that succeeded, a browser or computer step, or a result with no text."""
-    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL:
+    for a step that succeeded, a browser or computer step, a `message_agent` step (its card says how the send went, rule
+    59, and its result's prose never leaves), or a result with no text."""
+    if not p.get("is_error") or browser_quiet(tool) or tool in (COMPUTER_TOOL, BOT_TOOL):
         return {}
     raw = _step_error_text(p.get("result"))
     if not isinstance(raw, str) or not raw.strip():
@@ -6770,7 +6771,8 @@ def peer_step_end(fields: dict) -> dict:
     clipped and masked again here under the same caps."""
     out = {k: v for k, v in fields.items() if k not in ("error", "error_cut")}
     err, tool = fields.get("error"), str(fields.get("name") or "")
-    if fields.get("ok") is False and isinstance(err, str) and err.strip() and not browser_quiet(tool) and tool != COMPUTER_TOOL:
+    if (fields.get("ok") is False and isinstance(err, str) and err.strip() and not browser_quiet(tool)
+            and tool not in (COMPUTER_TOOL, BOT_TOOL)):
         text, cut = step_error_clip(err)
         if text.strip():
             out["error"] = text

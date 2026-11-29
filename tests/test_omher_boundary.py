@@ -944,7 +944,8 @@ RULES = (
     "masks secret-shaped text as the session view masks it (`mask_secrets`, over at most the last 64 KB of the result,"
     " from a line start, on the text without its colour codes, and sends no colour codes when anything was masked), and"
     " sends at most the last 400 lines and 16 KB.",
-    "A step that succeeded, a result with no text, and a browser or computer step (rule 53) carry none.",
+    "A step that succeeded, a result with no text, a browser or computer step (rule 53) and a `message_agent` step (its"
+    " card says how the send went, rule 59) carry none.",
     "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
     "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
     " and keeps it in memory with the step, on the newest 20 failed steps of a chat only (an older one says its text is"
@@ -1127,7 +1128,7 @@ class DocPins(unittest.TestCase):
         # element one argument, no shell); 56: rule 56 (CPU warning: the CPU time of the person's own processes every
         # 5 s while the switch is on, no program run, nothing killed or sent);
         # 57: rule 57 (a failed step's `tool.end` carries the masked end of the result Hermes' own `tool.complete` gave,
-        # at most 400 lines and 16 KB, none for a success, an empty result or a browser or computer step; a peer's is
+        # at most 400 lines and 16 KB, none for a success, an empty result, a browser, computer or message_agent step; a peer's is
         # clipped and masked again; drawn as elements, kept in memory only; a step block's copy writes only its text).
         # 58: rule 58 (a TERMINALS Claude Code or Codex's state from its own words: one fixed read-only
         # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
@@ -4489,7 +4490,7 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
         self.assertEqual(len(ends), 1)
         self.assertEqual({k.arg for k in ends[0].keywords}, {"tool_id", "name", "ok", "ms", None})
         self.assertEqual([ast.unparse(k.value) for k in ends[0].keywords if k.arg is None], ["step_error(tool, p)"])
-        self.assertIn("browser_quiet(tool) or tool == COMPUTER_TOOL", ast.unparse(self.fns["step_error"]))
+        self.assertIn("browser_quiet(tool) or tool in (COMPUTER_TOOL, BOT_TOOL)", ast.unparse(self.fns["step_error"]))
         # a read-only session view drops what was typed and the whole result (a screenshot, the screen's field text)
         self.assertIn("shown, res = (computer_args(shown), '')", ast.unparse(self.fns["hermes_read"]))
         # a subagent's computer_use step carries no line: Hermes' fallback preview of it is the typed text
@@ -4504,7 +4505,7 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
 
 class FailedStepErrors(unittest.TestCase):
     """Rule 57: a failed step's `tool.end` carries the masked, clipped end of the result Hermes' own `tool.complete`
-    gave the bridge, nothing for a step that succeeded or a browser or computer step; a peer's is checked again here;
+    gave the bridge, nothing for a step that succeeded or a browser, computer or message_agent step; a peer's is checked again here;
     the page draws it as elements and keeps it in memory only."""
 
     @classmethod
@@ -4528,7 +4529,7 @@ class FailedStepErrors(unittest.TestCase):
 
     def test_only_a_failed_step_that_is_no_browser_or_computer_step_carries_its_result(self) -> None:
         body = self._body("step_error")
-        self.assertTrue(body.startswith("if not p.get('is_error') or browser_quiet(tool) or tool == COMPUTER_TOOL:\n"
+        self.assertTrue(body.startswith("if not p.get('is_error') or browser_quiet(tool) or tool in (COMPUTER_TOOL, BOT_TOOL):\n"
                                         "    return {}"), body)
         # the text comes from the event's own `result`, nothing else is read for it
         self.assertIn("raw = _step_error_text(p.get('result'))", body)
@@ -4550,7 +4551,7 @@ class FailedStepErrors(unittest.TestCase):
         self.assertIn("**step_error(tool, p))", self._body("_main_event"))
         self.assertIn("fields = peer_step_end(fields)", self.src)
         peer = self._body("peer_step_end")
-        self.assertIn("(not browser_quiet(tool)) and (tool != COMPUTER_TOOL)", peer)
+        self.assertIn("(not browser_quiet(tool)) and (tool not in (COMPUTER_TOOL, BOT_TOOL))", peer)
         self.assertIn("step_error_clip(err)", peer)
 
     def test_the_page_keeps_the_text_of_the_newest_20_failed_steps_of_a_chat(self) -> None:

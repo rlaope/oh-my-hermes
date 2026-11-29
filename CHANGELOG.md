@@ -10,7 +10,8 @@ All notable changes will be documented here.
   of the bots it was meant for; sent with no reply to come; working while the teammate's turn for it runs; answered
   with the reply; or no answer, with Hermes' reason, and never "came back" for a delivery whose process failed or was
   stopped); the reply's wake is one quiet line, not a bubble of yours holding the raw notification. Only the wake of the delivery
-  process Hermes named for that send counts as its reply, so another background command cannot pose as one. The
+  process Hermes named for that send counts as its reply, so another background command cannot pose as one. A refused
+  send says why on its card only, not again as the step's error text. The
   teammate's chat shows the message as from the sending bot, with its face and an Open link only when Hermes' own
   delivery record names a bot of this computer and that bot's own Bot Chat acked that very delivery to it; otherwise
   with the name Hermes wrote. Any other background process that finished, or a batch of them, is one quiet

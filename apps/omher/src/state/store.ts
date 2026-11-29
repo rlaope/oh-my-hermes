@@ -409,9 +409,11 @@ export function botAskState(it: BotAskItem, target?: Chat): BotAskState {
     const s = it.result.status;
     return s === "settled" ? "answered" : s === "" ? "back" : s === "ambiguous" ? "uncertain" : DELIVERY_NOT_YET.has(s) ? "expired" : "failed";
   }
-  if (it.failed || it.ack === "failed") return "failed";
+  // Hermes' word on the send first: a result that may have been delivered is also a failed step (it holds an `error`)
+  if (it.ack === "failed") return "failed";
   if (it.ack === "ambiguous") return "uncertain";
   if (it.ack === "partial") return "partial";
+  if (it.failed) return "failed";
   if (it.noWake) return "noWake";
   const reached = it.delivery ? target?.items.find((i): i is BotInItem => i.kind === "botIn" && i.delivery === it.delivery) : undefined;
   if (reached && target?.turn && Math.abs(target.turn.startedAt - reached.ts * 1000) <= ASK_TURN_SLACK_MS) return "working";
