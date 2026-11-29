@@ -4,6 +4,7 @@
 // opens a terminal row there (rule 68) whose tmux runs `claude --resume <id>` in the same folder (sessions.ts `moveTo`).
 // Nothing moves without the person's click on Move. These helpers are pure.
 
+import { t } from "../i18n";
 import { needsYou, type AgentState } from "./agentState";
 import type { SessionRec } from "./agents";
 import { isUuid } from "./fgResume";
@@ -27,6 +28,92 @@ export interface MoveChecked {
 export interface MoveSent {
   cwd: string;
   bytes: number;
+}
+
+/** Why a check or a move did not go through (conv_move.rs `Refusal`): a code the page words in the person's language
+ *  ([`REFUSAL_WORDS`]), its values, the shell's English line for a code the page does not know, whether the row's
+ *  terminal had been stopped, and whether the copy may have landed there all the same. */
+export interface MoveRefusal {
+  code: string;
+  why: string;
+  folder?: string;
+  here?: string;
+  there?: string;
+  mb?: number;
+  line?: string;
+  stopped: boolean;
+  maybeThere: boolean;
+}
+
+/** What `moveTo` came to when it did not move the conversation: the reason in the person's words, whether the row's
+ *  terminal had been stopped (else nothing changed and the row still runs), and whether the copy may be there. */
+export interface MoveOutcome {
+  why: string;
+  stopped: boolean;
+  maybeThere: boolean;
+}
+
+/** A refusal from the shell (an object with a code), or anything else thrown (an error, a string): `other`, nothing
+ *  stopped, unless it says otherwise. */
+export function asRefusal(e: unknown): MoveRefusal {
+  if (e && typeof e === "object" && typeof (e as { code?: unknown }).code === "string") {
+    const o = e as Partial<MoveRefusal> & { code: string };
+    return { ...o, code: o.code, why: typeof o.why === "string" ? o.why : "", stopped: o.stopped === true, maybeThere: o.maybeThere === true };
+  }
+  return { code: "other", why: e instanceof Error ? e.message : String(e), stopped: false, maybeThere: false };
+}
+
+/** The person's words for each code the shell sends (conv_move.rs `Refusal`), with its values. */
+export const REFUSAL_WORDS: Record<string, (r: MoveRefusal) => string> = {
+  no_tmux: () => t("cmove.r.no_tmux"),
+  no_claude: () => t("cmove.r.no_claude"),
+  config_dir: () => t("cmove.r.config_dir"),
+  not_yours: () => t("cmove.r.not_yours"),
+  no_projects: () => t("cmove.r.no_projects"),
+  not_same_folder: (r) => t("cmove.r.not_same_folder", { folder: String(r.folder ?? "") }),
+  already_there: () => t("cmove.r.already_there"),
+  no_version: () => t("cmove.r.no_version"),
+  no_hash: () => t("cmove.r.no_hash"),
+  write_failed: () => t("cmove.r.write_failed"),
+  arrived_wrong: () => t("cmove.r.arrived_wrong"),
+  ssh: (r) => t("cmove.r.ssh", { line: String(r.line ?? "") }),
+  older: (r) => t("cmove.r.older", { here: String(r.here ?? ""), there: String(r.there ?? "") }),
+  no_check: () => t("cmove.r.no_check"),
+  timeout: () => t("cmove.r.timeout"),
+  unconfirmed: () => t("cmove.r.unconfirmed"),
+  not_id: () => t("cmove.r.not_id"),
+  no_file: () => t("cmove.r.no_file"),
+  two_files: () => t("cmove.r.two_files"),
+  linked: () => t("cmove.r.linked"),
+  empty: () => t("cmove.r.empty"),
+  too_big: (r) => t("cmove.r.too_big", { mb: String(r.mb ?? "") }),
+  no_cwd: () => t("cmove.r.no_cwd"),
+  bang: (r) => t("cmove.r.bang", { folder: String(r.folder ?? "") }),
+  not_posix: (r) => t("cmove.r.not_posix", { folder: String(r.folder ?? "") }),
+  odd_name: (r) => t("cmove.r.odd_name", { folder: String(r.folder ?? "") }),
+  renamed: () => t("cmove.r.renamed"),
+  no_file_version: () => t("cmove.r.no_file_version"),
+  grew: () => t("cmove.r.grew"),
+  unreadable: () => t("cmove.r.unreadable"),
+  unknown_start: () => t("cmove.r.unknown_start"),
+  other_conv: () => t("cmove.r.other_conv"),
+  list_silent: () => t("cmove.r.list_silent"),
+  list_missing: () => t("cmove.r.list_missing"),
+  now_other: () => t("cmove.r.now_other"),
+  open_silent: () => t("cmove.r.open_silent"),
+  open_here: () => t("cmove.r.open_here"),
+  not_running: () => t("cmove.r.not_running"),
+  did_not_stop: () => t("cmove.r.did_not_stop"),
+  busy: () => t("cmove.r.busy"),
+  no_ssh: () => t("cmove.r.no_ssh"),
+  not_peer: () => t("cmove.r.not_peer"),
+  no_row: () => t("cmove.r.no_row"),
+};
+
+/** Refusal `r` in the person's words: its code's sentence, else the shell's English line. */
+export function refusalText(r: MoveRefusal): string {
+  const w = REFUSAL_WORDS[r.code];
+  return w ? w(r) : r.why;
 }
 
 /** The longest folder the shell takes (conv_move.rs `FOLDER_MAX`). */

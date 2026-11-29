@@ -514,20 +514,21 @@ struct MovedConv {
 /// session's own Claude home (its account's, rule 30). Then one read-only `ssh` checks that computer (conv_move.rs
 /// `check`). Writes nothing anywhere and stops nothing.
 #[tauri::command]
-async fn move_check(shell: State<'_, Shell>, on: String, conv: String, pty: u32) -> Result<conv_move::Checked, String> {
+async fn move_check(shell: State<'_, Shell>, on: String, conv: String, pty: u32) -> Result<conv_move::Checked, conv_move::Refusal> {
     let sessions = shell.sessions.clone();
     let remote_active = shell.remote.active();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         conv_move::started_with(sessions.claude_conv(pty).as_deref(), &conv)?;
-        let seen = sessions.agent_seen(pty, "claude", &home).ok_or("this row's Claude Code is not running here; start it, then move it")?;
+        let seen = sessions.agent_seen(pty, "claude", &home).ok_or_else(|| conv_move::Refusal::new("not_running", "this row's Claude Code is not running here; start it, then move it"))?;
         let listed = agent_state::list_now(&seen.home, &seen.account_env);
         conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;
         // the same `ssh` file, by its absolute path, as a terminal row there (rterm::ssh_here)
-        conv_move::check(rterm::ssh_here()?.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::CHECK_WAIT)
+        let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;
+        conv_move::check(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::CHECK_WAIT)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| conv_move::Refusal::from(e.to_string()))?
 }
 
 /// Move, after the person confirmed the dialog (rule 70). The shell decides, failing closed on every "cannot tell":
@@ -535,29 +536,35 @@ async fn move_check(shell: State<'_, Shell>, on: String, conv: String, pty: u32)
 /// started it and by Claude Code's own list run now (conv_move.rs `bound`); the terminal is then stopped as Close stops
 /// it and waited for, so its file is complete; Claude Code's list, run again, must not show that conversation open
 /// anywhere (`not_open`); then the file is copied and checked there (`send`) from that session's own Claude home.
-/// Nothing here is deleted.
+/// Nothing here is deleted. A refusal says whether the terminal had been stopped (`stopped`): one before the stop
+/// leaves the row's Claude Code running, and the page says nothing changed.
 #[tauri::command]
-async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) -> Result<conv_move::Sent, String> {
+async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) -> Result<conv_move::Sent, conv_move::Refusal> {
     let sessions = shell.sessions.clone();
     let remote_active = shell.remote.active();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
-        let ssh = rterm::ssh_here()?;
-        let seen = sessions.agent_seen(pty, "claude", &home).ok_or("this row's Claude Code is not running here; start it, then move it")?;
+        let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;
+        let seen = sessions.agent_seen(pty, "claude", &home).ok_or_else(|| conv_move::Refusal::new("not_running", "this row's Claude Code is not running here; start it, then move it"))?;
         let listed = agent_state::list_now(&seen.home, &seen.account_env);
         conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;
+        // from here the row's terminal is stopped: every refusal says so
+        let stopped = |mut r: conv_move::Refusal| {
+            r.stopped = true;
+            r
+        };
         if !sessions.close_wait(pty, conv_move::STOP_WAIT) {
-            return Err("Claude Code here did not stop, so its conversation was not moved".into());
+            return Err(stopped(conv_move::Refusal::new("did_not_stop", "Claude Code here did not stop, so its conversation was not moved")));
         }
         let after = agent_state::list_now(&seen.home, &seen.account_env);
-        conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive)?;
+        conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive).map_err(stopped)?;
         // and again right before the file is read and once its copy landed: a `claude --resume` of it started in
         // another terminal meanwhile refuses (before) or is named (after)
         let not_open_here = || conv_move::not_open(agent_state::list_now(&seen.home, &seen.account_env).as_deref(), &conv, conv_move::pid_alive);
-        conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here)
+        conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here).map_err(stopped)
     })
     .await
-    .map_err(|e| e.to_string())?
+    .map_err(|e| conv_move::Refusal::from(e.to_string()))?
 }
 
 /// "End the session" of a row on another computer, after the person confirmed it: `tmux kill-session` on that row's

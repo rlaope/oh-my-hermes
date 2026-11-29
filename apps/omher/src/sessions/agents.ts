@@ -381,6 +381,9 @@ export interface SessionRec {
   /** Such a row opened for a conversation moved from this computer (rule 70): its Claude Code id and the folder it
    *  continues in there; its tmux runs `claude --resume` with them. Kept across restarts. */
   moved?: MovedConv;
+  /** A conversation of this row moves to another computer now (rule 70): that computer's name. Its line says so, and
+   *  Restart, Resume and a new conversation wait for the move to end. Not saved. */
+  moving?: string;
   /** Such a row's connection as it shows it (rterm.ts); not saved. */
   remote?: RemoteLink;
 }

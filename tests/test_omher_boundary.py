@@ -7465,7 +7465,13 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         "then it runs Claude Code's list once more and refuses when it shows that conversation open in a process that"
         " still runs, or does not answer;",
         "and removes it again (`rmdir`, only while empty) when this copy made it and failed,",
-        "its reason also says that the conversation may now be on that computer, to look there before continuing it here,",
+        "so it is shown as a copy that may have reached that computer, not as one that did not move: look there before"
+        " pressing Restart here,",
+        "the shell sends a fixed code with the values it needs",
+        "and the page words the code in the person's language, the shell's English line standing only for a code the page"
+        " does not know.",
+        "While the move runs the row here says it is moving to that computer, and its Restart and Resume start nothing;",
+        "a refusal before the shell stopped the row's terminal leaves the row running with nothing changed;",
         "never resumes the conversation twice while that tmux session lives;",
         "it runs it again right before it reads the file (the check there can take its 30 seconds: a refusal then sends"
         " nothing) and once more after the copy landed, before the move counts as done,",
@@ -7548,8 +7554,8 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertLess(send.index("Moving::take()?"), send.index("check(program"))
         # the hash first, then rule 68's look, then the one stream; a failure once it streamed says it may be there now
         order = ["sha256_of(open_plain(&here.file)?)?", "crate::rterm::looked(program, args, crate::rterm::LOOK_WAIT.min(wait))?",
-                 "match run_ssh(program, &args, Some(file), wait) {", "Err(e) if e == TIMED_OUT => return Err(may_be_there(&e)),",
-                 "if matches!(code, Some(255) | None) {", 'return Err(may_be_there("that computer did not confirm the copy"));']
+                 "match run_ssh(program, &args, Some(file), wait) {", "Err(e) if e == TIMED_OUT => return Err(may_be_there(Refusal::new(\"timeout\", e))),",
+                 "if matches!(code, Some(255) | None) {", 'return Err(may_be_there(Refusal::new("unconfirmed", "that computer did not confirm the copy")));']
         self.assertEqual([send.index(x) for x in order], sorted(send.index(x) for x in order))
         # nothing on this computer is written or removed
         for word in ("fs::write", "remove_file", "remove_dir", "rename(", "create_dir", "File::create", "set_len"):
@@ -7596,8 +7602,8 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
                  "conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;",
                  "sessions.close_wait(pty, conv_move::STOP_WAIT)",
                  "let after = agent_state::list_now(&seen.home, &seen.account_env);",
-                 "conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive)?;",
-                 "conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here)"]
+                 "conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive).map_err(stopped)?;",
+                 "conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here).map_err(stopped)"]
         self.assertEqual([body.index(x) for x in order], sorted(body.index(x) for x in order))
         self.assertNotIn("listed_now", body)
         # and right before the file is read and after the copy landed (review S-R1)
@@ -7605,20 +7611,25 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         send_fn = self._fn(self.rs, "pub fn send(")
         steps = ["check(program, home, remote_active, on, root, id, CHECK_WAIT.min(wait))?;", "not_open_here()?;",
                  "sha256_of(open_plain(&here.file)?)?", "match run_ssh(program, &args, Some(file), wait) {",
-                 "not_open_here().map_err(|why| may_be_there(&why))?;", "Ok(Sent { cwd: here.cwd, bytes })"]
+                 "not_open_here().map_err(may_be_there)?;", "Ok(Sent { cwd: here.cwd, bytes })"]
         self.assertEqual([send_fn.index(x) for x in steps], sorted(send_fn.index(x) for x in steps))
         # every "cannot tell" refuses
         bound = self._fn(self.rs, "pub fn bound(")
-        self.assertIn("let listed = listed.ok_or(", bound)
+        self.assertIn("let listed = listed.ok_or_else(", bound)
         self.assertIn("if mine.is_empty() {", bound)
-        self.assertIn("let listed = listed.ok_or(", self._fn(self.rs, "pub fn not_open("))
+        self.assertIn("let listed = listed.ok_or_else(", self._fn(self.rs, "pub fn not_open("))
         start = self._fn(self.lib, "async fn rterm_start(")
         self.assertIn("conv_move::prepare(&ssh, &home, remote_active, &on, &link, &m.cwd, &m.conv, rterm::LOOK_WAIT)?", start)
         # the same `ssh` file as rule 68's rows, by its absolute path, for the check, the copy and the start there;
         # found before the row here is stopped
         self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", start)
-        self.assertIn("conv_move::check(rterm::ssh_here()?.as_os_str(),", self._fn(self.lib, "async fn move_check("))
-        self.assertLess(body.index("let ssh = rterm::ssh_here()?;"), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
+        self.assertIn('let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;', self._fn(self.lib, "async fn move_check("))
+        self.assertIn("conv_move::check(ssh.as_os_str(),", self._fn(self.lib, "async fn move_check("))
+        self.assertLess(body.index('let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;'), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
+        # every refusal after the stop says the row's terminal was stopped (review M7); none before it does
+        self.assertLess(body.index("conv_move::bound("), body.index("let stopped = |mut r: conv_move::Refusal|"))
+        self.assertLess(body.index("let stopped = |mut r: conv_move::Refusal|"), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
+        self.assertIn("r.stopped = true;", body)
         self.assertIn("conv_move::send(ssh.as_os_str(),", body)
 
     def test_the_page_offers_it_behind_a_switch_on_the_persons_click_only(self) -> None:

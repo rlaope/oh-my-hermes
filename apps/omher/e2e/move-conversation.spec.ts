@@ -43,9 +43,10 @@ const calls = (page: Page, op: string) => page.evaluate((o) => ((window as unkno
 const row = (page: Page, id: string) => page.getByTestId(`session-${id}`);
 const CWD = "/Users/demo/web-app";
 
-async function open(page: Page, o: { refuse?: string; fail?: string; off?: boolean } = {}) {
+type Refusal = { code: string; why?: string; folder?: string; stopped?: boolean; maybeThere?: boolean };
+async function open(page: Page, o: { refuse?: string | Refusal; fail?: string | Refusal; off?: boolean; moveMs?: number } = {}) {
   await page.addInitScript(
-    ([refuse, fail, off, cwd]) => {
+    ([refuse, fail, off, cwd, moveMs]) => {
       if (!sessionStorage.getItem("__kept")) {
         for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.term.folders", "omher.term", "omher.splits"]) localStorage.removeItem(k);
         localStorage.setItem("omher.mockPeers", JSON.stringify([{ id: "mini", label: "Mac mini", host: "demo@mini" }]));
@@ -57,11 +58,12 @@ async function open(page: Page, o: { refuse?: string; fail?: string; off?: boole
       w.__omherMockMoveCwd = cwd;
       if (refuse) w.__omherMockMoveRefuse = { mini: refuse };
       if (fail) w.__omherMockMoveFail = { mini: fail };
+      if (moveMs) w.__omherMockMoveMs = moveMs;
       // after a reload that stands for Restart to update: the link ids the shell's keeper gave back (rule 69)
       const kept = sessionStorage.getItem("__keptLinks");
       if (kept) w.__OMHER_KEPT__ = JSON.parse(kept);
     },
-    [o.refuse ?? null, o.fail ?? null, !!o.off, CWD] as const,
+    [o.refuse ?? null, o.fail ?? null, !!o.off, CWD, o.moveMs ?? 0] as const,
   );
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toBeVisible();
@@ -155,12 +157,15 @@ test("Move is held while Claude Code works, then stops the row here and continue
 });
 
 test("a check that refuses offers no Move and moves nothing", async ({ page }) => {
-  await open(page, { refuse: "/Users/demo/web-app is not a folder on that computer at that same path" });
+  await open(page, { refuse: { code: "not_same_folder", folder: CWD, why: "/Users/demo/web-app is not a folder on that computer at that same path" } });
   const a = await claudeRow(page);
   await (await menuOf(page, a.id)).getByTestId("session-move").click();
   const dialog = page.getByTestId("cmove-dialog");
   await expect(dialog).toHaveAttribute("data-step", "refused");
-  await expect(dialog.getByTestId("cmove-why")).toHaveText("Cannot move it to Mac mini: /Users/demo/web-app is not a folder on that computer at that same path");
+  // the shell's code, in the person's words (the English line is only the fallback for a code the page does not know)
+  await expect(dialog.getByTestId("cmove-why")).toHaveText(
+    "Not moved to Mac mini; nothing changed. The folder /Users/demo/web-app is not there at that same path. Clone or move the project to that path there first.",
+  );
   await expect(dialog.getByTestId("cmove-yes")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(dialog).toHaveCount(0);
@@ -168,17 +173,22 @@ test("a check that refuses offers no Move and moves nothing", async ({ page }) =
 });
 
 test("a copy that fails leaves the row here ended with why, nothing there, and Restart continues it here", async ({ page }) => {
-  await open(page, { fail: "the copy on that computer did not match this file (its size or hash); nothing of it was kept there" });
+  await open(page, { fail: { code: "arrived_wrong", why: "the copy on that computer did not match this file (its size or hash); nothing of it was kept there" } });
   const a = await claudeRow(page);
   await (await menuOf(page, a.id)).getByTestId("session-move").click();
   const dialog = page.getByTestId("cmove-dialog");
   await dialog.getByTestId("cmove-yes").click();
   await expect(dialog).toHaveAttribute("data-step", "failed");
-  await expect(dialog.getByTestId("cmove-why")).toContainText("Not moved: the copy on that computer did not match this file");
-  await dialog.getByTestId("cmove-cancel").click();
+  await expect(dialog.getByTestId("cmove-why")).toHaveText(
+    "Not moved to Mac mini. The copy there did not match this file; nothing of it was kept there. The row here is stopped; Restart continues it here.",
+  );
+  // the keyboard is on the card again: Esc closes it, and goes back to the row
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(row(page, a.id).locator(".ss-open")).toBeFocused();
   const r = (await list(page)).find((x) => x.id === a.id)!;
   expect(r.status).toBe("exited");
-  expect(r.error).toContain("Not moved to the other computer: the copy on that computer did not match");
+  expect(r.error).toBe("Not moved to Mac mini: The copy there did not match this file; nothing of it was kept there.");
   expect(r.agentSession).toBe(a.conv);
   // an ended row offers no move: the shell ties a move to a running terminal
   const ended = await menuOf(page, a.id);
@@ -228,9 +238,76 @@ test("a row kept running across an update cannot be moved until it is restarted,
   const dialog = page.getByTestId("cmove-dialog");
   await expect(dialog).toHaveAttribute("data-step", "refused");
   await expect(dialog.getByTestId("cmove-why")).toHaveText(
-    "Cannot move it to Mac mini: This row kept running across the update, so omher cannot tell which conversation it holds. Restart the row, then move it.",
+    "Not moved to Mac mini; nothing changed. This row kept running across the update, so omher cannot tell which conversation it holds. Restart the row, then move it.",
   );
   await expect(dialog.getByTestId("cmove-yes")).toHaveCount(0);
   // the shell was not even asked
   expect(await calls(page, "move.check")).toHaveLength(0);
+});
+
+test("Restart during a move starts nothing here; the row says it is moving and only the move decides how it ends", async ({ page }) => {
+  await open(page, { moveMs: 6_000 });
+  const b = await claudeRow(page);
+  const a = await claudeRow(page);
+  await (await menuOf(page, a.id)).getByTestId("session-move").click();
+  const dialog = page.getByTestId("cmove-dialog");
+  await dialog.getByTestId("cmove-yes").click();
+  await expect(dialog).toHaveAttribute("data-step", "moving");
+  await expect(row(page, a.id).getByTestId("term-line")).toHaveText("Moving to Mac mini…");
+  expect((await list(page)).find((r) => r.id === a.id)?.status).not.toBe("exited");
+  const starts = (await calls(page, "start")).length;
+  // Restart and Resume while it moves: nothing is started here
+  await page.evaluate((i) => {
+    const s = (window as unknown as { __omherSessions: { restart(id: string): Promise<void>; resume(id: string): Promise<void> } }).__omherSessions;
+    void s.restart(i);
+    void s.resume(i);
+  }, a.id);
+  // another row's "Continue on another computer…" opens no second card while it runs
+  // (the card may cover b's row: the menu is opened and picked by its events, as a person's click would reach them)
+  const box = (await row(page, b.id).boundingBox())!;
+  await row(page, b.id).dispatchEvent("contextmenu", { clientX: box.x + 20, clientY: box.y + 8, button: 2 });
+  await page.getByTestId("session-row-menu").getByTestId("session-move").dispatchEvent("click");
+  await expect(page.getByTestId("cmove-dialog")).toHaveCount(1);
+  await expect(dialog).toHaveAttribute("data-step", "moving");
+  // the move ends: the row there opens, the row here closes, nothing was started here meanwhile
+  await expect(dialog).toHaveCount(0, { timeout: 15_000 });
+  await expect(row(page, a.id)).toHaveCount(0);
+  await expect.poll(async () => (await calls(page, "rterm.start")).length).toBe(1);
+  expect((await calls(page, "start")).length).toBe(starts);
+});
+
+test("a refusal before the row was stopped leaves it running with nothing changed", async ({ page }) => {
+  await open(page, { fail: { code: "now_other", stopped: false, why: "this row's Claude Code now holds another conversation (after /clear or /resume)" } });
+  const a = await claudeRow(page);
+  await (await menuOf(page, a.id)).getByTestId("session-move").click();
+  const dialog = page.getByTestId("cmove-dialog");
+  await dialog.getByTestId("cmove-yes").click();
+  await expect(dialog).toHaveAttribute("data-step", "refused");
+  await expect(dialog.getByTestId("cmove-why")).toHaveText(
+    "Not moved to Mac mini; nothing changed. This row's Claude Code now holds another conversation (after /clear or /resume).",
+  );
+  const r = (await list(page)).find((x) => x.id === a.id)!;
+  expect(r.status).toBe("running");
+  expect(r.error).toBeUndefined();
+  // its terminal was neither stopped nor closed here, and it still takes keys
+  expect((await calls(page, "close")).filter((c) => c.id === a.pty)).toHaveLength(0);
+  await page.keyboard.press("Escape");
+  await page.locator(`[data-testid="terminal"][data-session="${a.id}"] .xterm-helper-textarea`).focus();
+  await page.keyboard.type("hi");
+  await expect.poll(async () => (await calls(page, "write")).filter((c) => c.id === a.pty).length).toBeGreaterThan(0);
+});
+
+test("a copy that may have landed says to look there before Restart here, not that it did not move", async ({ page }) => {
+  await open(page, { fail: { code: "unconfirmed", stopped: true, maybeThere: true, why: "that computer did not confirm the copy; the conversation may now be on that computer" } });
+  const a = await claudeRow(page);
+  await (await menuOf(page, a.id)).getByTestId("session-move").click();
+  const dialog = page.getByTestId("cmove-dialog");
+  await dialog.getByTestId("cmove-yes").click();
+  await expect(dialog).toHaveAttribute("data-step", "failed");
+  await expect(dialog.getByTestId("cmove-why")).toHaveText(
+    "The copy may have reached Mac mini. That computer did not confirm the copy. Look there before you press Restart here: continuing in both places makes two separate conversations.",
+  );
+  const r = (await list(page)).find((x) => x.id === a.id)!;
+  expect(r.status).toBe("exited");
+  expect(r.error).toBe("May have been copied to Mac mini: look there before Restart here. That computer did not confirm the copy.");
 });

@@ -1669,6 +1669,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const tick = useRemoteTick(remoteRow && rec.remote?.state === "waiting");
   const link = remoteRow ? remoteStateLine(rec, Math.max(now, tick)) : "";
   if (link) activity.line = link;
+  // its conversation is moving to another computer (rule 70)
+  if (rec.moving) activity.line = t("cmove.movingTo", { computer: rec.moving });
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
   const [hand, setHand] = useState<{ x: number; y: number } | null>(null);
@@ -1678,7 +1680,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const actions = termItems(rec);
   // Hand to <bot> opens its card at the menu's place (a split card's cells do the same); every other item is the
   // shared row action
-  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu, opener) : a === "move" ? askMoveConv(rec, menu) : termRowAct(rec, a, () => setEditing(true), onClose));
+  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu, opener) : a === "move" ? askMoveConv(rec, menu, opener) : termRowAct(rec, a, () => setEditing(true), onClose));
   // the row's face: the keyboard goes back to it when its menu or Hand card closes
   const opener = () => wrap.current?.querySelector<HTMLElement>(".ss-open") ?? null;
   const endEdit = (name: string | null | undefined) => {
