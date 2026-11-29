@@ -355,6 +355,15 @@ fn write_private(path: &Path, bytes: &[u8]) -> Option<()> {
     Some(())
 }
 
+/// The exception line of PSReadLine's own failure report ("Oops, something went wrong" ... "### Exception") in a
+/// terminal's output, for a test's failure message: when PSReadLine cannot start, PowerShell has no `C` and `D`.
+#[cfg(test)]
+pub(crate) fn psreadline_failure(out: &str) -> Option<String> {
+    let at = out.find("### Exception")?;
+    let line = out[at..].lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with("###"))?;
+    Some(line.chars().take(400).collect())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -489,6 +498,14 @@ mod tests {
         }
         // a file that is no bash program, or none at all
         assert_eq!(bash_version(Path::new("/nonexistent/bash")), None);
+    }
+
+    /// PSReadLine's own failure report is named in a test's failure message.
+    #[test]
+    fn a_psreadline_failure_is_named() {
+        let out = "P> \r\r\nOops, something went wrong.\r\r\n### Exception\r\r\n\r\r\nSystem.IO.IOException: The system cannot open the device or file specified. : 'PSReadLineHistoryFile_1'.\r\n   at System.Threading.Mutex.CreateMutexCore()\r\n";
+        assert_eq!(psreadline_failure(out).as_deref(), Some("System.IO.IOException: The system cannot open the device or file specified. : 'PSReadLineHistoryFile_1'."));
+        assert_eq!(psreadline_failure("P> \x1b]133;B\x07"), None);
     }
 
     /// A system-wide zshenv that names ZDOTDIR keeps zsh out (review N3); which files are looked at (macOS and Linux:
@@ -821,7 +838,8 @@ mod tests {
                 }
                 std::thread::sleep(std::time::Duration::from_millis(20));
             }
-            panic!("no {what} in {:?}\nprocesses on the terminal:\n{}", self.text(), self.processes());
+            let text = self.text();
+            panic!("no {what}{} in {text:?}\nprocesses on the terminal:\n{}", psreadline_failure(&text).map(|e| format!(" (PSReadLine failed: {e})")).unwrap_or_default(), self.processes());
         }
 
         /// What runs on this terminal, with each process's command line as the system shows it (`ps`), so a failure
@@ -912,6 +930,12 @@ mod tests {
     #[cfg(unix)]
     fn env_for(home: &Path, plan: &Plan, extra: &[(&str, &str)]) -> Vec<(String, OsString)> {
         let mut env: Vec<(String, OsString)> = [("HOME", home.as_os_str()), ("PATH", "/usr/bin:/bin".as_ref()), ("TERM", "xterm-256color".as_ref())].iter().map(|(k, v)| (k.to_string(), v.to_os_string())).collect();
+        // the temporary folder the session gives every program, as omher's own start passes it on (macOS's launchd sets
+        // it for an app): without it .NET's named mutexes on macOS have no folder, and PSReadLine fails to start
+        // (CI macOS, PowerShell 7.6.10: `lstat("")` creating `PSReadLineHistoryFile_<n>`)
+        if let Some(tmp) = std::env::var_os("TMPDIR").filter(|t| !t.is_empty()) {
+            env.push(("TMPDIR".to_string(), tmp));
+        }
         env.extend(extra.iter().map(|(k, v)| (k.to_string(), OsString::from(v))));
         for (k, v) in &plan.set {
             env.retain(|(e, _)| e != k);
@@ -1190,7 +1214,8 @@ mod tests {
         let out = t.text();
         let want_marks = ["A", "B", "C", "D0", "A", "B", "C", "D1", "A", "B", "A", "B", "C", "D0", "A", "B", "C", "D0", "A", "B"];
         let ps = t.processes();
-        assert_eq!(marks(&out), want_marks, "{out:?}\nprocesses on the terminal:\n{ps}");
+        let failed = psreadline_failure(&out).map(|e| format!("PSReadLine failed: {e}\n")).unwrap_or_default();
+        assert_eq!(marks(&out), want_marks, "{failed}{out:?}\nprocesses on the terminal:\n{ps}");
         assert_eq!(folders(&out).first(), Some(&osc7_of(&home)), "{ps}");
         // the person's prompt drew each prompt, and saw `false` fail
         assert!(out.contains("\x1b]133;A\x07E> \x1b]133;B\x07"), "{out:?}\n{ps}");
