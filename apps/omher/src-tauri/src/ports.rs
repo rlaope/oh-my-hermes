@@ -115,7 +115,8 @@ pub fn parse_lsof(out: &[u8]) -> Vec<Sock> {
 }
 
 /// `ss -ltnpH`: `LISTEN <recv-q> <send-q> <local> <peer> users:(("name",pid=N,fd=M),...)`, one socket per line and
-/// every process that holds it in its `users:` part. A line with no `users:` (another user's socket) is passed over.
+/// every process that holds it in its `users:` part ([`ss_user`]). A line with no `users:` (another user's socket) is
+/// passed over.
 pub fn parse_ss(out: &[u8]) -> Vec<Sock> {
     let mut socks = Vec::new();
     for line in whole_lines(out) {
@@ -125,23 +126,30 @@ pub fn parse_ss(out: &[u8]) -> Vec<Sock> {
             continue;
         }
         let Some((port, wide)) = address(f[3]) else { continue };
-        let Some(at) = text.find("users:((") else { continue };
-        let mut rest = &text[at + "users:(".len()..];
-        while let Some(open) = rest.find("(\"") {
-            rest = &rest[open + 2..];
-            let Some(close) = rest.find("\",pid=") else { break };
-            let name = clean_name(&rest[..close]);
-            rest = &rest[close + "\",pid=".len()..];
-            let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
-            if let Ok(pid) = rest[..digits].parse::<u32>() {
+        let Some(at) = text.find("users:((").map(|a| a + "users:((".len()) else { continue };
+        let Some(end) = text.rfind("))").filter(|e| *e >= at) else { continue };
+        for entry in text[at..end].split("),(") {
+            if let Some((name, pid)) = ss_user(entry) {
                 if pid > 1 {
                     socks.push(Sock { pid, port, wide, name });
                 }
             }
-            rest = &rest[digits..];
         }
     }
     socks
+}
+
+/// One holder in `ss`'s `users:` part, `"name",pid=N,fd=M`: its pid is the one of the last `",pid=N,fd=M` that ends
+/// the entry, so a program whose name holds `",pid=` or `,fd=` (`ss` prints a name as it is) cannot put another pid in
+/// its place; anything else in that shape is no holder.
+fn ss_user(entry: &str) -> Option<(Option<String>, u32)> {
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    let (head, fd) = entry.strip_prefix('"')?.rsplit_once(",fd=")?;
+    let (name, pid) = head.rsplit_once("\",pid=")?;
+    if !digits(fd) || !digits(pid) {
+        return None;
+    }
+    Some((clean_name(name), pid.parse().ok()?))
 }
 
 /// `netstat -ano`: `TCP <local> <foreign> <state> <pid>`. A listening socket has no remote end (`0.0.0.0:0`,
@@ -219,10 +227,11 @@ fn tool() -> Option<&'static (Kind, PathBuf)> {
     TOOL.get_or_init(|| pick_tool(std::env::consts::OS, &|p| p.is_file(), std::env::var("SystemRoot").ok().as_deref())).as_ref()
 }
 
-/// Run `path` with `args` once and return its output; `None` for any failure. Nothing on stdin, stderr dropped, its
-/// own process group (a Job Object on Windows: `ProcessTree`). Its output is read on a thread of its own and taken
-/// through a channel, so nothing here waits on the pipe itself: past [`RUN_TIMEOUT`], or when it ended but something it
-/// started still holds its output open, everything it started is stopped and never waited on. `lsof` ends with 1 when
+/// Run `path` with `args` once and return its output, its first [`OUT_MAX`] bytes (the rest is read and dropped);
+/// `None` for any failure. Nothing on stdin, stderr dropped, its own process group (a Job Object on Windows:
+/// `ProcessTree`). Its output is read on a thread of its own and taken through a channel, so nothing here waits on the
+/// pipe itself: past [`RUN_TIMEOUT`], or when it ended but something it started still holds its output open, everything
+/// it started is stopped and the ask goes on without its output (the tool's own end is collected after the stop). `lsof` ends with 1 when
 /// it found no socket, which is an answer, not a failure.
 fn run(path: &Path, args: &[&str], lsof: bool) -> Option<Vec<u8>> {
     crate::session_end::may_start().ok()?; // nothing new starts while omher is quitting (session_end.rs)
@@ -248,8 +257,11 @@ fn run(path: &Path, args: &[&str], lsof: bool) -> Option<Vec<u8>> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || {
         let mut b = Vec::new();
-        if let Some(so) = so {
-            let _ = so.take(OUT_MAX).read_to_end(&mut b);
+        if let Some(mut so) = so {
+            let _ = Read::by_ref(&mut so).take(OUT_MAX).read_to_end(&mut b);
+            // the rest is read and dropped, so a tool with more to say ends as it would (not on a closed pipe) and
+            // what was kept is parsed, its cut last line left out
+            let _ = std::io::copy(&mut so, &mut std::io::sink());
         }
         let _ = tx.send(b);
     });
@@ -421,26 +433,28 @@ pub enum Stop {
     Gone,
 }
 
-/// The process to stop: in `tree`, holding `port` in `socks` (read just now), named `name`, never omher itself; the
-/// one nearest the row's program when several do.
-fn pick_stop(socks: &[Sock], tree: &[u32], port: u16, name: &str, name_of: &dyn Fn(u32) -> Option<String>) -> Option<u32> {
+/// The process to stop and the creation time the tree walk read for it: in `tree`, holding `port` in `socks` (read just
+/// now), named `name`, never omher itself; the one nearest the row's program when several do.
+fn pick_stop(socks: &[Sock], tree: &[(u32, Option<u64>)], port: u16, name: &str, name_of: &dyn Fn(u32) -> Option<String>) -> Option<(u32, Option<u64>)> {
     socks
         .iter()
         .filter(|s| s.port == port && s.pid > 1 && s.pid != std::process::id())
-        .filter_map(|s| tree.iter().position(|p| *p == s.pid).map(|i| (i, s)))
+        .filter_map(|s| tree.iter().position(|(p, _)| *p == s.pid).map(|i| (i, s)))
         .filter(|(_, s)| name_for(s, name_of).as_deref() == Some(name))
         .min_by_key(|(i, _)| *i)
-        .map(|(_, s)| s.pid)
+        .map(|(i, s)| (s.pid, tree[i].1))
 }
 
-/// Stop the program of row `pty` that holds `port`, named `name`, on the person's confirm.
-pub fn stop(pty: u32, port: u16, name: &str, tree_of: &dyn Fn(u32) -> Option<Vec<u32>>) -> Result<Stop, String> {
+/// Stop the program of row `pty` that holds `port`, named `name`, on the person's confirm. `tree_of` walks the row's
+/// tree with each process's creation time ([`crate::fg::walked_tree`]).
+pub fn stop(pty: u32, port: u16, name: &str, tree_of: &dyn Fn(u32) -> Option<Vec<(u32, Option<u64>)>>) -> Result<Stop, String> {
     stop_with(shared(), pty, port, name, tree_of, &read_now, &crate::fg::exe_name, &signal)
 }
 
 /// [`stop`] with the memo, the tool's run, the name read and the signal passed in (a test's stand in). The tree is
-/// walked and the tool run after this stop has the one run (a poll's run ends first), right before the signal.
-fn stop_with(sh: &Shared, pty: u32, port: u16, name: &str, tree_of: &dyn Fn(u32) -> Option<Vec<u32>>, read: &dyn Fn() -> Option<Vec<Sock>>, name_of: &dyn Fn(u32) -> Option<String>, send: &dyn Fn(u32) -> Result<Stop, String>) -> Result<Stop, String> {
+/// walked and the tool run after this stop has the one run (a poll's run ends first), right before the signal; the
+/// signal gets the creation time that walk read for the process.
+fn stop_with(sh: &Shared, pty: u32, port: u16, name: &str, tree_of: &dyn Fn(u32) -> Option<Vec<(u32, Option<u64>)>>, read: &dyn Fn() -> Option<Vec<Sock>>, name_of: &dyn Fn(u32) -> Option<String>, send: &dyn Fn(u32, Option<u64>) -> Result<Stop, String>) -> Result<Stop, String> {
     crate::session_end::may_start()?; // nothing is stopped while omher is quitting
     let _run = sh.run.lock().unwrap_or_else(PoisonError::into_inner);
     // a stop counts as a change: the next ask reads the ports again, and 2 s and 10 s after it
@@ -448,14 +462,15 @@ fn stop_with(sh: &Shared, pty: u32, port: u16, name: &str, tree_of: &dyn Fn(u32)
     let Some(tree) = tree_of(pty) else { return Ok(Stop::Gone) };
     let socks = read().ok_or("the listening ports could not be read")?;
     match pick_stop(&socks, &tree, port, name, name_of) {
-        Some(pid) => send(pid),
+        Some((pid, born)) => send(pid, born),
         None => Ok(Stop::Gone),
     }
 }
 
-/// `SIGTERM` to `pid` alone (no process group, no `SIGKILL` after it).
+/// `SIGTERM` to `pid` alone (no process group, no `SIGKILL` after it). macOS and Linux do not reuse a pid within the
+/// moment between the check and the signal the way Windows does: the walk's creation time is not needed here.
 #[cfg(unix)]
-fn signal(pid: u32) -> Result<Stop, String> {
+fn signal(pid: u32, _born: Option<u64>) -> Result<Stop, String> {
     if unsafe { libc::kill(pid as libc::pid_t, libc::SIGTERM) } == 0 {
         return Ok(Stop::Stopped);
     }
@@ -467,12 +482,18 @@ fn signal(pid: u32) -> Result<Stop, String> {
     }
 }
 
+/// Whether the process a handle was opened on is the one the tree walk saw: both creation times known and equal. A
+/// time the walk could not read is no match (nothing is ended then).
+#[cfg(any(windows, test))]
+fn same_birth(opened: Option<u64>, walked: Option<u64>) -> bool {
+    matches!((opened, walked), (Some(a), Some(b)) if a == b)
+}
+
 /// `TerminateProcess` on `pid` alone: Windows has no `SIGTERM`, and a console's Ctrl+C would reach every process of
-/// that terminal (the shell too). The handle's process must have the creation time read just before, so a pid that
-/// ended and went to another process in between is never ended.
+/// that terminal (the shell too). The opened handle's process must have the creation time the stop's own tree walk
+/// read (`born`), so a pid that ended and went to another process since that walk is never ended.
 #[cfg(windows)]
-fn signal(pid: u32) -> Result<Stop, String> {
-    let Some(born) = crate::fg::created(pid) else { return Ok(Stop::Gone) };
+fn signal(pid: u32, born: Option<u64>) -> Result<Stop, String> {
     win::terminate(pid, born)
 }
 
@@ -500,14 +521,18 @@ mod win {
         fn CloseHandle(h: Handle) -> i32;
     }
 
-    pub(super) fn terminate(pid: u32, born: u64) -> Result<Stop, String> {
+    pub(super) fn terminate(pid: u32, born: Option<u64>) -> Result<Stop, String> {
+        if born.is_none() {
+            return Ok(Stop::Gone);
+        }
         unsafe {
             let h = OpenProcess(TERMINATE | QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
                 return Ok(Stop::Gone);
             }
             let mut t = [FileTime::default(); 4];
-            let same = GetProcessTimes(h, &mut t[0], &mut t[1], &mut t[2], &mut t[3]) != 0 && (((t[0].high as u64) << 32) | t[0].low as u64) == born;
+            let opened = (GetProcessTimes(h, &mut t[0], &mut t[1], &mut t[2], &mut t[3]) != 0).then(|| ((t[0].high as u64) << 32) | t[0].low as u64);
+            let same = super::same_birth(opened, born);
             let out = if !same {
                 Ok(Stop::Gone)
             } else if TerminateProcess(h, 1) == 0 {
@@ -579,6 +604,12 @@ mod tests {
         // a header (an older ss without -H), garbage, and a line cut by the cap
         let odd = "State Recv-Q Send-Q Local Address:Port Peer Address:Port Process\nLISTEN x\nLISTEN 0 1 *:7000 *:* users:((\"a\",pid=x,fd=1))\nLISTEN 0 1 *:7001 *:* users:((\"b\",pid=6001,fd=1))\nLISTEN 0 1 *:7002 *:* users:((\"c\",pid=60";
         assert_eq!(parse_ss(odd.as_bytes()), vec![sock(6001, 7001, true, Some("b"))]);
+        // a name that holds `",pid=N,fd=M` cannot forge a pid: the holder is the one that ends the entry
+        let forged = "LISTEN 0 1 *:7100 *:* users:((\"\",pid=42,fd=1\",pid=5200,fd=7))\nLISTEN 0 1 *:7101 *:* users:((\"x\",pid=5300,fd=3),(\"y\",pid=43\",pid=5301,fd=4))\n";
+        assert_eq!(parse_ss(forged.as_bytes()), vec![sock(5200, 7100, true, Some("\",pid=42,fd=1")), sock(5300, 7101, true, Some("x")), sock(5301, 7101, true, Some("y\",pid=43"))]);
+        // one that also holds the separator `),(` still yields no made-up pid
+        let split = "LISTEN 0 1 *:7102 *:* users:((\"a),(\"b\",pid=44,fd=1\",pid=5400,fd=2))\n";
+        assert!(parse_ss(split.as_bytes()).iter().all(|s| s.pid != 44), "{:?}", parse_ss(split.as_bytes()));
     }
 
     #[test]
@@ -727,31 +758,44 @@ mod tests {
     fn a_stop_goes_only_to_the_checked_holder_of_the_port() {
         let sh = Shared::default();
         let socks = vec![sock(21, 3000, true, Some("node")), sock(22, 3000, true, Some("node")), sock(23, 8000, false, Some("python3")), sock(std::process::id(), 4000, false, Some("omher"))];
-        let tree = vec![20, 21, 22, 23, std::process::id()];
+        // the walk's creation times (Windows reads them; a stop there must match its handle to the time of this walk)
+        let tree = vec![(20, Some(200)), (21, Some(210)), (22, Some(220)), (23, None), (std::process::id(), Some(1))];
         let tree_of = |p: u32| (p == 1).then(|| tree.clone());
         let sent = std::cell::RefCell::new(Vec::new());
-        let send = |pid: u32| {
-            sent.borrow_mut().push(pid);
+        let send = |pid: u32, born: Option<u64>| {
+            sent.borrow_mut().push((pid, born));
             Ok(Stop::Stopped)
         };
         let read = || Some(socks.clone());
         let stop = |pty, port, name: &str| stop_with(&sh, pty, port, name, &tree_of, &read, &|_| None, &send);
         // the holder nearest the row's program
         assert_eq!(stop(1, 3000, "node"), Ok(Stop::Stopped));
-        assert_eq!(*sent.borrow(), vec![21]);
+        // with the creation time this stop's own walk read for it, not one read again later
+        assert_eq!(*sent.borrow(), vec![(21, Some(210))]);
         // another row's tree, another name, a port nobody holds now, omher's own process: nothing is sent
         assert_eq!(stop(2, 3000, "node"), Ok(Stop::Gone));
         assert_eq!(stop(1, 3000, "python3"), Ok(Stop::Gone));
         assert_eq!(stop(1, 3001, "node"), Ok(Stop::Gone));
         assert_eq!(stop(1, 4000, "omher"), Ok(Stop::Gone));
-        assert_eq!(*sent.borrow(), vec![21]);
+        assert_eq!(*sent.borrow(), vec![(21, Some(210))]);
         // a stop counts as a change (one that found nothing too): the next ask reads the ports again
         sh.memo.lock().unwrap().print = 7;
         assert_eq!(stop(2, 3000, "node"), Ok(Stop::Gone));
         assert_eq!(sh.memo.lock().unwrap().print, 0);
         // the ports could not be read again: no guess from an earlier answer
         assert!(stop_with(&sh, 1, 3000, "node", &tree_of, &|| None, &|_| None, &send).is_err());
-        assert_eq!(*sent.borrow(), vec![21]);
+        assert_eq!(*sent.borrow(), vec![(21, Some(210))]);
+    }
+
+    /// Windows ends a process only when the handle it opened has the creation time the stop's tree walk read: a pid
+    /// that ended and went to another process since the walk has another time, and a time not read is no match.
+    #[test]
+    fn a_windows_stop_needs_the_walks_creation_time() {
+        assert!(same_birth(Some(210), Some(210)));
+        assert!(!same_birth(Some(211), Some(210)), "the pid went to another process after the walk");
+        assert!(!same_birth(None, Some(210)), "the handle's time could not be read");
+        assert!(!same_birth(Some(210), None), "the walk could not read its time");
+        assert!(!same_birth(None, None));
     }
 
     /// A tool that never ends, and one that ends at once but leaves a process holding its output open: no answer
@@ -776,6 +820,14 @@ mod tests {
             assert!(gone, "{name}: pid {pid} still runs");
             let _ = std::fs::remove_file(&file);
         }
+        // more than OUT_MAX: the first 1 MB is kept and the rest read and dropped, so the tool ends normally (not on a
+        // closed pipe) and the kept lines are parsed, the one the cap cut left out
+        let much = "BEGIN { print \"p4242\"; print \"cnode\"; for (i = 0; i < 300000; i++) printf \"n*:%d\\n\", 1000 + i % 60000 }";
+        let out = run(Path::new("/usr/bin/awk"), &[much], true).expect("a long answer is still an answer");
+        assert_eq!(out.len() as u64, OUT_MAX);
+        let socks = parse_lsof(&out);
+        assert_eq!(socks.len(), out.iter().filter(|b| **b == b'\n').count() - 2);
+        assert!(socks.iter().all(|s| s.pid == 4242 && s.port >= 1000), "the cut line is not read as a port");
         // lsof's "found nothing" (exit 1) is an empty answer; another tool's exit 1 is a failure
         assert_eq!(run(Path::new("/bin/sh"), &["-c", "exit 1"], true), Some(Vec::new()));
         assert_eq!(run(Path::new("/bin/sh"), &["-c", "exit 1"], false), None);
@@ -801,12 +853,13 @@ mod tests {
         let (mut b, mut b_out, b_port) = listen();
         let mut other = Command::new("/bin/sleep").arg("60").spawn().unwrap();
         let (a_pid, b_pid, other_pid) = (a.id(), b.id(), other.id());
-        let tree_of = |pty: u32| match pty {
-            1 => Some(crate::fg::session_tree(a_pid)),
-            2 => Some(crate::fg::session_tree(other_pid)),
-            3 => Some(crate::fg::session_tree(b_pid)),
+        let walked = |pty: u32| match pty {
+            1 => Some(crate::fg::walked_tree(a_pid)),
+            2 => Some(crate::fg::walked_tree(other_pid)),
+            3 => Some(crate::fg::walked_tree(b_pid)),
             _ => None,
         };
+        let tree_of = |pty: u32| walked(pty).map(|t| t.into_iter().map(|(p, _)| p).collect::<Vec<_>>());
         let name = crate::fg::exe_name(a_pid).expect("python's name");
         let sh = Shared::default();
         let got = rows_with(&sh, &[1, 2, 3], &tree_of, Instant::now(), &read_now, &crate::fg::exe_name);
@@ -816,8 +869,8 @@ mod tests {
         assert_eq!(row(3).iter().map(|p| p.port).collect::<Vec<_>>(), vec![b_port]);
         let alive = |pid: u32| unsafe { libc::kill(pid as i32, 0) == 0 };
         // from another row's tree, or under another name: nothing is sent
-        assert_eq!(stop_with(&sh, 2, a_port, &name, &tree_of, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
-        assert_eq!(stop_with(&sh, 1, a_port, "node", &tree_of, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
+        assert_eq!(stop_with(&sh, 2, a_port, &name, &walked, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
+        assert_eq!(stop_with(&sh, 1, a_port, "node", &walked, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
         assert!(alive(a_pid));
         // b let go of its port and runs on: a stop of that port sends nothing
         let mut bi = b.stdin.take().unwrap();
@@ -825,15 +878,15 @@ mod tests {
         let mut line = String::new();
         b_out.read_line(&mut line).unwrap();
         assert_eq!(line.trim(), "closed");
-        assert_eq!(stop_with(&sh, 3, b_port, &name, &tree_of, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
+        assert_eq!(stop_with(&sh, 3, b_port, &name, &walked, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
         assert!(alive(b_pid), "a process that no longer holds the port is never signalled");
         // a, still holding its port, from its own row under its own name: SIGTERM ends it
-        assert_eq!(stop_with(&sh, 1, a_port, &name, &tree_of, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Stopped));
+        assert_eq!(stop_with(&sh, 1, a_port, &name, &walked, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Stopped));
         let st = a.wait().unwrap();
         use std::os::unix::process::ExitStatusExt;
         assert_eq!(st.signal(), Some(libc::SIGTERM));
         // once it ended, the same stop sends nothing
-        assert_eq!(stop_with(&sh, 1, a_port, &name, &tree_of, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
+        assert_eq!(stop_with(&sh, 1, a_port, &name, &walked, &read_now, &crate::fg::exe_name, &signal), Ok(Stop::Gone));
         for c in [&mut b, &mut other] {
             let _ = c.kill();
             let _ = c.wait();

@@ -742,13 +742,20 @@ fn front_tree(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(Stri
 /// macOS asks the kernel for each process's children; Linux reads every `/proc/<n>/stat` once; Windows takes one
 /// process snapshot and leaves out a process created before its parent (its own parent ended and the pid went to the
 /// one in the tree, as Windows reuses pids and never updates a parent pid).
-#[cfg(target_os = "macos")]
 pub fn session_tree(root: u32) -> Vec<u32> {
-    tree(root)
+    walked_tree(root).into_iter().map(|(p, _)| p).collect()
+}
+
+/// [`session_tree`] with each process's creation time as this walk read it (Windows; `None` where it could not be
+/// read, and on macOS and Linux, which do not need it): a stop ends a Windows process only when the handle it opens
+/// has that same time, so a pid that ended and went to another process after the walk is never ended (ports.rs).
+#[cfg(target_os = "macos")]
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
+    tree(root).into_iter().map(|p| (p, None)).collect()
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-pub fn session_tree(root: u32) -> Vec<u32> {
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
     let all: Vec<(u32, u32)> = std::fs::read_dir("/proc")
         .map(|dir| {
             dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
@@ -763,30 +770,30 @@ pub fn session_tree(root: u32) -> Vec<u32> {
 }
 
 #[cfg(windows)]
-pub fn session_tree(root: u32) -> Vec<u32> {
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
     tree_in(root, &win::processes(), |p| win::image(p).map(|(_, t)| t))
 }
 
-/// [`session_tree`] from `all` ((pid, parent) pairs) and `born` (a process's creation time, when known): `root`, then
-/// the processes under it breadth first, at most [`TREE_MAX`]. A process created before the one it names as its
-/// parent is no child of it, and neither is anything under it.
+/// [`walked_tree`] from `all` ((pid, parent) pairs) and `born` (a process's creation time, when known, read once per
+/// process): `root`, then the processes under it breadth first, at most [`TREE_MAX`], each with its time. A process
+/// created before the one it names as its parent is no child of it, and neither is anything under it.
 #[cfg(any(not(target_os = "macos"), test))]
-pub fn tree_in(root: u32, all: &[(u32, u32)], born: impl Fn(u32) -> Option<u64>) -> Vec<u32> {
-    let mut tree = vec![root];
+pub fn tree_in(root: u32, all: &[(u32, u32)], born: impl Fn(u32) -> Option<u64>) -> Vec<(u32, Option<u64>)> {
+    let mut tree = vec![(root, born(root))];
     let mut i = 0;
     while i < tree.len() && tree.len() < TREE_MAX {
-        let p = tree[i];
-        let p_born = born(p);
+        let (p, p_born) = tree[i];
         for &(c, parent) in all {
-            if parent != p || c == p || tree.contains(&c) || tree.len() >= TREE_MAX {
+            if parent != p || c == p || tree.iter().any(|(t, _)| *t == c) || tree.len() >= TREE_MAX {
                 continue;
             }
-            if let (Some(pb), Some(cb)) = (p_born, born(c)) {
+            let c_born = born(c);
+            if let (Some(pb), Some(cb)) = (p_born, c_born) {
                 if cb < pb {
                     continue;
                 }
             }
-            tree.push(c);
+            tree.push((c, c_born));
         }
         i += 1;
     }
@@ -807,12 +814,6 @@ pub fn exe_name(pid: u32) -> Option<String> {
 #[cfg(windows)]
 pub fn exe_name(pid: u32) -> Option<String> {
     win::image(pid).map(|(path, _)| file_name(&path).to_string()).filter(|s| !s.is_empty())
-}
-
-/// When process `pid` was created (a Windows FILETIME), or `None` when it cannot be read.
-#[cfg(windows)]
-pub fn created(pid: u32) -> Option<u64> {
-    win::image(pid).map(|(_, t)| t)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -1091,13 +1092,15 @@ mod tests {
     #[test]
     fn a_terminals_tree_is_its_program_and_what_runs_under_it() {
         // 10 the shell; 11 npm, 12 node under it; 13 a background job; 20 another terminal's shell, 21 under it
+        let pids = |t: Vec<(u32, Option<u64>)>| t.into_iter().map(|(p, _)| p).collect::<Vec<_>>();
         let all = [(10, 1), (11, 10), (12, 11), (13, 10), (20, 1), (21, 20), (1, 0)];
-        assert_eq!(tree_in(10, &all, |_| None), vec![10, 11, 13, 12]);
-        assert_eq!(tree_in(20, &all, |_| None), vec![20, 21]);
-        assert_eq!(tree_in(99, &all, |_| None), vec![99]);
-        // 13 was created before 10 (its parent ended and the pid went to the shell): not the shell's, nor what it runs
+        assert_eq!(pids(tree_in(10, &all, |_| None)), vec![10, 11, 13, 12]);
+        assert_eq!(pids(tree_in(20, &all, |_| None)), vec![20, 21]);
+        assert_eq!(pids(tree_in(99, &all, |_| None)), vec![99]);
+        // 13 was created before 10 (its parent ended and the pid went to the shell): not the shell's, nor what it runs;
+        // each process keeps the creation time this walk read (a Windows stop checks its handle against it)
         let born = |p: u32| Some(match p { 13 => 50, 14 => 60, _ => 100 + p as u64 });
-        assert_eq!(tree_in(10, &[(11, 10), (13, 10), (14, 13)], born), vec![10, 11]);
+        assert_eq!(tree_in(10, &[(11, 10), (13, 10), (14, 13)], born), vec![(10, Some(110)), (11, Some(111))]);
         // at most TREE_MAX processes, however many there are
         let wide: Vec<(u32, u32)> = (2..500).map(|c| (c, 1)).collect();
         assert_eq!(tree_in(1, &wide, |_| None).len(), TREE_MAX);

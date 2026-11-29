@@ -94,12 +94,15 @@ RULES = (
     " never run.",
     "It then runs one fixed read-only command of the system's own: `lsof -nP -iTCP -sTCP:LISTEN -F pcn` on macOS and"
     " Linux, on Linux `ss -ltnpH` when there is no `lsof`, and `netstat -ano` on Windows.",
-    "A run that has not ended after 3 seconds is stopped together with everything it started and never waited on, and"
-    " its output is read up to 1 MB, a line cut at that end dropped.",
+    "A run that has not ended after 3 seconds is stopped together with everything it started, and the ask goes on"
+    " without its output. Its output is kept up to 1 MB and the rest is read and dropped, so the run ends as it would; a"
+    " line cut at that end is left out.",
+    "the name the command gives for it (at most 64 characters). A process with neither name is left out.",
+    "and on Windows `TerminateProcess` only on a handle whose process has the creation time that walk read for it.",
     "It runs when the processes in the asked terminals changed since the last run or a stop was asked, and again 2 and"
     " 10 seconds after that (a server opens its port a moment after it starts);",
-    "A process whose name cannot be read is left out. Every other line, address and process is dropped as it is read,"
-    " and is never stored, shown or sent; the pid stays in the shell.",
+    "Every other line, address and process is dropped as it is read, and is never stored, shown or sent; the pid stays"
+    " in the shell.",
     "A click on a chip opens `http://localhost:<port>` in the system browser through rule 22's link opener, and nothing"
     " else.",
     "There is no `SIGKILL`, no signal to a process group and no retry, and a remembered pid is never signalled.",
@@ -3046,7 +3049,15 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn("let tree = crate::sessions::ProcessTree::adopt(&child);", ports)
         self.assertIn(".stdin(Stdio::null())", ports)
         self.assertNotIn(".join()", ports)
-        # the stop: gated, the tree and the sockets read again, one SIGTERM to that pid, never omher itself
+        # past 1 MB the rest is read and dropped (the tool ends as it would), the kept part parsed
+        self.assertIn("let _ = Read::by_ref(&mut so).take(OUT_MAX).read_to_end(&mut b);", ports)
+        self.assertIn("let _ = std::io::copy(&mut so, &mut std::io::sink());", ports)
+        # a name in ss's `users:` cannot forge a pid: the last `",pid=N,fd=M` of the entry is its holder
+        self.assertIn('let (head, fd) = entry.strip_prefix(\'"\')?.rsplit_once(",fd=")?;', ports)
+        # the stop: gated, the tree and the sockets read again, one SIGTERM to that pid, never omher itself; on Windows
+        # only on a handle with the creation time the stop's own walk read
+        self.assertIn("Some((pid, born)) => send(pid, born),", ports)
+        self.assertIn("matches!((opened, walked), (Some(a), Some(b)) if a == b)", ports)
         self.assertIn("libc::kill(pid as libc::pid_t, libc::SIGTERM)", ports)
         self.assertIn("pid != std::process::id()", ports)
         for word in ("SIGKILL", "killpg", "kill(-", "taskkill", '"-c"', '"/c"', "fs::write", "TcpStream", "reqwest", "spawn_command"):
@@ -3054,6 +3065,7 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         lib = self._read("src-tauri", "src", "lib.rs")
         self.assertIn("async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports::RowPorts>, String> {", lib)
         self.assertIn("async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {", lib)
+        self.assertIn("ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::walked_tree))", lib)
         # the page: the setting gates every ask, a chip opens only http://localhost:<port> through the link opener
         page = (UI_SRC / "sessions" / "termPorts.ts").read_text(encoding="utf-8")
         self.assertIn("if (!d.on()) {", page)

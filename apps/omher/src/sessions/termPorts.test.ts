@@ -114,6 +114,16 @@ describe("the poll", () => {
     stop();
   });
 
+  it("an answer in time leaves no 8 s timer behind, only the next tick's", async () => {
+    vi.useFakeTimers();
+    const stop = startPortsPoll(deps(), 2_000);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(portsOf("a")).toEqual([p(3000)]);
+    expect(vi.getTimerCount()).toBe(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
   it("asks nothing while the session ends, and goes on after", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("window", {});

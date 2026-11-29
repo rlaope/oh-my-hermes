@@ -44,7 +44,7 @@ All notable changes will be documented here.
   dev` on `:3000`, say) now shows as a small `:3000` chip at the end of the row's second line, with the program's
   name in the hover text and "+N" past two; a click opens `http://localhost:3000` in the browser, and a dot marks a
   port other computers can reach. The row's menu lists every port with a Stop, which asks first, naming the program
-  and the port; omher then checks again that this very process of that row still holds that port and asks it to end
+  and the port; omher then checks again that a program of that row with that name still holds that port and asks it to end
   (`SIGTERM`; `TerminateProcess` on Windows), or says the program is gone and stops nothing. omher reads the ports with
   the system's own `lsof` (`ss` on Linux without it, `netstat` on Windows), one run for all rows, only while a row is
   shown and omher is in front, and only when a row's processes changed (again 2 s and 10 s after, as a server opens

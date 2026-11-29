@@ -1059,7 +1059,7 @@ async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports
 #[tauri::command]
 async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {
     let sessions = shell.sessions.clone();
-    tauri::async_runtime::spawn_blocking(move || ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::session_tree)))
+    tauri::async_runtime::spawn_blocking(move || ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::walked_tree)))
         .await
         .map_err(|e| e.to_string())?
 }
