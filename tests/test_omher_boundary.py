@@ -198,6 +198,9 @@ RULES = (
     " named `zsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.`, read from the"
     " file, no program run) with N at least 5 while `POSIXLY_CORRECT` is not set; fish, Windows PowerShell, PowerShell"
     " 7, cmd, Git Bash, WSL, sh and every other shell, macOS's own `/bin/bash` 3.2 included, get nothing.",
+    "an older fish sends none and omher adds none, a known gap, as are Windows PowerShell and PowerShell 7 (on Windows,"
+    " and on macOS and Linux when `/etc/shells` lists `pwsh`), whose only startup hook, `-NoExit -Command`, rule 11's"
+    " foreground check reads as a shell running a command.",
     "For zsh the argv stays `[<zsh>, -l]`, and the shell gets `ZDOTDIR=~/.omher/shell/zsh` and, when omher's own"
     " environment holds a `ZDOTDIR`, that value as `OMHER_SHELL_ZDOTDIR`",
     "For bash the argv becomes `[<bash>, --posix, -l]`, and the shell gets `ENV=~/.omher/shell/bash/bash.bash` and,"
