@@ -55,10 +55,12 @@ export function RemoteTermItems({ onPick }: { onPick: () => void }) {
   );
 }
 
-/** What a row on another computer's second line says of its connection; "" once connected (its last line shows). */
-export function remoteStateLine(rec: Pick<SessionRec, "remote" | "status">, now: number): string {
+/** What a row on another computer's second line says of its connection; "" once connected (its last line shows). A
+ *  start that was refused (the computer gone, another mode, the switch off, the `ssh -G` look) says its reason. */
+export function remoteStateLine(rec: Pick<SessionRec, "remote" | "status" | "error">, now: number): string {
   const r = rec.remote;
   if (!r) return "";
+  if (r.state === "refused") return rec.error ?? "";
   if (r.state === "connecting") return t("rterm.connecting");
   if (r.state === "waiting") return t("rterm.waiting", { n: Math.max(0, Math.ceil(((r.retryAt ?? now) - now) / 1000)), k: r.attempt ?? 1 });
   if (r.state === "ended") return t("rterm.endedShort");
@@ -67,18 +69,30 @@ export function remoteStateLine(rec: Pick<SessionRec, "remote" | "status">, now:
   return "";
 }
 
+/** While `on`, the time now, stepping every second (a row's reconnect countdown); 0 while off. */
+export function useRemoteTick(on: boolean): number {
+  const [now, setNow] = useState(0);
+  useEffect(() => {
+    if (!on) return setNow(0);
+    setNow(Date.now());
+    const h = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(h);
+  }, [on]);
+  return now;
+}
+
 // ---- End session's confirmation: one at a time, asked from a row's menu or a split card cell's -----------------------
 
-let asking: { rec: SessionRec; at: { x: number; y: number } | null } | null = null;
+let asking: { rec: SessionRec; at: { x: number; y: number } | null; back: (() => HTMLElement | null) | null } | null = null;
 const subs = new Set<() => void>();
 const tell = () => {
   for (const f of [...subs]) f();
 };
 
 /** Ask whether to end the tmux session of row `rec` on its computer (`at`: where the menu was, else the window's
- *  middle). */
-export function askEndRemote(rec: SessionRec, at: { x: number; y: number } | null = null): void {
-  asking = { rec, at };
+ *  middle; `back`: what takes the keyboard when the card closes, the row's face). */
+export function askEndRemote(rec: SessionRec, at: { x: number; y: number } | null = null, back: (() => HTMLElement | null) | null = null): void {
+  asking = { rec, at, back };
   tell();
 }
 
@@ -96,15 +110,21 @@ export function RemoteEndAsk() {
     () => asking,
   );
   if (!now) return null;
-  return <EndCard key={now.rec.id} rec={now.rec} at={now.at} />;
+  return <EndCard key={now.rec.id} rec={now.rec} at={now.at} back={now.back} />;
 }
 
-function EndCard({ rec, at }: { rec: SessionRec; at: { x: number; y: number } | null }) {
+/** A non-modal confirmation beside the row, as Stop on a port is (PortStopConfirm): `topDialog.ts` orders the modal
+ *  dialogs, which this is not. It keeps the keyboard itself: its default button on open and after an answer. */
+function EndCard({ rec, at, back }: { rec: SessionRec; at: { x: number; y: number } | null; back: (() => HTMLElement | null) | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const [st, setSt] = useState<"ask" | "busy" | "none" | { error: string }>("ask");
+  /** Close this row's card only: an answer that comes after the card was dismissed and another row's opened leaves
+   *  that one alone. The keyboard goes back to the row (or the New terminal button once the row is gone). */
   const close = () => {
+    if (asking?.rec.id !== rec.id) return;
     asking = null;
     tell();
+    (back?.()?.isConnected ? back() : document.querySelector<HTMLElement>('[data-testid="session-new"]'))?.focus();
   };
   const closeRef = useRef(close);
   closeRef.current = close;
@@ -116,6 +136,10 @@ function EndCard({ rec, at }: { rec: SessionRec; at: { x: number; y: number } | 
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
+  // an answer replaces the buttons: the default one takes the keyboard again, so Esc and Enter still reach the card
+  useEffect(() => {
+    if (st !== "ask" && st !== "busy") ref.current?.querySelector<HTMLButtonElement>("[data-default]")?.focus();
+  }, [st]);
   const computer = rec.onLabel || rec.on || "";
   const left = Math.max(6, Math.min(at?.x ?? (window.innerWidth - W) / 2, window.innerWidth - W - 6));
   const top = Math.max(6, Math.min(at?.y ?? window.innerHeight / 3, window.innerHeight - 140));
@@ -152,6 +176,8 @@ function EndCard({ rec, at }: { rec: SessionRec; at: { x: number; y: number } | 
               setSt("busy");
               // the row closes either way it ended; when there was nothing to end there, the card says so
               const got = await getSessions().endRemote(rec.id);
+              // the card was dismissed meanwhile: its answer goes nowhere (another row's card may be open now)
+              if (asking?.rec.id !== rec.id) return;
               if (!got.ok) setSt({ error: got.why });
               else if (got.none) setSt("none");
               else close();

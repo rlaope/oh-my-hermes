@@ -7060,7 +7060,11 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         "When tmux is not on that computer, the script exits with 97 and runs nothing else: the row ends saying tmux is"
         " needed there and is not started again",
         "after 1, 2, 4, 8, 16, 32 and then 60 seconds",
-        "and after 10 starts in a row that each ran less than 30 seconds it stops trying and offers Reconnect;",
+        "and after 10 starts in a row that each ran less than 30 seconds it stops trying and offers Restart;",
+        "No try starts once the row is closed, while it waits to be undone, while its End session runs, while the session"
+        " ends (rule 36) or after omher quits; a try that meets the session's end ends the row, for Restart.",
+        "a file dropped or pasted on it is not saved and no path is typed into it, and the row says why; no restore line or"
+        " dialog answer is typed into it; it is a plain terminal for keys (Shift+Enter is Enter);",
         "Closing such a row detaches:",
         "exec tmux kill-session -t =omher-<link id>`",
         "a bot's request to type into it (rule 11) gets no card and is refused with the reason `ssh`,",
@@ -7160,7 +7164,16 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertIn('if (bound.agent === RTERM || look.front.agent === RTERM) return { refuse: "other" };', deliver)
         sessions = read("sessions/sessions.ts")
         self.assertIn("if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;", sessions)
-        self.assertIn("if (terms.get(id) !== t || t.run !== run || t.held || sessionEnding() || !rec(id)) return;", sessions)
+        self.assertIn("if (terms.get(id) !== t || t.run !== run || t.held || remoteEnding.has(id) || !rec(id)) return;", sessions)
+        self.assertIn('if (sessionEnding()) return patchRec(id, { status: "exited", exitCode: null, remote: { state: "stopped" } });', sessions)
+        # nothing omher makes is typed into such a row, and nothing is saved here for it (review M1)
+        for guard in ("if (!t || t.hostId === null || t.closed || t.held || isRemote(rec(id))) return;",
+                      "if (!t || !r || t.hostId === null || t.closed || t.held || t.keyHold?.holding() || isRemote(r)) return false;",
+                      "if (pty === null || !still() || isRemote(rec(id))) return dropRestore(id, t);",
+                      "if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;"):
+            self.assertIn(guard, sessions)
+        drop = sessions.split("  const dropOnTerminal = ", 1)[1]
+        self.assertLess(drop.index("if (isRemote(rec(id))) {"), drop.index("host.saveFile("))
         rterm = read("sessions/rterm.ts")
         for line in ("export const HEALTHY_MS = 30_000;", "export const MAX_TRIES = 10;", "export const FIRST_WAIT_MS = 1_000;",
                      "export const MAX_WAIT_MS = 60_000;", "export const NO_TMUX = 97;", "export const SSH_FAILED = 255;"):

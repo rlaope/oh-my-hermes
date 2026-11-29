@@ -28,7 +28,8 @@ export const FIRST_WAIT_MS = 1_000;
 export const MAX_WAIT_MS = 60_000;
 
 /** How the row's connection stands, as the row shows it. */
-export type RemoteState = "connecting" | "connected" | "waiting" | "ended" | "stopped" | "notmux";
+/** `refused`: its start was refused before any `ssh` ran or by the shell (the reason is the row's `error`). */
+export type RemoteState = "connecting" | "connected" | "waiting" | "ended" | "stopped" | "notmux" | "refused";
 
 /** What a row on another computer keeps of its connection: its state, how many tries in a row failed, and when the
  *  next try starts (ms since the epoch) while it waits. */

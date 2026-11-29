@@ -613,6 +613,8 @@ type MockGlobals = {
   __omherMockRtermRefuse?: Record<string, string>;
   __omherMockRtermExit?: Record<string, number>;
   __omherMockRtermEndFail?: Record<string, string>;
+  /** e2e: how long the mock End session takes to answer (ms) */
+  __omherMockRtermEndMs?: number;
   /** e2e: computers whose tmux has no session of the row's name: End session finds nothing to end there */
   __omherMockRtermEndNone?: string[];
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
@@ -989,6 +991,8 @@ export class MockHost implements SessionHost {
   }
   async rtermEnd(on: string, link: string) {
     this.log({ op: "rterm.end", on, link });
+    // as a real End session takes its connect and the kill
+    if (this.g.__omherMockRtermEndMs) await new Promise((r) => setTimeout(r, this.g.__omherMockRtermEndMs));
     const refusal = this.g.__omherMockRtermEndFail?.[on];
     if (refusal) throw new Error(refusal);
     return !this.g.__omherMockRtermEndNone?.includes(on);
