@@ -3,7 +3,7 @@
 // "Worked for 2m 41s · 6 steps" and a click opens one detail row per step.
 import { useState, type KeyboardEvent } from "react";
 import type { SlotProps } from "../../features";
-import { activityText, askOpen, getStore, liveLabel, subagentEnded, THINKING, useStore, WORKING, type Step, type Turn } from "../../state/store";
+import { activityText, askOpen, ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, useStore, WORKING, type Step, type Turn } from "../../state/store";
 import { ChevronRight, Spinner } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
@@ -187,7 +187,9 @@ export function StepRow({
   const ms = (step.endedAt ?? now) - step.startedAt;
   const diff = step.diff?.length ? step.diff : null;
   const error = failed && step.error ? step.error : null;
-  const opens = !!diff || !!io || !!error;
+  // its text was dropped for newer failures (ERRORS_KEPT): it still opens, to say so
+  const dropped = failed && !error && !!step.errorDropped;
+  const opens = !!diff || !!io || !!error || dropped;
   const cu =
     step.name === COMPUTER_TOOL
       ? computerLine(step.action, step.detail, false)
@@ -262,6 +264,18 @@ export function StepRow({
             fold={{ shown: ERROR_SHOWN, cap: ERROR_OPEN_CAP }}
             note={step.errorCut ? tr("act.errorCut") : undefined}
           />
+        </div>
+      )}
+      {diffOpen && dropped && (
+        <div className="act-io" data-testid="activity-step-error">
+          <div className="act-tx error" data-testid="activity-step-error-block">
+            <div className="act-tx-h">
+              <span className="act-tx-l">{tr("act.error")}</span>
+            </div>
+            <div className="act-tx-note" data-testid="activity-step-error-dropped">
+              {tr("act.errorDropped", { n: ERRORS_KEPT })}
+            </div>
+          </div>
         </div>
       )}
       {diffOpen && io && (

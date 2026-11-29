@@ -584,6 +584,13 @@
 .act-tx.out pre {
   color: var(--muted);
 }
+/* a 256-colour or truecolor foreground, in the form that reads on this theme (StepText `readableRgb`) */
+.act-tx pre .ansi-rgb {
+  color: var(--rgb-d);
+}
+[data-theme="light"] .act-tx pre .ansi-rgb {
+  color: var(--rgb-l);
+}
 .act-tx.error pre {
   max-height: 320px;
 }

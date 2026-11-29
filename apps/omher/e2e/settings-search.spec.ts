@@ -124,3 +124,28 @@ test("Korean: spaces do not matter, and the picked row is lit", async ({ page })
   await field.press("Escape");
   await expect(page.getByTestId("settings-nav-general")).toContainText("일반");
 });
+
+test("a picked row is scrolled to once: coming back to its page later does not jump to it again", async ({ page }) => {
+  const warnings: string[] = [];
+  page.on("console", (m) => void (m.type() === "warning" && warnings.push(m.text())));
+  await openSettings(page);
+  const field = page.getByTestId("settings-search");
+  await field.fill("font");
+  await results(page).filter({ has: page.locator(".st-res-t", { hasText: /^Font$/ }) }).first().click();
+  await expect(page.getByTestId("settings-page-terminal")).toBeVisible();
+  await expect(page.locator("[data-search-hit]")).toContainText("Font");
+  // clear the query, open General, then Terminal again
+  await field.fill("");
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("settings-page-general")).toBeVisible();
+  // the pages share one scrolling body: put it at the top, where Terminal then opens
+  await page.getByTestId("settings-page-general").evaluate((el) => (el.scrollTop = 0));
+  await page.getByTestId("settings-nav-terminal").click();
+  const body = page.getByTestId("settings-page-terminal");
+  await expect(body).toBeVisible();
+  // the pick was done: no light, and the page stays where it opened
+  await page.waitForTimeout(600);
+  await expect(page.locator("[data-search-hit]")).toHaveCount(0);
+  expect(await body.evaluate((el) => el.scrollTop)).toBe(0);
+  expect(warnings.filter((w) => w.includes("settings search"))).toEqual([]);
+});

@@ -3,7 +3,7 @@
 // render as styled spans built as elements (src/lib/ansi.ts), never as HTML. Only the first TEXT_CAP characters are
 // read and drawn. Behaviour after 2rami/kasaterm (MIT) tool-use-card and its bash renderer, code written fresh.
 import { useMemo, useState, type CSSProperties } from "react";
-import { hasEscapes, headLines, lineCount, parseAnsi, type AnsiColor, type AnsiSpan } from "../../lib/ansi";
+import { hasEscapes, headLines, lineCount, parseAnsi, readableRgb, type AnsiColor, type AnsiSpan } from "../../lib/ansi";
 import { CopyButton } from "../parts/Copy";
 import { t as tr } from "../../i18n";
 
@@ -20,7 +20,9 @@ const css = (c: AnsiColor) => ("i" in c ? `var(--ansi-${c.i})` : c.rgb);
 function spanStyle(s: AnsiSpan["style"]): CSSProperties | undefined {
   if (!s.fg && !s.bg && !s.bold && !s.dim && !s.italic && !s.underline) return undefined;
   return {
-    ...(s.fg ? { color: css(s.fg) } : {}),
+    // an exact colour carries its dark- and light-theme forms (`readableRgb`), and the theme's rule (.ansi-rgb in
+    // activity.css) picks one, so a theme switch needs no redraw
+    ...(s.fg ? ("i" in s.fg ? { color: css(s.fg) } : ({ "--rgb-d": readableRgb(s.fg.rgb, "dark"), "--rgb-l": readableRgb(s.fg.rgb, "light") } as CSSProperties)) : {}),
     // a background is a tint, so the theme's text colour stays readable on it
     ...(s.bg ? { background: `color-mix(in srgb, ${css(s.bg)} 30%, transparent)` } : {}),
     ...(s.bold ? { fontWeight: 650 } : {}),
@@ -37,7 +39,7 @@ export function AnsiSpans({ spans }: { spans: AnsiSpan[] }) {
       {spans.map((s, i) => {
         const style = spanStyle(s.style);
         return style ? (
-          <span key={i} style={style}>
+          <span key={i} style={style} className={s.style.fg && "rgb" in s.style.fg ? "ansi-rgb" : undefined}>
             {s.text}
           </span>
         ) : (

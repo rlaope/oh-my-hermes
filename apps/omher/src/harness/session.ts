@@ -294,13 +294,19 @@ export type ChatPiece =
   | { kind: "status"; key: string; code: string; text: string };
 
 /** A status item as its one quiet line: "Interrupted", "Conversation compacted", "API error 529 · retry 3/10 ·
- *  Overloaded", "Turn ended · waiting on 2 background jobs". An unknown code shows its own text, or nothing. */
+ *  Overloaded", "Turn ended · waiting on 2 background jobs", "2 background jobs had not reported when the session went
+ *  quiet". An unknown code shows its own text, or nothing. */
 export function statusLine(it: Extract<SessionItem, { type: "status" }>): string {
   if (it.code === "interrupted") return t("harness.status.interrupted");
   if (it.code === "compacted") return t("harness.status.compacted");
   if (it.code === "background") {
     const n = it.n ?? 0;
     return n > 1 ? t("harness.status.backgroundN", { n }) : n === 1 ? t("harness.status.background1") : "";
+  }
+  // the session went quiet with jobs that never reported: no longer "waiting", only what is known
+  if (it.code === "background_quiet") {
+    const n = it.n ?? 0;
+    return n > 1 ? t("harness.status.quietN", { n }) : n === 1 ? t("harness.status.quiet1") : "";
   }
   if (it.code !== "api_error") return it.text ?? "";
   const head = it.status ? `${t("harness.status.apiError")} ${it.status}` : t("harness.status.apiError");

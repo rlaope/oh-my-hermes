@@ -223,4 +223,13 @@ describe("session view mapping", () => {
     expect(line(3)).toEqual(["user", "assistant", "Turn ended · waiting on 3 background jobs"]);
     expect(line(0)).toEqual(["user", "assistant"]);
   });
+
+  it("a session that went quiet with jobs outstanding says they never reported, not that it waits (`background_quiet`)", () => {
+    const line = (n: number) =>
+      chatPieces({ items: [{ type: "user", text: "build it" }, { type: "assistant", text: "Started." }, { type: "status", code: "background_quiet", n }] })
+        .map((p) => (p.kind === "status" ? p.text : p.kind));
+    expect(line(1)).toEqual(["user", "assistant", "1 background job had not reported when the session went quiet"]);
+    expect(line(2)).toEqual(["user", "assistant", "2 background jobs had not reported when the session went quiet"]);
+    expect(line(0)).toEqual(["user", "assistant"]);
+  });
 });

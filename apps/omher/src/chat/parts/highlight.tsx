@@ -125,6 +125,8 @@ interface Core {
 
 let core: Core | null = null;
 let corePending: Promise<Core> | null = null;
+/** How the highlighter's own chunk is loaded (a test swaps it for one that fails). */
+export const hlChunk = { core: (): Promise<{ refractor: unknown }> => import("refractor/core") };
 const loaded = new Set<HlLang>();
 const pending = new Map<HlLang, Promise<void>>();
 const cache = new Map<string, ReactNode>();
@@ -134,7 +136,15 @@ export function loadLang(lang: HlLang): Promise<void> {
   if (loaded.has(lang)) return Promise.resolve();
   let p = pending.get(lang);
   if (!p) {
-    corePending ??= import("refractor/core").then((m) => (core = m.refractor as unknown as Core));
+    if (!corePending) {
+      const c = hlChunk.core().then((m) => (core = m.refractor as unknown as Core));
+      corePending = c;
+      // a chunk that failed to load (offline for a moment, an app updated under the page) is tried again by the next
+      // block, rather than leaving every block plain until a reload
+      c.catch(() => {
+        if (corePending === c) corePending = null;
+      });
+    }
     p = Promise.all([corePending, LOAD[lang]()]).then(([c, m]) => {
       c.register(m.default);
       loaded.add(lang);

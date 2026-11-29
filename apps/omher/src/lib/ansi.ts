@@ -2,9 +2,11 @@
 // draws as elements, never as HTML. 16 colours (the theme's own `--ansi-0`…`--ansi-15`, so both themes read well),
 // the 256-colour table (its first 16 the same theme colours, the 6×6×6 cube and the gray ramp as rgb), truecolor,
 // bold, dim, italic, underline and their resets. Every other escape sequence (cursor moves, erase, window titles,
-// links, device strings) and every control character but tab and newline is removed, never shown. Only the first
-// `cap` characters are read: a sequence that starts inside the cap and ends past it is dropped whole, and nothing
-// past the cap is parsed. Behaviour after 2rami/kasaterm (MIT) `AnsiText`, code written fresh.
+// links, device strings) and every control character but tab and newline is removed, never shown; a string sequence
+// that never ends loses only its introducer, and an ESC with no final byte only itself. Only the first `cap`
+// characters are read: a sequence that starts inside the cap and ends past it is dropped whole, and nothing past the
+// cap is parsed. An exact (256-colour or truecolor) foreground is drawn with enough contrast for the theme
+// (`readableRgb`). Behaviour after 2rami/kasaterm (MIT) `AnsiText`, code written fresh.
 
 /** One of the 16 theme colours (`i` 0–15) or an exact colour (`rgb`, a CSS `rgb()`). */
 export type AnsiColor = { i: number } | { rgb: string };
@@ -139,18 +141,78 @@ function readEscape(text: string, i: number, limit: number): { end: number | nul
     return text[j] === "m" && plain ? { end: j + 1, sgr: params } : { end: j + 1 };
   }
   if (next === "]" || next === "P" || next === "X" || next === "^" || next === "_") {
-    // a string: an OSC ends at BEL or ST (ESC \), the others at ST
+    // a string: an OSC ends at BEL or ST (ESC \), the others at ST; one that another escape starts ends before it
     for (let j = i + 2; j < limit; j++) {
       if (next === "]" && text[j] === "\x07") return { end: j + 1 };
       if (text[j] === ESC) return j + 1 < limit ? { end: text[j + 1] === "\\" ? j + 2 : j } : { end: null };
     }
-    return { end: null };
+    // no end before the cap: when the text ends there too it never ends (a result clipped inside a link), so only
+    // the introducer goes and what follows is read as text; otherwise it ends past the cap and is dropped whole
+    return limit >= text.length ? { end: i + 2 } : { end: null };
   }
-  // ESC, any intermediates, one final byte (`ESC 7`, `ESC ( B`, `ESC =`)
+  // ESC, any intermediates, one final byte (`ESC 7`, `ESC ( B`, `ESC =`); without a final byte (a newline, a
+  // non-ASCII character, …) only the ESC goes, and what follows it is text
   let j = i + 1;
   while (j < limit && text.charCodeAt(j) >= 0x20 && text.charCodeAt(j) <= 0x2f) j++;
-  if (j >= limit) return { end: null };
-  return { end: j + 1 };
+  if (j >= limit) return limit >= text.length ? { end: i + 1 } : { end: null };
+  const fin = text.charCodeAt(j);
+  return fin >= 0x30 && fin <= 0x7e ? { end: j + 1 } : { end: i + 1 };
+}
+
+/** The least contrast a 256-colour or truecolor foreground keeps on a step block, the terminal's own automatic
+ *  levels (Settings › Terminal): 3:1 on the dark theme, 4.5:1 on the light one. */
+export const RGB_CONTRAST = { dark: 3, light: 4.5 } as const;
+/** The background a step block is drawn on (it has none of its own): the theme's `--bg` (src/theme/tokens.css). */
+const THEME_BG: Record<"dark" | "light", [number, number, number]> = { dark: [11, 9, 13], light: [255, 255, 255] };
+
+const lum = ([r, g, b]: number[]) => {
+  const [x, y, z] = [r, g, b].map((c) => {
+    const v = c / 255;
+    return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * x + 0.7152 * y + 0.0722 * z;
+};
+/** WCAG contrast of two colours given as channels 0–255. */
+export const rgbContrast = (a: number[], b: number[]) => {
+  const [x, y] = [lum(a), lum(b)];
+  return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05);
+};
+
+function toHsl([r, g, b]: number[]): [number, number, number] {
+  const [x, y, z] = [r / 255, g / 255, b / 255];
+  const max = Math.max(x, y, z);
+  const min = Math.min(x, y, z);
+  const l = (max + min) / 2;
+  const d = max - min;
+  if (d === 0) return [0, 0, l];
+  const h = max === x ? ((y - z) / d) % 6 : max === y ? (z - x) / d + 2 : (x - y) / d + 4;
+  return [(h * 60 + 360) % 360, d / (1 - Math.abs(2 * l - 1)), l];
+}
+function fromHsl(h: number, s: number, l: number): number[] {
+  const c = (1 - Math.abs(2 * l - 1)) * s;
+  const x = c * (1 - Math.abs(((h / 60) % 2) - 1));
+  const m = l - c / 2;
+  const [r, g, b] = h < 60 ? [c, x, 0] : h < 120 ? [x, c, 0] : h < 180 ? [0, c, x] : h < 240 ? [0, x, c] : h < 300 ? [x, 0, c] : [c, 0, x];
+  return [r, g, b].map((v) => Math.round((v + m) * 255));
+}
+
+/** An exact foreground (`rgb(r,g,b)`) as the theme draws it: kept when it has RGB_CONTRAST on the theme's background,
+ *  else its lightness moved (up on dark, down on light, its hue and saturation kept) until it has; so black output
+ *  reads on the dark theme and white on the light one. Anything that is not `rgb(r,g,b)` is returned as it is. */
+export function readableRgb(rgb: string, theme: "dark" | "light"): string {
+  const m = /^rgb\((\d{1,3}),(\d{1,3}),(\d{1,3})\)$/.exec(rgb);
+  if (!m) return rgb;
+  const bg = THEME_BG[theme];
+  const want = RGB_CONTRAST[theme];
+  let c = [Number(m[1]), Number(m[2]), Number(m[3])];
+  if (rgbContrast(c, bg) >= want) return rgb;
+  const [h, s, l0] = toHsl(c);
+  for (let k = 1; k <= 100; k++) {
+    const l = theme === "dark" ? Math.min(1, l0 + k / 100) : Math.max(0, l0 - k / 100);
+    c = fromHsl(h, s, l);
+    if (rgbContrast(c, bg) >= want || l === 0 || l === 1) break;
+  }
+  return `rgb(${c[0]},${c[1]},${c[2]})`;
 }
 
 const sameColor = (a?: AnsiColor, b?: AnsiColor) =>

@@ -117,3 +117,31 @@ test("screenshots: Waiting to restart in dark and light", async ({ page }) => {
     await page.screenshot({ path: join(SHOTS, `update-waiting-${theme}.png`), animations: "disabled" });
   }
 });
+
+test("Settings › General: Check for updates is off while an update is on its way, and the row says where it is", async ({ page }) => {
+  await stub(page, "reject");
+  await page.goto("/");
+  const mod = process.platform === "darwin" ? "Meta" : "Control";
+  const check = page.getByTestId("set-update-check");
+  const note = page.getByTestId("set-update-note");
+  // ready: downloaded, the sidebar restarts it
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  await page.keyboard.press(`${mod}+,`);
+  await expect(page.getByTestId("settings-page-general")).toBeVisible();
+  await expect(check).toBeDisabled();
+  await expect(note).toHaveText("omher 0.2.4 is downloaded: Restart to update in the sidebar.");
+  // waiting: installed, the restart did not happen
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-go").click();
+  await expect(page.getByTestId("update-waiting")).toBeVisible();
+  // Settings stays open beside the sidebar
+  await expect(page.getByTestId("settings-page-general")).toBeVisible();
+  await expect(check).toBeDisabled();
+  await expect(note).toHaveText("omher 0.2.4 is installed and waits for a restart: the sidebar offers Restart again.");
+  // installed: the card closed with Later
+  await page.getByTestId("update-later").click();
+  await expect(note).toHaveText("omher 0.2.4 is installed: restart omher to use it.");
+  await expect(check).toBeDisabled();
+});
