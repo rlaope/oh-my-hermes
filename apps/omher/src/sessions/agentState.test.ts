@@ -4,6 +4,7 @@ import {
   agentStateOf,
   clearAgentStates,
   DONE_SETTLE_MS,
+  hookState,
   ENTER_OPEN_MS,
   needsYou,
   QUIET_CLOSE_MS,
@@ -14,6 +15,7 @@ import {
   stateLine,
   waitOf,
   type AgentState,
+  type HookFacts,
   type ShellFacts,
   type StateInput,
   type TailFacts,
@@ -145,6 +147,82 @@ describe("the row's glyph from the resolved state", () => {
   });
 });
 
+describe("Claude Code's own hooks (rule 66)", () => {
+  const hook = (event: HookFacts["event"], ago: number, tool?: string): HookFacts => ({ event, at: NOW - ago, ...(tool ? { tool } : {}) });
+
+  it("with no hook reading every other source decides exactly as before", () => {
+    const cases: Partial<StateInput>[] = [
+      {},
+      { list: { status: "busy" } },
+      { list: { status: "waiting", waitingFor: "permission" } },
+      { tail: tail({ turn: "done" }) },
+      { tail: tail({ turn: "open" }, 1_000) },
+      { screen: "approve" },
+      { working: true, tail: tail({ turn: "done" }, 1_000) },
+    ];
+    for (const c of cases) {
+      expect(resolveAgentState({ now: NOW, working: false, ...c, hook: null })).toEqual(resolveAgentState({ now: NOW, working: false, ...c }));
+      expect(hookState({ now: NOW, working: false, ...c })).toBeNull();
+    }
+  });
+
+  it("a hook event newer than every other reading decides at once", () => {
+    // a prompt just submitted while the transcript still shows the last finished turn
+    expect(run({ hook: hook("prompt", 100), tail: tail({ turn: "done" }, 30_000) })).toEqual({ state: "working", by: "hook" });
+    // the turn finished: done now, without waiting for the file to settle
+    expect(run({ hook: hook("stop", 100), tail: tail({ turn: "open" }, 3_000) })).toEqual({ state: "done", by: "hook" });
+    // an approval opened, before Claude Code's list would say so (its last answer is older)
+    expect(run({ hook: hook("permission", 100, "Bash"), list: { status: "busy" }, listAt: NOW - 3_000, tail: tail({ turn: "open" }, 2_000) })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    expect(run({ hook: hook("permission", 100, "AskUserQuestion") })).toEqual({ state: "waiting", wait: "question", by: "hook" });
+    expect(run({ hook: hook("question", 100) })).toEqual({ state: "waiting", wait: "question", by: "hook" });
+    // the same instant as the newest reading still counts as newest
+    expect(run({ hook: hook("stop", 1_000), tail: tail({ turn: "done" }, 1_000) })).toEqual({ state: "done", by: "hook" });
+  });
+
+  it("a hook event older than a reading that disagrees never overrides it", () => {
+    // the transcript moved after an approval opened: it was answered, the turn runs
+    expect(run({ hook: hook("permission", 5_000), tail: tail({ turn: "open" }, 1_000), working: true })).toEqual({ state: "working", by: "transcript" });
+    // an interrupt (no Stop fires) leaves its line in the transcript after the prompt
+    expect(run({ hook: hook("prompt", 5_000), tail: tail({ turn: "stopped" }, 1_000) })).toEqual({ state: "idle", by: "transcript" });
+    // an API error (StopFailure, not Stop) is the transcript's newer word
+    const limited = run({ hook: hook("prompt", 5_000), tail: tail({ turn: "done", error: { kind: "limit", text: "limit · resets 5pm" } }, 1_000) });
+    expect(limited).toEqual({ state: "limited", by: "transcript" });
+    // a newer list: busy after the approval, waiting after the prompt, busy after the stop
+    expect(run({ hook: hook("permission", 5_000), list: { status: "busy" }, listAt: NOW - 1_000 })).toEqual({ state: "working", by: "list" });
+    expect(run({ hook: hook("prompt", 5_000), list: { status: "waiting", waitingFor: "permission" }, listAt: NOW - 1_000 })).toEqual({ state: "waiting", wait: "permission", by: "list" });
+    expect(run({ hook: hook("stop", 5_000), list: { status: "busy" }, listAt: NOW - 1_000 })).toEqual({ state: "working", by: "list" });
+    // a list whose time is unknown counts as newer
+    expect(run({ hook: hook("permission", 100), list: { status: "busy" } })).toEqual({ state: "working", by: "list" });
+    // a newer transcript never agrees with a wait
+    expect(hookState({ now: NOW, working: false, hook: hook("question", 5_000), tail: tail({ turn: "open", question: true }, 1_000) })).toBeNull();
+  });
+
+  it("a newer reading that agrees keeps the hook's word", () => {
+    // the transcript catches up after the prompt / the stop (written late, or the snapshot appended after a turn)
+    expect(run({ hook: hook("prompt", 5_000), tail: tail({ turn: "open" }, 1_000) })).toEqual({ state: "working", by: "hook" });
+    expect(run({ hook: hook("stop", 5_000), tail: tail({ turn: "done" }, 1_000) })).toEqual({ state: "done", by: "hook" });
+    expect(run({ hook: hook("stop", 5_000), list: { status: "idle" }, listAt: NOW - 1_000 })).toEqual({ state: "done", by: "hook" });
+    expect(run({ hook: hook("permission", 5_000), list: { status: "waiting" }, listAt: NOW - 1_000 })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+  });
+
+  it("the person's key, an Enter, the screen, background work and an earlier run end the hook's say", () => {
+    // a key after the approval opened: they met it; the other sources decide
+    expect(hookState({ now: NOW, working: false, hook: hook("permission", 5_000), keyAt: NOW - 1_000 })).toBeNull();
+    expect(run({ hook: hook("permission", 5_000), keyAt: NOW - 6_000 })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    // an Enter after a finished turn is a new prompt
+    expect(run({ hook: hook("stop", 5_000), enterAt: NOW - 1_000, tail: tail({ turn: "done" }, 30_000) })).toEqual({ state: "working", by: "enter" });
+    // keys while it works do not stop a turn
+    expect(run({ hook: hook("prompt", 5_000), keyAt: NOW - 1_000 })).toEqual({ state: "working", by: "hook" });
+    // a dialog on the screen the hooks did not tell of
+    expect(run({ hook: hook("prompt", 100), screen: "question" })).toEqual({ state: "waiting", wait: "question", by: "screen" });
+    // background work still running after the turn: not done
+    expect(hookState({ now: NOW, working: false, hook: hook("stop", 100), background: 1 })).toBeNull();
+    // an event from before the row started (an earlier run of the same conversation)
+    expect(hookState({ now: NOW, working: false, hook: hook("permission", 60_000), since: NOW - 10_000 })).toBeNull();
+    expect(hookState({ now: NOW, working: false, hook: { event: "stop", at: Number.NaN } })).toBeNull();
+  });
+});
+
 describe("the poll", () => {
   afterEach(() => {
     vi.useRealTimers();
@@ -256,6 +334,56 @@ describe("the poll", () => {
     rows = [];
     await vi.advanceTimersByTimeAsync(1_000);
     expect(seen.at(-1)).toEqual([]);
+    stop();
+  });
+
+  it("reads hook records only while the switch is on, only for Claude Code rows omher started, with the list's own time (rule 66)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    let on = true;
+    const asked: { pty: number; hooks?: boolean; list: boolean }[][] = [];
+    const changes: [string, string | null][] = [];
+    // the shell's list answer is 3 s old (it keeps one per Claude home for 4 s); the approval opened after it
+    const facts = (): ShellFacts[] => [
+      { pty: 7, status: "busy", listAt: Date.now() - 3_000, tail: { turn: "open", changedAt: Date.now() - 2_000 }, hook: { event: "permission", at: Date.now() - 500, tool: "Bash" } },
+      { pty: 8, status: "busy", listAt: Date.now() - 3_000, tail: { turn: "open", changedAt: Date.now() - 2_000 }, hook: { event: "permission", at: Date.now() - 500 } },
+    ];
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [
+          { id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555", hooks: true, since: NOW - 60_000 },
+          // a Claude Code typed into a Shell row: omher gave it no hooks
+          { id: "s", pty: 8, agent: "claude", conversation: "22222222-2222-4333-8444-555555555555" },
+          { id: "c", pty: 9, agent: "codex", hooks: true },
+        ],
+        ask: async (a) => {
+          asked.push(a);
+          // as the shell: a hook record only when asked for it
+          return facts().map((f) => (a.find((x) => x.pty === f.pty)?.hooks ? f : { ...f, hook: null }));
+        },
+        listOk: () => true,
+        local: () => ({ working: true }),
+        activity: () => 0,
+        changed: (id, s) => changes.push([id, s ? `${s.state}:${s.wait ?? ""}:${s.by}` : null]),
+        model: () => undefined,
+        hooksOk: () => on,
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked.at(-1)!.map((a) => [a.pty, a.hooks])).toEqual([[7, true], [8, undefined], [9, undefined]]);
+    expect(agentStateOf("a")).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    expect(agentStateOf("s")?.by).toBe("list");
+    // the next tick takes the kept list answer with its time: the hook still decides
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked.at(-1)!.find((a) => a.pty === 7)?.list).toBe(false);
+    expect(agentStateOf("a")?.by).toBe("hook");
+    // switched off: nothing is asked for, and the row is what the other sources say
+    on = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked.at(-1)!.every((a) => a.hooks === undefined)).toBe(true);
+    expect(agentStateOf("a")).toEqual({ state: "working", by: "list" });
+    expect(changes.filter(([id]) => id === "a").map(([, s]) => s)).toEqual(["waiting:permission:hook", "working::list"]);
     stop();
   });
 

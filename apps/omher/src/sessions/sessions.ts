@@ -1806,7 +1806,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           // a collapsed group would hide its notice
           if (at) openFolderGroup(r.cwd);
         }
-      } else hostId = await host.start(r.agent, r.cwd, cols, rows, onData, onExit, resume, accountOf(r), sessionId, link);
+      } else hostId = await host.start(r.agent, r.cwd, cols, rows, onData, onExit, resume, accountOf(r), sessionId, link, r.agent === "claude" && readTermSettings().claudeHooks);
       if (t.run !== run) {
         // replaced while starting
         void io.close(hostId).catch(() => undefined);
@@ -3232,13 +3232,14 @@ function watchAgentStates(s: SessionsStore): void {
         const pty = s.ptyOf(r.id);
         if (r.status !== "running" || pty === null || !agent || !STATE_AGENTS.includes(agent) || !isTerminalRec(s.getState().agents, r)) return [];
         const conversation = isShell(r.agent) ? r.fgSession : r.agent === agent ? r.agentSession : undefined;
-        return [{ id: r.id, pty, agent, ...(conversation ? { conversation } : {}) }];
+        // only a Claude Code omher started itself carries omher's hooks (rule 66); one typed into a Shell row does not
+        return [{ id: r.id, pty, agent, ...(conversation ? { conversation } : {}), ...(r.agent === "claude" && agent === "claude" ? { hooks: true, since: r.startedAt } : {}) }];
       }),
     ask: (asks) => host.agentState!(asks),
     listOk: () => !document.hidden || notifyEnabled(),
     local: (id, now) => {
       const a = termActs.get(id);
-      return { screen: screenAskOf(id), working: flowing(a, now), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
+      return { screen: screenAskOf(id), working: flowing(a, now), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), ...(a.keyAt !== undefined ? { keyAt: a.keyAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
     },
     // its last output or key: Claude Code's list is asked less often while there is none (agentState.ts LIST_MAX_MS)
     activity: (id) => {
@@ -3262,6 +3263,8 @@ function watchAgentStates(s: SessionsStore): void {
     // the files each CLI edited, for the same-file warning (editOverlap.ts, rule 64): a relative path is taken from the
     // folder its shell last reported, else the one it started in
     editsOk: overlapOn,
+    // the hook records of Claude Code rows omher started with its hooks (Settings › Terminal, rule 66)
+    hooksOk: () => readTermSettings().claudeHooks,
     edits: (seen, now) =>
       noteEdits(
         seen.map(({ row, edits }) => ({ id: row.id, agent: row.agent, cwd: termActs.get(row.id).cwd ?? s.getState().list.find((r) => r.id === row.id)?.cwd ?? "", edits })),

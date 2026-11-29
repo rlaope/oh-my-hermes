@@ -94,6 +94,10 @@ export interface TermSettings {
   /** Two TERMINALS rows' Claude Code or Codex editing the same file within 10 minutes mark both rows and list the pair
    *  in Needs you (editOverlap.ts, rule 64). Off: the shell takes no edited path from the tails at all. On by default. */
   overlapWarn: boolean;
+  /** A TERMINALS Claude Code omher starts carries hooks that report its turn and approval boundaries to omher's relay
+   *  (src-tauri/src/claude_hooks.rs, rule 66; macOS and Linux outside an AppImage). Off: its `--settings` holds no
+   *  hooks key and no hook record is read. On by default. */
+  claudeHooks: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -189,6 +193,7 @@ export const TERM_DEFAULTS: TermSettings = {
   ports: true,
   folderGit: true,
   overlapWarn: true,
+  claudeHooks: true,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -263,6 +268,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     ports: bool(o.ports, d.ports),
     folderGit: bool(o.folderGit, d.folderGit),
     overlapWarn: bool(o.overlapWarn, d.overlapWarn),
+    claudeHooks: bool(o.claudeHooks, d.claudeHooks),
   };
 }
 

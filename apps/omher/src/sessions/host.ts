@@ -81,7 +81,8 @@ export interface SessionHost extends HistoryHost {
    *  `sessionId` the id omher made for a new Claude Code conversation (`--session-id <id>`); the shell checks each is
    *  a UUID. `account` names the Settings › Accounts login it runs as (the one it ran with, after a restart); none =
    *  the one picked for new sessions. `link` (oh-my-hermes only) is the row's link id, which the terminal gets as
-   *  `OMHER_TERMINAL_LINK` so `omh` reopens the session it dropped there; the shell refuses it for any other agent. */
+   *  `OMHER_TERMINAL_LINK` so `omh` reopens the session it dropped there; the shell refuses it for any other agent.
+   *  `hooks` is Settings › Terminal "Claude Code hooks" (rule 66): only true adds them, and only for Claude Code. */
   start(
     agent: AgentId,
     cwd: string,
@@ -93,6 +94,7 @@ export interface SessionHost extends HistoryHost {
     account?: string,
     sessionId?: string,
     link?: string,
+    hooks?: boolean,
   ): Promise<number>;
   write(id: number, data: string): Promise<void>;
   /** The terminal has drawn `bytes` more of session `id`'s output. The shell stops reading the program while the
@@ -142,7 +144,7 @@ export interface SessionHost extends HistoryHost {
   /** What the Claude Code or Codex in front of each asked terminal (its pty) is doing, from the CLI's own words (rule
    *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
    *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
-  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]): Promise<ShellFacts[]>;
+  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean; hooks?: boolean }[]): Promise<ShellFacts[]>;
   /** The TCP ports the processes of each asked terminal (its pty) listen on (rule 61): per port only the number,
    *  whether other computers can reach it and the program's name. Only pty ids go out (termPorts.ts). */
   termPorts?(ptys: number[]): Promise<{ pty: number; ports: TermPort[] }[]>;
@@ -211,13 +213,13 @@ export class TauriHost implements SessionHost {
     const r = await open({ directory: true, multiple: false, canCreateDirectories: true, defaultPath, title: t("ss.pickFolder") });
     return typeof r === "string" ? r : null;
   }
-  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string) {
+  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string, hooks?: boolean) {
     const { invoke, Channel } = await this.core();
     const data = new Channel<ArrayBuffer>();
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
-    return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, cols, rows, onData: data, onExit: exit });
+    return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, hooks: hooks === true, cols, rows, onData: data, onExit: exit });
   }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string) {
     const { invoke, Channel } = await this.core();
@@ -311,7 +313,7 @@ export class TauriHost implements SessionHost {
     const { invoke } = await this.core();
     return invoke<string | null>("agy_conversation", { id });
   }
-  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]) {
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean; hooks?: boolean }[]) {
     const { invoke } = await this.core();
     return invoke<ShellFacts[]>("agent_state", { asks });
   }
@@ -781,13 +783,13 @@ export class MockHost implements SessionHost {
     const v = this.g.__omherPickFolder;
     return v === undefined ? defaultPath : v;
   }
-  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string) {
+  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string, hooks?: boolean) {
     // the shell's own refusal (sessions::terminal_env): only an oh-my-hermes terminal is told its link
     if (link !== undefined && agent !== "omh") throw new Error(`${agent} sessions are not given a terminal link`);
     // and sessions::terminal_args: only these start under an id omher made
     if (sessionId !== undefined && !GIVES_ID.includes(agent)) throw new Error(`${agent} sessions are not given a conversation id`);
     const id = nextMockPty();
-    this.log({ op: "start", id, agent, cwd, cols, rows, ...(resume ? { resume } : {}), ...(sessionId ? { sessionId } : {}), ...(link ? { link } : {}), ...(account ? { account } : {}) });
+    this.log({ op: "start", id, agent, cwd, cols, rows, ...(resume ? { resume } : {}), ...(sessionId ? { sessionId } : {}), ...(link ? { link } : {}), ...(account ? { account } : {}), ...(hooks ? { hooks } : {}) });
     if (this.g.__omherMockMissing?.includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     if (this.g.__omherMockGoneFolders?.includes(cwd)) throw new Error(`not a folder: ${cwd}`);
     // as Claude Code: `--session-id` of a conversation it wrote is refused, `--resume` of one it never wrote too
@@ -1084,8 +1086,8 @@ export class MockHost implements SessionHost {
   }
   /** As the shell (agent_state.rs): what a test says the CLI in pty `id` is doing (`__omherMockAgentFacts`), and
    *  nothing for a pty it says nothing of. The files it edited (`tail.edits`) go back only when the ask asks for them,
-   *  as the shell takes none otherwise. */
-  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]): Promise<ShellFacts[]> {
+   *  as the shell takes none otherwise; so does the hook record (`hook`, rule 66). */
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean; hooks?: boolean }[]): Promise<ShellFacts[]> {
     (this.g.__omherAgentStateAsks ??= []).push(asks);
     const told = this.g.__omherMockAgentFacts ?? {};
     const now = Date.now();
@@ -1093,7 +1095,8 @@ export class MockHost implements SessionHost {
       const f = told[a.pty];
       if (!f) return [];
       const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt, edits: a.edits ? f.tail.edits : undefined } : f.tail;
-      return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), tail }];
+      const hook = a.hooks && f.hook ? { ...f.hook, at: f.hook.at < 0 ? now : f.hook.at } : null;
+      return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), ...(f.listAt != null && f.listAt < 0 ? { listAt: now } : {}), tail, hook }];
     });
   }
   /** As the shell (ports.rs): the ports a test says the processes of pty `id` listen on (`__omherMockPorts`), none
