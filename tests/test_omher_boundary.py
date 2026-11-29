@@ -38,8 +38,8 @@ RULES = (
     " shows: the command or file it is about), with its cursor on the same option;",
     "it then sends that terminal only the arrow keys from the cursor's option to the one clicked, in one write, and, once"
     " the screen shows the cursor on the option clicked (within half a second), 150 ms later and only if that menu is"
-    " still on screen with its cursor on the option clicked and no key of the person's reached that terminal since its"
-    " arrow keys, Enter;"
+    " still on screen with its cursor on the option clicked and no key of the person's reached that terminal from the"
+    " moment its arrow keys went out, Enter;"
     " otherwise it sends nothing more, and the card reads the menu again and says the answer was not sent.",
     "Dismiss sends Esc where the dialog offers it.",
     "omher sends nothing else for a dialog, never a digit, never without that click, and takes at most one click per 1.2"
@@ -156,7 +156,8 @@ RULES = (
     # rule 11: a key typed while the hold's own writes are out waits behind them; text goes back only to a prompt seen
     # the same; a key during the last look before the paste starts over (2026-11-29)
     "A key typed while one of those writes is out is held as well and sent after it, never ahead of the keys held"
-    " before it.",
+    " before it, and none is sent once that terminal no longer takes input (closed into its undo window, its program"
+    " replaced, the computer's session ending): the rest is dropped.",
     "(the same program at the same prompt, no dialog, Claude Code's or Codex's input box found on screen, a Shell row's"
     " shell itself seen in front by a fresh look) only their text is sent,",
     "A key the person types while omher's last look at the front before the paste is out (nothing holds keys yet)"
@@ -3029,7 +3030,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
                        "!onceOnly(now.ask.kind, m.options[pick]!, m.options)",
                        'await send("\\x1b");', 'await send("\\r");',
-                       "await send(menuKeys(m.cursor, pick, app));",
+                       "const arrows = send(menuKeys(m.cursor, pick, app));\n        typed = t.rev;\n        await arrows;",
                        "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
                        "typed = t.rev;",
                        "if (!same() || t.rev !== typed || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
@@ -3042,7 +3043,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn("if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;", menu)
         self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
         # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
-        self.assertLess(answer.index("await send(menuKeys("), answer.index('await send("\\r");'))
+        self.assertLess(answer.index("const arrows = send(menuKeys("), answer.index('await send("\\r");'))
         self.assertIn("export const ANSWER_STEP_MS = 500;", self.ui)
         self.assertIn("export const ANSWER_ENTER_MS = 150;", self.ui)
         self.assertIn("export const ANSWER_GAP_MS = 1_200;", self.ui)
@@ -3071,6 +3072,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # (N4) the hold takes keys until its last write is done: it ends only after the drain loop
         self.assertLess(hold.index(drain), hold.rindex("keys = null;"))
         self.assertIn('const s = cut ? { keep: "", cut: held } : safeText(held);', hold)
+        # (A4) every drain write first asks whether the terminal may still be typed into; the page's says no once it
+        # closed, was replaced or the session is ending
+        self.assertLess(hold.index("if (!open()) {"), hold.index("await write(send);"))
+        self.assertIn("const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();", allowed)
+        self.assertIn("HOLD_MAX_MS, open);", allowed)
         self.assertIn('if (how === "drop") {', hold)
         self.assertIn("return { ok: true, dropped: !!held };", hold)
         self.assertNotIn("end(false)", hold)

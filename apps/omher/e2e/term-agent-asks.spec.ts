@@ -315,6 +315,32 @@ test("a key of the person's in the terminal while the card's answer waits for it
   await expect(page.getByTestId("needs-term-unsent")).toBeVisible();
 });
 
+test("a key of the person's that lands while the card's arrow keys are still being written stops it too (second pass A3)", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await showDialog(page, a.pty);
+  await menuAt(page, a.pty, 0);
+  // the arrow write's round trip takes 2.5 s; the program moves its mark at once and draws nothing of what it is sent,
+  // so only the input count can stop the answer
+  await page.evaluate(() => Object.assign(window, { __omherMockSlowArrows: 2500, __omherMockNoEcho: true }));
+  await page.getByTestId("needs-strip").click();
+  await expect(page.getByTestId("needs-term-opt")).toHaveCount(4);
+  const key = (await cardKey(page, a.id))!;
+  const before = (await writes(page, a.pty)).length;
+  await page.evaluate(([i, k, n]) => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__answering = (w[n as string] as Answer).answerTermAsk(i as string, k as string, 3);
+  }, [a.id, key, sessions] as const);
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B\x1b[B\x1b[B"]);
+  await expect(term(page, a.id).locator(".xterm-rows")).toContainText("❯ 4. No");
+  // the person's key while that write is still out
+  await term(page, a.id).locator("textarea").focus();
+  await page.keyboard.press("x");
+  expect(await page.evaluate(() => (window as unknown as { __answering: Promise<boolean> }).__answering)).toBe(false);
+  await page.waitForTimeout(300);
+  expect((await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B\x1b[B\x1b[B", "x"]);
+});
+
 for (const theme of ["dark", "light"] as const) {
   test(`shot: the Needs-you list with a terminal agent's ask (${theme})`, async ({ page }) => {
     test.skip(!SHOTS, "set OMHER_SHOTS to write screenshots");

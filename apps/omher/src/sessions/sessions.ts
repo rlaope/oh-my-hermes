@@ -52,12 +52,13 @@ import { modeKnown, remoteOnly } from "../app/remote";
 import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
 import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
-import { cleanPrompt, createKeyHold, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
+import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
 import { clearTermAsk, markTermAskUnsent, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
 import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
+import { sessionEnding } from "../app/sessionEnd";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { modesOf, steersOf } from "./controls";
 import { parseCommands, type AgentCommand } from "../chat/parts/commands";
@@ -2183,7 +2184,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // a prompt typed first: the restore line is not typed after it (typeRestore)
     if (t.restore !== undefined) dropRestore(id, t);
     const pty = t.hostId!;
-    t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+    // the hold writes only while this terminal may still be typed into: not once it closed into its undo window, its
+    // program was replaced or the computer's session started ending
+    const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();
+    t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
     const rev = t.rev;
     return t.io.write(pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text).then(() => ({ rev, dropped: false }), () => none);
   };
@@ -2290,8 +2294,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (pick !== m.cursor) {
         // the arrow keys in one write, then the screen must show the cursor on the pick (a key dropped or merged, or
         // the person's own arrow meanwhile, leaves it elsewhere)
-        await send(menuKeys(m.cursor, pick, app));
+        // the count right after omher's own keys and before their write resolves: a key of the person's that lands
+        // while that write is in flight counts too
+        const arrows = send(menuKeys(m.cursor, pick, app));
         typed = t.rev;
+        await arrows;
         if (!(await cursorOn(pick))) return same() ? reread(true) : false;
         await wait(ANSWER_ENTER_MS);
       }

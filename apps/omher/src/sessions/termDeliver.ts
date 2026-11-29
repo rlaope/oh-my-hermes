@@ -497,9 +497,10 @@ export function safeText(s: string): { keep: string; cut: string } {
  *  order between two writes in flight); a failed Enter drops them. `end("text")` writes only their safe part
  *  (`safeText`), `end("drop")` none. Until every write an end sends is done the hold goes on taking keys, and writes
  *  them after the ones before, one write at a time, so a key typed while Enter's write is in flight never overtakes
- *  the held keys. After `maxMs` the hold ends by itself and drops them: nothing looked at the terminal then, and keys
- *  are never kept longer. Each end says whether keys of the person's were left unsent. */
-export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn: () => void, ms: number) => unknown, cancel: (h: unknown) => void, maxMs = HOLD_MAX_MS) {
+ *  the held keys. Before each of those writes `open` must still say the terminal may be typed into; once it does not,
+ *  the rest is dropped. After `maxMs` the hold ends by itself and drops them: nothing looked at the terminal then, and
+ *  keys are never kept longer. Each end says whether keys of the person's were left unsent. */
+export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn: () => void, ms: number) => unknown, cancel: (h: unknown) => void, maxMs = HOLD_MAX_MS, open: () => boolean = () => true) {
   let keys: string | null = "";
   /** the cap ended it with keys held */
   let lost = false;
@@ -547,6 +548,11 @@ export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn
         if (s.cut) cut = dropped = true;
       }
       if (!send) continue;
+      // the terminal may no longer be typed into (closed into its undo window, the session ending): the rest goes
+      if (!open()) {
+        dropped = true;
+        break;
+      }
       try {
         await write(send);
       } catch {

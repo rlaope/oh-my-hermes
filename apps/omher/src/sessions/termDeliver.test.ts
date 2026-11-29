@@ -841,3 +841,58 @@ describe("the watcher could not tell what is in a Shell row's front: the deliver
     expect(check(shellLook(unsure), unsure, "git pull", ready)).toEqual({ hold: "front" });
   });
 });
+
+describe("the hold's drain stops once the terminal may no longer be typed into (A4)", () => {
+  /** A write that resolves only when the test lets it. */
+  function gate() {
+    const w: string[] = [];
+    let open: (() => void) | null = null;
+    const write = (d: string) => {
+      w.push(d);
+      return new Promise<void>((r) => (open = r));
+    };
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    const release = async () => {
+      open?.();
+      open = null;
+      await settle();
+    };
+    return { w, write, settle, release };
+  }
+
+  it("closed into its undo window, or the session ending, while Enter's write is out: the held keys are dropped", async () => {
+    for (const how of ["enter", "text"] as const) {
+      const g = gate();
+      const c = clock();
+      let may = true;
+      const h = createKeyHold(g.write, c.later, c.cancel, HOLD_MAX_MS, () => may);
+      h.take("abc");
+      const done = h.end(how);
+      await g.settle();
+      expect(g.w, how).toEqual([how === "enter" ? "\r" : "abc"]);
+      // typed meanwhile, then the row closes before the next write
+      h.take("def");
+      may = false;
+      await g.release();
+      await g.release();
+      expect(await done, how).toEqual({ ok: true, dropped: true });
+      expect(g.w, how).toEqual([how === "enter" ? "\r" : "abc"]);
+      expect(h.take("x"), how).toBe(false);
+    }
+  });
+
+  it("while it may still be typed into, the drain goes on as before", async () => {
+    const g = gate();
+    const c = clock();
+    const h = createKeyHold(g.write, c.later, c.cancel, HOLD_MAX_MS, () => true);
+    h.take("abc");
+    const done = h.end("enter");
+    await g.settle();
+    await g.release();
+    await g.release();
+    expect(await done).toEqual({ ok: true, dropped: false });
+    expect(g.w).toEqual(["\r", "abc"]);
+  });
+});

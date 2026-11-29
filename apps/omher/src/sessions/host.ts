@@ -575,6 +575,8 @@ type MockGlobals = {
    *  the option the mark is on, and whether the program set application cursor keys): the mock program moves the
    *  mark on the arrow keys of that mode, as Claude Code does; null forgets it */
   __omherMockMenu?: (pty: number, m: { rows: number[]; col: number; at: number; app: boolean } | null) => void;
+  /** e2e: a write with arrow keys in it resolves this many ms after the mock program took them, as a slow IPC does */
+  __omherMockSlowArrows?: number;
   /** e2e: how long the mock's Codex takes to refuse a conversation it cannot continue, after it set up its screen
    *  (30 ms unless told) */
   __omherMockCodexRefuseMs?: number;
@@ -834,6 +836,9 @@ export class MockHost implements SessionHost {
         m.at = to;
       }
     }
+    const slow = this.g.__omherMockSlowArrows;
+    // eslint-disable-next-line no-control-regex
+    if (slow && /\x1b[[O][AB]/.test(data)) await new Promise((r) => setTimeout(r, slow));
     // eslint-disable-next-line no-control-regex
     for (const ch of data.replace(/\x1b[[O][ABCD]/g, "")) {
       if (ch === "\r") {
