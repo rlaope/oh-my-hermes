@@ -56,6 +56,8 @@ const snapshot = (at: number) => ({
     { id: "s1", agent: "claude", cwd: WEB, startedAt: at, view: "terminal", open: "terminal", running: true, agentSession: CONV, used: true, title: "Fix the login redirect" },
     { id: "s2", agent: "shell", cwd: OMH, startedAt: at, view: "terminal", running: true },
     { id: "s3", agent: "grok", cwd: WEB, startedAt: at, view: "terminal", running: false, exitCode: 0 },
+    // a chat-mode session: kept, never listed in TERMINALS, never asked about
+    { id: "s4", agent: "claude", cwd: WEB, startedAt: at, view: "chat", running: false, exitCode: 0, agentSession: "dddddddd-1111-4222-8333-444444444444", title: "A kept chat" },
   ],
 });
 
@@ -88,6 +90,9 @@ async function start(page: Page, end: End, term: Record<string, unknown> = {}) {
 const calls = (page: Page) => page.evaluate(() => (window as unknown as { __omherSessionCalls?: { op: string; agent?: string; cwd?: string; resume?: string; keep?: string[] }[] }).__omherSessionCalls ?? []);
 const starts = async (page: Page) => (await calls(page)).filter((c) => c.op === "start");
 const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null"));
+/** The sessions the page holds (listed in TERMINALS or kept), by id. */
+const held = (page: Page) => page.evaluate(() => (window as unknown as { __omherSessions: { getState(): { list: { id: string }[] } } }).__omherSessions.getState().list.map((r) => r.id).sort());
+const removed = async (page: Page) => (await calls(page)).filter((c) => c.op === "history.remove" || c.op === "file.remove");
 const asked = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.restore.ask") || "null"));
 const crash = (over: Partial<End> = {}): End => ({ unclean: true, loop: false, from: null, launch: LAUNCH, ...over });
 
@@ -100,13 +105,14 @@ test("a clean quit restores every row as before, with no question", async ({ pag
   await expect(page.getByTestId("session-s1")).toBeVisible();
   await expect(page.getByTestId("session-s2")).toBeVisible();
   await expect(page.getByTestId("session-s3")).toBeVisible();
+  expect(await held(page)).toEqual(["s1", "s2", "s3", "s4"]);
   await expect(page.getByTestId("restore-picker")).toHaveCount(0);
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", cwd: WEB, resume: CONV })]);
   expect(await asked(page)).toBeNull();
 });
 
 test("an unclean end asks first: the rows by folder, nothing started or listed until the answer; Restore selected", async ({ page }) => {
-  await start(page, crash());
+  await start(page, crash(), { undoClose: 5 });
   const card = page.getByTestId("restore-picker");
   await expect(card).toBeVisible();
   await expect(card).toContainText("omher did not close normally");
@@ -122,12 +128,15 @@ test("an unclean end asks first: the rows by folder, nothing started or listed u
   for (const id of ["s1", "s2", "s3"]) await expect(card.getByTestId(`restore-row-${id}`)).toHaveAttribute("aria-checked", "true");
   await expect(card.getByTestId("restore-selected")).toHaveText("Restore selected (3)");
   await shot(page, "restore-picker");
-  // nothing listed, nothing started, and the snapshot still holds every row
+  // nothing listed, nothing started, the session it does not ask about is back already, and the snapshot still holds
+  // every row; the boot's housekeeping keeps the held rows' files and history
   await expect(page.getByTestId("session-s1")).toHaveCount(0);
   await page.waitForTimeout(300);
   expect(await starts(page)).toEqual([]);
-  expect((await saved(page)).sessions.map((s: { id: string }) => s.id).sort()).toEqual(["s1", "s2", "s3"]);
-  expect((await calls(page)).filter((c) => c.op === "file.prune" || c.op === "history.prune")).toEqual([]);
+  expect(await held(page)).toEqual(["s4"]);
+  expect((await saved(page)).sessions.map((s: { id: string }) => s.id).sort()).toEqual(["s1", "s2", "s3", "s4"]);
+  expect(await removed(page)).toEqual([]);
+  expect((await calls(page)).find((c) => c.op === "history.prune")?.keep).toEqual(expect.arrayContaining(["s1", "s2", "s3", "s4"]));
   // untick the Shell row and the Grok one, by click and by keyboard
   await card.getByTestId("restore-row-s2").click();
   await expect(card.getByTestId("restore-row-s2")).toHaveAttribute("aria-checked", "false");
@@ -144,9 +153,15 @@ test("an unclean end asks first: the rows by folder, nothing started or listed u
   await expect(page.getByTestId("session-s2")).toHaveCount(0);
   await expect(page.getByTestId("session-s3")).toHaveCount(0);
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "claude", cwd: WEB, resume: CONV })]);
-  // the unticked rows went as closed rows go: their history and files are no longer kept
-  await expect.poll(async () => (await calls(page)).find((c) => c.op === "history.prune")?.keep?.filter((k) => /^s\d+$/.test(k))).toEqual(["s1"]);
-  await expect.poll(async () => (await saved(page)).sessions.map((s: { id: string }) => s.id)).toEqual(["s1"]);
+  // the unticked rows go as closed rows go, after the undo window: held meanwhile, with Undo
+  const toast = page.getByTestId("restore-fresh-toast");
+  await expect(toast).toContainText("2 not restored");
+  expect(await removed(page)).toEqual([]);
+  expect(await asked(page)).toMatchObject({ pending: true, ids: ["s2", "s3"] });
+  await expect(toast).toHaveCount(0, { timeout: 8_000 });
+  await expect.poll(async () => (await removed(page)).map((c) => `${c.op}:${c.key ?? c.session}`).sort()).toEqual(["file.remove:s2", "file.remove:s3", "history.remove:s2", "history.remove:s3"]);
+  await expect.poll(async () => (await saved(page)).sessions.map((s: { id: string }) => s.id).sort()).toEqual(["s1", "s4"]);
+  expect(await held(page)).toEqual(["s1", "s4"]);
   expect(await asked(page)).toMatchObject({ launch: LAUNCH, pending: false });
   // a reload of the same run does not ask again
   await page.reload();
@@ -172,7 +187,8 @@ test("Start fresh: nothing comes back, Undo brings the question back, and after 
   const toast = page.getByTestId("restore-fresh-toast");
   await expect(toast).toContainText("Started fresh");
   // within the window: the rows are still held, their files kept
-  expect((await saved(page)).sessions).toHaveLength(3);
+  expect((await saved(page)).sessions).toHaveLength(4);
+  expect(await removed(page)).toEqual([]);
   await toast.getByTestId("restore-fresh-undo").click();
   await expect(card).toBeVisible();
   await expect(card.getByTestId("restore-row-s1")).toHaveAttribute("aria-checked", "true");
@@ -181,8 +197,8 @@ test("Start fresh: nothing comes back, Undo brings the question back, and after 
   await expect(toast).toBeVisible();
   await expect(toast).toHaveCount(0, { timeout: 8_000 });
   await expect(page.getByTestId("session-s1")).toHaveCount(0);
-  await expect.poll(async () => (await saved(page)).sessions).toEqual([]);
-  await expect.poll(async () => (await calls(page)).find((c) => c.op === "history.prune")?.keep?.filter((k) => /^s\d+$/.test(k))).toEqual([]);
+  await expect.poll(async () => (await saved(page)).sessions.map((s: { id: string }) => s.id)).toEqual(["s4"]);
+  await expect.poll(async () => (await removed(page)).filter((c) => c.op === "history.remove").map((c) => c.key).sort()).toEqual(["s1", "s2", "s3"]);
   expect(await starts(page)).toEqual([]);
   expect(await asked(page)).toMatchObject({ pending: false });
 });
@@ -194,24 +210,35 @@ test("Decide later: a Needs-you entry, nothing restored or removed, and the ques
   await page.keyboard.press("Escape");
   await expect(card).toHaveCount(0);
   const strip = page.getByTestId("needs-strip");
+  // the keyboard lands on the strip that now holds the question
+  await expect(strip).toBeFocused();
   await expect(strip).toContainText("1 needs you");
   await expect(strip).toContainText("Restore terminals");
   await page.waitForTimeout(300);
   expect(await starts(page)).toEqual([]);
-  expect((await calls(page)).filter((c) => c.op === "file.prune" || c.op === "history.prune")).toEqual([]);
+  expect(await removed(page)).toEqual([]);
   // the entry opens the card again
   await strip.click();
   await page.getByTestId("needs-restore").click();
   await expect(card).toBeVisible();
   await page.getByTestId("restore-later").click();
   await expect(card).toHaveCount(0);
+  // a terminal made while the question waits takes an id after the held rows
+  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
+  await page.getByTestId("session-agent-shell").click();
+  await expect(page.getByTestId("session-s5")).toBeVisible();
   // the snapshot still carries every row, and the question waits for the next start, clean or not
-  await expect.poll(async () => (await saved(page)).sessions.map((s: { id: string }) => s.id).sort()).toEqual(["s1", "s2", "s3"]);
+  await expect.poll(async () => (await saved(page)).sessions.map((s: { id: string }) => s.id).sort()).toEqual(["s1", "s2", "s3", "s4", "s5"]);
   expect(await asked(page)).toMatchObject({ pending: true, ids: ["s1", "s2", "s3"] });
   await page.evaluate((l) => sessionStorage.setItem("__end", JSON.stringify({ unclean: false, loop: false, from: null, launch: l + 1 })), LAUNCH);
   await page.reload();
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   await expect(card).toBeVisible();
+  // at that start the chat session and the terminal made after Decide later are back while the question still waits;
+  // the card lists only the rows it asked about
+  await expect(page.getByTestId("session-s5")).toBeVisible();
+  expect(await held(page)).toEqual(["s4", "s5"]);
+  await expect(card.locator("[data-testid^=restore-row-]")).toHaveCount(3);
   await card.getByTestId("restore-all").click();
   await expect(page.getByTestId("session-s2")).toBeVisible();
 });

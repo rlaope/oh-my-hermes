@@ -1273,6 +1273,7 @@ export const ko: Record<Key, string> = {
   "restore.all": "모두 복원",
   "restore.selected": "선택한 것 복원 ({n})",
   "restore.freshToast": "새로 시작함",
+  "restore.goneToast": "복원하지 않은 터미널 {n}개",
   "restore.who": "터미널 복원",
   "restore.tag": "복원",
   "restore.waiting": "저장된 터미널 {n}개가 선택을 기다려요",

@@ -7,6 +7,12 @@
 //! omher by `SIGTERM`, where omher saved nothing either). The page then asks which saved TERMINALS rows come back
 //! instead of restoring them all (src/app/restoreAsk.ts).
 //!
+//! Only one omher owns the mark: the one holding an exclusive lock on `~/.omher/running.lock` for its whole life
+//! ([`take_lock`]: `flock` on macOS and Linux, a file opened without sharing on Windows; the system lets go of either
+//! when the process ends, however it ends). A second omher (macOS `open -n`; Windows and Linux exit a second launch
+//! through the single-instance plugin first) cannot take it, reads a clean end and neither writes nor removes the
+//! mark, so it never takes the first one's live mark for a crash or clears it at its own quit.
+//!
 //! The file holds only that fact: the version that wrote it, when that run started, and when the earlier runs that
 //! also ended uncleanly within [`LOOP_WINDOW_MS`] started, for the crash-loop guard ([`verdict`]). It is written
 //! owner-only through a new temporary file renamed into place. A missing, damaged or unreadable file, a symlink, a
@@ -77,15 +83,27 @@ pub fn path(home: &Path) -> PathBuf {
     home.join(".omher").join("running.json")
 }
 
-/// The mark left by the last run, or `None` (a clean end) when there is none or it is not a mark omher wrote.
+/// The mark left by the last run, or `None` (a clean end) when there is none or it is not a mark omher wrote. It is
+/// looked at by name, then opened without following a link and without waiting (macOS and Linux: `O_NOFOLLOW |
+/// O_NONBLOCK`, so a link or a FIFO swapped in after the look is never followed or waited on), and read only when what
+/// was opened is a regular file of at most [`MAX_FILE`] bytes.
 pub fn read(home: &Path) -> Option<Mark> {
     let path = path(home);
     let meta = std::fs::symlink_metadata(&path).ok()?;
     if !meta.file_type().is_file() || meta.len() > MAX_FILE {
         return None;
     }
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let f = open.open(&path).ok()?;
+    f.metadata().ok().filter(|m| m.is_file() && m.len() <= MAX_FILE)?;
     let mut text = String::new();
-    std::fs::File::open(&path).ok()?.take(MAX_FILE + 1).read_to_string(&mut text).ok()?;
+    f.take(MAX_FILE + 1).read_to_string(&mut text).ok()?;
     if text.len() as u64 > MAX_FILE {
         return None;
     }
@@ -117,7 +135,47 @@ pub fn write(home: &Path, mark: &Mark) -> Result<(), String> {
     std::fs::rename(&tmp, &path).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("could not write {}: {e}", path.display())
-    })
+    })?;
+    // the rename itself reaches the disk with the folder (macOS and Linux), so a power loss right after keeps the mark
+    #[cfg(unix)]
+    if let Ok(d) = std::fs::File::open(dir) {
+        let _ = d.sync_all();
+    }
+    Ok(())
+}
+
+pub fn lock_path(home: &Path) -> PathBuf {
+    home.join(".omher").join("running.lock")
+}
+
+/// Take the lock that makes this process the mark's owner; the open file holds it until the process ends. `None` when
+/// another process holds it (or it cannot be made): then the mark is neither read nor written by this one.
+pub fn take_lock(home: &Path) -> Option<std::fs::File> {
+    let path = lock_path(home);
+    std::fs::create_dir_all(path.parent()?).ok()?;
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true).write(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    // Windows: no other process may open it while this one has it open
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        open.share_mode(0);
+    }
+    let f = open.open(&path).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::io::AsRawFd;
+        // SAFETY: flock on the descriptor of a file this function opened and keeps open
+        if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+            return None;
+        }
+    }
+    Some(f)
 }
 
 /// What the mark the last run left (`prev`, `None` after a clean end) says, and the mark this run (`version`,
@@ -154,6 +212,8 @@ struct Run {
 }
 
 static RUN: Mutex<Option<Run>> = Mutex::new(None);
+/// The owner's lock, held until the process ends.
+static LOCK: Mutex<Option<std::fs::File>> = Mutex::new(None);
 static LAST: OnceLock<LastEnd> = OnceLock::new();
 
 fn now_ms() -> u64 {
@@ -161,13 +221,15 @@ fn now_ms() -> u64 {
 }
 
 /// At start-up, before the main window is made: read the last run's mark and write this one's. Without a home
-/// folder nothing is read or written and the last end counts as clean.
+/// folder, or when another omher holds the lock, nothing is read, written or later removed, and the last end counts
+/// as clean.
 pub fn launched(home: Option<PathBuf>) {
     let now = now_ms();
-    let Some(home) = home else {
+    let Some((home, lock)) = home.and_then(|h| take_lock(&h).map(|l| (h, l))) else {
         let _ = LAST.set(LastEnd { launch: now, ..LastEnd::default() });
         return;
     };
+    *LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(lock);
     let (last, mark) = launch_in(&home, env!("CARGO_PKG_VERSION"), now);
     let _ = LAST.set(last);
     *RUN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Run { home, mark, ended: false });
@@ -346,6 +408,77 @@ mod tests {
         assert!(child("an_orderly_end_removes_the_mark_and_a_called_off_one_writes_it_again", &home).success());
         assert!(!path(&home).exists());
         assert!(!launch_in(&home, env!("CARGO_PKG_VERSION"), now_ms()).0.unclean, "the next launch restores as before");
+    }
+
+    #[test]
+    fn a_second_omher_without_the_lock_reads_a_clean_end_and_touches_nothing() {
+        if let Some(home) = std::env::var_os("OMHER_RUN_MARK_CHILD") {
+            // the child: a second omher while the first holds the lock
+            let home = PathBuf::from(home);
+            launched(Some(home.clone()));
+            let unclean = LAST.get().is_some_and(|l| l.unclean);
+            ended_cleanly();
+            running_again();
+            let kept = read(&home).is_some_and(|m| m.started == 7);
+            std::process::exit(match (unclean, kept) {
+                (false, true) => 0,
+                (true, _) => 4,
+                (false, false) => 5,
+            });
+        }
+        let home = tmp_home("second");
+        let live = Mark { v: 1, version: "1.2.3".into(), started: 7, unclean: vec![] };
+        write(&home, &live).unwrap();
+        // the first omher: it holds the lock and its mark says it runs
+        let first = take_lock(&home).expect("the first takes the lock");
+        assert_eq!(child("a_second_omher_without_the_lock_reads_a_clean_end_and_touches_nothing", &home).code(), Some(0), "the second reads clean and keeps the first's mark");
+        assert_eq!(read(&home), Some(live.clone()));
+        // once the first is gone (as a crash would leave it), the next omher takes the lock and reads the unclean end
+        drop(first);
+        assert_eq!(child("a_second_omher_without_the_lock_reads_a_clean_end_and_touches_nothing", &home).code(), Some(4));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_or_a_link_swapped_in_is_never_waited_on_or_followed() {
+        let home = tmp_home("fifo");
+        std::fs::create_dir_all(home.join(".omher")).unwrap();
+        let c = std::ffi::CString::new(path(&home).as_os_str().as_encoded_bytes()).unwrap();
+        // SAFETY: mkfifo on a path this test owns
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let h = home.clone();
+        std::thread::spawn(move || tx.send(read(&h)).unwrap());
+        assert_eq!(rx.recv_timeout(std::time::Duration::from_secs(2)), Ok(None), "a FIFO reads as no mark, at once");
+        // the open itself refuses a link (the look by name is checked in a_symlinked_mark_is_not_read)
+        std::fs::remove_file(path(&home)).unwrap();
+        let real = home.join("real.json");
+        std::fs::write(&real, r#"{"v":1,"version":"1.2.3","started":1,"unclean":[]}"#).unwrap();
+        std::os::unix::fs::symlink(&real, path(&home)).unwrap();
+        let mut open = std::fs::OpenOptions::new();
+        use std::os::unix::fs::OpenOptionsExt;
+        open.read(true).custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+        assert!(open.open(path(&home)).is_err());
+        let src = include_str!("run_mark.rs");
+        let read_fn = &src[src.find("pub fn read(home: &Path)").unwrap()..];
+        let read_fn = &read_fn[..read_fn.find("\n}\n").unwrap()];
+        assert!(read_fn.contains("open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);"));
+        assert!(read_fn.contains("f.metadata().ok().filter(|m| m.is_file() && m.len() <= MAX_FILE)?;"));
+    }
+
+    /// Restart to update on macOS and Linux: the install returns and the page relaunches through the process plugin,
+    /// whose `restart` is `AppHandle::request_restart` (tauri-plugin-process 2.4.0): an exit request, then
+    /// `RunEvent::Exit`, so quit_cleanup clears the mark there too. On Windows quit_cleanup runs before the install.
+    #[test]
+    fn restart_to_update_ends_through_the_exit_path() {
+        let updates = include_str!("updates.rs").replace("\r\n", "\n");
+        assert!(updates.contains("let stopped = cfg!(windows);\n    if stopped {\n        crate::window_state::flush(&app);\n        crate::quit_cleanup(&app);"));
+        let updater = include_str!("../../src/sidebar/updater.ts");
+        assert!(updater.contains("const { relaunch } = await import(\"@tauri-apps/plugin-process\");"));
+        let lib = include_str!("lib.rs");
+        assert!(lib.contains(".plugin(tauri_plugin_process::init())"));
+        let lock = include_str!("../Cargo.lock").replace("\r\n", "\n");
+        assert!(lock.contains("name = \"tauri-plugin-process\"\nversion = \"2.4.0\""), "a new tauri-plugin-process: check its restart still goes through RunEvent::Exit");
     }
 
     /// Every orderly end takes one of the clearing calls: the one exit path every quit runs, and Windows' session-end

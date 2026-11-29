@@ -146,7 +146,9 @@ export function bootResume(): void {
     loadDrafts(previous.drafts);
     // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)
     const ask = askAtBoot(readLastEnd(), readAsk());
-    if (!ask || !startAsk(ask, previous.sessions)) getSessions().restore(previous.sessions);
+    // only the TERMINALS rows it lists wait for the answer; everything else comes back now, as at a clean start
+    const held = ask ? startAsk(ask, previous.sessions) : null;
+    getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);
   } else {
     getSessions().restore([]);
   }

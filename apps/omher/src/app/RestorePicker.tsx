@@ -1,7 +1,8 @@
 // The restore question after an unclean end (restoreAsk.ts): one card over the app listing the saved TERMINALS rows
 // by folder, each with its agent, name, program, what it does when it comes back and when its terminal last printed
 // (the time its kept history was last written, rule 26; nothing when there is none). Ticked rows come back on
-// Restore selected; Restore all brings every row; Start fresh brings none (Undo for the undo window); Decide later
+// Restore selected; Restore all brings every row; Start fresh brings none; the rows not brought back go after the
+// undo window closing a row has, with Undo bringing the card back for them; Decide later
 // leaves it as a Needs-you entry. Keyboard: ↑ ↓ Home End move between rows, Space ticks, Enter restores what is
 // ticked, Esc decides later; Tab stays inside the card.
 import { useEffect, useRef, useState } from "react";
@@ -14,7 +15,7 @@ import { useSessions } from "../sessions/sessions";
 import { ageOf } from "../sessions/SessionsSection";
 import { historyOn } from "../sessions/term/history";
 import { byFolder, pickKey, type PickRow, type RowKind } from "./lastEnd";
-import { later, restoreRows, setTicks, startFresh, undoFresh, useRestoreAsk, type AskView } from "./restoreAsk";
+import { later as leave, restoreRows, setTicks, startFresh, undoGone, useRestoreAsk, type AskView } from "./restoreAsk";
 import "./restorePicker.css";
 
 const KIND_TEXT: Record<RowKind, Key> = {
@@ -23,6 +24,12 @@ const KIND_TEXT: Record<RowKind, Key> = {
   paused: "restore.kind.paused",
   ended: "restore.kind.ended",
 };
+
+/** Decide later: the card closes and the keyboard goes to the Needs-you strip that now holds the question. */
+function later(): void {
+  leave();
+  requestAnimationFrame(() => document.querySelector<HTMLElement>("[data-testid=needs-strip]")?.focus());
+}
 
 const FOCUSABLE = "button:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
@@ -191,8 +198,9 @@ function Card({ v }: { v: AskView }) {
   );
 }
 
-/** Start fresh's undo: "Started fresh", the seconds left and Undo, as a closed row's toast. */
-function FreshToast({ until }: { until: number }) {
+/** The rows not brought back: "Started fresh" (or how many were not restored), the seconds left and Undo, as a closed
+ *  row's toast. */
+function GoneToast({ until, fresh, n }: { until: number; fresh: boolean; n: number }) {
   const [, setTick] = useState(0);
   useEffect(() => {
     const id = setInterval(() => setTick((n) => n + 1), 1000);
@@ -202,9 +210,9 @@ function FreshToast({ until }: { until: number }) {
   return createPortal(
     <div className="ss-toasts" role="status" aria-live="polite" data-testid="restore-fresh-toast">
       <div className="ss-toast">
-        <span className="ss-toast-t">{t("restore.freshToast")}</span>
+        <span className="ss-toast-t">{fresh ? t("restore.freshToast") : t("restore.goneToast", { n })}</span>
         <span className="ss-toast-s">{t("ss.closedLeft", { n: left })}</span>
-        <button type="button" className="ss-toast-undo" onClick={undoFresh} data-testid="restore-fresh-undo">
+        <button type="button" className="ss-toast-undo" onClick={undoGone} data-testid="restore-fresh-undo">
           {t("ss.undo")}
         </button>
       </div>
@@ -217,6 +225,6 @@ export function RestorePicker() {
   const v = useRestoreAsk();
   if (!v || typeof document === "undefined") return null;
   if (v.open) return <Card v={v} />;
-  if (v.freshUntil !== null) return <FreshToast until={v.freshUntil} />;
+  if (v.goneUntil !== null) return <GoneToast until={v.goneUntil} fresh={v.fresh} n={v.rows.length} />;
   return null;
 }

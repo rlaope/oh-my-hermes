@@ -345,9 +345,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let localSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
-  /** Saved sessions the restore question holds back (app/restoreAsk.ts) until `restore` takes its answer: their ids
-   *  are kept from new rows, and splits and files keep them meanwhile. */
-  let heldIds = new Set<string>();
+  /** Saved TERMINALS rows the restore question holds back (app/restoreAsk.ts) until its answer puts them back
+   *  (`restoreHeld`) or lets them go (`dropHeld`): their ids are kept from new rows, and their splits, files, history
+   *  and Program Resume records are kept meanwhile. Value: the row's link id, when it had one. */
+  let heldIds = new Map<string, string | undefined>();
   /** The account a session starts with and its conversation is looked for in: the one it was made with or ran with
    *  (none = unknown: the shell uses the one picked for new sessions), so switching the account for new sessions
    *  does not start a kept conversation id in another account's home. */
@@ -2558,12 +2559,45 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * other running one comes back paused; ended ones stay ended (with Restart).
    */
   const restore = (saved: SavedSession[]) => {
-    if (restored || (state.list.length > 0 && !heldIds.size)) return;
+    if (restored || state.list.length > 0) return;
     restored = true;
-    heldIds = new Set();
-    // rows made while the restore question waited (none at a plain start) keep their files, history and records
-    const others = state.list.map((r) => r.id);
-    const otherLinks = state.list.filter((r) => isShell(r.agent) && r.linkId).map((r) => r.linkId!);
+    putBack(saved);
+  };
+
+  /** The restore question's answer (app/restoreAsk.ts): put back the held rows `saved` names, each as `restore` puts a
+   *  row back, pruning nothing that is listed or still held. */
+  const restoreHeld = (saved: SavedSession[]) => {
+    const take = saved.filter((s) => heldIds.has(s.id));
+    for (const s of take) heldIds.delete(s.id);
+    if (take.length) putBack(take);
+  };
+
+  /** The held rows `ids` go as a closed row goes: their kept history, saved files and Program Resume record. */
+  const dropHeld = (ids: string[]) => {
+    const gone = ids.filter((id) => heldIds.has(id));
+    if (!gone.length) return;
+    const links = gone.map((id) => heldIds.get(id)).filter((x): x is string => !!x);
+    for (const id of gone) {
+      heldIds.delete(id);
+      forgetHistory(host, id);
+      void host.removeFiles(id).catch(() => undefined);
+      forgetSentFiles(id);
+    }
+    if (links.length && readTermSettings().programResume) {
+      const keep = [...state.list, ...heldRecs.values()].filter((r) => isShell(r.agent) && r.linkId).map((r) => r.linkId!);
+      const held = [...heldIds.values()].filter((x): x is string => !!x);
+      void getShellHost().resumeRecords([...keep, ...held, ...savedPanelKeys()]).catch(() => undefined);
+    }
+    // a new list, so the splits that held them let go (SplitView's prune)
+    set({ list: [...state.list] });
+  };
+
+  /** `restore`'s work, for the list at boot and for the rows the restore question puts back later. */
+  const putBack = (saved: SavedSession[]) => {
+    // rows listed already, closed into their undo window, or still held by the restore question (none at a plain
+    // start) keep their files, history and records
+    const others = [...state.list.map((r) => r.id), ...heldRecs.keys(), ...heldIds.keys()];
+    const otherLinks = [...[...state.list, ...heldRecs.values()].filter((r) => isShell(r.agent) && r.linkId).map((r) => r.linkId!), ...[...heldIds.values()].filter((x): x is string => !!x)];
     if (!saved.length) {
       void ready().then(() => host.pruneFiles(others).catch(() => undefined));
       void ready().then(() => pruneHistory(host, [...others, ...savedPanelKeys()]));
@@ -3072,15 +3106,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     startFresh,
     resume,
     restore,
-    /** The restore question holds `saved` back (app/restoreAsk.ts): new rows take ids after theirs until `restore`
-     *  takes the answer. Nothing happens once the list was restored. */
+    /** The restore question holds the TERMINALS rows `saved` back (app/restoreAsk.ts), before `restore` puts back the
+     *  rest: new rows take ids after theirs, and their files are kept, until `restoreHeld` or `dropHeld` takes them.
+     *  Nothing happens once the list was restored. */
     hold: (saved: SavedSession[]) => {
       if (restored) return;
-      heldIds = new Set(saved.map((s) => s.id));
+      heldIds = new Map(saved.map((s) => [s.id, s.linkId]));
       for (const s of saved) seq = Math.max(seq, Number(s.id.slice(1)) || 0);
     },
-    /** The saved sessions' ids the restore question holds back, until its answer. */
-    held: (): ReadonlySet<string> => heldIds,
+    /** The ids of the rows the restore question holds back, until its answer. */
+    held: (): ReadonlySet<string> => new Set(heldIds.keys()),
+    restoreHeld,
+    dropHeld,
     send,
     sendFiles,
     dropOnTerminal,

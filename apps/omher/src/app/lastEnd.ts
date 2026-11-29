@@ -147,13 +147,6 @@ export function firstTicks(rows: PickRow[], loop: boolean): Set<string> {
   return new Set(loop ? [] : rows.map((r) => r.id));
 }
 
-/** The saved list one answer restores: every row the question did not list, and of its rows the ones `keep` names.
- *  Restore all keeps them all, Start fresh none. */
-export function chosen(saved: SavedSession[], rows: PickRow[], keep: ReadonlySet<string>): SavedSession[] {
-  const asked = new Set(rows.map((r) => r.id));
-  return saved.filter((s) => !asked.has(s.id) || keep.has(s.id));
-}
-
 /** The keyboard on the list: ↑ ↓ Home End move, Space ticks or unticks, Enter restores what is ticked, Esc leaves the
  *  question for later. `focus` is a row's index. */
 export type PickKey = { focus: number; ticked: Set<string>; act?: "selected" | "later" };
