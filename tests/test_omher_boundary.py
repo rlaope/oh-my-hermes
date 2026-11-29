@@ -120,16 +120,21 @@ RULES = (
     " Open here instead (the link as written, through rule 22's opener, on this computer) and Cancel.",
     "Open may be remembered for that computer in the page's memory only, so it is asked again after omher restarts or"
     " that computer is removed; while an Open of a computer and port is under way another click on it does nothing (a"
-    " remembered one shows only that it is opening), and each answer closes only the card that asked.",
+    " remembered one shows only that it is opening, and when it fails says why unless another card is asking), and"
+    " each answer closes only the card that asked.",
     # rule 62: the person's ssh config is looked at with `ssh -G` before each forward (review F1, F2)
-    "so before each new forward the shell runs `ssh -G` with the same options, port and host (`-G -o <each option"
-    " below> [-p <port>] -- <host>`; fixed argv, no shell, nothing on stdin, its own process group, at most 5 seconds,"
-    " at most 256 KB of its output kept;",
+    "so before each new forward the shell runs `ssh -G` with every word of the start below but its `-L` specs (`-G -o"
+    " <each option below> -N -T -x [-p <port>] -- <host>`, so a `Match` on how `ssh` was started, such as `sessiontype"
+    " none`, decides as it will for the start; fixed argv, no shell, nothing on stdin, its own process group, at most 5"
+    " seconds, at most 256 KB of its output read;",
+    "though a `Match exec` in the person's config runs as it does for any `ssh`, and may decide differently for the"
+    " look and for the start)",
     "and refuses, naming the setting in one line, when that config has any `LocalForward`, `RemoteForward` or"
     " `DynamicForward`, a `Tunnel` other than `false`, `ForkAfterAuthentication` other than `no` or a `RemoteCommand`"
-    " other than `none`, or when `-G` fails, runs out of time or prints no `host` line.",
+    " other than `none`, or when `-G` fails, runs out of time, prints more than 256 KB or prints no `host` line.",
     "What still applies from the person's config is how `ssh` reaches and logs in to that host (`HostName`, `User`,"
-    " `Port`, `ProxyCommand`, `ProxyJump`, `IdentityFile`, `Include` and the like).",
+    " `Port`, `ProxyCommand`, `KnownHostsCommand`, `ProxyJump`, `IdentityFile`, `Include` and the like), and the"
+    " programs it names there run as they do for any `ssh`.",
     "An `ssh` that ended with success while `<local>` still takes connections went to the background by itself (a fork"
     " `-G` did not show): omher says so, opens nothing, never lists it as open, and cannot stop it.",
     "when `ssh` takes longer than that to log in, that program answers the browser instead, the window that remains.",
@@ -6408,9 +6413,14 @@ class PeerLocalhostForward(unittest.TestCase):
         self.assertIn('a.push(format!("[::1]:{local}:127.0.0.1:{port}"));', args)
         self.assertIn("a.push(host.into());", args)
         # the config look: -G with the same options, port and host; what it may not show; it comes first
+        # the look is the start with `-G` in front and only its `-L` specs taken out (review F7)
         look = self._fn(self.fwd, "pub fn config_args(")
         self.assertIn('let mut a: Vec<String> = vec!["-G".into()];', look)
-        self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", look)
+        self.assertIn("let mut start = forward_args(host, ssh_port, 0, 0, false).into_iter();", look)
+        self.assertIn('if w == "-L" {\n            start.next();', look)
+        # output past the cap is refused (review F8)
+        self.assertIn('return Err(format!("ssh -G printed more than {} KB for this computer", CONFIG_MAX / 1024));',
+                      self._fn(self.fwd, "fn read_config("))
         keys = re.search(r"pub const REFUSED_KEYS: \[&str; 6\] = \[(.*?)\];", self.fwd, re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', keys),
                          ["localforward", "remoteforward", "dynamicforward", "tunnel", "forkafterauthentication", "remotecommand"])
@@ -6480,4 +6490,5 @@ class PeerLocalhostForward(unittest.TestCase):
         # one Open per computer and port at a time; an answer closes only its own card; Remove forgets the Open
         self.assertIn("if (isPending(req.peer, req.port)) return;", self.ui)
         self.assertIn("if (asking === req) setAsking(null);", self.ui)
+        self.assertIn("if (asking === shown || asking === null) setAsking({ ...req, error: failLine(e) });", self.ui)
         self.assertIn("onPeerRemoved((peer) => remembered.delete(peer));", self.ui)

@@ -256,7 +256,8 @@ export async function clickForward(req: ForwardAskReq): Promise<void> {
     await openForward(req.peer, req.url, req.port);
     closeAsk(shown);
   } catch (e) {
-    if (asking === shown) setAsking({ ...req, error: failLine(e) });
+    // its own card, or no card at all (another link's card came and went meanwhile): say why; never over another
+    if (asking === shown || asking === null) setAsking({ ...req, error: failLine(e) });
   }
 }
 

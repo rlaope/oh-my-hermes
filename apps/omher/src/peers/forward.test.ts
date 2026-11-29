@@ -131,6 +131,33 @@ describe("a click on a peer forward (rule 62)", () => {
     forgetRemembered();
   });
 
+  it("a remembered Open that fails after its card was replaced and closed still says why", async () => {
+    forgetRemembered();
+    const s = slowHost();
+    setForwardHost(s.host);
+    remember("mac-mini");
+    const opening = clickForward({ peer: "mac-mini", port: 5173, url: "http://localhost:5173/", at: null });
+    await tick();
+    const b = { peer: "box", port: 8000, url: "http://localhost:8000/", at: null };
+    await clickForward(b);
+    closeAsk(b); // the person answered the other card
+    expect(askingNow()).toBeNull();
+    s.finish(false);
+    await opening;
+    expect(askingNow()?.peer).toBe("mac-mini");
+    expect(askingNow()?.error).toBe("channel 2: open failed: connect failed: Connection refused");
+    closeAsk(askingNow()!);
+    // while another card asks, the failure does not take its place
+    const again = clickForward({ peer: "mac-mini", port: 5173, url: "http://localhost:5173/", at: null });
+    await tick();
+    await clickForward(b);
+    s.finish(false);
+    await again;
+    expect(askingNow()).toBe(b);
+    closeAsk(b);
+    forgetRemembered();
+  });
+
   it("removing a computer forgets its remembered Open", () => {
     forgetRemembered();
     remember("mac-mini");
