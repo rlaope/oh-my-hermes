@@ -9,6 +9,7 @@ import { afterOpen, bracketedPaste, CELLS_EVENT, feed, isParked, live, onVisible
 import { TERM_INPUT_EVENT } from "../sessions/term/paste-guard";
 import { onCwd, onPrompt } from "../sessions/term/engine-marks";
 import { setTermAgent } from "../sessions/term/engine-input";
+import { setTermPlace } from "../sessions/term/engine-file-links";
 import { applyLook, termOptions } from "../sessions/term/look";
 import { termFontsReady } from "../sessions/term/fonts";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
@@ -20,6 +21,8 @@ import { onSessionFg } from "../sessions/fg";
 import { getHost } from "../sessions/host";
 import { pathsTyped, shellQuote } from "../sessions/attach";
 import { termEnd } from "../sessions/agents";
+import { keyOrPaste, writePty, type Writer } from "../sessions/inputTrace";
+import { passiveReport } from "../sessions/termDeliver";
 import { forgetHistory, restoredText, trackHistory } from "../sessions/term/history";
 
 /** A size goes to the shell once it has held this long (a drag gives one per frame). */
@@ -29,6 +32,8 @@ const RESIZE_SETTLE_MS = 32;
 const RESTORE_QUIET_MS = 3_000;
 const PROMPT_SETTLE_MS = 1_000;
 const utf8 = new TextEncoder();
+/** The input trace's facts about a bottom-panel shell's write (sessions/inputTrace.ts), read only while it is on. */
+const panelTrace = (by: Writer | (() => Writer)) => () => ({ row: "panel" as const, program: "shell", by: typeof by === "function" ? by() : by });
 
 type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
 let load: Promise<Xterm> | null = null;
@@ -62,6 +67,8 @@ interface PanelTerm {
   fgOff?: () => void;
   /** stops following the folder its shell reports */
   cwdOff?: () => void;
+  /** the folder its shell last reported, else the one it started in (file links, rule 60) */
+  cwd?: string;
   /** its history keeping (term/history.ts), once its shell started */
   hist?: { touch: () => void; stop: () => void };
   /** waits to type Program Resume's line: hears each output of the shell */
@@ -96,7 +103,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   const wire = (term: Terminal) => {
     term.onData((d) => {
       if (p.id === null || p.ended) return;
-      void host.write(p.id, d).catch(() => undefined);
+      void writePty(host, p.id, d, panelTrace(() => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
     });
     term.onResize(({ cols, rows }) => {
       if (p.settle !== null) clearTimeout(p.settle);
@@ -153,6 +160,8 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   terms.set(key, p);
   // Shift+Enter makes a new line in the agent in front (engine-input.ts shiftEnterBytes)
   setTermAgent(el, () => (p.ended ? null : p.fg));
+  // file paths in its output (rule 60)
+  setTermPlace(el, () => (p.ended || p.id === null ? null : { pty: p.id, cwd: p.cwd ?? null }));
   wire(first.term);
   // the person's own keys or paste (engine-input.ts, engine-ime.ts, paste-guard.ts)
   el.addEventListener(TERM_INPUT_EVENT, () => {
@@ -160,7 +169,10 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   });
   // the folder its shell reports (OSC 7) names the pane, and so the tab while it is the focused one; the element
   // outlives a parked terminal made again
-  p.cwdOff = onCwd(el, (path) => setPaneSaid(key, path));
+  p.cwdOff = onCwd(el, (path) => {
+    p.cwd = path;
+    setPaneSaid(key, path);
+  });
   return p;
 }
 
@@ -220,6 +232,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         if (p.owed) host.ack(p.id, p.owed);
         p.owed = 0;
         setPaneCwd(key, started.cwd);
+        p.cwd ??= started.cwd;
         if (started.resumeLine) typeResume(key, p, started.id, started.resumeLine);
       },
       (e) => {
@@ -246,7 +259,7 @@ function typeResume(key: number, p: PanelTerm, id: number, line: string): void {
     if (!still()) return;
     const host = getShellHost();
     const front = await host.shellInFront(id).catch(() => false);
-    if (front && still()) void host.write(id, `${line}\r`).catch(() => undefined);
+    if (front && still()) void writePty(host, id, `${line}\r`, panelTrace("restore")).catch(() => undefined);
   };
   const later = (ms: number) => {
     if (!still()) return done();
@@ -413,6 +426,6 @@ export async function dropOnPane(key: number, files: DroppedFile[], windows = is
   }
   if (!paths.length || p.ended) return;
   p.typed = true;
-  await getShellHost().write(id, pathsTyped(paths, bracketedPaste(p.raw)));
+  await writePty(getShellHost(), id, pathsTyped(paths, bracketedPaste(p.raw)), panelTrace("drop"));
   p.term.focus();
 }

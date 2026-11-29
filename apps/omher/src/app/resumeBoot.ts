@@ -4,7 +4,8 @@
 // a quit, Restart to update or the session's end begins (sessionEnd.ts). Nothing is saved until the boot has put the
 // old snapshot back, so a slow start never overwrites it with an empty one. While the session ends only the shell's
 // own save request and an explicit save (Restart again's) write: the debounce and the unload listeners keep the
-// snapshot taken before the terminals were torn down.
+// snapshot taken before the terminals were torn down. After an unclean end (a crash, a kill, a power loss) the saved
+// TERMINALS rows wait for the person's choice instead (restoreAsk.ts); the snapshot keeps carrying them meanwhile.
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
@@ -12,6 +13,8 @@ import { isFgCli } from "../sessions/fgResume";
 import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
 import { onEndSave, sessionEnding } from "./sessionEnd";
+import { ASK_KEY, askAtBoot, parseAsk, readLastEnd } from "./lastEnd";
+import { heldSaved, onAskChange, startAsk } from "./restoreAsk";
 
 const DEBOUNCE_MS = 400;
 
@@ -23,6 +26,14 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 function read(): ResumeSnap | null {
   try {
     return parseResume(localStorage.getItem(RESUME_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function readAsk() {
+  try {
+    return parseAsk(localStorage.getItem(ASK_KEY));
   } catch {
     return null;
   }
@@ -86,6 +97,9 @@ function snapshot(): ResumeSnap {
     },
     Date.now(),
   );
+  // the sessions the restore question holds back are kept as they were saved, until it is answered
+  const held = heldSaved().filter((h) => !snap.sessions.some((x) => x.id === h.id));
+  if (held.length) snap.sessions = [...snap.sessions, ...held];
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
     const { bot, panelOpen, panelTab, runsFull, runId } = previous;
@@ -130,7 +144,11 @@ export function bootResume(): void {
   previous = read();
   if (previous) {
     loadDrafts(previous.drafts);
-    getSessions().restore(previous.sessions);
+    // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)
+    const ask = askAtBoot(readLastEnd(), readAsk());
+    // only the TERMINALS rows it lists wait for the answer; everything else comes back now, as at a clean start
+    const held = ask ? startAsk(ask, previous.sessions) : null;
+    getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);
   } else {
     getSessions().restore([]);
   }
@@ -138,6 +156,7 @@ export function bootResume(): void {
     live = true;
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);
+    onAskChange(schedule);
     onDraftChange(schedule);
     window.addEventListener("beforeunload", autosave);
     window.addEventListener("pagehide", autosave);

@@ -1380,3 +1380,68 @@ a.bp-row:hover {
 [data-theme="light"] .st-page .mseg {
   background: var(--raise2);
 }
+
+/* Report a problem (ReportDialog.tsx): the update confirm's card, wider, with a checkbox per line and the exact text
+   (two classes: ahead of `.upd-dlg`'s own width whichever stylesheet loads last) */
+.upd-dlg.rep-dlg {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+.rep-lines {
+  margin: 4px 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.rep-lines label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+.rep-lines .rep-k {
+  flex: none;
+  color: var(--ink);
+}
+.rep-lines .rep-v {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.rep-text-k {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.rep-text {
+  flex: 1 1 auto;
+  min-height: 72px;
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  color: var(--body);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.st-trace {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* the trace's note sits on its own line under the checkbox's label */
+.rep-lines .rep-note {
+  flex-basis: 100%;
+  padding-left: 21px;
+  font-family: inherit;
+  font-size: 11px;
+}

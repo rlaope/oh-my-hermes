@@ -127,7 +127,7 @@ describe("the page's one outgoing filter (rule 47)", () => {
     expect(used.size).toBeGreaterThan(60);
     for (const op of used) expect(Object.keys(REMOTE_OPS), `${op} is sent but not audited`).toContain(op);
     // the ops the brief names: folder chats, attachments, avatar data, a local terminal's cwd, peer links
-    for (const op of ["folder.open", "folder.resume", "folder.close", "chat.attach", "cli.title", "peers.probe", "peers.attach"] as PageOp[])
+    for (const op of ["folder.open", "folder.resume", "folder.close", "chat.attach", "cli.title", "peers.probe", "peers.attach", "term.git_stamps", "term.git_status"] as PageOp[])
       expect(REMOTE_OPS[op].send, op).toBe("never");
     expect(REMOTE_OPS["bots.set_avatar"]).toMatchObject({ send: "without", field: "data" });
     expect(REMOTE_OPS["runs.cli"]).toMatchObject({ send: "without", field: "cwd" });

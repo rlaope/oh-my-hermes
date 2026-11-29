@@ -437,8 +437,9 @@ export function SplitView({ main, pane }: { main: SessionRec; pane: (rec: Sessio
 export function useSplitPrune(): void {
   const ss = useSessions();
   useEffect(() => {
-    // the saved list is back before the first render (main.tsx: bootResume), so an empty list is really empty
-    const alive = new Set(ss.list.map((r) => r.id));
+    // the saved list is back before the first render (main.tsx: bootResume), so an empty list is really empty; the rows
+    // the restore question holds back (app/restoreAsk.ts) keep their splits until it is answered
+    const alive = new Set([...ss.list.map((r) => r.id), ...getSessions().held()]);
     const groups = getSplit().groups;
     let next = groups;
     for (const id of groups.flatMap(groupSessions)) if (!alive.has(id)) next = leaveIn(next, id).groups;

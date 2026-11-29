@@ -68,6 +68,10 @@ pub struct PastChat {
     /// The last thing the person or the agent said in it (one line, at most [`LAST_MAX`] characters), from the end of
     /// the file; `None` when that end holds no such line (nothing is guessed).
     pub last: Option<PastMsg>,
+    /// Claude Code's own list of its running sessions, as rule 58 last read it, holds this conversation: it is open
+    /// now, in a TERMINALS row of omher or in another terminal on this computer ([`mark_running`]).
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub running: bool,
     /// The conversation it was forked from (a Codex thread id), or empty.
     #[serde(skip)]
     parent: String,
@@ -671,7 +675,7 @@ pub fn rollout_id(root: &Path, path: &Path) -> Option<String> {
 /// A list row; its fork and last line are filled in once it is kept ([`list`]).
 fn row(agent: &'static str, id: String, cwd: &str, title: String, named: bool, path: &Path) -> PastChat {
     let cwd = cwd.trim_end_matches(['/', '\\']).to_string();
-    PastChat { agent, id, cwd, title, named, at: mtime(path), fork: None, last: None, parent: String::new(), file: path.to_path_buf() }
+    PastChat { agent, id, cwd, title, named, at: mtime(path), fork: None, last: None, running: false, parent: String::new(), file: path.to_path_buf() }
 }
 
 fn newest(mut v: Vec<PastChat>) -> Vec<PastChat> {
@@ -708,6 +712,16 @@ pub fn checked_cwds(cwds: &[String]) -> Result<Vec<String>, String> {
 /// `agent`'s recent conversations, read from `root` (its home, [`cli_home`]): those in the folder `cwds` names, or in
 /// every folder that agent keeps conversations for when `all` (the folder is then not used). Only the rows kept get
 /// their last line read (the end of each file).
+/// Mark each Claude Code conversation in `rows` that `running` (the session ids of Claude Code's own list, rule 58's
+/// last answer, `agent_state::listed_now`) holds. Codex keeps no such list: its rows are never marked, and neither is
+/// anything when no answer is at hand.
+pub fn mark_running(rows: &mut [PastChat], running: Option<&std::collections::HashSet<String>>) {
+    let Some(running) = running else { return };
+    for r in rows.iter_mut().filter(|r| r.agent == "claude") {
+        r.running = running.contains(&r.id.to_ascii_lowercase());
+    }
+}
+
 pub fn list(root: &Path, agent: &str, cwds: &[String], all: bool) -> Result<Vec<PastChat>, String> {
     let cwds = checked_cwds(cwds)?;
     let scope = (!all).then_some(cwds.as_slice());
@@ -887,6 +901,25 @@ mod tests {
         assert!(conversation_state(&root, "claude", "../x").is_err());
         assert!(conversation_state(&root, "grok", C1).is_err());
         let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn only_claude_codes_open_conversations_are_marked_running_and_only_with_an_answer() {
+        let open = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let mut rows = vec![
+            row("claude", open.to_ascii_uppercase(), "/w", "a".into(), false, Path::new("/none")),
+            row("claude", "11111111-2222-4333-8444-555555555555".into(), "/w", "b".into(), false, Path::new("/none")),
+            row("codex", open.into(), "/w", "c".into(), false, Path::new("/none")),
+        ];
+        mark_running(&mut rows, None);
+        assert!(rows.iter().all(|r| !r.running), "no answer at hand: nothing is said");
+        let ids: std::collections::HashSet<String> = [open.to_string()].into();
+        mark_running(&mut rows, Some(&ids));
+        assert_eq!(rows.iter().map(|r| r.running).collect::<Vec<_>>(), [true, false, false]);
+        // a row that is not running says nothing on the wire
+        let json = serde_json::to_value(&rows[1]).unwrap();
+        assert!(json.get("running").is_none());
+        assert_eq!(serde_json::to_value(&rows[0]).unwrap()["running"], true);
     }
 
     #[cfg(unix)]

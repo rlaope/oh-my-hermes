@@ -28,6 +28,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, type Remake } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
 import { setTermAgent } from "./term/engine-input";
+import { setTermPlace } from "./term/engine-file-links";
 import { onCwd, onProgress, onPrompt } from "./term/engine-marks";
 import { applyLook, termOptions } from "./term/look";
 import { termFontsReady } from "./term/fonts";
@@ -53,11 +54,14 @@ import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNo
 import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
+import { keyOrPaste, writePty, type TraceMeta, type Writer } from "./inputTrace";
 import { clearTermAsk, markTermAskUnsent, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
 import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
+import { noteEdits, overlapOn } from "./editOverlap";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
+import { ownsPast, shellOnPast } from "./pastRunning";
 import { sessionEnding } from "../app/sessionEnd";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { modesOf, steersOf } from "./controls";
@@ -341,6 +345,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let localSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
+  /** Saved TERMINALS rows the restore question holds back (app/restoreAsk.ts) until its answer puts them back
+   *  (`restoreHeld`) or lets them go (`dropHeld`): their ids are kept from new rows, and their splits, files, history
+   *  and Program Resume records are kept meanwhile. Value: the row's link id, when it had one. */
+  let heldIds = new Map<string, string | undefined>();
   /** The account a session starts with and its conversation is looked for in: the one it was made with or ran with
    *  (none = unknown: the shell uses the one picked for new sessions), so switching the account for new sessions
    *  does not start a kept conversation id in another account's home. */
@@ -1239,8 +1247,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * draft), so no chat-view row can hold a live CLI on that id.
    */
   const continuePast = (chat: PastChat): string | null => {
-    const ownRow = (r: SessionRec) => r.agent === chat.agent && r.agentSession === chat.id && isTerminalRec(state.agents, r);
-    const shellOn = (r: SessionRec) => isShell(r.agent) && r.fgAgent === chat.agent && r.fgSession === chat.id;
+    const ownRow = (r: SessionRec) => ownsPast(r, chat, state.agents);
+    const shellOn = (r: SessionRec) => shellOnPast(r, chat);
     const held = [...heldRecs.values()].find((r) => ownRow(r) || shellOn(r));
     if (held && undoClose(held.id)) return held.id;
     const own = state.list.find(ownRow);
@@ -1967,6 +1975,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const r = rec(id);
         return r && !tt.closed ? termMarkAgent(r) : null;
       });
+      // file paths in its output (rule 60): its pty, and the folder its shell last reported, else the one it started in
+      setTermPlace(el, () => {
+        const r = rec(id);
+        return r && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;
+      });
       // the person's own keys or paste reached the program (engine-input.ts, paste-guard.ts); the terminal's replies to
       // a program's queries also go out through onData and are not input
       // (keys while nothing runs there, or while its row waits to be undone, reach no program and do not count)
@@ -1999,7 +2012,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             tt.rev++;
             tt.draftKey = leavesDraft(d);
           }
-          void tt.io.write(tt.hostId, d).catch(() => undefined);
+          void writePty(tt.io, tt.hostId, d, traceOf(id, () => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
           // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
           if (d === "\r") termActs.patch(id, { enterAt: Date.now() }, true);
         });
@@ -2133,6 +2146,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     };
   };
 
+  /** The input trace's facts about session `id`'s terminal (inputTrace.ts): its row's kind, its program's name and who
+   *  wrote, as a function `writePty` calls only while the trace is on (off, a key costs a flag check). */
+  const traceOf = (id: string, by: Writer | (() => Writer)) => (): TraceMeta => {
+    const r = rec(id);
+    return { row: r && isShell(r.agent) ? "shell" : "agent", program: (r && termMarkAgent(r)) ?? "shell", by: typeof by === "function" ? by() : by };
+  };
+
   /** Type text at session `id`'s terminal prompt, as if the person had (a dropped file's path). */
   const typeAt = async (id: string, text: string) => {
     const t = terms.get(id);
@@ -2142,7 +2162,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (t.keyHold?.take(text)) return t.term.focus();
     t.rev++;
     t.draftKey = true;
-    await t.io.write(t.hostId, text);
+    await writePty(t.io, t.hostId, text, traceOf(id, "drop"));
     t.term.focus();
   };
 
@@ -2181,9 +2201,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the hold writes only while this terminal may still be typed into: not once it closed into its undo window, its
     // program was replaced or the computer's session started ending
     const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();
-    t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
+    t.keyHold = createKeyHold((d, part) => writePty(t.io, pty, d, traceOf(id, part === "enter" ? "prompt" : "held")), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
     const rev = t.rev;
-    return t.io.write(pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text).then(() => ({ rev, dropped: false }), () => none);
+    return writePty(t.io, pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text, traceOf(id, "prompt")).then(() => ({ rev, dropped: false }), () => none);
   };
 
   /** A fresh look at the program in front of session `id`'s terminal, right before a bot's prompt is pasted or
@@ -2259,7 +2279,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const run = t.run;
     const send = (d: string) => {
       t.rev++;
-      return t.io.write(pty, d);
+      return writePty(t.io, pty, d, traceOf(id, "answer"));
     };
     // still this terminal, the same program, taking input, and no bot prompt's keys held
     const same = () => terms.get(id) === t && t.run === run && !t.closed && !t.held && t.hostId === pty && !t.keyHold?.holding();
@@ -2376,7 +2396,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!front || !still()) return dropRestore(id, t);
     t.restore = undefined;
     t.rev++;
-    void t.io.write(pty, `${line}\r`).catch(() => undefined);
+    void writePty(t.io, pty, `${line}\r`, traceOf(id, "restore")).catch(() => undefined);
     const kept = rec(id)?.fgBack;
     if (kept) patchRec(id, { fgBack: { ...kept, typed: true } });
     // the CLI it typed reports in (setSessionFg ends what was kept for the line), or what was kept goes
@@ -2542,12 +2562,49 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const restore = (saved: SavedSession[]) => {
     if (restored || state.list.length > 0) return;
     restored = true;
+    putBack(saved);
+  };
+
+  /** The restore question's answer (app/restoreAsk.ts): put back the held rows `saved` names, each as `restore` puts a
+   *  row back, pruning nothing that is listed or still held. */
+  const restoreHeld = (saved: SavedSession[]) => {
+    const take = saved.filter((s) => heldIds.has(s.id));
+    for (const s of take) heldIds.delete(s.id);
+    if (take.length) putBack(take);
+  };
+
+  /** The held rows `ids` go as a closed row goes: their kept history, saved files and Program Resume record. */
+  const dropHeld = (ids: string[]) => {
+    const gone = ids.filter((id) => heldIds.has(id));
+    if (!gone.length) return;
+    const links = gone.map((id) => heldIds.get(id)).filter((x): x is string => !!x);
+    for (const id of gone) {
+      heldIds.delete(id);
+      forgetHistory(host, id);
+      void host.removeFiles(id).catch(() => undefined);
+      forgetSentFiles(id);
+    }
+    if (links.length && readTermSettings().programResume) {
+      const keep = [...state.list, ...heldRecs.values()].filter((r) => isShell(r.agent) && r.linkId).map((r) => r.linkId!);
+      const held = [...heldIds.values()].filter((x): x is string => !!x);
+      void getShellHost().resumeRecords([...keep, ...held, ...savedPanelKeys()]).catch(() => undefined);
+    }
+    // a new list, so the splits that held them let go (SplitView's prune)
+    set({ list: [...state.list] });
+  };
+
+  /** `restore`'s work, for the list at boot and for the rows the restore question puts back later. */
+  const putBack = (saved: SavedSession[]) => {
+    // rows listed already, closed into their undo window, or still held by the restore question (none at a plain
+    // start) keep their files, history and records
+    const others = [...state.list.map((r) => r.id), ...heldRecs.keys(), ...heldIds.keys()];
+    const otherLinks = [...[...state.list, ...heldRecs.values()].filter((r) => isShell(r.agent) && r.linkId).map((r) => r.linkId!), ...[...heldIds.values()].filter((x): x is string => !!x)];
     if (!saved.length) {
-      void ready().then(() => host.pruneFiles([]).catch(() => undefined));
-      void ready().then(() => pruneHistory(host, savedPanelKeys()));
+      void ready().then(() => host.pruneFiles(others).catch(() => undefined));
+      void ready().then(() => pruneHistory(host, [...others, ...savedPanelKeys()]));
       // Program Resume: only the panel panes put back keep their records
-      if (readTermSettings().programResume) void getShellHost().resumeRecords(savedPanelKeys()).catch(() => undefined);
-      saveSentFiles({});
+      if (readTermSettings().programResume) void getShellHost().resumeRecords([...otherLinks, ...savedPanelKeys()]).catch(() => undefined);
+      saveSentFiles(Object.fromEntries(Object.entries(sentFiles).filter(([sid]) => others.includes(sid))));
       return;
     }
     const list: SessionRec[] = [];
@@ -2670,7 +2727,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (readTermSettings().programResume) {
       const paused = list.filter((r) => r.paused && isShell(r.agent) && r.linkId);
       void getShellHost()
-        .resumeRecords([...paused.map((r) => r.linkId!), ...savedPanelKeys()])
+        .resumeRecords([...paused.map((r) => r.linkId!), ...otherLinks, ...savedPanelKeys()])
         .then((kept) => {
           for (const [link, program] of kept) {
             const r = state.list.find((x) => x.linkId === link);
@@ -2680,7 +2737,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         .catch(() => undefined);
     }
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
-    const ids = list.map((r) => r.id);
+    const ids = [...list.map((r) => r.id), ...others];
     void ready().then(() => host.pruneFiles(ids).catch(() => undefined));
     // the kept history of terminals that are gone goes (the bottom panel's tabs keep theirs)
     void ready().then(() => pruneHistory(host, [...ids, ...savedPanelKeys()]));
@@ -2842,10 +2899,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     termAgain.delete(id);
     fgBack.delete(id);
     progBack.delete(id);
-    // a paused row whose program asked to be started again: closing it removes that record (the rest stay)
+    // a paused row whose program asked to be started again: closing it removes that record (the rest stay, those of
+    // the rows the restore question still holds and of the bottom-panel panes put back included)
     if (r?.resumeProgram) {
       const keep = state.list.filter((x) => x.id !== id && x.resumeProgram && x.linkId).map((x) => x.linkId!);
-      void getShellHost().resumeRecords(keep).catch(() => undefined);
+      const held = [...heldIds.values()].filter((x): x is string => !!x);
+      void getShellHost().resumeRecords([...keep, ...held, ...savedPanelKeys()]).catch(() => undefined);
     }
     if (r && isTerminalRec(state.agents, { ...r, status: "exited" })) forgetHistory(host, id);
     disposeTerm(id);
@@ -3050,6 +3109,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     startFresh,
     resume,
     restore,
+    /** The restore question holds the TERMINALS rows `saved` back (app/restoreAsk.ts), before `restore` puts back the
+     *  rest: new rows take ids after theirs, and their files are kept, until `restoreHeld` or `dropHeld` takes them.
+     *  Nothing happens once the list was restored. */
+    hold: (saved: SavedSession[]) => {
+      if (restored) return;
+      heldIds = new Map(saved.map((s) => [s.id, s.linkId]));
+      for (const s of saved) seq = Math.max(seq, Number(s.id.slice(1)) || 0);
+    },
+    /** The ids of the rows the restore question holds back, until its answer. */
+    held: (): ReadonlySet<string> => new Set(heldIds.keys()),
+    restoreHeld,
+    dropHeld,
     send,
     sendFiles,
     dropOnTerminal,
@@ -3188,5 +3259,13 @@ function watchAgentStates(s: SessionsStore): void {
       }
     },
     model: (id, model) => s.noteModel(id, model),
+    // the files each CLI edited, for the same-file warning (editOverlap.ts, rule 64): a relative path is taken from the
+    // folder its shell last reported, else the one it started in
+    editsOk: overlapOn,
+    edits: (seen, now) =>
+      noteEdits(
+        seen.map(({ row, edits }) => ({ id: row.id, agent: row.agent, cwd: termActs.get(row.id).cwd ?? s.getState().list.find((r) => r.id === row.id)?.cwd ?? "", edits })),
+        now,
+      ),
   });
 }

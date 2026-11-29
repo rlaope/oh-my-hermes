@@ -36,6 +36,13 @@ icu_normalizer = { version = "2", default-features = false, features = ["compile
 # Cancel stops the update download task (updates.rs: its abort handle); already in the tree via tauri
 tokio = { version = "1", default-features = false }
 
+# The updater test rig (src/updates_rig.rs, test builds only): a mock app for the updater plugin and a throwaway
+# signing key made in the test. Both already in the tree via tauri and rustls; a dev-dependency's features never reach a
+# production build.
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+ring = "0.17"
+
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
 

@@ -542,7 +542,7 @@ mod win {
     }
 
     /// (pid, parent) of every process now.
-    fn processes() -> Vec<(u32, u32)> {
+    pub(super) fn processes() -> Vec<(u32, u32)> {
         let mut all = Vec::new();
         unsafe {
             let snap = CreateToolhelp32Snapshot(SNAPPROCESS, 0);
@@ -562,7 +562,7 @@ mod win {
     }
 
     /// The image path and creation time of `pid`.
-    fn image(pid: u32) -> Option<(String, u64)> {
+    pub(super) fn image(pid: u32) -> Option<(String, u64)> {
         unsafe {
             let h = OpenProcess(QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
@@ -583,14 +583,22 @@ mod win {
         let all = processes();
         (super::outermost_agent(root, &all, image), super::has_child(root, &all, image))
     }
+
+    /// The image paths of `root`'s process tree, from one look at the process table (`super::front_tree`).
+    pub(super) fn front_programs(root: u32) -> Option<Vec<String>> {
+        let all = processes();
+        if all.is_empty() {
+            return None;
+        }
+        super::front_tree(root, &all, image)
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
 // The conversation a terminal's Codex holds open (rule 11)
 // ---------------------------------------------------------------------------------------------
 
-/// Processes looked at in a terminal's foreground Codex and under it.
-#[cfg(unix)]
+/// Processes looked at in a terminal's foreground Codex and under it (and in a terminal's whole tree, [`session_tree`]).
 const TREE_MAX: usize = 64;
 
 /// The Codex conversation the Codex in the foreground of a terminal holds open. `fg` (the terminal's foreground
@@ -650,6 +658,166 @@ pub fn tree(fg: u32) -> Vec<u32> {
 #[cfg(windows)]
 pub fn tree(fg: u32) -> Vec<u32> {
     vec![fg]
+}
+
+// ---------------------------------------------------------------------------------------------
+// Every program in a terminal's foreground, for file links (rule 60)
+// ---------------------------------------------------------------------------------------------
+
+/// Most processes [`front_programs`] names: a tree this large or larger is not known whole, and gives no answer.
+pub const FRONT_MAX: usize = 64;
+
+/// The executables of `fg` and of every process under it (unix: the terminal's foreground process group leader, as
+/// [`tree`] walks it; Windows: the session's own program and its process tree), so file links (file_links.rs) can tell
+/// a terminal whose program runs on another computer. Process metadata only: nothing is started or opened. `None` when
+/// it cannot be told whole: a process whose executable this user may not read (another user's), or a tree of
+/// [`FRONT_MAX`] processes or more. A process that ended while it was looked at, or that has ended and waits for its
+/// parent (a zombie, which runs nothing), is left out.
+#[cfg(unix)]
+pub fn front_programs(fg: u32) -> Option<Vec<String>> {
+    let pids = tree(fg);
+    if pids.len() >= FRONT_MAX {
+        return None;
+    }
+    let mut out = Vec::with_capacity(pids.len());
+    for pid in pids {
+        let mut buf = [0u8; 4096];
+        let got = exe_path(pid, &mut buf);
+        // the failed call's own errno, read before anything else can set another
+        let errno = std::io::Error::last_os_error().raw_os_error();
+        match got {
+            Some(n) => out.push(String::from_utf8_lossy(&buf[..n]).into_owned()),
+            None if refused(errno) => return None,
+            None => continue,
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Whether a read that failed with `errno` was refused (the process is there and this user may not look at it), as
+/// against a process that is gone or a zombie.
+#[cfg(unix)]
+fn refused(errno: Option<i32>) -> bool {
+    matches!(errno, Some(libc::EPERM) | Some(libc::EACCES))
+}
+
+#[cfg(windows)]
+pub fn front_programs(root: u32) -> Option<Vec<String>> {
+    win::front_programs(root)
+}
+
+/// The image paths of `root` and every process under it, by `all` ((pid, parent) pairs) and `image` (a process's image
+/// path and creation time), breadth first. A process created before `root` is no child of it (Windows reuses pids). A
+/// child whose image cannot be read (another user's, an elevated one), or a tree of [`FRONT_MAX`] processes, is `None`:
+/// it cannot be told whole.
+#[cfg(any(windows, test))]
+fn front_tree(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(String, u64)>) -> Option<Vec<String>> {
+    let (path, born) = image(root)?;
+    let mut pids = vec![root];
+    let mut out = vec![path];
+    let mut i = 0;
+    while i < pids.len() {
+        let parent = pids[i];
+        for &(pid, p) in all {
+            if p != parent || pid == parent || pids.contains(&pid) {
+                continue;
+            }
+            let (path, t) = image(pid)?;
+            if t < born {
+                continue;
+            }
+            pids.push(pid);
+            out.push(path);
+            if pids.len() >= FRONT_MAX {
+                return None;
+            }
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// A terminal's whole process tree, and a process's name (rule 61: the ports its processes listen on)
+// ---------------------------------------------------------------------------------------------
+
+/// Session program `root` and every process under it, nearest first (breadth first, at most [`TREE_MAX`]): the
+/// processes started in a terminal, whether in its foreground or not (a dev server sent to the background is one).
+/// macOS asks the kernel for each process's children; Linux reads every `/proc/<n>/stat` once; Windows takes one
+/// process snapshot and leaves out a process created before its parent (its own parent ended and the pid went to the
+/// one in the tree, as Windows reuses pids and never updates a parent pid).
+pub fn session_tree(root: u32) -> Vec<u32> {
+    walked_tree(root).into_iter().map(|(p, _)| p).collect()
+}
+
+/// [`session_tree`] with each process's creation time as this walk read it (Windows; `None` where it could not be
+/// read, and on macOS and Linux, which do not need it): a stop ends a Windows process only when the handle it opens
+/// has that same time, so a pid that ended and went to another process after the walk is never ended (ports.rs).
+#[cfg(target_os = "macos")]
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
+    tree(root).into_iter().map(|p| (p, None)).collect()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
+    let all: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+        .map(|dir| {
+            dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+                .filter_map(|c| {
+                    let stat = std::fs::read_to_string(format!("/proc/{c}/stat")).ok()?;
+                    Some((c, stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    tree_in(root, &all, |_| None)
+}
+
+#[cfg(windows)]
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
+    tree_in(root, &win::processes(), |p| win::image(p).map(|(_, t)| t))
+}
+
+/// [`walked_tree`] from `all` ((pid, parent) pairs) and `born` (a process's creation time, when known, read once per
+/// process): `root`, then the processes under it breadth first, at most [`TREE_MAX`], each with its time. A process
+/// created before the one it names as its parent is no child of it, and neither is anything under it.
+#[cfg(any(not(target_os = "macos"), test))]
+pub fn tree_in(root: u32, all: &[(u32, u32)], born: impl Fn(u32) -> Option<u64>) -> Vec<(u32, Option<u64>)> {
+    let mut tree = vec![(root, born(root))];
+    let mut i = 0;
+    while i < tree.len() && tree.len() < TREE_MAX {
+        let (p, p_born) = tree[i];
+        for &(c, parent) in all {
+            if parent != p || c == p || tree.iter().any(|(t, _)| *t == c) || tree.len() >= TREE_MAX {
+                continue;
+            }
+            let c_born = born(c);
+            if let (Some(pb), Some(cb)) = (p_born, c_born) {
+                if cb < pb {
+                    continue;
+                }
+            }
+            tree.push((c, c_born));
+        }
+        i += 1;
+    }
+    tree
+}
+
+/// The base name of process `pid`'s executable (`node`, `python3.12`, `node.exe`), or `None` when it cannot be read
+/// (another user's process, one that ended). Linux's ` (deleted)` mark of a replaced executable is taken off.
+#[cfg(unix)]
+pub fn exe_name(pid: u32) -> Option<String> {
+    let mut buf = [0u8; 4096];
+    let n = exe_path(pid, &mut buf)?;
+    let path = String::from_utf8_lossy(&buf[..n]).into_owned();
+    let path = path.strip_suffix(" (deleted)").unwrap_or(&path);
+    Some(file_name(path).to_string()).filter(|s| !s.is_empty())
+}
+
+#[cfg(windows)]
+pub fn exe_name(pid: u32) -> Option<String> {
+    win::image(pid).map(|(path, _)| file_name(&path).to_string()).filter(|s| !s.is_empty())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -922,6 +1090,25 @@ fn open_paths(pid: u32) -> Vec<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A terminal's whole tree (rule 61): its program and everything under it, nearest first, capped, and on Windows
+    /// without a process created before the one it names as its parent (a reused pid) or anything under that one.
+    #[test]
+    fn a_terminals_tree_is_its_program_and_what_runs_under_it() {
+        // 10 the shell; 11 npm, 12 node under it; 13 a background job; 20 another terminal's shell, 21 under it
+        let pids = |t: Vec<(u32, Option<u64>)>| t.into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+        let all = [(10, 1), (11, 10), (12, 11), (13, 10), (20, 1), (21, 20), (1, 0)];
+        assert_eq!(pids(tree_in(10, &all, |_| None)), vec![10, 11, 13, 12]);
+        assert_eq!(pids(tree_in(20, &all, |_| None)), vec![20, 21]);
+        assert_eq!(pids(tree_in(99, &all, |_| None)), vec![99]);
+        // 13 was created before 10 (its parent ended and the pid went to the shell): not the shell's, nor what it runs;
+        // each process keeps the creation time this walk read (a Windows stop checks its handle against it)
+        let born = |p: u32| Some(match p { 13 => 50, 14 => 60, _ => 100 + p as u64 });
+        assert_eq!(tree_in(10, &[(11, 10), (13, 10), (14, 13)], born), vec![(10, Some(110)), (11, Some(111))]);
+        // at most TREE_MAX processes, however many there are
+        let wide: Vec<(u32, u32)> = (2..500).map(|c| (c, 1)).collect();
+        assert_eq!(tree_in(1, &wide, |_| None).len(), TREE_MAX);
+    }
 
     #[test]
     fn programs_by_name_and_path() {
@@ -1696,5 +1883,60 @@ mod tests {
         }
         assert_eq!(agy_conversation(one.id(), &home), None);
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_front_tree_is_known_whole_or_not_at_all() {
+        // 10 the shell, 11 the ssh it runs, 12 ssh's helper; 13 another tree; 14 an old process with a reused parent pid
+        let all = [(10, 1), (11, 10), (12, 11), (13, 1), (14, 10)];
+        let image = |pid: u32| match pid {
+            10 => Some(("C:\\Windows\\System32\\cmd.exe".to_string(), 100)),
+            11 => Some(("C:\\Windows\\System32\\OpenSSH\\ssh.exe".to_string(), 110)),
+            12 => Some(("C:\\tools\\helper.exe".to_string(), 120)),
+            13 => Some(("C:\\other.exe".to_string(), 50)),
+            14 => Some(("C:\\old.exe".to_string(), 90)),
+            _ => None,
+        };
+        let names = front_tree(10, &all, image).unwrap();
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names[1].ends_with("ssh.exe") && names[2].ends_with("helper.exe"));
+        // a child that cannot be read, or the session's own program, gives no answer
+        let hidden = |pid: u32| if pid == 12 { None } else { image(pid) };
+        assert_eq!(front_tree(10, &all, hidden), None);
+        assert_eq!(front_tree(99, &all, image), None);
+        // a tree of FRONT_MAX processes is not known whole
+        let wide: Vec<(u32, u32)> = (0..FRONT_MAX as u32).map(|i| (100 + i, 10)).collect();
+        let any = |pid: u32| Some((format!("p{pid}.exe"), 200));
+        assert_eq!(front_tree(10, &wide, any), None);
+        assert_eq!(front_tree(10, &wide[..FRONT_MAX - 2], any).map(|v| v.len()), Some(FRONT_MAX - 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_tree_names_its_program_and_the_child_it_runs() {
+        // a shell that runs `sleep` as its child (the `; :` keeps it from replacing itself with `sleep`)
+        let mut sh = std::process::Command::new("/bin/sh").args(["-c", "sleep 5; :"]).spawn().unwrap();
+        let mut names = Vec::new();
+        for _ in 0..100 {
+            names = front_programs(sh.id()).unwrap_or_default();
+            if names.len() >= 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(names.first().is_some_and(|n| n.ends_with("sh")), "{names:?}");
+        assert!(names.iter().any(|n| n.ends_with("/sleep")), "{names:?}");
+        let _ = sh.kill();
+        let _ = sh.wait();
+        assert_eq!(front_programs(u32::MAX >> 1), None, "a process that is not there");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_refused_read_makes_the_tree_unknown() {
+        assert!(refused(Some(libc::EPERM)) && refused(Some(libc::EACCES)));
+        for gone in [Some(libc::ESRCH), Some(libc::ENOENT), Some(0), None] {
+            assert!(!refused(gone), "{gone:?}");
+        }
     }
 }

@@ -79,7 +79,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
   await expect(page.getByTestId("set-system")).toContainText(/omher stays in the (menu bar|notification area)/);
   await expect(page.getByTestId("set-awake")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("set-system")).toContainText("Closing the lid still sleeps it.");
-  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs?.[0])).toEqual({ hide: true, open: "Open omher", quit: "Quit omher" });
+  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs?.[0])).toEqual({ hide: true, open: "Open omher", report: "Report a problem…", quit: "Quit omher" });
 
   await close.getByRole("radio", { name: "Quit", exact: true }).click();
   await page.getByTestId("set-awake").click();
@@ -96,7 +96,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
 
   // the tray labels follow the language
   await page.getByTestId("language").getByRole("radio", { name: "한국어" }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs.at(-1))).toEqual({ hide: false, open: "omher 열기", quit: "omher 종료" });
+  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs.at(-1))).toEqual({ hide: false, open: "omher 열기", report: "문제 신고…", quit: "omher 종료" });
 });
 
 test("a bot turn holds the computer awake until it ends", async ({ page }) => {

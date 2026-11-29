@@ -30,6 +30,7 @@ import type {
   HelloResult,
   FolderOpenResult,
   FolderResumeResult,
+  FolderGitState,
   ModelCurrent,
   ModelOptions,
   ReplyRef,
@@ -2532,6 +2533,9 @@ export interface Actions {
   cliTitle(agent: "claude" | "codex", session: string, cwd?: string): Promise<{ title: string; model?: string; started?: number }>;
   /** Subscription usage meters (sidebar); the meter keeps its own copy. */
   usage(): Promise<{ providers: UsageProvider[] }>;
+  /** TERMINALS folder headers' git state (rule 62, folderGit.ts): the stamps of `folders`, then one folder's read. */
+  gitStamps(folders: string[]): Promise<{ stamps: Record<string, string | null> }>;
+  gitStatus(folder: string): Promise<{ state: FolderGitState | null; later?: boolean }>;
   /** Settings › Accounts (the page keeps its own copy). */
   accounts(): Promise<{ groups: AccountGroup[] }>;
   addAccount(cli: AccountCli, label: string): Promise<{ id: string; dir: string }>;
@@ -3765,6 +3769,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     runsCli: (params = {}) => bridge.request("runs.cli", params),
     cliTitle: (agent, session, cwd) => bridge.request("cli.title", { agent, session, ...(cwd ? { cwd } : {}) }),
     usage: () => bridge.request("usage.read", {}),
+    gitStamps: (folders) => bridge.request("term.git_stamps", { folders }),
+    gitStatus: (folder) => bridge.request("term.git_status", { folder }),
     accounts: () => bridge.request("accounts.list", {}),
     addAccount: (cli, label) => bridge.request("accounts.add", { cli, label }),
     async setActiveAccount(cli, id) {

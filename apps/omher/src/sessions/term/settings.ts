@@ -56,6 +56,9 @@ export interface TermSettings {
   /** A program may put text on the clipboard (OSC 52: a tmux or Neovim yank, a copy over SSH). Copy only: no program
    *  ever reads the clipboard. On by default, as in Ghostty, kitty and Windows Terminal. */
   osc52: boolean;
+  /** A file path printed in a terminal opens on Cmd/Ctrl+click once the shell finds it on this computer (rule 60): a
+   *  regular file with its default program, a folder or anything that could run only shown in the file manager. */
+  fileLinks: boolean;
   /** A paste with more than one line asks first, unless the program turned on bracketed paste (it then takes the
    *  text as one paste and runs none of it by itself). On by default, as in Otty. */
   confirmPaste: boolean;
@@ -82,6 +85,15 @@ export interface TermSettings {
   /** A Claude Code or Codex in a TERMINALS row that stops on its permission dialog or a choice menu is an ask in Needs
    *  you, ⌘J and the Dock count, read off its screen (termAsks.ts). Off: only its row's ring marks it, as before. */
   agentAsks: boolean;
+  /** A TERMINALS row shows the TCP ports its programs listen on (termPorts.ts, rule 61). Off: the shell's listing tool
+   *  is never run. */
+  ports: boolean;
+  /** Each TERMINALS folder header shows its repository's branch, changed files and ahead/behind (folderGit.ts,
+   *  BOUNDARY rule 62). Off: nothing is looked at or read; the header keeps the branch from `.git/HEAD`. On by default. */
+  folderGit: boolean;
+  /** Two TERMINALS rows' Claude Code or Codex editing the same file within 10 minutes mark both rows and list the pair
+   *  in Needs you (editOverlap.ts, rule 64). Off: the shell takes no edited path from the tails at all. On by default. */
+  overlapWarn: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -165,6 +177,7 @@ export const TERM_DEFAULTS: TermSettings = {
   images: true,
   confirmPaste: true,
   osc52: true,
+  fileLinks: true,
   keepHistory: true,
   dimUnfocused: 0.72,
   undoClose: 10,
@@ -173,6 +186,9 @@ export const TERM_DEFAULTS: TermSettings = {
   custom: null,
   edits: { dark: null, light: null },
   agentAsks: true,
+  ports: true,
+  folderGit: true,
+  overlapWarn: true,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -232,6 +248,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     images: bool(o.images, d.images),
     confirmPaste: bool(o.confirmPaste, d.confirmPaste),
     osc52: bool(o.osc52, d.osc52),
+    fileLinks: bool(o.fileLinks, d.fileLinks),
     keepHistory: bool(o.keepHistory, d.keepHistory),
     dimUnfocused: Math.round(num(o.dimUnfocused, TERM_DIM.min, TERM_DIM.max, d.dimUnfocused) * 100) / 100,
     undoClose: TERM_UNDO_CLOSE.includes(o.undoClose as number) ? (o.undoClose as number) : d.undoClose,
@@ -243,6 +260,9 @@ export function parseTermSettings(raw: unknown): TermSettings {
       return { dark: parseTermEdit(e.dark), light: parseTermEdit(e.light) };
     })(),
     agentAsks: bool(o.agentAsks, d.agentAsks),
+    ports: bool(o.ports, d.ports),
+    folderGit: bool(o.folderGit, d.folderGit),
+    overlapWarn: bool(o.overlapWarn, d.overlapWarn),
   };
 }
 

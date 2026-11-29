@@ -447,13 +447,81 @@ impl Updates {
     /// starts without starting omher again and the process ends here. A failure leaves the record the next launch
     /// reads.
     pub fn install_at_quit(&self, by_os: bool) {
+        self.quit_with(by_os, crate::user_home().ok().as_deref(), |h| h.update.clone().restart_after_install(false).install(&h.bytes));
+    }
+
+    /// The quit's install, with the step that runs the platform's installer given (`install_at_quit` passes the
+    /// updater's own; the test rig, `updates_rig.rs`, records the call instead) and the home folder the failure record
+    /// goes to.
+    fn quit_with(&self, by_os: bool, home: Option<&Path>, install: impl FnOnce(&Held) -> Result<(), tauri_plugin_updater::Error>) {
         if let Some(h) = quit_install(&self.stash, by_os) {
-            if let Err(e) = h.update.clone().restart_after_install(false).install(&h.bytes) {
+            if let Err(e) = install(&h) {
                 eprintln!("omher: the update did not install at quit: {e}");
-                if let Ok(home) = crate::user_home() {
-                    let _ = write_failed(&home, &failed_record(&h.update.version, &e, Some(&home)));
+                if let Some(home) = home {
+                    let _ = write_failed(home, &failed_record(&h.update.version, &e, Some(home)));
                 }
             }
+        }
+    }
+
+    /// Later: install the held update when the person quits omher, only in `Mode::Full` (an install that may ask for a
+    /// password never runs at quit). False when nothing is held or this copy installs only on Restart.
+    fn later(&self) -> bool {
+        self.mode == Mode::Full && self.stash.later()
+    }
+
+    /// Cancel: the running download counts for nothing and is stopped; it holds nothing afterwards.
+    fn cancel(&self) {
+        self.stash.cancel();
+        if let Some(task) = self.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            task.abort();
+        }
+    }
+
+    /// Download `update` (the plugin verifies its signature against the pinned key before it hands the bytes back) and
+    /// hold it, telling `progress` as it goes. Resolves when it is held; a cancel or a newer download ends it with
+    /// "cancelled".
+    async fn fetch(&self, update: Update, mut progress: impl FnMut(Progress) + Send + 'static) -> Result<(), String> {
+        let n = self.stash.begin();
+        let task = tauri::async_runtime::spawn(async move {
+            let mut done = 0u64;
+            let mut sent = 0u64;
+            let got = update
+                .download(
+                    |chunk, total| {
+                        done += chunk as u64;
+                        if done - sent >= PROGRESS_STEP || total == Some(done) || sent == 0 {
+                            sent = done;
+                            progress(Progress { done, total });
+                        }
+                    },
+                    || {},
+                )
+                .await;
+            // the buffer grew by doubling: hold only what the payload needs until Restart or the quit
+            got.map(|mut bytes| {
+                bytes.shrink_to_fit();
+                Held { update, bytes }
+            })
+            .map_err(|e| e.to_string())
+        });
+        if let Some(old) = self.task.lock().unwrap_or_else(|e| e.into_inner()).replace(task.inner().abort_handle()) {
+            old.abort();
+        }
+        match task.await {
+            Ok(Ok(held)) => {
+                if self.stash.finish(n, held) {
+                    Ok(())
+                } else {
+                    Err("cancelled".into())
+                }
+            }
+            Ok(Err(e)) => {
+                self.stash.failed(n);
+                Err(e)
+            }
+            // the task was aborted (Cancel, or a newer download)
+            Err(_) => Err("cancelled".into()),
         }
     }
 }
@@ -494,62 +562,23 @@ pub async fn update_download(webview: Webview, updates: State<'_, Updates>, rid:
     if !plain_check(update.proxy.is_some(), update.headers.len(), &update.target, std::env::consts::OS) {
         return Err("not an update check this omher made".into());
     }
-    let n = updates.stash.begin();
-    let task = tauri::async_runtime::spawn(async move {
-        let mut done = 0u64;
-        let mut sent = 0u64;
-        let got = update
-            .download(
-                |chunk, total| {
-                    done += chunk as u64;
-                    if done - sent >= PROGRESS_STEP || total == Some(done) || sent == 0 {
-                        sent = done;
-                        let _ = on_event.send(Progress { done, total });
-                    }
-                },
-                || {},
-            )
-            .await;
-        // the buffer grew by doubling: hold only what the payload needs until Restart or the quit
-        got.map(|mut bytes| {
-            bytes.shrink_to_fit();
-            Held { update, bytes }
+    updates
+        .fetch(update, move |p| {
+            let _ = on_event.send(p);
         })
-        .map_err(|e| e.to_string())
-    });
-    if let Some(old) = updates.task.lock().unwrap_or_else(|e| e.into_inner()).replace(task.inner().abort_handle()) {
-        old.abort();
-    }
-    match task.await {
-        Ok(Ok(held)) => {
-            if updates.stash.finish(n, held) {
-                Ok(())
-            } else {
-                Err("cancelled".into())
-            }
-        }
-        Ok(Err(e)) => {
-            updates.stash.failed(n);
-            Err(e)
-        }
-        // the task was aborted (Cancel, or a newer download)
-        Err(_) => Err("cancelled".into()),
-    }
+        .await
 }
 
 /// Stop the running download; it holds nothing afterwards.
 #[tauri::command]
 pub fn update_cancel(updates: State<'_, Updates>) {
-    updates.stash.cancel();
-    if let Some(task) = updates.task.lock().unwrap_or_else(|e| e.into_inner()).take() {
-        task.abort();
-    }
+    updates.cancel();
 }
 
 /// Later: install the held update when the person quits omher. False when nothing is held.
 #[tauri::command]
 pub fn update_at_quit(updates: State<'_, Updates>) -> bool {
-    updates.mode == Mode::Full && updates.stash.later()
+    updates.later()
 }
 
 /// The version of the update the shell holds downloaded and verified, if any (the page reloaded since).
@@ -887,3 +916,9 @@ mod tests {
         assert_eq!(me.matches(".download(").count(), 1);
     }
 }
+
+// The updater test rig: the real check, download, cancel, Later and quit paths against a feed made in the test (test
+// builds only; nothing a production build reads can point the updater elsewhere).
+#[cfg(all(test, not(windows)))]
+#[path = "updates_rig.rs"]
+mod rig;

@@ -1001,6 +1001,8 @@ pub struct Peers {
     sinks: Mutex<Vec<Sink>>,
     checks: Mutex<HashMap<String, (Up, Instant)>>,
     generation: Mutex<u64>,
+    /// A peer bot's localhost links opened through a forward of one port (rule 63, forward.rs).
+    pub forwards: Arc<crate::forward::Forwards>,
 }
 
 impl Peers {
@@ -1012,6 +1014,7 @@ impl Peers {
             sinks: Mutex::new(Vec::new()),
             checks: Mutex::new(HashMap::new()),
             generation: Mutex::new(0),
+            forwards: crate::forward::Forwards::new(),
         })
     }
 
@@ -1256,12 +1259,20 @@ impl Peers {
         if let Some(up) = link.and_then(|l| l.up) {
             up.stop();
         }
+        self.forwards.peer_gone(id);
         self.publish(PeerStatus::of(&peer, "removed"));
         Ok(())
     }
 
-    /// App exit: every link and check tunnel stops.
+    /// A link of a peer's bot opened through a forward (rule 63): the computer by its id in peers.json, checked on read.
+    pub fn forward_open(&self, id: &str, url: &str) -> Result<String, String> {
+        let peer = read_peers(&self.home).into_iter().find(|p| p.id == id).ok_or("no such remote machine")?;
+        self.forwards.open(&peer, url)
+    }
+
+    /// App exit (and a switch to a server): every link, check tunnel and forward stops.
     pub fn stop_all(&self) {
+        self.forwards.stop_all();
         let ups: Vec<Up> = self.links.lock().unwrap().drain().filter_map(|(_, l)| l.up).collect();
         let checks: Vec<Up> = self.checks.lock().unwrap().drain().map(|(_, (u, _))| u).collect();
         for up in ups.into_iter().chain(checks) {

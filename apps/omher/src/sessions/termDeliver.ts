@@ -500,7 +500,7 @@ export function safeText(s: string): { keep: string; cut: string } {
  *  the held keys. Before each of those writes `open` must still say the terminal may be typed into; once it does not,
  *  the rest is dropped. After `maxMs` the hold ends by itself and drops them: nothing looked at the terminal then, and
  *  keys are never kept longer. Each end says whether keys of the person's were left unsent. */
-export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn: () => void, ms: number) => unknown, cancel: (h: unknown) => void, maxMs = HOLD_MAX_MS, open: () => boolean = () => true) {
+export function createKeyHold(write: (d: string, part: "enter" | "held") => Promise<unknown>, later: (fn: () => void, ms: number) => unknown, cancel: (h: unknown) => void, maxMs = HOLD_MAX_MS, open: () => boolean = () => true) {
   let keys: string | null = "";
   /** the cap ended it with keys held */
   let lost = false;
@@ -531,7 +531,7 @@ export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn
     let dropped = false;
     if (how === "enter") {
       try {
-        await write("\r");
+        await write("\r", "enter");
       } catch {
         dropped = !!keys;
         keys = null;
@@ -554,7 +554,7 @@ export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn
         break;
       }
       try {
-        await write(send);
+        await write(send, "held");
       } catch {
         dropped = true;
         break;

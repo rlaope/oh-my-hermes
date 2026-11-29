@@ -4,7 +4,8 @@
 //! panel) and otherwise asks back to close the window (`window_close`). The app menu also has "Check for Updates…"
 //! under About, which only tells the page (`menu-check-updates`); the page runs the same manual check as Settings ›
 //! General. Other systems keep Tauri's default menu (their Close is Alt+F4, which no split uses), and their manual
-//! check is the Settings row.
+//! check is the Settings row. Help has "Report a Problem…" (BOUNDARY rule 65), which only tells the page
+//! (`menu-report-problem`); the page opens Settings › General with the report's dialog, and nothing is sent.
 
 /// The id of omher's Close Window item.
 pub const CLOSE_ID: &str = "omher-close";
@@ -25,6 +26,15 @@ pub fn is_check_updates(id: &str) -> bool {
     id == CHECK_UPDATES_ID
 }
 
+/// The id of Help's Report a Problem… item (and the tray's), and the event the page hears for it.
+pub const REPORT_ID: &str = "omher-report-problem";
+pub const REPORT_EVENT: &str = "menu-report-problem";
+
+/// Whether a menu event is Report a Problem….
+pub fn is_report(id: &str) -> bool {
+    id == REPORT_ID
+}
+
 #[cfg(target_os = "macos")]
 pub fn build<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<tauri::menu::Menu<R>> {
     use tauri::menu::{AboutMetadata, Menu, MenuItem, PredefinedMenuItem, Submenu, HELP_SUBMENU_ID, WINDOW_SUBMENU_ID};
@@ -38,7 +48,7 @@ pub fn build<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<taur
         true,
         &[&PredefinedMenuItem::minimize(app, None)?, &PredefinedMenuItem::maximize(app, None)?, &PredefinedMenuItem::separator(app)?, &close()?],
     )?;
-    let help = Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[])?;
+    let help = Submenu::with_id_and_items(app, HELP_SUBMENU_ID, "Help", true, &[&MenuItem::with_id(app, REPORT_ID, "Report a Problem…", true, None::<&str>)?])?;
     Menu::with_items(
         app,
         &[
@@ -96,5 +106,13 @@ mod tests {
         assert!(!super::is_check_updates("omher-close"));
         assert!(!super::is_close("omher-check-updates"));
         assert_eq!(super::CHECK_UPDATES_EVENT, "menu-check-updates");
+    }
+
+    #[test]
+    fn only_the_report_item_asks_for_a_report() {
+        assert!(super::is_report("omher-report-problem"));
+        assert!(!super::is_report("omher-check-updates"));
+        assert!(!super::is_check_updates("omher-report-problem"));
+        assert_eq!(super::REPORT_EVENT, "menu-report-problem");
     }
 }

@@ -605,10 +605,13 @@ def _head_tail(text: str, limit: int) -> str:
     return text[:head] + "\n…\n" + text[-(limit - head - 3):]
 
 
-def _git(args: list[str], cwd: str | Path, timeout: float = GIT_TIMEOUT, hardened: list[str] | None = None) -> str | None:
+def _git(args: list[str], cwd: str | Path, timeout: float = GIT_TIMEOUT, hardened: list[str] | None = None,
+         cap: int | None = None) -> str | None:
     """Run one read-only git command; None on any failure. Only GIT_READS commands are allowed, and every
     call carries the flags that keep the repository's config from running programs (see _hardened; a
-    caller making several reads of one folder in a row may pass its result once)."""
+    caller making several reads of one folder in a row may pass its result once). With `cap`, at most that many
+    bytes of output are read and git is stopped past them (_git_capped); the text then never ends in a NUL, so a
+    `-z` reader can tell it was cut."""
     head = tuple(args[:2]) if args[:1] == ["worktree"] else (args[0],)
     if head not in GIT_READS or (head == ("config",) and args != _FILTER_QUERY):
         raise ValueError(f"not a read-only git command: {args[:2]}")
@@ -634,6 +637,8 @@ def _git(args: list[str], cwd: str | Path, timeout: float = GIT_TIMEOUT, hardene
         # read of one answers (bridge/tests/test_git_env.py compares each read with and without them).
         "GIT_NO_LAZY_FETCH": "1", "GIT_ALLOW_PROTOCOL": "",
     })
+    if cap is not None:
+        return _git_capped(["git", *pre, *args], cwd, env, timeout, cap, kw)
     try:
         r = subprocess.run(["git", *pre, *args], cwd=str(cwd), capture_output=True, text=True,
                            encoding="utf-8", errors="replace", timeout=timeout, stdin=subprocess.DEVNULL,
@@ -641,6 +646,47 @@ def _git(args: list[str], cwd: str | Path, timeout: float = GIT_TIMEOUT, hardene
     except (OSError, subprocess.SubprocessError):
         return None
     return r.stdout if r.returncode == 0 else None
+
+
+def _git_capped(argv: list[str], cwd: str | Path, env: dict, timeout: float, cap: int, kw: dict) -> str | None:
+    """Run the argv _git built (its only caller) reading at most `cap` bytes of its output: past them git is stopped
+    and the text is what came, cut, with any NUL at its end taken off (so a `-z` reader sees the last record as
+    unfinished). None when git could not start, failed, or was still running after `timeout` seconds."""
+    try:
+        proc = subprocess.Popen(argv, cwd=str(cwd), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                                stderr=subprocess.DEVNULL, env=env, **kw)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    late = threading.Event()
+
+    def stop() -> None:
+        late.set()
+        with contextlib.suppress(OSError):
+            proc.kill()
+
+    timer = threading.Timer(timeout, stop)
+    timer.daemon = True
+    timer.start()
+    try:
+        data = proc.stdout.read(cap + 1) or b""
+        cut = len(data) > cap
+        if cut:
+            with contextlib.suppress(OSError):
+                proc.kill()
+        proc.stdout.close()
+        code = proc.wait()
+    except (OSError, ValueError):
+        with contextlib.suppress(OSError):
+            proc.kill()
+        proc.wait()
+        return None
+    finally:
+        timer.cancel()
+    if late.is_set() or (not cut and code != 0):
+        return None
+    if cut:
+        data = data[:cap].rstrip(b"\0")
+    return data.decode("utf-8", "replace")
 
 
 def _hardened(cwd: str | Path, timeout: float) -> list[str] | None:
@@ -848,6 +894,191 @@ def read_diff(profile_dir: Path, path: str, runs: list[dict] | None = None) -> d
     truncated = len(patch) > DIFF_MAX or len(untracked) > UNTRACKED_MAX
     return {"path": w["path"], "branch": w["branch"], "repo": w["repo"], "scope": scope, "files": files,
             "patch": patch[:DIFF_MAX], "truncated": truncated}
+
+
+# ---------------------------------------------------------------- TERMINALS folders' git state (rule 62, read-only)
+# Each TERMINALS folder header shows its repository's branch, changed files and ahead/behind. The page decides when
+# (src/sessions/folderGit.ts: a look every 1.5 s, a read on a change, 5 s apart, 4 a look); the bridge answers two
+# questions: a stamp of what git itself last wrote there (three files' times and sizes, no program run) and one
+# hardened `git status` read through _git. Numbers from 2rami/kasaterm's folder git badge, code written fresh.
+TERM_GIT_LOOK_MAX = 32            # folders whose stamps one `term.git_stamps` may ask for
+TERM_GIT_SMALL = 4096             # bytes read at most from a `.git` file, `commondir` or `HEAD` (each one short line)
+TERM_GIT_CAP = 2 * 1024 * 1024    # bytes of `git status` output read at most (kasaterm's 2 MB); the count then says "at least"
+TERM_GIT_NAME_MAX = 200           # characters kept of a branch or upstream name
+TERM_GIT_FLOOR = 5.0              # seconds between two reads of one folder, kept here as well as on the page
+TERM_GIT_POOL = 4                 # reads at once (rule 10's GIT_POOL); a read past them is not run
+# The one read: porcelain v2 with the branch headers, NUL-separated (a file name with a line break cannot split a
+# record), untracked files in git's default mode (an untracked folder is one entry, not a walk inside it), no
+# submodule (git inside one would run).
+TERM_GIT_STATUS = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal", "--ignore-submodules=all"]
+
+
+def _term_git_small(path: Path) -> str | None:
+    """The first TERM_GIT_SMALL bytes of `path` as text, only when it is a regular file; None otherwise. Opened without
+    waiting (a FIFO put in its place is never waited on), without following a link (O_NOFOLLOW; where the system has
+    none, Windows, a link is refused before the open), and checked after opening."""
+    try:
+        if not hasattr(os, "O_NOFOLLOW") and stat.S_ISLNK(os.lstat(path).st_mode):
+            return None
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_BINARY", 0))
+    except OSError:
+        return None
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return None
+        return os.read(fd, TERM_GIT_SMALL).decode("utf-8", "replace")
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+
+
+def _term_git_dirs(folder: Path) -> tuple[Path, Path] | None:
+    """(git folder, common git folder) of the repository `folder` is in, looking up from it: a `.git` folder, or the
+    folder a `.git` file's `gitdir:` line names (a linked worktree or submodule), then that folder's `commondir` (a
+    linked worktree's branches live in the main repository's git folder). None outside a repository."""
+    for d in (folder, *folder.parents):
+        dot = d / ".git"
+        try:
+            st = os.stat(dot)
+        except OSError:
+            continue
+        if stat.S_ISDIR(st.st_mode):
+            git = dot
+        elif stat.S_ISREG(st.st_mode):
+            line = (_term_git_small(dot) or "").strip()
+            if not line.startswith("gitdir:"):
+                return None
+            git = d / line[len("gitdir:"):].strip()  # an absolute gitdir replaces `d`
+        else:
+            return None
+        common = (_term_git_small(git / "commondir") or "").strip()
+        return git, (git / common if common else git)
+    return None
+
+
+def _term_git_times(path: Path) -> tuple[int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_mtime_ns, st.st_size)
+
+
+def folder_git_stamp(folder: str) -> str | None:
+    """What git last wrote in `folder`'s repository, as a short hash: `HEAD`'s text, and the modification time and size
+    of `HEAD`, `index` and the loose file of the branch `HEAD` names (`packed-refs` when it has none). A commit, a stage,
+    a checkout, a branch switch or a pull changes it; an edit to a work-tree file does not (the page's other triggers
+    catch those). None when `folder` is not an absolute folder in a repository. Runs no program and writes nothing."""
+    p = Path(folder)
+    if not p.is_absolute() or not p.is_dir():
+        return None
+    dirs = _term_git_dirs(p)
+    if dirs is None:
+        return None
+    git, common = dirs
+    head = _term_git_small(git / "HEAD")
+    if head is None:
+        return None
+    ref = head.strip()[len("ref:"):].strip() if head.startswith("ref:") else ""
+    # a ref inside the common git folder only: `refs/…`, no `..`, no empty or absolute part
+    parts = ref.split("/")
+    loose = common.joinpath(*parts) if ref.startswith("refs/") and all(x not in ("", ".", "..") for x in parts) \
+        and "\\" not in ref and "\0" not in ref else None
+    ref_times = _term_git_times(loose) if loose is not None else None
+    if loose is not None and ref_times is None:
+        ref_times = _term_git_times(common / "packed-refs")
+    seen = repr((str(git), head, _term_git_times(git / "HEAD"), _term_git_times(git / "index"), ref_times))
+    return hashlib.sha256(seen.encode("utf-8", "replace")).hexdigest()[:16]
+
+
+def _git_name(s: str) -> str:
+    """A branch or upstream name as it may be shown: printable characters only, at most TERM_GIT_NAME_MAX."""
+    return "".join(c for c in s if c.isprintable())[:TERM_GIT_NAME_MAX]
+
+
+def parse_status_v2(out: str) -> dict | None:
+    """The header's facts from `git status --porcelain=v2 --branch -z` (TERM_GIT_STATUS): the branch (None when
+    detached), the first 7 characters of the commit (None before the first commit), the upstream's name (None when the
+    branch has none), how far ahead and behind it is (None when there is no upstream or it is gone), and how many
+    entries are changed (ordinary, renamed or copied, unmerged and untracked; ignored ones are not listed). Output
+    that does not end in a NUL was cut (_git's cap): its unfinished last record is not counted and `more` is True.
+    None when no `# branch.head` header came. No file name is kept."""
+    more = not out.endswith("\0")
+    recs = out.split("\0")[:-1]  # the empty tail after the last NUL, or the unfinished last record
+    head = oid = upstream = None
+    ahead = behind = None
+    changed, i = 0, 0
+    while i < len(recs):
+        r = recs[i]
+        i += 1
+        if r.startswith("# branch.oid "):
+            oid = r[len("# branch.oid "):]
+        elif r.startswith("# branch.head "):
+            head = r[len("# branch.head "):]
+        elif r.startswith("# branch.upstream "):
+            upstream = r[len("# branch.upstream "):]
+        elif r.startswith("# branch.ab "):
+            m = re.fullmatch(r"\+(\d+) -(\d+)", r[len("# branch.ab "):])
+            if m:
+                ahead, behind = int(m.group(1)), int(m.group(2))
+        elif r.startswith(("1 ", "u ", "? ")):
+            changed += 1
+        elif r.startswith("2 "):
+            changed += 1
+            i += 1  # a rename's or copy's original path is the next record
+    if head is None:
+        return None
+    commit = oid[:7] if oid and re.fullmatch(r"[0-9a-f]{7,64}", oid) else None
+    return {"branch": None if head == "(detached)" else _git_name(head), "commit": commit,
+            "upstream": _git_name(upstream) if upstream else None, "ahead": ahead, "behind": behind,
+            "changed": changed, "more": more}
+
+
+def read_folder_git(folder: str) -> dict | None:
+    """One TERMINALS folder's git state (parse_status_v2), from one hardened `git status` read through _git: stopped
+    after GIT_TIMEOUT seconds, at most TERM_GIT_CAP bytes read, optional locks off. None when `folder` is not an
+    absolute folder, is in no repository, or the read failed or took too long."""
+    p = Path(folder)
+    if not p.is_absolute() or not p.is_dir():
+        return None
+    out = _git(TERM_GIT_STATUS, folder, GIT_TIMEOUT, cap=TERM_GIT_CAP)
+    return None if out is None else parse_status_v2(out)
+
+
+_TERM_GIT_POOL = threading.BoundedSemaphore(TERM_GIT_POOL)
+_TERM_GIT_LAST: dict[str, float] = {}  # folder (_norm) -> monotonic time its last read started
+_TERM_GIT_LOCK = threading.Lock()
+
+
+def term_git_read(folder: str) -> dict:
+    """`term.git_status`: read_folder_git under the bridge's own bounds, whatever the page asks. A folder read less
+    than TERM_GIT_FLOOR seconds ago, or a read while TERM_GIT_POOL others run, is not run and answers `later` (the page
+    keeps what it showed). Only a read that runs starts the folder's floor."""
+    key = _norm(folder)
+    now = time.monotonic()
+    with _TERM_GIT_LOCK:
+        last = _TERM_GIT_LAST.get(key)
+        if last is not None and now - last < TERM_GIT_FLOOR:
+            return {"state": None, "later": True}
+        if not _TERM_GIT_POOL.acquire(blocking=False):
+            return {"state": None, "later": True}
+        _TERM_GIT_LAST[key] = now
+        if len(_TERM_GIT_LAST) > 512:  # forget folders past their floor, so the table stays small
+            for k in [k for k, v in _TERM_GIT_LAST.items() if now - v >= TERM_GIT_FLOOR]:
+                del _TERM_GIT_LAST[k]
+    try:
+        return {"state": read_folder_git(folder)}
+    finally:
+        _TERM_GIT_POOL.release()
+
+
+def _term_folder(v) -> str:
+    """A folder the page asks about: an absolute path, one line, at most 4096 characters."""
+    if not isinstance(v, str) or not v or len(v) > 4096 or "\0" in v or "\n" in v or not os.path.isabs(v):
+        raise BridgeError("bad_request", "not a folder")
+    return v
 
 
 # ---------------------------------------------------------------- media the bot sent (read-only)
@@ -8825,6 +9056,7 @@ class Bridge:
             "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove, "thread.prs": self.op_thread_prs,
             "panel.terminal": self.op_panel_terminal, "panel.worktrees": self.op_panel_worktrees,
             "panel.diff": self.op_panel_diff, "media.read": self.op_media_read,
+            "term.git_stamps": self.op_term_git_stamps, "term.git_status": self.op_term_git_status,
             "chat.attach": self.op_chat_attach, "runs.list": self.op_runs_list, "runs.get": self.op_runs_get,
             "runs.cli": self.op_runs_cli, "runs.prs": self.op_runs_prs, "runs.node_session": self.op_runs_node_session, "cli.title": self.op_cli_title,
             "usage.read": self.op_usage_read,
@@ -10899,6 +11131,20 @@ class Bridge:
     async def op_panel_worktrees(self, p) -> dict:
         bot = self._bot(p.get("bot"))
         return {"worktrees": await asyncio.to_thread(read_worktrees, bot["path"])}
+
+    async def op_term_git_stamps(self, p) -> dict:
+        """Rule 62: the stamps of at most TERM_GIT_LOOK_MAX TERMINALS folders (folder_git_stamp; null outside a
+        repository). Runs no program."""
+        folders = p.get("folders")
+        if not isinstance(folders, list) or len(folders) > TERM_GIT_LOOK_MAX:
+            raise BridgeError("bad_request", "folders")
+        folders = [_term_folder(f) for f in folders]
+        return {"stamps": await asyncio.to_thread(lambda: {f: folder_git_stamp(f) for f in folders})}
+
+    async def op_term_git_status(self, p) -> dict:
+        """Rule 62: one TERMINALS folder's git state (term_git_read: null when it has none to show, `later` when the
+        bridge's own floor or pool held it back)."""
+        return await asyncio.to_thread(term_git_read, _term_folder(p.get("folder")))
 
     async def op_usage_read(self, p) -> dict:
         return await asyncio.to_thread(read_usage)

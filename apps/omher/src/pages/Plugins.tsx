@@ -1,7 +1,8 @@
 // Plugins: one bot's plugins (its own `plugins.manage list`), the curated catalog (the profile's catalog cache file,
 // read-only) and Hermes' built-in ones. Install is catalog-only and always inspect → confirm → install with the
 // inspected pin; toggle, update and remove are `plugins.manage` too (BOUNDARY rule 25). No Git URL install.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { isTopDialog } from "../lib/topDialog";
 import type { Bot, CatalogEntry, CatalogResult, InspectResult, PluginRow } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { t, type Key } from "../i18n";
@@ -504,8 +505,10 @@ function InstallSheet({ entry, bot, onClose, onInstalled }: { entry: CatalogEntr
   }, [bot.name, entry.name]);
   useEffect(inspect, [inspect]);
 
+  // Esc closes the sheet only while no dialog is open over it
+  const sheet = useRef<HTMLDivElement>(null);
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && onClose();
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && isTopDialog(sheet.current) && onClose();
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [onClose]);
@@ -537,7 +540,7 @@ function InstallSheet({ entry, bot, onClose, onInstalled }: { entry: CatalogEntr
   const adds = [...e.tools.slice(0, 6), ...(e.tools.length > 6 ? [`+${e.tools.length - 6}`] : [])].join(", ");
   return (
     <div className="pl-scrim" onMouseDown={(ev) => ev.target === ev.currentTarget && onClose()}>
-      <div className="pl-sheet" role="dialog" aria-modal="true" aria-label={t("plug.sheet.title", { name: label })} data-testid="install-sheet">
+      <div ref={sheet} className="pl-sheet" role="dialog" aria-modal="true" aria-label={t("plug.sheet.title", { name: label })} data-testid="install-sheet">
         <div className="pl-sheet-top">
           <span className="pl-pic" aria-hidden="true">
             <CategoryIcon category={e.category} />

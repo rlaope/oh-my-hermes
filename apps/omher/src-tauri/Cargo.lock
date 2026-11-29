@@ -2561,6 +2561,7 @@ dependencies = [
  "plist",
  "portable-pty",
  "regex",
+ "ring",
  "serde",
  "serde_json",
  "sha2",

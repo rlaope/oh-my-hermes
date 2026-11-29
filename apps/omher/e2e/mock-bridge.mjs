@@ -870,6 +870,9 @@ let skillsLater = { add: [], after: 0 };
 // percentages from omher's own record of what it reported (12 % / 6 %), with an omher login at 81 % and one with no
 // record yet. "claudeNone": Claude Code on PATH with no record yet. Switch with mock.usage {fixture}.
 let usageFixture = "default";
+// TERMINALS folder headers' git state (rule 62): folder -> { stamp, state }. A folder not named here is not in a
+// repository. Set with mock.git {folders}; its stamp moves on each set so the page reads it again.
+let gitFolders = {};
 const USAGE = {
   default: () => [
     { id: "codex", plan: "pro", state: "near", source_mtime: now() - 120,
@@ -963,6 +966,7 @@ function acctFind(p) {
 function reset() {
   goneTrees.clear();
   usageFixture = "default";
+  gitFolders = {};
   skillsLater = { add: [], after: 0 };
   providerFixture = "default";
   codexRuntime = new Set();
@@ -2164,6 +2168,11 @@ const OPS = {
     return { ...current(b.name), reasoning_levels: routeLevels(b.name, models[b.name]) };
   },
   "usage.read": () => ({ providers: USAGE[usageFixture]() }),
+  "term.git_stamps": (p) => {
+    if (!Array.isArray(p.folders) || p.folders.length > 32) throw new OpError("bad_request", "folders");
+    return { stamps: Object.fromEntries(p.folders.map((f) => [f, gitFolders[f]?.stamp ?? null])) };
+  },
+  "term.git_status": (p) => ({ state: gitFolders[needStr(p, "folder")]?.state ?? null }),
   "accounts.list": () => accountsList(),
   "accounts.add": (p) => {
     if (!ACCT_CLIS.includes(p.cli)) throw new OpError("bad_request", "unknown cli");
@@ -2229,6 +2238,13 @@ const OPS = {
   },
   "mock.skills": (p) => {
     skillsLater = { add: Array.isArray(p.add) ? p.add : [], after: Number(p.after) || 0 };
+    return {};
+  },
+  "mock.git": (p) => {
+    // `folders`: folder -> its state (null: a read that fails); `drop`: folders no longer in a repository
+    let n = 0;
+    for (const [f, state] of Object.entries(p.folders ?? {})) gitFolders[f] = { stamp: `s${Date.now()}-${n++}`, state };
+    for (const f of p.drop ?? []) delete gitFolders[f];
     return {};
   },
   "mock.usage": (p) => {
