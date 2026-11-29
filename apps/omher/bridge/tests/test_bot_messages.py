@@ -725,9 +725,21 @@ class Live(unittest.TestCase):
             self.assertEqual(sent[0], ("tool.end", {"tool_id": "toolu_01", "name": "message_agent", "ok": False, "ms": 0}))
             self.assertEqual(sent[1][0], "bot.sent")
             self.assertNotIn("NOT sent", json.dumps(sent))
-        # a peer's step end is read the same way
-        self.assertEqual(ob.peer_step_end({"tool_id": "t", "name": "message_agent", "ok": False, "ms": 1, "error": "NOT sent"}),
-                         {"tool_id": "t", "name": "message_agent", "ok": False, "ms": 1})
+
+    def test_a_failed_message_agent_step_with_no_card_keeps_its_reason(self):
+        # tools/bot_mode_dm_coordination.py `cancel_own_delivery` and bot_mode_dm.py's empty-message refusal: no card is
+        # drawn for them, so rule 57's text is the only place their reason shows
+        tmp, bridge, conn, sent = live_bridge()
+        self.addCleanup(tmp.cleanup)
+        for args, error in (({"target": "scout", "cancel": DID}, "Only the agent that sent a request can cancel it."),
+                            ({"target": "scout", "message": "  "}, "message is required — compose what you want to say to that agent.")):
+            del sent[:]
+            self.run_frames(bridge, conn, [("tool.complete", {"tool_id": "t9", "name": "message_agent", "args": args,
+                                                              "is_error": True, "result": json.dumps({"error": error})}, None)])
+            self.assertEqual(sent, [("tool.end", {"tool_id": "t9", "name": "message_agent", "ok": False, "ms": 0,
+                                                  "error": error})])
+        # a peer's bridge decided it the same way; this one only clips and masks it again
+        self.assertEqual(ob.peer_step_end({"tool_id": "t", "name": "message_agent", "ok": False, "ms": 1, "error": "x"})["error"], "x")
 
     def test_a_withdrawal_is_no_delivery(self):
         tmp, bridge, conn, sent = live_bridge()
