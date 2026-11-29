@@ -3,7 +3,7 @@
 //! A bot on another computer (rule 31) answers with `http://localhost:5173/` for a server it started there; clicked
 //! here, that address is this computer's. After the person's Open on the page's confirmation, the shell starts one
 //! `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<port>` to that computer ([`forward_args`]: the peer link's fixed options,
-//! a few more that keep the forward its own connection, fixed argv, no shell), waits until `<local>` takes a
+//! which keep the forward its own connection, a few more, fixed argv, no shell), waits until `<local>` takes a
 //! connection, checks once that something answers there, and opens the same link with `localhost:<local>` through the
 //! system opener. omher itself sends nothing through the forward; the browser does.
 //!
@@ -38,10 +38,11 @@ use crate::peers::{Peer, SSH_OPTIONS};
 
 /// The lowest port a link may name: below it are the system's own services, never a bot's dev server.
 pub const MIN_PORT: u16 = 1024;
-/// Options added to the peer link's own ([`SSH_OPTIONS`]): never ride on (or become) a shared master connection, whose
-/// forward would outlive this `ssh`; no agent forwarding; no `LocalCommand` from the person's config.
-/// `GatewayPorts=no`: a forward's local end never listens beyond the address it names.
-pub const EXTRA_OPTIONS: [&str; 5] = ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"];
+/// Options added to the peer link's own ([`SSH_OPTIONS`], which already turn connection sharing off, so a forward never
+/// rides on or becomes a shared master connection whose forward would outlive this `ssh`): no agent forwarding; no
+/// `LocalCommand` from the person's config. `GatewayPorts=no`: a forward's local end never listens beyond the address
+/// it names.
+pub const EXTRA_OPTIONS: [&str; 3] = ["ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"];
 /// How long the local end may take to accept a connection (ssh's own `ConnectTimeout=10` reports first).
 pub const READY_WAIT: Duration = Duration::from_secs(12);
 /// How long the one check connection waits to see the other end close it.

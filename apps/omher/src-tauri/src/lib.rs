@@ -33,6 +33,8 @@ mod session_end;
 mod session_files;
 mod sessions;
 mod setup;
+#[cfg(all(test, unix))]
+mod ssh_bench;
 mod tasks;
 mod term_history;
 mod term_import;

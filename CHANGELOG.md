@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a link to another computer never shares an ssh connection.** When your own ssh config shares
+  connections (`ControlMaster auto`), omher's link to another computer rode or started that shared connection. With
+  `ControlPersist` it kept running in the background after omher stopped the link or quit, one more forwarded port
+  left listening each time the link came back; without it, your own later `ssh` to that computer ran over omher's
+  link and ended when omher reconnected or quit. omher's `ssh` now turns sharing off for itself (`-o
+  ControlMaster=no -o ControlPath=none`) and logs in on its own each time; the rest of your config applies as before.
+  Measured with a new development bench (`apps/omher/bench/ssh/`) against a throwaway OpenSSH server on this
+  computer's loopback, which also found nothing else worth changing in the link's options. (`docs/OMHER-BOUNDARY.md`
+  rule 31; `apps/omher/src-tauri/src/peers.rs`)
+
 - **omher: Report a problem.** Settings › General, the macOS app menu's Help and the tray menu have Report a
   problem, which opens a new issue on the oh-my-hermes repository in your browser with a few facts filled in: omher's
   version, the system's name, version and CPU, the display language, whether omher runs on this computer or on a
@@ -319,8 +329,8 @@ All notable changes will be documented here.
   printed its ready line and died right after was retried every 2 seconds forever, running the remote script each
   time, because any connect started the count again. Now only a link that stayed up 30 seconds does: a link that
   dies sooner waits 8, 16, 32, then 60 seconds, while a healthy link that drops (a wifi blip) is still tried again
-  after 2 seconds. A dead link is noticed in about 15 seconds instead of 45 (`ssh` keepalive every 5 s, three
-  missed). Settings › Remote machines shows how long each link has been up or when it last was (from its drop), the
+  after 2 seconds. A dead link is noticed in about 20 seconds instead of a minute (`ssh` keepalive every 5 s; the
+  fourth that goes unanswered ends the link). Settings › Remote machines shows how long each link has been up or when it last was (from its drop), the
   next try while it waits, and a History of its last eight events (connected, dropped with the reason, retrying in N
   s, stopped), kept in memory only. Connect refuses a computer already in the list under another spelling (any case,
   port 22 written or not, the default user written or not, or an alias whose `~/.ssh/config` `HostName`, `User` and
