@@ -10,7 +10,8 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { t, tx, type Key } from "../i18n";
 import { koText } from "../chat/parts/textLang";
 import { getSessions, useSessions } from "./sessions";
-import { getTermShare, usePendingRequests, type PendingRequest } from "./termShare";
+import { getTermShare, promptFlag, usePendingRequests, type PendingRequest } from "./termShare";
+import { agentDef } from "./agents";
 import type { Hold } from "./termDeliver";
 import "../chat/cards/cards.css";
 
@@ -45,6 +46,11 @@ function ShareCard({ r, title, live, first }: { r: PendingRequest; title: string
       <pre ref={pre} className={`card-cmd${all ? " tshare-all" : ""}`} data-testid="term-share-prompt" onScroll={onScroll}>
         {r.prompt}
       </pre>
+      {!d && promptFlag(r.bound.agent, r.prompt) && (
+        <span className="card-err" role="note" data-testid="term-share-flag" data-flag={promptFlag(r.bound.agent, r.prompt)!}>
+          {t(promptFlag(r.bound.agent, r.prompt) === "shell" ? "tshare.flag.shell" : "tshare.flag.command", { agent: agentDef(r.bound.agent).label })}
+        </span>
+      )}
       {r.failed && (
         <span className="card-err" role="status" data-testid="term-share-failed">
           {t("tshare.notTyped")}
@@ -63,6 +69,7 @@ function ShareCard({ r, title, live, first }: { r: PendingRequest; title: string
       {d?.phase === "done" && d.outcome !== "typed" && (
         <span className="card-err" role="status" data-testid="term-share-outcome" data-outcome={d.outcome} data-why={d.why}>
           {t(`tshare.${d.outcome}.${d.why}` as Key)}
+          {d.outcome === "pasted" && d.dropped && ` ${t("tshare.keysDropped")}`}
         </span>
       )}
       <div className="card-acts">

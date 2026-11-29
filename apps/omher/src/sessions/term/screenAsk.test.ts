@@ -240,3 +240,129 @@ describe("answering from the card", () => {
     expect(onceOnly("question", { label: "Use it", note: "Remember this for the project" })).toBe(false);
   });
 });
+
+// Reconstructed, not recorded (no such screen was at hand to record): Claude Code's plan-mode exit as 2.1.x draws it
+// (a solid rule, the plan between dashed rules, "Would you like to proceed?" and its four options) and as 2.0.x worded
+// its options, and a Codex approval in wording newer than the recorded 0.171 ("for this conversation") under a question
+// line that is not one of the known approval phrases.
+const PLAN_EXIT = [
+  "─".repeat(70),
+  " Ready to code?",
+  "",
+  " Here is Claude's plan:",
+  " " + "╌".repeat(60),
+  "  Add the migration, then update the model and its tests.",
+  " " + "╌".repeat(60),
+  "",
+  " Would you like to proceed?",
+  "",
+  " ❯ 1. Yes, clear context and auto-accept edits (shift+tab)",
+  "   2. Yes, and auto-accept edits",
+  "   3. Yes, and manually approve edits",
+  "   4. Type here to tell Claude what to change",
+  "",
+  " Esc to cancel",
+];
+const PLAN_EXIT_20 = [
+  "─".repeat(70),
+  " Ready to code?",
+  "",
+  " Here is Claude's plan:",
+  "  Add the migration, then update the model and its tests.",
+  "",
+  " Would you like to proceed?",
+  "",
+  " ❯ 1. Yes, and auto-accept edits",
+  "   2. Yes, and manually approve edits",
+  "   3. No, keep planning",
+  "",
+  " Esc to cancel",
+];
+const CODEX_CONVERSATION = [
+  "",
+  "  Do you want to let Codex reach example.com?",
+  "",
+  "  Reason: fetch the API docs for the client",
+  "",
+  "› 1. Yes, just this once (y)",
+  "  2. Yes, and allow example.com for this conversation (a)",
+  "  3. No, and tell Codex what to do differently (esc)",
+  "",
+  "  Press enter to confirm or esc to cancel",
+];
+
+describe("an option is answered from the card only when it is positively once-only (M3)", () => {
+  it("Claude Code's plan-mode exit is an approval as a whole, and none of its options is answered from the card", () => {
+    for (const lines of [PLAN_EXIT, PLAN_EXIT_20]) {
+      const a = screenAsk(lines, "claude")!;
+      expect(a.kind).toBe("approve");
+      const m = screenMenu(lines, "claude")!;
+      expect(m.options.map((o) => onceOnly(a.kind, o, m.options))).toEqual(m.options.map(() => false));
+      // whatever kind a caller passes, the lasting options make it an approval
+      expect(m.options.some((o) => onceOnly("question", o, m.options))).toBe(false);
+    }
+  });
+
+  it("a Codex approval in new wording: only its just-this-once answer", () => {
+    const a = screenAsk(CODEX_CONVERSATION, "codex")!;
+    expect(a.kind).toBe("approve");
+    const m = screenMenu(CODEX_CONVERSATION, "codex")!;
+    expect(m.options.map((o) => onceOnly(a.kind, o, m.options))).toEqual([true, false, false]);
+  });
+
+  it("words that change rules, modes or what is allowed are never once-only, whatever the dialog", () => {
+    for (const label of [
+      "Accept",
+      "Yes, and auto-accept edits",
+      "Accept edits",
+      "Allow",
+      "Approve",
+      "Always",
+      "Yes, don't ask again",
+      "Grant permission",
+      "Yes, for this conversation",
+      "Yes, for this session",
+      "Yes, for this project",
+      "Switch mode",
+      "Yes, and keep going",
+      "Yes, clear context",
+    ]) {
+      expect(onceOnly("question", { label, note: "" }), label).toBe(false);
+      expect(onceOnly("approve", { label, note: "" }), label).toBe(false);
+    }
+    // a plain question whose options are all plain choices: answered (not its typed answers)
+    const plain = [
+      { label: "Postgres", note: "The production database" },
+      { label: "SQLite", note: "" },
+      { label: "Type something.", note: "" },
+    ];
+    expect(plain.map((o) => onceOnly("question", o, plain))).toEqual([true, true, false]);
+    // one lasting option among them makes the whole menu an approval: only plain yes/no/proceed/cancel remain
+    const mixed = [{ label: "Yes", note: "" }, { label: "Postgres", note: "" }, { label: "Yes, and remember this", note: "" }, { label: "No", note: "" }];
+    expect(mixed.map((o) => onceOnly("question", o, mixed))).toEqual([true, false, false, true]);
+  });
+});
+
+describe("a wrapped label is measured in terminal columns (N6)", () => {
+  it("a Korean option that fills the line goes on in the next one; it is not taken for its description", () => {
+    // 54 columns of Hangul after "   2. " fill a 60-column screen, though the line is 33 characters long
+    const ko = "예그리고이프로젝트에서이명령으로시작하는명령은다시묻지않기를합니다아".slice(0, 27);
+    const q = [
+      "─".repeat(60),
+      " Bash command",
+      "",
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      `   2. ${ko}`,
+      "      /work/demo",
+      "   3. No",
+      "",
+      " Esc to cancel",
+    ];
+    const m = screenMenu(q, "claude")!;
+    expect(m.options[1]).toEqual({ n: 2, label: `${ko} /work/demo`, note: "" });
+    // a short Korean option with a real description line keeps it as its note
+    const short = [...q.slice(0, 5), "   2. 예", "      설명", ...q.slice(7)];
+    expect(screenMenu(short, "claude")!.options[1]).toEqual({ n: 2, label: "예", note: "설명" });
+  });
+});

@@ -21,7 +21,8 @@ import {
   type DeliverState,
   type Front,
   type Look,
-  type ScreenLook, lookWhileEnding } from "./termDeliver";
+  type FreshFront,
+  type ScreenLook, freshCheck, safeText, lookWhileEnding } from "./termDeliver";
 
 const NOW = 1_000_000;
 const CLAUDE: Front = { agent: "claude", conv: "c-1", run: 1 };
@@ -103,10 +104,18 @@ describe("the ready check", () => {
     expect(check(look({ composing: true }), CLAUDE, "x", now)).toEqual({ hold: "composing" });
   });
 
-  it("binds to the program, not to a run nobody knew, and to a conversation only when both are known", () => {
+  it("binds to the program, not to a run nobody knew; a conversation known when bound must be the one held now (S3)", () => {
     expect(changed({ agent: "claude", run: -1 }, { agent: "claude", run: 5 })).toBe(false);
+    // not known when bound: it cannot be told
     expect(changed({ agent: "claude", run: 1 }, { agent: "claude", conv: "late", run: 1 })).toBe(false);
-    expect(changed({ agent: "claude", conv: "a", run: 1 }, { agent: "claude", run: 1 })).toBe(false);
+    // known when bound, unknown now (a restart within one poll, /clear): another conversation
+    expect(changed({ agent: "claude", conv: "a", run: 1 }, { agent: "claude", run: 1 })).toBe(true);
+    // the fresh ask right before the paste: unknown or different now refuses; not asked (a host without it) leaves it
+    expect(freshCheck(CLAUDE, { conv: "c-2" })).toEqual({ refuse: "changed" });
+    expect(freshCheck(CLAUDE, { conv: null })).toEqual({ refuse: "changed" });
+    expect(freshCheck(CLAUDE, { conv: "c-1" })).toBeNull();
+    expect(freshCheck(CLAUDE, {})).toBeNull();
+    expect(freshCheck({ agent: "claude", run: 1 }, { conv: "c-9" })).toBeNull();
   });
 });
 
@@ -124,6 +133,26 @@ describe("seeing the paste land", () => {
     expect(pasteEchoed("x".repeat(2000), "[Pasted Content 2000 chars]")).toBe(true);
     expect(pasteEchoed("explain the failing test", "")).toBe(false);
     expect(pasteEchoed("explain the failing test", "explain the")).toBe(false);
+  });
+
+  it("a line already on screen before the paste is not its echo; a box not found is a wait (S2)", () => {
+    // `$ npm test` ran earlier and is still in the lines at the cursor
+    const before = "$ npm test\nok\n$ ";
+    expect(pasteEchoed("npm test", before, before)).toBe(false);
+    expect(pasteEchoed("npm test", `${before}npm test`, before)).toBe(true);
+    // the previous identical message's collapsed marker is still there; a new one is the paste
+    expect(pasteEchoed("a\nb\nc", "[Pasted text #1 +2 lines]", "[Pasted text #1 +2 lines]")).toBe(false);
+    expect(pasteEchoed("a\nb\nc", "[Pasted text #1 +2 lines] [Pasted text #2 +2 lines]", "[Pasted text #1 +2 lines]")).toBe(true);
+    expect(pasteEchoed("a\nb\nc", "[Pasted text #1 +2 lines]", "")).toBe(true);
+    // Claude Code's or Codex's box not found after the paste: nothing to see yet
+    expect(pasteEchoed("run it", null)).toBe(false);
+    expect(commitStep(look({ holding: true }, { shown: null }), CLAUDE, "run it", 0, 100)).toBe("wait");
+    expect(commitStep(look({ holding: true }, { shown: "run it" }), CLAUDE, "run it", 0, 100, "run it")).toBe("wait");
+  });
+
+  it("the deadline comes before the echo: timers held for minutes never press Enter on what is seen then (S7)", () => {
+    expect(commitStep(look({ holding: true }, { shown: "run it" }), CLAUDE, "run it", 0, ECHO_WAIT_MS)).toBe("no_echo");
+    expect(commitStep(look({ holding: true }, { shown: "run it" }), CLAUDE, "run it", 0, 5 * 60_000)).toBe("no_echo");
   });
 
   it("after the paste: Enter once seen; not while it is unseen; never after a change", () => {
@@ -157,6 +186,11 @@ describe("what reaches the program", () => {
   it("tells the terminal's own reports from the person's input", () => {
     for (const d of ["\x1b[I", "\x1b[O", "\x1b[<64;10;5M", "\x1b[<35;3;3M", "\x1b[12;40R", "\x1b[?62;22c", "\x1b[>0;276;0c", "\x1b]11;rgb:0000/0000/0000\x1b\\", "\x1b[?2004;1$y"]) expect(passiveReport(d), d).toBe(true);
     for (const d of ["a", "\r", "\x1b[A", "\x1b[<0;10;5M", "\x1b[200~x\x1b[201~"]) expect(passiveReport(d), d).toBe(false);
+    // N4: the kitty keyboard flags reply, XTWINOPS size and state replies, X10 mouse wheel and hover reports
+    const x10 = (b: number) => `\x1b[M${String.fromCharCode(32 + b, 33 + 9, 33 + 4)}`;
+    for (const d of ["\x1b[?1u", "\x1b[?31u", "\x1b[?u", "\x1b[8;40;120t", "\x1b[4;800;1200t", "\x1b[6;16;8t", "\x1b[1t", "\x1b[3;10;20t", x10(64), x10(65), x10(35)]) expect(passiveReport(d), JSON.stringify(d)).toBe(true);
+    // an X10 click is the person's, as an SGR one is; a key in kitty's CSI u form is a key
+    for (const d of [x10(0), x10(2), "\x1b[97u", "\x1b[13;2u"]) expect(passiveReport(d), JSON.stringify(d)).toBe(false);
     expect(leavesDraft("a")).toBe(true);
     expect(leavesDraft("\x1b[A")).toBe(true);
     for (const d of ["\r", "\x03", "\x15", "ls\r"]) expect(leavesDraft(d), d).toBe(false);
@@ -207,13 +241,13 @@ describe("createKeyHold", () => {
     expect(h.take("k")).toBe(true);
     expect(h.take("\r")).toBe(true);
     expect(w).toEqual([]);
-    await Promise.all(h.end(true));
+    expect(await h.end("enter")).toEqual({ ok: true, dropped: false });
     expect(w).toEqual(["\r", "ok\r"]);
     // over: keys go to the program again
     expect(h.take("x")).toBe(false);
   });
 
-  it("ends by itself after 20 s, without Enter, and lets no key wait longer", async () => {
+  it("ends by itself after 20 s, without Enter, and drops what it held: nothing looked at the terminal then", async () => {
     const c = clock();
     const w: string[] = [];
     const h = createKeyHold(async (d) => void w.push(d), c.later, c.cancel);
@@ -221,47 +255,67 @@ describe("createKeyHold", () => {
     await c.run(HOLD_MAX_MS - 1);
     expect(w).toEqual([]);
     await c.run(1);
-    expect(w).toEqual(["a"]);
+    expect(w).toEqual([]);
     expect(h.holding()).toBe(false);
     expect(h.take("b")).toBe(false);
-    // its owner ending it later writes nothing more (no Enter after the hold ran out)
-    expect(h.end(false)).toEqual([]);
+    // its owner ending it later writes nothing (no Enter after the hold ran out) and hears the keys were dropped
+    expect(await h.end("enter")).toEqual({ ok: false, dropped: true });
+    expect(w).toEqual([]);
   });
 });
 
-describe("createDeliverer", () => {
-  /** One terminal, driven by hand: what it shows, what was written to it. */
-  function world(o: Partial<Omit<Look, "screen">> = {}, screen: Partial<ScreenLook> = {}) {
-    const c = clock();
-    const w: string[] = [];
-    const st = { look: { ...look(o), screen: undefined as unknown } as Omit<Look, "screen">, screen: { dialog: false, box: { found: true, empty: true } as ScreenLook["box"], shown: "", ...screen }, gone: false, echo: true, holding: false };
-    const states: [string, DeliverState][] = [];
-    const d = createDeliverer(
-      {
-        look: () => (st.gone ? null : { ...st.look, holding: st.holding, screen: () => ({ ...st.screen }) }),
-        paste: async (_id, p) => {
-          w.push(`paste:${p}`);
-          st.holding = true;
-          if (st.echo) st.screen.shown = p;
-          return st.look.rev;
-        },
-        enter: async () => {
-          w.push("enter");
-          st.holding = false;
-          st.screen.shown = "";
-          return true;
-        },
-        release: () => {
-          w.push("release");
-          st.holding = false;
-        },
-        ...c,
+/** One terminal, driven by hand: what it shows, what was written to it. */
+function world(o: Partial<Omit<Look, "screen">> = {}, screen: Partial<ScreenLook> = {}) {
+  const c = clock();
+  const w: string[] = [];
+  const st = {
+    look: { ...look(o), screen: undefined as unknown } as Omit<Look, "screen">,
+    screen: { dialog: false, box: { found: true, empty: true } as ScreenLook["box"], shown: "", ...screen } as ScreenLook,
+    gone: false,
+    echo: true,
+    holding: false,
+    /** the person typed during the hold */
+    keys: false,
+    /** what a fresh look at the front finds (null: it could not be told) */
+    front: {} as FreshFront | null,
+    /** the fresh looks asked */
+    asked: 0,
+  };
+  const states: [string, DeliverState][] = [];
+  const d = createDeliverer(
+    {
+      look: () => (st.gone ? null : { ...st.look, holding: st.holding, screen: () => ({ ...st.screen }) }),
+      front: async () => {
+        st.asked++;
+        return st.front;
       },
-      (k, s) => states.push([k, s]),
-    );
-    const last = (k: string) => [...states].reverse().find(([x]) => x === k)?.[1];
-    return { c, w, st, d, last };
-  }
+      paste: async (_id, p) => {
+        w.push(`paste:${p}`);
+        st.holding = true;
+        if (st.echo) st.screen.shown = p;
+        return st.look.rev;
+      },
+      enter: async () => {
+        w.push("enter");
+        st.holding = false;
+        st.screen.shown = "";
+        return { ok: true, dropped: false };
+      },
+      release: async (_id, how) => {
+        w.push(`release:${how}`);
+        st.holding = false;
+        return st.keys;
+      },
+      ...c,
+    },
+    (k, s) => states.push([k, s]),
+  );
+  const last = (k: string) => [...states].reverse().find(([x]) => x === k)?.[1];
+  return { c, w, st, d, last };
+}
+const worldFor = world;
+
+describe("createDeliverer", () => {
 
   it("types at once into a ready terminal: the paste, then Enter once it shows", async () => {
     const x = world();
@@ -289,10 +343,10 @@ describe("createDeliverer", () => {
     await x.c.run(ECHO_WAIT_MS - 200);
     expect(x.w).toEqual(["paste:run it"]);
     await x.c.run(400);
-    expect(x.w).toEqual(["paste:run it", "release"]);
+    expect(x.w).toEqual(["paste:run it", "release:text"]);
     expect(x.last("a")).toEqual({ phase: "done", outcome: "pasted", why: "no_echo" });
     await x.c.run(60_000);
-    expect(x.w).toEqual(["paste:run it", "release"]);
+    expect(x.w).toEqual(["paste:run it", "release:text"]);
   });
 
   it("the box changes after the paste (another write, a dialog): no Enter", async () => {
@@ -309,7 +363,7 @@ describe("createDeliverer", () => {
       change(x);
       x.st.screen.shown = "run it";
       await x.c.run(1000);
-      expect(x.w, why).toEqual(["paste:run it", "release"]);
+      expect(x.w, why).toEqual(["paste:run it", "release:drop"]);
       expect(x.last("a"), why).toEqual({ phase: "done", outcome: "pasted", why });
     }
   });
@@ -409,5 +463,190 @@ describe("a delivery while the session ends", () => {
     const ready = look({ front: bound });
     expect(lookWhileEnding(ready, false)).toBe(ready);
     expect(lookWhileEnding(null, true)).toBeNull();
+  });
+});
+
+describe("a Shell row: a bot's prompt is typed only into the shell's own prompt (M1)", () => {
+  const SH: Front = { agent: "shell", run: 1 };
+  const shellLook = (front: Front) => look({ front }, { box: null });
+
+  it("is refused when another program was in front when it came, or is in front now", () => {
+    expect(check(shellLook({ ...SH, other: true }), SH, "git pull && make deploy", ready)).toEqual({ refuse: "other" });
+    expect(check(shellLook(SH), { ...SH, other: true }, "git pull && make deploy", ready)).toEqual({ refuse: "other" });
+    expect(check(shellLook({ ...SH, other: true }), SH, "x", { ...ready, force: true })).toEqual({ refuse: "other" });
+    expect(check(shellLook({ ...SH, other: false }), { ...SH, other: false }, "git pull", ready)).toBeNull();
+    // after the paste: another program came to the front, so no Enter
+    expect(commitStep({ ...shellLook({ ...SH, other: true }), holding: true, screen: () => ({ dialog: false, box: null, shown: "git pull" }) }, SH, "git pull", 0, 100)).toBe("other");
+  });
+
+  it("a fresh look at the front decides: another program refuses, one that cannot be told waits, never assumed alone", () => {
+    expect(freshCheck(SH, { other: true })).toEqual({ refuse: "other" });
+    expect(freshCheck(SH, { other: false })).toBeNull();
+    expect(freshCheck(SH, null)).toEqual({ hold: "front" });
+    expect(freshCheck(SH, {})).toEqual({ hold: "front" });
+    // an agent's delivery does not ask whether the shell is alone
+    expect(freshCheck(CLAUDE, {})).toBeNull();
+  });
+
+  /** One Shell terminal, driven by hand. */
+  function shellWorld() {
+    const c = clock();
+    const w: string[] = [];
+    const st = { other: undefined as boolean | undefined, fresh: [] as (FreshFront | null)[], holding: false, shown: "" };
+    const states: [string, DeliverState][] = [];
+    const d = createDeliverer(
+      {
+        look: () => ({ ...look({ front: { ...SH, ...(st.other === undefined ? {} : { other: st.other }) }, holding: st.holding }), screen: () => ({ dialog: false, box: null, shown: st.shown }) }),
+        front: async () => (st.fresh.length > 1 ? st.fresh.shift()! : (st.fresh[0] ?? null)),
+        paste: async (_id, p) => {
+          w.push(`paste:${p}`);
+          st.holding = true;
+          st.shown = `$ ${p}`;
+          return 0;
+        },
+        enter: async () => {
+          w.push("enter");
+          st.holding = false;
+          return { ok: true, dropped: false };
+        },
+        release: async (_id, how) => {
+          w.push(`release:${how}`);
+          st.holding = false;
+          return true;
+        },
+        ...c,
+      },
+      (k, s) => states.push([k, s]),
+    );
+    const last = (k: string) => [...states].reverse().find(([x]) => x === k)?.[1];
+    return { c, w, st, d, last };
+  }
+
+  it("the person ran ssh or psql there before Allow: refused, nothing typed", async () => {
+    const x = shellWorld();
+    x.st.fresh = [{ other: true }];
+    x.d.allow("a", "s1", "git pull && make deploy", SH);
+    await x.c.run(LOOK_MS);
+    expect(x.w).toEqual([]);
+    expect(x.last("a")).toEqual({ phase: "done", outcome: "refused", why: "other" });
+  });
+
+  it("what is in front cannot be told yet: it waits and types once the shell is seen alone", async () => {
+    const x = shellWorld();
+    x.st.fresh = [null];
+    x.d.allow("a", "s1", "ls", SH);
+    await x.c.run(LOOK_MS * 4);
+    expect(x.w).toEqual([]);
+    expect(x.last("a")).toEqual({ phase: "waiting", hold: "front" });
+    x.st.fresh = [{ other: false }];
+    await x.c.run(LOOK_MS * 2);
+    expect(x.w).toEqual(["paste:ls", "enter"]);
+  });
+
+  it("denied while the fresh look is out: nothing is typed", async () => {
+    const x = shellWorld();
+    let answer: (f: FreshFront) => void = () => undefined;
+    const slow = new Promise<FreshFront>((r) => (answer = r));
+    x.st.fresh = [slow as unknown as FreshFront];
+    x.d.allow("a", "s1", "make deploy", SH);
+    await x.c.run(0);
+    expect(x.d.drop("a")).toBe(true);
+    answer({ other: false });
+    await x.c.run(LOOK_MS * 4);
+    expect(x.w).toEqual([]);
+  });
+
+  it("a program came to the front between the paste and Enter: no Enter, the held keys dropped", async () => {
+    const x = shellWorld();
+    x.st.fresh = [{ other: false }, { other: true }];
+    x.d.allow("a", "s1", "make deploy", SH);
+    await x.c.run(LOOK_MS);
+    expect(x.w).toEqual(["paste:make deploy", "release:drop"]);
+    expect(x.last("a")).toEqual({ phase: "done", outcome: "pasted", why: "other", dropped: true });
+  });
+});
+
+describe("the person's held keys on a withheld outcome (M4)", () => {
+  it("text without Enter is kept up to the first key that could submit, cancel or answer something", () => {
+    expect(safeText(" too")).toEqual({ keep: " too", cut: "" });
+    expect(safeText(" too\r")).toEqual({ keep: " too", cut: "\r" });
+    expect(safeText("ab\rcd")).toEqual({ keep: "ab", cut: "\rcd" });
+    expect(safeText("ab\x7fc")).toEqual({ keep: "ab\x7fc", cut: "" });
+    for (const k of ["\x03", "\x04", "\t", "\n", "\x1b", "\x1b[A", "\x1bOB", "\x1b[Z", "\x15"]) expect(safeText(`ok${k}more`), JSON.stringify(k)).toEqual({ keep: "ok", cut: `${k}more` });
+    // the person's own paste, whole, is text (a newline in it submits nothing)
+    expect(safeText("a\x1b[200~b\nc\x1b[201~d")).toEqual({ keep: "a\x1b[200~b\nc\x1b[201~d", cut: "" });
+    expect(safeText("a\x1b[200~b\x1b[A\x1b[201~")).toEqual({ keep: "a", cut: "\x1b[200~b\x1b[A\x1b[201~" });
+    expect(safeText("a\x1b[200~b")).toEqual({ keep: "a", cut: "\x1b[200~b" });
+    expect(safeText("한글 ok")).toEqual({ keep: "한글 ok", cut: "" });
+  });
+
+  it("end: text replays only the safe part, drop writes nothing, and each says whether keys were left out", async () => {
+    const c = clock();
+    const w: string[] = [];
+    const a = createKeyHold(async (d) => void w.push(d), c.later, c.cancel);
+    a.take(" too");
+    a.take("\r");
+    expect(await a.end("text")).toEqual({ ok: true, dropped: true });
+    expect(w).toEqual([" too"]);
+    const b = createKeyHold(async (d) => void w.push(d), c.later, c.cancel);
+    b.take(" too\r");
+    expect(await b.end("drop")).toEqual({ ok: true, dropped: true });
+    const e = createKeyHold(async (d) => void w.push(d), c.later, c.cancel);
+    expect(await e.end("drop")).toEqual({ ok: true, dropped: false });
+    expect(w).toEqual([" too"]);
+  });
+
+  it("Enter first, and the held keys only after Enter's write resolved (S4)", async () => {
+    const w: string[] = [];
+    let open: () => void = () => undefined;
+    const write = (d: string) => {
+      w.push(d);
+      return d === "\r" ? new Promise<void>((r) => (open = r)) : Promise.resolve();
+    };
+    const c = clock();
+    const h = createKeyHold(write, c.later, c.cancel);
+    h.take("next");
+    const done = h.end("enter");
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(w).toEqual(["\r"]);
+    open();
+    expect(await done).toEqual({ ok: true, dropped: false });
+    expect(w).toEqual(["\r", "next"]);
+    // Enter's write failed: the held keys are dropped, never written after it
+    const v: string[] = [];
+    const f = createKeyHold(async (d) => {
+      v.push(d);
+      if (d === "\r") throw new Error("gone");
+    }, c.later, c.cancel);
+    f.take("x");
+    expect(await f.end("enter")).toEqual({ ok: false, dropped: true });
+    expect(v).toEqual(["\r"]);
+  });
+
+  it("a dialog, a changed program, a closed terminal: dropped and said so; no echo: the safe text replayed", async () => {
+    for (const [change, why, how] of [
+      [(x: { st: { screen: ScreenLook } }) => void (x.st.screen.dialog = true), "dialog", "drop"],
+      [(x: { st: { look: Omit<Look, "screen"> } }) => void (x.st.look.front = { agent: "shell", run: 2 }), "changed", "drop"],
+      [(x: { st: { gone: boolean } }) => void (x.st.gone = true), "closed", "drop"],
+      [(x: { st: { look: Omit<Look, "screen"> } }) => void (x.st.look.rev = 3), "input", "drop"],
+    ] as const) {
+      const x = worldFor();
+      x.st.echo = false;
+      x.st.keys = true;
+      x.d.allow("a", "s1", "run it", CLAUDE);
+      await x.c.run(0);
+      (change as (x: unknown) => void)(x);
+      await x.c.run(1000);
+      expect(x.w, why).toEqual(["paste:run it", `release:${how}`]);
+      expect(x.last("a"), why).toEqual({ phase: "done", outcome: "pasted", why, dropped: true });
+    }
+    const y = worldFor();
+    y.st.echo = false;
+    y.st.keys = true;
+    y.d.allow("a", "s1", "run it", CLAUDE);
+    await y.c.run(ECHO_WAIT_MS + 500);
+    expect(y.w).toEqual(["paste:run it", "release:text"]);
+    expect(y.last("a")).toEqual({ phase: "done", outcome: "pasted", why: "no_echo", dropped: true });
   });
 });

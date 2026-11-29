@@ -45,10 +45,11 @@ pub const STATES: [&str; 5] = ["working", "news", "waiting", "done", "ended"];
 /// What may have come of a request (termShare.ts `RequestNote`).
 pub const OUTCOMES: [&str; 5] = ["waiting", "typed", "pasted", "denied", "refused"];
 /// The reason codes a request's outcome may carry (termDeliver.ts Hold, Refusal and Withheld; `person`: its card waits
-/// for an answer; `too_many`, `duplicate`: no card was shown).
+/// for an answer; `too_many`, `duplicate`: no card was shown). The person typing, a draft and an open composition are
+/// one code, `in_use`: what the person does in the terminal is not told apart.
 pub const REASONS: [&str; 22] = [
-    "", "person", "closed", "composing", "dialog", "working", "taking", "typing", "draft", "nobox", "queued", "limited", "signedout", "changed", "multiline", "gone", "too_many", "duplicate",
-    "no_echo", "input", "hold_cap", "write_failed",
+    "", "person", "closed", "in_use", "dialog", "working", "taking", "nobox", "queued", "limited", "signedout", "changed", "multiline", "gone", "too_many", "duplicate",
+    "no_echo", "input", "hold_cap", "write_failed", "front", "other",
 ];
 /// Characters a request id may have (the tool names its files `<ms>-<hex>`).
 pub const REQUEST_ID_MAX: usize = 64;

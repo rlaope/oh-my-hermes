@@ -45,7 +45,7 @@ function clock() {
 function world(list: SessionRec[], o: { canType?: boolean } = {}) {
   /** what each terminal was sent, as the parts of typeAllowed */
   const typed: { id: string; text: string }[] = [];
-  const io = { canType: o.canType ?? true, working: false, dialog: false, agent: "shell" };
+  const io = { canType: o.canType ?? true, working: false, dialog: false, agent: "shell", keyAt: 0 };
   const files: Record<string, ShareStatus> = {};
   const inbox: ShareRequest[] = [];
   const g = { __omherShareFiles: files, __omherMockInbox: inbox };
@@ -54,12 +54,12 @@ function world(list: SessionRec[], o: { canType?: boolean } = {}) {
   let shown = "";
   const c = clock();
   const typeAllowed = vi.fn(async (id: string, part: string, text = "") => {
-    if (!io.canType) return null;
+    if (!io.canType) return { rev: null, dropped: false };
     if (part === "paste") {
       typed.push({ id, text });
       shown = text;
     }
-    return 0;
+    return { rev: 0, dropped: false };
   });
   const sessions = {
     getState: () => st,
@@ -73,13 +73,15 @@ function world(list: SessionRec[], o: { canType?: boolean } = {}) {
             bracketed: true,
             composing: false,
             working: io.working,
-            keyAt: 0,
+            keyAt: io.keyAt,
             draftKey: false,
             rev: 0,
             holding: true,
             screen: () => ({ dialog: io.dialog, box: null, shown }),
           }
         : null,
+    // a fresh look at the front: the shell alone in front
+    deliverFront: async () => (io.canType ? { other: false } : null),
     canType: () => io.canType,
   } as unknown as ReturnType<typeof getSessions>;
   const share = createTermShare(host, () => sessions, c);
@@ -262,6 +264,20 @@ describe("the status file tells the bot what came of its request", () => {
     expect(JSON.stringify(f())).not.toContain("secret");
   });
 
+  it("the person typing, a draft or a composition reaches the bot as one code, never which (N1)", async () => {
+    const w = world([rec()]);
+    await w.share.publish();
+    w.ask("x");
+    await w.share.poll();
+    // the person keeps typing in the terminal
+    w.io.keyAt = w.c.now() + 60_000;
+    await w.share.answer(w.share.pending()[0]!.key, "once");
+    await w.c.run(WAIT_NOTE_MS);
+    expect(w.share.pending()[0]!.deliver).toEqual({ phase: "waiting", hold: "typing" });
+    await w.share.publish();
+    expect(w.g.__omherShareFiles.abcdefgh23!.request).toMatchObject({ id: "r1", outcome: "waiting", reason: "in_use" });
+  });
+
   it("a wait's changing reason is told at most every WAIT_NOTE_MS", async () => {
     const w = world([rec()]);
     await w.share.publish();
@@ -333,5 +349,22 @@ describe("a bot row's preview", () => {
     expect(plain("Old one: omher://terminal/zzzzzzzzzz")).toBe("Old one: Terminal not on this computer");
     expect(plain(`[the build](${link})`)).toBe("the build");
     expect(plain("no links here")).toBe("no links here");
+  });
+});
+
+describe("a prompt the agent would read as a command, not a prompt (N3)", () => {
+  it("is flagged on the card for the agents where that is true, never refused", async () => {
+    const { promptFlag } = await import("./termShare");
+    expect(promptFlag("claude", "!rm -rf build")).toBe("shell");
+    expect(promptFlag("claude", "/permissions")).toBe("command");
+    expect(promptFlag("codex", "/config")).toBe("command");
+    expect(promptFlag("codex", "!ls")).toBe("shell");
+    expect(promptFlag("claude", "run the tests")).toBeNull();
+    // only as its very first character: a leading space or one later in the text is plain text
+    expect(promptFlag("claude", " /config")).toBeNull();
+    expect(promptFlag("claude", "check a/b and !c")).toBeNull();
+    // a shell reads them as it always does: nothing to flag
+    expect(promptFlag("shell", "/usr/bin/true")).toBeNull();
+    expect(promptFlag("shell", "!!")).toBeNull();
   });
 });

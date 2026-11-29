@@ -100,7 +100,9 @@ export function screenAsk(lines: readonly string[], agent: string | null | undef
   const question = block[qi];
   const head = [...block.slice(0, qi), ...block.slice(qi + 1)];
   const options = opts.map((o) => label(o.text));
-  const kind: ScreenAskKind = APPROVE.test(question) ? "approve" : "question";
+  // a dialog any of whose options would change the agent's rules or mode is an approval as a whole, whatever its
+  // question says (Claude Code's plan-mode exit asks "Would you like to proceed?")
+  const kind: ScreenAskKind = APPROVE.test(question) || options.some((o) => LASTING.test(o)) ? "approve" : "question";
   const title = clip(titleOf(agent, question, head));
   return { kind, title, options, key: `${title}\n${options.join("\n")}` };
 }
@@ -210,6 +212,34 @@ export interface ScreenMenu {
   shape: string;
 }
 
+/** The terminal columns `s` takes: two for a wide character (Hangul, CJK, full-width forms, most emoji, as xterm's
+ *  Unicode tables count them), none for a combining mark, one for the rest. A line's wrap is told by its columns, not
+ *  its length: a Korean label that fills the line is half as long as the line is wide. */
+export function columns(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    if ((c >= 0x300 && c <= 0x36f) || (c >= 0x200b && c <= 0x200f) || c === 0xfe0f) continue;
+    const wide =
+      (c >= 0x1100 && c <= 0x115f) ||
+      (c >= 0x2e80 && c <= 0x303e) ||
+      (c >= 0x3041 && c <= 0x33ff) ||
+      (c >= 0x3400 && c <= 0x4dbf) ||
+      (c >= 0x4e00 && c <= 0x9fff) ||
+      (c >= 0xa000 && c <= 0xa4cf) ||
+      (c >= 0xac00 && c <= 0xd7a3) ||
+      (c >= 0xf900 && c <= 0xfaff) ||
+      (c >= 0xfe30 && c <= 0xfe4f) ||
+      (c >= 0xff00 && c <= 0xff60) ||
+      (c >= 0xffe0 && c <= 0xffe6) ||
+      (c >= 0x1f300 && c <= 0x1f64f) ||
+      (c >= 0x1f900 && c <= 0x1f9ff) ||
+      (c >= 0x20000 && c <= 0x3fffd);
+    n += wide ? 2 : 1;
+  }
+  return n;
+}
+
 /** How far above the last line a menu's options may start when no rule above them is found. */
 const MENU_ROWS = 13;
 const MENU_RULE = /^[─━—-]{8,}$/;
@@ -272,7 +302,7 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
     titleAt = y;
     break;
   }
-  const width = Math.max(0, ...lines.map((l) => l.trimEnd().length));
+  const width = Math.max(0, ...lines.map((l) => columns(l.trimEnd())));
   const options: MenuOption[] = opts.map((o, k) => {
     const end = k + 1 < opts.length ? opts[k + 1]!.y : Math.min(lines.length, o.y + 5);
     const numberCol = lines[o.y]!.search(/\d/);
@@ -285,7 +315,7 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
       more.push(s);
     }
     // a name that filled the line goes on in the next one (a long "Yes, and …" wraps); else they describe it
-    if (more.length && lines[o.y]!.trimEnd().length + 4 >= width) return { n: o.n, label: `${o.label} ${more.join(" ")}`, note: "" };
+    if (more.length && columns(lines[o.y]!.trimEnd()) + 4 >= width) return { n: o.n, label: `${o.label} ${more.join(" ")}`, note: "" };
     return { n: o.n, label: o.label, note: more.join(" ") };
   });
   const context: string[] = [];
@@ -301,20 +331,32 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
   return { title, context, options, cursor, row: first, esc, key: `${shape}\n@${cursor}`, shape };
 }
 
-/** Options that change the agent's own rules or mode from then on ("Yes, and always allow access to …", "Yes, and
- *  don't ask again for …", "Yes, allow all edits during this session", "Yes, and switch to auto mode"), or that ask
- *  for typed text ("No, and tell Codex what to do differently", "Type something.", "Chat about this"). */
-const LASTING = /\b(always|don['’]t ask|do not ask|never ask|from now on|this session|during this session|all edits|auto mode|switch to|bypass|remember|trust)\b/i;
-const TYPED = /\b(tell (claude|codex|me) what|type something|chat about this|something else|other\b)/i;
-/** An approval's options the card may answer: a plain yes or no for this one request. */
-const ONCE = /^(yes|yes, proceed|yes, once|yes, run it|yes, allow once|allow once|no|no, cancel|cancel|deny|reject)$/i;
+/** Options that change the agent's own rules, mode or what it may do from then on ("Yes, and always allow access to
+ *  …", "Yes, and don't ask again for …", "Yes, allow all edits during this session", "Yes, and auto-accept edits",
+ *  "Yes, clear context and auto-accept edits", "Yes, and allow example.com for this conversation", "Yes, and switch to
+ *  auto mode"): any that mentions accepting, allowing, approving, always, not asking, a permission, a conversation, a
+ *  session, a project or a mode, or that begins "Yes, and" or "Yes, clear". */
+const LASTING =
+  /\b(accept|accepts|accepted|auto-accept|allow|allows|approve|approves|always|don['’]t ask|do not ask|never ask|from now on|permission|permissions|conversation|session|project|mode|modes|all edits|switch to|bypass|remember|trust)\b|^\s*yes,\s*(and|clear)\b/i;
+/** Options that ask for typed text ("No, and tell Codex what to do differently", "Type something.", "Chat about this",
+ *  "Type here to tell Claude what to change"). */
+const TYPED = /\b(tell (claude|codex|me) what|type something|type here|chat about this|something else|other\b)/i;
+/** An approval's options the card may answer: a plain yes, no, proceed or cancel for this one request, or one that
+ *  says it is for this once. Matched whole, before the words above: "Yes, allow once" says once. */
+const ONCE = /^(yes|yes, proceed|proceed|yes, once|yes, run it|yes, just this once|just this once|yes, allow once|allow once|no|no, cancel|cancel|deny|reject)$/i;
+/** A label without its key hint: "Yes, proceed (y)" -> "Yes, proceed". */
+const bare = (s: string) => s.replace(/\s+\((?:[a-z]|esc|enter|tab|shift\+tab)\)$/i, "").trim();
 
 /** Whether option `o` of a `kind` dialog is a once-only choice the Needs-you card may answer (else it is shown and
- *  answered in the terminal). When unsure: not answerable. */
-export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">): boolean {
-  const text = `${o.label} ${o.note}`.trim();
-  if (LASTING.test(text) || TYPED.test(text)) return false;
-  if (kind === "approve") return ONCE.test(o.label.replace(/\s+\((?:[a-z]|esc|enter|tab)\)$/i, "").trim());
+ *  answered in the terminal). Only an option positively recognised as once-only is: in an approval, a plain yes, no,
+ *  proceed or cancel (ONCE); in a question, an option that neither changes the agent's rules nor asks for typed text.
+ *  A question menu any of whose options (`all`) changes the agent's rules is an approval as a whole. When unsure: not
+ *  answerable. */
+export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">, all: readonly Pick<MenuOption, "label" | "note">[] = []): boolean {
+  const lasting = (x: Pick<MenuOption, "label" | "note">) => LASTING.test(bare(x.label)) || LASTING.test(x.note);
+  const approve = kind === "approve" || all.some(lasting);
+  if (approve && ONCE.test(bare(o.label)) && !LASTING.test(o.note) && !TYPED.test(o.note)) return true;
+  if (approve || lasting(o) || TYPED.test(`${o.label} ${o.note}`)) return false;
   return true;
 }
 

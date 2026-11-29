@@ -8,7 +8,9 @@
 //!    by every row. Each entry gives `sessionId`, `pid`, `status` (`busy` / `waiting` / `idle`) and, on newer
 //!    versions, `waitingFor` (`permission`, ...). A row takes the entry of the conversation it holds, else the entry
 //!    whose pid is in its terminal's foreground process tree. A missing CLI, one too old to know `agents`, an exit
-//!    code, a timeout or output that is not that list: the source is absent.
+//!    code, a timeout or output that is not that list: the source is absent. A run that hangs, or leaves a process
+//!    holding its output open, is stopped with everything it started and never waited on ([`run_list`]), so one stuck
+//!    `claude` cannot hold up the next ask; one run per home at a time.
 //! 2. The tail of the row's own conversation file (rule 30's files, found by name in the same home): Claude Code's
 //!    transcript or Codex's rollout. It is read only when its size or modification time changed since the last read,
 //!    in widening windows ([`TAIL_WINDOWS`]) because current Claude Code appends a ~60 KB snapshot after a turn, so a
@@ -100,8 +102,11 @@ pub fn pick<'a>(list: &'a [Listed], conversation: Option<&str>, tree: &[u32]) ->
 }
 
 /// Run `claude agents --json` once: `argv` is the allow-listed `claude` as sessions.rs resolves it, `path` the PATH a
-/// session of it gets, `env` the row's account variable. stdin is empty, stderr dropped; past [`LIST_TIMEOUT`] the
-/// process is killed. `None` for any failure.
+/// session of it gets, `env` the row's account variable. stdin is empty, stderr dropped. Its output is read on a thread
+/// of its own and taken through a channel, so nothing here waits on the pipe itself: past [`LIST_TIMEOUT`], or when it
+/// ended but something it started still holds its output open (a shim's `node`, a helper), every process it started is
+/// stopped (`ProcessTree`: its own process group on unix, a Job Object on Windows) and the source counts as absent; the
+/// reading thread ends with the pipe. `None` for any failure.
 fn run_list(argv: &[std::ffi::OsString], path: &std::ffi::OsStr, env: &[(String, String)]) -> Option<Vec<Listed>> {
     crate::session_end::may_start().ok()?; // nothing new starts while omher is quitting (session_end.rs)
     let (exe, rest) = argv.split_first()?;
@@ -112,29 +117,51 @@ fn run_list(argv: &[std::ffi::OsString], path: &std::ffi::OsStr, env: &[(String,
     }
     crate::bridge::no_console_window(&mut cmd);
     crate::appimage::host_env(&mut cmd);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0); // its own group, so a stop reaches what it started too
+    }
     let mut child = cmd.spawn().ok()?;
+    let tree = crate::sessions::ProcessTree::adopt(&child);
+    let stop = |child: &mut std::process::Child| {
+        if let Some(t) = &tree {
+            t.kill();
+        }
+        let _ = child.kill();
+        let _ = child.wait();
+    };
     let so = child.stdout.take();
-    let reader = std::thread::spawn(move || {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
         let mut b = Vec::new();
         if let Some(so) = so {
             let _ = so.take(LIST_MAX).read_to_end(&mut b);
         }
-        b
+        let _ = tx.send(b);
     });
     let start = Instant::now();
     let ok = loop {
         match child.try_wait() {
             Ok(Some(st)) => break st.success(),
             Ok(None) if start.elapsed() >= LIST_TIMEOUT => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break false;
+                stop(&mut child);
+                return None;
             }
             Ok(None) => std::thread::sleep(Duration::from_millis(20)),
-            Err(_) => break false,
+            Err(_) => {
+                stop(&mut child);
+                return None;
+            }
         }
     };
-    let out = reader.join().ok()?;
+    // its output to the end, within what is left of the timeout (a moment at least); the end never comes while a
+    // process it left behind holds the pipe, which is then stopped and never waited on
+    let left = LIST_TIMEOUT.saturating_sub(start.elapsed()).max(Duration::from_millis(200));
+    let Ok(out) = rx.recv_timeout(left) else {
+        stop(&mut child);
+        return None;
+    };
     if !ok {
         return None;
     }
@@ -375,10 +402,18 @@ fn tail_lines(f: &mut File, size: u64, len: u64) -> Vec<Value> {
 }
 
 /// Read `path`'s tail for `agent`, widening the window until a line decides (or the file is read up to its largest
-/// window).
+/// window). The path was looked at before, but something can stand there now: it is opened read-only and, on unix,
+/// without blocking (a FIFO put in its place is not waited on), and read only when the open handle is a regular file.
 pub fn read_tail(path: &Path, agent: &str) -> Option<Tail> {
-    let mut f = File::open(path).ok()?;
-    let meta = f.metadata().ok()?;
+    let mut open = File::options();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut f = open.open(path).ok()?;
+    let meta = f.metadata().ok().filter(|m| m.is_file())?;
     let size = meta.len();
     let changed_at = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
     let mut out = Tail { changed_at, ..Tail::default() };
@@ -478,6 +513,8 @@ struct Memo {
     lists: HashMap<PathBuf, (Instant, Option<Arc<Vec<Listed>>>)>,
     /// (home, agent, id) -> the file found, its size and mtime when last read, and what it said.
     files: HashMap<(PathBuf, String), FileMemo>,
+    /// Claude homes whose list runs now: a second ask meanwhile takes the last answer instead of starting another.
+    running: std::collections::HashSet<PathBuf>,
 }
 
 enum FileMemo {
@@ -490,15 +527,23 @@ fn memo() -> &'static Mutex<Memo> {
     M.get_or_init(Mutex::default)
 }
 
-/// Claude Code's list for home `home` (cached for [`LIST_KEEP`]), run with the row's account variable.
+/// Claude Code's list for home `home` (cached for [`LIST_KEEP`]), run with the row's account variable. One run per
+/// home at a time: an ask while it runs takes the last answer.
 fn list_for(home: &Path, env: &[(String, String)]) -> Option<Arc<Vec<Listed>>> {
-    if let Some((at, got)) = memo().lock().unwrap().lists.get(home) {
-        if at.elapsed() < LIST_KEEP {
-            return got.clone();
+    {
+        let mut m = memo().lock().unwrap();
+        let last = m.lists.get(home).map(|(at, got)| (at.elapsed() < LIST_KEEP, got.clone()));
+        if let Some((true, got)) = last {
+            return got;
         }
+        if m.running.contains(home) {
+            return last.and_then(|(_, got)| got);
+        }
+        m.running.insert(home.to_path_buf());
     }
     let got = crate::sessions::launch_for("claude").ok().and_then(|(argv, path)| run_list(&argv, &path, env)).map(Arc::new);
     let mut m = memo().lock().unwrap();
+    m.running.remove(home);
     m.lists.retain(|_, (at, _)| at.elapsed() < LIST_KEEP * 4);
     m.lists.insert(home.to_path_buf(), (Instant::now(), got.clone()));
     got
@@ -800,5 +845,57 @@ mod tests {
         let got = facts(&asks, &|_| None);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].pty, got[0].status, got[0].tail.is_none()), (1, None, true));
+    }
+
+    /// A `claude` that never exits, and one that exits at once but leaves a process holding its output open (a shim's
+    /// node, a helper): the list comes back absent within the timeout and nothing it started is left running. The
+    /// fake `claude` is `sh -c <script>` (the fixed `agents --json` lands as `$0` and `$1`). Windows is covered by the
+    /// same code path with the Job Object of `ProcessTree` (sessions.rs), not by this test.
+    #[cfg(unix)]
+    #[test]
+    fn a_hung_list_never_holds_the_poll_and_leaves_nothing_running() {
+        let pid_file = |name: &str| std::env::temp_dir().join(format!("omher-agent-list-{name}-{}", std::process::id()));
+        let alive = |pid: i32| unsafe { libc::kill(pid, 0) == 0 };
+        for (name, script) in [
+            ("hang", "echo $$ > \"$OMHER_PID_FILE\"; exec sleep 30"),
+            ("orphan", "sleep 30 & echo $! > \"$OMHER_PID_FILE\"; echo '[]'; exit 0"),
+        ] {
+            let file = pid_file(name);
+            let _ = std::fs::remove_file(&file);
+            let argv: Vec<std::ffi::OsString> = vec!["/bin/sh".into(), "-c".into(), script.into()];
+            let path = std::env::var_os("PATH").unwrap_or_default();
+            let env = vec![("OMHER_PID_FILE".to_string(), file.to_string_lossy().into_owned())];
+            let t = Instant::now();
+            assert_eq!(run_list(&argv, &path, &env), None, "{name}");
+            assert!(t.elapsed() < LIST_TIMEOUT + Duration::from_secs(1), "{name} took {:?}", t.elapsed());
+            let pid: i32 = std::fs::read_to_string(&file).unwrap().trim().parse().unwrap();
+            // reaped by its parent or killed with its group: gone within a moment
+            let gone = (0..50).any(|_| {
+                std::thread::sleep(Duration::from_millis(20));
+                !alive(pid)
+            });
+            assert!(gone, "{name}: pid {pid} still runs");
+            let _ = std::fs::remove_file(&file);
+        }
+    }
+
+    /// A FIFO put where the conversation file was found (a same-user process swapping it after the look) is never
+    /// waited on: the open does not block and the open handle must be a regular file.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_files_place_never_blocks_the_poll() {
+        let dir = std::env::temp_dir().join(format!("omher-tail-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("x.jsonl");
+        let c = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_tail(&p, "claude"));
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).expect("read_tail blocked on a FIFO"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

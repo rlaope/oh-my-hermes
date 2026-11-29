@@ -35,12 +35,21 @@ RULES = (
     # rule 11: answering a terminal agent's dialog from its Needs-you card (2026-11-28)
     "A click on one of them (or its 1, 2, 3 key while the card has the focus) reads the screen again and acts only when"
     " the menu there is the one the card showed, with its cursor on the same option;",
-    "it then sends that terminal only the arrow keys from the cursor's option to the one clicked and, 150 ms later and"
-    " only if that menu is still on screen, Enter; Dismiss sends Esc where the dialog offers it.",
+    "it then sends that terminal only the arrow keys from the cursor's option to the one clicked, in one write, and, once"
+    " the screen shows the cursor on the option clicked (within half a second), 150 ms later and only if that menu is"
+    " still on screen with its cursor on the option clicked, Enter;"
+    " otherwise it sends nothing more, and the card reads the menu again and says the answer was not sent.",
+    "Dismiss sends Esc where the dialog offers it.",
     "omher sends nothing else for a dialog, never a digit, never without that click, and takes at most one click per 1.2"
     " seconds.",
-    "are shown on the card but answered only in the terminal; an option the card cannot tell is once-only is treated"
-    " the same way.",
+    "are shown on the card but answered only in the terminal, and a dialog with any such option is an approval as a whole"
+    " (Claude Code's plan-mode exit asks \"Would you like to proceed?\"); an option the card cannot tell is once-only is"
+    " treated the same way.",
+    # rule 11: only a positively once-only option is answered from the card (2026-11-29)
+    "Only an option the card recognises as once-only is answered from it: of an approval, a plain yes, no, proceed or"
+    " cancel, or one that says it is for this once; of a question, an option that is a plain choice.",
+    "any that mentions accepting, allowing, approving, always, a permission, a conversation, a session, a project or a"
+    " mode, or begins \"Yes, and\" or \"Yes, clear\")",
     # rule 11: colour edits stay in omher's own record
     "the edits are kept in that same `omher.term` record, one set per app theme (dark, light), and are never written to"
     " another terminal app's settings or theme files.",
@@ -63,7 +72,16 @@ RULES = (
     "at most once per Claude home per 4 seconds and shared by every row; nothing runs while no such row exists.",
     "its last 32 KB, then 256 KB, then 2 MB when the smaller window holds no line that decides, and only when the"
     " file's size or modification time changed since it was last read.",
-    "nothing is written to them, to the CLI's home or anywhere else, and nothing is sent off the computer.",
+    "nothing is written to them, to the CLI's home or anywhere else, and omher sends nothing off the computer for it.",
+    "What `claude agents --json` itself does as it starts (Claude Code's own start-up work, which may reach the network"
+    " as it does whenever the person runs `claude`) is that CLI's, not omher's.",
+    # rule 58: a hung list never holds the poll; the list backs off while nothing moves (2026-11-29)
+    "is stopped together with every process it started (its own process group; on Windows a Job Object) and never"
+    " waited on, and one Claude home has one run at a time.",
+    "the page asks the list for it twice as long apart each time, up to once a minute, and again every 4 seconds once"
+    " it has; never while that row's screen shows a dialog (the screen tells then).",
+    "The page waits at most 8 seconds for the shell's answer and then goes on with what it sees itself, and sends no"
+    " second ask while one is out (for up to 30 seconds).",
     "What leaves the shell is only the turn's state (`open`, `done` or `stopped`), an API error's kind (`limit`,"
     " `auth`, `transient` or `other`) and its text on one line of at most 120 characters,",
     # rule 34: the status file's wait kind and the last request's outcome, never the command, the dialog's or a prompt's
@@ -92,16 +110,33 @@ RULES = (
     # rules 11 and 34: a bot's allowed prompt lands where it was meant to, or does not land and says why (2026-11-28)
     "Allow once types that one prompt and Enter, only into the program it was asked for and only once that terminal is"
     " ready for it:",
-    "a prompt for a program that is no longer in front (another CLI, the shell after the agent exited, a new run) is"
-    " refused, never typed.",
+    "a prompt for a program that is no longer in front (another CLI, the shell after the agent exited, a new run, another"
+    " conversation) is refused, never typed.",
+    # rule 11: a conversation known when bound and unknown or different now is another one; a Shell row's prompt goes
+    # only to the shell's own prompt (2026-11-29)
+    "a conversation known when the request came that is unknown or different now (an exit and a start again, `/clear`,"
+    " `/new`, `/resume`) is another conversation;",
+    "where it cannot be known (any other CLI, or no answer by the time the request is answered) a conversation changed"
+    " inside the same run is not seen.",
+    "A request for a Shell row's shell is typed only into the shell's own prompt: it is refused when a program other"
+    " than the shell was in front when it came or is in front when it would be typed",
+    "and it waits while that cannot be told, never taking the shell to be alone; on Windows, which has no foreground"
+    " process group, any child process of the shell that is no console host counts as a program in front, a background"
+    " one too",
+    "it counts as seen only where it was not already on screen right before the paste",
     "omher never clears the person's draft to make room.",
     "its Claude Code or Codex reports itself waiting on an approval or a question, stopped by a usage limit or signed out"
     " (rule 58; this only adds holds to what the screen shows),",
     "It then pastes the prompt alone and presses Enter, as a write of its own, only once it sees the paste in the input"
     " box (within 15 seconds);",
     "it does not press Enter, the card says the prompt was pasted and not submitted, and nothing is retried by itself.",
-    "From the paste to the Enter the person's keys in that terminal are held and then sent after the Enter in the order"
-    " typed, for at most 20 seconds.",
+    "From the paste to the Enter the person's keys in that terminal (and a file dropped on it) are held and then sent"
+    " after the Enter in the order typed, once the Enter's write is done, for at most 20 seconds.",
+    # rule 11: held keys are never replayed into what is there when the prompt is not submitted (2026-11-29)
+    "When the prompt is not submitted they are never sent into what is there then: after a dialog came up, the program"
+    " changed, the terminal stopped, something else was written to it or the 20 seconds ran out they are dropped;",
+    "an Enter of the person's is sent only after the prompt's own Enter, and the card says when keys typed meanwhile were"
+    " not sent.",
     "Send now on the card skips the waits for the agent's turn, for the previous prompt and for the quiet after typing,"
     " never a dialog on screen, a changed program, a draft or bracketed paste off with several lines.",
     "a prompt of several lines for a program with bracketed paste off is refused, never typed line by line.",
@@ -110,7 +145,17 @@ RULES = (
     "That last is `last_request`: the request's own id (its inbox file's name), an outcome (waiting, typed, pasted and"
     " not submitted, denied, refused), a reason code from a fixed list",
     "a refusal or a denial is written at once, a wait's changing reason at most every 10 seconds, and the OMH tool hands"
-    " the bot only a value of exactly that shape.",
+    " only a value of exactly that shape, and only to a caller that passes that request's id, which only the bot that"
+    " sent it got back from its `send`.",
+    # rule 34: what a holder of the link learns (2026-11-29)
+    "the person typing, a draft and an open composition are one code, `in_use`, so which of them is not told",
+    "it learns nothing of another bot's request. The file itself is readable by any process of the same user, which can"
+    " read the last request's outcome there whatever the tool hands on.",
+    # rule 11: a prompt the agent reads as a command is flagged, not refused
+    "says so on its card, under the prompt and before Allow; it is not refused.",
+    # rule 58: the tail is never waited on
+    "opened without blocking and read only when what was opened is a regular file, so a FIFO put in its place is never"
+    " waited on",
     # a Shell row puts back the CLI it had in front after a restart (2026-11-24): one fixed line, once, never over the person
     "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth writer to a terminal's"
     " pseudo-terminal), the keys that answer a terminal agent's dialog when the person clicks one of its options on its"
@@ -2807,14 +2852,30 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn("pub const TAIL_WINDOWS: [u64; 3] = [32 * 1024, 256 * 1024, 2 * 1024 * 1024];", state)
         self.assertIn("pub const REASON_MAX: usize = 120;", state)
         self.assertIn("crate::past_chats::inside(root, &found)", state)
-        for word in ("fs::write", "OpenOptions", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
+        # a run that hangs or leaves a process holding its output is stopped with all it started, never waited on
+        self.assertIn("cmd.process_group(0);", state)
+        self.assertIn("let tree = crate::sessions::ProcessTree::adopt(&child);", state)
+        self.assertIn("let Ok(out) = rx.recv_timeout(left) else {", state)
+        self.assertNotIn(".join()", state)
+        # opened read-only (a non-blocking open for the tail, its handle a regular file), never for writing
+        for word in ("fs::write", ".write(true)", ".append(true)", ".create(true)", ".truncate(", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
             self.assertNotIn(word, state, word)
+        self.assertIn("open.custom_flags(libc::O_NONBLOCK);", state)
+        self.assertIn("let meta = f.metadata().ok().filter(|m| m.is_file())?;", state)
         lib = self._read("src-tauri", "src", "lib.rs")
         self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
         # the status file's wait kind is one of two words, and only with `waiting`
         share = self._read("src-tauri", "src", "term_share.rs").split("#[cfg(test)]", 1)[0]
         self.assertIn('pub const WAITS: [&str; 2] = ["permission", "question"];', share)
         self.assertIn('if s.wait.as_deref().is_some_and(|w| s.state != "waiting" || !WAITS.contains(&w)) {', share)
+        # (rule 34) the person's own use of a terminal is one code; a request's outcome goes only to its id's holder
+        self.assertIn('"", "person", "closed", "in_use", "dialog",', share)
+        for word in ('"typing"', '"draft"', '"composing"'):
+            self.assertNotIn(word, share.split("pub const REASONS", 1)[1].split("];", 1)[0], word)
+        page = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
+        self.assertIn('IN_USE.includes(st.hold) ? "in_use" : st.hold', page)
+        tool = (ROOT / "src" / "plugin_bundle" / "omh" / "tools" / "omher_terminal_tool.py").read_text(encoding="utf-8")
+        self.assertIn('if last is not None and isinstance(rid, str) and rid == last["id"]:', tool)
 
     def test_program_resume_token_and_exec(self) -> None:
         sessions = self._read("src-tauri", "src", "sessions.rs")
@@ -2930,14 +2991,18 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # writer, arrow keys (menuKeys), Enter or Esc, after the screen is read again and only for the same menu
         answer = self.ui.split("const answerTermAsk = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertEqual(answer.count("io.write("), 1)
-        for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) {",
+        for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) return reread(false);",
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
-                       "!onceOnly(now.ask.kind, m.options[pick]!)",
+                       "!onceOnly(now.ask.kind, m.options[pick]!, m.options)",
                        'await send("\\x1b");', 'await send("\\r");',
-                       "const keys = menuKeys(m.cursor, pick, !!t.raw.modes.applicationCursorKeysMode);",
-                       "if (!again || again.shape !== m.shape) return false;"):
+                       "await send(menuKeys(m.cursor, pick, app));",
+                       "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
+                       "if (!same() || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
             self.assertIn(needle, answer, needle)
         self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
+        # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
+        self.assertLess(answer.index("await send(menuKeys("), answer.index('await send("\\r");'))
+        self.assertIn("export const ANSWER_STEP_MS = 500;", self.ui)
         self.assertIn("export const ANSWER_ENTER_MS = 150;", self.ui)
         self.assertIn("export const ANSWER_GAP_MS = 1_200;", self.ui)
         keys = (UI_SRC / "sessions" / "term" / "screenAsk.ts").read_text(encoding="utf-8").split("export function menuKeys(", 1)[1].split("\n}\n", 1)[0]
@@ -2953,11 +3018,31 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # held keys
         self.assertIn("return t.io.write(pty, bracketed ? `\\x1b[200~${text}\\x1b[201~` : text)", allowed)
         self.assertNotIn("\\r`", allowed)
-        self.assertIn("if (!bracketed && text.includes(\"\\n\")) return null;", allowed)
+        self.assertIn("if (!bracketed && text.includes(\"\\n\")) return none;", allowed)
+        # a terminal that no longer takes input gets nothing, whatever the part: no Enter, no held key
+        self.assertIn('const how = live() ? part : "drop";', allowed)
         deliver = (UI_SRC / "sessions" / "termDeliver.ts").read_text(encoding="utf-8")
         hold = deliver.split("export function createKeyHold(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('const out = enter ? ["\\r"] : [];', hold)
-        self.assertIn("if (held) out.push(held);", hold)
+        # Enter, then the held keys only once Enter's write resolved; text replays only safeText's part; the cap drops
+        self.assertIn('await write("\\r");', hold)
+        self.assertLess(hold.index('await write("\\r");'), hold.index("return write(held).then("))
+        self.assertIn("const { keep, cut } = safeText(held);", hold)
+        self.assertIn('if (how === "drop") return { ok: true, dropped: !!held };', hold)
+        self.assertNotIn("end(false)", hold)
+        # (rule 11) a Shell row's prompt goes only to the shell's own prompt: another program in front when the request
+        # came or now refuses it; a fresh look right before the paste and before the Enter; never assumed alone
+        self.assertIn('const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && (!!bound.other || !!now.other);', deliver)
+        self.assertIn('if (otherInFront(bound, look.front)) return { refuse: "other" };', deliver)
+        self.assertIn('if (otherInFront(bound, look.front)) return "other";', deliver)
+        self.assertIn('if (f?.other !== false) return { hold: "front" };', deliver)
+        self.assertIn('if (step === "enter" && j.bound.agent === SHELL) {', deliver)
+        self.assertIn("return !!a.conv && a.conv !== b.conv;", deliver)
+        front = self.ui.split("const deliverFront = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn("await getShellHost().shellInFront(pty)", front)
+        self.assertIn("return alone === null ? {} : { other: !alone };", front)
+        self.assertIn("...(agent === SHELL && act.fgOther ? { other: true } : {})", self.ui)
+        commit = deliver.split("const withhold = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn('io.release(j.session, why === "no_echo" ? "text" : "drop")', commit)
         # every key goes either to the program or to the hold: onData asks the hold first
         self.assertIn("if (tt.keyHold?.take(d)) return;", self.ui)
         # the restore line is one fixed program name and a checked UUID (fgResume.ts), typed once, never over the
@@ -2993,9 +3078,9 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                 if "typeAllowed(" in line and "const typeAllowed" not in line:
                     callers.append((path.relative_to(UI_SRC).as_posix(), line.strip()))
         self.assertEqual(callers, [
-            ("sessions/termShare.ts", 'paste: (id, prompt) => sessions().typeAllowed(id, "paste", cleanPrompt(prompt)),'),
-            ("sessions/termShare.ts", 'enter: async (id) => (await sessions().typeAllowed(id, "enter")) !== null,'),
-            ("sessions/termShare.ts", 'release: (id) => void sessions().typeAllowed(id, "release"),'),
+            ("sessions/termShare.ts", 'paste: async (id, prompt) => (await sessions().typeAllowed(id, "paste", cleanPrompt(prompt))).rev,'),
+            ("sessions/termShare.ts", 'enter: async (id) => sessions().typeAllowed(id, "enter").then((r) => ({ ok: r.rev !== null, dropped: r.dropped })),'),
+            ("sessions/termShare.ts", 'release: async (id, how) => (await sessions().typeAllowed(id, how)).dropped,'),
         ])
         # the delivery starts only from an answer on the request's own card
         share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")

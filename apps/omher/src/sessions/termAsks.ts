@@ -49,6 +49,8 @@ export interface TermAsk {
   /** where it was seen: on the screen (a dialog with its options), or in the CLI's own words (agentState.ts: no
    *  options, a line saying what it waits for) */
   from: "screen" | "state";
+  /** the card's last answer stopped before Enter (sessions.ts `answerTermAsk`): the card says it was not sent */
+  unsent?: boolean;
 }
 
 const asks = new Map<string, TermAsk>();
@@ -83,6 +85,14 @@ export function setTermAsk(session: string, a: Omit<TermAsk, "session" | "ts" | 
   asks.set(session, { ...a, from, session, ts: same ? was.ts : Date.now() / 1000, id: same ? was.id : `term-ask-${++seq}` });
   changed();
   return !same;
+}
+
+/** Row `session`'s card says (or no longer says) that its last answer was not sent. */
+export function markTermAskUnsent(session: string, unsent: boolean): void {
+  const a = asks.get(session);
+  if (!a || !!a.unsent === unsent) return;
+  asks.set(session, { ...a, unsent: unsent || undefined });
+  changed();
 }
 
 /** Row `session` no longer shows a dialog (answered, cancelled, its program ended, the row closed); with `from`, only

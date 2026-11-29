@@ -1226,7 +1226,8 @@ impl Sessions {
 
     /// Whether the shell of session `id` is itself in its terminal's foreground now, nothing it started in front (a
     /// fresh look, not the last `session-fg`): unix, the pseudo-terminal's foreground process group is led by the
-    /// shell; Windows, no known CLI runs in the session's process tree. False once the session ended or is gone.
+    /// shell; Windows, no known CLI runs in the session's process tree and the shell has no child process (any command
+    /// it runs, a background one too: Windows cannot tell them apart). False once the session ended or is gone.
     pub fn shell_in_front(&self, id: u32) -> bool {
         let (fg, pid) = {
             let g = self.live.lock().unwrap();
@@ -1236,8 +1237,13 @@ impl Sessions {
         let (Some(fg), Some(pid)) = (fg, pid) else { return false };
         #[cfg(unix)]
         return fg == pid;
+        // Windows has no foreground group: the shell is alone in front when no CLI runs under it and it has no child
+        // process that is no console host (`Probe::other`, as `session-fg`'s `other` reads it)
         #[cfg(not(unix))]
-        return crate::fg::Probe::default().agent(fg).is_none() && fg == pid;
+        return {
+            let mut probe = crate::fg::Probe::default();
+            probe.agent(fg).is_none() && !probe.other(None, None) && fg == pid
+        };
     }
 
     /// Start the terminal panel's shell ([`shell_argv`]: the person's login shell, never a program the page names)

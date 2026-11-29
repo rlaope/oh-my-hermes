@@ -571,6 +571,10 @@ type MockGlobals = {
   __omherMockGoneAccounts?: string[];
   /** e2e: the mock programs draw nothing of what they are sent (the test prints it when it wants) */
   __omherMockNoEcho?: boolean;
+  /** e2e: the menu a test drew in pty `pty` (its options' screen rows and the column of their cursor mark, 1-based,
+   *  the option the mark is on, and whether the program set application cursor keys): the mock program moves the
+   *  mark on the arrow keys of that mode, as Claude Code does; null forgets it */
+  __omherMockMenu?: (pty: number, m: { rows: number[]; col: number; at: number; app: boolean } | null) => void;
   /** e2e: how long the mock's Codex takes to refuse a conversation it cannot continue, after it set up its screen
    *  (30 ms unless told) */
   __omherMockCodexRefuseMs?: number;
@@ -593,7 +597,7 @@ const MOCK_PAST: PastChat[] = [
 export class MockHost implements SessionHost {
   readonly kind = "mock" as const;
   private next = 0;
-  private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
+  private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string; menu?: { rows: number[]; col: number; at: number; app: boolean } }>();
   /** The Claude Code conversations the mock's terminals named (`--session-id`), by id: their folder, and the first
    *  line typed in them once one was (Claude Code writes a conversation on its first message). In this page's storage,
    *  so they outlive a reload as Claude Code's files outlive omher (`__omherMockClaudeConvs`). */
@@ -786,6 +790,10 @@ export class MockHost implements SessionHost {
     };
     this.live.set(id, { agent, line: "", out, exit: onExit, ...(conv ? { conv } : {}) });
     mockPtyOut(id, out);
+    this.g.__omherMockMenu ??= (pty, m) => {
+      const s = this.live.get(pty);
+      if (s) s.menu = m ? { ...m, rows: [...m.rows] } : undefined;
+    };
     setTimeout(() => {
       // a continued Claude Code shows the conversation so far (its first message) above the prompt
       const before = agent === "claude" && resume && convs[resume]?.text ? `> ${convs[resume].text}\r\n\r\n` : "";
@@ -813,7 +821,19 @@ export class MockHost implements SessionHost {
     this.log({ op: "write", id, data });
     const s = this.live.get(id);
     if (!s) throw new Error("no such session");
-    // the arrow keys move a program's own cursor (a menu's mark): the mock draws nothing for them
+    // the arrow keys move a program's own cursor: a menu a test drew (`__omherMockMenu`) moves its mark one option per
+    // key of the cursor mode the program set (the other mode's keys are not arrows to it); otherwise nothing is drawn
+    const m = s.menu;
+    if (m) {
+      // eslint-disable-next-line no-control-regex
+      for (const k of data.match(/\x1b[[O][AB]/g) ?? []) {
+        if ((k[1] === "O") !== m.app) continue;
+        const to = m.at + (k[2] === "B" ? 1 : -1);
+        if (to < 0 || to >= m.rows.length) continue;
+        s.out(`\x1b7\x1b[${m.rows[m.at]};${m.col}H \x1b[${m.rows[to]};${m.col}H❯\x1b8`);
+        m.at = to;
+      }
+    }
     // eslint-disable-next-line no-control-regex
     for (const ch of data.replace(/\x1b[[O][ABCD]/g, "")) {
       if (ch === "\r") {
@@ -1027,7 +1047,10 @@ export class MockHost implements SessionHost {
   /** As the shell: the conversation of the Claude Code a test runs in Shell pty `id` (`__omherMockFgOwn[id]`). */
   async claudeConversation(id: number) {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "claude", pty: id });
-    if (this.live.has(id)) return null;
+    // a Claude Code row's own program: the conversation it was started with (a test may name another, as after
+    // `/clear`); any other program of the mock's: none
+    const s = this.live.get(id);
+    if (s) return s.agent === "claude" ? (this.g.__omherMockFgOwn?.[id] ?? s.conv ?? null) : null;
     return this.g.__omherMockFgOwn?.[id] ?? null;
   }
   /** As the shell (agent_state.rs): what a test says the CLI in pty `id` is doing (`__omherMockAgentFacts`), and

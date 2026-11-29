@@ -38,6 +38,14 @@ export const DONE_SETTLE_MS = 5_000;
 export const POLL_MS = 2_000;
 /** Characters of a reason line kept (the shell sends at most this many). */
 export const REASON_MAX = 120;
+/** How long a tick waits for the shell's answer before it goes on without it: one lost reply never stops the poll. */
+export const ASK_TIMEOUT_MS = 8_000;
+/** An ask still out this long is given up, and the next tick asks again; until then no second ask goes out. */
+export const ASK_STALE_MS = 30_000;
+/** Claude Code's list for a row is asked at most every LIST_BASE_MS; while its answer stays the same and the row has
+ *  had no output or key, twice as long each time, up to LIST_MAX_MS; back to LIST_BASE_MS on activity. */
+export const LIST_BASE_MS = 4_000;
+export const LIST_MAX_MS = 60_000;
 
 /** The CLIs this reads. */
 export const STATE_AGENTS: readonly string[] = ["claude", "codex"];
@@ -225,6 +233,8 @@ export interface PollDeps {
   listOk(): boolean;
   /** the rest of a row's input: its screen's dialog, its work signal, its last Enter, its background work */
   local(id: string, now: number): Omit<StateInput, "now" | "list" | "tail">;
+  /** when the row last printed or took a key (ms since the epoch); absent: always counts as active (no back-off) */
+  activity?(id: string): number;
   /** a row's state changed (`prev` what it was) */
   changed(id: string, s: AgentState | null, prev: AgentState | null, facts: ShellFacts | null): void;
   /** the model its transcript names */
@@ -233,11 +243,20 @@ export interface PollDeps {
 
 /** Start the poll: every POLL_MS while some row has Claude Code or Codex in front; nothing runs otherwise. Returns
  *  what stops it. While the session ends (app/sessionEnd.ts) it asks nothing and changes nothing: the CLIs dying as
- *  the desktop goes away are not "stopped" or "failed" turns, and the shell starts no `claude agents` then anyway. */
+ *  the desktop goes away are not "stopped" or "failed" turns, and the shell starts no `claude agents` then anyway.
+ *  A tick waits at most ASK_TIMEOUT_MS for the shell's answer and then goes on with what the page itself sees; no
+ *  second ask goes out while one is (for up to ASK_STALE_MS). Claude Code's list is asked per row on the back-off of
+ *  LIST_BASE_MS / LIST_MAX_MS, not while the row's screen shows a dialog (the screen decides then), and its last
+ *  answer stands for the ticks between. */
 export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
   let busy = false;
+  /** the ask out now, and since when */
+  let out: { at: number; p: Promise<ShellFacts[] | null> } | null = null;
+  /** per row: when its list was last asked, the back-off now, what it said */
+  const lists = new Map<string, { at: number; every: number; got: StateInput["list"] }>();
+  const listKey = (l: StateInput["list"]) => (l ? `${l.status}|${l.waitingFor ?? ""}` : "");
   const tick = async () => {
     timer = null;
     if (stopped || busy) return;
@@ -247,14 +266,39 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
       const rows = d.rows().filter((r) => STATE_AGENTS.includes(r.agent));
       const ids = new Set(rows.map((r) => r.id));
       for (const id of [...states.keys()]) if (!ids.has(id)) change(id, null, null);
+      for (const id of [...lists.keys()]) if (!ids.has(id)) lists.delete(id);
       if (rows.length && d.ask) {
-        const list = d.listOk();
-        const got = await d.ask(rows.map((r) => ({ pty: r.pty, agent: r.agent, ...(r.conversation ? { conversation: r.conversation } : {}), list: list && r.agent === "claude" }))).catch(() => null);
+        const listOk = d.listOk();
+        const t0 = Date.now();
+        const local = new Map(rows.map((r) => [r.id, d.local(r.id, t0)] as const));
+        const due = (r: PollRow) => {
+          if (!listOk || r.agent !== "claude" || local.get(r.id)?.screen) return false;
+          const m = lists.get(r.id);
+          if (!m || !d.activity) return true;
+          return t0 - m.at >= (d.activity(r.id) > m.at ? LIST_BASE_MS : m.every);
+        };
+        const asks = rows.map((r) => ({ pty: r.pty, agent: r.agent, ...(r.conversation ? { conversation: r.conversation } : {}), list: due(r) }));
+        if (out && t0 - out.at >= ASK_STALE_MS) out = null;
+        let got: ShellFacts[] | null = null;
+        if (!out) {
+          const mine = { at: t0, p: d.ask(asks).catch(() => null) };
+          out = mine;
+          void mine.p.finally(() => {
+            if (out === mine) out = null;
+          });
+          got = await Promise.race([mine.p, new Promise<null>((res) => setTimeout(() => res(null), ASK_TIMEOUT_MS))]);
+        }
         const now = Date.now();
         for (const r of d.rows().filter((x) => ids.has(x.id))) {
           const f = got?.find((x) => x.pty === r.pty) ?? null;
-          const listed = f?.status ? { status: f.status, waitingFor: f.waitingFor ?? null } : null;
-          const s = resolveAgentState({ now, list: listed, tail: f?.tail ?? null, ...d.local(r.id, now) });
+          const asked = asks.find((a) => a.pty === r.pty)?.list;
+          let listed: StateInput["list"] = f?.status ? { status: f.status, waitingFor: f.waitingFor ?? null } : null;
+          const m = lists.get(r.id);
+          if (asked && got) {
+            const quiet = !!m && !!d.activity && listKey(m.got) === listKey(listed) && d.activity(r.id) <= m.at;
+            lists.set(r.id, { at: t0, every: quiet ? Math.min(m!.every * 2, LIST_MAX_MS) : LIST_BASE_MS, got: listed });
+          } else if (!asked && got && m) listed = m.got;
+          const s = resolveAgentState({ now, list: listed, tail: f?.tail ?? null, ...(local.get(r.id) ?? d.local(r.id, now)) });
           change(r.id, s, f);
           const model = f?.tail?.model;
           if (model) d.model(r.id, model);

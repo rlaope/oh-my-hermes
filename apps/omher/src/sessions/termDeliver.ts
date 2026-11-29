@@ -9,14 +9,26 @@
 //    person pressed a key in it in the last TYPING_QUIET_MS; or its input
 //    box is not visibly empty (term/inputBox.ts for Claude Code and Codex; any other program: the person's last key
 //    left a line unfinished). Refused outright when the program in front is not the one the request was raised for
-//    (another CLI, a shell after the agent exited, a new run, another conversation), and when the program has
-//    bracketed paste off and the prompt has several lines (typed, each line would run alone).
+//    (another CLI, a shell after the agent exited, a new run, another conversation), when the request is for a Shell
+//    row's shell and a program other than the shell was in front when it came or is in front now (`ssh`, `psql`,
+//    `python`: a bot's shell prompt is typed only into the shell's own prompt), and when the program has bracketed
+//    paste off and the prompt has several lines (typed, each line would run alone). Right before the paste a fresh
+//    look at the front (`DeliverIo.front`: whether the shell is alone in front, the conversation the CLI holds now)
+//    decides again (`freshCheck`); a shell that cannot be told alone waits, never assumed alone.
 // 2. Paste alone: one bracketed paste (or, with bracketed paste off, the one line as typed). From here until Enter the
-//    person's keys in that terminal are held by the terminal (sessions.ts) and replayed after the Enter, in order.
+//    person's keys in that terminal are held by the terminal (sessions.ts) and sent after the Enter, in order, once
+//    the Enter's write resolved.
 // 3. Confirm, every ECHO_POLL_MS for up to ECHO_WAIT_MS: the paste shows in the input box (its first or last
-//    PROBE_CHARS non-white characters, or the CLI's collapsed-paste marker). Then Enter, as its own write. If the
-//    terminal stopped, its program changed, something else was written to it, or a dialog came up, Enter is not
-//    pressed: the outcome is "pasted, not submitted". Nothing is ever retried by itself after that.
+//    PROBE_CHARS non-white characters, or the CLI's collapsed-paste marker) more often than it did right before the
+//    paste, so a line already on screen is never taken for it. For Claude Code and Codex an input box not found is a
+//    wait, never the cursor's lines. Then (for a Shell row, after one more fresh look that finds the shell alone)
+//    Enter, as its own write. If the deadline passed, the terminal stopped, its program changed, something else was
+//    written to it, or a dialog came up, Enter is not pressed: the outcome is "pasted, not submitted". Nothing is ever
+//    retried by itself after that. The person's keys held meanwhile are then dropped, never sent (a dialog, a changed
+//    program, the terminal stopped, another write, the hold's own cap), except when only the echo never showed: then
+//    the same program is at the same prompt with no dialog, and the keys up to the first one that could submit,
+//    cancel or answer something (`safeText`: text, Backspace and the person's own whole pastes) are sent; an Enter
+//    held is never sent unless the delivery's own Enter was.
 // 4. Taken: the next delivery to that terminal waits until the agent was seen working and then resting, or TAKE_MS.
 //
 // "Send now" skips the waits for the turn, the previous delivery and the quiet after typing, never a dialog on screen,
@@ -37,11 +49,14 @@ export const PROBE_CHARS = 24;
 export const COLLAPSED = ["[Pastedtext#", "[...Truncatedtext#", "[PastedContent"];
 
 /** Why a delivery waits. */
-export type Hold = "closed" | "composing" | "dialog" | "working" | "taking" | "typing" | "draft" | "nobox" | "queued" | "limited" | "signedout";
+export type Hold = "closed" | "composing" | "dialog" | "working" | "taking" | "typing" | "draft" | "nobox" | "queued" | "limited" | "signedout" | "front";
 /** Why a delivery will not be typed. */
-export type Refusal = "changed" | "multiline" | "gone";
+export type Refusal = "changed" | "multiline" | "gone" | "other";
 /** Why a pasted prompt was not submitted. */
-export type Withheld = "no_echo" | "input" | "dialog" | "changed" | "closed" | "hold_cap" | "write_failed";
+export type Withheld = "no_echo" | "input" | "dialog" | "changed" | "closed" | "hold_cap" | "write_failed" | "other";
+
+/** A Shell row's own program (agents.ts `SHELL`). */
+const SHELL = "shell";
 
 /** The program in front of a terminal: what a request is bound to. */
 export interface Front {
@@ -50,6 +65,17 @@ export interface Front {
   conv?: string;
   /** which program run in that terminal (a new start is a new run); -1: none runs */
   run: number;
+  /** a Shell row: a program other than the shell itself was in front, as the foreground watcher last reported it
+   *  (`session-fg`'s `other`; absent: not reported, which never reads as "the shell is alone") */
+  other?: boolean;
+}
+
+/** A fresh look at the front right before typing (sessions.ts `deliverFront`): for a Shell row whether a program
+ *  other than the shell is in front (absent: it could not be told), for Claude Code and Codex the conversation it
+ *  holds now (absent: not asked here; null: asked, and no id came back). */
+export interface FreshFront {
+  other?: boolean;
+  conv?: string | null;
 }
 
 /** What the screen shows, read only when the cheap checks pass. */
@@ -58,8 +84,9 @@ export interface ScreenLook {
   dialog: boolean;
   /** the input box: null for a program whose box is not read */
   box: { found: boolean; empty: boolean } | null;
-  /** where the paste should show: the input box's text, or the lines at the cursor */
-  shown: string;
+  /** where the paste should show: the input box's text, or the lines at the cursor; null: a program whose box is
+   *  read but not found now (the paste cannot be seen yet) */
+  shown: string | null;
 }
 
 /** One look at a terminal. */
@@ -90,11 +117,27 @@ export function lookWhileEnding(look: Look | null, ending: boolean): Look | null
   return look && ending ? { ...look, running: false } : look;
 }
 
-/** A request bound to `a` was raised for another program than `b` runs now. */
+/** A request bound to `a` was raised for another program than `b` runs now. A conversation known when it was bound
+ *  and unknown or different now is another conversation; one not known when it was bound cannot be told. */
 export function changed(a: Front, b: Front): boolean {
   if (a.agent !== b.agent) return true;
   if (a.run >= 0 && a.run !== b.run) return true;
-  return !!a.conv && !!b.conv && a.conv !== b.conv;
+  return !!a.conv && a.conv !== b.conv;
+}
+
+/** A request for a Shell row's shell finds another program in front: it was in front when the request came (the bot
+ *  could not have meant the shell's prompt), or it is now. */
+const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && (!!bound.other || !!now.other);
+
+/** What a fresh look at the front right before typing says: a Shell row's shell not seen alone refuses (another
+ *  program) or waits (it could not be told); a conversation known when bound and not the one held now refuses. */
+export function freshCheck(bound: Front, f: FreshFront | null): { hold?: Hold; refuse?: Refusal } | null {
+  if (bound.agent === SHELL) {
+    if (f?.other === true) return { refuse: "other" };
+    if (f?.other !== false) return { hold: "front" };
+  }
+  if (bound.conv && f && f.conv !== undefined && f.conv !== bound.conv) return { refuse: "changed" };
+  return null;
 }
 
 export const multiLine = (prompt: string) => prompt.includes("\n");
@@ -104,6 +147,7 @@ export const multiLine = (prompt: string) => prompt.includes("\n");
 export function check(look: Look, bound: Front, prompt: string, o: { now: number; taking: boolean; force: boolean }): { hold?: Hold; refuse?: Refusal } | null {
   if (!look.running) return { hold: "closed" };
   if (changed(bound, look.front)) return { refuse: "changed" };
+  if (otherInFront(bound, look.front)) return { refuse: "other" };
   if (look.composing) return { hold: "composing" };
   // the CLI's own report: waiting on the person is a dialog even when the screen shows none omher can read; a limit
   // or a lost sign-in holds whatever Send now says; working is the same wait as the screen's work signal
@@ -125,27 +169,39 @@ export function check(look: Look, bound: Front, prompt: string, o: { now: number
 }
 
 const compact = (s: string) => s.replace(/\s+/g, "");
+/** How often `probe` occurs in `s` (overlaps counted). */
+const count = (s: string, probe: string) => {
+  let n = 0;
+  for (let i = s.indexOf(probe); i >= 0; i = s.indexOf(probe, i + 1)) n++;
+  return n;
+};
 
-/** The paste shows in `shown`: its first or last PROBE_CHARS non-white characters, or a collapsed-paste marker. */
-export function pasteEchoed(prompt: string, shown: string): boolean {
+/** The paste shows in `shown` and did not before it (`before`, read right before the paste): its first or last
+ *  PROBE_CHARS non-white characters, or a collapsed-paste marker, occur more often now than they did then, so a
+ *  command run earlier, the previous identical message or an old marker still on screen is not taken for it. */
+export function pasteEchoed(prompt: string, shown: string | null, before = ""): boolean {
   const body = [...compact(prompt)];
-  if (!body.length) return false;
+  if (!body.length || shown === null) return false;
   const s = compact(shown);
+  const b = compact(before);
   const head = body.slice(0, PROBE_CHARS).join("");
   const tail = body.slice(-PROBE_CHARS).join("");
-  return s.includes(head) || s.includes(tail) || COLLAPSED.some((m) => s.includes(m));
+  return [head, tail, ...COLLAPSED].some((p) => count(s, p) > count(b, p));
 }
 
-/** One look after the paste: Enter now, look again, or do not press Enter (and why). */
-export function commitStep(look: Look | null, bound: Front, prompt: string, rev: number, waited: number): "enter" | "wait" | Withheld {
+/** One look after the paste: Enter now, look again, or do not press Enter (and why). `before`: where the paste would
+ *  show, read right before it. The deadline comes before the echo: a page whose timers were held for minutes never
+ *  presses Enter on what it then sees. */
+export function commitStep(look: Look | null, bound: Front, prompt: string, rev: number, waited: number, before = ""): "enter" | "wait" | Withheld {
   if (!look || !look.running) return "closed";
   if (changed(bound, look.front)) return "changed";
+  if (otherInFront(bound, look.front)) return "other";
   if (look.rev !== rev) return "input";
   if (!look.holding) return "hold_cap";
   const s = look.screen();
   if (s.dialog) return "dialog";
-  if (pasteEchoed(prompt, s.shown)) return "enter";
-  return waited >= ECHO_WAIT_MS ? "no_echo" : "wait";
+  if (waited >= ECHO_WAIT_MS) return "no_echo";
+  return pasteEchoed(prompt, s.shown, before) ? "enter" : "wait";
 }
 
 /** The previous delivery to a terminal is still being taken: the agent works now, or it was not yet seen working and
@@ -161,12 +217,17 @@ export function stillTaking(t: { at: number; seen: boolean } | undefined, workin
 export interface DeliverIo {
   /** a look at session `id`'s terminal; null: the session is gone */
   look(id: string): Look | null;
-  /** write the paste and start holding the person's keys; the input count after it, or null when nothing was written */
+  /** a fresh look at the program in front of session `id`'s terminal (FreshFront); null: it could not be told */
+  front(id: string): Promise<FreshFront | null>;
+  /** write the paste and start holding the person's keys; the input count from before it, or null when nothing was
+   *  written */
   paste(id: string, prompt: string): Promise<number | null>;
-  /** press Enter, then replay the held keys; false: the write failed */
-  enter(id: string): Promise<boolean>;
-  /** replay the held keys without Enter */
-  release(id: string): void;
+  /** press Enter, then, once that write resolved, the held keys. `ok` false: Enter's write failed (the held keys are
+   *  then dropped); `dropped`: some held keys were not sent */
+  enter(id: string): Promise<{ ok: boolean; dropped: boolean }>;
+  /** end the hold without Enter: "text" sends the held keys' safe part (`safeText`), "drop" none. True: some held
+   *  keys were not sent */
+  release(id: string, how: "text" | "drop"): Promise<boolean>;
   now(): number;
   later(fn: () => void, ms: number): unknown;
   cancel(timer: unknown): void;
@@ -176,7 +237,8 @@ export type DeliverState =
   | { phase: "waiting"; hold: Hold }
   | { phase: "typing" }
   | { phase: "done"; outcome: "typed" }
-  | { phase: "done"; outcome: "pasted"; why: Withheld }
+  /** `dropped`: keys the person typed during it were not sent */
+  | { phase: "done"; outcome: "pasted"; why: Withheld; dropped?: true }
   | { phase: "done"; outcome: "refused"; why: Refusal };
 
 interface Job {
@@ -186,6 +248,8 @@ interface Job {
   bound: Front;
   force: boolean;
   state: DeliverState;
+  /** its fresh look at the front is out: the ticks leave it alone */
+  asking?: boolean;
 }
 
 /** The deliveries of allowed prompts, in the order they were allowed. `changed(key, state)` hears every new state. */
@@ -199,36 +263,69 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
   const set = (j: Job, s: DeliverState) => {
     const same = JSON.stringify(j.state) === JSON.stringify(s);
     j.state = s;
-    if (s.phase === "done") jobs.splice(jobs.indexOf(j), 1);
+    // a job that is already gone (dropped meanwhile) takes no other one with it
+    const at = jobs.indexOf(j);
+    if (s.phase === "done" && at >= 0) jobs.splice(at, 1);
     if (!same || s.phase === "done") onState(j.key, s);
   };
 
-  const commit = async (j: Job, rev: number, pastedAt: number) => {
-    const step = commitStep(io.look(j.session), j.bound, j.prompt, rev, io.now() - pastedAt);
-    if (step === "wait") return void io.later(() => void commit(j, rev, pastedAt), ECHO_POLL_MS);
+  /** Not submitted: the held keys are dropped, or (the echo alone never showed) their safe part sent. */
+  const withhold = async (j: Job, why: Withheld) => {
+    const dropped = await io.release(j.session, why === "no_echo" ? "text" : "drop").catch(() => true);
     active.delete(j.session);
-    if (step !== "enter") {
-      io.release(j.session);
-      set(j, { phase: "done", outcome: "pasted", why: step });
-      return schedule();
-    }
-    const ok = await io.enter(j.session).catch(() => false);
-    if (ok) taking.set(j.session, { at: io.now(), seen: false });
-    set(j, ok ? { phase: "done", outcome: "typed" } : { phase: "done", outcome: "pasted", why: "write_failed" });
+    set(j, { phase: "done", outcome: "pasted", why, ...(dropped ? { dropped: true as const } : {}) });
     schedule();
+  };
+
+  const commit = async (j: Job, rev: number, pastedAt: number, before: string) => {
+    let step = commitStep(io.look(j.session), j.bound, j.prompt, rev, io.now() - pastedAt, before);
+    if (step === "wait") return void io.later(() => void commit(j, rev, pastedAt, before), ECHO_POLL_MS);
+    // a Shell row: Enter only while the shell itself is seen in front
+    if (step === "enter" && j.bound.agent === SHELL) {
+      const f = await io.front(j.session).catch(() => null);
+      if (f?.other !== false) step = "other";
+    }
+    if (step !== "enter") return withhold(j, step);
+    const r = await io.enter(j.session).catch(() => ({ ok: false, dropped: true }));
+    active.delete(j.session);
+    if (r.ok) taking.set(j.session, { at: io.now(), seen: false });
+    set(j, r.ok ? { phase: "done", outcome: "typed" } : { phase: "done", outcome: "pasted", why: "write_failed", ...(r.dropped ? { dropped: true as const } : {}) });
+    schedule();
+  };
+
+  /** The ready check for `j` on a look now; null: type it. */
+  const ready = (j: Job, look: Look, now: number) => {
+    const w = !!look.working;
+    const t = taking.get(j.session);
+    if (t && w) t.seen = true;
+    return check(look, j.bound, j.prompt, { now, taking: stillTaking(t, w, now), force: j.force });
   };
 
   const start = async (j: Job) => {
     active.add(j.session);
-    set(j, { phase: "typing" });
-    const rev = await io.paste(j.session, j.prompt).catch(() => null);
-    if (rev === null) {
+    j.asking = true;
+    const f = await io.front(j.session).catch(() => null);
+    j.asking = false;
+    // dropped meanwhile (the person denied it, its session went): nothing is typed
+    if (!jobs.includes(j)) {
       active.delete(j.session);
-      io.release(j.session);
-      set(j, { phase: "done", outcome: "pasted", why: "write_failed" });
       return schedule();
     }
-    void commit(j, rev, io.now());
+    // what the screen and the front say now, after the ask
+    const look = io.look(j.session);
+    const why = !look ? { refuse: "gone" as const } : (freshCheck(j.bound, f) ?? ready(j, look, io.now()));
+    if (why) {
+      active.delete(j.session);
+      if (why.refuse) set(j, { phase: "done", outcome: "refused", why: why.refuse });
+      else if (why.hold) set(j, { phase: "waiting", hold: why.hold });
+      return schedule();
+    }
+    // where the paste would show, right before it
+    const before = look!.screen().shown ?? "";
+    set(j, { phase: "typing" });
+    const rev = await io.paste(j.session, j.prompt).catch(() => null);
+    if (rev === null) return withhold(j, "write_failed");
+    void commit(j, rev, io.now(), before);
   };
 
   const tick = () => {
@@ -243,6 +340,10 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     const seen = new Set<string>();
     for (const j of [...jobs]) {
       if (j.state.phase !== "waiting") continue;
+      if (j.asking) {
+        seen.add(j.session);
+        continue;
+      }
       // the first waiting delivery of each terminal is looked at; the ones behind it wait their turn
       if (seen.has(j.session) || active.has(j.session)) {
         seen.add(j.session);
@@ -255,10 +356,7 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
         set(j, { phase: "done", outcome: "refused", why: "gone" });
         continue;
       }
-      const w = !!look.working;
-      const t = taking.get(j.session);
-      if (t && w) t.seen = true;
-      const why = check(look, j.bound, j.prompt, { now, taking: stillTaking(t, w, now), force: j.force });
+      const why = ready(j, look, now);
       if (why?.refuse) set(j, { phase: "done", outcome: "refused", why: why.refuse });
       else if (why?.hold) set(j, { phase: "waiting", hold: why.hold });
       else void start(j);
@@ -317,36 +415,83 @@ export function cleanPrompt(s: string): string {
 }
 
 /** What a terminal sends by itself that cannot change what the program's input box holds: a focus report, a mouse
- *  wheel or hover report, and its answers to the program's own queries (cursor position, device attributes, an OSC or
- *  DCS reply). These go to the program at once, never held and never counted as the person's input. */
+ *  wheel or hover report (SGR or X10), and its answers to the program's own queries (cursor position, device
+ *  attributes, a mode report, the kitty keyboard flags `CSI ? flags u`, an XTWINOPS size or state reply `CSI n ; … t`,
+ *  an OSC or DCS reply). These go to the program at once, never held and never counted as the person's input. */
 export function passiveReport(d: string): boolean {
   if (d === "\x1b[I" || d === "\x1b[O") return true;
+  const wheelOrHover = (b: number) => (b & 64) !== 0 || ((b & 32) !== 0 && (b & 3) === 3);
   const mouse = /^\x1b\[<(\d+);\d+;\d+[Mm]$/.exec(d);
-  if (mouse) {
-    const b = Number(mouse[1]);
-    return (b & 64) !== 0 || ((b & 32) !== 0 && (b & 3) === 3);
-  }
-  // CSI <row>;<col> R, CSI ? … c / CSI > … c, CSI ? … $ y (mode report), OSC … BEL|ST, DCS … ST
-  return /^\x1b\[\d+;\d+R$|^\x1b\[[?>][\d;]*c$|^\x1b\[\?[\d;]*\$y$|^\x1b\][^\x07\x1b]*(\x07|\x1b\\)$|^\x1bP[^\x1b]*\x1b\\$/.test(d);
+  if (mouse) return wheelOrHover(Number(mouse[1]));
+  // X10: CSI M and three bytes, each 32 plus the button, the column and the row
+  if (d.length === 6 && d.startsWith("\x1b[M")) return wheelOrHover(d.charCodeAt(3) - 32);
+  // CSI <row>;<col> R, CSI ? … c / CSI > … c, CSI ? … $ y (mode report), CSI ? … u (kitty flags), CSI n;… t
+  // (XTWINOPS), OSC … BEL|ST, DCS … ST
+  return /^\x1b\[\d+;\d+R$|^\x1b\[[?>][\d;]*c$|^\x1b\[\?[\d;]*\$y$|^\x1b\[\?\d*u$|^\x1b\[\d+(;\d+)*t$|^\x1b\][^\x07\x1b]*(\x07|\x1b\\)$|^\x1bP[^\x1b]*\x1b\\$/.test(d);
 }
 
 /** Whether the person's input `d` leaves a line unfinished in the program: anything but Enter, Ctrl+C or Ctrl+U. */
 export const leavesDraft = (d: string): boolean => !(d === "\r" || d === "\x03" || d === "\x15" || (d.endsWith("\r") && !d.includes("\x1b")));
 
+/** The part of the person's held keys that may be sent without the delivery's Enter, into the same program at the same
+ *  prompt with no dialog on screen: the longest start made of text (printable characters), Backspace and the person's
+ *  own whole bracketed pastes (no escape inside). It stops at the first other key (Enter, Tab, Ctrl+C, Ctrl+D, Esc,
+ *  an arrow or any escape sequence), which could submit, cancel, complete or answer something; `cut` is the rest. */
+export function safeText(s: string): { keep: string; cut: string } {
+  let i = 0;
+  while (i < s.length) {
+    if (s.startsWith("\x1b[200~", i)) {
+      const end = s.indexOf("\x1b[201~", i + 6);
+      if (end < 0 || s.slice(i + 6, end).includes("\x1b")) break;
+      i = end + 6;
+      continue;
+    }
+    const c = s.codePointAt(i)!;
+    if (c < 0x20 || (c >= 0x80 && c <= 0x9f)) break;
+    i += c > 0xffff ? 2 : 1;
+  }
+  return { keep: s.slice(0, i), cut: s.slice(i) };
+}
+
 /** The person's keys held in one terminal from a delivery's paste to its Enter. It lives with the terminal's own input
- *  path (sessions.ts: xterm's onData asks `take` first), so every key goes either to the program or here, never both
- *  and never neither. `end` writes Enter (when asked) and then the held keys, as separate writes made in that order in
- *  the same turn; after `maxMs` the hold ends by itself, without Enter, so keys are never kept longer. */
+ *  path (sessions.ts: xterm's onData asks `take` first), so every key goes either to the program or here, never both.
+ *  `end("enter")` writes Enter and, only once that write resolved, the held keys (the shell's write command keeps no
+ *  order between two writes in flight); a failed Enter drops them. `end("text")` writes only their safe part
+ *  (`safeText`), `end("drop")` none. After `maxMs` the hold ends by itself and drops them: nothing looked at the
+ *  terminal then, and keys are never kept longer. Each end says whether keys of the person's were left unsent. */
 export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn: () => void, ms: number) => unknown, cancel: (h: unknown) => void, maxMs = HOLD_MAX_MS) {
   let keys: string | null = "";
-  const timer = later(() => void Promise.all(end(false)).catch(() => undefined), maxMs);
-  const end = (enter: boolean): Promise<unknown>[] => {
+  /** the cap ended it with keys held */
+  let lost = false;
+  const timer = later(() => {
+    lost = !!keys;
+    keys = null;
+  }, maxMs);
+  const end = async (how: "enter" | "text" | "drop"): Promise<{ ok: boolean; dropped: boolean }> => {
     const held = keys;
     keys = null;
     cancel(timer);
-    const out = enter ? ["\r"] : [];
-    if (held) out.push(held);
-    return out.map(write);
+    if (held === null) {
+      const was = lost;
+      lost = false;
+      return { ok: how !== "enter", dropped: was };
+    }
+    if (how === "drop") return { ok: true, dropped: !!held };
+    if (how === "text") {
+      const { keep, cut } = safeText(held);
+      if (keep) await write(keep).catch(() => undefined);
+      return { ok: true, dropped: !!cut };
+    }
+    try {
+      await write("\r");
+    } catch {
+      return { ok: false, dropped: !!held };
+    }
+    if (!held) return { ok: true, dropped: false };
+    return write(held).then(
+      () => ({ ok: true, dropped: false }),
+      () => ({ ok: true, dropped: true }),
+    );
   };
   return {
     /** keys are held now */

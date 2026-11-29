@@ -78,6 +78,24 @@ export interface PendingRequest extends ShareRequest {
   deliver?: DeliverState;
 }
 
+/** The CLIs that run a prompt starting with `!` as a shell command (Claude Code's shell mode, Codex's and Gemini CLI's
+ *  and Qwen Code's own), and those that read one starting with `/` as one of their commands (`/permissions`,
+ *  `/config`): every agent but the Shell. */
+const BANG_SHELL: readonly string[] = ["claude", "codex", "gemini", "qwen"];
+
+/** What request text `prompt` would be to `agent` other than a prompt, as the card says before Allow: "shell" (it
+ *  starts with `!`), "command" (with `/`), or null. Only its very first character counts, as the CLI reads it; it is
+ *  flagged, never refused. */
+export function promptFlag(agent: string, prompt: string): "shell" | "command" | null {
+  if (agent === "shell") return null;
+  if (prompt.startsWith("!") && BANG_SHELL.includes(agent)) return "shell";
+  if (prompt.startsWith("/")) return "command";
+  return null;
+}
+
+/** The waits that tell what the person does in the terminal; the status file says only "in_use" for any of them. */
+const IN_USE: readonly string[] = ["typing", "draft", "composing"];
+
 /** Cards waiting per terminal; a request past them gets none. */
 export const PENDING_MAX = 3;
 /** A delivery's changed reason for waiting reaches the status file at most this often. */
@@ -211,15 +229,17 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     {
       // no delivery while the session ends: the program is about to be stopped (sessionEnd.ts)
       look: (id) => lookWhileEnding(sessions().deliverLook(id), sessionEnding()),
-      paste: (id, prompt) => sessions().typeAllowed(id, "paste", cleanPrompt(prompt)),
-      enter: async (id) => (await sessions().typeAllowed(id, "enter")) !== null,
-      release: (id) => void sessions().typeAllowed(id, "release"),
+      front: (id) => sessions().deliverFront(id),
+      paste: async (id, prompt) => (await sessions().typeAllowed(id, "paste", cleanPrompt(prompt))).rev,
+      enter: async (id) => sessions().typeAllowed(id, "enter").then((r) => ({ ok: r.rev !== null, dropped: r.dropped })),
+      release: async (id, how) => (await sessions().typeAllowed(id, how)).dropped,
       ...clock,
     },
     (key, st) => {
       const r = pending.find((p) => p.key === key);
       if (!r) return;
-      if (st.phase === "waiting") note(r.link, r.id, "waiting", st.hold);
+      // the person's own use of the terminal (typing, a draft, a composition) is one code to the bot: not which
+      if (st.phase === "waiting") note(r.link, r.id, "waiting", IN_USE.includes(st.hold) ? "in_use" : st.hold);
       else if (st.phase === "done") note(r.link, r.id, st.outcome, st.outcome === "typed" ? "" : st.why);
       if (st.phase === "done" && st.outcome === "typed") return drop(key);
       update(key, { deliver: st, failed: false });
@@ -277,11 +297,25 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
         continue;
       }
       const bound = sessions().deliverLook(rec.id)?.front ?? { agent: rec.agent, run: -1 };
-      pending = [...pending, { ...r, prompt, key: `rq${++seq}`, sessionId: rec.id, bound }];
+      const key = `rq${++seq}`;
+      pending = [...pending, { ...r, prompt, key, sessionId: rec.id, bound }];
       note(r.link, r.id, "waiting", "person");
       added = true;
+      // a conversation omher did not know yet (a CLI that came to the front in the last seconds): asked now, so the
+      // request is bound to the one in front when it came
+      if (!bound.conv && bound.agent !== "shell") void fillConv(key, rec.id, bound);
     }
     if (added) emit();
+  };
+
+  /** Request `key`'s binding gets the conversation its CLI holds now, if it is still that program and the request
+   *  was not answered yet. */
+  const fillConv = async (key: string, id: string, bound: Front) => {
+    const f = await sessions().deliverFront(id).catch(() => null);
+    const p = pending.find((x) => x.key === key);
+    const now = sessions().deliverLook(id)?.front;
+    if (!p || p.deliver || !f?.conv || !now || now.agent !== bound.agent || now.run !== bound.run) return;
+    pending = pending.map((x) => (x.key === key ? { ...x, bound: { ...x.bound, conv: f.conv! } } : x));
   };
 
   const poll = async () => {

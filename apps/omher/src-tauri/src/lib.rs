@@ -533,9 +533,11 @@ fn host_name() -> String {
     this_host::name()
 }
 
-/// Keystrokes (and pastes) from the terminal view into session `id`.
+/// Keystrokes (and pastes) from the terminal view into session `id`. Not `async`: Tauri runs a plain command on the
+/// main thread in the order the page called it, so two writes in flight to one terminal reach its queue in that order
+/// (an async one runs on a pool, where a later write can overtake an earlier one).
 #[tauri::command]
-async fn session_write(shell: State<'_, Shell>, id: u32, data: String) -> Result<(), String> {
+fn session_write(shell: State<'_, Shell>, id: u32, data: String) -> Result<(), String> {
     shell.sessions.write(id, data.as_bytes())
 }
 

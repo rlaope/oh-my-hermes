@@ -39,22 +39,24 @@ _REQUEST_KEYS = ("id", "outcome", "reason", "at")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
 _REQUEST_CODE = re.compile(r"^[a-z_]{0,16}$")
 
+# Every OMH user pays this schema on every Hermes turn (release.py PLUGIN_TOOL_SCHEMA_CHAR_LIMIT): it says only what a
+# bot must know to call the tool. The rest is in the results: a bad link's refusal says what a link is, `send`'s reply
+# says how to ask about it, and `status` hands `last_request` (its id, an outcome code: waiting, typed, pasted (not
+# submitted), denied or refused, and a reason code) only to the caller that passes that request's id.
 OMH_OMHER_TERMINAL_SCHEMA = {
     "name": "omh_omher_terminal",
     "description": (
-        "An omher terminal link (omher://terminal/<id>): `status` reads that session's title, CLI, folder, state "
-        "(with what a waiting one waits for: permission or question) and last printed line, and what came of your "
-        "last request (`last_request`: its id, then waiting, typed, pasted (not submitted), denied or refused, with "
-        "a reason code); `send` asks omher to type `prompt` into it. omher shows the person a card and types only "
-        "if they allow it and the terminal is ready, so a sent prompt is a request, not a typed one: read `status` "
-        "before asking again."
+        "An omher terminal (omher://terminal/<id> or its id). `status`: its title, CLI, folder, state, wait kind and "
+        "last printed line, and, given `request_id`, what came of that send. `send` asks to type `prompt`: a request "
+        "the person must allow, typed only once the terminal is ready."
     ),
     "parameters": {
         "type": "object",
         "properties": {
             "action": {"type": "string", "enum": ["status", "send"]},
-            "link": {"type": "string", "description": "The omher://terminal/ link or its 10-character id."},
-            "prompt": {"type": "string", "description": f"For send: the text to type, at most {PROMPT_MAX} characters."},
+            "link": {"type": "string"},
+            "prompt": {"type": "string", "description": f"For send: the text, at most {PROMPT_MAX} characters."},
+            "request_id": {"type": "string", "description": "The id that a send returned."},
         },
         "required": ["action", "link"],
     },
@@ -186,6 +188,12 @@ def omh_omher_terminal_handler(args: dict[str, Any], **kwargs: Any) -> str:
     if status is None:
         return _refuse("not_found", "No omher terminal with that link is open on this computer.")
     if action == "status":
+        # what came of a request is told only to whoever holds its id (the bot that sent it): another bot holding the
+        # same link learns nothing of it
+        last = status.pop("last_request", None)
+        rid = args.get("request_id")
+        if last is not None and isinstance(rid, str) and rid == last["id"]:
+            status["last_request"] = last
         return _reply({"ok": True, "status": status})
     if action != "send":
         return _refuse("bad_action", "action is status or send.")
@@ -205,5 +213,7 @@ def omh_omher_terminal_handler(args: dict[str, Any], **kwargs: Any) -> str:
         "requested": name,
         "request_id": name.removesuffix(".json"),
         "text": (f"Asked omher to type into \"{title}\". The person sees a card there and it is typed only if they "
-                 "allow it. `status` says what came of it (`last_request`, by this request_id)."),
+                 "allow it, once the terminal is ready. `status` with this request_id says what came of it "
+                 "(`last_request`: waiting, typed, pasted, denied or refused, with a reason code); read it before "
+                 "asking again."),
     })
