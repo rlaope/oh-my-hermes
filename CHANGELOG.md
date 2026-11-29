@@ -124,6 +124,10 @@ All notable changes will be documented here.
   Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/bridge/omher_bridge.py` `_claude_items`,
   `apps/omher/src/harness/session.ts`)
 
+- **omher: a login expiry on a day that does not exist shows nothing.** Settings › Accounts no longer turns a malformed
+  expiry such as 30 November + 1 (`11-31`) into "3 days left": the date is checked against the calendar in the shell and on
+  the page. (`apps/omher/src-tauri/src/accounts.rs`, `apps/omher/src/settings/accounts/loginLeft.ts`)
+
 - **omher: a program's restart request is safer and works in the bottom terminal panel.** A copy of an earlier
   restart report printed again (a saved log shown with `cat`, say) no longer brings back a program that had said it
   no longer wants to be restarted; a different report at the same second still counts. Shells in the bottom terminal
@@ -449,6 +453,16 @@ All notable changes will be documented here.
   the time of the transcript's first line, from that line's own top-level fields only (rule 16).
   (`apps/omher/src/sessions/SessionDetails.tsx`, `apps/omher/src/sessions/paneHarness.ts`,
   `apps/omher/bridge/omher_bridge.py`)
+- **omher: a message to a bot goes out after the Mac wakes from sleep.** Sleep drops the link to the bridge, and the
+  chat is read again when it comes back; when that re-read was lost (the link flapped again), the chat held every message
+  typed afterwards, so Enter and Send seemed to do nothing. A message typed there now reads the chat again itself and
+  goes out, and while it waits for that read its bubble says why. A message held behind a turn whose end never arrived
+  (the socket stayed up) no longer waits for good: after a few quiet seconds the chat is read again, and when Hermes runs
+  nothing it goes out; a re-read with no reply is given up after 20 s and tried again later, and a reconnect and that
+  re-read never read the same chat twice at once. A steer that gets no reply is marked "might already be in the
+  answer" after a deadline instead of hiding as sent. With a Korean input method, the Enter after a syllable is
+  committed sends; only the Enter that commits it is held. (`apps/omher/src/state/store.ts`, `apps/omher/src/lib/ime.ts`,
+  `apps/omher/src/chat/parts/Bubble.tsx`)
 
 ## 5.0.1 - 2026-11-26
 
