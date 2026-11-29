@@ -17,6 +17,7 @@ import {
   type TailFacts,
 } from "./agentState";
 import { termStatus } from "./agents";
+import { onEndNotice } from "../app/sessionEnd";
 
 const NOW = 1_800_000_000_000;
 const tail = (p: Partial<TailFacts> & Pick<TailFacts, "turn">, ago = 60_000): TailFacts => ({ changedAt: NOW - ago, ...p });
@@ -184,6 +185,38 @@ describe("the poll", () => {
     await vi.advanceTimersByTimeAsync(1_000);
     expect(changes.at(-1)).toEqual(["a", "working:"]);
     stop();
+  });
+
+  it("asks nothing and changes nothing while the session ends, and goes on after", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    vi.stubGlobal("window", {});
+    let asks = 0;
+    const changes: [string, string | null][] = [];
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+        ask: async () => {
+          asks++;
+          return [{ pty: 7, tail: { turn: "open", changedAt: NOW } }];
+        },
+        listOk: () => false,
+        local: () => ({ working: false }),
+        changed: (id, s) => changes.push([id, s?.state ?? null]),
+        model: () => undefined,
+      },
+      1_000,
+    );
+    await onEndNotice({ ending: true, ttlMs: 120_000 });
+    await vi.advanceTimersByTimeAsync(3_000);
+    expect(asks).toBe(0);
+    expect(changes).toEqual([]);
+    await onEndNotice({ ending: false, ttlMs: 0 });
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asks).toBe(1);
+    expect(changes).toEqual([["a", "working"]]);
+    stop();
+    vi.unstubAllGlobals();
   });
 
   it("a row that is gone forgets its state", async () => {
