@@ -1,4 +1,4 @@
-// The input trace (BOUNDARY rule 65): when a person says "my keys went to the wrong place" there is otherwise nothing to
+// The input trace (BOUNDARY rule 64): when a person says "my keys went to the wrong place" there is otherwise nothing to
 // look at. Off unless the person turns it on in Settings › General; off again at every launch (it lives in this page's
 // memory only, so a quit or a reload ends it) and by itself TRACE_MS after it was turned on, and the row says so.
 //

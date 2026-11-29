@@ -100,6 +100,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "runs.cli": { send: "without", field: "cwd", key: HERE, why: "cwd is a SESSIONS folder of this computer; without it the server reads its own" },
   "cli.title": { send: "never", key: HERE, why: "session and cwd are a CLI conversation and folder of this computer" },
   "usage.read": ok("no fields"),
+  "term.git_stamps": { send: "never", key: HERE, why: "folders are TERMINALS folders of this computer (rule 61)" },
+  "term.git_status": { send: "never", key: HERE, why: "folder is a TERMINALS folder of this computer (rule 61)" },
   "accounts.list": ok("no fields"),
   "accounts.add": ok("a CLI id and a label the person typed"),
   "accounts.set_active": ok("ids the server listed"),

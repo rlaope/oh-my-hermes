@@ -510,7 +510,8 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
         .collect();
     let primary = primary.and_then(|p| monitors.iter().position(|m| m.position() == p.position() && m.size() == p.size()));
     let min = (conf.min_width.unwrap_or(0.0), conf.min_height.unwrap_or(0.0));
-    let mut b = WebviewWindowBuilder::from_config(app, &conf)?;
+    // the page learns how the last run ended before its first script (run_mark.rs)
+    let mut b = WebviewWindowBuilder::from_config(app, &conf)?.initialization_script(crate::run_mark::page_script());
     let plan = plan(saved.as_ref(), &screens, primary, Units::HERE, min, (conf.width, conf.height), positions, RESTORE_FULLSCREEN);
     let moved = plan.and_then(|p| match p.place {
         Place::Moved { to_x, to_y, .. } => Some(tauri::PhysicalPosition::new(to_x.round() as i32, to_y.round() as i32)),
@@ -535,7 +536,7 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
         Ok(w) => w,
         Err(e) => {
             eprintln!("omher: the window could not be made at its saved frame ({e}); making the default window");
-            WebviewWindowBuilder::from_config(app, &conf)?.build()?
+            WebviewWindowBuilder::from_config(app, &conf)?.initialization_script(crate::run_mark::page_script()).build()?
         }
     };
     // Windows, mixed scales: the window was made hidden on the saved display; now to the saved physical corner on it

@@ -1,4 +1,4 @@
-//! Report a problem (BOUNDARY rule 65): the operating system's name, its version and the CPU architecture, for the
+//! Report a problem (BOUNDARY rule 64): the operating system's name, its version and the CPU architecture, for the
 //! new-issue text the page shows the person before anything opens (src/settings/report.ts). Read from the system
 //! itself, with no program run and no file opened: macOS's `kern.osproductversion` (sysctl), Linux's kernel release
 //! (`uname`), Windows' own version (`RtlGetVersion`). Only the numbers of the version leave here (`numbers`): a local

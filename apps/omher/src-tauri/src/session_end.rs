@@ -301,6 +301,8 @@ fn arm<R: Runtime>(app: &AppHandle<R>, cause: Cause, stop_bridge: bool) {
     quiet_errors(true);
     if let Some(shell) = app.try_state::<crate::Shell>() {
         shell.bridge.end_began(stop_bridge);
+        // a peer's forwards stop as the session end begins (rule 62); a click opens one again
+        shell.peers.forwards.stop_all();
     }
     let app = app.clone();
     let _ = std::thread::Builder::new().name("omher-session-end-ttl".into()).spawn(move || {
@@ -316,6 +318,8 @@ fn arm<R: Runtime>(app: &AppHandle<R>, cause: Cause, stop_bridge: bool) {
 /// error mode is the default again and the page saves once.
 fn resumed<R: Runtime>(app: &AppHandle<R>) {
     quiet_errors(false);
+    // omher runs on: it says so again for the next launch (run_mark.rs)
+    crate::run_mark::running_again();
     if let Some(shell) = app.try_state::<crate::Shell>() {
         shell.bridge.end_cleared();
     }
@@ -339,7 +343,9 @@ pub fn on_action<R: Runtime>(app: &AppHandle<R>, action: Action) {
         Action::SaveThenEnd => {
             // the gate first, so nothing starts while the page saves; the page stops its own saves before this one
             arm(app, Cause::Os, false);
-            if !save_now(app) {
+            if save_now(app) {
+                crate::run_mark::ended_cleanly();
+            } else {
                 eprintln!("omher: the page did not save within {} s of the session end", SAVE_WAIT.as_secs());
             }
             // Windows ends the bridge anyway; stopped now, its Python starts no git or hermes in the gap
@@ -825,12 +831,15 @@ mod tests {
         ("bridge.rs", "launch", Site::Gated),
         ("claude_usage.rs", "run_user", Site::Allowed("the status line relay: an omher process Claude Code starts, not the app, and it holds no state that ends")),
         ("dsh_chat.rs", "command_with", Site::Gated),
+        ("file_links.rs", "open_link", Site::Gated),
         ("folder_open.rs", "open_terminal", Site::Gated),
         ("folder_open.rs", "reveal", Site::Gated),
+        ("forward.rs", "spawn_forward", Site::Gated),
         ("hermes_auth.rs", "open", Site::Gated),
         ("lib.rs", "open_media", Site::Gated),
         ("lib.rs", "system_open_url", Site::Gated),
         ("peers.rs", "spawn_ssh", Site::Gated),
+        ("ports.rs", "run", Site::Gated),
         ("program_resume.rs", "exec_command", Site::Allowed("`omher --resume-exec`: a separate omher process a restored Shell row's own shell runs when the person presses Resume, replacing itself with the program; the app never runs it, and that shell's pty was started through spawn_cmd_with, which asks the gate")),
         ("sessions.rs", "command_for", Site::Builder(&["spawn_cmd_with"])),
         ("sessions.rs", "spawn_cmd_with", Site::Gated),

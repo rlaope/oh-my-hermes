@@ -11,7 +11,7 @@ All notable changes will be documented here.
   that goes into the address, with a checkbox per line; untick what you would rather not share, then Open in browser,
   Copy or Cancel. omher sends nothing itself, and the text never holds a path, a folder or user name, a host, an
   account, a bot's name, a terminal's text or a log line. A long text is cut by whole lines to stay under 8000
-  characters. (`docs/OMHER-BOUNDARY.md` rule 65; `apps/omher/src/settings/report.ts`)
+  characters. (`docs/OMHER-BOUNDARY.md` rule 64; `apps/omher/src/settings/report.ts`)
 
 - **omher: an input trace for "my keys went to the wrong place".** Settings › General has Input trace, off by
   default. While it is on, each write to a terminal (a TERMINALS row or a bottom-panel shell) leaves one line in
@@ -20,7 +20,97 @@ All notable changes will be documented here.
   arrow, Esc, a control key, a paste), never what was typed. It keeps the last 500 lines, writes nothing to disk,
   turns itself off after 30 minutes and when omher quits, and says so. Copy trace puts the lines on the clipboard, and
   Report a problem offers them, unticked. Ideas from 2rami/kasaterm (MIT), code written fresh.
-  (`docs/OMHER-BOUNDARY.md` rule 65; `apps/omher/src/sessions/inputTrace.ts`)
+  (`docs/OMHER-BOUNDARY.md` rule 64; `apps/omher/src/sessions/inputTrace.ts`)
+
+- **omher: after a crash, you choose which terminals come back.** omher used to restore every saved TERMINALS row at
+  launch, so after a crash it could bring back the very row that caused it and resume agents unattended. Now omher
+  notes that it is running in one small file (`~/.omher/running.json`, owner-only, the version and start time only)
+  and removes it on every orderly end: the tray's Quit, ⌘Q, the window close that quits, Restart to update, a macOS
+  logout and Windows' session end once the page has saved. A launch that still finds it (a crash, a kill, a power
+  loss; on Linux also a logout that ends omher by `SIGTERM`) opens with nothing restored and one card listing the saved
+  rows by folder, each with its program, name, whether it continues a conversation, starts again or comes back paused,
+  and when its terminal last printed. Restore selected and Restore all bring rows back exactly as a clean start does;
+  Start fresh brings none back and keeps their history for the close undo window, with Undo; Decide later (Esc) leaves
+  the card in Needs you and asks again at the next start, restoring and removing nothing meanwhile. The keyboard
+  drives it (arrows, Space, Enter, Esc). Two unclean ends within ten minutes tick nothing by default and the card says
+  so; an update in between is named. A damaged or unreadable mark counts as a clean end, so a doubt never puts up the
+  card, and a clean quit restores as before. Idea from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/run_mark.rs`, `apps/omher/src/app/restoreAsk.ts`)
+
+- **omher: Continue a conversation marks what is running now.** In the TERMINALS + menu's list of past
+  conversations, one open right now reads "Running" with where it runs: in a TERMINALS row of this omher (picking it
+  opens that row, as before), or, for Claude Code, in another terminal on this computer, as Claude Code's own list of
+  its sessions said at omher's last read of it. That read is the one rows already make (`claude agents --json`);
+  nothing new is run for the mark, and with no recent answer nothing is said. A conversation running elsewhere cannot
+  be picked, since it cannot be open twice. (`docs/OMHER-BOUNDARY.md` rules 30 and 58;
+  `apps/omher/src/sessions/pastRunning.ts`)
+
+- **omher: file paths in a terminal open on Cmd+click.** A path a program prints in a TERMINALS row or the bottom
+  panel (`/abs/x.txt`, `~/notes/plan.md`, `src/app.ts` against the folder the shell last reported, with `:12`,
+  `:12:4`, `(12,4)` or Python's `", line 12"` after it, a quoted path with spaces) is underlined on hover once the
+  shell finds it on this computer, and Cmd+click (Ctrl+click on Windows and Linux) opens it with its default app. A
+  folder, and a file that could run (an execute bit, a script, a program, an installer, a shortcut, a `.app` bundle,
+  on Windows anything in `PATHEXT`), is only shown selected in the file manager, never opened. Only the hovered path
+  is looked up (its existence, type, permission bits and whether its volume is local, never its contents), and a
+  terminal whose foreground runs `ssh`, a container, WSL or a terminal multiplexer gets no file links, since its
+  paths are not on this computer. The line and column show in the hover text; omher runs no editor. Settings ›
+  Terminal "Open file paths" turns it off. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 59; `apps/omher/src-tauri/src/file_links.rs`,
+  `apps/omher/src/sessions/term/engine-file-links.ts`)
+
+- **omher: a terminal row shows the ports its programs listen on.** A dev server started in a TERMINALS row (`npm run
+  dev` on `:3000`, say) now shows as a small `:3000` chip at the end of the row's second line, with the program's
+  name in the hover text and "+N" past two; a click opens `http://localhost:3000` in the browser, and a dot marks a
+  port other computers can reach. The row's menu lists every port with a Stop, which asks first, naming the program
+  and the port; omher then checks again that a program of that row with that name still holds that port and asks it to end
+  (`SIGTERM`; `TerminateProcess` on Windows), or says the program is gone and stops nothing. omher reads the ports with
+  the system's own `lsof` (`ss` on Linux without it, `netstat` on Windows), one run for all rows, only while a row is
+  shown and omher is in front, and only when a row's processes changed (again 2 s and 10 s after, as a server opens
+  its port a moment late); everything outside the rows' own processes is dropped as it is read. Settings › Terminal ›
+  Listening ports turns it off, and then the tool never runs. BOUNDARY rule 60.
+
+- **omher: each TERMINALS folder shows where its repository stands.** A folder header now reads `main ±3 ↑2 ↓1`:
+  the branch (the short commit when detached, a long name cut in the middle), how many files are changed, and how
+  far the branch is ahead of and behind its upstream as of your last fetch; hover for the same in words. A folder
+  outside a repository shows nothing. omher never fetches and writes nothing: the bridge on this computer runs one
+  read-only `git status` (optional locks off, so no `index.lock`, stopped after 4 s, its output cut at 2 MB) only
+  when the repository's `HEAD`, `index` or current branch's ref changed, when the Claude Code or Codex in one of the
+  folder's terminals finishes its turn (a log that keeps printing does not count), or 30 s after the last read, never
+  twice within 5 s and at most 4 folders at a time (the bridge holds both bounds itself too); looking for those
+  changes is three file times every 1.5 s, for the folders on screen only, never through a link, and nothing while
+  the window is hidden or omher is quitting. A
+  big repository whose read is slow backs off (1 minute, doubling to 10) and shows nothing rather than holding the
+  list. Settings › Terminal › Git state on folders turns it off; with it off, or on a server (remote-only mode), the
+  header keeps the branch read from `.git/HEAD`. Intervals from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rules 10 and 61; `apps/omher/src/sessions/folderGit.ts`, `apps/omher/bridge/omher_bridge.py`)
+
+- **omher: a bot on another computer can hand you its localhost link.** A bot reached over SSH (Settings › Remote
+  machines) that answers with `http://localhost:5173/` or `http://127.0.0.1:8000/docs` points at a server it started
+  on its own computer; clicked here, that address was this computer's. Now a click on such a link in that bot's chat
+  or thread asks first ("Open port 5173 on Mac mini through SSH?") with Open, Open here instead and Cancel, and Open
+  can be kept for that computer until omher restarts. Open forwards that one port over your own `ssh` (key login only,
+  this computer's end on `127.0.0.1` only, that computer's `127.0.0.1` at the other end, never a remote or dynamic
+  forward), waits at most 12 s for it, checks once that something answers there, and opens the link on
+  `localhost:<port>` with its path, query and fragment; the same port number when it is free here, another one when
+  it is not. When it cannot, the card says why in one line (ssh's own words, secrets masked) and opens nothing. A
+  forward is reused for the same computer and port, stops 30 minutes after the last click on it, with its Stop in
+  Settings › Remote machines (which lists it under its computer), when the computer is removed, and when omher quits
+  or the session ends; at most 4 run at once, and a fifth replaces the one clicked longest ago unless all were
+  clicked in the last minute. Only links with a port from 1024 to 65535 on `localhost`, `127.0.0.1` or `[::1]` qualify;
+  every other link, and every link of a bot on this computer, opens as before (BOUNDARY rule 62).
+
+- **omher: a warning when two terminal agents edit the same file.** Two Claude Code or Codex rows in one repository
+  could edit one file minutes apart and overwrite each other's work without either knowing. omher already reads the
+  end of each row's conversation; from the same lines it now also takes the files the CLI edited (Claude Code's
+  `Edit`, `Write`, `MultiEdit` and `NotebookEdit` with a result that is no error, Codex's applied `apply_patch`; never
+  a read, a search, a shell command or a path someone only mentioned), as paths and times only. When two running rows
+  edited the same file within 10 minutes, both rows show a small amber mark whose hover names the file, the other row
+  and how long ago, and Needs you lists the pair once with up to three files ("+N" for more), a Focus button for each
+  row and Dismiss; a dismissed pair comes back only for a new file. The same relative file in two worktrees is two
+  files and no warning. Nothing is typed, paused or blocked, no sound plays, and the paths stay in memory (32 per row,
+  10 minutes). Settings › Terminal "Warn when agents edit the same file" turns it off. Idea from 2rami/kasaterm (MIT),
+  code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 63; `apps/omher/src-tauri/src/agent_state.rs`,
+  `apps/omher/src/sessions/editOverlap.ts`)
 
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn

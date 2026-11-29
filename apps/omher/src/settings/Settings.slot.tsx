@@ -815,7 +815,7 @@ function UpdatesRow() {
   );
 }
 
-/** Settings › General: Report a problem (rule 65), the dialog that shows the new issue's text before it opens. */
+/** Settings › General: Report a problem (rule 64), the dialog that shows the new issue's text before it opens. */
 function ReportRow() {
   const open = useReportOpen();
   return (
@@ -830,7 +830,7 @@ function ReportRow() {
 
 const two = (n: number) => String(n).padStart(2, "0");
 
-/** Settings › General: the input trace (rule 65), off by default, and Copy trace. */
+/** Settings › General: the input trace (rule 64), off by default, and Copy trace. */
 function TraceRow() {
   const st = useSyncExternalStore(onTrace, traceState, traceState);
   const [copied, setCopied] = useState<number | null>(null);

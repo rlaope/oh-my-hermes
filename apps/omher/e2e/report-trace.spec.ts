@@ -1,4 +1,4 @@
-// Report a problem and the input trace (BOUNDARY rule 65), against the mock bridge:
+// Report a problem and the input trace (BOUNDARY rule 64), against the mock bridge:
 // 1. Settings › General's Report… shows the exact text that goes into the new-issue address, a checkbox per line;
 //    unticking a line takes it out, and Open in browser hands the opener exactly that text as the address's body;
 // 2. Copy puts the shown text on the clipboard;

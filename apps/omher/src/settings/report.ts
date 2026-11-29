@@ -1,4 +1,4 @@
-// Report a problem (BOUNDARY rule 65): the address of the repository's new-issue page with the body filled in. omher
+// Report a problem (BOUNDARY rule 64): the address of the repository's new-issue page with the body filled in. omher
 // sends nothing itself: the page builds the address here, shows the person the exact body first (ReportDialog.tsx),
 // and only on Open in browser hands it to the same opener a link chip uses (rule 22).
 //

@@ -392,6 +392,16 @@ body.side-resizing * {
 .ss-past-said {
   white-space: nowrap;
 }
+/* open now: a quiet "Running" after the title; one running elsewhere cannot be picked */
+.ss-past-run {
+  flex: none;
+  font-size: 11px;
+  color: var(--ok, var(--muted));
+}
+.ss-past-away {
+  cursor: default;
+  opacity: 0.7;
+}
 /* This folder / All folders: two quiet segments; the one shown is raised */
 .ss-past-scope {
   display: flex;
@@ -1797,6 +1807,15 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* the folder's git state after its branch (rule 61): uncommitted files in the amber the running count uses, ahead and
+   behind in the line's own muted colour */
+.tg-gc,
+.tg-ga {
+  margin-left: 5px;
+}
+.tg-gc {
+  color: var(--term-run);
+}
 /* an added folder with no session yet: one quiet line where its rows will be, under the folder's name */
 .tg-empty {
   /* under the folder's name and branch: the header's inset, then its chevron and glyph columns with their gaps */
@@ -1901,6 +1920,17 @@ body.split-dragging .xterm {
   color: var(--muted);
   white-space: nowrap;
   overflow: hidden;
+}
+/* its agent edited a file another row's agent edited too (rule 63): a small amber diamond, the files in its hover */
+.tr-overlap {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin: 0 1px;
+  border-radius: 1px;
+  background: var(--needs);
+  transform: rotate(45deg);
 }
 .tr-cli {
   flex: none;
@@ -2233,4 +2263,75 @@ body.split-dragging .xterm {
 .tg-plus:hover {
   background: var(--hover, rgba(127, 127, 127, 0.14));
   color: inherit;
+}
+/* a row's listening ports (PortChips.tsx, rule 60): small chips at the end of line 2, the line's text stopping before
+   them; a dot marks a port other computers can reach */
+.ss-row.tr.has-ports .tr-sub {
+  padding-right: var(--ports-w, 0px);
+}
+.tr-ports {
+  position: absolute;
+  right: 8px;
+  bottom: 7px;
+  height: 15px;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.tr-port {
+  height: 15px;
+  padding: 0 3px;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  border-radius: 4px;
+  font-family: var(--mono);
+  font-size: 10px;
+  line-height: 15px;
+  color: var(--muted);
+  background: var(--raise2);
+  white-space: nowrap;
+}
+.tr-port:hover,
+.tr-port:focus-visible {
+  color: var(--ink);
+  background: var(--line-strong);
+  outline: 0;
+}
+.tr-port.wide::after,
+.rp-open.wide .rp-n::after {
+  content: "";
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--term-run);
+}
+.row-port {
+  display: flex;
+  min-width: 0;
+}
+.row-port .rp-open {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.rp-n {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.rp-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--muted);
+}
+.row-port .rp-stop {
+  flex: none;
+  color: var(--danger);
 }
