@@ -161,7 +161,7 @@ const menuAt = (page: Page, pty: number, at: number) =>
 const answer = (page: Page, id: string, key: string, pick: number | "dismiss") =>
   page.evaluate(([i, k, p, n]) => (window as unknown as Record<string, Answer>)[n as string].answerTermAsk(i as string, k as string, p as number | "dismiss"), [id, key, pick, sessions] as const);
 
-test("the card answers a recorded dialog: its options, the arrow keys to the one clicked, each seen to move the cursor, then Enter", async ({ page }) => {
+test("the card answers a recorded dialog: its options, the arrow keys to the one clicked, then Enter once the cursor shows there", async ({ page }) => {
   await openApp(page);
   const a = await claudeRow(page);
   await showDialog(page, a.pty);
@@ -179,9 +179,9 @@ test("the card answers a recorded dialog: its options, the arrow keys to the one
   await expect(acts.getByTestId("needs-term-dismiss")).toBeVisible();
   const before = (await writes(page, a.pty)).length;
   await opts.nth(3).click();
-  // from "1. Yes" (the cursor) down three rows to "4. No", one arrow key per write, each seen to move the mark, then
-  // Enter as its own write: never a digit
-  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B", "\x1b[B", "\x1b[B", "\r"]);
+  // from "1. Yes" (the cursor) down three rows to "4. No" in one write; once the mark shows on "4. No", Enter as its
+  // own write: never a digit
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B\x1b[B\x1b[B", "\r"]);
   await expect(term(page, a.id).locator(".xterm-rows")).toContainText("❯ 4. No");
 });
 
@@ -198,15 +198,15 @@ test("arrow keys the program did not take (dropped, merged, or another cursor mo
   await expect(page.getByTestId("needs-term-unsent")).toBeVisible();
   await expect(page.getByTestId("needs-term-unsent")).toContainText("Not sent");
   await page.waitForTimeout(800);
-  // the first arrow key, then nothing: never Enter while the cursor is on "1. Yes"
-  expect((await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B"]);
+  // the arrow keys, then nothing: never Enter while the cursor is on "1. Yes"
+  expect((await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B\x1b[B\x1b[B"]);
   // the same with a program that never moves its mark (no menu the mock follows)
   await page.evaluate((p) => (window as unknown as { __omherMockMenu(p: number, m: null): void }).__omherMockMenu(p, null), a.pty);
   await page.waitForTimeout(1300);
   const n = (await writes(page, a.pty)).length;
   await page.getByTestId("needs-term-opt").nth(3).click();
   await page.waitForTimeout(800);
-  expect((await writes(page, a.pty)).slice(n)).toEqual(["\x1b[B"]);
+  expect((await writes(page, a.pty)).slice(n)).toEqual(["\x1b[B\x1b[B\x1b[B"]);
   expect((await writes(page, a.pty)).slice(before)).not.toContain("\r");
 });
 

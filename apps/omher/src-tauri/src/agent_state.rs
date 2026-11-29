@@ -402,10 +402,18 @@ fn tail_lines(f: &mut File, size: u64, len: u64) -> Vec<Value> {
 }
 
 /// Read `path`'s tail for `agent`, widening the window until a line decides (or the file is read up to its largest
-/// window).
+/// window). The path was looked at before, but something can stand there now: it is opened read-only and, on unix,
+/// without blocking (a FIFO put in its place is not waited on), and read only when the open handle is a regular file.
 pub fn read_tail(path: &Path, agent: &str) -> Option<Tail> {
-    let mut f = File::open(path).ok()?;
-    let meta = f.metadata().ok()?;
+    let mut open = File::options();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NONBLOCK);
+    }
+    let mut f = open.open(path).ok()?;
+    let meta = f.metadata().ok().filter(|m| m.is_file())?;
     let size = meta.len();
     let changed_at = meta.modified().ok().and_then(|t| t.duration_since(UNIX_EPOCH).ok()).map(|d| d.as_secs_f64() * 1000.0).unwrap_or(0.0);
     let mut out = Tail { changed_at, ..Tail::default() };
@@ -869,5 +877,25 @@ mod tests {
             assert!(gone, "{name}: pid {pid} still runs");
             let _ = std::fs::remove_file(&file);
         }
+    }
+
+    /// A FIFO put where the conversation file was found (a same-user process swapping it after the look) is never
+    /// waited on: the open does not block and the open handle must be a regular file.
+    #[cfg(unix)]
+    #[test]
+    fn a_fifo_in_the_files_place_never_blocks_the_poll() {
+        let dir = std::env::temp_dir().join(format!("omher-tail-fifo-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fifo = dir.join("x.jsonl");
+        let c = std::ffi::CString::new(fifo.to_string_lossy().as_bytes()).unwrap();
+        assert_eq!(unsafe { libc::mkfifo(c.as_ptr(), 0o600) }, 0);
+        let (tx, rx) = std::sync::mpsc::channel();
+        let p = fifo.clone();
+        std::thread::spawn(move || {
+            let _ = tx.send(read_tail(&p, "claude"));
+        });
+        assert_eq!(rx.recv_timeout(Duration::from_secs(2)).expect("read_tail blocked on a FIFO"), None);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

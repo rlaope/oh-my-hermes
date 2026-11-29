@@ -115,11 +115,21 @@ class StatusTests(_Home):
     def test_status_reads_what_came_of_the_last_request_and_nothing_else_in_it(self) -> None:
         last = {"id": "1764000000000-ab12cd34", "outcome": "refused", "reason": "changed", "at": 1700000200}
         self.session(extra={"last_request": last})
-        self.assertEqual(self.call(action="status", link=LID)["status"]["last_request"], last)
+        self.assertEqual(self.call(action="status", link=LID, request_id=last["id"])["status"]["last_request"], last)
         for bad in (dict(last, prompt="rm -rf"), dict(last, reason="your prompt was rm -rf"), dict(last, id="../x"),
                     dict(last, at="soon"), dict(last, at=True), "typed", None):
             self.session(extra={"last_request": bad})
-            self.assertNotIn("last_request", self.call(action="status", link=LID)["status"], bad)
+            got = self.call(action="status", link=LID, request_id=last["id"])["status"]
+            self.assertNotIn("last_request", got, bad)
+
+    @UNIX_ONLY
+    def test_what_came_of_a_request_is_told_only_to_the_bot_that_holds_its_id(self) -> None:
+        # another bot holding the same link learns nothing of the first one's request: not allowed, denied or why
+        last = {"id": "1764000000000-ab12cd34", "outcome": "denied", "reason": "", "at": 1700000200}
+        self.session(extra={"last_request": last})
+        for other in ({}, {"request_id": "1764000000001-ffffffff"}, {"request_id": 7}, {"request_id": ""}):
+            self.assertNotIn("last_request", self.call(action="status", link=LID, **other)["status"], other)
+        self.assertEqual(self.call(action="status", link=LID, request_id=last["id"])["status"]["last_request"], last)
 
     @UNIX_ONLY
     def test_a_waiting_terminal_says_what_it_waits_for(self) -> None:

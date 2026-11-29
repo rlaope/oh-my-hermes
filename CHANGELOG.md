@@ -44,18 +44,18 @@ All notable changes will be documented here.
   missing, damaged or odd file opens the default window. Ideas from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/window_state.rs`)
 
-- **omher: answer a terminal agent's dialog from Needs you.** When Claude Code or Codex in a TERMINALS row stops on
-  a permission dialog or a numbered question, its Needs-you entry now shows the dialog's title, what it is about (the
+- **omher: answer a terminal agent's dialog from Needs you.** When Claude Code or Codex in a TERMINALS row stops on a
+  permission dialog or a numbered question, its Needs-you entry now shows the dialog's title, what it is about (the
   command or file) and its options. Click an option, or press 1, 2 or 3 with the entry focused, and omher moves the
-  agent's cursor to it with the arrow keys, one at a time and each only once the screen shows the cursor move, and
-  presses Enter only while the dialog on screen is still the one the entry showed with its cursor on your choice; if
-  the dialog changed first nothing is sent and the entry shows what is there now, and if a key did not land the entry
-  says the answer was not sent. Dismiss presses Esc where the dialog offers it. Only a plain yes, no, proceed or cancel
-  (or a question's plain choices) is answered from the entry: options that would change the agent's own rules or mode
-  ("always allow", "don't ask again", auto-accepting edits, "for this conversation", switching to auto mode) or that
-  need you to type are shown but answered in the terminal, and a dialog with any of them, such as Claude Code's
-  plan-mode exit, counts as an approval. A second click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md`
-  rule 11; `apps/omher/src/sessions/term/screenAsk.ts`, `apps/omher/src/sidebar/Needs.tsx`)
+  agent's cursor to it with the arrow keys and presses Enter only once the screen shows the cursor there and only
+  while the dialog on screen is still the one the entry showed with its cursor on your choice; if the dialog changed
+  first nothing is sent and the entry shows what is there now, and if a key did not land the entry says the answer was
+  not sent. Dismiss presses Esc where the dialog offers it. Only a plain yes, no, proceed or cancel (or a question's
+  plain choices) is answered from the entry: options that would change the agent's own rules or mode ("always allow",
+  "don't ask again", auto-accepting edits, "for this conversation", switching to auto mode) or that need you to type
+  are shown but answered in the terminal, and a dialog with any of them, such as Claude Code's plan-mode exit, counts
+  as an approval. A second click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sessions/term/screenAsk.ts`, `apps/omher/src/sidebar/Needs.tsx`)
 
 - **omher: a bot's allowed prompt lands where it was meant to, or does not land and says why.** Allow once on a
   bot's request used to type the prompt and Enter in one go, whatever the terminal showed: into Claude Code's

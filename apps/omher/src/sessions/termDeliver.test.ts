@@ -186,6 +186,11 @@ describe("what reaches the program", () => {
   it("tells the terminal's own reports from the person's input", () => {
     for (const d of ["\x1b[I", "\x1b[O", "\x1b[<64;10;5M", "\x1b[<35;3;3M", "\x1b[12;40R", "\x1b[?62;22c", "\x1b[>0;276;0c", "\x1b]11;rgb:0000/0000/0000\x1b\\", "\x1b[?2004;1$y"]) expect(passiveReport(d), d).toBe(true);
     for (const d of ["a", "\r", "\x1b[A", "\x1b[<0;10;5M", "\x1b[200~x\x1b[201~"]) expect(passiveReport(d), d).toBe(false);
+    // N4: the kitty keyboard flags reply, XTWINOPS size and state replies, X10 mouse wheel and hover reports
+    const x10 = (b: number) => `\x1b[M${String.fromCharCode(32 + b, 33 + 9, 33 + 4)}`;
+    for (const d of ["\x1b[?1u", "\x1b[?31u", "\x1b[?u", "\x1b[8;40;120t", "\x1b[4;800;1200t", "\x1b[6;16;8t", "\x1b[1t", "\x1b[3;10;20t", x10(64), x10(65), x10(35)]) expect(passiveReport(d), JSON.stringify(d)).toBe(true);
+    // an X10 click is the person's, as an SGR one is; a key in kitty's CSI u form is a key
+    for (const d of [x10(0), x10(2), "\x1b[97u", "\x1b[13;2u"]) expect(passiveReport(d), JSON.stringify(d)).toBe(false);
     expect(leavesDraft("a")).toBe(true);
     expect(leavesDraft("\x1b[A")).toBe(true);
     for (const d of ["\r", "\x03", "\x15", "ls\r"]) expect(leavesDraft(d), d).toBe(false);

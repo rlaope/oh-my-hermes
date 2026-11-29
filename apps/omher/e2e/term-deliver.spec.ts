@@ -246,3 +246,17 @@ test("a Claude Code row whose conversation changed in place (/clear) since the r
   await page.waitForTimeout(500);
   expect((await writes(page, a.pty)).slice(before)).toEqual([]);
 });
+
+test("a prompt the agent would run as a command says so on its card before Allow, and is not refused (N3)", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await ask(page, a.link, "/permissions", "r-6");
+  const card = page.getByTestId("term-share-card");
+  await expect(card.getByTestId("term-share-flag")).toHaveAttribute("data-flag", "command");
+  await expect(card.getByTestId("term-share-flag")).toContainText("This is a slash command: Claude Code will run it as one of its own commands");
+  await expect(card.getByRole("button", { name: "Allow once" })).toBeEnabled();
+  await card.getByRole("button", { name: "Deny" }).click();
+  await ask(page, a.link, "!rm -rf build", "r-7");
+  await expect(card.getByTestId("term-share-flag")).toHaveAttribute("data-flag", "shell");
+  await expect(card.getByTestId("term-share-flag")).toContainText("This starts with !: Claude Code will run it as a shell command");
+});

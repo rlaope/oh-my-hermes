@@ -35,9 +35,9 @@ RULES = (
     # rule 11: answering a terminal agent's dialog from its Needs-you card (2026-11-28)
     "A click on one of them (or its 1, 2, 3 key while the card has the focus) reads the screen again and acts only when"
     " the menu there is the one the card showed, with its cursor on the same option;",
-    "it then sends that terminal only the arrow keys from the cursor's option to the one clicked, one at a time and each"
-    " only after the screen showed the one before it move the cursor to the next option (within half a second), and,"
-    " 150 ms after the last and only if that menu is still on screen with its cursor on the option clicked, Enter;"
+    "it then sends that terminal only the arrow keys from the cursor's option to the one clicked, in one write, and, once"
+    " the screen shows the cursor on the option clicked (within half a second), 150 ms later and only if that menu is"
+    " still on screen with its cursor on the option clicked, Enter;"
     " otherwise it sends nothing more, and the card reads the menu again and says the answer was not sent.",
     "Dismiss sends Esc where the dialog offers it.",
     "omher sends nothing else for a dialog, never a digit, never without that click, and takes at most one click per 1.2"
@@ -145,7 +145,17 @@ RULES = (
     "That last is `last_request`: the request's own id (its inbox file's name), an outcome (waiting, typed, pasted and"
     " not submitted, denied, refused), a reason code from a fixed list",
     "a refusal or a denial is written at once, a wait's changing reason at most every 10 seconds, and the OMH tool hands"
-    " the bot only a value of exactly that shape.",
+    " only a value of exactly that shape, and only to a caller that passes that request's id, which only the bot that"
+    " sent it got back from its `send`.",
+    # rule 34: what a holder of the link learns (2026-11-29)
+    "the person typing, a draft and an open composition are one code, `in_use`, so which of them is not told",
+    "it learns nothing of another bot's request. The file itself is readable by any process of the same user, which can"
+    " read the last request's outcome there whatever the tool hands on.",
+    # rule 11: a prompt the agent reads as a command is flagged, not refused
+    "says so on its card, under the prompt and before Allow; it is not refused.",
+    # rule 58: the tail is never waited on
+    "opened without blocking and read only when what was opened is a regular file, so a FIFO put in its place is never"
+    " waited on",
     # a Shell row puts back the CLI it had in front after a restart (2026-11-24): one fixed line, once, never over the person
     "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth writer to a terminal's"
     " pseudo-terminal), the keys that answer a terminal agent's dialog when the person clicks one of its options on its"
@@ -2825,14 +2835,25 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn("let tree = crate::sessions::ProcessTree::adopt(&child);", state)
         self.assertIn("let Ok(out) = rx.recv_timeout(left) else {", state)
         self.assertNotIn(".join()", state)
-        for word in ("fs::write", "OpenOptions", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
+        # opened read-only (a non-blocking open for the tail, its handle a regular file), never for writing
+        for word in ("fs::write", ".write(true)", ".append(true)", ".create(true)", ".truncate(", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
             self.assertNotIn(word, state, word)
+        self.assertIn("open.custom_flags(libc::O_NONBLOCK);", state)
+        self.assertIn("let meta = f.metadata().ok().filter(|m| m.is_file())?;", state)
         lib = self._read("src-tauri", "src", "lib.rs")
         self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
         # the status file's wait kind is one of two words, and only with `waiting`
         share = self._read("src-tauri", "src", "term_share.rs").split("#[cfg(test)]", 1)[0]
         self.assertIn('pub const WAITS: [&str; 2] = ["permission", "question"];', share)
         self.assertIn('if s.wait.as_deref().is_some_and(|w| s.state != "waiting" || !WAITS.contains(&w)) {', share)
+        # (rule 34) the person's own use of a terminal is one code; a request's outcome goes only to its id's holder
+        self.assertIn('"", "person", "closed", "in_use", "dialog",', share)
+        for word in ('"typing"', '"draft"', '"composing"'):
+            self.assertNotIn(word, share.split("pub const REASONS", 1)[1].split("];", 1)[0], word)
+        page = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
+        self.assertIn('IN_USE.includes(st.hold) ? "in_use" : st.hold', page)
+        tool = (ROOT / "src" / "plugin_bundle" / "omh" / "tools" / "omher_terminal_tool.py").read_text(encoding="utf-8")
+        self.assertIn('if last is not None and isinstance(rid, str) and rid == last["id"]:', tool)
 
     def test_program_resume_token_and_exec(self) -> None:
         sessions = self._read("src-tauri", "src", "sessions.rs")
@@ -2952,11 +2973,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
                        "!onceOnly(now.ask.kind, m.options[pick]!, m.options)",
                        'await send("\\x1b");', 'await send("\\r");',
-                       "await send(menuKeys(k, next, app));",
-                       "if (!(await cursorOn(next))) return same() ? reread(true) : false;",
+                       "await send(menuKeys(m.cursor, pick, app));",
+                       "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
                        "if (!same() || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
             self.assertIn(needle, answer, needle)
-        self.assertEqual(answer.count("send("), 3)  # Esc, one arrow key, Enter
+        self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
         # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
         self.assertLess(answer.index("await send(menuKeys("), answer.index('await send("\\r");'))
         self.assertIn("export const ANSWER_STEP_MS = 500;", self.ui)

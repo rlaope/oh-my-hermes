@@ -212,6 +212,34 @@ export interface ScreenMenu {
   shape: string;
 }
 
+/** The terminal columns `s` takes: two for a wide character (Hangul, CJK, full-width forms, most emoji, as xterm's
+ *  Unicode tables count them), none for a combining mark, one for the rest. A line's wrap is told by its columns, not
+ *  its length: a Korean label that fills the line is half as long as the line is wide. */
+export function columns(s: string): number {
+  let n = 0;
+  for (const ch of s) {
+    const c = ch.codePointAt(0)!;
+    if ((c >= 0x300 && c <= 0x36f) || (c >= 0x200b && c <= 0x200f) || c === 0xfe0f) continue;
+    const wide =
+      (c >= 0x1100 && c <= 0x115f) ||
+      (c >= 0x2e80 && c <= 0x303e) ||
+      (c >= 0x3041 && c <= 0x33ff) ||
+      (c >= 0x3400 && c <= 0x4dbf) ||
+      (c >= 0x4e00 && c <= 0x9fff) ||
+      (c >= 0xa000 && c <= 0xa4cf) ||
+      (c >= 0xac00 && c <= 0xd7a3) ||
+      (c >= 0xf900 && c <= 0xfaff) ||
+      (c >= 0xfe30 && c <= 0xfe4f) ||
+      (c >= 0xff00 && c <= 0xff60) ||
+      (c >= 0xffe0 && c <= 0xffe6) ||
+      (c >= 0x1f300 && c <= 0x1f64f) ||
+      (c >= 0x1f900 && c <= 0x1f9ff) ||
+      (c >= 0x20000 && c <= 0x3fffd);
+    n += wide ? 2 : 1;
+  }
+  return n;
+}
+
 /** How far above the last line a menu's options may start when no rule above them is found. */
 const MENU_ROWS = 13;
 const MENU_RULE = /^[─━—-]{8,}$/;
@@ -274,7 +302,7 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
     titleAt = y;
     break;
   }
-  const width = Math.max(0, ...lines.map((l) => l.trimEnd().length));
+  const width = Math.max(0, ...lines.map((l) => columns(l.trimEnd())));
   const options: MenuOption[] = opts.map((o, k) => {
     const end = k + 1 < opts.length ? opts[k + 1]!.y : Math.min(lines.length, o.y + 5);
     const numberCol = lines[o.y]!.search(/\d/);
@@ -287,7 +315,7 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
       more.push(s);
     }
     // a name that filled the line goes on in the next one (a long "Yes, and …" wraps); else they describe it
-    if (more.length && lines[o.y]!.trimEnd().length + 4 >= width) return { n: o.n, label: `${o.label} ${more.join(" ")}`, note: "" };
+    if (more.length && columns(lines[o.y]!.trimEnd()) + 4 >= width) return { n: o.n, label: `${o.label} ${more.join(" ")}`, note: "" };
     return { n: o.n, label: o.label, note: more.join(" ") };
   });
   const context: string[] = [];

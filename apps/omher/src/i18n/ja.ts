@@ -2076,6 +2076,8 @@ export const ja: Record<Key, string> = {
   "tshare.dismiss": "閉じる",
   "tshare.showAll": "すべて表示",
   "tshare.readAll": "プロンプトを最後まで読むと許可できます",
+  "tshare.flag.shell": "! で始まっています: {agent} はプロンプトではなくシェルコマンドとして実行します。",
+  "tshare.flag.command": "スラッシュコマンドです: {agent} はプロンプトではなく自分のコマンド（設定、モード）として実行します。",
   "tshare.refused.changed": "入力しませんでした: このターミナルのプログラムが依頼時と変わりました。",
   "tshare.refused.multiline": "入力しませんでした: このプログラムはブラケットペーストがオフで、プロンプトが1行ずつ実行されてしまいます。",
   "tshare.refused.gone": "入力しませんでした: セッションがなくなりました。",

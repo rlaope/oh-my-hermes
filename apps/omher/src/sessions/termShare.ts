@@ -78,6 +78,24 @@ export interface PendingRequest extends ShareRequest {
   deliver?: DeliverState;
 }
 
+/** The CLIs that run a prompt starting with `!` as a shell command (Claude Code's shell mode, Codex's and Gemini CLI's
+ *  and Qwen Code's own), and those that read one starting with `/` as one of their commands (`/permissions`,
+ *  `/config`): every agent but the Shell. */
+const BANG_SHELL: readonly string[] = ["claude", "codex", "gemini", "qwen"];
+
+/** What request text `prompt` would be to `agent` other than a prompt, as the card says before Allow: "shell" (it
+ *  starts with `!`), "command" (with `/`), or null. Only its very first character counts, as the CLI reads it; it is
+ *  flagged, never refused. */
+export function promptFlag(agent: string, prompt: string): "shell" | "command" | null {
+  if (agent === "shell") return null;
+  if (prompt.startsWith("!") && BANG_SHELL.includes(agent)) return "shell";
+  if (prompt.startsWith("/")) return "command";
+  return null;
+}
+
+/** The waits that tell what the person does in the terminal; the status file says only "in_use" for any of them. */
+const IN_USE: readonly string[] = ["typing", "draft", "composing"];
+
 /** Cards waiting per terminal; a request past them gets none. */
 export const PENDING_MAX = 3;
 /** A delivery's changed reason for waiting reaches the status file at most this often. */
@@ -220,7 +238,8 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     (key, st) => {
       const r = pending.find((p) => p.key === key);
       if (!r) return;
-      if (st.phase === "waiting") note(r.link, r.id, "waiting", st.hold);
+      // the person's own use of the terminal (typing, a draft, a composition) is one code to the bot: not which
+      if (st.phase === "waiting") note(r.link, r.id, "waiting", IN_USE.includes(st.hold) ? "in_use" : st.hold);
       else if (st.phase === "done") note(r.link, r.id, st.outcome, st.outcome === "typed" ? "" : st.why);
       if (st.phase === "done" && st.outcome === "typed") return drop(key);
       update(key, { deliver: st, failed: false });

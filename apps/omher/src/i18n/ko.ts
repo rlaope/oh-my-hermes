@@ -2076,6 +2076,8 @@ export const ko: Record<Key, string> = {
   "tshare.dismiss": "닫기",
   "tshare.showAll": "모두 보기",
   "tshare.readAll": "프롬프트를 끝까지 읽어야 허용할 수 있어요",
+  "tshare.flag.shell": "! 로 시작해요: 프롬프트가 아니라 셸 명령으로 실행돼요 ({agent}).",
+  "tshare.flag.command": "슬래시 명령이에요: 프롬프트가 아니라 자체 명령(설정, 모드)으로 실행돼요 ({agent}).",
   "tshare.refused.changed": "입력하지 않았어요: 이 터미널의 프로그램이 요청을 받을 때와 달라졌어요.",
   "tshare.refused.multiline": "입력하지 않았어요: 이 프로그램은 브래킷 붙여넣기가 꺼져 있어서 프롬프트가 줄마다 따로 실행돼요.",
   "tshare.refused.gone": "입력하지 않았어요: 세션이 없어졌어요.",

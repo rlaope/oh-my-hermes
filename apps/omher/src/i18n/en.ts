@@ -2080,6 +2080,8 @@ export const en = {
   "tshare.dismiss": "Dismiss",
   "tshare.showAll": "Show all",
   "tshare.readAll": "Read the whole prompt to allow it",
+  "tshare.flag.shell": "This starts with !: {agent} will run it as a shell command, not read it as a prompt.",
+  "tshare.flag.command": "This is a slash command: {agent} will run it as one of its own commands (a setting, a mode), not read it as a prompt.",
   "tshare.refused.changed": "Not typed: the program in this terminal is not the one the request was made for.",
   "tshare.refused.multiline": "Not typed: this program has bracketed paste off, so each line of the prompt would run on its own.",
   "tshare.refused.gone": "Not typed: the session is gone.",

@@ -2076,6 +2076,8 @@ export const zh: Record<Key, string> = {
   "tshare.dismiss": "关闭",
   "tshare.showAll": "全部显示",
   "tshare.readAll": "读完整条提示后才能允许",
+  "tshare.flag.shell": "以 ! 开头：{agent} 会把它当作 shell 命令运行，而不是提示。",
+  "tshare.flag.command": "这是斜杠命令：{agent} 会把它当作自己的命令（设置、模式）运行，而不是提示。",
   "tshare.refused.changed": "未输入：这个终端里运行的程序已不是请求时的那个。",
   "tshare.refused.multiline": "未输入：该程序关闭了括号粘贴，提示的每一行都会被单独执行。",
   "tshare.refused.gone": "未输入：会话已不存在。",

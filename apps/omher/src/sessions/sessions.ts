@@ -193,8 +193,8 @@ const SAID_MAX = 2_048;
 const OUT_MARK_MS = 500;
 /** A terminal agent's screen is read for a dialog at most this often while it prints (termAsks.ts). */
 const ASK_READ_MS = 250;
-/** Answering a dialog from its card: how long one arrow key may take to show the cursor on the next option (looked at
- *  every ANSWER_LOOK_MS), the gap between the last arrow key and Enter (an Enter sent right after an arrow once picked
+/** Answering a dialog from its card: how long the arrow keys may take to show the cursor on the option clicked (looked
+ *  at every ANSWER_LOOK_MS), the gap between the last arrow key and Enter (an Enter sent right after an arrow once picked
  *  the option before it), and how soon after one click another is taken. */
 export const ANSWER_STEP_MS = 500;
 const ANSWER_LOOK_MS = 25;
@@ -2218,10 +2218,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  is the option clicked (0-based) or "dismiss" (Esc). It reads the screen again first and acts only when the menu
    *  there is the one the card showed, cursor and all (`menuKey`); otherwise it sends nothing and the card is read
    *  again. Only a once-only option is answered (term/screenAsk.ts `onceOnly`), and a click within ANSWER_GAP_MS of
-   *  the last one is ignored. It sends the arrow keys from the cursor's row to the option one at a time, each only
-   *  once the screen showed the one before it move the cursor to the next option (within ANSWER_STEP_MS); then,
-   *  ANSWER_ENTER_MS later and only if that menu is still there in the same program with its cursor on the option
-   *  clicked, Enter; for Dismiss, Esc. Nothing else, never a digit. A key dropped or merged, or the person's own arrow
+   *  the last one is ignored. It sends the arrow keys from the cursor's row to the option in one write, waits for the
+   *  screen to show the cursor on that option (within ANSWER_STEP_MS), then, ANSWER_ENTER_MS later and only if that
+   *  menu is still there in the same program with its cursor on the option clicked, Enter; for Dismiss, Esc. Nothing else, never a digit. A key dropped or merged, or the person's own arrow
    *  in the terminal meanwhile, stops it before Enter: the card reads the menu again and says the answer was not sent.
    *  True: Enter (or Esc) was sent. Nothing else calls this. */
   const answerTermAsk = async (id: string, menuKey: string, pick: number | "dismiss"): Promise<boolean> => {
@@ -2283,12 +2282,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       const app = !!t.raw.modes.applicationCursorKeysMode;
       if (pick !== m.cursor) {
-        for (let k = m.cursor; k !== pick; ) {
-          const next = k + (pick > k ? 1 : -1);
-          await send(menuKeys(k, next, app));
-          if (!(await cursorOn(next))) return same() ? reread(true) : false;
-          k = next;
-        }
+        // the arrow keys in one write, then the screen must show the cursor on the pick (a key dropped or merged, or
+        // the person's own arrow meanwhile, leaves it elsewhere)
+        await send(menuKeys(m.cursor, pick, app));
+        if (!(await cursorOn(pick))) return same() ? reread(true) : false;
         await wait(ANSWER_ENTER_MS);
       }
       // still the same menu in the same program, its cursor on the option clicked

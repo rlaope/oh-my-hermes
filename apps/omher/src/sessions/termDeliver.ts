@@ -263,7 +263,9 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
   const set = (j: Job, s: DeliverState) => {
     const same = JSON.stringify(j.state) === JSON.stringify(s);
     j.state = s;
-    if (s.phase === "done") jobs.splice(jobs.indexOf(j), 1);
+    // a job that is already gone (dropped meanwhile) takes no other one with it
+    const at = jobs.indexOf(j);
+    if (s.phase === "done" && at >= 0) jobs.splice(at, 1);
     if (!same || s.phase === "done") onState(j.key, s);
   };
 
@@ -413,17 +415,19 @@ export function cleanPrompt(s: string): string {
 }
 
 /** What a terminal sends by itself that cannot change what the program's input box holds: a focus report, a mouse
- *  wheel or hover report, and its answers to the program's own queries (cursor position, device attributes, an OSC or
- *  DCS reply). These go to the program at once, never held and never counted as the person's input. */
+ *  wheel or hover report (SGR or X10), and its answers to the program's own queries (cursor position, device
+ *  attributes, a mode report, the kitty keyboard flags `CSI ? flags u`, an XTWINOPS size or state reply `CSI n ; … t`,
+ *  an OSC or DCS reply). These go to the program at once, never held and never counted as the person's input. */
 export function passiveReport(d: string): boolean {
   if (d === "\x1b[I" || d === "\x1b[O") return true;
+  const wheelOrHover = (b: number) => (b & 64) !== 0 || ((b & 32) !== 0 && (b & 3) === 3);
   const mouse = /^\x1b\[<(\d+);\d+;\d+[Mm]$/.exec(d);
-  if (mouse) {
-    const b = Number(mouse[1]);
-    return (b & 64) !== 0 || ((b & 32) !== 0 && (b & 3) === 3);
-  }
-  // CSI <row>;<col> R, CSI ? … c / CSI > … c, CSI ? … $ y (mode report), OSC … BEL|ST, DCS … ST
-  return /^\x1b\[\d+;\d+R$|^\x1b\[[?>][\d;]*c$|^\x1b\[\?[\d;]*\$y$|^\x1b\][^\x07\x1b]*(\x07|\x1b\\)$|^\x1bP[^\x1b]*\x1b\\$/.test(d);
+  if (mouse) return wheelOrHover(Number(mouse[1]));
+  // X10: CSI M and three bytes, each 32 plus the button, the column and the row
+  if (d.length === 6 && d.startsWith("\x1b[M")) return wheelOrHover(d.charCodeAt(3) - 32);
+  // CSI <row>;<col> R, CSI ? … c / CSI > … c, CSI ? … $ y (mode report), CSI ? … u (kitty flags), CSI n;… t
+  // (XTWINOPS), OSC … BEL|ST, DCS … ST
+  return /^\x1b\[\d+;\d+R$|^\x1b\[[?>][\d;]*c$|^\x1b\[\?[\d;]*\$y$|^\x1b\[\?\d*u$|^\x1b\[\d+(;\d+)*t$|^\x1b\][^\x07\x1b]*(\x07|\x1b\\)$|^\x1bP[^\x1b]*\x1b\\$/.test(d);
 }
 
 /** Whether the person's input `d` leaves a line unfinished in the program: anything but Enter, Ctrl+C or Ctrl+U. */

@@ -43,11 +43,10 @@ OMH_OMHER_TERMINAL_SCHEMA = {
     "name": "omh_omher_terminal",
     "description": (
         "An omher terminal link (omher://terminal/<id>): `status` reads that session's title, CLI, folder, state "
-        "(with what a waiting one waits for: permission or question) and last printed line, and what came of your "
-        "last request (`last_request`: its id, then waiting, typed, pasted (not submitted), denied or refused, with "
-        "a reason code); `send` asks omher to type `prompt` into it. omher shows the person a card and types only "
-        "if they allow it and the terminal is ready, so a sent prompt is a request, not a typed one: read `status` "
-        "before asking again."
+        "(with what a waiting one waits for: permission or question) and last printed line, and what came of your send "
+        "given its `request_id` (`last_request`: waiting, typed, pasted unsubmitted, denied or refused, and why); "
+        "`send` asks omher to type `prompt` into it. omher shows the person a card and types only "
+        "if they allow it and the terminal is ready: read `status` before asking again."
     ),
     "parameters": {
         "type": "object",
@@ -55,6 +54,7 @@ OMH_OMHER_TERMINAL_SCHEMA = {
             "action": {"type": "string", "enum": ["status", "send"]},
             "link": {"type": "string", "description": "The omher://terminal/ link or its 10-character id."},
             "prompt": {"type": "string", "description": f"For send: the text to type, at most {PROMPT_MAX} characters."},
+            "request_id": {"type": "string"},
         },
         "required": ["action", "link"],
     },
@@ -186,6 +186,12 @@ def omh_omher_terminal_handler(args: dict[str, Any], **kwargs: Any) -> str:
     if status is None:
         return _refuse("not_found", "No omher terminal with that link is open on this computer.")
     if action == "status":
+        # what came of a request is told only to whoever holds its id (the bot that sent it): another bot holding the
+        # same link learns nothing of it
+        last = status.pop("last_request", None)
+        rid = args.get("request_id")
+        if last is not None and isinstance(rid, str) and rid == last["id"]:
+            status["last_request"] = last
         return _reply({"ok": True, "status": status})
     if action != "send":
         return _refuse("bad_action", "action is status or send.")
@@ -205,5 +211,5 @@ def omh_omher_terminal_handler(args: dict[str, Any], **kwargs: Any) -> str:
         "requested": name,
         "request_id": name.removesuffix(".json"),
         "text": (f"Asked omher to type into \"{title}\". The person sees a card there and it is typed only if they "
-                 "allow it. `status` says what came of it (`last_request`, by this request_id)."),
+                 "allow it. `status` with this request_id says what came of it (`last_request`)."),
     })

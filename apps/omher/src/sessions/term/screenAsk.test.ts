@@ -342,3 +342,27 @@ describe("an option is answered from the card only when it is positively once-on
     expect(mixed.map((o) => onceOnly("question", o, mixed))).toEqual([true, false, false, true]);
   });
 });
+
+describe("a wrapped label is measured in terminal columns (N6)", () => {
+  it("a Korean option that fills the line goes on in the next one; it is not taken for its description", () => {
+    // 54 columns of Hangul after "   2. " fill a 60-column screen, though the line is 33 characters long
+    const ko = "예그리고이프로젝트에서이명령으로시작하는명령은다시묻지않기를합니다아".slice(0, 27);
+    const q = [
+      "─".repeat(60),
+      " Bash command",
+      "",
+      " Do you want to proceed?",
+      " ❯ 1. Yes",
+      `   2. ${ko}`,
+      "      /work/demo",
+      "   3. No",
+      "",
+      " Esc to cancel",
+    ];
+    const m = screenMenu(q, "claude")!;
+    expect(m.options[1]).toEqual({ n: 2, label: `${ko} /work/demo`, note: "" });
+    // a short Korean option with a real description line keeps it as its note
+    const short = [...q.slice(0, 5), "   2. 예", "      설명", ...q.slice(7)];
+    expect(screenMenu(short, "claude")!.options[1]).toEqual({ n: 2, label: "예", note: "설명" });
+  });
+});
