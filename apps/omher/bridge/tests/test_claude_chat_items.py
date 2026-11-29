@@ -4,8 +4,10 @@ into a person's text are taken out, and an interrupt, a compaction or an API err
 from __future__ import annotations
 
 import json
+import os
 import sys
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -245,6 +247,37 @@ class ClaudeChatItems(unittest.TestCase):
         self.assertEqual(s["items"][-1], {"type": "status", "code": "background", "n": 1, "ts": s["items"][-1]["ts"]})
         p.write_text("".join(json.dumps(x) + "\n" for x in lines + [self.note("bk3")]), encoding="utf-8")
         self.assertNotIn("state", ns.claude_read(p, "claude:-x/s2"))
+
+    def test_a_session_gone_quiet_says_its_jobs_never_reported_instead_of_waiting(self):
+        p = self.dir / "s3.jsonl"
+        lines = [user("go"), self.call("tu1", "Bash", {"command": "make", "run_in_background": True}),
+                 self.result("tu1", "running", {"backgroundTaskId": "bk4"}),
+                 self.call("tu2", "Bash", {"command": "make test", "run_in_background": True}),
+                 self.result("tu2", "running", {"backgroundTaskId": "bk5"}), said("Started.")]
+        p.write_text("".join(json.dumps(x) + "\n" for x in lines), encoding="utf-8")
+        old = time.time() - ob.CLI_STALE - 5
+        os.utime(p, (old, old))
+        items, _ = ob.NodeSessions._claude_items(p)
+        self.assertEqual({k: v for k, v in items[-1].items() if k != "ts"}, {"type": "status", "code": "background_quiet", "n": 2})
+        self.assertFalse(any(i.get("code") == "background" for i in items))
+        s = ob.NodeSessions(homes={"claude": Path(self.tmp.name)}).claude_read(p, "claude:-x/s3")
+        self.assertNotIn("state", s)
+        self.assertEqual(s["items"][-1]["code"], "background_quiet")
+        # it moves again: waiting on them once more
+        os.utime(p, None)
+        self.assertEqual(ob.NodeSessions._claude_items(p)[0][-1]["code"], "background")
+
+    def test_one_job_is_counted_once_however_many_parts_name_it(self):
+        # one user line carrying two tool results shares one `toolUseResult`: the same task id twice
+        two = {**user([{"type": "tool_result", "tool_use_id": "tu1", "content": "running"},
+                       {"type": "tool_result", "tool_use_id": "tu2", "content": "ok"}]),
+               "toolUseResult": {"backgroundTaskId": "bk6"}}
+        lines = [user("go"), self.call("tu1", "Bash", {"command": "make", "run_in_background": True}),
+                 self.call("tu2", "Bash", {"command": "ls"}), two, said("Started.")]
+        self.assertEqual(self.bg(lines)[0], [("background", 1)])
+        # its notice, by task id or by either tool call, ends it
+        self.assertEqual(self.bg(lines + [self.note("bk6")])[0], [])
+        self.assertEqual(self.bg(lines + [self.note("x", tool="tu2")])[0], [])
 
     def test_status_text_is_masked_on_the_way_out(self):
         secret = "sk-" + "liveTokenABCDEFGH1234"

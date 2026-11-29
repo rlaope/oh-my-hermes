@@ -1915,6 +1915,8 @@ export const ja: Record<Key, string> = {
   "harness.status.compacted": "会話を圧縮しました",
   "harness.status.background1": "ターン終了 · バックグラウンドのジョブ 1 件を待っています",
   "harness.status.backgroundN": "ターン終了 · バックグラウンドのジョブ {n} 件を待っています",
+  "harness.status.quiet1": "セッションが止まった時点で、バックグラウンドのジョブ 1 件の終了報告がありませんでした",
+  "harness.status.quietN": "セッションが止まった時点で、バックグラウンドのジョブ {n} 件の終了報告がありませんでした",
   "harness.status.apiError": "API エラー",
   "harness.status.retry": "再試行 {n}/{max}",
   "harness.moreCommands": "{first} ほか {n} 件",

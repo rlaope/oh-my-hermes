@@ -106,6 +106,8 @@ All notable changes will be documented here.
   turn that ended while a command it started with `run_in_background`, or a subagent it launched in the background,
   still ran read as all done. Now the chat ends on one dim line, "Turn ended · waiting on 2 background jobs", for as
   long as any is left; the view keeps looking while they run, and the line goes when the last one's notice arrives.
+  A session that went quiet with jobs that never reported (its CLI was killed, say) says "2 background jobs had not
+  reported when the session went quiet" instead of waiting on them.
   Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/bridge/omher_bridge.py` `_claude_items`,
   `apps/omher/src/harness/session.ts`)
 

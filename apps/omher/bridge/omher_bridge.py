@@ -5364,6 +5364,14 @@ def _ns_args(raw) -> str:
         return _ns_clip(raw)
 
 
+def _claude_fresh(path: Path) -> bool:
+    """A CLI transcript that moved within CLI_STALE: its session may still be at work."""
+    try:
+        return time.time() - path.stat().st_mtime <= CLI_STALE
+    except OSError:
+        return False
+
+
 def _ns_ok(result: str) -> bool:
     head = result[:400].lower()
     return not ('"error"' in head and '"error": null' not in head) and not head.startswith("error")
@@ -5636,8 +5644,10 @@ class NodeSessions:
         Work the agent left running in the background is counted too: a Bash call started with `run_in_background`
         (its result names a `backgroundTaskId`) or an Agent call that launched in the background (`async_launched`, its
         `agentId`) is one job until a `<task-notification>` (or a `task_status` attachment) that names its task id or
-        its tool call says it ended. While any is left, the items end with one `background` status item (`n` jobs):
-        the view's line after the turn ("waiting on 2 background jobs")."""
+        its tool call says it ended, counted once per task id. While any is left, the items end with one `background`
+        status item (`n` jobs): the view's line after the turn ("waiting on 2 background jobs"); once the transcript
+        has not moved for CLI_STALE it is a `background_quiet` item instead ("2 background jobs had not reported when
+        the session went quiet"), since a job whose notice never came is never known to have ended."""
         items: list[dict] = []
         calls: dict[str, dict] = {}
         info = {"model": "", "started": None, "ended": None, "cwd": ""}
@@ -5716,7 +5726,12 @@ class NodeSessions:
                         bg = tur.get("backgroundTaskId") if isinstance(tur.get("backgroundTaskId"), str) else (
                             tur.get("agentId") if tur.get("status") == "async_launched" and isinstance(tur.get("agentId"), str) else None)
                         if bg and part.get("is_error") is not True:
-                            jobs.append({bg, tid} - {""})
+                            # one job per task id: a line whose parts share its `toolUseResult` names it once
+                            same = next((j for j in jobs if bg in j), None)
+                            if same is None:
+                                jobs.append({bg, tid} - {""})
+                            elif tid:
+                                same.add(tid)
                         step = calls.get(tid)
                         if step is not None:
                             res = part.get("content")
@@ -5724,7 +5739,10 @@ class NodeSessions:
                             step["ok"] = part.get("is_error") is not True
                     # `thinking` / `redacted_thinking` parts are never read
         if jobs and own:
-            items.append({"type": "status", "code": "background", "n": len(jobs), "ts": info["ended"]})
+            # only while the transcript still moves; a session gone quiet says what never reported instead, since a
+            # job whose notice never came (the CLI was killed, a `--resume` copied the launch) never ends here
+            code = "background" if _claude_fresh(path) else "background_quiet"
+            items.append({"type": "status", "code": code, "n": len(jobs), "ts": info["ended"]})
         return items, info
 
     def claude_read(self, path: Path, ref: str, parent_name: str = "") -> dict:
@@ -5760,12 +5778,8 @@ class NodeSessions:
                                 "summary": _one_line(it["result"], 300), "state": "done" if it["result"] else "running"})
         # background work still out keeps the view looking (it polls a running session) while the transcript moves
         bg = bool(out) and out[-1].get("code") == "background"
-        try:
-            fresh = time.time() - path.stat().st_mtime <= CLI_STALE
-        except OSError:
-            fresh = False
         return _ns_finish("claude", out, ref=ref, model=info["model"], parent=parent_name, started=info["started"],
-                          ended=info["ended"], cwd=info["cwd"], state="running" if bg and fresh else None)
+                          ended=info["ended"], cwd=info["cwd"], state="running" if bg and _claude_fresh(path) else None)
 
     @staticmethod
     def _claude_head(path: Path) -> tuple[str, float | None]:

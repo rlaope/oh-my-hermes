@@ -1918,6 +1918,8 @@ export const en = {
   "harness.status.compacted": "Conversation compacted",
   "harness.status.background1": "Turn ended · waiting on 1 background job",
   "harness.status.backgroundN": "Turn ended · waiting on {n} background jobs",
+  "harness.status.quiet1": "1 background job had not reported when the session went quiet",
+  "harness.status.quietN": "{n} background jobs had not reported when the session went quiet",
   "harness.status.apiError": "API error",
   "harness.status.retry": "retry {n}/{max}",
   "harness.moreCommands": "{first} + {n} more",
