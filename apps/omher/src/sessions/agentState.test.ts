@@ -213,6 +213,10 @@ describe("Claude Code's own hooks (rule 66)", () => {
     expect(run({ hook: hook("stop", 5_000), enterAt: NOW - 1_000, tail: tail({ turn: "done" }, 30_000) })).toEqual({ state: "working", by: "enter" });
     // keys while it works do not stop a turn
     expect(run({ hook: hook("prompt", 5_000), keyAt: NOW - 1_000 })).toEqual({ state: "working", by: "hook" });
+    // an interrupted prompt sends no Stop: with no work and nothing written for 6 s it expires into rule 58's reading
+    expect(hookState({ now: NOW, working: false, hook: hook("prompt", QUIET_CLOSE_MS), tail: tail({ turn: "done" }, 60_000) })).toBeNull();
+    expect(run({ hook: hook("prompt", QUIET_CLOSE_MS), working: true })).toEqual({ state: "working", by: "hook" });
+    expect(run({ hook: hook("prompt", QUIET_CLOSE_MS - 1) })).toEqual({ state: "working", by: "hook" });
     // a dialog on the screen the hooks did not tell of
     expect(run({ hook: hook("prompt", 100), screen: "question" })).toEqual({ state: "waiting", wait: "question", by: "screen" });
     // background work still running after the turn: not done

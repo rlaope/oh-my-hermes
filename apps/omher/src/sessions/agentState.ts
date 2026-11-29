@@ -145,7 +145,8 @@ export function waitOf(waitingFor: string | null | undefined): WaitKind | null {
  *  - a newer list (read after the event) agrees with a prompt when busy, with a finished turn when idle, and with an
  *    approval or a question when waiting; a list whose time is unknown counts as newer;
  *  - the person's own key after an approval or a question opened (they answered it, or at least met it), and an Enter
- *    after a finished turn (a new prompt), end the hook's say; so does an event from before the row started.
+ *    after a finished turn (a new prompt), end the hook's say; so does an event from before the row started, and a
+ *    prompt with no work signal and nothing written for QUIET_CLOSE_MS (an interrupt sends no Stop).
  *  Then a prompt is working unless the screen shows a dialog; a finished turn is done unless the screen shows a dialog or
  *  background work still runs; an approval is a wait for permission (an `AskUserQuestion` request, or a question
  *  event, a wait for an answer). Pure. */
@@ -155,6 +156,9 @@ export function hookState(i: StateInput): AgentState | null {
   if (i.since !== undefined && h.at < i.since) return null;
   const wait = h.event === "permission" || h.event === "question";
   if (wait && i.keyAt !== undefined && i.keyAt > h.at) return null;
+  // a prompt that never became a turn (Esc while hooks still checked it: no Stop comes and the transcript may not move)
+  // expires as rule 58's open turn does: no work signal and nothing written for QUIET_CLOSE_MS
+  if (h.event === "prompt" && !i.working && i.now - Math.max(h.at, i.tail?.changedAt ?? 0) >= QUIET_CLOSE_MS) return null;
   if (h.event === "stop" && i.enterAt !== undefined && i.enterAt > h.at) return null;
   const { tail, list } = i;
   if (tail && tail.changedAt > h.at) {
