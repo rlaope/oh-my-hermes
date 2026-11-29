@@ -376,7 +376,7 @@ export const zh: Record<Key, string> = {
   "set.general": "通用",
   "set.generalAlias": "general app preferences 通用 应用 偏好",
   "set.terminal": "终端",
-  "set.terminalAlias": "terminal shell console pty 终端 外壳 控制台",
+  "set.terminalAlias": "terminal shell console pty 终端 Shell 控制台",
   "set.providers": "模型服务商",
   "set.providersAlias": "providers api key model openai anthropic 提供商 密钥 模型",
   "set.computer": "电脑操作",
@@ -2031,7 +2031,7 @@ export const zh: Record<Key, string> = {
   "term.shellDefaultOf": "{shell}（默认）",
   "term.shellMissing": "未找到 {shell}，已打开默认 shell",
   "term.defaultShell": "默认 shell",
-  "term.defaultShellAlias": "default shell zsh bash powershell wsl 默认 外壳",
+  "term.defaultShellAlias": "default shell zsh bash powershell wsl 默认 Shell",
   "term.defaultShellHint": "新建 Shell 终端时运行的 shell",
   // terminal links (omher://terminal/<id>)
   "tlink.copy": "复制链接",

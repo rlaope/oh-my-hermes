@@ -49,7 +49,7 @@ describe("i18n", () => {
       "pn.diff", "pn.worktree", "pn.worktrees", "pn.detached", "rn.chainHead", "rn.fallback", "graph.effort", "graph.main",
       "term.scrollback", "term.gpu", "look.graphite", "look.ocean", "look.forest", "look.sunset", "look.rose"] as const;
     for (const l of LANGS) for (const k of same) expect(DICT[l][k], `${l} ${k}`).toBe(DICT.en[k]);
-    const banned = /노력|스티어링|워크트리|변경 내용|종료 코드|스크롤백|ステア|ワークツリー|終了コード|差分|引导|工作树|退出码|差异|游离|回滚行数|令牌/;
+    const banned = /노력|스티어링|워크트리|변경 내용|종료 코드|스크롤백|ステア|ワークツリー|終了コード|差分|引导|工作树|退出码|差异|游离|回滚行数|令牌|外壳/;
     for (const l of LANGS) for (const [k, v] of Object.entries(DICT[l])) expect(v, `${l} ${k}`).not.toMatch(banned);
   });
 
