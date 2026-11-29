@@ -1186,31 +1186,45 @@ mod tests {
         let profile_dir = home.join(".config").join("powershell");
         std::fs::create_dir_all(&profile_dir).unwrap();
         let profile = profile_dir.join("Microsoft.PowerShell_profile.ps1");
-        // the person's own prompt tells a failed command by `$?`
-        std::fs::write(&profile, "$global:ORDER = 'profile'\nfunction prompt { if ($?) { 'P> ' } else { 'E> ' } }\n").unwrap();
+        // the person's own prompt tells a failed command by `$?`. Predictions off: PSReadLine's inline prediction from
+        // history draws an earlier command after the cursor while one is typed (CI macOS showed `('S'+'3')` while S5
+        // was typed), which only muddles this transcript; it is the person's-profile part of the test.
+        let no_predictions = "Set-PSReadLineOption -PredictionSource None\n";
+        std::fs::write(&profile, format!("{no_predictions}$global:ORDER = 'profile'\nfunction prompt {{ if ($?) {{ 'P> ' }} else {{ 'E> ' }} }}\n")).unwrap();
         let a = vec![pwsh.clone().into_os_string(), OsString::from("-l")];
         let p = plan(&a, Shell::Pwsh, Path::new(""), &no_env).unwrap();
         let path_env = format!("{}:/usr/bin:/bin", pwsh.parent().unwrap().display());
         let quiet = [("PATH", path_env.as_str()), ("POWERSHELL_TELEMETRY_OPTOUT", "1"), ("POWERSHELL_UPDATECHECK", "Off")];
+        let count = |o: &str, m: &str| marks(o).iter().filter(|x| *x == m).count();
+        // the line editor reads: the `n`th prompt is drawn (its mark `mark` came) and PSReadLine has asked where the
+        // cursor is after it (`ESC[6n`, which `Term` answers before it shows the text), as it does when ReadLine
+        // starts. A person types only then; a line typed earlier lands before the line editor and can be lost
+        // (CI macOS: typed after `133;A` alone, its Enter never ran).
+        let reading = |o: &str, mark: &str, n: usize| count(o, mark) >= n && o.rfind("\x1b[6n") > o.rfind(&format!("\x1b]133;{mark}\x07"));
+        // a command's end: the `n`th `D` mark
+        let ended = |o: &str, n: usize| marks(o).iter().filter(|x| x.starts_with('D')).count() >= n;
         let mut t = Term::start(&p.argv, &env_for(&home, &p, &quiet), &home);
-        let bs = |o: &str| marks(o).iter().filter(|m| *m == "B").count();
-        t.wait("first prompt", |o| bs(o) >= 1);
+        t.wait("the line editor at the first prompt", |o| reading(o, "B", 1));
         t.line("Write-Output ('OR'+'DER='+$global:ORDER)");
+        t.wait("the first command's end", |o| ended(o, 1));
         t.wait("the person's profile", |o| o.contains("ORDER=profile"));
-        t.wait("a prompt", |o| bs(o) >= 2);
+        t.wait("the line editor at the second prompt", |o| reading(o, "B", 2));
         t.line("false");
-        t.wait("a prompt", |o| bs(o) >= 3);
+        t.wait("the second command's end", |o| ended(o, 2));
+        t.wait("the line editor at the third prompt", |o| reading(o, "B", 3));
         t.line("");
-        t.wait("a prompt", |o| bs(o) >= 4);
+        t.wait("the line editor at the fourth prompt", |o| reading(o, "B", 4));
         t.line("Write-Output ('S'+'3')");
+        t.wait("the third command's end", |o| ended(o, 3));
         t.wait("S3", |o| o.contains("S3"));
-        t.wait("a prompt", |o| bs(o) >= 5);
+        t.wait("the line editor at the fifth prompt", |o| reading(o, "B", 5));
         let odd = home.join("dir é x");
         std::fs::create_dir_all(&odd).unwrap();
         t.line("Set-Location 'dir é x'");
+        t.wait("the fourth command's end", |o| ended(o, 4));
         let want = osc7_of(&odd);
         t.wait("the new folder", |o| folders(o).last() == Some(&want));
-        t.wait("a prompt", |o| bs(o) >= 6);
+        t.wait("the sixth prompt", |o| count(o, "B") >= 6);
         let out = t.text();
         let want_marks = ["A", "B", "C", "D0", "A", "B", "C", "D1", "A", "B", "A", "B", "C", "D0", "A", "B", "C", "D0", "A", "B"];
         let ps = t.processes();
@@ -1224,13 +1238,13 @@ mod tests {
         assert_eq!(t.shell_in_front(&p.argv), Some(false), "{ps}");
         drop(t);
 
-        // a prompt that already sends the marks: omher sends none of its own, and still the folder
-        std::fs::write(&profile, "function prompt { \"$([char]27)]133;A$([char]7)P> \" }\n").unwrap();
+        // a prompt that already sends the marks (`A` only): omher sends none of its own, and still the folder
+        std::fs::write(&profile, format!("{no_predictions}function prompt {{ \"$([char]27)]133;A$([char]7)P> \" }}\n")).unwrap();
         let mut t = Term::start(&p.argv, &env_for(&home, &p, &quiet), &home);
-        t.wait("first prompt", |o| !marks(o).is_empty() && !folders(o).is_empty());
+        t.wait("the line editor at the first prompt", |o| !folders(o).is_empty() && reading(o, "A", 1));
         t.line("Write-Output ('S'+'5')");
+        t.wait("the line editor at the second prompt", |o| folders(o).len() >= 2 && reading(o, "A", 2));
         t.wait("S5", |o| o.contains("S5"));
-        t.wait("a second prompt", |o| marks(o).len() >= 2 && folders(o).len() >= 2);
         let out = t.text();
         assert!(marks(&out).iter().all(|m| m == "A"), "{out:?}");
         drop(t);
