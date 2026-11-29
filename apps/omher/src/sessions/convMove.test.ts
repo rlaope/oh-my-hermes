@@ -13,7 +13,9 @@ const src = (p: string) => readFileSync(new URL(p, import.meta.url), "utf8").rep
 describe("Continue on another computer (rule 70)", () => {
   it("is offered for a Claude Code terminal row with its conversation id, with both switches on and a computer to go to", () => {
     expect(canMove(row, on)).toBe(true);
-    expect(canMove({ ...row, status: "exited" }, on)).toBe(true);
+    // only while its program runs: the shell ties the move to that running terminal
+    expect(canMove({ ...row, status: "exited" }, on)).toBe(false);
+    expect(canMove({ ...row, status: "starting" }, on)).toBe(false);
     // the switch, rule 68's switch, no connected computer, remote-only mode
     expect(canMove(row, { ...on, moveConv: false })).toBe(false);
     expect(canMove(row, { ...on, remoteTerms: false })).toBe(false);
@@ -48,7 +50,7 @@ describe("Continue on another computer (rule 70)", () => {
     expect(isConvId(ID.toUpperCase())).toBe(false);
     expect(isConvId("x'; reboot")).toBe(false);
     for (const ok of ["/Users/demo/web-app", "/home/demo/my project", "/srv/a'b"]) expect(isMoveFolder(ok), ok).toBe(true);
-    for (const bad of ["", "/", "rel/x", "C:\\Users\\demo", "/a/", "/a//b", "/a/../b", "/a/./b", "/a\nb", "/a\\b", `/${"a".repeat(1024)}`]) expect(isMoveFolder(bad), bad).toBe(false);
+    for (const bad of ["", "/", "rel/x", "/a!b", "C:\\Users\\demo", "/a/", "/a//b", "/a/../b", "/a/./b", "/a\nb", "/a\\b", `/${"a".repeat(1024)}`]) expect(isMoveFolder(bad), bad).toBe(false);
     expect(parseMoved({ conv: ID, cwd: "/Users/demo/web-app" })).toEqual({ conv: ID, cwd: "/Users/demo/web-app" });
     expect(parseMoved({ conv: ID, cwd: "relative" })).toBeUndefined();
     expect(parseMoved({ conv: "nope", cwd: "/w" })).toBeUndefined();
@@ -80,7 +82,9 @@ describe("Continue on another computer (rule 70)", () => {
     // none starts while omher quits or restarts to update (rules 36 and 69), and a row being moved is not kept
     expect(ss).toContain('if (sessionEnding()) return tr("cmove.ending");');
     expect(ss).toContain("if (!t || t.hostId === null || t.closed || t.held || r.status !== \"running\" || !isLinkId(r.linkId)) continue;");
-    expect(ss).toContain("sent = await host.moveSend(on, r.agentSession, accountOf(r), pty);");
+    // only the computer, the conversation and the row's running terminal go: the shell ties them (no account)
+    expect(ss).toContain("sent = await host.moveSend(on, r.agentSession, pty);");
+    expect(ss).toContain("if (pty === null) return tr(\"cmove.notRunning\");");
     // a failure leaves the row here ended (Restart continues it here); success closes it and opens the row there
     expect(ss).toContain('if (rec(id)) patchRec(id, { status: "exited", exitCode: null, error: tr("cmove.failedHere", { why }) });');
     expect(ss).toContain("startRemote(on, label, { conv: r.agentSession, cwd: sent.cwd }, title);");

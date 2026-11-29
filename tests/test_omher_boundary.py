@@ -4250,8 +4250,8 @@ class PastConversationsAreOnlyRead(unittest.TestCase):
             text,
         )
         self.assertIn(
-            "reads at most the first 256 KB (at most 200 lines) and the last 1 MB of a file, opens at most 20,000 files for"
-            " one listing, newest first, and stops once the list is full",
+            "reads at most the first 256 KB (at most 200 lines) and the last 1 MB of a file (except as rule 70 says), opens at"
+            " most 20,000 files for one listing, newest first, and stops once the list is full",
             text,
         )
         self.assertIn(
@@ -7406,21 +7406,39 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         "Settings › Terminal \"Continue on other computers\" (on by default, since nothing moves without the person's click"
         " and the dialog) turns it off;",
         "Only the person's own click starts it; no bot, setting or timer can, and one move runs at a time.",
-        "that the conversation's whole text, including anything pasted into it (keys, file contents), will be on that"
-        " computer,",
-        "and that the row here will be stopped;",
-        "refuses a link, a file outside that home, an empty file or one over 512 MiB (kasaterm's cap for one transcript),",
+        "that everything in the conversation will be on that computer (what the person typed or pasted, and everything Claude"
+        " Code read, ran or fetched in it: file contents, command output, web and MCP results, including any keys or"
+        " passwords that appeared there),",
+        "and that its file stays here, so continuing it here as well makes two separate conversations;",
+        "that terminal must be a Claude Code session this shell started itself with that id",
+        "a list that does not answer or does not show that session refusing too.",
+        "reads it whole (up to 512 MiB, twice: to hash it and to send it), refuses a link (the file, its project folder or"
+        " the projects folder),",
+        "no control character, `\\` or `!`, which a csh or tcsh login shell there reads as history even inside quotes,",
+        "neither `CLAUDE_CONFIG_DIR` nor `CLAUDE_CODE_PROJECT_DIR_NAME` is set there, `~/.claude/projects` is a folder"
+        " (Claude Code ran there) that is not a link and is the person's own (`[ -O ]`), and so is the project folder when"
+        " it is there,",
+        "omher's script writes nothing (what `claude --version` itself does there is Claude Code's, and is not documented),",
+        "then it runs Claude Code's list once more and refuses when it shows that conversation open in a process that"
+        " still runs, or does not answer.",
+        "and removes it again (`rmdir`, only while empty) when this copy made it and failed,",
+        "its reason also says that the conversation may now be on that computer, to look there before continuing it here,",
+        "never resumes the conversation twice while that tmux session lives;",
+        "that the row here will be stopped,",
+        "a file outside that home, an empty file or one over 512 MiB (kasaterm's cap for one transcript),",
         "the folder exists there at the same path (`pwd -P` gives it back:",
-        "a Claude Code there older than the version that wrote the conversation refuses too.",
-        "the shell stops that terminal's program as Close does (rule 11) and waits for it to end, at most 3 seconds more,"
-        " and copies nothing if it did not end;",
+        "a Claude Code there older than the version that wrote the conversation refuses too (advisory only: the `claude` the"
+        " row there finds through tmux's environment may be another one).",
+        "then stops that terminal's program as Close does (rule 11) and waits for it to end, at most 3 seconds more, and"
+        " copies nothing if it did not end or was not running;",
         "removes it unless its size and sha256 there are the ones made here, links it into place with `ln`, which refuses a"
         " name that exists, so no conversation file there is ever overwritten,",
         "Nothing on this computer is changed or deleted in any case.",
         "No move starts while omher is quitting or restarting to update (rules 36 and 69), when the shell starts no `ssh`"
         " either, and a row being moved is not one Restart to update keeps (its program is stopped);",
-        "`PATH=\"$PATH:$HOME/.local/bin:<rule 68's folders>\"; unset CLAUDE_CONFIG_DIR; cd -- '<folder>' || exit 1; claude"
-        " --resume <id>; exec \"${SHELL:-/bin/sh}\" -l`",
+        "`PATH=\"$PATH:$HOME/.local/bin:<rule 68's folders>\"; unset CLAUDE_CONFIG_DIR CLAUDE_CODE_PROJECT_DIR_NAME; cd --"
+        " '<folder>' || exit 1; claude --resume <id>; exec \"${SHELL:-/bin/sh}\" -l`",
+        "reads at most the first 256 KB (at most 200 lines) and the last 1 MB of a file (except as rule 70 says),",
         "only the checked id and the quoted folder vary,",
     )
     # the sentences of rules 17, 31 and 68 this rule made false, as they now read
@@ -7472,7 +7490,8 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
 
     def test_the_copy_writes_through_a_temporary_name_and_never_overwrites(self) -> None:
         copy = self._fn(self.rs, "pub fn copy_script(")
-        for part in ("umask 077", ".omher-part", "( set -C; cat > ", "sha256sum < ", "shasum -a 256 < ", "ln -- ", "trap 'rm -f -- ",
+        for part in ("umask 077", ".omher-part", "( set -C; cat > ", "sha256sum < ", "shasum -a 256 < ", "ln -- ", "trap 'fail {WRITE_FAILED}'",
+                     "rmdir -- ", "[ -O \\\"$p\\\" ]", "[ ! -L \\\"$s\\\" ]", "CLAUDE_CODE_PROJECT_DIR_NAME",
                      "if [ -e \\\"$f\\\" ] || [ -L \\\"$f\\\" ]; then exit {ALREADY_THERE}; fi;"):
             self.assertIn(part, copy, part)
         self.assertNotIn("mv ", copy)
@@ -7481,7 +7500,11 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
             self.assertNotIn(word, check, word)
         send = self._fn(self.rs, "pub fn send(")
         self.assertLess(send.index("Moving::take()?"), send.index("check(program"))
-        self.assertLess(send.index("sha256_of(open_plain(&here.file)?)?"), send.index("run(program, &host, port, &script, Some(file), wait)?"))
+        # the hash first, then rule 68's look, then the one stream; a failure once it streamed says it may be there now
+        order = ["sha256_of(open_plain(&here.file)?)?", "crate::rterm::looked(program, args, crate::rterm::LOOK_WAIT.min(wait))?",
+                 "match run_ssh(program, &args, Some(file), wait) {", "Err(e) if e == TIMED_OUT => return Err(may_be_there(&e)),",
+                 "if matches!(code, Some(255) | None) {", 'return Err(may_be_there("that computer did not confirm the copy"));']
+        self.assertEqual([send.index(x) for x in order], sorted(send.index(x) for x in order))
         # nothing on this computer is written or removed
         for word in ("fs::write", "remove_file", "remove_dir", "rename(", "create_dir", "File::create", "set_len"):
             self.assertNotIn(word, self.rs, word)
@@ -7509,26 +7532,40 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
 
     def test_the_start_is_rule_68s_script_with_claudes_own_resume(self) -> None:
         inner = self._fn(self.rs, "pub fn resume_inner(")
-        self.assertIn('"{path}; unset CLAUDE_CONFIG_DIR; cd -- {dir} || exit 1; claude --resume {id}; exec \\"${{SHELL:-/bin/sh}}\\" -l"', inner)
+        self.assertIn('"{path}; unset CLAUDE_CONFIG_DIR CLAUDE_CODE_PROJECT_DIR_NAME; cd -- {dir} || exit 1; claude --resume {id}; exec \\"${{SHELL:-/bin/sh}}\\" -l"', inner)
         cmd = self._fn(self.rs, "pub fn start_command(")
         self.assertIn('format!("exec tmux new-session -A -s {SESSION_PREFIX}{link} {}", sh_quote(&format!("sh -c {}", sh_quote(&inner))))', cmd)
         self.assertIn("crate::rterm::script(link, &tmux)", cmd)
 
     def test_the_page_sends_only_ids_an_account_and_a_terminal(self) -> None:
+        # only the computer, the conversation and the row's running terminal; the shell ties them (review M1)
         check = re.search(r"async fn move_check\((.*?)\) -> ", self.lib, re.S).group(1)
-        self.assertEqual({p.split(":")[0].strip() for p in check.split(",") if ":" in p}, {"shell", "on", "conv", "account"})
+        self.assertEqual({p.split(":")[0].strip() for p in check.split(",") if ":" in p}, {"shell", "on", "conv", "pty"})
         send = re.search(r"async fn move_send\((.*?)\) -> ", self.lib, re.S).group(1)
-        self.assertEqual({p.split(":")[0].strip() for p in send.split(",") if ":" in p}, {"shell", "on", "conv", "account", "pty"})
+        self.assertEqual({p.split(":")[0].strip() for p in send.split(",") if ":" in p}, {"shell", "on", "conv", "pty"})
+        cbody = self._fn(self.lib, "async fn move_check(")
+        self.assertIn("conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;", cbody)
         body = self._fn(self.lib, "async fn move_send(")
-        self.assertLess(body.index("sessions.close_wait(id, conv_move::STOP_WAIT)"), body.index("conv_move::send("))
-        self.assertIn("agent_state::listed_now().is_some_and(|l| l.contains(&conv.to_ascii_lowercase()))", body)
+        order = ["let listed = agent_state::list_now(&seen.home, &seen.account_env);",
+                 "conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;",
+                 "sessions.close_wait(pty, conv_move::STOP_WAIT)",
+                 "let after = agent_state::list_now(&seen.home, &seen.account_env);",
+                 "conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive)?;",
+                 "conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT)"]
+        self.assertEqual([body.index(x) for x in order], sorted(body.index(x) for x in order))
+        self.assertNotIn("listed_now", body)
+        # every "cannot tell" refuses
+        bound = self._fn(self.rs, "pub fn bound(")
+        self.assertIn("let listed = listed.ok_or(", bound)
+        self.assertIn("if mine.is_empty() {", bound)
+        self.assertIn("let listed = listed.ok_or(", self._fn(self.rs, "pub fn not_open("))
         start = self._fn(self.lib, "async fn rterm_start(")
         self.assertIn("conv_move::prepare(&ssh, &home, remote_active, &on, &link, &m.cwd, &m.conv, rterm::LOOK_WAIT)?", start)
         # the same `ssh` file as rule 68's rows, by its absolute path, for the check, the copy and the start there;
         # found before the row here is stopped
         self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", start)
         self.assertIn("conv_move::check(rterm::ssh_here()?.as_os_str(),", self._fn(self.lib, "async fn move_check("))
-        self.assertLess(body.index("let ssh = rterm::ssh_here()?;"), body.index("sessions.close_wait(id, conv_move::STOP_WAIT)"))
+        self.assertLess(body.index("let ssh = rterm::ssh_here()?;"), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
         self.assertIn("conv_move::send(ssh.as_os_str(),", body)
 
     def test_the_page_offers_it_behind_a_switch_on_the_persons_click_only(self) -> None:
@@ -7538,8 +7575,8 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertIn("  moveConv: true,\n", settings)
         self.assertIn("    moveConv: bool(o.moveConv, d.moveConv),\n", settings)
         host = read("sessions/host.ts")
-        self.assertIn('return invoke<MoveChecked>("move_check", { on, conv, account: account ?? null });', host)
-        self.assertIn('return invoke<MoveSent>("move_send", { on, conv, account: account ?? null, pty: pty ?? null });', host)
+        self.assertIn('return invoke<MoveChecked>("move_check", { on, conv, pty });', host)
+        self.assertIn('return invoke<MoveSent>("move_send", { on, conv, pty });', host)
         # only the dialog calls the move, and only the row menu opens the dialog
         callers = [p.relative_to(ui).as_posix() for p in ui.rglob("*.ts*") if ".test." not in p.name and ".moveTo(" in p.read_text(encoding="utf-8")]
         self.assertEqual(callers, ["sessions/MoveConv.tsx"])

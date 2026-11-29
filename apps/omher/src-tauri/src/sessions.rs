@@ -890,6 +890,15 @@ struct Live {
     /// was started by), so the shell's own prompt is told from a program that replaced it by `exec`
     /// ([`crate::fg::Probe::other`]).
     shell: Option<Arc<crate::fg::ShellProgram>>,
+    /// A TERMINALS Claude Code session: the conversation this shell started it with (its `--session-id` or `--resume`
+    /// id, [`recorded_conv`]), the one a move to another computer may name (rule 70). None for anything else.
+    conv: Option<String>,
+}
+
+/// The conversation a TERMINALS session of `agent_id` is started with, as [`terminal_args`] passes it: Claude Code's
+/// new `--session-id` or the id it `--resume`s, in lower case; None for another agent or no id.
+pub fn recorded_conv(agent_id: &str, new_session: Option<&str>, resume: Option<&str>) -> Option<String> {
+    (agent_id == "claude").then(|| new_session.or(resume)).flatten().filter(|c| is_uuid(c)).map(str::to_ascii_lowercase)
 }
 
 /// A Shell row's part in Program Resume: its link id, the record store, and whether to bring back its record now.
@@ -1108,7 +1117,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, shell: None });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, shell: None, conv: None });
         Ok(id)
     }
 
@@ -1150,7 +1159,19 @@ impl Sessions {
         // relay (`claude_hooks.rs`, rule 66)
         let host = crate::claude_usage::RelayHost::current();
         argv.extend(crate::claude_hooks::with_hooks(crate::claude_usage::terminal_args(agent_id, cwd, account_env, &host), agent_id, hooks, &host));
-        self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)
+        let id = self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)?;
+        // what this session's Claude Code holds, as this shell started it (rule 70's tie)
+        if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
+            l.conv = recorded_conv(agent_id, new_session, resume);
+        }
+        Ok(id)
+    }
+
+    /// The conversation this shell started session `id`'s Claude Code with ([`recorded_conv`]), while it runs; None for
+    /// a session it did not start that way (another agent, a Shell row, a row kept across an update) or one that ended.
+    pub fn claude_conv(&self, id: u32) -> Option<String> {
+        let g = self.live.lock().unwrap();
+        g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst)).and_then(|l| l.conv.clone())
     }
 
     /// The conversation the Codex in the foreground of session `id` holds open ([`crate::fg::codex_conversation`]), in
@@ -1389,9 +1410,10 @@ impl Sessions {
 
     /// Stop session `id` as [`Self::close`] does (the same signals and grace) and wait for its program to end, up to
     /// `more` after that grace: a conversation moving to another computer (rule 70) is read only once its CLI is gone.
-    /// True when it ended (or was not running); false when it is still there.
+    /// True when it ended; false when it is still there, or when no such session ran (nothing was stopped: the move,
+    /// which asked for this one, is refused).
     pub fn close_wait(&self, id: u32, more: Duration) -> bool {
-        let Some(s) = self.live.lock().unwrap().remove(&id) else { return true };
+        let Some(s) = self.live.lock().unwrap().remove(&id) else { return false };
         if let Some(r) = &s.resume {
             r.closed();
         }
@@ -1570,7 +1592,7 @@ impl Sessions {
         }
         let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(crate::keep::PidKiller(pid));
         let shell = row.shell.map(|s| Arc::new(crate::fg::ShellProgram { path: PathBuf::from(s.path), name: s.name }));
-        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, shell });
+        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, shell, conv: None });
         Ok(id)
     }
 
