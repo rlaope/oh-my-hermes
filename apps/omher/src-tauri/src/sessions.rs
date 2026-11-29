@@ -1387,6 +1387,23 @@ impl Sessions {
         }
     }
 
+    /// Stop session `id` as [`Self::close`] does (the same signals and grace) and wait for its program to end, up to
+    /// `more` after that grace: a conversation moving to another computer (rule 70) is read only once its CLI is gone.
+    /// True when it ended (or was not running); false when it is still there.
+    pub fn close_wait(&self, id: u32, more: Duration) -> bool {
+        let Some(s) = self.live.lock().unwrap().remove(&id) else { return true };
+        if let Some(r) = &s.resume {
+            r.closed();
+        }
+        let exited = Arc::clone(&s.exited);
+        stop(s, Duration::from_millis(1500));
+        let until = Instant::now() + more;
+        while !exited.load(Ordering::SeqCst) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(25));
+        }
+        exited.load(Ordering::SeqCst)
+    }
+
     /// Stop every session now (the app is quitting).
     pub fn close_all(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();

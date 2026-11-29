@@ -32,6 +32,7 @@ mod remote;
 mod report;
 mod run_mark;
 mod rterm;
+mod conv_move;
 mod session_end;
 mod session_files;
 mod sessions;
@@ -473,14 +474,18 @@ async fn shell_start(
 /// and port come from omher's own checked files. No foreground watch: nothing omher reads from a local terminal's
 /// program applies to it. Written, acknowledged, resized and closed with the `session_*` commands like any other.
 #[tauri::command]
-async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u16, rows: u16, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, String> {
+async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u16, rows: u16, moved: Option<MovedConv>, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, String> {
     let sessions = shell.sessions.clone();
     let remote_active = shell.remote.active();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         // one `ssh`, by its absolute path, for the look and the start (rterm::ssh_here)
         let ssh = rterm::ssh_here()?.into_os_string();
-        let args = rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?;
+        // a conversation moved there (rule 70): the same argv, whose tmux runs Claude Code's own resume in its folder
+        let args = match moved {
+            Some(m) => conv_move::prepare(&ssh, &home, remote_active, &on, &link, &m.cwd, &m.conv, rterm::LOOK_WAIT)?,
+            None => rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?,
+        };
         let argv: Vec<std::ffi::OsString> = std::iter::once(ssh).chain(args.into_iter().map(Into::into)).collect();
         sessions.spawn(argv, &home, None, &[], cols, rows, move |ev| match ev {
             Output::Data(b) => {
@@ -490,6 +495,57 @@ async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u1
                 let _ = on_exit.send(code);
             }
         })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A row's moved conversation (rule 70): its Claude Code id and the folder it runs in there, both checked again by
+/// conv_move.rs before they are put into the remote command.
+#[derive(serde::Deserialize)]
+struct MovedConv {
+    conv: String,
+    cwd: String,
+}
+
+/// Continue on <computer> (rule 70), before the dialog offers Move: the conversation's file in the Claude home of the
+/// row's account, then one read-only `ssh` that checks that computer (conv_move.rs `check`). Writes nothing anywhere.
+#[tauri::command]
+async fn move_check(shell: State<'_, Shell>, on: String, conv: String, account: Option<String>) -> Result<conv_move::Checked, String> {
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = past_home("claude", account.as_deref())?;
+        // the same `ssh`, by its absolute path, as a terminal row there (rterm::ssh_here)
+        conv_move::check(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &root, &conv, conv_move::CHECK_WAIT)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Move, after the person confirmed the dialog (rule 70): the row's program (`pty`, when it still runs) is stopped as
+/// Close stops it and waited for, so its file is complete and no two computers continue it; a conversation Claude
+/// Code's own list still shows running elsewhere on this computer is refused; then the file is copied and checked
+/// there (conv_move.rs `send`). Nothing here is deleted.
+#[tauri::command]
+async fn move_send(shell: State<'_, Shell>, on: String, conv: String, account: Option<String>, pty: Option<u32>) -> Result<conv_move::Sent, String> {
+    let sessions = shell.sessions.clone();
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || {
+        let root = past_home("claude", account.as_deref())?;
+        let ssh = rterm::ssh_here()?;
+        match pty {
+            Some(id) => {
+                if !sessions.close_wait(id, conv_move::STOP_WAIT) {
+                    return Err("Claude Code here did not stop, so its conversation was not moved".into());
+                }
+            }
+            None => {
+                if agent_state::listed_now().is_some_and(|l| l.contains(&conv.to_ascii_lowercase())) {
+                    return Err("this conversation is open in another terminal on this computer; close it there first".into());
+                }
+            }
+        }
+        conv_move::send(ssh.as_os_str(), &user_home()?, remote_active, &on, &root, &conv, conv_move::COPY_WAIT)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -1494,6 +1550,8 @@ pub fn run() {
             shells_available,
             rterm_start,
             rterm_end,
+            move_check,
+            move_send,
             session_write,
             session_ack,
             session_resize,

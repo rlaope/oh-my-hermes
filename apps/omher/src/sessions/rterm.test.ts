@@ -90,7 +90,8 @@ describe("what a row on another computer does and does not do", () => {
   it("has no file links, ports, foreground watch or account, and its start sends only where, the link and a size", () => {
     const ss = src("./sessions.ts");
     expect(ss).toContain("return r && !isRemote(r) && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;");
-    expect(ss).toContain("hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit);");
+    // and, for a row rule 70 opened, its moved conversation's id and folder
+    expect(ss).toContain("hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit, r.moved);");
     expect(ss).toContain("      if (!remote)\n        fgOff.set(id, onSessionFg(hostId,");
     expect(ss).toContain("if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;");
     expect(src("./SessionsSection.tsx")).toContain('const ports = useRowPorts(rec.id, rec.status === "running" && !remoteRow);');
