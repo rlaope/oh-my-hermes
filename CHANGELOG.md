@@ -99,7 +99,8 @@ All notable changes will be documented here.
   question, a bot's request to type into a terminal), sessions with work in the background, and a Shell that runs a
   command (a build in a plain shell counts; Claude Code or Codex sitting idle at its own prompt does not), in one line
   ("Working: claude in api/ and 2 more") with how they come back. It looks again every 2 seconds while open. While
-  anything is named the button reads "Restart anyway" in amber; with nothing named the prompt is as before. Ideas from
+  anything is named the button reads "Restart anyway" in amber, and keeps it until the prompt closes, so it never
+  changes under the pointer; with nothing named the prompt is as before. Ideas from
   2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sidebar/restartRisk.ts`,
   `apps/omher/src-tauri/src/fg.rs`)
 

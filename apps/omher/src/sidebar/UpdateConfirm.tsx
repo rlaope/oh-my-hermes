@@ -1,7 +1,8 @@
 // The Update button's confirm: a small dialog over the app that says omher will restart and that chats, panels and
 // sessions pick up where they were, names the work a restart would break (restartRisk.ts: agents working or waiting
 // on the person, background work, a command a Shell runs; measured again every RISK_EVERY_MS while it is open), and
-// installs only on "Update and restart", which reads "Restart anyway" in the warning style while anything is named.
+// installs only on "Update and restart", which reads "Restart anyway" in the warning style once anything was named
+// while it is open (and keeps it until it closes, so the button never changes under the pointer).
 // Keyboard: focus starts on the primary button, Tab and Shift+Tab stay inside, Esc or Cancel closes and gives the
 // focus back to the Update button.
 import { useEffect, useRef, useState } from "react";
@@ -46,7 +47,12 @@ export function UpdateConfirm({ version, onCancel, onConfirm }: { version: strin
     }), RISK_EVERY_MS);
     return () => clearInterval(id);
   }, []);
-  const warn = risk.risks.length > 0;
+  const named = risk.risks.length > 0;
+  // once the warning has shown, the button keeps it while the dialog is open: a look 2 s later must not swap the
+  // primary button's words under the pointer (the list above it still follows what runs)
+  const warned = useRef(false);
+  if (named) warned.current = true;
+  const warn = warned.current;
   const primary = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     primary.current?.focus();
@@ -105,7 +111,7 @@ export function UpdateConfirm({ version, onCancel, onConfirm }: { version: strin
         </h2>
         <div id="upd-dlg-b" className="upd-dlg-b">
           <p>{t("update.body")}</p>
-          {warn && (
+          {named && (
             <p className="upd-dlg-risk" data-testid="update-risk" title={risk.risks.map(riskName).join("\n")}>
               {risk.line}
             </p>

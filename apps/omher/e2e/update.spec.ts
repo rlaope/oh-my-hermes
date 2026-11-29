@@ -479,9 +479,17 @@ test("the confirm names only work a restart would break, measured again while it
   }, pty);
   await expect(risk).toHaveText(/^Working: claude in api\/ and 1 more\./, { timeout: 4_000 });
   await steady;
-  // both stop: the plain confirm again
+  // both stop: the list goes, but the button keeps its warning while the dialog is open, so it never changes under
+  // the pointer
   await fg(shell, null, false);
   await expect(risk).toHaveCount(0, { timeout: 6_000 });
+  await page.waitForTimeout(2_500); // one more look
+  await expect(go).toHaveText("Restart anyway");
+  await expect(go).toHaveClass(/\bwarn\b/);
+  // opened again with nothing running: the plain confirm
+  await page.getByTestId("update-cancel").click();
+  await btn.click();
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
   await expect(go).toHaveText("Update and restart");
   expect(await calls(page)).toEqual(["check", "download"]);
 });
