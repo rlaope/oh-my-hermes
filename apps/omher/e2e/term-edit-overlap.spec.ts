@@ -1,4 +1,4 @@
-// Two TERMINALS agents editing the same file (mock host; editOverlap.ts, rule 64): the test tells the mock shell which
+// Two TERMINALS agents editing the same file (mock host; editOverlap.ts, rule 63): the test tells the mock shell which
 // files each row's CLI edited (`tail.edits` in `__omherMockAgentFacts`, sent back only when the page asks for them), and
 // within a poll both rows show the amber mark with the file and the other row in its hover, Needs you lists the pair
 // once with Focus for each row and Dismiss, the same relative file in another worktree is no overlap, a dismissed pair

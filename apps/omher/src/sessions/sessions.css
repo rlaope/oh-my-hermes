@@ -392,6 +392,16 @@ body.side-resizing * {
 .ss-past-said {
   white-space: nowrap;
 }
+/* open now: a quiet "Running" after the title; one running elsewhere cannot be picked */
+.ss-past-run {
+  flex: none;
+  font-size: 11px;
+  color: var(--ok, var(--muted));
+}
+.ss-past-away {
+  cursor: default;
+  opacity: 0.7;
+}
 /* This folder / All folders: two quiet segments; the one shown is raised */
 .ss-past-scope {
   display: flex;
@@ -1911,7 +1921,7 @@ body.split-dragging .xterm {
   white-space: nowrap;
   overflow: hidden;
 }
-/* its agent edited a file another row's agent edited too (rule 64): a small amber diamond, the files in its hover */
+/* its agent edited a file another row's agent edited too (rule 63): a small amber diamond, the files in its hover */
 .tr-overlap {
   flex: none;
   align-self: center;

@@ -27,6 +27,7 @@ mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
+mod run_mark;
 mod session_end;
 mod session_files;
 mod sessions;
@@ -958,7 +959,10 @@ fn past_home_in(home: &std::path::Path, agent: &str, account: Option<&str>, var:
 /// `all`, read-only (rule 30).
 #[tauri::command]
 async fn past_chats_list(agent: String, cwds: Vec<String>, all: bool) -> Result<Vec<past_chats::PastChat>, String> {
-    tauri::async_runtime::spawn_blocking(move || past_chats::list(&past_home(&agent, None)?, &agent, &cwds, all)).await.map_err(|e| e.to_string())?
+    let mut rows = tauri::async_runtime::spawn_blocking(move || past_chats::list(&past_home(&agent, None)?, &agent, &cwds, all)).await.map_err(|e| e.to_string())??;
+    // what is open now, from rule 58's last answer of Claude Code's own list: nothing is run for it
+    past_chats::mark_running(&mut rows, agent_state::listed_now().as_ref());
+    Ok(rows)
 }
 
 /// The conversation the Codex in the foreground of TERMINALS session `id` holds open, for the session to continue
@@ -1447,6 +1451,8 @@ pub fn run() {
             session_end::session_end_saved
         ])
         .setup(|app| {
+            // whether the last run ended cleanly, before the window whose page is told (run_mark.rs)
+            run_mark::launched(user_home().ok());
             // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
             window_state::make_main(app.handle(), user_home().ok())?;
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
@@ -1574,6 +1580,8 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
     if let Ok(home) = user_home() {
         let _ = term_share::prune(&home, &[]);
     }
+    // an orderly end: the next launch restores as before, with no question (run_mark.rs)
+    run_mark::ended_cleanly();
 }
 
 #[cfg(test)]

@@ -318,6 +318,8 @@ fn arm<R: Runtime>(app: &AppHandle<R>, cause: Cause, stop_bridge: bool) {
 /// error mode is the default again and the page saves once.
 fn resumed<R: Runtime>(app: &AppHandle<R>) {
     quiet_errors(false);
+    // omher runs on: it says so again for the next launch (run_mark.rs)
+    crate::run_mark::running_again();
     if let Some(shell) = app.try_state::<crate::Shell>() {
         shell.bridge.end_cleared();
     }
@@ -341,7 +343,9 @@ pub fn on_action<R: Runtime>(app: &AppHandle<R>, action: Action) {
         Action::SaveThenEnd => {
             // the gate first, so nothing starts while the page saves; the page stops its own saves before this one
             arm(app, Cause::Os, false);
-            if !save_now(app) {
+            if save_now(app) {
+                crate::run_mark::ended_cleanly();
+            } else {
                 eprintln!("omher: the page did not save within {} s of the session end", SAVE_WAIT.as_secs());
             }
             // Windows ends the bridge anyway; stopped now, its Python starts no git or hermes in the gap

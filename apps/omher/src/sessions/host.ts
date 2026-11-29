@@ -44,7 +44,8 @@ export type ChatEvent = { event: string; [k: string]: unknown };
  *  continued here. `at`: last change, seconds since the epoch. `named`: the title is a name, not the first words.
  *  `fork`: a Codex fork, the title of the listed conversation it came from (empty when that one is not listed); none
  *  when it is not a fork. `last`: the last thing the person or the agent said in it, one line; none when the end of
- *  its file holds no such line. */
+ *  its file holds no such line. `running`: Claude Code's own list of its running sessions held it at the shell's last
+ *  read of that list (rule 58's answer; none when there was no answer or it was not there). */
 export interface PastChat {
   agent: "claude" | "codex";
   id: string;
@@ -54,6 +55,7 @@ export interface PastChat {
   at: number;
   fork?: string | null;
   last?: PastMsg | null;
+  running?: boolean;
 }
 
 /** Whether a conversation's file is where its CLI looks for it (`conversation_state`). */

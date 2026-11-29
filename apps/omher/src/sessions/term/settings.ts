@@ -92,7 +92,7 @@ export interface TermSettings {
    *  BOUNDARY rule 61). Off: nothing is looked at or read; the header keeps the branch from `.git/HEAD`. On by default. */
   folderGit: boolean;
   /** Two TERMINALS rows' Claude Code or Codex editing the same file within 10 minutes mark both rows and list the pair
-   *  in Needs you (editOverlap.ts, rule 64). Off: the shell takes no edited path from the tails at all. On by default. */
+   *  in Needs you (editOverlap.ts, rule 63). Off: the shell takes no edited path from the tails at all. On by default. */
   overlapWarn: boolean;
 }
 

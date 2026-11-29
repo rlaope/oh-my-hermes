@@ -24,6 +24,7 @@ import { ForwardAsk } from "../peers/ForwardAsk";
 import { useServerMode } from "./remote";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
+import { RestorePicker } from "./RestorePicker";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
 const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ default: m.SessionView })));
@@ -101,6 +102,8 @@ export function App() {
         )}
         <TermMenu />
         <ForwardAsk />
+        {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
+        <RestorePicker />
       </main>
       {/* inert while closed: the off-screen panel takes no focus and no clicks */}
       <aside className="details" aria-hidden={!panelOpen} inert={!panelOpen} data-testid="details">

@@ -42,6 +42,7 @@ import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
 import { getHost, type PastChat } from "./host";
 import { getSessions, useSessions } from "./sessions";
 import { pickTitle } from "./titles";
+import { pastRunning } from "./pastRunning";
 import { onOpenNewSessionMenu, openNewSessionMenu, useShells } from "./newMenu";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { TermLinkGone } from "./termLinkOpen";
@@ -735,18 +736,25 @@ function PastList({ agent, folder, onBack, onPick }: { agent: PastAgent; folder:
           {shown.map((c) => {
             const said = pastSaid(c);
             const fork = pastFork(c);
+            // open now: in a TERMINALS row here (picking it opens that row), or elsewhere (it cannot be opened twice)
+            const run = pastRunning(c, ss.list, ss.agents);
+            const runLine = run?.where === "here" ? t("ss.past.runHere", { name: run.name }) : run ? t("ss.past.runElsewhere") : "";
+            const runShort = run?.where === "elsewhere" ? t("ss.past.runAway") : runLine;
             return (
               <button
                 key={c.id}
                 type="button"
                 role="menuitem"
-                className="ss-item ss-past-row"
-                title={[c.title, fork, said, c.cwd].filter(Boolean).join("\n")}
+                className={`ss-item ss-past-row${run?.where === "elsewhere" ? " ss-past-away" : ""}`}
+                aria-disabled={run?.where === "elsewhere" || undefined}
+                title={[c.title, fork, runLine, said, c.cwd].filter(Boolean).join("\n")}
                 onClick={() => {
+                  if (run?.where === "elsewhere") return;
                   onPick();
                   getSessions().continuePast(c);
                 }}
                 data-testid={`session-past-row-${c.id}`}
+                data-running={run?.where}
               >
                 <span className="ss-n ss-n-as">
                   <span className="ss-head">
@@ -756,11 +764,22 @@ function PastList({ agent, folder, onBack, onPick }: { agent: PastAgent; folder:
                         {fork}
                       </span>
                     )}
+                    {run && (
+                      <span className="ss-past-run" data-testid="session-past-running">
+                        {t("ss.past.running")}
+                      </span>
+                    )}
                   </span>
-                  {said && (
-                    <span className="ss-as ss-past-said" data-testid="session-past-said">
-                      {said}
+                  {run ? (
+                    <span className="ss-as ss-past-said" data-testid="session-past-where">
+                      {runShort}
                     </span>
+                  ) : (
+                    said && (
+                      <span className="ss-as ss-past-said" data-testid="session-past-said">
+                        {said}
+                      </span>
+                    )
                   )}
                   <span className="ss-as">
                     {tildePath(c.cwd, ss.home)} · {ageOf(c.at)}
@@ -1673,7 +1692,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       </span>
       {/* line 2, muted: the CLI, then what it last printed (else the title it set) */}
       <span className="tr-sub" data-testid="term-meta" title={activity.line || undefined}>
-        {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 64) */}
+        {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 63) */}
         {live && <TermOverlapMark id={rec.id} agents={agents} />}
         <span className="tr-cli">{activity.cli}</span>
         {movedTo && (

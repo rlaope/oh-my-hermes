@@ -1,4 +1,4 @@
-// The same-file warning (rule 64): paths made absolute against the row's folder and compared by `pathKey`; two rows
+// The same-file warning (rule 63): paths made absolute against the row's folder and compared by `pathKey`; two rows
 // overlap only on the same path within the window while both run; two worktrees of one repository never do; a
 // dismissed pair stays quiet for its files and comes back for a new one; three rows on one file are three pairs,
 // capped; the setting off clears everything at once.

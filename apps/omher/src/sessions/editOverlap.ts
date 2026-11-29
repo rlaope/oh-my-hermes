@@ -1,4 +1,4 @@
-// Two TERMINALS agents editing the same file (BOUNDARY rule 64). Two Claude Code or Codex rows working in one
+// Two TERMINALS agents editing the same file (BOUNDARY rule 63). Two Claude Code or Codex rows working in one
 // repository sometimes edit one file minutes apart and overwrite each other's work. The shell already reads each row's
 // conversation tail (agentState.ts, rule 58); from the same lines it gives the files the CLI edited, as paths and the
 // time of each edit (agent_state.rs `claude_edits`, `codex_edits`). This keeps them per row and warns when two rows

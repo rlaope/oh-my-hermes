@@ -4,6 +4,29 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: after a crash, you choose which terminals come back.** omher used to restore every saved TERMINALS row at
+  launch, so after a crash it could bring back the very row that caused it and resume agents unattended. Now omher
+  notes that it is running in one small file (`~/.omher/running.json`, owner-only, the version and start time only)
+  and removes it on every orderly end: the tray's Quit, ⌘Q, the window close that quits, Restart to update, a macOS
+  logout and Windows' session end once the page has saved. A launch that still finds it (a crash, a kill, a power
+  loss; on Linux also a logout that ends omher by `SIGTERM`) opens with nothing restored and one card listing the saved
+  rows by folder, each with its program, name, whether it continues a conversation, starts again or comes back paused,
+  and when its terminal last printed. Restore selected and Restore all bring rows back exactly as a clean start does;
+  Start fresh brings none back and keeps their history for the close undo window, with Undo; Decide later (Esc) leaves
+  the card in Needs you and asks again at the next start, restoring and removing nothing meanwhile. The keyboard
+  drives it (arrows, Space, Enter, Esc). Two unclean ends within ten minutes tick nothing by default and the card says
+  so; an update in between is named. A damaged or unreadable mark counts as a clean end, so a doubt never puts up the
+  card, and a clean quit restores as before. Idea from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/run_mark.rs`, `apps/omher/src/app/restoreAsk.ts`)
+
+- **omher: Continue a conversation marks what is running now.** In the TERMINALS + menu's list of past
+  conversations, one open right now reads "Running" with where it runs: in a TERMINALS row of this omher (picking it
+  opens that row, as before), or, for Claude Code, in another terminal on this computer, as Claude Code's own list of
+  its sessions said at omher's last read of it. That read is the one rows already make (`claude agents --json`);
+  nothing new is run for the mark, and with no recent answer nothing is said. A conversation running elsewhere cannot
+  be picked, since it cannot be open twice. (`docs/OMHER-BOUNDARY.md` rules 30 and 58;
+  `apps/omher/src/sessions/pastRunning.ts`)
+
 - **omher: file paths in a terminal open on Cmd+click.** A path a program prints in a TERMINALS row or the bottom
   panel (`/abs/x.txt`, `~/notes/plan.md`, `src/app.ts` against the folder the shell last reported, with `:12`,
   `:12:4`, `(12,4)` or Python's `", line 12"` after it, a quoted path with spaces) is underlined on hover once the
@@ -66,7 +89,7 @@ All notable changes will be documented here.
   row and Dismiss; a dismissed pair comes back only for a new file. The same relative file in two worktrees is two
   files and no warning. Nothing is typed, paused or blocked, no sound plays, and the paths stay in memory (32 per row,
   10 minutes). Settings › Terminal "Warn when agents edit the same file" turns it off. Idea from 2rami/kasaterm (MIT),
-  code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 64; `apps/omher/src-tauri/src/agent_state.rs`,
+  code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 63; `apps/omher/src-tauri/src/agent_state.rs`,
   `apps/omher/src/sessions/editOverlap.ts`)
 
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used

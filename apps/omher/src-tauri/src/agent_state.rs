@@ -20,7 +20,7 @@
 //! kind of source 1, and of source 2 the turn's state, an error's kind and its text (at most [`REASON_MAX`]
 //! characters, so a limit's reset time survives), whether a question waits, the model name and the file's mtime.
 //!
-//! When the page asks for them (`Ask::edits`, Settings › Terminal "Warn when agents edit the same file", rule 64), the
+//! When the page asks for them (`Ask::edits`, Settings › Terminal "Warn when agents edit the same file", rule 63), the
 //! same lines of the same window also give the files the CLI edited, as paths and times only ([`claude_edits`],
 //! [`codex_edits`]): the page compares them across rows (`src/sessions/editOverlap.ts`). Nothing more is read for
 //! them, and with the setting off none is taken.
@@ -52,7 +52,7 @@ pub const REASON_MAX: usize = 120;
 const MISS_WAIT: Duration = Duration::from_secs(10);
 /// Rows one ask may name.
 const ASKS_MAX: usize = 64;
-/// Edited files one tail gives, the latest (the page keeps as many per row, rule 64).
+/// Edited files one tail gives, the latest (the page keeps as many per row, rule 63).
 pub const EDITS_MAX: usize = 32;
 /// Characters of an edited file's path; a longer one is not taken.
 pub const EDIT_PATH_MAX: usize = 1024;
@@ -647,7 +647,7 @@ pub struct Ask {
     /// Whether Claude Code's list may be asked (the page says no while it is hidden with nothing to show).
     #[serde(default)]
     pub list: bool,
-    /// Whether the tail also gives the files edited (Settings › Terminal, rule 64; off: none is taken).
+    /// Whether the tail also gives the files edited (Settings › Terminal, rule 63; off: none is taken).
     #[serde(default)]
     pub edits: bool,
 }
@@ -731,6 +731,18 @@ fn list_with(home: &Path, run: impl FnOnce() -> Option<Vec<Listed>>) -> Option<A
     m.lists.retain(|_, (at, _)| at.elapsed() < LIST_KEEP * 4);
     m.lists.insert(home.to_path_buf(), (Instant::now(), got.clone()));
     got
+}
+
+/// The conversations Claude Code's own list held at its last answer, in every Claude home a row asked for, when that
+/// answer is at most `LIST_KEEP * 4` old (as long as the memo keeps it); `None` when there is none. It reads the memo
+/// only: nothing is run for it (rule 30's list marks what is open now with it).
+pub fn listed_now() -> Option<std::collections::HashSet<String>> {
+    let m = memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fresh: Vec<&Arc<Vec<Listed>>> = m.lists.values().filter(|(at, _)| at.elapsed() < LIST_KEEP * 4).filter_map(|(_, got)| got.as_ref()).collect();
+    if fresh.is_empty() {
+        return None;
+    }
+    Some(fresh.iter().flat_map(|l| l.iter().map(|x| x.session_id.clone())).collect())
 }
 
 /// The tail of `agent`'s conversation `id` in `home`, read again only when the file's size or mtime changed (or the
@@ -1096,6 +1108,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
+    /// Rule 30's running mark takes the last answer and runs nothing: a conversation in a fresh answer is listed.
+    #[test]
+    fn the_last_answer_names_what_is_open_now_and_asking_runs_nothing() {
+        let home = scratch("listed-now");
+        let id = "0f0f0f0f-1111-4222-8333-444444444444";
+        list_with(&home, || Some(vec![Listed { session_id: id.into(), pid: Some(7), status: "idle", waiting_for: None }]));
+        assert!(listed_now().is_some_and(|ids| ids.contains(id)));
+        let src = include_str!("agent_state.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn listed_now()").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        for runs in ["list_for(", "list_with(", "run_list(", "launch_for("] {
+            assert!(!body.contains(runs), "{runs}");
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
     /// A FIFO put where the conversation file was found (a same-user process swapping it after the look) is never
     /// waited on: the open does not block and the open handle must be a regular file.
     #[cfg(unix)]
@@ -1116,7 +1144,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    // ---- rule 64: the files edited, from the same tail lines ----------------------------------------------------
+    // ---- rule 63: the files edited, from the same tail lines ----------------------------------------------------
 
     const T0: &str = "2026-11-29T10:00:00.000Z";
     const T1: &str = "2026-11-29T10:01:00.000Z";
