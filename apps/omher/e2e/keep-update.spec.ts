@@ -31,9 +31,12 @@ const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getIte
 const linkOf = async (page: Page, id: string) => ((await saved(page))?.sessions ?? []).find((s: { id: string }) => s.id === id)?.linkId as string;
 const keepRows = (page: Page) => page.evaluate(() => (window as unknown as { __omherSessions: { keepRows(): [number, string][] } }).__omherSessions.keepRows());
 
-/** Open omher; after a reload with `kept` set in this tab's storage, the shell says those link ids came back (with
+/** Open omher as a page of `platform` (a Mac unless said); after a reload with `kept` set in this tab's storage, the shell says those link ids came back (with
  *  what each printed meanwhile), as its initialization script does after Restart to update. */
-async function open(page: Page) {
+async function open(page: Page, platform = "MacIntel") {
+  // the keeper runs on macOS only (keep.rs `supported`, kept.ts `keepSupported`): each case says which system's page it
+  // is, whatever computer runs the test (CI's Chromium runs on Linux)
+  await page.addInitScript((p) => Object.defineProperty(navigator, "platform", { configurable: true, get: () => p }), platform);
   await page.addInitScript((folder) => {
     if (!sessionStorage.getItem("__kept")) {
       for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.termpanel.tabs", "__omherMockHistory", "omher.term", "__omherMockResume", "omher.restore.ask"]) localStorage.removeItem(k);
@@ -303,3 +306,27 @@ test("a reload after the attach: the same ids are refused this time, and the row
   const status = await page.evaluate((x) => (window as unknown as { __omherSessions: { getState(): { list: Rec[] } } }).__omherSessions.getState().list.find((r) => r.id === x)?.status, claude);
   expect(status).not.toBe("failed");
 });
+
+for (const platform of ["Linux x86_64", "Win32"]) {
+  test(`on ${platform} nothing is kept: no Settings row, no row named to keep, and the prompt warns as before`, async ({ page }) => {
+    await updateHost(page);
+    await open(page, platform);
+    const id = await newTerm(page, "shell");
+    await page.evaluate(async (i) => (await import("/src/sessions/termActivity.ts")).termActs.patch(i, { fgOther: true }), id);
+    expect(await keepRows(page)).toEqual([]);
+    await page.getByTestId("nav-settings").click();
+    await page.getByTestId("settings-nav-terminal").click();
+    await expect(page.getByTestId("term-remote-terms-row")).toBeVisible();
+    await expect(page.getByTestId("term-keep-update-row")).toHaveCount(0);
+    await page.getByTestId("update-btn").click();
+    await page.getByTestId("update-download").click();
+    await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+    await page.getByTestId("update-btn").click();
+    await expect(page.getByTestId("update-risk")).toContainText("a command in web-app/");
+    await expect(page.getByTestId("update-keeps")).toHaveCount(0);
+    await expect(page.getByTestId("update-go")).toHaveText("Restart anyway");
+    await page.getByTestId("update-go").click();
+    await expect(page.getByTestId("update-progress")).toBeVisible();
+    await expect(page.getByTestId("update-held")).toHaveCount(0);
+  });
+}
