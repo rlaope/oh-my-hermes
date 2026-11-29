@@ -2315,6 +2315,7 @@ export const zh: Record<Key, string> = {
   "upd.found": "omher {version} 已发布",
   "upd.foundBody": "现在就可以下载。只有在重启或退出 omher 时才会安装。",
   "upd.manualBody": "此 omher 无法自行更新，请从发布页面安装新版本。",
+  "upd.moveBody": "omher 正从磁盘映像或只读文件夹运行，无法自行更新。请将 omher 移到“应用程序”文件夹，从那里打开后再更新。",
   "upd.installFailed": "omher 无法安装 {version}：{reason}",
   "upd.download": "下载",
   "upd.skip": "跳过此版本",

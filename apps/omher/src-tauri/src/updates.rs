@@ -1,21 +1,28 @@
 //! A downloaded update the shell holds until the person takes it (BOUNDARY rule 20). The page still asks Tauri's
-//! updater for the update (`check`, the plugin's own command, against the one fixed `latest.json`); the shell then
-//! downloads that same update through the plugin's `Update::download`, which verifies the signature against the
-//! pinned key before it hands the bytes back, and keeps the verified bytes in memory, never on disk. Nothing is
-//! installed until the person asks:
+//! updater for the update (`check`, the plugin's own command, against the one fixed `latest.json`; the page's
+//! capability allows that command only, so page script can neither download nor install through the plugin); the
+//! shell then downloads that same update through the plugin's `Update::download`, which verifies the signature
+//! against the pinned key before it hands the bytes back, and keeps the verified bytes in memory, never on disk. The
+//! install takes no handle from the page: it installs only the bytes the shell holds. Nothing is installed until the
+//! person asks:
 //!
-//! - **Restart to update** (`update_install`): on macOS and Linux the plugin installs and the page relaunches. On
+//! - **Restart to update** (`update_install`): first what the tray's Quit does, on every system
+//!   (`session_end::quit_and_save`: nothing new starts, the page is told and saves the resume snapshot and the
+//!   terminal history once, at most 3 s). Then on macOS and Linux the plugin installs and the page relaunches. On
 //!   Windows the plugin's install starts the installer and ends the process inside the same call
 //!   (`std::process::exit(0)`, after its own `on_before_exit` hook, which only clears Tauri's resource tables), so
 //!   nothing after it runs: the shell first does what a quit does (the window's frame, then `crate::quit_cleanup`:
-//!   every pty, the chats, the peers and the bridge) and the page saved what is open before it asked.
+//!   every pty, the chats, the peers and the bridge).
 //! - Payloads (1.2.4): the macOS `.app.tar.gz` about 10 MB, the Windows NSIS setup about 8 MB, the Linux AppImage
 //!   about 90 MB. That much stays in memory from the end of the download until Restart or the quit, which may be
 //!   days. It is kept on purpose: Later installs at quit only from bytes held here, dropping them would take that
 //!   away, and writing them to disk is what rule 20 rules out; pages nobody touches are the first the system pages
 //!   out under memory pressure.
 //! - **Later** (`update_at_quit`): the update is installed on the person's next quit, at the very end of the one
-//!   exit path (`RunEvent::Exit` in lib.rs), after every pty and the bridge have been stopped. On macOS and Linux the
+//!   exit path (`RunEvent::Exit` in lib.rs), after every pty and the bridge have been stopped. Not when the
+//!   operating system ends omher (a logoff, restart or shutdown, an installer closing omher:
+//!   `session_end::ended_by_os`): the installer would start as the session goes away, be killed halfway or run
+//!   beside another one. The next launch then finds the page's pending marker and downloads the update again. On macOS and Linux the
 //!   bundled `omher_bridge.py` lives inside the app that the install replaces, so installing any earlier would swap
 //!   the bridge under a running app, and a bridge restart (rule 7) would then start the new bridge against the old
 //!   shell. On Windows the installer is told not to start omher again, since the person quit.
@@ -27,10 +34,12 @@
 //! What this copy can do is decided once at start (`mode`): an install the updater replaces without asking anyone
 //! (a macOS app the user can write, an NSIS install, an AppImage in a folder the user can write) offers everything;
 //! one that may ask for an administrator's password (a macOS app the user cannot write, an MSI install) installs
-//! only on Restart, while omher runs and the prompt can be answered, never at quit; and one the updater cannot
-//! replace (a `.deb` or `.rpm` install, which is updated by installing the next package by hand, or an unknown
-//! layout such as a development build) is told about the new version and pointed at its release page, with no
-//! download. So the quit never reaches a password prompt (the plugin's `.deb` route runs `pkexec`, which waits).
+//! only on Restart, while omher runs and the prompt can be answered, never at quit; a macOS copy run from its disk
+//! image or moved aside by App Translocation (a read-only volume, which no password makes writable) downloads
+//! nothing and is told to move omher to Applications first; and one the updater cannot replace (a `.deb` or `.rpm`
+//! install, which is updated by installing the next package by hand, or an unknown layout such as a development
+//! build) is told about the new version and pointed at its release page, with no download. So the quit never reaches
+//! a password prompt (the plugin's `.deb` route runs `pkexec`, which waits).
 //!
 //! A failed install that the person cannot see happen (at quit, or on Windows after the shell stopped everything
 //! for the installer) leaves `~/.omher/update-failed.json` (owner-only, written through a new temporary file): the
@@ -184,6 +193,9 @@ pub enum Mode {
     Restart,
     /// No download: the new version is named with a link to its release page.
     Manual,
+    /// No download: a macOS copy running from a read-only place (its disk image, App Translocation), which the swap
+    /// can never replace; the person is told to move omher to Applications.
+    Move,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -194,10 +206,12 @@ pub enum Os {
 }
 
 /// The decision: the system, the bundle the binary was built into (Tauri patches it in at bundle time), whether the
-/// thing the updater replaces was found (the `.app` around the binary, the AppImage file) and whether this user can
-/// write it and its folder.
-pub fn mode(os: Os, bundle: Option<BundleType>, located: bool, writable: bool) -> Mode {
+/// thing the updater replaces was found (the `.app` around the binary, the AppImage file), whether this user can
+/// write it and its folder, and whether it lies where nothing can write it (`read_only`: a read-only volume or an
+/// App Translocation path).
+pub fn mode(os: Os, bundle: Option<BundleType>, located: bool, writable: bool, read_only: bool) -> Mode {
     match (os, bundle) {
+        (Os::Mac, Some(BundleType::App | BundleType::Dmg)) if located && read_only => Mode::Move,
         (Os::Mac, Some(BundleType::App | BundleType::Dmg)) if located => {
             if writable {
                 Mode::Full
@@ -230,7 +244,31 @@ pub fn this_mode() -> Mode {
         Os::Windows => std::env::current_exe().ok(),
     };
     let writable = target.as_deref().is_some_and(writable_here);
-    mode(os, tauri::utils::platform::bundle_type(), target.is_some(), writable)
+    let read_only = os == Os::Mac && target.as_deref().is_some_and(|p| translocated(p) || read_only_volume(p));
+    mode(os, tauri::utils::platform::bundle_type(), target.is_some(), writable, read_only)
+}
+
+/// Whether `app` is a copy macOS runs from a randomised read-only mount (App Translocation, for an app opened from
+/// where it was downloaded without being moved): `/private/var/folders/…/AppTranslocation/<id>/d/omher.app`.
+pub fn translocated(app: &Path) -> bool {
+    app.components().any(|c| c.as_os_str() == "AppTranslocation")
+}
+
+/// Whether the volume `p` lies on is mounted read-only (a disk image, the translocation mount).
+fn read_only_volume(p: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::ffi::OsStrExt;
+        let Ok(c) = std::ffi::CString::new(p.as_os_str().as_bytes()) else { return false };
+        // SAFETY: statfs fills the struct it is given; `c` is a NUL-terminated path that outlives the call
+        let mut st: libc::statfs = unsafe { std::mem::zeroed() };
+        unsafe { libc::statfs(c.as_ptr(), &mut st) == 0 && st.f_flags & libc::MNT_RDONLY as u32 != 0 }
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = p;
+        false
+    }
 }
 
 /// Whether this user can write `p` and the folder it is in (the install renames one into the other).
@@ -266,13 +304,25 @@ pub fn failed_path(home: &Path) -> PathBuf {
     home.join(".omher").join("update-failed.json")
 }
 
-/// The first line of `text`, the home folder written `~`, control characters dropped, at most `MESSAGE_MAX` long.
+/// Characters that reorder the text around them (the bidirectional marks, embeddings, overrides and isolates): an
+/// error message shown in the app keeps none, so a path cannot read backwards.
+fn bidi(c: char) -> bool {
+    matches!(c, '\u{061C}' | '\u{200E}' | '\u{200F}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}')
+}
+
+/// `text` without control or bidirectional characters.
+fn plain(text: &str) -> String {
+    text.chars().filter(|c| !c.is_control() && !bidi(*c)).collect()
+}
+
+/// The first line of `text`, the home folder written `~`, control and bidirectional characters dropped, at most
+/// `MESSAGE_MAX` long.
 pub fn mask(text: &str, home: Option<&Path>) -> String {
     let mut line = text.lines().next().unwrap_or("").to_string();
     if let Some(h) = home.map(|h| h.to_string_lossy().trim_end_matches(['/', '\\']).to_string()).filter(|h| h.len() > 1) {
         line = line.replace(&h, "~");
     }
-    let line: String = line.chars().filter(|c| !c.is_control()).collect();
+    let line = plain(&line);
     let line = line.trim();
     if line.chars().count() > MESSAGE_MAX {
         let cut: String = line.chars().take(MESSAGE_MAX - 1).collect();
@@ -295,7 +345,12 @@ pub fn code_of(e: &tauri_plugin_updater::Error) -> &'static str {
 }
 
 pub fn failed_record(version: &str, e: &tauri_plugin_updater::Error, home: Option<&Path>) -> Failed {
-    Failed { v: 1, version: version.chars().take(64).collect(), code: code_of(e).into(), message: mask(&e.to_string(), home) }
+    failed_with(version, code_of(e), &e.to_string(), home)
+}
+
+/// The record from its parts (an install whose task itself failed has no updater error to read a code from).
+pub fn failed_with(version: &str, code: &str, message: &str, home: Option<&Path>) -> Failed {
+    Failed { v: 1, version: version.chars().take(64).collect(), code: code.into(), message: mask(message, home) }
 }
 
 fn valid(f: &Failed) -> bool {
@@ -335,14 +390,42 @@ pub fn write_failed(home: &Path, f: &Failed) -> Result<(), String> {
     })
 }
 
+/// The longest record read.
+const FAILED_MAX: u64 = 4096;
+
 /// Read the record once and remove it. A symlink, a file over 4096 bytes or anything not exactly a record reads as
-/// none (and is removed too).
+/// none (and is removed too). The file is opened once, without following a link (`O_NOFOLLOW`; on Windows the
+/// reparse point itself is opened), and the open handle is what is checked and read, at most the bound plus one
+/// byte, so a link or a large file put there between a check and the read is never followed or read whole. The
+/// message comes back without control or bidirectional characters, whoever wrote the file.
 pub fn take_failed(home: &Path) -> Option<Failed> {
+    use std::io::Read;
     let path = failed_path(home);
-    let meta = std::fs::symlink_metadata(&path).ok()?;
-    let text = (meta.is_file() && meta.len() <= 4096).then(|| std::fs::read_to_string(&path).ok()).flatten();
+    let mut open = std::fs::OpenOptions::new();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        open.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let text = open.open(&path).ok().and_then(|f| {
+        if !f.metadata().ok()?.is_file() {
+            return None;
+        }
+        let mut text = String::new();
+        f.take(FAILED_MAX + 1).read_to_string(&mut text).ok()?;
+        (text.len() as u64 <= FAILED_MAX).then_some(text)
+    });
     let _ = std::fs::remove_file(&path);
-    serde_json::from_str::<Failed>(&text?).ok().filter(valid)
+    let mut f = serde_json::from_str::<Failed>(&text?).ok().filter(valid)?;
+    f.message = plain(&f.message);
+    Some(f)
 }
 
 /// The shell's held update, the download that runs, if any, and this copy's mode.
@@ -358,10 +441,13 @@ impl Updates {
     }
 
     /// Called last in `RunEvent::Exit`, after every pty and the bridge were stopped: the update the person chose
-    /// Later for (only ever in `Mode::Full`, so nothing here asks for a password). On Windows the installer starts
-    /// without starting omher again and the process ends here. A failure leaves the record the next launch reads.
-    pub fn install_at_quit(&self) {
-        if let Some(h) = self.stash.take_for_quit() {
+    /// Later for (only ever in `Mode::Full`, so nothing here asks for a password), at the person's own quit only. When
+    /// the operating system ends omher (`by_os`: a logoff, restart or shutdown, an installer closing omher) nothing
+    /// installs; the bytes go with the process and the next launch downloads them again. On Windows the installer
+    /// starts without starting omher again and the process ends here. A failure leaves the record the next launch
+    /// reads.
+    pub fn install_at_quit(&self, by_os: bool) {
+        if let Some(h) = quit_install(&self.stash, by_os) {
             if let Err(e) = h.update.clone().restart_after_install(false).install(&h.bytes) {
                 eprintln!("omher: the update did not install at quit: {e}");
                 if let Ok(home) = crate::user_home() {
@@ -372,7 +458,18 @@ impl Updates {
     }
 }
 
-/// What this copy does with an update: `full`, `restart` or `manual`.
+/// What the exit installs: the Later update at the person's quit; nothing when the operating system ends omher (the
+/// held update is dropped with the process, and the next launch downloads it again).
+pub fn quit_install<T>(stash: &Stash<T>, by_os: bool) -> Option<T> {
+    let held = stash.take_for_quit();
+    if by_os && held.is_some() {
+        eprintln!("omher: the computer is ending the session, so the update waits for the next launch");
+        return None;
+    }
+    held
+}
+
+/// What this copy does with an update: `full`, `restart`, `move` or `manual`.
 #[tauri::command]
 pub fn update_mode(updates: State<'_, Updates>) -> Mode {
     updates.mode
@@ -388,10 +485,15 @@ pub fn update_failed() -> Option<Failed> {
 /// Resolves when it is held; a cancel ends it with "cancelled".
 #[tauri::command]
 pub async fn update_download(webview: Webview, updates: State<'_, Updates>, rid: tauri::ResourceId, on_event: Channel<Progress>) -> Result<(), String> {
-    if updates.mode == Mode::Manual {
+    if matches!(updates.mode, Mode::Manual | Mode::Move) {
         return Err("this copy of omher is updated by hand".into());
     }
     let update = (*webview.resources_table().get::<Update>(rid).map_err(|e| e.to_string())?).clone();
+    // only an update the plugin's check found as the shell would have asked for it: no proxy, headers or other
+    // platform's build that page script put into its check
+    if !plain_check(update.proxy.is_some(), update.headers.len(), &update.target, std::env::consts::OS) {
+        return Err("not an update check this omher made".into());
+    }
     let n = updates.stash.begin();
     let task = tauri::async_runtime::spawn(async move {
         let mut done = 0u64;
@@ -456,39 +558,63 @@ pub fn update_held(updates: State<'_, Updates>) -> Option<String> {
     updates.stash.held(|h| h.update.version.clone())
 }
 
-/// Restart to update: install the held update now. The page has saved what is open before it calls this. On
-/// Windows the shell first does what a quit does, because the install ends the process inside the call; on macOS
-/// and Linux it returns and the page relaunches. A failed install on macOS and Linux keeps the bytes for Retry and
-/// says why; on Windows every pty and the bridge are already stopped by then, so the shell leaves the failure record
-/// and starts omher again on the version it has (`after_failed_install`).
+/// Whether an update came from a check as the shell makes it: the plugin's own fixed endpoint with no proxy and no
+/// extra headers, for this system's own target (the plugin's `{{target}}` is `darwin`, `windows` or `linux` unless a
+/// caller names another).
+pub fn plain_check(proxy: bool, headers: usize, target: &str, os: &str) -> bool {
+    let own = match os {
+        "macos" => "darwin",
+        other => other,
+    };
+    !proxy && headers == 0 && target == own
+}
+
+/// Restart to update: install the held update now (never a handle from the page: the bytes the shell holds). First
+/// what the tray's Quit does, on every system (`session_end::quit_and_save`): nothing new starts, the page is told,
+/// and it saves the resume snapshot and the terminal history once while the terminals still run. On Windows the
+/// shell then does what a quit does, because the install ends the process inside the call; on macOS and Linux it
+/// returns and the page relaunches. A failed install on macOS and Linux calls the quit off, keeps the bytes for Retry
+/// and says why; on Windows every pty and the bridge are already stopped by then, so the shell leaves the failure
+/// record and starts omher again on the version it has (`after_failed_install`), also when the install's own task
+/// failed.
 #[tauri::command]
 pub async fn update_install(app: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
     let held = updates.stash.take().ok_or("no downloaded update")?;
+    let ask = app.clone();
+    if !tauri::async_runtime::spawn_blocking(move || crate::session_end::quit_and_save(&ask)).await.unwrap_or(false) {
+        eprintln!("omher: the page did not save within the wait before the update");
+    }
     let stopped = cfg!(windows);
     if stopped {
         crate::window_state::flush(&app);
         crate::quit_cleanup(&app);
     }
-    let back = tauri::async_runtime::spawn_blocking(move || match held.update.install(&held.bytes) {
+    let version = held.update.version.clone();
+    let joined = tauri::async_runtime::spawn_blocking(move || match held.update.install(&held.bytes) {
         Ok(()) => Ok(()),
         Err(e) => Err((held, e)),
     })
-    .await
-    .map_err(|e| e.to_string())?;
-    match back {
-        Ok(()) => Ok(()),
-        Err((held, e)) => match after_failed_install(stopped) {
-            AfterFail::Retry => {
+    .await;
+    // what failed, and the bytes back when the install gave them back (a task that panicked lost them)
+    let (back, code, message) = match joined {
+        Ok(Ok(())) => return Ok(()),
+        Ok(Err((held, e))) => (Some(held), code_of(&e), e.to_string()),
+        Err(e) => (None, "other", e.to_string()),
+    };
+    match after_failed_install(stopped) {
+        AfterFail::Retry => {
+            crate::session_end::quit_called_off(&app);
+            if let Some(held) = back {
                 app.state::<Updates>().stash.put_back(held);
-                Err(e.to_string())
             }
-            AfterFail::Relaunch => {
-                if let Ok(home) = crate::user_home() {
-                    let _ = write_failed(&home, &failed_record(&held.update.version, &e, Some(&home)));
-                }
-                app.restart()
+            Err(message)
+        }
+        AfterFail::Relaunch => {
+            if let Ok(home) = crate::user_home() {
+                let _ = write_failed(&home, &failed_with(&version, code, &message, Some(&home)));
             }
-        },
+            app.restart()
+        }
     }
 }
 
@@ -583,23 +709,80 @@ mod tests {
     fn the_install_kind_decides_what_is_offered() {
         use BundleType as B;
         // the updater replaces these without asking anyone
-        assert_eq!(mode(Os::Mac, Some(B::App), true, true), Mode::Full);
-        assert_eq!(mode(Os::Windows, Some(B::Nsis), true, true), Mode::Full);
-        assert_eq!(mode(Os::Linux, Some(B::AppImage), true, true), Mode::Full);
+        assert_eq!(mode(Os::Mac, Some(B::App), true, true, false), Mode::Full);
+        assert_eq!(mode(Os::Windows, Some(B::Nsis), true, true, false), Mode::Full);
+        assert_eq!(mode(Os::Linux, Some(B::AppImage), true, true, false), Mode::Full);
         // these may ask for an administrator's password: only on Restart, while omher runs
-        assert_eq!(mode(Os::Mac, Some(B::App), true, false), Mode::Restart);
-        assert_eq!(mode(Os::Windows, Some(B::Msi), true, true), Mode::Restart);
+        assert_eq!(mode(Os::Mac, Some(B::App), true, false, false), Mode::Restart);
+        assert_eq!(mode(Os::Windows, Some(B::Msi), true, true, false), Mode::Restart);
         // these the updater cannot replace (a package manager's install, a read-only AppImage, an unknown layout)
-        assert_eq!(mode(Os::Linux, Some(B::Deb), false, false), Mode::Manual);
-        assert_eq!(mode(Os::Linux, Some(B::Rpm), false, true), Mode::Manual);
-        assert_eq!(mode(Os::Linux, Some(B::AppImage), true, false), Mode::Manual);
-        assert_eq!(mode(Os::Linux, Some(B::AppImage), false, true), Mode::Manual, "built as an AppImage, not run as one");
-        assert_eq!(mode(Os::Linux, None, false, false), Mode::Manual);
-        assert_eq!(mode(Os::Windows, None, true, true), Mode::Manual);
-        assert_eq!(mode(Os::Mac, Some(B::App), false, true), Mode::Manual, "a binary outside any .app (cargo run)");
+        assert_eq!(mode(Os::Linux, Some(B::Deb), false, false, false), Mode::Manual);
+        assert_eq!(mode(Os::Linux, Some(B::Rpm), false, true, false), Mode::Manual);
+        assert_eq!(mode(Os::Linux, Some(B::AppImage), true, false, false), Mode::Manual);
+        assert_eq!(mode(Os::Linux, Some(B::AppImage), false, true, false), Mode::Manual, "built as an AppImage, not run as one");
+        assert_eq!(mode(Os::Linux, None, false, false, false), Mode::Manual);
+        assert_eq!(mode(Os::Windows, None, true, true, false), Mode::Manual);
+        assert_eq!(mode(Os::Mac, Some(B::App), false, true, false), Mode::Manual, "a binary outside any .app (cargo run)");
         // a .deb never reaches the plugin's pkexec route: no download, so nothing is held for the quit
         let u = Updates::new(Mode::Manual);
         assert!(u.stash.take_for_quit().is_none());
+    }
+
+    #[test]
+    fn a_macos_copy_on_a_read_only_volume_is_told_to_move_to_applications() {
+        use BundleType as B;
+        // run from its disk image or under App Translocation: no password makes it writable, so no Restart-only mode
+        // whose swap would fail the same way every time
+        assert_eq!(mode(Os::Mac, Some(B::App), true, false, true), Mode::Move);
+        assert_eq!(mode(Os::Mac, Some(B::Dmg), true, true, true), Mode::Move);
+        // a read-only flag means nothing off macOS or without the .app found
+        assert_eq!(mode(Os::Mac, Some(B::App), false, false, true), Mode::Manual);
+        assert_eq!(mode(Os::Windows, Some(B::Nsis), true, true, true), Mode::Full);
+        assert!(translocated(Path::new("/private/var/folders/ab/xyz/T/AppTranslocation/1F2E-3D4C/d/omher.app")));
+        assert!(!translocated(Path::new("/Applications/omher.app")));
+        assert!(!translocated(Path::new("/Users/me/AppTranslocationNotes/omher.app")), "a whole path component only");
+        assert_eq!(serde_json::to_value(Mode::Move).unwrap(), serde_json::json!("move"));
+        // and the shell downloads nothing for it
+        let me = include_str!("updates.rs").replace("\r\n", "\n");
+        let me = &me[..me.find("#[cfg(test)]").unwrap()];
+        assert!(me.contains("if matches!(updates.mode, Mode::Manual | Mode::Move) {"));
+    }
+
+    #[test]
+    fn a_later_update_never_installs_as_the_operating_system_ends_the_session() {
+        let held = || {
+            let s: Stash<&str> = Stash::default();
+            let n = s.begin();
+            s.finish(n, "0.2.5");
+            s.later();
+            s
+        };
+        // the person's quit (tray Quit, ⌘Q, the last window): Later's update installs
+        assert_eq!(quit_install(&held(), false), Some("0.2.5"));
+        // a logoff, restart or shutdown, or an installer closing omher: nothing installs as the session goes away
+        let s = held();
+        assert_eq!(quit_install(&s, true), None);
+        assert_eq!(s.held(|v| *v), None, "the bytes go with the process; the next launch downloads again");
+        // without Later nothing installs either way
+        let s: Stash<&str> = Stash::default();
+        let n = s.begin();
+        s.finish(n, "0.2.5");
+        assert_eq!(quit_install(&s, false), None);
+        // the exit path asks it with the session end's record
+        let me = include_str!("updates.rs").replace("\r\n", "\n");
+        assert!(me.contains("if let Some(h) = quit_install(&self.stash, by_os) {"));
+    }
+
+    #[test]
+    fn only_a_check_as_the_shell_makes_it_is_downloaded() {
+        assert!(plain_check(false, 0, "darwin", "macos"));
+        assert!(plain_check(false, 0, "windows", "windows"));
+        assert!(plain_check(false, 0, "linux", "linux"));
+        // page script put a proxy, a header or another platform into its check
+        assert!(!plain_check(true, 0, "darwin", "macos"));
+        assert!(!plain_check(false, 1, "darwin", "macos"));
+        assert!(!plain_check(false, 0, "windows", "macos"));
+        assert!(!plain_check(false, 0, "darwin-aarch64-app", "macos"));
     }
 
     #[test]
@@ -621,12 +804,30 @@ mod tests {
             use std::os::unix::fs::PermissionsExt;
             assert_eq!(std::fs::metadata(failed_path(&home)).unwrap().permissions().mode() & 0o777, 0o600);
         }
-        assert_eq!(take_failed(&home), Some(f));
+        assert_eq!(take_failed(&home), Some(f.clone()));
         assert_eq!(take_failed(&home), None, "read once");
         // anything else reads as none, and is removed
         std::fs::write(failed_path(&home), r#"{"v":1,"version":"1.2.5","code":"rm -rf","message":""}"#).unwrap();
         assert_eq!(take_failed(&home), None);
         assert!(!failed_path(&home).exists());
+        // a file over the bound reads as none, even when its first 4096 bytes would parse
+        let big = format!("{}{}", serde_json::to_string(&f).unwrap(), " ".repeat(5000));
+        std::fs::write(failed_path(&home), big).unwrap();
+        assert_eq!(take_failed(&home), None);
+        // a message someone else wrote comes back without control or bidirectional characters
+        let odd = Failed { message: "cannot write \u{202E}ppa.rehmo\u{202C} \u{1b}[31mnow".into(), ..f.clone() };
+        std::fs::write(failed_path(&home), serde_json::to_string(&odd).unwrap()).unwrap();
+        assert_eq!(take_failed(&home).unwrap().message, "cannot write ppa.rehmo [31mnow");
+        assert_eq!(mask("a\u{2066}b\u{200F}c", None), "abc");
+        #[cfg(unix)]
+        {
+            // a link to a valid record is not followed (and the link, not its target, is removed)
+            let real = home.join("real.json");
+            std::fs::write(&real, serde_json::to_string(&f).unwrap()).unwrap();
+            std::os::unix::fs::symlink(&real, failed_path(&home)).unwrap();
+            assert_eq!(take_failed(&home), None);
+            assert!(real.exists() && std::fs::symlink_metadata(failed_path(&home)).is_err());
+        }
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -643,6 +844,29 @@ mod tests {
         let arm = &me[me.find("AfterFail::Relaunch => {").unwrap()..];
         let arm = &arm[..arm.find("app.restart()").unwrap()];
         assert!(arm.contains("write_failed(") && !arm.contains(".install(") && !arm.contains(".download("));
+        // the install's task failing (a panic) is a failed install too: never a `?` that returns with omher stopped
+        let install = &me[me.find("pub async fn update_install(").unwrap()..];
+        let install = &install[..install.find("\n}\n").unwrap()];
+        let task = &install[install.find("let joined = ").unwrap()..];
+        assert!(!task[..task.find("match after_failed_install(stopped)").unwrap()].contains("?;"));
+        assert!(install.contains("Err(e) => (None, \"other\", e.to_string()),"));
+        // a failed install where omher still runs calls the quit off, so the gate and the autosaves come back
+        let retry = &install[install.find("AfterFail::Retry => {").unwrap()..];
+        assert!(retry[..retry.find("Err(message)").unwrap()].contains("session_end::quit_called_off(&app);"));
+    }
+
+    #[test]
+    fn restart_to_update_starts_as_the_tray_quit_does_before_anything_is_stopped_or_installed() {
+        let me = include_str!("updates.rs").replace("\r\n", "\n");
+        let me = &me[..me.find("#[cfg(test)]").unwrap()];
+        let install = &me[me.find("pub async fn update_install(").unwrap()..];
+        let save = install.find("crate::session_end::quit_and_save(&ask)").expect("the page saves first, on every system");
+        assert!(save < install.find("crate::quit_cleanup(&app);").unwrap());
+        assert!(save < install.find(".install(&held.bytes)").unwrap());
+        // the tray's Quit goes through the same function
+        let end = include_str!("session_end.rs").replace("\r\n", "\n");
+        let requested = &end[end.find("pub fn exit_requested<R: Runtime>").unwrap()..];
+        assert!(requested[..requested.find("\n}\n").unwrap()].contains("quit_and_save(&app);"));
     }
 
     #[test]
@@ -655,7 +879,7 @@ mod tests {
         }
         let exit = &lib[lib.find("if let RunEvent::Exit = event {").unwrap()..];
         let cleanup = exit.find("quit_cleanup(handle);").expect("the exit path cleans up");
-        let install = exit.find(".install_at_quit()").expect("the exit path installs a Later update");
+        let install = exit.find(".install_at_quit(session_end::ended_by_os());").expect("the exit path installs a Later update, at the person's quit only");
         assert!(cleanup < install, "the update installs only after every pty and the bridge stopped");
         let me = include_str!("updates.rs").replace("\r\n", "\n");
         let me = &me[..me.find("#[cfg(test)]").unwrap()];

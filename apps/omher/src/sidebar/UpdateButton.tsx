@@ -12,6 +12,7 @@ import { Spinner } from "../ui";
 import { t } from "../i18n";
 import { openExternal } from "../lib/openExternal";
 import { UpdateConfirm } from "./UpdateConfirm";
+import { byHand } from "./updater";
 import { releaseUrl, sizeParts } from "./updateFlow";
 import { updates, useUpdates } from "./updateApp";
 
@@ -183,7 +184,7 @@ export function UpdateButton() {
           }}
         >
           <p className="upd-dlg-t">{t("upd.found", { version })}</p>
-          <p className="upd-wait-b">{t(st.mode === "manual" ? "upd.manualBody" : "upd.foundBody")}</p>
+          <p className="upd-wait-b">{t(st.mode === "move" ? "upd.moveBody" : st.mode === "manual" ? "upd.manualBody" : "upd.foundBody")}</p>
           <div className="upd-dlg-f">
             <button type="button" className="upd-dlg-btn" data-testid="update-skip" onClick={() => ctl.skip()}>
               {t("upd.skip")}
@@ -191,8 +192,8 @@ export function UpdateButton() {
             <button type="button" className="upd-dlg-btn" data-testid="update-later" onClick={() => ctl.later()}>
               {t("upd.later")}
             </button>
-            {st.mode === "manual" ? (
-              // a .deb or .rpm install, or an unknown layout: nothing to download, the release page has the package
+            {byHand(st.mode) ? (
+              // a .deb or .rpm install, an unknown layout, or a copy that must move first: nothing to download
               <button type="button" className="upd-dlg-btn primary" data-testid="update-releases" autoFocus onClick={() => void openExternal(releaseUrl(version))}>
                 {t("upd.releasePage")}
               </button>

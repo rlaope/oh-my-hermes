@@ -100,6 +100,8 @@ async fn open_external(url: String) -> Result<(), String> {
 /// The system opener for an address. On Linux it goes through `appimage::open`, which hands a link to
 /// `xdg-open` without the AppImage's bundled-library environment (a plain install is unaffected).
 fn system_open_url(url: &str) -> Result<(), String> {
+    // `open` on macOS and the handler ShellExecute starts on Windows are programs too (session_end.rs)
+    session_end::may_start()?;
     #[cfg(target_os = "linux")]
     {
         appimage::open(url)
@@ -867,6 +869,8 @@ async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 #[tauri::command]
 async fn open_media(shell: State<'_, Shell>, path: String, reveal: Option<bool>) -> Result<(), String> {
     let path = media_target(&path, |p| shell.bridge.served_media(p))?;
+    // the system opener starts a program (`open`, the file's app, Explorer): not while omher quits (session_end.rs)
+    session_end::may_start()?;
     if reveal.unwrap_or(false) {
         tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
     } else {
@@ -1197,18 +1201,14 @@ async fn remote_status(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, 
     Ok(shell.remote.status())
 }
 
-/// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
-/// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
-/// Windows: called first in `main` (session_end.rs).
-#[cfg(windows)]
-pub use session_end::fail_critical_errors;
-
 /// `omher --resume-exec <launch file>` (Program Resume, typed at a restored Shell row's first prompt): runs the
 /// program a launch file names in place of this process, each element one argument. No app start-up happens.
 pub fn resume_exec(args: &[std::ffi::OsString]) -> Option<i32> {
     program_resume::resume_exec(args, user_home().ok())
 }
 
+/// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
+/// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
 pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.get(1)?.to_str()? != claude_usage::RELAY_FLAG {
         return None;
@@ -1451,9 +1451,10 @@ pub fn run() {
         }
         if let RunEvent::Exit = event {
             quit_cleanup(handle);
-            // last, now that no pty and no bridge runs: the update the person chose Later for (updates.rs)
+            // last, now that no pty and no bridge runs: the update the person chose Later for (updates.rs), and only at
+            // the person's own quit, never as the operating system ends the session (session_end.rs)
             if let Some(updates) = handle.try_state::<updates::Updates>() {
-                updates.install_at_quit();
+                updates.install_at_quit(session_end::ended_by_os());
             }
         }
     });

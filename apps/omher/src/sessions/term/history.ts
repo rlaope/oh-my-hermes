@@ -5,9 +5,11 @@
 // and no full-screen program's alternate screen), saved every HISTORY_EVERY_MS while it changed and when the page
 // goes away. Settings › Terminal › History "Keep history across restarts" (`keepHistory`) turns all of it off, and
 // turning it off removes every kept file at once. While the session ends (app/sessionEnd.ts) only the shell's own
-// save request writes: the tick, the unload and park saves and a closed terminal's removal keep what was there.
+// save request writes: the tick, the unload and park saves and a closed terminal's removal keep what was there. An end
+// that is called off (a cancelled logoff, a failed Restart to update) removes the history of each terminal closed
+// meanwhile, as its close would have.
 import type { Terminal } from "@xterm/xterm";
-import { onEndSave, sessionEnding } from "../../app/sessionEnd";
+import { onEndCleared, onEndSave, sessionEnding } from "../../app/sessionEnd";
 import { locale, t } from "../../i18n";
 import { onTermSettings, readTermSettings } from "./settings";
 
@@ -210,18 +212,38 @@ export async function restoredText(h: HistoryHost, key: string): Promise<string>
   }
 }
 
-/** Terminal `key` was closed: its history goes. */
-export function forgetHistory(h: HistoryHost, key: string): void {
-  tracked.delete(key);
-  tick();
-  // a terminal whose program the session's end killed comes back with the rest: its history stays
-  if (!historyOn() || sessionEnding()) return;
+function remove(h: HistoryHost, key: string): void {
   try {
     void h.historyRemove(key).catch(() => undefined);
   } catch {
     /* an older shell */
   }
 }
+
+/** Terminals closed while the session was ending, whose history stays unless the end is called off. */
+const closedInEnd = new Map<string, HistoryHost>();
+
+/** Terminal `key` was closed: its history goes. */
+export function forgetHistory(h: HistoryHost, key: string): void {
+  tracked.delete(key);
+  tick();
+  if (!historyOn()) return;
+  // a terminal whose program the session's end killed comes back with the rest: its history stays, unless that end
+  // is called off and omher carries on without the row
+  if (sessionEnding()) {
+    closedInEnd.set(key, h);
+    return;
+  }
+  remove(h, key);
+}
+
+onEndCleared(() => {
+  const closed = [...closedInEnd];
+  closedInEnd.clear();
+  if (!historyOn()) return;
+  // a terminal opened again under the same key meanwhile keeps its file
+  for (const [key, h] of closed) if (!tracked.has(key)) remove(h, key);
+});
 
 /** omher started: the history of every terminal not in `keep` goes. */
 export function pruneHistory(h: HistoryHost, keep: string[]): void {

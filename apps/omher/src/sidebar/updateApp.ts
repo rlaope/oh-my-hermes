@@ -2,7 +2,7 @@
 // "Check for updates" row and the macOS app menu's Check for Updates… (src-tauri app_menu.rs: `menu-check-updates`;
 // the mock host gets `window.__omherMenuCheck()` instead).
 import { useSyncExternalStore } from "react";
-import { saveResumeAndHold, saveResumeNow } from "../app/resumeBoot";
+import { saveResumeNow } from "../app/resumeBoot";
 import { createUpdates, type Updates, type UpdState } from "./updateFlow";
 import { updateHost } from "./updater";
 
@@ -20,7 +20,6 @@ export function updates(): Updates {
   one ??= createUpdates({
     host: updateHost,
     save: saveResumeNow,
-    saveAndHold: saveResumeAndHold,
     storage: () => {
       try {
         return window.localStorage;

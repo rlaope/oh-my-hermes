@@ -255,7 +255,7 @@ RULES = (
     # the session end (session_end.rs): no revive while omher quits; a Windows logoff stops it after the page saved
     "While omher is quitting or the computer's session is ending, a bridge that stops is not started again; on a Windows"
     " logoff, restart or shutdown the app stops it once the page has saved, and starts it again only if that logoff is"
-    " cancelled or two minutes pass without it ending.",
+    " cancelled or thirty minutes pass without it ending.",
     "The Python `omh` package never imports omher, and nothing under `src/` refers to `apps/omher`.",
     "omher writes to a Hermes profile only its display name (`profile.yaml` `display_name`) and its picture",
     "Outside Hermes, omher reads only the usage records coding CLIs write about themselves",
@@ -429,16 +429,24 @@ RULES = (
     "holds it in memory until it is installed or omher ends (about 10 MB on macOS, 8 MB on Windows, 90 MB for the"
     " AppImage); omher writes it nowhere on disk. Cancel stops the download and leaves nothing behind,",
     "one whose install may ask for an administrator's password (a macOS app the person cannot write, an MSI install)"
-    " installs only on Restart to update, never at quit; and a `.deb` or `.rpm` install or an unknown layout downloads"
-    " nothing and only names the new version with a link to its release page.",
+    " installs only on Restart to update, never at quit; a macOS copy run from its disk image or under App Translocation"
+    " (a read-only volume) downloads nothing and says to move omher to Applications first; and a `.deb` or `.rpm`"
+    " install or an unknown layout downloads nothing and only names the new version with a link to its release page.",
     "leaves `~/.omher/update-failed.json`, owner-only, holding only the version, a reason code and the error's first"
     " line with the home folder masked;",
     "On Windows that failure also starts omher again on the version it has, into what was saved, and nothing is"
     " downloaded or installed by itself then.",
-    "It installs only on the person's Restart to update, after the confirm, with what is open saved first (on Windows,"
-    " where the install ends omher inside its own call, the shell also stops every pty and the bridge before it),",
+    "It installs only the bytes the shell holds, never anything the page names, and only on the person's Restart to"
+    " update, after the confirm, with what is open saved first as the tray Quit saves it (rule 36: the resume snapshot"
+    " and every terminal's history, once, while the terminals still run;",
     "or, after the person's Later, at their next explicit quit (rule 36), as the last step of the exit path after every"
     " pty and the bridge have stopped, and on Windows without starting omher again.",
+    # rule 20: a Later update never installs as the operating system ends omher (session_end.rs `ended_by_os`)
+    "It never installs as the operating system ends omher (a logoff, restart or shutdown, or an installer closing"
+    " omher); the next launch downloads that version again and says so.",
+    # rule 20: the page's capability checks and does nothing else
+    "The page may only ask the updater whether a newer version exists (the `updater:allow-check` permission, nothing"
+    " that downloads or installs);",
     "Skip this version is kept only on this computer, in the page's own storage, and hides that version and older ones"
     " until a newer one is published; a manual check shows it anyway.",
     "For the Plans graph the bridge asks the person's own GitHub CLI for the state and check result of a pull request a"
@@ -528,11 +536,16 @@ RULES = (
     "Quitting is always explicit: tray Quit, ⌘Q / the app menu Quit, or the updater's restart, and each goes through the"
     " one exit path that stops every pty and the bridge. If no tray icon can be made, the close quits.",
     # the session end (session_end.rs): no new program and no automatic save from the start of a quit
-    "From the moment a quit begins, and from Windows' question whether the session may end (logoff, restart, shutdown),"
-    " omher starts no new program (every process the shell starts asks one gate first) and the page's automatic saves"
-    " of the resume snapshot and the terminal history write nothing, until omher has exited or the logoff is cancelled,"
-    " and for at most two minutes; the tray Quit and Windows' question first ask the page to save both once, while the"
-    " terminals still run, and wait at most 3 s for it.",
+    "From the moment a quit begins (the tray Quit, ⌘Q, Restart to update), and from Windows' question whether the"
+    " session may end (logoff, restart, shutdown), omher starts no new program (every process the shell starts asks one"
+    " gate first, the system opener's included; the only programs started after it are the installer of an update the"
+    " person took, on Restart to update or at their own quit after Later, and omher's own relaunch after an update)",
+    "and for at most two minutes after a quit or thirty minutes while Windows' question is unanswered; the tray Quit,"
+    " Restart to update and Windows' question first stop those automatic saves, then ask the page to save both once,"
+    " while the terminals still run, and wait at most 3 s for it.",
+    "A terminal closed in that time keeps its history file unless the end is called off, which removes it.",
+    "While the session ends on Windows, omher's own programs start with the system's critical-error box turned off; the"
+    " programs the person runs in a terminal keep the default and their own dialogs.",
     "omher also keeps where and how big the main window was, in one file, `~/.omher/window.json`, which only the desktop"
     " shell writes:",
     "and nothing about what the window shows. It is written owner-only (0600 on macOS and Linux) through a new temporary"
@@ -540,6 +553,8 @@ RULES = (
     "The shell reads it once, to make the window: a missing file, a symlink, a file over 4096 bytes, bad JSON, another"
     " version, a wrong type, an unknown key or a number out of range reads as no file, and the window opens as before.",
     "The saved corner is used only when the window's centre lies on a display connected now;",
+    "On Windows, where each display has its own scale, a window that the window library would place on another display"
+    " from the saved corner is made hidden on the saved display, moved to the saved corner and then shown.",
     "omher holds one OS assertion against idle system sleep: `PreventUserIdleSystemSleep` on macOS, `ES_SYSTEM_REQUIRED`"
     " on Windows, nothing on Linux.",
     "It never prevents lid-close sleep or display sleep, needs no privilege, and the page sends edges only.",
@@ -1037,8 +1052,9 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         import json
 
         perms = json.loads(CAPABILITIES.read_text(encoding="utf-8"))["permissions"]
+        # the page only checks: `updater:default` would also let page script download and install by itself
         self.assertEqual(perms, ["core:default", "notification:default", "dialog:allow-open",
-                                 "updater:default", "process:allow-restart"])
+                                 "updater:allow-check", "process:allow-restart"])
 
     def test_only_the_sidebar_updater_module_imports_the_updater(self) -> None:
         users = sorted(
@@ -1057,8 +1073,11 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         self.assertEqual(flow.count("installAndRestart("), 1)
         self.assertNotIn(".install(", flow)
         self.assertEqual(updater.count("await update.install();"), 1)
-        save = updater.index("const release = keep.saveAndHold();")
-        self.assertLess(save, updater.index("await update.install();"), "what is open is saved before the install")
+        # what is open is saved before the install, by the shell's start of the quit (session_end.rs), on every system
+        self.assertNotIn("saveAndHold", updater)
+        shell_install = (SHELL / "updates.rs").read_text(encoding="utf-8").split("pub async fn update_install(", 1)[1]
+        self.assertLess(shell_install.index("crate::session_end::quit_and_save(&ask)"),
+                        shell_install.index(".install(&held.bytes)"), "what is open is saved before the install")
         # the page asks the shell for the download, the install and the quit-time install; nothing else installs
         self.assertEqual(sorted(set(re.findall(r'"(update_[a-z_]+)"', updater))),
                          ["update_at_quit", "update_cancel", "update_download", "update_failed", "update_held", "update_install",
@@ -1076,7 +1095,8 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
                 self.assertNotIn(".install_inner", src, p.name)
         lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
         exit_arm = lib[lib.index("if let RunEvent::Exit = event {"):]
-        self.assertLess(exit_arm.index("quit_cleanup(handle);"), exit_arm.index("updates.install_at_quit();"))
+        self.assertLess(exit_arm.index("quit_cleanup(handle);"),
+                        exit_arm.index("updates.install_at_quit(session_end::ended_by_os());"))
 
 
 class TheOneInstaller(unittest.TestCase):
@@ -4492,6 +4512,7 @@ class DiskTrayAndKeepAwake(unittest.TestCase):
         self.assertIn("session_end::exiting();", exit_arm)
         end = (SHELL / "session_end.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
         self.assertIn("pub const TTL: Duration = Duration::from_secs(120);", end)
+        self.assertIn("pub const OS_TTL: Duration = Duration::from_secs(30 * 60);", end)
         self.assertIn("pub const SAVE_WAIT: Duration = Duration::from_secs(3);", end)
         bridge = (SHELL / "bridge.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
         self.assertIn("if g.held || g.ending {", bridge)
