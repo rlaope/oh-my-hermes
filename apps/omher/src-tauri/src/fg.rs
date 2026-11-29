@@ -682,19 +682,23 @@ pub fn front_programs(fg: u32) -> Option<Vec<String>> {
     let mut out = Vec::with_capacity(pids.len());
     for pid in pids {
         let mut buf = [0u8; 4096];
-        match exe_path(pid, &mut buf) {
+        let got = exe_path(pid, &mut buf);
+        // the failed call's own errno, read before anything else can set another
+        let errno = std::io::Error::last_os_error().raw_os_error();
+        match got {
             Some(n) => out.push(String::from_utf8_lossy(&buf[..n]).into_owned()),
-            None if refused() => return None,
+            None if refused(errno) => return None,
             None => continue,
         }
     }
     (!out.is_empty()).then_some(out)
 }
 
-/// Whether the read that just failed was refused (the process is there and this user may not look at it).
+/// Whether a read that failed with `errno` was refused (the process is there and this user may not look at it), as
+/// against a process that is gone or a zombie.
 #[cfg(unix)]
-fn refused() -> bool {
-    matches!(std::io::Error::last_os_error().raw_os_error(), Some(libc::EPERM) | Some(libc::EACCES))
+fn refused(errno: Option<i32>) -> bool {
+    matches!(errno, Some(libc::EPERM) | Some(libc::EACCES))
 }
 
 #[cfg(windows)]
@@ -1922,5 +1926,14 @@ mod tests {
         let _ = sh.kill();
         let _ = sh.wait();
         assert_eq!(front_programs(u32::MAX >> 1), None, "a process that is not there");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_refused_read_makes_the_tree_unknown() {
+        assert!(refused(Some(libc::EPERM)) && refused(Some(libc::EACCES)));
+        for gone in [Some(libc::ESRCH), Some(libc::ENOENT), Some(0), None] {
+            assert!(!refused(gone), "{gone:?}");
+        }
     }
 }

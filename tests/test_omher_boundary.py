@@ -967,8 +967,16 @@ RULES = (
     "Nothing is a link when that terminal's foreground process tree (at most 64 processes: their executables, read as"
     " rule 11's probe reads them, starting nothing) holds a program that reaches another computer or hides what runs"
     " inside it",
-    "a folder, and any file that could run (an execute bit on macOS and Linux, a `.app` bundle, on Windows an extension"
-    " in `PATHEXT`, and on every system the extensions in `file_links::RUNS`:",
+    # rule 59: an allow-list opens, everything else is revealed, and only where nobody else can swap the file (review L1, L2)
+    "and only when its extension is one of `file_links::OPENS`, an allow-list of files that program shows or edits and"
+    " never runs on any system",
+    "it has no execute bit, it is not inside a `.app` bundle, on Windows its extension is not in `PATHEXT`, and on macOS"
+    " and Linux it and its folder belong to this user or root and that folder is not writable by group or others;"
+    " anything else (a folder, a file with no extension or an unknown one, a script, a web page or an `.svg`, an Office"
+    " document, an archive) is only shown selected in the file manager (`reveal_item_in_dir`), never opened.",
+    "Between the last check and the opener a check-then-use window remains, which the owner and folder check leaves open"
+    " only to this user and root.",
+    "A path is underlined only after the shell said yes, and stays a link while the pointer stays on it;",
     "is only shown selected in the file manager (`reveal_item_in_dir`), never opened.",
     "A line and column are shown in the hover text and passed to nothing: omher runs no editor.",
 
@@ -5946,11 +5954,17 @@ class TerminalFileLinks(unittest.TestCase):
         self.assertIn("std::fs::metadata(&real)", code)
         for bad in ("File::open", "read_to_string", "fs::read(", "OpenOptions", "Command::new", "fs::write", "remove_file", "TcpStream"):
             self.assertNotIn(bad, code, bad)
-        # what could run, on every system, and the programs that reach another computer
-        runs = code[code.index("pub const RUNS"):]
-        runs = runs[: runs.index("];")]
-        for ext in ('"sh"', '"command"', '"desktop"', '"py"', '"exe"', '"lnk"', '"url"', '"ps1"', '"jar"', '"app"', '"msi"', '"scr"', '"reg"', '"hta"', '"cpl"'):
-            self.assertIn(ext, runs, ext)
+        # the allow-list, exactly: what a click may open with its default program; nothing else is opened
+        opens = code[code.index("pub const OPENS"):]
+        opens = opens[: opens.index("];")]
+        self.assertEqual(sorted(re.findall(r'"([a-z0-9]+)"', opens)), sorted(
+            "txt md markdown rst log json jsonl yaml yml toml ini cfg conf csv tsv lock diff patch rs go c h cc cpp hpp java"
+            " kt swift m mm cs ts tsx css scss sass less sql graphql proto vue svelte png jpg jpeg gif webp bmp ico tif tiff"
+            " heic avif pdf".split()))
+        self.assertNotIn("pub const RUNS", code)
+        self.assertIn("let act = if !in_bundle && safe && opens(&name, exec_bit, &pathext) { Act::Open } else { Act::Reveal };", code)
+        # an open needs the file and its folder to be this user's or root's, the folder closed to group and others
+        self.assertIn("ours(owner) && ours(folder_owner) && folder_mode & 0o022 == 0", code)
         away = code[code.index("pub const ELSEWHERE"):]
         away = away[: away.index("];")]
         for name in ('"ssh"', '"mosh"', '"et"', '"telnet"', '"docker"', '"kubectl"', '"wsl"', '"tmux"', '"screen"'):
