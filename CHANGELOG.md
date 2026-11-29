@@ -4,6 +4,17 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a terminal on another computer.** The TERMINALS `+` menu offers "On <computer>" for each connected Remote
+  machine (and, when omher runs on a server, for that server). The row is your own `ssh` there, with your key, inside a
+  tmux session named after the row, so it comes back after a dropped connection, a laptop that slept or an omher
+  restart: a dropped row tries again after 1, 2, 4, 8, 16, 32, then 60 seconds, shows the wait and its count, and stops
+  after 10 short tries with Restart. Close leaves the tmux session running there; End session in the row's menu ends
+  it, after asking. Before each start omher checks your ssh config with `ssh -G` and refuses, naming the setting, a
+  host whose config would add a forward, a tunnel, a fork or a remote command of its own. tmux must be on that
+  computer: without it the row says so and opens nothing. Bots cannot type into such a row, and file links, port
+  chips and agent marks do not apply to it. Settings › Terminal › Terminals on other computers turns it off (on by
+  default). (`docs/OMHER-BOUNDARY.md` rule 68; `apps/omher/src-tauri/src/rterm.rs`, `apps/omher/src/sessions/rterm.ts`)
+
 - **omher: Report a problem.** Settings › General, the macOS app menu's Help and the tray menu have Report a
   problem, which opens a new issue on the oh-my-hermes repository in your browser with a few facts filled in: omher's
   version, the system's name, version and CPU, the display language, whether omher runs on this computer or on a
