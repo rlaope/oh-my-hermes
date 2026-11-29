@@ -736,6 +736,7 @@ RULES = (
     " whether it is turned on, so a server is Linear by its name alone; it never sends, logs, stores or displays any"
     " other value of the file,",
     "Besides the TERMINALS agents, the status line command a TERMINALS Claude Code runs through omher's relay (rule 17),"
+    " omher's hook relay that such a Claude Code runs from omher's `--settings` (rule 66),"
     " the GitHub and GitLab CLIs' read-only lists of rule 33 and gh's own sign-in of rule 18 (in a panel tab, below) and"
     " the `ssh` of a TERMINALS row on another computer (rule 68),",
     "A panel tab runs one other program: gh's own sign-in (`gh auth login`, or `gh auth login --hostname <host>`) when"
@@ -1204,6 +1205,10 @@ RULES = (
     "The mark and the entry leave when the 10 minutes pass, either row's CLI ends or the pair is dismissed.",
     "The hover's \"how long ago\" is read again every 5 seconds while the mark shows.",
     "the page then asks the shell for no paths and forgets those it held.",
+    # rule 58: everything the page's ask carries, the edits flag (rule 64) and the hooks flag (rule 66) too (review M3)
+    "the page sends the shell only that row's pty id, the CLI's name, the conversation id the row holds (rule 11), whether"
+    " Claude Code's list may be run, which it may while omher is in view or may notify, whether the files the CLI edited"
+    " are wanted (rule 64) and whether the row's hook record is wanted (rule 66).",
     # rule 58 and rule 66: Claude Code's own hooks, a supplement to rule 58, through the relay of rule 17 (2026-11-29)
     "and puts no hook, script or variable into the shell or the CLI for it (rule 11 holds), except the Claude Code hooks of"
     " rule 66.",
