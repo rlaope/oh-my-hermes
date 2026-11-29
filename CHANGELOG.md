@@ -4,6 +4,19 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: terminals keep running across Restart to update (macOS).** A build, a dev server or an agent mid-turn in a
+  TERMINALS row is still there, with what it printed meanwhile, when the new omher opens: omher hands each row's
+  terminal (its pseudo-terminal descriptor) to a small keeper, its own binary started before the install, which holds
+  it while omher restarts, buffering at most 1 MiB per row and never typing anything, and the new omher takes them
+  back at start-up and attaches each row to its program; nothing is started, continued or asked about for it. The
+  keeper talks only to this user's omher (a folder only you can enter under `~/.omher/keep/`, a one-time token, the
+  peer's user checked, a version number) and ends every program it holds and exits when the new omher does not take
+  them within 90 seconds, when the hand-back fails or is refused, when you log out or shut down, or when it is told to
+  stop. A kept program's exit code is not known afterwards. A quit, a crash, a failed install, Windows and Linux stop
+  terminals as before. Settings › Terminal › Keep running across updates (on by default) turns it off.
+  Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 69;
+  `apps/omher/src-tauri/src/keep.rs`)
+
 - **omher: a link to another computer never shares an ssh connection.** When your own ssh config shares
   connections (`ControlMaster auto`), omher's link to another computer rode or started that shared connection. With
   `ControlPersist` it kept running in the background after omher stopped the link or quit, one more forwarded port

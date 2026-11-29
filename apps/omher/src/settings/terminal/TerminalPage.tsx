@@ -368,6 +368,11 @@ export function TerminalPage() {
         <Row title={t("term.keepHistory")} hints={[t("term.keepHistoryHint")]} testId="term-keep-history-row">
           <Seg small label={t("term.keepHistory")} value={term.keepHistory ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ keepHistory: v === "on" })} testId="term-keep-history" />
         </Row>
+        {isMac() && (
+          <Row title={t("term.keepOnUpdate")} hints={[t("term.keepOnUpdateHint")]} testId="term-keep-update-row">
+            <Seg small label={t("term.keepOnUpdate")} value={term.keepOnUpdate ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ keepOnUpdate: v === "on" })} testId="term-keep-update" />
+          </Row>
+        )}
         <Row title={t("term.undoClose")} hints={[t("term.undoCloseHint")]} testId="term-undo-close-row">
           <Seg
             small

@@ -72,6 +72,7 @@ import { createCloseGrace, graceMs, restoreSplitIn, type SplitWas } from "./clos
 import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
 import { afterRemoteExit, isOn, isRemote, RTERM } from "./rterm";
+import { dropKept, isKept, type KeepRow } from "./kept";
 
 /** The Accounts CLI a session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
 const ACCOUNT_CLI: Partial<Record<AgentId, AccountCli>> = { claude: "claude", codex: "codex", grok: "grok" };
@@ -366,6 +367,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
+  /** TERMINALS rows whose program kept running across Restart to update (rule 69, kept.ts): their next start attaches
+   *  that program instead of starting one (once). */
+  const keptBack = new Set<string>();
   /** Rows on another computer (rule 68): how many starts in a row failed, and the timer of the next try while one
    *  waits (rterm.ts `afterRemoteExit`). */
   const remoteTries = new Map<string, number>();
@@ -1563,7 +1567,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const shell = isShell(r.agent);
     // a row on another computer (rule 68): the person's own `ssh` there, through the agent pty host
     const remote = isRemote(r);
-    const io: TermIo = shell ? getShellHost() : host;
+    // the terminal view of a chat session does not decide the session's status; the chat does
+    const ofChat = sessionMode(state.agents, r) !== "terminal";
+    // its program kept running across Restart to update (rule 69): attached through the agent pty host, nothing started,
+    // continued or typed for it
+    const kept = !ofChat && keptBack.delete(id) && isKept(r.linkId) && !!host.keptAttach;
+    const io: TermIo = shell && !kept ? getShellHost() : host;
     t.io = io;
     t.hostId = null;
     t.closed = false;
@@ -1571,11 +1580,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     t.heard = false;
     t.keyedHeard = false;
     t.told = null;
-    // the terminal view of a chat session does not decide the session's status; the chat does
-    const ofChat = sessionMode(state.agents, r) !== "terminal";
     // oh-my-hermes on a server (rule 47): this computer's `omh` (a Hermes Python launcher) is not started, not after a
     // restart and not on sight; the row stays paused with why, as a folder chat does (the shell refuses it too)
-    if (!shell && !ofChat && r.agent === "omh") {
+    if (!shell && !ofChat && !kept && r.agent === "omh") {
       await modeKnown();
       if (t.run !== run) return;
       if (remoteOnly()) {
@@ -1586,7 +1593,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
     }
     // a row on another computer with Settings › Terminal's switch off is not started: it stays paused and says why
-    if (remote && !readTermSettings().remoteTerms) {
+    if (remote && !kept && !readTermSettings().remoteTerms) {
       termAgain.delete(id);
       t.closed = true;
       patchRec(id, { status: "exited", exitCode: null, paused: true, error: tr("rterm.off"), remote: undefined });
@@ -1597,7 +1604,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!ofChat) termAgain.delete(id);
     // its own conversation continues (an id omher gave it or learned), or a new one starts, under an id omher makes for
     // the agents it gives one (termConv.ts)
-    const plan = ofChat ? { again: false } : termStart(r, newConversationId);
+    const plan = ofChat || kept ? { again: false } : termStart(r, newConversationId);
     const again = plan.again;
     // a TERMINALS oh-my-hermes terminal is told its row's link (OMHER_TERMINAL_LINK): `omh` reopens by itself the
     // session it dropped in this terminal (after omher restarted, or on Restart); a Shell row's shell is told it too, so
@@ -1652,7 +1659,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // put back after a restart with Claude Code, Codex or oh-my-hermes in front: the fresh shell types the line that
     // brings it back (typeRestore) once it is ready: its output stopped for RESTORE_QUIET_MS after it began, or for
     // PROMPT_SETTLE_MS after a prompt mark (OSC 133 `A`) with nothing printed since
-    t.restore = shell ? fgBack.get(id) : undefined;
+    t.restore = shell && !kept ? fgBack.get(id) : undefined;
     fgBack.delete(id);
     let quiet: ReturnType<typeof setTimeout> | null = null;
     // once typeRestore runs, no later output or prompt mark starts the wait again (its await can see more output)
@@ -1859,7 +1866,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // this computer's name first, so the program's first OSC 7 already counts as local
       await learnThisHost();
       let hostId: number;
-      if (shell) {
+      // the size a kept program's terminal had: told again below, so it redraws in this one
+      let keptSize: { cols: number; rows: number } | null = null;
+      if (kept) {
+        dropKept(r.linkId);
+        const got = await host.keptAttach!(r.linkId!, remote, onData, onExit);
+        hostId = got.id;
+        keptSize = { cols: got.cols, rows: got.rows };
+      } else if (shell) {
         // Program Resume (Settings › Terminal, on by default): a Shell row's shell may let its program ask to be started
         // again; a paused row whose program asked brings it back on Resume, once (the shell takes the record out first)
         const prog = link && readTermSettings().programResume ? progBack.has(id) : undefined;
@@ -1923,8 +1937,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (owed) io.ack(hostId, owed);
       owed = 0;
       // the program started at this size; one that changed while it started is sent now
-      t.told = { cols, rows };
-      t.reflowed = false; // nothing was drawn by the program yet: no screen of its to redraw
+      t.told = keptSize ?? { cols, rows };
+      // nothing was drawn by the program yet: no screen of its to redraw; a kept one's screen was drawn in the terminal
+      // omher had before, so it is told its size again (one off and back when it is the same) and redraws here
+      t.reflowed = !!keptSize;
       if (t.settle === null) tellSize(t);
       if (!ofChat) patchRec(id, { status: "running", ...(remote && rec(id)?.remote?.state !== "connected" ? { remote: { state: "connecting" as const } } : {}) });
       if (!ofChat && learns(r.agent) && !rec(id)?.agentSession) findTermId(id, t, run, hostId, ID_ASK_FIRST_MS);
@@ -2770,8 +2786,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // a Shell row that had Claude Code or Codex (each with its conversation id) or oh-my-hermes in front starts a fresh
       // shell by itself, which types the line that puts that CLI back once it is ready (typeRestore); without the id,
       // and as a plain shell, it comes back paused as before
-      const line = !terminalOnly && mode === "terminal" ? restoreLine(s) : null;
-      const termAuto = !terminalOnly && s.running && mode === "terminal" && (termComesBack(s) || line !== null);
+      // its program kept running across Restart to update (rule 69): attached as it is, never started, continued, asked
+      // about or given a restore line
+      const keptRow = !terminalOnly && s.running && mode === "terminal" && isKept(s.linkId);
+      const line = !terminalOnly && mode === "terminal" && !keptRow ? restoreLine(s) : null;
+      const termAuto = !terminalOnly && s.running && mode === "terminal" && (keptRow || termComesBack(s) || line !== null);
       // an oh-my-hermes folder chat that was running is attached again (rule 3: only one the bridge made)
       const folderAuto = s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
       if (folderAuto) folderTaken.add(`${s.bot}\0${s.agentSession}`);
@@ -2817,7 +2836,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (auto) again.push({ id: s.id, resume: s.agentSession! });
       if (termAuto) termAgain.add(s.id);
       if (termAuto && line) fgBack.set(s.id, line);
-      if (termAuto && TERM_REOPENS.includes(s.agent)) omhLater.push(s.id);
+      if (keptRow) keptBack.add(s.id);
+      else if (termAuto && TERM_REOPENS.includes(s.agent)) omhLater.push(s.id);
       if (folderAuto) folderAgain.push(s.id);
       if (!terminalOnly && mode === "terminal") histBack.add(s.id);
       else if (s.running && s.agentSession && !isBuiltin(s.agent) && !acpRow(s.agent) && !terminalOnly) later.push(s.id);
@@ -2837,8 +2857,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // that comes back by its own CLI's conversation id included. Off: none is read.
     if (readTermSettings().programResume) {
       const paused = list.filter((r) => r.paused && isShell(r.agent) && r.linkId);
+      // a kept Shell row's program still runs: its record stays (rule 69)
+      const keptShells = list.filter((r) => keptBack.has(r.id) && isShell(r.agent) && r.linkId);
       void getShellHost()
-        .resumeRecords([...paused.map((r) => r.linkId!), ...otherLinks, ...savedPanelKeys()])
+        .resumeRecords([...paused.map((r) => r.linkId!), ...keptShells.map((r) => r.linkId!), ...otherLinks, ...savedPanelKeys()])
         .then((kept) => {
           for (const [link, program] of kept) {
             const r = state.list.find((x) => x.linkId === link);
@@ -3180,6 +3202,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
+    /** Restart to update with Settings › Terminal "Keep running across updates" on (rule 69): the TERMINALS
+     *  rows whose programs run now in this computer's terminals, each its pty id and link id. A chat's terminal view, a
+     *  row closed into its undo window and a bottom-panel shell are not among them; with the switch off, none is. */
+    keepRows(): KeepRow[] {
+      if (!readTermSettings().keepOnUpdate) return [];
+      const rows: KeepRow[] = [];
+      for (const r of state.list) {
+        const t = terms.get(r.id);
+        if (!t || t.hostId === null || t.closed || t.held || r.status !== "running" || !isLinkId(r.linkId)) continue;
+        if (sessionMode(state.agents, r) !== "terminal") continue;
+        rows.push([t.hostId, r.linkId]);
+      }
+      return rows.slice(0, 64);
+    },
     /** The model TERMINALS session `id`'s own conversation names (agentState.ts): kept with the row, so the account
      *  switch's model-scoped limits count it (settings/accounts/rules.ts `modelsInUse`). */
     noteModel(id: string, model: string) {

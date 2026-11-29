@@ -884,6 +884,8 @@ struct Live {
     account_env: Vec<(String, String)>,
     /// A Shell row that may ask to be restarted: how it ended, for its record ([`crate::program_resume::TapState`]).
     resume: Option<Arc<crate::program_resume::TapState>>,
+    /// ...and the token its program reports with, which crosses to the next omher with the row (rule 69)
+    resume_token: Option<String>,
     /// A shell session (the bottom panel, a TERMINALS Shell row): the shell it started (its real path and the name it
     /// was started by), so the shell's own prompt is told from a program that replaced it by `exec`
     /// ([`crate::fg::Probe::other`]).
@@ -1071,7 +1073,7 @@ impl Sessions {
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave); // only the child holds the terminal side, so its exit ends our reads
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let killer = child.clone_killer();
         let pid = child.process_id();
         let exited = Arc::new(AtomicBool::new(false));
@@ -1079,27 +1081,14 @@ impl Sessions {
 
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let out = Out::new(self.marks);
+        let resume_token = program.as_ref().map(|(token, ..)| token.clone());
         let resume = program.map(|(token, key, store)| {
             let state = Arc::new(crate::program_resume::TapState { end: std::sync::atomic::AtomicU8::new(crate::program_resume::LIVE), exited: exited.clone(), key: Some(key), run: crate::program_resume::new_run(), store });
             crate::program_resume::Tap::new(token, pid, state)
         });
         let resume_state = resume.as_ref().map(|t| t.state.clone());
         spawn_reader(id, reader, sink.clone(), out.clone(), resume);
-        let (input, queued) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
-        let writer_done = Arc::new(AtomicBool::new(false));
-        {
-            let (done, out) = (writer_done.clone(), out.clone());
-            named(format!("omher-pty-{id}-writer"), move || {
-                for chunk in queued {
-                    if writer.write_all(&chunk).and_then(|_| writer.flush()).is_err() {
-                        break;
-                    }
-                    out.io.fetch_add(1, Ordering::Relaxed);
-                }
-                drop(writer);
-                done.store(true, Ordering::SeqCst);
-            });
-        }
+        let (input, writer_done) = spawn_writer(id, writer, out.clone());
         {
             let (exited, out, resume) = (exited.clone(), out.clone(), resume_state.clone());
             named(format!("omher-pty-{id}-wait"), move || {
@@ -1119,7 +1108,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, shell: None });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, shell: None });
         Ok(id)
     }
 
@@ -1415,6 +1404,159 @@ impl Sessions {
         }
     }
 
+    /// Restart to update keeps terminals (BOUNDARY rule 69, keep.rs): from now on what the programs of sessions `ids`
+    /// print is held for the keeper instead of handed to the page, and this waits up to `limit` for the page to draw
+    /// what it was already sent, so the terminal history it saves next ends exactly where the keeper begins. Sessions
+    /// that ended, or whose input is gone, are left out. The ids held.
+    pub fn hold(&self, ids: &[u32], limit: Duration) -> Vec<u32> {
+        let outs: Vec<(u32, Arc<Out>)> = {
+            let g = self.live.lock().unwrap();
+            ids.iter().filter_map(|id| g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst) && !l.writer_done.load(Ordering::SeqCst)).map(|l| (*id, l.out.clone()))).collect()
+        };
+        for (_, o) in &outs {
+            o.hold.waking.store(true, Ordering::SeqCst);
+            o.hold.on.store(true, Ordering::SeqCst);
+            o.flow.hold(true);
+        }
+        let until = Instant::now() + limit;
+        while Instant::now() < until && !outs.iter().all(|(_, o)| o.drawn()) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        outs.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// The install failed and omher runs on: the held sessions go back to the page, what they held first (their
+    /// readers hand it on before anything newer; a reader blocked in a read is woken for it).
+    pub fn unhold(&self, ids: &[u32]) {
+        let outs: Vec<Arc<Out>> = {
+            let g = self.live.lock().unwrap();
+            ids.iter().filter_map(|id| g.get(id).map(|l| l.out.clone())).collect()
+        };
+        for o in outs {
+            {
+                let mut b = o.hold.bytes.lock().unwrap();
+                o.hold.on.store(false, Ordering::SeqCst);
+                *o.hold.back.lock().unwrap() = Some(std::mem::take(&mut *b));
+            }
+            o.flow.hold(false);
+            #[cfg(target_os = "macos")]
+            o.hold.wake_until(|| o.hold.back.lock().unwrap().is_none(), Duration::from_millis(200));
+            o.hold.waking.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// The exit after the install (keep.rs): stop the readers of `rows` (session id, link id), hand their masters and
+    /// what they held to `keeper`, and on its answer forget them without hanging them up (their writers are never
+    /// dropped: a pty writer's drop types a newline and Ctrl+D into the program). Rows the keeper does not take, and
+    /// every other session, are stopped by [`Sessions::close_all`] as at every quit. How many were handed over.
+    #[cfg(target_os = "macos")]
+    pub fn hand_over(&self, keeper: &mut crate::keep::Keeper, rows: &[(u32, String)]) -> usize {
+        use crate::keep::{ResumeOf, Row, ShellOf};
+        // each: the session, its row, its master and what it held
+        type Picked = (u32, Row, std::os::fd::RawFd, Vec<u8>);
+        let mut picked: Vec<Picked> = Vec::new();
+        for (id, link) in rows {
+            let out = {
+                let g = self.live.lock().unwrap();
+                match g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst) && l.out.hold.on.load(Ordering::SeqCst)) {
+                    Some(l) => l.out.clone(),
+                    None => continue,
+                }
+            };
+            out.hold.waking.store(true, Ordering::SeqCst);
+            out.hold.stop.store(true, Ordering::SeqCst);
+            if !out.hold.wake_until(|| out.hold.ended.load(Ordering::SeqCst), Duration::from_secs(1)) {
+                continue;
+            }
+            let g = self.live.lock().unwrap();
+            let Some(l) = g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst)) else { continue };
+            let (Some(pid), Some(fd), Ok(size)) = (l.pid, l.master.as_raw_fd(), l.master.get_size()) else { continue };
+            let held = std::mem::take(&mut *l.out.hold.bytes.lock().unwrap());
+            let shell = l.shell.as_ref().map(|s| ShellOf { path: s.path.to_string_lossy().into_owned(), name: s.name.clone(), args: s.args.clone() });
+            let resume = match (&l.resume, &l.resume_token) {
+                (Some(st), Some(token)) => st.key.clone().map(|key| ResumeOf { token: token.clone(), key, run: st.run }),
+                _ => None,
+            };
+            let row = Row { link: link.clone(), pid, cols: size.cols.clamp(2, 1000), rows: size.rows.clamp(2, 500), env: l.account_env.clone(), shell, resume, out: held.len() as u32, ended: false };
+            picked.push((*id, row, fd, held));
+        }
+        if picked.is_empty() {
+            return 0;
+        }
+        let out: Vec<u8> = picked.iter().flat_map(|p| p.3.iter().copied()).collect();
+        let fds: Vec<std::os::fd::RawFd> = picked.iter().map(|p| p.2).collect();
+        let rows: Vec<Row> = picked.iter().map(|p| p.1.clone()).collect();
+        if !keeper.give(rows, &out, &fds) {
+            return 0;
+        }
+        let mut g = self.live.lock().unwrap();
+        for (id, ..) in &picked {
+            if let Some(l) = g.remove(id) {
+                // its record stays for the program that goes on (as at any quit)
+                if let Some(r) = &l.resume {
+                    r.quitting();
+                }
+                // nothing of it is dropped: its writer would type into the program, and the keeper holds the master now
+                std::mem::forget(l);
+            }
+        }
+        picked.len()
+    }
+
+    /// A terminal taken back from the keeper (rule 69): the session goes on with its program, which this omher did not
+    /// start. What the keeper buffered is handed on first, then what the program prints; input, acknowledgement,
+    /// resize, the foreground probe and close work as for any session (by its pid and the master's process group). Its
+    /// end is seen by its pid going away (checked every 200 ms) and comes with no exit code. `store`: Program Resume's,
+    /// so the reports of a Shell row's program still count.
+    #[cfg(target_os = "macos")]
+    pub fn adopt<F>(&self, taken: crate::keep::Taken, store: Option<Arc<crate::program_resume::Store>>, sink: F) -> Result<u32, String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
+        let crate::keep::Taken { row, fd, out: buffered } = taken;
+        let master: Box<dyn MasterPty + Send> = Box::new(crate::keep::AdoptedMaster::new(fd));
+        let reader = master.try_clone_reader().map_err(|e| e.to_string())?;
+        let reader: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(buffered).chain(reader));
+        let writer = master.take_writer().map_err(|e| e.to_string())?;
+        let pid = row.pid;
+        let exited = Arc::new(AtomicBool::new(false));
+        let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let out = Out::new(self.marks);
+        let resume = match (row.resume, store) {
+            (Some(r), Some(store)) if crate::program_resume::supported() => {
+                let state = Arc::new(crate::program_resume::TapState { end: std::sync::atomic::AtomicU8::new(crate::program_resume::LIVE), exited: exited.clone(), key: Some(r.key), run: r.run, store });
+                Some((r.token.clone(), crate::program_resume::Tap::new(r.token, Some(pid), state)))
+            }
+            _ => None,
+        };
+        let (resume_token, tap) = resume.map(|(t, tap)| (Some(t), Some(tap))).unwrap_or((None, None));
+        let resume_state = tap.as_ref().map(|t| t.state.clone());
+        spawn_reader(id, reader, sink.clone(), out.clone(), tap);
+        let (input, writer_done) = spawn_writer(id, writer, out.clone());
+        {
+            let (exited, out, resume, ended) = (exited.clone(), out.clone(), resume_state.clone(), row.ended);
+            named(format!("omher-pty-{id}-wait"), move || {
+                // not this omher's child: its end is its pid going away (the system reaps it)
+                while !ended && !crate::keep::pid_gone(pid) {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                exited.store(true, Ordering::SeqCst);
+                if let Some(r) = &resume {
+                    r.program_ended();
+                }
+                out.flow.drain(Duration::from_millis(120));
+                if let Ok(mut f) = sink.lock() {
+                    f(Output::Exit(None));
+                }
+            });
+        }
+        let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(crate::keep::PidKiller(pid));
+        let shell = row.shell.map(|s| Arc::new(crate::fg::ShellProgram { path: PathBuf::from(s.path), name: s.name, args: s.args }));
+        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, shell });
+        Ok(id)
+    }
+
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or
     /// `None`: a shell, any other program) and whether any program other than the session's own is in front
     /// ([`crate::fg::Probe::other`]: a command its shell runs, an agent too), and whether, for a shell session, that
@@ -1445,6 +1587,14 @@ impl Sessions {
     #[cfg(test)]
     pub fn count(&self) -> usize {
         self.live.lock().unwrap().len()
+    }
+
+    /// Session `id`'s master descriptor and its terminal's foreground process group (keep.rs's tests).
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn master_of(&self, id: u32) -> Option<(std::os::fd::RawFd, Option<i32>)> {
+        let g = self.live.lock().unwrap();
+        let l = g.get(&id)?;
+        Some((l.master.as_raw_fd()?, l.master.process_group_leader()))
     }
 
     /// Bytes session `id`'s page was handed and has not acknowledged.
@@ -1607,30 +1757,56 @@ pub(crate) static PTY_READ_BYTES: std::sync::atomic::AtomicU64 = std::sync::atom
 /// dozen Channel sends instead of one per KB. The reader holds off while the page is behind ([`Flow`]).
 fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<Out>, mut resume: Option<crate::program_resume::Tap>) {
     {
-        let out = out.clone();
-        named(format!("omher-pty-{id}-reader"), move || {
-            let mut buf = [0u8; 16 * 1024];
-            // Once the session is closed, what is left is read and dropped instead of handed on: closing a
-            // pseudo-terminal can wait until its output has been read (ConPTY, documented for ClosePseudoConsole).
-            let mut forward = true;
-            loop {
-                forward = forward && out.flow.may_read();
-                match reader.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        #[cfg(all(test, unix))]
-                        PTY_READ_BYTES.fetch_add(n as u64, Ordering::SeqCst);
-                        out.io.fetch_add(1, Ordering::Relaxed);
-                        // Program Resume reports are read here and nowhere else; the bytes go on to the page unchanged
+        let h = named(format!("omher-pty-{id}-reader"), {
+            let out = out.clone();
+            move || {
+                let mut buf = [0u8; 16 * 1024];
+                // Once the session is closed, what is left is read and dropped instead of handed on: closing a
+                // pseudo-terminal can wait until its output has been read (ConPTY, documented for ClosePseudoConsole).
+                let mut forward = true;
+                loop {
+                    // rule 69: the hand-over to the keeper stops this reader for good; a hold called off gives back
+                    // what it held, first
+                    if out.hold.stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if let Some(back) = out.hold.given_back() {
                         if let Some(t) = resume.as_mut() {
-                            t.feed(&buf[..n]);
+                            t.feed(&back);
                         }
-                        forward = forward && out.pipe.push(&buf[..n]);
+                        forward = forward && out.pipe.push(&back);
+                    }
+                    forward = forward && out.flow.may_read();
+                    if out.hold.stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        // a held session's reader is woken from its read by a signal (`Hold::wake_until`)
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted && out.hold.woken() => continue,
+                        Err(_) => break,
+                        Ok(n) => {
+                            #[cfg(all(test, unix))]
+                            PTY_READ_BYTES.fetch_add(n as u64, Ordering::SeqCst);
+                            out.io.fetch_add(1, Ordering::Relaxed);
+                            // held for the keeper (rule 69): not handed to the page, and read for Program Resume by
+                            // whichever omher hands it on
+                            if out.hold.take(&buf[..n]) {
+                                continue;
+                            }
+                            // Program Resume reports are read here and nowhere else; the bytes go on to the page unchanged
+                            if let Some(t) = resume.as_mut() {
+                                t.feed(&buf[..n]);
+                            }
+                            forward = forward && out.pipe.push(&buf[..n]);
+                        }
                     }
                 }
+                out.hold.ended.store(true, Ordering::SeqCst);
+                out.pipe.end();
             }
-            out.pipe.end();
         });
+        *out.hold.thread.lock().unwrap() = Some(h);
     }
     named(format!("omher-pty-{id}-coalesce"), move || {
         while let Some(b) = out.pipe.take(COALESCE_WINDOW) {
@@ -1651,11 +1827,18 @@ struct Out {
     flow: Flow,
     /// Bumped by every PTY read and every write: the foreground watcher looks again soon after a change.
     io: AtomicU64,
+    /// Restart to update with terminals kept (rule 69): what the reader holds for the keeper instead of handing on.
+    hold: Hold,
 }
 
 impl Out {
     fn new(marks: (u64, u64)) -> Arc<Out> {
-        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0) })
+        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0), hold: Hold::default() })
+    }
+
+    /// Everything handed on so far is drawn: nothing waits to go to the page and the page acknowledged it all.
+    fn drawn(&self) -> bool {
+        self.pipe.state.lock().unwrap().buf.is_empty() && self.flow.state.lock().unwrap().unacked == 0
     }
 
     /// The session is closed: nothing more is handed on, and nothing holds the reader back.
@@ -1663,6 +1846,114 @@ impl Out {
         self.pipe.close();
         self.flow.close();
     }
+}
+
+/// A session's output held for the keeper (BOUNDARY rule 69, keep.rs) while Restart to update installs: from
+/// [`Sessions::hold`] the reader puts what it reads here instead of handing it to the page (at most
+/// [`crate::keep::OUT_CAP`]; past it the reader waits, so the program waits on its terminal as a paused page holds it
+/// back). The hand-over stops the reader for good (`stop`); a hold called off gives the bytes back to the reader, which
+/// hands them on before anything it reads later. Nothing of this runs unless a Restart to update keeps terminals.
+#[derive(Default)]
+struct Hold {
+    on: AtomicBool,
+    stop: AtomicBool,
+    /// the reader thread has ended
+    ended: AtomicBool,
+    /// a hold or a stop is under way, so an interrupted read is the wake-up, not an error
+    waking: AtomicBool,
+    bytes: Mutex<Vec<u8>>,
+    /// called off: these go to the page before anything read later
+    back: Mutex<Option<Vec<u8>>>,
+    /// the reader thread, so a signal can wake it from a blocked read (macOS); never joined, kept so its id stays valid
+    /// while it is signalled
+    thread: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl Hold {
+    /// The reader read `b`: held when a hold is on (true), else the caller hands it on (false).
+    fn take(&self, b: &[u8]) -> bool {
+        let mut g = self.bytes.lock().unwrap();
+        if !self.on.load(Ordering::SeqCst) {
+            return false;
+        }
+        g.extend_from_slice(b);
+        while g.len() >= crate::keep::OUT_CAP && self.on.load(Ordering::SeqCst) && !self.stop.load(Ordering::SeqCst) {
+            drop(g);
+            thread::sleep(Duration::from_millis(20));
+            g = self.bytes.lock().unwrap();
+        }
+        true
+    }
+
+    fn woken(&self) -> bool {
+        self.waking.load(Ordering::SeqCst)
+    }
+
+    /// What a hold called off gives back, once.
+    fn given_back(&self) -> Option<Vec<u8>> {
+        self.back.lock().unwrap().take().filter(|b| !b.is_empty())
+    }
+
+    /// Wake the reader from a blocked read (a no-op signal without `SA_RESTART`: the read returns `EINTR`), again every
+    /// 2 ms until `done` or `limit`: a signal sent just before the thread entered its read would otherwise be lost.
+    #[cfg(target_os = "macos")]
+    fn wake_until(&self, done: impl Fn() -> bool, limit: Duration) -> bool {
+        use std::os::unix::thread::JoinHandleExt;
+        wake_handler();
+        let t = self.thread.lock().unwrap().as_ref().map(|h| h.as_pthread_t());
+        let until = Instant::now() + limit;
+        while !done() {
+            if Instant::now() >= until {
+                return false;
+            }
+            if let Some(t) = t.filter(|_| !self.ended.load(Ordering::SeqCst)) {
+                // SAFETY: the thread's handle is held (never joined or detached), so its id stays valid
+                unsafe {
+                    libc::pthread_kill(t, WAKE);
+                }
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+}
+
+/// The signal that wakes a held session's reader: SIGURG is ignored by default and nothing in omher uses it.
+#[cfg(target_os = "macos")]
+const WAKE: libc::c_int = libc::SIGURG;
+
+/// A handler for [`WAKE`] that does nothing, installed without `SA_RESTART` so a blocked read returns `EINTR`; once,
+/// at the first hold.
+#[cfg(target_os = "macos")]
+fn wake_handler() {
+    extern "C" fn nothing(_: libc::c_int) {}
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: a zeroed sigaction with a handler that touches nothing
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = nothing as extern "C" fn(libc::c_int) as usize;
+            libc::sigaction(WAKE, &sa, std::ptr::null_mut());
+        }
+    });
+}
+
+/// The writer thread of session `id`: what `input` gets, written in order. Its end is reported in the flag.
+fn spawn_writer(id: u32, mut writer: Box<dyn Write + Send>, out: Arc<Out>) -> (SyncSender<Vec<u8>>, Arc<AtomicBool>) {
+    let (input, queued) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
+    let writer_done = Arc::new(AtomicBool::new(false));
+    let done = writer_done.clone();
+    named(format!("omher-pty-{id}-writer"), move || {
+        for chunk in queued {
+            if writer.write_all(&chunk).and_then(|_| writer.flush()).is_err() {
+                break;
+            }
+            out.io.fetch_add(1, Ordering::Relaxed);
+        }
+        drop(writer);
+        done.store(true, Ordering::SeqCst);
+    });
+    (input, writer_done)
 }
 
 /// Bytes on their way from the thread that reads the PTY to the thread that hands messages to the sink. At most
@@ -1771,6 +2062,8 @@ struct FlowState {
     closed: bool,
     /// the end of the program's output was read and all of it handed on
     done: bool,
+    /// held for the keeper (rule 69): what is read does not go to the page, so the page's pace does not hold it back
+    held: bool,
 }
 
 impl Flow {
@@ -1801,10 +2094,16 @@ impl Flow {
     /// closed: the reader then reads on to the end without handing anything on.
     fn may_read(&self) -> bool {
         let mut s = self.state.lock().unwrap();
-        while s.paused && !s.draining && !s.closed {
+        while s.paused && !s.draining && !s.closed && !s.held {
             s = self.changed.wait(s).unwrap();
         }
         !s.closed
+    }
+
+    /// A hold for the keeper begins or is called off.
+    fn hold(&self, on: bool) {
+        self.state.lock().unwrap().held = on;
+        self.changed.notify_all();
     }
 
     fn close(&self) {

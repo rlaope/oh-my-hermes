@@ -105,6 +105,11 @@ export interface SessionHost extends HistoryHost {
   rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<number>;
   /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed. */
   rtermEnd?(on: string, link: string): Promise<void>;
+  /** A TERMINALS row whose program kept running across Restart to update (rule 69, kept.ts): attach it to that program.
+   *  Only its link id goes to the shell, which answers once, for a row it took back from its keeper, with the session
+   *  id and the size the terminal had; nothing is started. Then it is written, acknowledged, resized and closed as any
+   *  terminal; its end comes with no exit code. */
+  keptAttach?(link: string, remote: boolean, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<{ id: number; cols: number; rows: number }>;
   /** The terminal has drawn `bytes` more of session `id`'s output. The shell stops reading the program while the
    *  page is behind and reads again as these come back, so every message handed to `onData` is acknowledged once,
    *  in order. Never waited for; a session that is gone takes none. */
@@ -240,6 +245,14 @@ export class TauriHost implements SessionHost {
   async rtermEnd(on: string, link: string) {
     const { invoke } = await this.core();
     await invoke("rterm_end", { on, link });
+  }
+  async keptAttach(link: string, remote: boolean, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
+    const { invoke, Channel } = await this.core();
+    const data = new Channel<ArrayBuffer>();
+    data.onmessage = (b) => onData(new Uint8Array(b));
+    const exit = new Channel<number | null>();
+    exit.onmessage = (c) => onExit(c);
+    return invoke<{ id: number; cols: number; rows: number }>("kept_attach", { link, remote, onData: data, onExit: exit });
   }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string) {
     const { invoke, Channel } = await this.core();
@@ -481,7 +494,8 @@ export interface MockCall {
     | "custom.remove"
     | "power.busy"
     | "rterm.start"
-    | "rterm.end";
+    | "rterm.end"
+    | "kept.attach";
   id?: number;
   /** rterm.start / rterm.end: where the row runs and its link id */
   on?: string;
@@ -612,6 +626,9 @@ type MockGlobals = {
   __omherMockRtermRefuse?: Record<string, string>;
   __omherMockRtermExit?: Record<string, number>;
   __omherMockRtermEndFail?: Record<string, string>;
+  /** e2e: what the program of each kept row printed while omher restarted (rule 69), by link id: the mock shell takes it
+   *  back for `window.__OMHER_KEPT__`'s rows only, once, and hands this on first */
+  __omherMockKept?: Record<string, string>;
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
   __omherMockMissing?: AgentId[];
   /** e2e: folders that no longer exist: a terminal started in one is refused, as the shell refuses it (`not a folder`) */
@@ -983,6 +1000,27 @@ export class MockHost implements SessionHost {
       out(`\x1b[2m(mock) tmux omher-${link} on ${on}\x1b[0m\r\n${PROMPT}`);
     }, 30);
     return id;
+  }
+  /** As the shell's `kept_attach`: only a row the shell took back (`window.__OMHER_KEPT__`), once; what its program
+   *  printed meanwhile comes first, then it runs as a mock shell does. */
+  private keptTaken = new Set<string>();
+  async keptAttach(link: string, remote: boolean, onData: (d: string) => void, onExit: (c: number | null) => void) {
+    const listed = (globalThis as { __OMHER_KEPT__?: unknown }).__OMHER_KEPT__;
+    if (!Array.isArray(listed) || !listed.includes(link) || this.keptTaken.has(link)) throw new Error("no terminal was kept for that row");
+    this.keptTaken.add(link);
+    const id = nextMockPty();
+    this.log({ op: "kept.attach", id, link, ...(remote ? { on: "remote" } : {}) });
+    const out = (d: string) => {
+      (this.g.__omherSessionFlow ??= []).push({ op: "feed", id, bytes: utf8.encode(d).length });
+      onData(d);
+    };
+    this.live.set(id, { agent: "shell", line: "", out, exit: onExit });
+    mockPtyOut(id, out);
+    const meanwhile = this.g.__omherMockKept?.[link] ?? "";
+    setTimeout(() => {
+      if (this.live.get(id)?.out === out && meanwhile) out(meanwhile);
+    }, 10);
+    return { id, cols: 80, rows: 24 };
   }
   async rtermEnd(on: string, link: string) {
     this.log({ op: "rterm.end", on, link });
