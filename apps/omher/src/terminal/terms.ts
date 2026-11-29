@@ -9,6 +9,7 @@ import { afterOpen, bracketedPaste, CELLS_EVENT, feed, isParked, live, onVisible
 import { TERM_INPUT_EVENT } from "../sessions/term/paste-guard";
 import { onCwd, onPrompt } from "../sessions/term/engine-marks";
 import { setTermAgent } from "../sessions/term/engine-input";
+import { setTermPlace } from "../sessions/term/engine-file-links";
 import { applyLook, termOptions } from "../sessions/term/look";
 import { termFontsReady } from "../sessions/term/fonts";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
@@ -62,6 +63,8 @@ interface PanelTerm {
   fgOff?: () => void;
   /** stops following the folder its shell reports */
   cwdOff?: () => void;
+  /** the folder its shell last reported, else the one it started in (file links, rule 59) */
+  cwd?: string;
   /** its history keeping (term/history.ts), once its shell started */
   hist?: { touch: () => void; stop: () => void };
   /** waits to type Program Resume's line: hears each output of the shell */
@@ -153,6 +156,8 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   terms.set(key, p);
   // Shift+Enter makes a new line in the agent in front (engine-input.ts shiftEnterBytes)
   setTermAgent(el, () => (p.ended ? null : p.fg));
+  // file paths in its output (rule 59)
+  setTermPlace(el, () => (p.ended || p.id === null ? null : { pty: p.id, cwd: p.cwd ?? null }));
   wire(first.term);
   // the person's own keys or paste (engine-input.ts, engine-ime.ts, paste-guard.ts)
   el.addEventListener(TERM_INPUT_EVENT, () => {
@@ -160,7 +165,10 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   });
   // the folder its shell reports (OSC 7) names the pane, and so the tab while it is the focused one; the element
   // outlives a parked terminal made again
-  p.cwdOff = onCwd(el, (path) => setPaneSaid(key, path));
+  p.cwdOff = onCwd(el, (path) => {
+    p.cwd = path;
+    setPaneSaid(key, path);
+  });
   return p;
 }
 
@@ -220,6 +228,7 @@ async function start(key: number, p: PanelTerm, want: string | null, restored: b
         if (p.owed) host.ack(p.id, p.owed);
         p.owed = 0;
         setPaneCwd(key, started.cwd);
+        p.cwd ??= started.cwd;
         if (started.resumeLine) typeResume(key, p, started.id, started.resumeLine);
       },
       (e) => {

@@ -56,6 +56,9 @@ export interface TermSettings {
   /** A program may put text on the clipboard (OSC 52: a tmux or Neovim yank, a copy over SSH). Copy only: no program
    *  ever reads the clipboard. On by default, as in Ghostty, kitty and Windows Terminal. */
   osc52: boolean;
+  /** A file path printed in a terminal opens on Cmd/Ctrl+click once the shell finds it on this computer (rule 59): a
+   *  regular file with its default program, a folder or anything that could run only shown in the file manager. */
+  fileLinks: boolean;
   /** A paste with more than one line asks first, unless the program turned on bracketed paste (it then takes the
    *  text as one paste and runs none of it by itself). On by default, as in Otty. */
   confirmPaste: boolean;
@@ -165,6 +168,7 @@ export const TERM_DEFAULTS: TermSettings = {
   images: true,
   confirmPaste: true,
   osc52: true,
+  fileLinks: true,
   keepHistory: true,
   dimUnfocused: 0.72,
   undoClose: 10,
@@ -232,6 +236,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     images: bool(o.images, d.images),
     confirmPaste: bool(o.confirmPaste, d.confirmPaste),
     osc52: bool(o.osc52, d.osc52),
+    fileLinks: bool(o.fileLinks, d.fileLinks),
     keepHistory: bool(o.keepHistory, d.keepHistory),
     dimUnfocused: Math.round(num(o.dimUnfocused, TERM_DIM.min, TERM_DIM.max, d.dimUnfocused) * 100) / 100,
     undoClose: TERM_UNDO_CLOSE.includes(o.undoClose as number) ? (o.undoClose as number) : d.undoClose,

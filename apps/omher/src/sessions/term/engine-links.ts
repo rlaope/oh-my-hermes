@@ -67,7 +67,7 @@ export function tipTop(pointerY: number, host: HTMLElement, rows: number, tipHei
 }
 
 /** One buffer row as `cellWrappedLinks` reads it: each column's text, "" for a wide character's right half. */
-function cellRows(term: Terminal): (y: number) => CellRow | undefined {
+export function cellRows(term: Terminal): (y: number) => CellRow | undefined {
   let cell: IBufferCell | undefined;
   return (y) => {
     const line = y < 0 ? undefined : term.buffer.active.getLine(y);
