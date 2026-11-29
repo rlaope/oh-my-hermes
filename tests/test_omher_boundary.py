@@ -171,9 +171,10 @@ RULES = (
     " read the last request's outcome there whatever the tool hands on.",
     # rule 11: a prompt the agent reads as a command is flagged, not refused
     "says so on its card, under the prompt and before Allow; it is not refused.",
-    # rule 58: the tail is never waited on
-    "opened without blocking and read only when what was opened is a regular file, so a FIFO put in its place is never"
-    " waited on",
+    # rule 58: the tail is never waited on, and a link swapped in after the look is never followed (2026-11-29)
+    "opened without blocking and, on macOS and Linux, without following a link (`O_NOFOLLOW`), and read only when what"
+    " was opened is a regular file, so a FIFO put in its place is never waited on and a link put there after the look is"
+    " never followed)",
     # a Shell row puts back the CLI it had in front after a restart (2026-11-24): one fixed line, once, never over the person
     "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth writer to a terminal's"
     " pseudo-terminal), the keys that answer a terminal agent's dialog when the person clicks one of its options on its"
@@ -2878,8 +2879,12 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         # opened read-only (a non-blocking open for the tail, its handle a regular file), never for writing
         for word in ("fs::write", ".write(true)", ".append(true)", ".create(true)", ".truncate(", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
             self.assertNotIn(word, state, word)
-        self.assertIn("open.custom_flags(libc::O_NONBLOCK);", state)
+        # (S7) the tail's open neither blocks nor follows a link swapped in after the look by path
+        self.assertIn("open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);", state)
         self.assertIn("let meta = f.metadata().ok().filter(|m| m.is_file())?;", state)
+        # (S8) a list run that panics leaves its home free: a drop guard clears `running`
+        self.assertIn("let mut running = Running(Some(home));", state)
+        self.assertIn("memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner).running.remove(home);", state)
         lib = self._read("src-tauri", "src", "lib.rs")
         self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
         # the status file's wait kind is one of two words, and only with `waiting`

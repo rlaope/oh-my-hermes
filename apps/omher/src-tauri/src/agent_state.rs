@@ -403,14 +403,16 @@ fn tail_lines(f: &mut File, size: u64, len: u64) -> Vec<Value> {
 
 /// Read `path`'s tail for `agent`, widening the window until a line decides (or the file is read up to its largest
 /// window). The path was looked at before, but something can stand there now: it is opened read-only and, on unix,
-/// without blocking (a FIFO put in its place is not waited on), and read only when the open handle is a regular file.
+/// without blocking (a FIFO put in its place is not waited on) and without following a link (`O_NOFOLLOW`: a link put
+/// in its place after the look by path cannot lead outside the home), and read only when the open handle is a regular
+/// file.
 pub fn read_tail(path: &Path, agent: &str) -> Option<Tail> {
     let mut open = File::options();
     open.read(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        open.custom_flags(libc::O_NONBLOCK);
+        open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
     let mut f = open.open(path).ok()?;
     let meta = f.metadata().ok().filter(|m| m.is_file())?;
@@ -530,6 +532,23 @@ fn memo() -> &'static Mutex<Memo> {
 /// Claude Code's list for home `home` (cached for [`LIST_KEEP`]), run with the row's account variable. One run per
 /// home at a time: an ask while it runs takes the last answer.
 fn list_for(home: &Path, env: &[(String, String)]) -> Option<Arc<Vec<Listed>>> {
+    list_with(home, || crate::sessions::launch_for("claude").ok().and_then(|(argv, path)| run_list(&argv, &path, env)))
+}
+
+/// Marks a Claude home's list as running until dropped: a run that panics still leaves the home free, so its list is
+/// asked again next time instead of never.
+struct Running<'a>(Option<&'a Path>);
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        if let Some(home) = self.0.take() {
+            memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner).running.remove(home);
+        }
+    }
+}
+
+/// [`list_for`] with the run itself passed in (a test's stands in for `claude agents --json`).
+fn list_with(home: &Path, run: impl FnOnce() -> Option<Vec<Listed>>) -> Option<Arc<Vec<Listed>>> {
     {
         let mut m = memo().lock().unwrap();
         let last = m.lists.get(home).map(|(at, got)| (at.elapsed() < LIST_KEEP, got.clone()));
@@ -541,9 +560,12 @@ fn list_for(home: &Path, env: &[(String, String)]) -> Option<Arc<Vec<Listed>>> {
         }
         m.running.insert(home.to_path_buf());
     }
-    let got = crate::sessions::launch_for("claude").ok().and_then(|(argv, path)| run_list(&argv, &path, env)).map(Arc::new);
+    let mut running = Running(Some(home));
+    let got = run().map(Arc::new);
     let mut m = memo().lock().unwrap();
     m.running.remove(home);
+    // cleared here, with the answer stored under the same lock: the guard has nothing left to do
+    running.0 = None;
     m.lists.retain(|_, (at, _)| at.elapsed() < LIST_KEEP * 4);
     m.lists.insert(home.to_path_buf(), (Instant::now(), got.clone()));
     got
@@ -877,6 +899,38 @@ mod tests {
             assert!(gone, "{name}: pid {pid} still runs");
             let _ = std::fs::remove_file(&file);
         }
+    }
+
+    /// A link put where the conversation file was found (a same-user process swapping it after the look by path) is
+    /// never followed: the open itself refuses it, so nothing outside the home is read (confirm review S7).
+    #[cfg(unix)]
+    #[test]
+    fn a_link_in_the_files_place_is_not_followed() {
+        let d = scratch("tail-link");
+        let real = d.join("real.jsonl");
+        std::fs::write(&real, format!("{}\n", assistant(Some("end_turn"), "Done."))).unwrap();
+        assert_eq!(read_tail(&real, "claude").unwrap().turn, Some("done"));
+        let link = d.join("x.jsonl");
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        assert_eq!(read_tail(&link, "claude"), None);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// A list run that panics leaves its home free: the next ask runs it again instead of waiting on a run that will
+    /// never end (confirm review S8).
+    #[test]
+    fn a_panic_in_a_list_run_leaves_its_home_free_for_the_next() {
+        let home = scratch("list-panic");
+        let r = std::panic::catch_unwind(|| list_with(&home, || panic!("the list run broke")));
+        assert!(r.is_err());
+        assert!(!memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner).running.contains(&home));
+        let mut ran = false;
+        assert_eq!(list_with(&home, || {
+            ran = true;
+            Some(Vec::new())
+        }).map(|l| l.len()), Some(0));
+        assert!(ran, "the next ask ran the list again");
+        let _ = std::fs::remove_dir_all(&home);
     }
 
     /// A FIFO put where the conversation file was found (a same-user process swapping it after the look) is never
