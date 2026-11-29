@@ -2166,7 +2166,7 @@ export const zh: Record<Key, string> = {
   "term.folderEmpty": "暂无终端 · 右键新建",
   "term.folderGone": "此文件夹已不存在",
   "term.git.branch": "分支 {name}",
-  "term.git.detached": "detached · {commit}",
+  "term.git.detached": "分离的 HEAD：提交 {commit}",
   "term.git.changed1": "1 个已更改的文件",
   "term.git.changedN": "{n} 个已更改的文件",
   "term.git.changedMore": "至少 {n} 个已更改的文件",

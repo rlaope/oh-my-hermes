@@ -716,9 +716,10 @@ export interface OpMap {
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
   /** TERMINALS folder headers' git state (BOUNDARY rule 61), on this computer only: a stamp of what git last wrote in
-   *  each folder's repository (null outside one), and one read-only `git status` of a folder (null: nothing to show). */
+   *  each folder's repository (null outside one), and one read-only `git status` of a folder (null: nothing to show;
+   *  `later`: the bridge's own floor or pool held it back). */
   "term.git_stamps": { params: { folders: string[] }; result: { stamps: Record<string, string | null> } };
-  "term.git_status": { params: { folder: string }; result: { state: FolderGitState | null } };
+  "term.git_status": { params: { folder: string }; result: { state: FolderGitState | null; later?: boolean } };
   /** A file the bot named in a `MEDIA:` line of its own answers (read-only). `info` skips the bytes. */
   "media.read": { params: { bot: string; path: string; info?: boolean }; result: MediaFile };
   /** Stage one file the person picked for the next `chat.send`, in the bot's main chat only. */

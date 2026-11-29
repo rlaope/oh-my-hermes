@@ -2166,7 +2166,7 @@ export const ko: Record<Key, string> = {
   "term.folderEmpty": "터미널이 없어요 · 우클릭해서 열어요",
   "term.folderGone": "이 폴더가 더 이상 없어요",
   "term.git.branch": "브랜치 {name}",
-  "term.git.detached": "detached · {commit}",
+  "term.git.detached": "분리된 HEAD: 커밋 {commit}",
   "term.git.changed1": "바뀐 파일 1개",
   "term.git.changedN": "바뀐 파일 {n}개",
   "term.git.changedMore": "바뀐 파일 {n}개 이상",

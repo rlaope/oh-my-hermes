@@ -2166,7 +2166,7 @@ export const ja: Record<Key, string> = {
   "term.folderEmpty": "ターミナルなし · 右クリックで追加",
   "term.folderGone": "このフォルダはもうありません",
   "term.git.branch": "ブランチ {name}",
-  "term.git.detached": "detached · {commit}",
+  "term.git.detached": "切り離された HEAD: コミット {commit}",
   "term.git.changed1": "変更されたファイル 1 件",
   "term.git.changedN": "変更されたファイル {n} 件",
   "term.git.changedMore": "変更されたファイル {n} 件以上",

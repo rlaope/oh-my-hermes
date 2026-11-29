@@ -1,8 +1,9 @@
 import { describe, expect, it } from "vitest";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { DICT, LANGS } from "../i18n";
 import type { FolderGitState } from "../lib/protocol";
-import { createFolderGit, gitFace, gitWaitMs, middleTruncate, planGitReads, GIT_BACKOFF_MAX_MS, GIT_BACKOFF_MS, GIT_FLOOR_MS, GIT_LOOK_MAX, GIT_READS_PER_LOOK, GIT_SAFETY_MS, type FolderMem } from "./folderGit";
+import { agentWorking, createFolderGit, gitFace, gitWaitMs, middleTruncate, planGitReads, GIT_BACKOFF_MAX_MS, GIT_BACKOFF_MS, GIT_FLOOR_MS, GIT_LOOK_MAX, GIT_READS_PER_LOOK, GIT_SAFETY_MS, type FolderMem } from "./folderGit";
 
 const S: FolderGitState = { branch: "main", commit: "3e3f4c1", upstream: "origin/main", ahead: 0, behind: 0, changed: 0, more: false };
 const mem = (o: Partial<FolderMem> = {}): FolderMem => ({ stamp: "s1", readAt: 0, fails: 0, nudged: false, state: S, ...o });
@@ -61,19 +62,21 @@ describe("planGitReads: when a folder is read", () => {
 });
 
 /** A store over fake bridge answers, recording every call. */
-function harness(o: { enabled?: boolean; hidden?: boolean; stamps?: Record<string, string | null>; states?: Record<string, FolderGitState | null> } = {}) {
+function harness(o: { enabled?: boolean; hidden?: boolean; stamps?: Record<string, string | null>; states?: Record<string, FolderGitState | null | "later"> } = {}) {
   const calls: { op: string; arg: unknown }[] = [];
   const h = {
     enabled: o.enabled ?? true,
     hidden: o.hidden ?? false,
+    ending: false,
     now: T,
     stamps: { ...(o.stamps ?? {}) } as Record<string, string | null>,
-    states: { ...(o.states ?? {}) } as Record<string, FolderGitState | null>,
+    states: { ...(o.states ?? {}) } as Record<string, FolderGitState | null | "later">,
     calls,
   };
   const store = createFolderGit({
     enabled: () => h.enabled,
     hidden: () => h.hidden,
+    ending: () => h.ending,
     now: () => h.now,
     async stamps(folders) {
       calls.push({ op: "stamps", arg: folders });
@@ -81,7 +84,8 @@ function harness(o: { enabled?: boolean; hidden?: boolean; stamps?: Record<strin
     },
     async status(folder) {
       calls.push({ op: "status", arg: folder });
-      return h.states[folder] ?? null;
+      const s = h.states[folder] ?? null;
+      return s === "later" ? { state: null, later: true } : { state: s };
     },
   });
   return { h, store };
@@ -113,6 +117,39 @@ describe("createFolderGit: what a look asks", () => {
     off();
     await store.look();
     expect(h.calls).toEqual([]);
+  });
+
+  it("asks nothing while the session ends (omher quitting, a logoff), and keeps what it showed", async () => {
+    const { h, store } = harness({ stamps: { "/a": "s1" }, states: { "/a": S } });
+    store.show("/a");
+    await store.look();
+    h.calls.length = 0;
+    h.ending = true;
+    h.stamps["/a"] = "s2";
+    h.now += GIT_SAFETY_MS;
+    await store.look();
+    expect(h.calls).toEqual([]);
+    expect(store.get("/a")).toEqual(S);
+    h.ending = false;
+    await store.look();
+    expect(h.calls.map((c) => c.op)).toEqual(["stamps", "status"]);
+  });
+
+  it("the bridge's own \"not now\" (its floor or its pool) changes nothing: no failure, no back-off, asked again next look", async () => {
+    const { h, store } = harness({ stamps: { "/a": "s1" }, states: { "/a": S } });
+    store.show("/a");
+    await store.look();
+    h.stamps["/a"] = "s2";
+    h.states["/a"] = "later";
+    h.now += GIT_FLOOR_MS;
+    await store.look();
+    expect(store.get("/a")).toEqual(S);
+    h.calls.length = 0;
+    h.states["/a"] = { ...S, changed: 2 };
+    h.now += 1_500;
+    await store.look();
+    expect(h.calls.filter((c) => c.op === "status")).toEqual([{ op: "status", arg: "/a" }]);
+    expect(store.get("/a")?.changed).toBe(2);
   });
 
   it("reads once on first sight, then only on a change, after the floor", async () => {
@@ -179,6 +216,7 @@ describe("createFolderGit: what a look asks", () => {
     const store = createFolderGit({
       enabled: () => true,
       hidden: () => false,
+      ending: () => false,
       now: () => T,
       stamps: () => Promise.reject({ code: "remote_only" }),
       status: () => Promise.reject(new Error("never asked")),
@@ -223,15 +261,34 @@ describe("what the header shows", () => {
   it("detached: the short commit; no upstream; a cut count", () => {
     const d = gitFace({ ...S, branch: null, upstream: null, ahead: null, behind: null });
     expect(d.name).toBe("3e3f4c1");
-    expect(d.tip).toBe("detached at 3e3f4c1\nNo changed files\nNo upstream");
+    expect(d.tip).toBe("Detached HEAD at 3e3f4c1\nNo changed files\nNo upstream");
     const cut = gitFace({ ...S, changed: 9000, more: true });
     expect(cut.changed).toBe("±9000+");
     expect(cut.tip).toContain("At least 9000 changed files");
   });
 
+  it("says detached the way its neighbour lines read, in every language", () => {
+    // a sentence like "Branch {name}" (capitalised), and translated where the others are: only HEAD stays as git names it
+    expect(DICT.en["term.git.detached"]).toMatch(/^[A-Z]/);
+    for (const l of LANGS) {
+      expect(DICT[l]["term.git.detached"], l).toContain("HEAD");
+      if (l !== "en") expect(DICT[l]["term.git.detached"], l).not.toMatch(/detached/i);
+    }
+  });
+
+  it("a terminal counts as working for the re-read only by its agent's own state, never by output flowing", () => {
+    expect(agentWorking([undefined, { state: "idle" }, { state: "done" }])).toBe(false);
+    expect(agentWorking([{ state: "done" }, { state: "working" }])).toBe(true);
+    expect(agentWorking([{ state: "waiting" }, { state: "limited" }])).toBe(false);
+    expect(agentWorking([])).toBe(false);
+  });
+
   it("the header keeps the HEAD branch when there is no git state, and the toggle defaults on", () => {
     const src = readFileSync(join(__dirname, "SessionsSection.tsx"), "utf-8").replace(/\r\n/g, "\n");
-    expect(src).toContain("const git = useFolderGit(cwd, headRef, useAnyFlowing(workIds) || base.busy);");
+    // the nudge follows the members' agent state only (a logging dev server's output is not a turn ending)
+    expect(src).toContain("const git = useFolderGit(cwd, headRef, agentWork);");
+    expect(src).toContain("agentWork={agentWorking(members.filter((r) => r.status === \"running\" || r.status === \"starting\").map((r) => agentStateOf(r.id)))}");
+    expect(src).not.toContain("useAnyFlowing(workIds)");
     expect(src).toMatch(/\{face \? \([\s\S]*?\) : \(\n\s+branch && \(/);
     const settings = readFileSync(join(__dirname, "term", "settings.ts"), "utf-8").replace(/\r\n/g, "\n");
     expect(settings).toContain("  folderGit: true,\n");

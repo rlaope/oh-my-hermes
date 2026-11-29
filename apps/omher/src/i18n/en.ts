@@ -2170,7 +2170,7 @@ export const en = {
   "term.folderEmpty": "No terminals · right-click to add",
   "term.folderGone": "This folder no longer exists",
   "term.git.branch": "Branch {name}",
-  "term.git.detached": "detached at {commit}",
+  "term.git.detached": "Detached HEAD at {commit}",
   "term.git.changed1": "1 changed file",
   "term.git.changedN": "{n} changed files",
   "term.git.changedMore": "At least {n} changed files",

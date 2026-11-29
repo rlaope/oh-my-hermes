@@ -905,6 +905,8 @@ TERM_GIT_LOOK_MAX = 32            # folders whose stamps one `term.git_stamps` m
 TERM_GIT_SMALL = 4096             # bytes read at most from a `.git` file, `commondir` or `HEAD` (each one short line)
 TERM_GIT_CAP = 2 * 1024 * 1024    # bytes of `git status` output read at most (kasaterm's 2 MB); the count then says "at least"
 TERM_GIT_NAME_MAX = 200           # characters kept of a branch or upstream name
+TERM_GIT_FLOOR = 5.0              # seconds between two reads of one folder, kept here as well as on the page
+TERM_GIT_POOL = 4                 # reads at once (rule 10's GIT_POOL); a read past them is not run
 # The one read: porcelain v2 with the branch headers, NUL-separated (a file name with a line break cannot split a
 # record), untracked files in git's default mode (an untracked folder is one entry, not a walk inside it), no
 # submodule (git inside one would run).
@@ -913,9 +915,13 @@ TERM_GIT_STATUS = ["status", "--porcelain=v2", "--branch", "-z", "--untracked-fi
 
 def _term_git_small(path: Path) -> str | None:
     """The first TERM_GIT_SMALL bytes of `path` as text, only when it is a regular file; None otherwise. Opened without
-    waiting (a FIFO put in its place is never waited on) and checked after opening."""
+    waiting (a FIFO put in its place is never waited on), without following a link (O_NOFOLLOW; where the system has
+    none, Windows, a link is refused before the open), and checked after opening."""
     try:
-        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_BINARY", 0))
+        if not hasattr(os, "O_NOFOLLOW") and stat.S_ISLNK(os.lstat(path).st_mode):
+            return None
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0)
+                     | getattr(os, "O_BINARY", 0))
     except OSError:
         return None
     try:
@@ -1039,6 +1045,33 @@ def read_folder_git(folder: str) -> dict | None:
         return None
     out = _git(TERM_GIT_STATUS, folder, GIT_TIMEOUT, cap=TERM_GIT_CAP)
     return None if out is None else parse_status_v2(out)
+
+
+_TERM_GIT_POOL = threading.BoundedSemaphore(TERM_GIT_POOL)
+_TERM_GIT_LAST: dict[str, float] = {}  # folder (_norm) -> monotonic time its last read started
+_TERM_GIT_LOCK = threading.Lock()
+
+
+def term_git_read(folder: str) -> dict:
+    """`term.git_status`: read_folder_git under the bridge's own bounds, whatever the page asks. A folder read less
+    than TERM_GIT_FLOOR seconds ago, or a read while TERM_GIT_POOL others run, is not run and answers `later` (the page
+    keeps what it showed). Only a read that runs starts the folder's floor."""
+    key = _norm(folder)
+    now = time.monotonic()
+    with _TERM_GIT_LOCK:
+        last = _TERM_GIT_LAST.get(key)
+        if last is not None and now - last < TERM_GIT_FLOOR:
+            return {"state": None, "later": True}
+        if not _TERM_GIT_POOL.acquire(blocking=False):
+            return {"state": None, "later": True}
+        _TERM_GIT_LAST[key] = now
+        if len(_TERM_GIT_LAST) > 512:  # forget folders past their floor, so the table stays small
+            for k in [k for k, v in _TERM_GIT_LAST.items() if now - v >= TERM_GIT_FLOOR]:
+                del _TERM_GIT_LAST[k]
+    try:
+        return {"state": read_folder_git(folder)}
+    finally:
+        _TERM_GIT_POOL.release()
 
 
 def _term_folder(v) -> str:
@@ -10347,8 +10380,9 @@ class Bridge:
         return {"stamps": await asyncio.to_thread(lambda: {f: folder_git_stamp(f) for f in folders})}
 
     async def op_term_git_status(self, p) -> dict:
-        """Rule 61: one TERMINALS folder's git state (read_folder_git; null when it has none to show)."""
-        return {"state": await asyncio.to_thread(read_folder_git, _term_folder(p.get("folder")))}
+        """Rule 61: one TERMINALS folder's git state (term_git_read: null when it has none to show, `later` when the
+        bridge's own floor or pool held it back)."""
+        return await asyncio.to_thread(term_git_read, _term_folder(p.get("folder")))
 
     async def op_usage_read(self, p) -> dict:
         return await asyncio.to_thread(read_usage)
