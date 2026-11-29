@@ -1221,14 +1221,17 @@ RULES = (
     " replacing them",
     "omher writes nothing into any settings file of theirs.",
     "Every one of these hooks but `SessionEnd` is `async`, so nothing it could print decides anything",
-    "The relay always exits 0 and prints nothing, on stdout or stderr, so it never approves, denies, blocks, continues or"
-    " adds context to anything Claude Code does.",
+    "The relay always exits 0 and prints nothing, on stdout or stderr (its panic hook is silenced before anything else),"
+    " so it never approves, denies, blocks, continues or adds context to anything Claude Code does.",
     "It reads only four fields of the hook's input: the conversation id (a UUID), the event's name, a permission"
     " request's tool name and a notification's type; the prompt, the tool's input and command, every path, the"
     " transcript and every message are skipped by the parser and never kept.",
     "It keeps, for each conversation, only its latest event in `~/.omher/hooks/claude/<conversation id>.json` (both"
-    " folders 0700, the file 0600, written through a temporary file and a rename, never replacing a later event with an"
-    " earlier one):",
+    " folders 0700, each looked at before anything is made in it, the file 0600, written through a temporary file and a"
+    " rename under a lock on that folder, never replacing a later event with an earlier one; a relay that cannot take"
+    " the lock within 0.3 seconds drops its event):",
+    "It reads at most 8 MB of the input, stops after its first JSON value and waits at most half a second for it; past"
+    " either bound the event is dropped.",
     "A record is at most 1 KB, there are at most 256 (the oldest removed first) and none older than 24 hours:",
     "reads it only when it is a regular file (not a link or FIFO) of this user that no other user may write, at most 1"
     " KB, holding a known event;",
@@ -2632,6 +2635,13 @@ class AccountsNeverCarryAToken(unittest.TestCase):
             self.assertNotIn(banned, code, banned)
         main = code.split("pub fn relay_main() -> i32 {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("catch_unwind", main)
+        # review S2: the panic hook is silenced first, so a panic prints nothing on stderr
+        self.assertEqual(main.strip().splitlines()[0].strip(), "std::panic::set_hook(Box::new(|_| {}));")
+        # review S1 and S3: the record is written under the folder's lock; the input is bounded by size and time
+        self.assertIn("let Some(_held) = lock(&d) else { return Ok(false) };", code)
+        self.assertIn("pub const INPUT_MAX: u64 = 8 * 1024 * 1024;", code)
+        self.assertIn("pub const INPUT_WAIT: Duration = Duration::from_millis(500);", code)
+        self.assertIn("pub const LOCK_WAIT: Duration = Duration::from_millis(300);", code)
         self.assertTrue(main.rstrip().endswith("0"), main)
         self.assertIn('home.join(".omher").join("hooks").join("claude")', code)
         self.assertIn('"async": true', code)
