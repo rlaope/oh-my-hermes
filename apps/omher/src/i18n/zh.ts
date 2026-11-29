@@ -1273,6 +1273,7 @@ export const zh: Record<Key, string> = {
   "restore.all": "全部恢复",
   "restore.selected": "恢复所选（{n}）",
   "restore.freshToast": "已重新开始",
+  "restore.goneToast": "{n} 个终端未恢复",
   "restore.who": "恢复终端",
   "restore.tag": "恢复",
   "restore.waiting": "{n} 个已保存的终端等待你选择",

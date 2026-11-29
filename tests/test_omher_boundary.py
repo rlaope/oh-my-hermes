@@ -720,19 +720,26 @@ RULES = (
     " from the saved corner is made hidden on the saved display, moved to the saved corner and then shown.",
     # rule 36: after an unclean end the person chooses what comes back (run_mark.rs, src/app/restoreAsk.ts)
     "omher also keeps one file that says it is running, `~/.omher/running.json`, which only the desktop shell writes: at"
-    " start-up, owner-only (0600 on macOS and Linux) through a new temporary file renamed into place, holding only the"
-    " version that wrote it, when that run started and when the earlier runs that also ended uncleanly started (at most"
-    " four, each within ten minutes).",
+    " start-up, owner-only (0600 on macOS and Linux) through a new temporary file renamed into place (its folder synced"
+    " after the rename on macOS and Linux), holding only the version that wrote it, when that run started and when the"
+    " earlier runs that also ended uncleanly started (at most four, each within ten minutes).",
+    "Only the omher holding an exclusive lock on `~/.omher/running.lock` for its whole life (`flock` on macOS and Linux,"
+    " the file opened without sharing on Windows; the system lets go of it however the process ends) reads, writes or"
+    " removes it; another omher started beside it reads a clean end and leaves the file alone.",
     "Every orderly end removes it: the one exit path every quit takes, and on Windows the session end's question once the"
     " page has saved for it (it is written again if that end is called off).",
-    "a missing file, a symlink, a file over 1024 bytes, bad JSON, another version, a wrong type or an unknown key reads"
-    " as a clean end, and omher restores as before.",
+    "a missing file, a link, anything but a regular file (on macOS and Linux opened without following a link or waiting on"
+    " a FIFO, and checked again once open), a file over 1024 bytes, bad JSON, another format, a wrong type or an unknown"
+    " key reads as a clean end, and omher restores as before.",
     "The page learns how the last run ended only through the main window's initialization script, before its first"
     " script runs, and nothing about it leaves the computer.",
+    "After such an end, and only when the resume snapshot holds TERMINALS rows, the page restores everything else at once,"
+    " as a clean start does, and holds those rows back, starting nothing for them until the person answers one card",
     "every row is ticked, or none after two such ends within ten minutes, which the card says; Restore selected and"
-    " Restore all bring the chosen rows back through the same restore a clean start runs, and the others go as a closed"
-    " row's history and files go; Start fresh brings none back and keeps their history and files for the undo window"
-    " closing a row has (rule 11), during which Undo asks again; Decide later (Esc) restores and removes nothing, and the"
+    " Restore all bring the chosen rows back through the same restore a clean start runs, pruning nothing that came back;"
+    " the rows not brought back (the unticked ones, or every row on Start fresh) keep their history and files for the"
+    " undo window closing a row has (rule 11), during which Undo asks again about them, and then go as a closed row's"
+    " history, files and Program Resume record go; Decide later (Esc) restores and removes nothing of them, and the"
     " question waits in Needs you and at the next start until it is answered.",
     # rule 30 with rule 58's answer: what is open now
     "A conversation open now is marked Running with where it runs: in a TERMINALS row of omher, which picking it opens"
@@ -3435,11 +3442,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
     def test_close_removes_a_sessions_files_and_a_start_prunes_the_rest(self) -> None:
         close = self.ui.split("const close = (id: string) => {", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("host.removeFiles(id)", close)
-        restore = self.ui.split("const restore = (saved: SavedSession[]) => {", 1)[1].split("\n  };\n", 1)[0]
+        restore = self.ui.split("const putBack = (saved: SavedSession[]) => {", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("host.pruneFiles(ids)", restore)
         # a start with nothing saved prunes them all, but for rows made while the restore question waited (rule 36)
         self.assertIn("host.pruneFiles(others)", restore)
-        self.assertIn("const others = state.list.map((r) => r.id);", restore)
+        self.assertIn("const others = [...state.list.map((r) => r.id), ...heldRecs.keys(), ...heldIds.keys()];", restore)
 
     def test_a_terminal_gets_only_a_saved_quoted_path_and_hermes_sessions_take_no_files(self) -> None:
         drop = self.ui.split("const dropOnTerminal = async", 1)[1].split("\n  };\n", 1)[0]
@@ -3830,6 +3837,25 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         self.assertIn("let _ = std::fs::remove_file(path(&run.home));", self.mark.split("pub fn ended_cleanly()", 1)[1].split("\n}\n", 1)[0])
         others = [p.name for p in SHELL.glob("*.rs") if p.name != "run_mark.rs" and '"running.json"' in p.read_text(encoding="utf-8")]
         self.assertEqual(others, [])
+        # read: no link followed and no FIFO waited on, a regular file checked again once open
+        read = self.mark.split("pub fn read(home: &Path)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);", read)
+        self.assertIn("f.metadata().ok().filter(|m| m.is_file() && m.len() <= MAX_FILE)?;", read)
+        # write: the folder synced after the rename
+        write = self.mark.split("pub fn write(home: &Path", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(write.index("std::fs::rename(&tmp, &path)"), write.index("let _ = d.sync_all();"))
+
+    def test_only_the_lock_holder_reads_writes_or_removes_the_mark(self) -> None:
+        self.assertIn('home.join(".omher").join("running.lock")', self.mark)
+        lock = self.mark.split("pub fn take_lock(home: &Path)", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB)", lock)
+        self.assertIn("open.share_mode(0);", lock)
+        launched = self.mark.split("pub fn launched(home: Option<PathBuf>)", 1)[1].split("\n}\n", 1)[0]
+        # without the lock: a clean end, and no Run, so nothing is written, cleared or written again later
+        self.assertLess(launched.index("take_lock(&h)"), launched.index("launch_in(&home"))
+        self.assertIn("*LOCK.lock().unwrap_or_else(|e| e.into_inner()) = Some(lock);", launched)
+        for f in ("pub fn ended_cleanly()", "pub fn running_again()"):
+            self.assertIn("let Some(run) = run.as_mut()", self.mark.split(f, 1)[1].split("\n}\n", 1)[0], f)
 
     def test_every_orderly_end_removes_it_and_a_called_off_one_writes_it_again(self) -> None:
         cleanup = self.lib.split("pub(crate) fn quit_cleanup<", 1)[1].split("\n}\n", 1)[0]
@@ -3852,11 +3878,20 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         ask = (self.ui / "restoreAsk.ts").read_text(encoding="utf-8")
         boot = (self.ui / "resumeBoot.ts").read_text(encoding="utf-8")
         last = (self.ui / "lastEnd.ts").read_text(encoding="utf-8")
-        # the answer: the chosen rows through sessions.ts `restore`, and the held rows kept in the snapshot meanwhile
-        self.assertEqual(ask.count("getSessions().restore("), 2)
-        self.assertIn("getSessions().hold(all);", ask)
+        # only the listed rows are held; everything else is restored at boot; the answer adds rows through the same
+        # per-row path and the rest go after the undo window as closed rows go
+        self.assertIn("saved = all.filter((s) => ids.has(s.id));\n  getSessions().hold(saved);", ask)
+        self.assertEqual(ask.count("getSessions().restoreHeld("), 1)
+        self.assertEqual(ask.count("getSessions().dropHeld("), 1)
+        self.assertNotIn("getSessions().restore(", ask)
         self.assertIn("const ms = Math.max(0, readTermSettings().undoClose) * 1000;", ask)
-        self.assertIn("if (!ask || !startAsk(ask, previous.sessions)) getSessions().restore(previous.sessions);", boot)
+        self.assertIn("getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);", boot)
+        ss = (ROOT / "apps" / "omher" / "src" / "sessions" / "sessions.ts").read_text(encoding="utf-8")
+        held = ss.split("const restoreHeld = (saved: SavedSession[]) => {", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn("if (take.length) putBack(take);", held)
+        drop = ss.split("const dropHeld = (ids: string[]) => {", 1)[1].split("\n  };\n", 1)[0]
+        for call in ("forgetHistory(host, id);", "void host.removeFiles(id).catch(() => undefined);", "forgetSentFiles(id);"):
+            self.assertIn(call, drop, call)
         self.assertIn("const held = heldSaved().filter(", boot)
         self.assertIn("return new Set(loop ? [] : rows.map((r) => r.id));", last)
         self.assertIn("(window as unknown as { __OMHER_LAST_END__?: unknown }).__OMHER_LAST_END__", last)
@@ -4316,8 +4351,8 @@ class BotThreads(unittest.TestCase):
         self.assertIn("pub fn shells_available<E, X>(env: &E, etc_shells: &str, is_program: X, os: Os) -> Vec<ShellEntry>", rs)
         self.assertIn("#[serde(skip)]\n    pub args: Vec<&'static str>,", rs)
         self.assertIn("let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;", rs)
-        # a saved chat-mode session restarts nothing
-        restore = sessions.split("const restore = ", 1)[1].split("\n  };\n", 1)[0]
+        # a saved chat-mode session restarts nothing (restore's per-row work is putBack, rule 36's answer uses it too)
+        restore = sessions.split("const putBack = ", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("const auto = !terminalOnly &&", restore)
 
     def test_terminal_panel_runs_only_the_login_shell(self) -> None:

@@ -1273,6 +1273,7 @@ export const ja: Record<Key, string> = {
   "restore.all": "すべて復元",
   "restore.selected": "選択したものを復元（{n}）",
   "restore.freshToast": "新しく始めました",
+  "restore.goneToast": "復元しなかったターミナル {n} 個",
   "restore.who": "ターミナルの復元",
   "restore.tag": "復元",
   "restore.waiting": "保存されたターミナル {n} 個が選択を待っています",

@@ -1276,6 +1276,7 @@ export const en = {
   "restore.all": "Restore all",
   "restore.selected": "Restore selected ({n})",
   "restore.freshToast": "Started fresh",
+  "restore.goneToast": "{n} not restored",
   "restore.who": "Restore terminals",
   "restore.tag": "Restore",
   "restore.waiting": "{n} saved terminals wait for your choice",

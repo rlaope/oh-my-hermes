@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { askAtBoot, byFolder, chosen, firstTicks, parseAsk, parseLastEnd, pickKey, pickRows, rowKind, type LastEnd, type RestoreAsk } from "./lastEnd";
+import { askAtBoot, byFolder, firstTicks, parseAsk, parseLastEnd, pickKey, pickRows, rowKind, type LastEnd, type RestoreAsk } from "./lastEnd";
 import type { SavedSession } from "./resume";
 
 const T = 1_800_000_000_000;
@@ -87,13 +87,6 @@ describe("the rows the question lists", () => {
     const rows = pickRows(saved, null);
     expect([...firstTicks(rows, false)]).toEqual(["s1", "s2", "s3", "s4", "s5"]);
     expect(firstTicks(rows, true).size).toBe(0);
-  });
-
-  it("an answer restores the rows it keeps and every session it did not ask about", () => {
-    const rows = pickRows(saved, null);
-    expect(chosen(saved, rows, new Set(["s3"])).map((s) => s.id)).toEqual(["s3", "s6", "s7", "s8"]);
-    // Start fresh
-    expect(chosen(saved, rows, new Set()).map((s) => s.id)).toEqual(["s6", "s7", "s8"]);
   });
 });
 

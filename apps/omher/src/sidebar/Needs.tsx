@@ -127,6 +127,17 @@ function TermAskActs({ x }: { x: TermAsk }) {
 /** Asks the list shows before its "+N more" row: three two-line entries fit without cutting one. */
 const SHOW = 3;
 
+/** What the list shows before "+N more": the restore question's entry first (it counts toward the three), then the
+ *  asks, the same-file pairs and the failing pull requests, in that order; `more` is what is left. */
+export function needsShown<E, O, P>(restore: boolean, entries: E[], overlaps: O[], prs: P[], all: boolean): { shown: E[]; shownOverlaps: O[]; shownPrs: P[]; more: number } {
+  const room = SHOW - (restore ? 1 : 0);
+  const fits = all || entries.length + overlaps.length + prs.length <= room;
+  const shown = fits ? entries : entries.slice(0, room);
+  const shownOverlaps = fits ? overlaps : overlaps.slice(0, Math.max(0, room - shown.length));
+  const shownPrs = fits ? prs : prs.slice(0, Math.max(0, room - shown.length - shownOverlaps.length));
+  return { shown, shownOverlaps, shownPrs, more: entries.length + overlaps.length + prs.length - shown.length - shownOverlaps.length - shownPrs.length };
+}
+
 /** A failing pull request's line in the strip and the list: "checks failing on #12". */
 export const prReason = (f: Pick<FailingThread, "pr">) => t("needs.prFailing", { n: f.pr.number });
 
@@ -142,8 +153,8 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   const ref = useRef<HTMLDivElement>(null);
   const terms = useTermAsks();
   const ask = useRestoreAsk();
-  // the restore question waits here only while its card is closed and Start fresh is not counting down
-  const restore = ask && !ask.open && ask.freshUntil === null ? ask : null;
+  // the restore question waits here only while its card is closed and no undo window is counting down
+  const restore = ask && !ask.open && ask.goneUntil === null ? ask : null;
   const overlaps = useOverlapPairs();
   const now = useNow(asks.length + terms.length > 0, 5_000);
   // bot asks and terminal agents' asks, oldest first
@@ -173,9 +184,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   if (!total) return null;
   const name = (bot: string) => askFrom(s, bot);
   const n = total;
-  const shown = all || entries.length <= SHOW ? entries : entries.slice(0, SHOW);
-  const shownOverlaps = all || entries.length + overlaps.length + prs.length <= SHOW ? overlaps : overlaps.slice(0, Math.max(0, SHOW - shown.length));
-  const shownPrs = all || entries.length + overlaps.length + prs.length <= SHOW ? prs : prs.slice(0, Math.max(0, SHOW - shown.length - shownOverlaps.length));
+  const { shown, shownOverlaps, shownPrs, more } = needsShown(!!restore, entries, overlaps, prs, all);
   // who waits, in the list's order (the restore question, the asks oldest first, then the rows editing the same file,
   // then the failing pull requests)
   const agents = getSessions().getState().agents;
@@ -344,9 +353,9 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
               </span>
             </button>
           ))}
-          {(restore ? 1 : 0) + shown.length + shownOverlaps.length + shownPrs.length < n && (
+          {more > 0 && (
             <button type="button" className="needs-more" onClick={() => setAll(true)} data-testid="needs-more">
-              {t("needs.more", { n: n - (restore ? 1 : 0) - shown.length - shownOverlaps.length - shownPrs.length })}
+              {t("needs.more", { n: more })}
             </button>
           )}
         </div>
