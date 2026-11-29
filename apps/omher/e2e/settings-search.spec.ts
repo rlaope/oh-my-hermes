@@ -27,7 +27,9 @@ test("English: type, arrow through the results, Enter opens the page and lights 
   await field.fill("zzqqxx");
   await expect(page.getByTestId("settings-results-none")).toContainText("zzqqxx");
 
-  await field.fill("paste");
+  // a word only Terminal rows carry on every system: off macOS the keyboard list has a "Copy, paste" row of its own,
+  // which General lists first
+  await field.fill("cursor");
   const n = await results(page).count();
   expect(n).toBeGreaterThan(1);
   await field.press("ArrowDown");
