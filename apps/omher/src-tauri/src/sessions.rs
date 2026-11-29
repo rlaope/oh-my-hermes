@@ -1640,6 +1640,14 @@ impl Sessions {
         self.live.lock().unwrap().len()
     }
 
+    /// How many bytes session `id` holds for the keeper now (keep.rs's tests).
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn held_len(&self, id: u32) -> Option<usize> {
+        let out = self.live.lock().unwrap().get(&id)?.out.clone();
+        let n = out.hold.bytes.lock().unwrap().len();
+        Some(n)
+    }
+
     /// Session `id`'s master descriptor and its terminal's foreground process group (keep.rs's tests).
     #[cfg(all(test, target_os = "macos"))]
     pub(crate) fn master_of(&self, id: u32) -> Option<(std::os::fd::RawFd, Option<i32>)> {

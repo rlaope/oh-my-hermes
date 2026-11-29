@@ -1248,6 +1248,21 @@ mod real {
     /// A program that prints `n1`, `n2`, … every 20 ms and its terminal's size on SIGWINCH.
     const COUNTER: &str = "trap 'echo size:$(stty size)' WINCH; i=0; while :; do i=$((i+1)); echo n$i; sleep 0.02; done";
 
+    /// [`COUNTER`] that also writes each number to `file`, so a test can wait on how far the program got while no page
+    /// reads it (held, kept): a deadline on that, never a fixed sleep, whatever the machine's speed.
+    fn counter_into(file: &Path) -> String {
+        format!("trap 'echo size:$(stty size)' WINCH; i=0; while :; do i=$((i+1)); echo n$i; echo $i > '{}'; sleep 0.02; done", file.display())
+    }
+
+    /// The last number [`counter_into`] wrote (0 before the first).
+    fn counted(file: &Path) -> u64 {
+        std::fs::read_to_string(file).ok().and_then(|s| s.trim().parse().ok()).unwrap_or(0)
+    }
+
+    /// The bound of every wait on a condition here: generous, since a wait ends as soon as its condition holds; only a
+    /// condition that never comes takes it (CI's macOS runners are several times slower than a desk machine).
+    const WAIT: Duration = Duration::from_secs(30);
+
     fn start(s: &Sessions, script: &str, seen: &Arc<Seen>) -> u32 {
         let argv = vec![OsString::from("/bin/sh"), OsString::from("-c"), OsString::from(script)];
         s.spawn(argv, Path::new("/tmp"), None, &[], 80, 24, sink(seen)).unwrap()
@@ -1325,56 +1340,75 @@ mod real {
     #[test]
     fn a_kept_program_keeps_running_with_its_pid_and_its_output_in_order() {
         let home = home();
+        let file = home.join("count");
+        let began = Instant::now();
         let old = Sessions::new();
         let (a, c) = (Arc::new(Seen::default()), Arc::new(Seen::default()));
-        let id = start(&old, COUNTER, &a);
+        let id = start(&old, &counter_into(&file), &a);
         // a second row: `cat` ends at a Ctrl+D, which a pty writer's drop would type
         let cat = start(&old, "exec /bin/cat", &c);
-        assert!(until(Duration::from_secs(5), || numbers(&a.bytes.lock().unwrap()).len() >= 5));
+        assert!(until(WAIT, || numbers(&a.bytes.lock().unwrap()).len() >= 5));
         let (pid, cat_pid) = (pid_of(&old, id), pid_of(&old, cat));
         let mut k = handed(&old, &home, 30_000, &[(id, "abcdefgh23".into()), (cat, "bcdefgh234".into())]);
         assert_eq!(old.count(), 0, "the old omher let go of both");
         let shown_before = a.bytes.lock().unwrap().len();
-        // the program goes on printing while the keeper holds it
-        std::thread::sleep(Duration::from_millis(600));
+        let shown_last = numbers(&a.bytes.lock().unwrap()).last().copied().unwrap_or(0);
+        // the program goes on printing while the keeper holds it: five lines more than the old page saw
+        assert!(until(WAIT, || counted(&file) >= shown_last + 5), "kept, it printed on: page saw n{shown_last}, the program wrote {} after {:?}", counted(&file), began.elapsed());
+        let at_take_back = counted(&file);
         assert_eq!(a.bytes.lock().unwrap().len(), shown_before, "nothing reached the old page after the hold");
         assert!(!pid_gone(pid) && !pid_gone(cat_pid));
         let mut taken = take_back_from(&home);
         assert_eq!(taken.len(), 2);
-        assert!(keeper_gone(&mut k, Duration::from_secs(5)), "the keeper exits once taken");
+        assert!(keeper_gone(&mut k, WAIT), "the keeper exits once taken");
         assert!(!dir(&home).exists(), "its folder goes with it");
         let t_cat = taken.pop().unwrap();
         let t = taken.pop().unwrap();
         assert_eq!((t.row.pid, t_cat.row.pid), (pid, cat_pid), "the same programs");
-        assert!(!t.out.is_empty(), "what it printed meanwhile came along");
+        let kept_out = numbers(&t.out);
         let new = Sessions::new();
         let (b, d) = (Arc::new(Seen::default()), Arc::new(Seen::default()));
         let nid = new.adopt(t, None, sink(&b)).unwrap();
         let ncat = new.adopt(t_cat, None, sink(&d)).unwrap();
         assert_eq!((new.program_pid(nid), new.program_pid(ncat)), (Some(pid), Some(cat_pid)));
-        std::thread::sleep(Duration::from_millis(300));
+        // the new page gets everything printed while kept (through the keeper's buffer or still in the terminal) and
+        // then what the program prints after the hand-back: five lines past where it was at the take-back
+        let seen = || {
+            let mut all = a.bytes.lock().unwrap().clone();
+            all.extend_from_slice(&b.bytes.lock().unwrap());
+            numbers(&all)
+        };
+        let reached = until(WAIT, || seen().last().is_some_and(|l| *l >= at_take_back + 5));
+        let n = seen();
+        let how = format!(
+            "old page n1..n{shown_last}; keeper's buffer {} numbers ({:?}..{:?}); written n{at_take_back} at the take-back, now n{}; the pages saw {} numbers ending at {:?}; {:?} since the start",
+            kept_out.len(),
+            kept_out.first(),
+            kept_out.last(),
+            counted(&file),
+            n.len(),
+            n.last(),
+            began.elapsed()
+        );
+        assert!(reached, "it kept counting after the hand-back: {how}");
         // in order across both pages and the keeper: nothing lost, nothing twice
-        let mut all = a.bytes.lock().unwrap().clone();
-        all.extend_from_slice(&b.bytes.lock().unwrap());
-        let n = numbers(&all);
-        assert!(consecutive(&n), "the count runs on without a gap or a repeat: {n:?}");
-        assert!(n.len() > 30, "it kept counting");
+        assert!(consecutive(&n), "the count runs on without a gap or a repeat: {how}; numbers {n:?}");
         // input reaches the kept `cat`, which did not get a Ctrl+D: it answers
         new.write(ncat, b"still here\n").unwrap();
-        assert!(until(Duration::from_secs(3), || String::from_utf8_lossy(&d.bytes.lock().unwrap()).matches("still here").count() >= 2), "cat echoed the line back");
+        assert!(until(WAIT, || String::from_utf8_lossy(&d.bytes.lock().unwrap()).matches("still here").count() >= 2), "cat echoed the line back");
         // the terminal can still be resized: the program is told
         new.resize(nid, 100, 30).unwrap();
-        assert!(until(Duration::from_secs(3), || String::from_utf8_lossy(&b.bytes.lock().unwrap()).contains("size:30 100")));
+        assert!(until(WAIT, || String::from_utf8_lossy(&b.bytes.lock().unwrap()).contains("size:30 100")), "the resize reached the program");
         // its end is noticed, without a code
         // SAFETY: ending the test's own child
         unsafe {
             libc::kill(pid as i32, libc::SIGTERM);
         }
-        assert!(until(Duration::from_secs(3), || b.exit.lock().unwrap().is_some()), "the end was seen");
+        assert!(until(WAIT, || b.exit.lock().unwrap().is_some()), "the end was seen");
         assert_eq!(*b.exit.lock().unwrap(), Some(None));
         // close stops a kept program as any other
         new.close(ncat);
-        assert!(until(Duration::from_secs(5), || pid_gone(cat_pid)));
+        assert!(until(WAIT, || pid_gone(cat_pid)));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1387,7 +1421,7 @@ mod real {
         let s = Sessions::new();
         let a = Arc::new(Seen::default());
         let id = start(&s, "sleep 5", &a);
-        assert!(until(Duration::from_secs(3), || s.master_of(id).is_some_and(|(_, fg)| fg.is_some())));
+        assert!(until(WAIT, || s.master_of(id).is_some_and(|(_, fg)| fg.is_some())));
         let (raw, fg) = s.master_of(id).unwrap();
         // SAFETY: the session holds the master open for the whole test
         let adopted = AdoptedMaster::new(unsafe { BorrowedFd::borrow_raw(raw) }.try_clone_to_owned().unwrap());
@@ -1402,13 +1436,13 @@ mod real {
         let old = Sessions::new();
         let a = Arc::new(Seen::default());
         let id = start(&old, COUNTER, &a);
-        assert!(until(Duration::from_secs(5), || numbers(&a.bytes.lock().unwrap()).len() >= 3));
+        assert!(until(WAIT, || numbers(&a.bytes.lock().unwrap()).len() >= 3));
         assert_eq!(old.hold(&[id], Duration::from_millis(100)), vec![id]);
         let held_at = numbers(&a.bytes.lock().unwrap()).len();
         std::thread::sleep(Duration::from_millis(400));
         assert_eq!(numbers(&a.bytes.lock().unwrap()).len(), held_at, "held");
         old.unhold(&[id]);
-        assert!(until(Duration::from_secs(3), || numbers(&a.bytes.lock().unwrap()).len() > held_at + 10));
+        assert!(until(WAIT, || numbers(&a.bytes.lock().unwrap()).len() > held_at + 10));
         assert!(consecutive(&numbers(&a.bytes.lock().unwrap())));
         old.close(id);
     }
@@ -1418,7 +1452,7 @@ mod real {
         let old = Sessions::new();
         let a = Arc::new(Seen::default());
         let id = start(&old, COUNTER, &a);
-        assert!(until(Duration::from_secs(5), || !numbers(&a.bytes.lock().unwrap()).is_empty()));
+        assert!(until(WAIT, || !numbers(&a.bytes.lock().unwrap()).is_empty()));
         // a keeper that never reads its channel (it hung)
         let mut silent = Command::new("/bin/sleep");
         silent.arg("30");
@@ -1427,11 +1461,11 @@ mod real {
         let began = Instant::now();
         assert_eq!(old.hand_over(&mut k, &[(id, "abcdefgh23".into())]), 0);
         assert!(began.elapsed() >= GIVE_WAIT, "it waited for the answer");
-        assert!(keeper_gone(&mut k, Duration::from_secs(3)), "the keeper that did not answer was ended");
+        assert!(keeper_gone(&mut k, WAIT), "the keeper that did not answer was ended");
         assert_eq!(old.count(), 1, "omher still holds the row, so its quit stops it as before");
         let pid = pid_of(&old, id);
         old.close_all();
-        assert!(until(Duration::from_secs(5), || pid_gone(pid)), "the program ended, its terminal closed");
+        assert!(until(WAIT, || pid_gone(pid)), "the program ended, its terminal closed");
     }
 
     #[test]
@@ -1441,7 +1475,7 @@ mod real {
         std::thread::sleep(Duration::from_millis(300));
         let mut child = k.take_child().unwrap();
         drop(k);
-        assert!(until(Duration::from_secs(5), || matches!(child.try_wait(), Ok(Some(_)))), "its channel closed: it exits");
+        assert!(until(WAIT, || matches!(child.try_wait(), Ok(Some(_)))), "its channel closed: it exits");
         assert!(!dir(&home).exists(), "it made nothing");
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -1458,14 +1492,14 @@ mod real {
             let old = Sessions::new();
             let a = Arc::new(Seen::default());
             let id = start(&old, if case == "flood" { "exec /usr/bin/yes" } else { COUNTER }, &a);
-            assert!(until(Duration::from_secs(5), || !a.bytes.lock().unwrap().is_empty()));
+            assert!(until(WAIT, || !a.bytes.lock().unwrap().is_empty()));
             let pid = pid_of(&old, id);
             let mut k = handed(&old, &home, hold_ms, &[(id, "abcdefgh23".into())]);
             let sock = dir(&home).join(SOCKET);
             let token = std::fs::read_to_string(dir(&home).join(TOKEN)).unwrap();
             let ask = |m: Msg| {
                 let c = UnixStream::connect(&sock).unwrap();
-                c.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                c.set_read_timeout(Some(WAIT)).unwrap();
                 assert_eq!(peer_uid(&c), Some(unsafe { libc::geteuid() }), "the keeper runs as this user");
                 send(&c, &encode(&m, &[]), &[]).unwrap();
                 c
@@ -1496,8 +1530,8 @@ mod real {
                 }
                 _ => unreachable!(),
             }
-            assert!(until(Duration::from_secs(8), || pid_gone(pid)), "{case}: the program was ended");
-            assert!(keeper_gone(&mut k, Duration::from_secs(5)), "{case}: the keeper exited");
+            assert!(until(WAIT, || pid_gone(pid)), "{case}: the program was ended");
+            assert!(keeper_gone(&mut k, WAIT), "{case}: the keeper exited");
             assert!(!dir(&home).exists(), "{case}: its folder is gone");
             assert!(take_back_from(&home).is_empty(), "{case}: nothing to take");
             let _ = std::fs::remove_dir_all(&home);
@@ -1540,14 +1574,14 @@ mod real {
         let old = Sessions::new();
         let a = Arc::new(Seen::default());
         let id = start(&old, COUNTER, &a);
-        assert!(until(Duration::from_secs(5), || !numbers(&a.bytes.lock().unwrap()).is_empty()));
+        assert!(until(WAIT, || !numbers(&a.bytes.lock().unwrap()).is_empty()));
         let pid = pid_of(&old, id);
         let mut k = handed(&old, &home, 30_000, &[(id, "abcdefgh23".into())]);
         assert!(keeper_alive(&home));
         assert!(Keeper::start(Path::new("/bin/false"), &home).is_err());
         drop(UnixStream::connect(dir(&home).join(SOCKET)).map(|c| send(&c, &encode(&Msg::Stop { v: VERSION }, &[]), &[])));
-        assert!(until(Duration::from_secs(8), || pid_gone(pid)));
-        assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        assert!(until(WAIT, || pid_gone(pid)));
+        assert!(keeper_gone(&mut k, WAIT));
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1561,13 +1595,14 @@ mod real {
         let a = Arc::new(Seen::default());
         // prints `go` and waits for a line, then prints 2 MiB of `x` and waits
         let id = start(&old, "stty -echo; echo go; read _; head -c 2097152 /dev/zero | tr '\\0' x; sleep 30", &a);
-        assert!(until(Duration::from_secs(5), || String::from_utf8_lossy(&a.bytes.lock().unwrap()).contains("go")));
+        assert!(until(WAIT, || String::from_utf8_lossy(&a.bytes.lock().unwrap()).contains("go")));
         assert_eq!(old.hold(&[id], Duration::from_millis(100)), vec![id]);
         old.write(id, b"\n").unwrap();
-        std::thread::sleep(Duration::from_millis(1500));
+        // held up to the cap (the program then waits), however long a slow machine takes to print it
+        assert!(until(WAIT, || old.held_len(id) == Some(OUT_CAP)), "held {:?} of {OUT_CAP}", old.held_len(id));
         let mut k = handed(&old, &home, 30_000, &[(id, "abcdefgh23".into())]);
         let mut taken = take_back_from(&home);
-        assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        assert!(keeper_gone(&mut k, WAIT));
         assert_eq!(taken.len(), 1);
         assert_eq!(taken[0].out.len(), OUT_CAP, "exactly the cap crossed");
         let xs = |b: &[u8]| b.iter().filter(|c| **c == b'x').count();
@@ -1575,7 +1610,7 @@ mod real {
         let new = Sessions::new();
         let b = Arc::new(Seen::default());
         let nid = new.adopt(taken.pop().unwrap(), None, sink(&b)).unwrap();
-        assert!(until(Duration::from_secs(10), || before + xs(&b.bytes.lock().unwrap()) == TWO), "all 2 MiB arrived, once");
+        assert!(until(WAIT, || before + xs(&b.bytes.lock().unwrap()) == TWO), "all 2 MiB arrived, once");
         new.close(nid);
         let _ = std::fs::remove_dir_all(&home);
     }
@@ -1589,7 +1624,7 @@ mod real {
         let (a, c) = (Arc::new(Seen::default()), Arc::new(Seen::default()));
         let good = start(&old, COUNTER, &a);
         let bad = start(&old, COUNTER, &c);
-        assert!(until(Duration::from_secs(5), || !a.bytes.lock().unwrap().is_empty() && !c.bytes.lock().unwrap().is_empty()));
+        assert!(until(WAIT, || !a.bytes.lock().unwrap().is_empty() && !c.bytes.lock().unwrap().is_empty()));
         let bad_pid = pid_of(&old, bad);
         let devices: Vec<libc::dev_t> = [good].iter().filter_map(|id| old.master_of(*id).and_then(|(fd, _)| device(fd))).collect();
         old.hold(&[good, bad], Duration::from_millis(100));
@@ -1599,9 +1634,9 @@ mod real {
         exit_like_the_old_omher(&devices);
         assert_eq!(old.count(), 1, "the row left out stays with the old omher");
         assert_eq!(take_back_from(&home).len(), 1);
-        assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        assert!(keeper_gone(&mut k, WAIT));
         old.close_all();
-        assert!(until(Duration::from_secs(5), || pid_gone(bad_pid)), "and is stopped as at a quit");
+        assert!(until(WAIT, || pid_gone(bad_pid)), "and is stopped as at a quit");
         let _ = std::fs::remove_dir_all(&home);
     }
 
@@ -1613,7 +1648,7 @@ mod real {
         let old = Sessions::new();
         let a = Arc::new(Seen::default());
         let id = start(&old, COUNTER, &a);
-        assert!(until(Duration::from_secs(5), || !a.bytes.lock().unwrap().is_empty()));
+        assert!(until(WAIT, || !a.bytes.lock().unwrap().is_empty()));
         let pid = pid_of(&old, id);
         let mut k = handed(&old, &home, 30_000, &[(id, "abcdefgh23".into())]);
         assert!(keeper_alive(&home));
@@ -1621,7 +1656,7 @@ mod real {
         assert!(!pid_gone(pid), "the look ended nothing");
         let taken = take_back_from(&home);
         assert_eq!(taken.len(), 1, "and the terminal is still there to take");
-        assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        assert!(keeper_gone(&mut k, WAIT));
         drop(taken);
         // SAFETY: the test's own child
         unsafe {
@@ -1645,7 +1680,7 @@ mod real {
         std::thread::sleep(Duration::from_millis(300));
         assert!(matches!(other.try_wait(), Ok(None)), "nothing was signalled");
         end_programs(&[(pid, start)]);
-        assert!(until(Duration::from_secs(5), || matches!(other.try_wait(), Ok(Some(_)))), "its own start: ended");
+        assert!(until(WAIT, || matches!(other.try_wait(), Ok(Some(_)))), "its own start: ended");
     }
 
     /// Hardening (review N-K2): the keeper keeps no descriptor it inherited beyond its channel, so nothing of the old
@@ -1664,14 +1699,18 @@ mod real {
         let mut k = Keeper::run(keeper_cmd(&home, 30_000)).unwrap();
         drop(f);
         let pid = k.child().id();
-        std::thread::sleep(Duration::from_millis(400));
-        let out = Command::new("/usr/sbin/lsof").args(["-n", "-P", "-p", &pid.to_string(), "-Fn"]).output().unwrap();
-        let open = String::from_utf8_lossy(&out.stdout).into_owned();
+        // the keeper closes what it inherited as it starts: read its descriptors until that shows (a slow machine starts
+        // it later), within the generous bound
+        let look = || String::from_utf8_lossy(&Command::new("/usr/sbin/lsof").args(["-n", "-P", "-p", &pid.to_string(), "-Fn"]).output().unwrap().stdout).into_owned();
+        let closed = until(WAIT, || {
+            let open = look();
+            open.lines().any(|l| l.starts_with('p')) && !open.contains("inherited-marker")
+        });
+        let open = look();
         let mut child = k.take_child().unwrap();
         drop(k);
         let _ = child.wait();
-        assert!(open.lines().any(|l| l.starts_with('p')), "lsof read the keeper: {open}");
-        assert!(!open.contains("inherited-marker"), "the keeper closed what it inherited: {open}");
+        assert!(closed, "the keeper closed what it inherited: {open}");
         let _ = std::fs::remove_dir_all(&home);
     }
 }
