@@ -558,13 +558,16 @@ struct ShellStarted {
     resume_program: Option<String>,
 }
 
-/// A TERMINALS row whose program kept running across Restart to update (rule 69): its session id and the size its
-/// terminal had.
+/// A TERMINALS row whose program kept running across Restart to update (rule 69): its session id, the size its
+/// terminal had, and when its program started (ms since the epoch, from the system's process table; none when it could
+/// not be read), so the row's run, which a Claude Code hook record must be newer than (rule 66), is that program's.
 #[derive(serde::Serialize)]
 struct KeptStarted {
     id: u32,
     cols: u16,
     rows: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started: Option<u64>,
 }
 
 /// Attach the TERMINALS row with link id `link` to the program the keeper held for it across the update (rule 69,
@@ -577,6 +580,8 @@ async fn kept_attach(app: AppHandle, shell: State<'_, Shell>, link: String, remo
     {
         let taken = keep::claim(&link).ok_or("no terminal was kept for that row")?;
         let (cols, rows) = (taken.row.cols, taken.row.rows);
+        // microseconds since the epoch on macOS
+        let started = program_resume::proc_info(taken.row.pid).and_then(|p| u64::try_from(p.start / 1000).ok()).filter(|ms| *ms > 0);
         let store = taken.row.resume.as_ref().and_then(|_| user_home().ok()).map(|h| resume_store(&h));
         let sessions = shell.sessions.clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -594,7 +599,7 @@ async fn kept_attach(app: AppHandle, shell: State<'_, Shell>, link: String, remo
                         watch_foreground(&sessions, &app, *id)
                     }
                 })
-                .map(|id| KeptStarted { id, cols, rows })
+                .map(|id| KeptStarted { id, cols, rows, started })
         })
         .await
         .map_err(|e| e.to_string())?

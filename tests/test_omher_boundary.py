@@ -7308,7 +7308,7 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         self.assertIn('#[cfg(target_os = "macos")]\nmod imp {', self.keep)
 
     def test_the_numbers_the_rule_states(self) -> None:
-        for line in ("pub const VERSION: u32 = 1;", "pub const HOLD_FOR: Duration = Duration::from_secs(90);",
+        for line in ("pub const VERSION: u32 = 2;", "pub const HOLD_FOR: Duration = Duration::from_secs(90);",
                      "pub const WAIT_FOR_GIVE: Duration = Duration::from_secs(15 * 60);",
                      "pub const GIVE_WAIT: Duration = Duration::from_secs(2);", "pub const CLAIM_WAIT: Duration = Duration::from_secs(60);",
                      "pub const OUT_CAP: usize = 1024 * 1024;", "pub const ROWS_MAX: usize = 64;", 'pub const DIR: &str = ".omher/keep";'):
@@ -7359,8 +7359,12 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         sig = re.search(r"async fn kept_attach\((.*?)\) -> ", self.lib, re.S).group(1)
         self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"app", "shell", "link", "remote", "on_data", "on_exit"})
         self.assertIn('let taken = keep::claim(&link).ok_or("no terminal was kept for that row")?;', self.lib)
+        # the row's run is the kept program's own (rule 66's hook records count from it): its start, read from the
+        # process table, and nothing else of the process
+        self.assertIn("let started = program_resume::proc_info(taken.row.pid).and_then(|p| u64::try_from(p.start / 1000).ok()).filter(|ms| *ms > 0);", self.lib)
+        self.assertIn("termActs.patch(id, { runAt: got.started }, true);", self._ui("sessions/sessions.ts"))
         host = self._ui("sessions/host.ts")
-        self.assertIn('return invoke<{ id: number; cols: number; rows: number }>("kept_attach", { link, remote, onData: data, onExit: exit });', host)
+        self.assertIn('return invoke<{ id: number; cols: number; rows: number; started?: number }>("kept_attach", { link, remote, onData: data, onExit: exit });', host)
         updater = self._ui("sidebar/updater.ts")
         self.assertIn('install: async () => invoke<void>("update_install", { keep: await keepForUpdate() }),', updater)
         sessions = self._ui("sessions/sessions.ts")

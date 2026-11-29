@@ -1911,6 +1911,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const got = await host.keptAttach!(r.linkId!, remote, onData, onExit);
         hostId = got.id;
         keptSize = { cols: got.cols, rows: got.rows };
+        // this run is the kept program's, begun before the restart: a Claude Code hook record counts from its start
+        // (rule 66), so one of an earlier run of the row is still not believed; unknown, it counts from now
+        if (typeof got.started === "number" && got.started > 0 && got.started <= Date.now() && t.run === run) termActs.patch(id, { runAt: got.started }, true);
       } else if (shell) {
         // Program Resume (Settings › Terminal, on by default): a Shell row's shell may let its program ask to be started
         // again; a paused row whose program asked brings it back on Resume, once (the shell takes the record out first)

@@ -46,6 +46,7 @@ async function open(page: Page) {
     if (kept) {
       w.__OMHER_KEPT__ = JSON.parse(kept);
       w.__omherMockKept = JSON.parse(sessionStorage.getItem("__keptOut") || "{}");
+      w.__omherMockKeptStarted = JSON.parse(sessionStorage.getItem("__keptStarted") || "{}");
     }
   }, FOLDER);
   await page.goto("/");
@@ -141,6 +142,10 @@ test("a kept Claude Code row is not started again with --resume; a row the shell
   }
   await expect.poll(async () => (await saved(page))?.sessions?.filter((s: { agentSession?: string }) => s.agentSession).length).toBe(2);
   const link = await linkOf(page, kept);
+  // its program started before the restart: the row's run is that program's, so a Claude Code hook record from before
+  // the restart still counts and one older than the program does not (rule 66's `since`)
+  const started = Date.now() - 60_000;
+  await page.evaluate(([l, at]) => sessionStorage.setItem("__keptStarted", JSON.stringify({ [l as string]: at })), [link, started] as const);
   await restartKeeping(page, [link], { [link]: "kept and still thinking\r\n" });
   await expect.poll(async () => (await calls(page)).filter((c) => c.op === "kept.attach").map((c) => c.link)).toEqual([link]);
   // only the other one starts again, continuing its conversation
@@ -150,6 +155,9 @@ test("a kept Claude Code row is not started again with --resume; a row the shell
   expect(starts[0]).toMatchObject({ agent: "claude", resume: againConv });
   await page.getByTestId(`session-${kept}`).locator(".ss-open").click();
   await expect(page.locator(".xterm-rows").last()).toContainText("kept and still thinking");
+  // the run a hook record must be newer than (agentState.ts `since`) is the kept program's
+  const runAt = () => page.evaluate(async (i) => (await import("/src/sessions/termActivity.ts")).termActs.get(i).runAt, kept);
+  await expect.poll(runAt).toBe(started);
 });
 
 test("a link the shell did not take back is never attached: the row restores as before", async ({ page }) => {
