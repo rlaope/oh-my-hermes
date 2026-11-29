@@ -1,7 +1,7 @@
 // Give to <bot> on a handoff card (rule 58) through the store: the answer goes as plain text on both paths, a main
 // chat's and a thread's, so a skill token in the other bot's answer never becomes a command, and a Reply chip the
 // person left set stays theirs.
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { createStore, givenRow, heldDrafts, heldGiven, type BridgeLike, type HandoffItem } from "../state/store";
 import { getDraft } from "../app/drafts";
 import type { BridgeEvent } from "../lib/protocol";
@@ -177,5 +177,41 @@ describe("Give to <bot>", () => {
     f.refuse(false);
     await store.actions.handoffGive("kami", card().id);
     expect(card().given).toBeTruthy();
+  });
+});
+
+describe("Hand over", () => {
+  it("a first turn that starts long after the send (Hermes builds the thread's agent on its first prompt) leaves the card working", async () => {
+    const f = fake();
+    let clock = T0;
+    const store = createStore(f.bridge, { now: () => (clock += 10) });
+    await store.actions.init();
+    vi.useFakeTimers();
+    try {
+      await store.actions.startTaskThread("friren", "From Kami: x", "Handoff from omher: …", { chat: "kami", message: "a1" });
+      const card = () => store.getState().chats.kami.items.find((i): i is HandoffItem => i.kind === "handoff")!;
+      // a cold build with MCP discovery: Hermes sends message.start (the bridge's turn.start) only once the agent exists
+      vi.advanceTimersByTime(60_000);
+      expect(card().phase).toBe("working");
+      f.emit({ event: "turn.start", bot: "friren", session: "th1" });
+      f.emit({ event: "message", bot: "friren", session: "th1", id: "f1", text: "Five seconds." });
+      f.emit({ event: "turn.end", bot: "friren", session: "th1", outcome: "done" });
+      expect(card()).toMatchObject({ phase: "done", answer: "Five seconds." });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("the bot it was handed to goes offline before the turn starts: the card stops, the bot's only event then", async () => {
+    const f = fake();
+    let clock = T0;
+    const store = createStore(f.bridge, { now: () => (clock += 10) });
+    await store.actions.init();
+    await store.actions.startTaskThread("friren", "From Kami: x", "Handoff from omher: …", { chat: "kami", message: "a1" });
+    const card = () => store.getState().chats.kami.items.find((i): i is HandoffItem => i.kind === "handoff")!;
+    f.emit({ event: "bot.status", bot: "kami", status: "offline", running: false });
+    expect(card().phase).toBe("working");
+    f.emit({ event: "bot.status", bot: "friren", status: "offline", running: false });
+    expect(card()).toMatchObject({ phase: "stopped", outcome: "interrupted", lost: true });
   });
 });

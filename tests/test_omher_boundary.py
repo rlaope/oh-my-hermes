@@ -737,10 +737,12 @@ RULES = (
     " code fence the cut leaves open) with a line saying so;",
     "An `@name` of another bot in an answer only shows a chip that opens the same picker with that bot chosen; the chip"
     " and the mention send nothing.",
-    "the bridge connection dropping stops it, so does the bot going offline (`bot.status`, which is all the bridge sends"
-    " when the gateway of a thread whose turn has not started drops), and so does no turn starting there within 15"
-    " seconds of the handed text going out; after such a stop the thread's turn starting, or a read of the thread,"
-    " settles it from what the thread holds (a read with no such stop before it settles nothing), and a refused first"
+    "the bridge connection dropping stops it, and so does the bot going offline (`bot.status`, which is all the bridge"
+    " sends when the gateway of a thread whose turn has not started drops), but a turn slow to start does not (Hermes"
+    " starts a new thread's first turn only once it has built that thread's agent, which a cold start can make slow);"
+    " after such a stop the thread's turn starting, or a read of the thread, settles it from what the thread holds (a"
+    " read with no such stop before it settles nothing) until the person sends a message of their own there, after"
+    " which the card stays stopped, since that thread's turns and answers are then that message's; and a refused first"
     " send stops it with the error.",
     "the picked bot (a mention chip's, else the first one when the picker opens) is never replaced by another: one that"
     " goes offline while the picker is open is no longer picked, the picker says so, and Hand over waits for the person"
@@ -3815,9 +3817,9 @@ class HandAnAnswerToAnotherBot(unittest.TestCase):
     def test_the_store_sends_through_thread_create_and_chat_send_only(self) -> None:
         start = self._action("startTaskThread")
         self.assertIn("const thread = await createThread(bot, title, from?.chat);", start)
-        self.assertIn("if (thread) {\n        await actions.threadSend(bot, thread, text);", start)
-        # the timer after the send only stops a card that saw no turn start (handoff.idle): it sends nothing
-        self.assertIn('setTimeout(() => dispatch({ type: "handoff.idle", chat: threadKey(bot, thread) }), PENDING_TURN_MS);', start)
+        self.assertIn("if (thread) await actions.threadSend(bot, thread, text);", start)
+        # no timer stops the card: Hermes starts a new thread's first turn only once that thread's agent is built
+        self.assertNotIn("setTimeout", start)
         self.assertNotIn("bridge.request", start)
         give = self._action("handoffGive")
         # once: marked given (with the row that carries it) before anything goes, only a done card with an answer

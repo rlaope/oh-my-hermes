@@ -585,8 +585,8 @@ class BotsAndChat(BridgeCase):
 
         def provider_id(slug):
             asked.append(slug)
-            return "proxy\x1b[31m-" + "x" * 300
-        with self.hermes_route(), mock.patch.object(ob, "fallback_provider_id", provider_id):
+            return "proxy\x1b[31m-" + "x" * 300, True
+        with self.hermes_route(), mock.patch.object(ob, "provider_lookup", provider_id):
             async with Env() as env:
                 s = await self.open(env)
                 for _ in range(3):
@@ -594,6 +594,21 @@ class BotsAndChat(BridgeCase):
                     self.assertEqual(r["providers"][0]["id"], ob._platform_text("proxy\x1b[31m-" + "x" * 300, 128))
                 self.assertEqual(len(r["providers"][0]["id"]), 128)
                 self.assertEqual(asked, ["claude-proxy"])
+
+    async def test_models_options_keeps_no_provider_id_from_a_failed_lookup(self):
+        """A lookup where Hermes' normalize_provider raised gives the lowercase id for that call only: the next
+        models.options asks Hermes again, as fallback.set does, so the picker never keeps an alias the save refuses."""
+        answers = [RuntimeError("overlay scan failed"), "anthropic"]
+        normalize = mock.Mock(side_effect=answers)
+        providers = types.SimpleNamespace(normalize_provider=normalize)
+        with self.hermes_route(), mock.patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"), "hermes_cli.providers": providers}):
+            async with Env() as env:
+                s = await self.open(env)
+                ids = []
+                for _ in range(3):
+                    ids.append((await s.req("models.options", bot="kami"))["result"]["providers"][0]["id"])
+                self.assertEqual(ids, ["claude-proxy", "anthropic", "anthropic"])
+                self.assertEqual(normalize.call_count, 2)
 
     async def test_the_levels_follow_the_sessions_live_route(self):
         """The session's live model and provider decide, else the profile default; `ultra` is offered only on the

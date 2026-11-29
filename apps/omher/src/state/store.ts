@@ -14,7 +14,7 @@ import { getDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
-import { handoffFailed, handoffIdle, handoffLost, handoffOpened, handoffStep } from "../handoff/card";
+import { handoffFailed, handoffLost, handoffMoved, handoffOpened, handoffStep } from "../handoff/card";
 import { givenMessage } from "../handoff/message";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
@@ -336,7 +336,8 @@ export type HandoffItem = {
   /** stopped: how the turn ended (`interrupted`, `ended`, `error`, or `done` with an error) and Hermes' error. */
   outcome?: string;
   error?: string;
-  /** stopped because the bridge connection dropped: the thread's next read settles it. */
+  /** stopped because the bridge connection dropped or the bot went offline: the thread's next read, or its turn
+   *  starting, settles it until the person sends a message of their own there (handoffMoved). */
   lost?: boolean;
   given?: string;
 };
@@ -1177,8 +1178,6 @@ export type Action =
   | { type: "handoff.add"; chat: string; message: string; bot: string; thread: string; now: number }
   /** The person gave that thread's answer back (one press, one message): `row`, the user row of `chat` carrying it. */
   | { type: "handoff.given"; chat: string; id: string; row: string }
-  /** PENDING_TURN_MS after the handed text went into thread chat `chat`: no turn started there, so the card stops. */
-  | { type: "handoff.idle"; chat: string }
   /** After a reload (resumeBoot.ts): the chats where an answer Give sent back still waited (heldGiven) say once that
    *  the reload dropped it. */
   | { type: "given.dropped"; given: Record<string, string>; now: number };
@@ -1677,10 +1676,6 @@ export function reduce(state: AppState, a: Action): AppState {
     }
     case "handoff.given":
       return withHandoff(state, { chat: a.chat, id: a.id }, (h) => (h.phase === "done" ? { ...h, given: a.row } : h));
-    case "handoff.idle": {
-      const link = state.handoffs[a.chat];
-      return link ? withHandoff(state, link, (h) => handoffIdle(h, state.chats[a.chat])) : state;
-    }
     case "given.dropped":
       // in each chat of a bot still listed, one quiet line; the bot's name when it was known
       return Object.entries(a.given).reduce((s, [key, name]) => {
@@ -1718,8 +1713,8 @@ export function reduce(state: AppState, a: Action): AppState {
       const link = next.handoffs[a.bot];
       return link ? withHandoff(next, link, (h) => handoffOpened(h, next.chats[a.bot])) : next;
     }
-    case "local.user":
-      return touchChat(state, a.bot, (c0) => {
+    case "local.user": {
+      const added = touchChat(state, a.bot, (c0) => {
         // the running turn's answer stays above this message (answerSlot) when it is held (it goes out after the
         // turn, so the answer never covers it) or typed once the answer already shows; one steered in joins the
         // turn, so the answer and the live dots come under it, as in a messenger
@@ -1742,6 +1737,10 @@ export function reduce(state: AppState, a: Action): AppState {
         const queued = a.held ? { ...next, queue: [...(c.queue ?? []), a.id] } : next;
         return a.held && a.steer ? liveBeside(queued, a.id, 1) : queued;
       });
+      // the person's own message into a thread an answer was handed to, after the handed one (rule 58)
+      const link = state.handoffs[a.bot];
+      return link && state.chats[a.bot]?.items.some((i) => i.kind === "user") ? withHandoff(added, link, handoffMoved) : added;
+    }
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "chat.lost":
@@ -1778,17 +1777,12 @@ export function reduce(state: AppState, a: Action): AppState {
       const before = state.chats[a.bot];
       return ungive(next, a.bot, (row) => asked.includes(row) && had(before, row) && !unknown(before, row) && !had(next.chats[a.bot], row));
     }
-    case "queue.idle": {
-      const next = state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
-      // a held handed text went out and its turn never started: as handoff.idle (rule 58)
-      const link = next.handoffs[a.bot];
-      return link ? withHandoff(next, link, (h) => handoffIdle(h, next.chats[a.bot])) : next;
-    }
     case "queue.take":
     case "queue.front":
     case "queue.steering":
     case "queue.steered":
     case "queue.resend":
+    case "queue.idle":
     case "queue.pause":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event": {
@@ -3402,11 +3396,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const thread = await createThread(bot, title, from?.chat);
       // the card first, so the thread's first events already move it
       if (thread && from) dispatch({ type: "handoff.add", chat: from.chat, message: from.message, bot, thread, now: now() });
-      if (thread) {
-        await actions.threadSend(bot, thread, text);
-        // still no turn there by then (Hermes took the text and nothing came of it): the card stops (handoff.idle)
-        if (from) setTimeout(() => dispatch({ type: "handoff.idle", chat: threadKey(bot, thread) }), PENDING_TURN_MS);
-      }
+      if (thread) await actions.threadSend(bot, thread, text);
       return thread;
     },
     async handoffGive(chat, id) {

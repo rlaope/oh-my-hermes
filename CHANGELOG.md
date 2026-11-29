@@ -99,8 +99,9 @@ All notable changes will be documented here.
   where you are. If the bot you picked goes offline while the picker is open, no other bot is picked in its place:
   the picker says so and Hand over waits for your pick. An answer that names another bot with `@name` shows a quiet
   "Hand this to <bot>" chip, which only opens the same picker. A card under the answer follows that thread: working,
-  waiting for you there, its answer when done, or how it stopped (also when that bot goes offline, or no turn starts
-  there soon after the send; its turn starting or the thread read again later settles it), with Open thread; Give
+  waiting for you there, however long that bot takes to start, its answer when done, or how it stopped (also when that
+  bot goes offline; its turn starting or the thread read again later settles it, unless you wrote there yourself
+  since), with Open thread; Give
   to <bot> then sends that answer back once as your own message, as plain text (a skill named in it never runs as a command). While that bot
   is busy it goes as a typed message does: into the running turn, or held in the waiting line when the line is paused
   or other messages wait there; held, it has Send now and Delete but no Edit, so the answer goes only as it is, and

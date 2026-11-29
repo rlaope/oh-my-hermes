@@ -1,8 +1,7 @@
 // The "Handed to <bot>" card's state (BOUNDARY rule 58): how the first turn of the thread it started goes, read from
 // that thread's own events as the store reduces them, and from what ends a turn without an event (the connection
-// dropping, the bot going offline, no turn starting after the send, the thread read again, the first send refused).
-// Pure; the store keeps the card in the origin chat and a
-// map from the thread's chat key to it, in the page only.
+// dropping, the bot going offline, the thread read again, the first send refused). Pure; the store keeps the card in
+// the origin chat and a map from the thread's chat key to it, in the page only.
 import type { BridgeEvent } from "../lib/protocol";
 import type { Chat, HandoffItem } from "../state/store";
 
@@ -26,12 +25,13 @@ export function handoffLost(card: HandoffItem, error: string): HandoffItem {
   return open(card) ? { ...card, phase: "stopped", outcome: "interrupted", error, lost: true } : card;
 }
 
-/** The handed text went out PENDING_TURN_MS ago (or the held one did) and no turn started in the thread: nothing is
- *  waiting to go there and none runs, so the card stops as lost instead of working forever. A turn starting later, or
- *  the thread's next read, settles it. */
-export function handoffIdle(card: HandoffItem, target: Chat | undefined): HandoffItem {
-  const quiet = !!target && !target.turn && !target.pendingTurn && !target.queue?.length && !target.stale && !target.steering;
-  return card.phase === "working" && quiet ? handoffLost(card, "") : card;
+/** The person sent a message of their own into the thread after the handed one while the card stood lost: a turn
+ *  starting or a read after that may be their message's, with its answer, so neither settles the card any more, and
+ *  it stays stopped. */
+export function handoffMoved(card: HandoffItem): HandoffItem {
+  if (!card.lost) return card;
+  const { lost: _l, ...base } = card;
+  return base;
 }
 
 /** The target thread was read again (`target`: its chat after the read) after the connection dropped and stopped the
@@ -54,7 +54,8 @@ export function handoffFailed(card: HandoffItem, target: Chat | undefined, error
 /** The card after one event of the target thread (`target`: that thread's chat with the event already applied). The
  *  first turn's end settles it: later turns there do not change it, and nothing goes back by itself. */
 export function handoffStep(card: HandoffItem, ev: BridgeEvent, target: Chat | undefined): HandoffItem {
-  // stopped with no event to say so (lost), then the thread's turn starts: it runs after all
+  // stopped with no event to say so (lost), then the thread's turn starts with no message of the person's sent there
+  // since (handoffMoved): it is the handed text's, and runs after all
   if (card.lost && ev.event === "turn.start") {
     const { lost: _l, outcome: _o, error: _e, ...base } = card;
     return { ...base, phase: "working" };

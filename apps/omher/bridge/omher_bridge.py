@@ -3679,14 +3679,20 @@ def fallback_provider_id(provider: str) -> str:
     so an alias is its canonical id (`opencode-zen` is `opencode`); lowercased, as Hermes' own guard falls back, where
     that module does not import (absent, or broken while it loads) or the call fails (it scans the profiles' provider
     overlays, which can raise anything)."""
+    return provider_lookup(provider)[0]
+
+
+def provider_lookup(provider: str) -> tuple[str, bool]:
+    """fallback_provider_id's id for *provider*, and whether Hermes' `normalize_provider` gave it (False for the
+    lowercase fallback): only an id Hermes gave may be kept, since the next call can answer otherwise."""
     try:
         from hermes_cli.providers import normalize_provider
     except Exception:  # noqa: BLE001 - absent from this interpreter's path, or raising its own error as it loads
-        return provider.strip().lower()
+        return provider.strip().lower(), False
     try:
-        return normalize_provider(provider)
+        return normalize_provider(provider), True
     except Exception:  # noqa: BLE001 - Hermes' overlay scan reads profiles and plugins and raises its own errors
-        return provider.strip().lower()
+        return provider.strip().lower(), False
 
 
 def fallback_literal(chain: list[dict]) -> str:
@@ -9673,12 +9679,15 @@ class Bridge:
                               "models": [m for m in models if m]})
         # each provider as a bot's backup chain compares it (rule 57), so the backup picker offers no alias of a model
         # already listed or of the bot's own; worked out once per provider for the bridge's life (Hermes'
-        # normalize_provider scans the profiles' overlays), not each time the chat's model picker opens
+        # normalize_provider scans the profiles' overlays), not each time the chat's model picker opens. Only an id
+        # Hermes gave is kept: a lowercase fallback (the lookup failed) is worked out again next time, as fallback.set
+        # works out its ids fresh
         ids = {pr["slug"]: self._provider_ids[pr["slug"]] for pr in providers if pr["slug"] in self._provider_ids}
         missing = [s for s in dict.fromkeys(pr["slug"] for pr in providers) if s not in ids]
         if missing:
-            fresh = await asyncio.to_thread(lambda: {s: _platform_text(fallback_provider_id(s), 128) for s in missing})
-            ids.update(fresh)
+            looked = await asyncio.to_thread(lambda: {s: provider_lookup(s) for s in missing})
+            ids.update({s: _platform_text(i, 128) for s, (i, _) in looked.items()})
+            fresh = {s: ids[s] for s, (_, answered) in looked.items() if answered}
             if len(self._provider_ids) + len(fresh) > PROVIDER_IDS_MAX:
                 self._provider_ids.clear()
             self._provider_ids.update(fresh)

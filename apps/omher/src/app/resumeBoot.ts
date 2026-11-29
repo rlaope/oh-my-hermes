@@ -130,9 +130,21 @@ export function bootResume(): void {
     getSessions().restore([]);
   }
   void getStore().resumed.then(() => {
-    // the chats were read: one line in each where a given answer was dropped (a bot no longer listed says nothing;
-    // with no bot list at all, the next snapshot keeps them for the next start)
-    if (previous?.given && getStore().getState().bots.length) getStore().dispatch({ type: "given.dropped", given: previous.given, now: Date.now() });
+    // the chats were read: one line in each where a given answer was dropped (a bot no longer listed says nothing).
+    // With no bot list yet (bots.list failed or is late) the line waits for the first one, and the snapshots taken
+    // until then keep the record
+    const given = previous?.given;
+    if (given) {
+      const store = getStore();
+      let off: (() => void) | null = null;
+      const say = () => {
+        if (!store.getState().bots.length) return false;
+        off?.();
+        store.dispatch({ type: "given.dropped", given, now: Date.now() });
+        return true;
+      };
+      if (!say()) off = store.subscribe(say);
+    }
     live = true;
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);
