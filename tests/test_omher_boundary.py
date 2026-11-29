@@ -756,11 +756,10 @@ RULES = (
     " no skill token in it is hoisted to a command and no Reply target is attached, so neither handed text can start"
     " with `/` and run a Hermes command.",
     "While a turn runs there it goes as a typed message does: steered into that turn, or held in the steer queue when"
-    " the queue is paused, other messages wait there, or the chat waits to be read again after a reconnect.",
+    " other messages wait there or the chat waits to be read again after a reconnect.",
     "Give reads Given once pressed, and only the message that carries it undoes that: its send refused, or that"
-    " message deleted from the queue while it waits, offers Give again; deleting or clearing other messages, deleting it"
-    " after its steer got no answer (Hermes may have it already), or reading the chat again after it went out, does"
-    " not.",
+    " message deleted from the queue while it waits, offers Give again; deleting other messages, deleting it after its"
+    " steer got no answer (Hermes may have it already), or reading the chat again after it went out, does not.",
     "That waiting message has no Edit (Delete and Send now stay) and is not put back in the message box at a reload, so"
     " the other bot's text only ever goes as the plain text Give made; after the reload that chat says once, in a quiet"
     " line of omher's, that the answer was not sent and is still in the other bot's thread (the snapshot omher keeps"

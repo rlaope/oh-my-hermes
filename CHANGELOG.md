@@ -107,8 +107,8 @@ All notable changes will be documented here.
   bot goes offline; its turn starting or the thread read again later settles it, unless you wrote there yourself
   since), with Open thread; Give
   to <bot> then sends that answer back once as your own message, as plain text (a skill named in it never runs as a command). While that bot
-  is busy it goes as a typed message does: into the running turn, or held in the waiting line when the line is paused
-  or other messages wait there; held, it has Send now and Delete but no Edit, so the answer goes only as it is, and
+  is busy it goes as a typed message does: into the running turn, or held in the waiting line when other messages wait
+  there; held, it has Send now and Delete but no Edit, so the answer goes only as it is, and
   deleting it offers Give again (not when its steer got no answer: Hermes may have it already). A held answer is not
   sent after a reload, and the chat says so once. Nothing goes between bots without a press, nothing comes back by
   itself, and the card lasts until a reload; the thread stays in the bot's list. omher adds no bridge op for it.
@@ -126,17 +126,6 @@ All notable changes will be documented here.
   now. Each time Hermes switches a turn to a backup model, the chat keeps a quiet row there with Hermes' own sentence
   (a walk down the list leaves one per step), until a reload. A bot on another computer and remote-only mode are set
   where the bot runs. (`docs/OMHER-BOUNDARY.md` rule 57; `apps/omher/src/settings/BackupModel.tsx`)
-
-- **omher: pause, resume and clear a chat's waiting messages.** Messages typed while a bot answers, and not steered
-  in, wait in omher and went out one by one when the turn ended, with no way to hold them all or drop them at once. A
-  quiet bar above the composer now shows how many wait, with Pause and Clear. Paused, nothing waiting goes out when
-  the turn ends and a new message joins the line instead of being steered in; the running answer is not stopped, and
-  Resume sends them in order as before. A row's own Send now still sends just that one (several, in the order
-  pressed), and the rest stay paused; a refused Steer puts its row back in the paused line.
-  Clear asks for a second press within a few seconds and then deletes every waiting message with its files; a message
-  Hermes already took, or one being steered in, is left alone. The pause ends by itself when nothing is left waiting,
-  and never survives a reload. The same bar works in threads and SESSIONS agent chats. omher sends nothing new for it.
-  (`apps/omher/src/chat/parts/QueueBar.tsx`)
 
 - **omher: speak to a bot, and hear its answer.** A microphone in the composer of a bot's main chat and its threads
   records in omher's own window; the bot's own Hermes turns the recording into text, which lands in the draft at the

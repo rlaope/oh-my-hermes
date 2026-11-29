@@ -240,12 +240,11 @@ describe("handoff card", () => {
     // another row's failure leaves it given
     expect(card(reduce(s, { type: "send.failed", bot: "kami", id: "local-8", error: "x" })).given).toBe("local-7");
     expect(card(reduce(s, { type: "send.failed", bot: "kami", id: "local-7", error: "bot is offline" })).given).toBeUndefined();
-    // held in the waiting queue, then deleted, or cleared with the rest
+    // held in the waiting queue, then deleted
     let h = reduce(done, { type: "handoff.given", chat: "kami", id, row: "local-7" });
     h = reduce(h, { type: "local.user", bot: "kami", id: "local-7", text: "Answer from Friren: …", now: T0 + 10, held: true });
     expect(card(h).given).toBe("local-7");
     expect(card(reduce(h, { type: "queue.drop", bot: "kami", id: "local-7" })).given).toBeUndefined();
-    expect(card(reduce(h, { type: "queue.clear", bot: "kami", ids: ["local-7"] })).given).toBeUndefined();
     // it went out: given stays
     expect(card(reduce(h, { type: "queue.take", bot: "kami", id: "local-7", now: T0 + 20 })).given).toBe("local-7");
   });
@@ -268,7 +267,7 @@ describe("handoff card", () => {
     });
     expect(s.chats.kami.items.some((i) => i.kind === "user" && i.id === "local-7")).toBe(false);
     expect(card(s).given).toBe("local-7");
-    // a turn runs and the person types two messages, which wait; deleting one, or clearing both, keeps Give given
+    // a turn runs and the person types two messages, which wait; deleting one keeps Give given
     s = reduce(s, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: T0 + 40 });
     s = reduce(s, { type: "local.user", bot: "kami", id: "local-8", text: "and then?", now: T0 + 50, held: true });
     s = reduce(s, { type: "local.user", bot: "kami", id: "local-9", text: "also", now: T0 + 60, held: true });
@@ -276,7 +275,6 @@ describe("handoff card", () => {
     const dropped = reduce(s, { type: "queue.drop", bot: "kami", id: "local-8" });
     expect(dropped.chats.kami.queue).toEqual(["local-9"]);
     expect(card(dropped).given).toBe("local-7");
-    expect(card(reduce(s, { type: "queue.clear", bot: "kami", ids: ["local-8", "local-9"] })).given).toBe("local-7");
     // a drop of the given row itself, which already went out and is no longer there, changes nothing either
     expect(card(reduce(s, { type: "queue.drop", bot: "kami", id: "local-7" })).given).toBe("local-7");
   });
@@ -288,9 +286,7 @@ describe("handoff card", () => {
     h = reduce(h, { type: "local.user", bot: "kami", id: "local-7", text: "Answer from Friren: …", now: T0 + 10, held: true });
     h = reduce(h, { type: "local.user", bot: "kami", id: "local-8", text: "and then?", now: T0 + 20, held: true });
     expect(card(reduce(h, { type: "queue.drop", bot: "kami", id: "local-8" })).given).toBe("local-7");
-    expect(card(reduce(h, { type: "queue.clear", bot: "kami", ids: ["local-8"] })).given).toBe("local-7");
     expect(card(reduce(h, { type: "queue.drop", bot: "kami", id: "local-7" })).given).toBeUndefined();
-    expect(card(reduce(h, { type: "queue.clear", bot: "kami", ids: ["local-7", "local-8"] })).given).toBeUndefined();
   });
 
   it("a thread's link line under the answer goes below its handoff card, not above it", () => {
