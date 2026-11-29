@@ -7065,9 +7065,11 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
             self.assertIn(_flat(sentence), self.doc)
 
     def test_the_argv_is_fixed_and_the_id_is_checked_before_use(self) -> None:
-        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 8\] = \[(.*?)\];", self.rs, re.S).group(1)
-        self.assertEqual(re.findall(r'"([^"]+)"', extra), ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "ForwardX11=no",
-                                                          "PermitLocalCommand=no", "ClearAllForwardings=yes", "Tunnel=no", "RemoteCommand=none"])
+        # connection sharing is turned off by the link's own options (rule 31), which this argv starts with
+        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 6\] = \[(.*?)\];", self.rs, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', extra), ["ForwardAgent=no", "ForwardX11=no", "PermitLocalCommand=no",
+                                                          "ClearAllForwardings=yes", "Tunnel=no", "RemoteCommand=none"])
+        self.assertIn('"ControlMaster=no",\n    "ControlPath=none",\n];', (SHELL / "peers.rs").read_text(encoding="utf-8").replace("\r\n", "\n"))
         self.assertIn('pub const TMUX_DIRS: &str = "/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin";', self.rs)
         self.assertIn("pub const NO_TMUX: u32 = 97;", self.rs)
         self.assertIn('valid_id(id).then(|| format!("PATH=\\"$PATH:{TMUX_DIRS}\\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; exec {tmux}"))',

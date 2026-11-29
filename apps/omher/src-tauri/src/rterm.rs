@@ -35,14 +35,12 @@ use crate::peers::{read_peers, sh_quote, valid_host, valid_port, SSH_OPTIONS};
 pub const SESSION_PREFIX: &str = "omher-";
 /// The id's length (a TERMINALS row's link id, termLink.ts).
 pub const ID_LEN: usize = 10;
-/// Options added to the peer link's own ([`SSH_OPTIONS`]): no shared master connection (its forwards would come with
-/// it), no agent or X11 forwarding, no `LocalCommand`, every forward of the config cleared, no tunnel, and no
-/// `RemoteCommand` of the config's in place of omher's own. Each is understood by OpenSSH 7.6 and later; the options
-/// only later versions know (`ForkAfterAuthentication`, `SessionType`, `StdinNull`) are checked by the look instead,
-/// so an older `ssh` still starts.
-pub const EXTRA_OPTIONS: [&str; 8] = [
-    "ControlMaster=no",
-    "ControlPath=none",
+/// Options added to the peer link's own ([`SSH_OPTIONS`], which already turn a shared master connection off: its
+/// forwards would come with it): no agent or X11 forwarding, no `LocalCommand`, every forward of the config cleared,
+/// no tunnel, and no `RemoteCommand` of the config's in place of omher's own. Each is understood by OpenSSH 7.6 and
+/// later; the options only later versions know (`ForkAfterAuthentication`, `SessionType`, `StdinNull`) are checked
+/// by the look instead, so an older `ssh` still starts.
+pub const EXTRA_OPTIONS: [&str; 6] = [
     "ForwardAgent=no",
     "ForwardX11=no",
     "PermitLocalCommand=no",
