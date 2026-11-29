@@ -830,6 +830,7 @@ mod tests {
         ("file_links.rs", "open_link", Site::Gated),
         ("folder_open.rs", "open_terminal", Site::Gated),
         ("folder_open.rs", "reveal", Site::Gated),
+        ("forward.rs", "read_config", Site::Gated),
         ("forward.rs", "spawn_forward", Site::Gated),
         ("hermes_auth.rs", "open", Site::Gated),
         ("lib.rs", "open_media", Site::Gated),

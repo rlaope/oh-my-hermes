@@ -1890,6 +1890,7 @@ export const en = {
   "fwd.here": "Open here instead",
   "fwd.cancel": "Cancel",
   "fwd.opening": "Opening…",
+  "fwd.openingOn": "Opening port {port} on {label} through SSH…",
   "fwd.failed": "Could not open port {port} on {label}: {line}",
   "fwd.title": "Open forwards",
   "fwd.row": "port {port} → localhost:{local}",

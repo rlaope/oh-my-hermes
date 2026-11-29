@@ -45,9 +45,11 @@ All notable changes will be documented here.
   machines) that answers with `http://localhost:5173/` or `http://127.0.0.1:8000/docs` points at a server it started
   on its own computer; clicked here, that address was this computer's. Now a click on such a link in that bot's chat
   or thread asks first ("Open port 5173 on Mac mini through SSH?") with Open, Open here instead and Cancel, and Open
-  can be kept for that computer until omher restarts. Open forwards that one port over your own `ssh` (key login only,
-  this computer's end on `127.0.0.1` only, that computer's `127.0.0.1` at the other end, never a remote or dynamic
-  forward), waits at most 12 s for it, checks once that something answers there, and opens the link on
+  can be kept for that computer until omher restarts or the computer is removed. Open first asks `ssh -G` what your
+  ssh config adds for that computer and refuses, naming the setting, when it would add a forward, a tunnel, a remote
+  command or a fork into the background of its own. It then forwards that one port over your own `ssh` (key login
+  only, this computer's end on `127.0.0.1` and `::1` only, that computer's `127.0.0.1` at the other end, never a
+  remote or dynamic forward), waits at most 12 s for it, checks once that something answers there, and opens the link on
   `localhost:<port>` with its path, query and fragment; the same port number when it is free here, another one when
   it is not. When it cannot, the card says why in one line (ssh's own words, secrets masked) and opens nothing. A
   forward is reused for the same computer and port, stops 30 minutes after the last click on it, with its Stop in

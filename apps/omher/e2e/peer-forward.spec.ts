@@ -9,6 +9,7 @@
 // 6. a bot on this computer: its localhost link opens as written, with no question.
 // A real peer cannot be reached from a test: the shell's forward is covered by forward.rs's tests against a stand-in.
 import { expect, test, type Page } from "@playwright/test";
+import { modKey } from "./term-find-helpers";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const KEY = "mac-mini:mini";
@@ -117,7 +118,7 @@ test("Open forwards the port and opens the link on it; Settings lists it under t
   await link(bubble, "http://localhost:3000/ok").click();
   await page.getByTestId("fwd-ask").getByTestId("fwd-open").click();
   await expect.poll(() => opened.at(-1)).toBe("http://localhost:49231/ok");
-  await page.keyboard.press(process.platform === "darwin" ? "Meta+," : "Control+,");
+  await page.keyboard.press(`${await modKey(page)}+,`);
   await page.getByTestId("settings-nav-general").click();
   const list = page.getByTestId("remote-machines").getByTestId("remote-forwards-mac-mini");
   await expect(list.getByTestId("remote-forward-mac-mini-5173")).toContainText("port 5173 → localhost:5173");
@@ -158,10 +159,16 @@ test("Don't ask again keeps Open for that computer until a reload", async ({ pag
   await link(bubble, "http://localhost:3000/ok").click();
   await expect.poll(() => opened.at(-1)).toBe("http://localhost:49231/ok");
   await expect(ask).toHaveCount(0);
+  await expect(page.getByTestId("fwd-opening")).toHaveCount(0);
+  // a second click while one Open of that port runs starts nothing more
+  await link(bubble, "http://localhost:5173/app?x=1#top").dblclick();
+  await expect.poll(() => opened.length).toBe(3);
+  await page.waitForTimeout(300);
+  expect(opened.length).toBe(3);
   // a remembered Open that fails shows the card with why, and opens nothing
   await link(bubble, "http://127.0.0.1:4999/docs").click();
   await expect(ask.getByTestId("fwd-error")).toContainText("Could not open port 4999 on Mac mini: channel 2: open failed");
-  expect(opened.length).toBe(2);
+  expect(opened.length).toBe(3);
   await ask.getByTestId("fwd-cancel").click();
   // a restart asks again (the page's memory only)
   await page.reload();

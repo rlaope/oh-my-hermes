@@ -1887,6 +1887,7 @@ export const ko: Record<Key, string> = {
   "fwd.here": "이 컴퓨터에서 그대로 열기",
   "fwd.cancel": "취소",
   "fwd.opening": "여는 중…",
+  "fwd.openingOn": "{label} 컴퓨터의 {port} 포트를 SSH로 여는 중…",
   "fwd.failed": "{label} 컴퓨터의 {port} 포트를 열지 못했어요: {line}",
   "fwd.title": "열린 포워딩",
   "fwd.row": "포트 {port} → localhost:{local}",
