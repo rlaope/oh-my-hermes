@@ -51,7 +51,8 @@ pub const PROBE_WAIT: Duration = Duration::from_millis(700);
 pub const CONFIRM_WAIT: Duration = Duration::from_millis(300);
 /// How long `ssh -G` may take.
 pub const CONFIG_WAIT: Duration = Duration::from_secs(5);
-/// How much of `ssh -G`'s output is kept (the rest is read and dropped, so `ssh` never blocks on a full pipe).
+/// How much of `ssh -G`'s output is kept (the rest is read and dropped, so `ssh` never blocks on a full pipe); output
+/// longer than this is refused, since a refused key could sit past the cut.
 pub const CONFIG_MAX: usize = 256 * 1024;
 /// What `ssh -G` may not show for the host (lower case, as it prints them): any forward of the config's own, and a
 /// tunnel, a fork into the background or a remote command other than the off values.
@@ -147,20 +148,19 @@ pub fn forward_args(host: &str, ssh_port: Option<u16>, local: u16, port: u16, v6
     a
 }
 
-/// The argv after `ssh` for the config look: `-G` with the forward's own options, port and host. `-G` prints the
-/// configuration that applies and exits without contacting the host.
+/// The argv after `ssh` for the config look: `-G` and every word of the forward's own start but its `-L` specs, so
+/// a `Match` that tests how `ssh` was started (`sessiontype none` from `-N`, for one) decides as it will for the
+/// start. `-G` prints the configuration that applies and exits without contacting the host.
 pub fn config_args(host: &str, ssh_port: Option<u16>) -> Vec<String> {
     let mut a: Vec<String> = vec!["-G".into()];
-    for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter()) {
-        a.push("-o".into());
-        a.push((*o).into());
+    let mut start = forward_args(host, ssh_port, 0, 0, false).into_iter();
+    while let Some(w) = start.next() {
+        if w == "-L" {
+            start.next(); // the spec: the look forwards nothing
+            continue;
+        }
+        a.push(w);
     }
-    if let Some(p) = ssh_port {
-        a.push("-p".into());
-        a.push(p.to_string());
-    }
-    a.push("--".into());
-    a.push(host.into());
     a
 }
 
@@ -325,18 +325,19 @@ fn read_config(program: &OsStr, args: &[String], wait: Duration) -> Result<Strin
             format!("could not start ssh: {e}")
         }
     })?;
-    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let (tx, rx) = mpsc::channel::<(Vec<u8>, bool)>();
     if let Some(mut out) = child.stdout.take() {
         thread::spawn(move || {
-            let (mut kept, mut buf) = (Vec::new(), [0u8; 8192]);
+            let (mut kept, mut cut, mut buf) = (Vec::new(), false, [0u8; 8192]);
             while let Ok(n) = out.read(&mut buf) {
                 if n == 0 {
                     break;
                 }
                 let room = CONFIG_MAX.saturating_sub(kept.len());
+                cut |= n > room;
                 kept.extend_from_slice(&buf[..n.min(room)]);
             }
-            let _ = tx.send(kept);
+            let _ = tx.send((kept, cut));
         });
     }
     let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
@@ -360,10 +361,14 @@ fn read_config(program: &OsStr, args: &[String], wait: Duration) -> Result<Strin
         }
     };
     // what it printed; a process it left holding the pipe gets no more than a second, and empty output is refused
-    let kept = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    let (kept, cut) = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
     if !status.success() {
         thread::sleep(Duration::from_millis(50));
         return Err(failure_line(&tail.lock().unwrap(), "ssh could not read its config for this computer"));
+    }
+    // a refused key past the cut would go unseen
+    if cut {
+        return Err(format!("ssh -G printed more than {} KB for this computer", CONFIG_MAX / 1024));
     }
     Ok(String::from_utf8_lossy(&kept).into_owned())
 }
@@ -782,13 +787,27 @@ mod tests {
     }
 
     #[test]
-    fn the_config_look_is_ssh_g_with_the_same_options_and_host() {
+    fn the_config_look_is_the_start_with_g_and_without_its_l_specs() {
+        // the start with only its `-L` pairs taken out, `-G` in front: same options, `-N -T -x`, port and host
+        for (port, v6) in [(Some(2222), false), (Some(2222), true), (None, false), (None, true)] {
+            let start = forward_args("demo@mini", port, 49152, 5173, v6);
+            let mut without_l = Vec::new();
+            let mut i = 0;
+            while i < start.len() {
+                if start[i] == "-L" {
+                    i += 2;
+                    continue;
+                }
+                without_l.push(start[i].clone());
+                i += 1;
+            }
+            let look = config_args("demo@mini", port);
+            assert_eq!(look[0], "-G");
+            assert_eq!(look[1..], without_l[..], "{port:?} {v6}");
+        }
         let a = config_args("demo@mini", Some(2222));
-        assert_eq!(a[0], "-G");
-        assert_eq!(&a[1..21], &forward_args("demo@mini", Some(2222), 1024, 1024, false)[..20]);
-        assert_eq!(&a[21..], &s(&["-p", "2222", "--", "demo@mini"])[..]);
-        assert!(!a.iter().any(|x| x == "-L" || x == "-N"));
-        assert_eq!(config_args("mini", None)[21..], s(&["--", "mini"])[..]);
+        assert_eq!(&a[a.len() - 7..], &s(&["-N", "-T", "-x", "-p", "2222", "--", "demo@mini"])[..]);
+        assert!(!a.iter().any(|x| x == "-L"));
     }
 
     /// `ssh -G` as OpenSSH 10 prints it for a host with no forward of its own (abridged, the keys that matter kept).
@@ -884,8 +903,9 @@ forkafterauthentication no\ntunnel false\nforwardagent no\nproxycommand ssh -W %
     // ---- a forward against a stand-in `ssh` --------------------------------------------------------------------
 
     /// A stand-in for `ssh`. As `ssh -G` it writes its pid next to itself and prints a clean config, or the config's
-    /// forward, tunnel, fork or remote command its host name asks for (`lf`, `rf`, `df`, `tun`, `fork`, `rc`), fails
-    /// (`gfail`) or hangs (`ghang`). As the forward it writes its pid and argv next to itself, says what ssh says for a
+    /// forward, tunnel, fork or remote command its host name asks for (`lf`, `rf`, `df`, `tun`, `fork`, `rc`); `sess`
+    /// adds a `RemoteForward` only when started with `-N`, as a `Match sessiontype none` block does; `big` prints more
+    /// than [`CONFIG_MAX`] with a `LocalForward` at its end; it fails (`gfail`) or hangs (`ghang`). As the forward it writes its pid and argv next to itself, says what ssh says for a
     /// refused key, a refused port or a taken local port (`squat`), exits 0 as a daemonized ssh does (`daemon`), and
     /// otherwise becomes `sleep` (same pid). The test plays ssh's listening end: it binds the `-L` port it wrote.
     #[cfg(unix)]
@@ -905,6 +925,10 @@ if [ "$1" = "-G" ]; then
     *@tun) echo "tunnel point-to-point";;
     *@fork) echo "forkafterauthentication yes";;
     *@rc) echo "remotecommand uptime";;
+  esac
+  case "$host" in
+    *@sess) case " $* " in *" -N "*) echo "remoteforward 9002 [localhost]:22";; esac;;
+    *@big) i=0; while [ $i -lt 9000 ]; do echo "sendenv LC_OMHER_PADDING_$i"; i=$((i+1)); done; echo "localforward 9001 [10.0.0.5]:22";;
   esac
   exit 0
 fi
@@ -1007,8 +1031,14 @@ exec sleep 60
             let err = f.open(&peer("mini", host), &format!("http://localhost:{}/", free_port())).unwrap_err();
             assert!(err.starts_with(&format!("your ssh config for this computer sets {set};")), "{host}: {err}");
         }
+        // a `Match sessiontype none` block: the look is started with `-N` as the forward is, so it sees the block
+        let err = f.open(&peer("mini", "demo@sess"), &format!("http://localhost:{}/", free_port())).unwrap_err();
+        assert!(err.starts_with("your ssh config for this computer sets RemoteForward 9002 [localhost]:22;"), "{err}");
+        // output past the cap is refused: what is past it is never seen
+        let err = f.open(&peer("mini", "demo@big"), &format!("http://localhost:{}/", free_port())).unwrap_err();
+        assert_eq!(err, "ssh -G printed more than 256 KB for this computer");
         // the look ran for each, and no forward was started
-        assert_eq!(g_pids_in(&dir).len(), 6);
+        assert_eq!(g_pids_in(&dir).len(), 8);
         assert!(pids_in(&dir).is_empty());
         assert!(f.list().is_empty());
         // a look that fails or hangs refuses too, and the hung one is stopped
