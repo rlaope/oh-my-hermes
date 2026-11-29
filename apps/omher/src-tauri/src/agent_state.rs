@@ -401,11 +401,13 @@ pub fn codex_tail(lines: &[Value]) -> Tail {
     t
 }
 
-/// A path an edit names, as it may leave the shell: one line, at most [`EDIT_PATH_MAX`] characters, no control
-/// character; anything else is not taken.
+/// A path an edit names, as it may leave the shell: one line, at most [`EDIT_PATH_MAX`] characters, with no control
+/// character, no line or paragraph separator (U+2028, U+2029) and no bidi control (U+202A to U+202E, U+2066 to
+/// U+2069), which could break the hover's lines or turn the name around; anything else is not taken.
 fn edit_path(p: &str) -> Option<String> {
     let p = p.trim();
-    (!p.is_empty() && p.chars().count() <= EDIT_PATH_MAX && !p.chars().any(char::is_control)).then(|| p.to_string())
+    let bad = |c: char| c.is_control() || matches!(c, '\u{2028}' | '\u{2029}' | '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}');
+    (!p.is_empty() && p.chars().count() <= EDIT_PATH_MAX && !p.chars().any(bad)).then(|| p.to_string())
 }
 
 /// A line's own `timestamp` (`2026-11-29T10:00:00.000Z`), ms since the epoch.
@@ -1260,6 +1262,11 @@ mod tests {
         assert_eq!(edit_path("/home/u/a\nb.ts"), None);
         assert_eq!(edit_path("/home/u/a\u{1b}[31m.ts"), None);
         assert_eq!(edit_path(""), None);
+        // a line or paragraph separator, and a bidi control that turns the name around ("gpj.exe" read as "exe.jpg")
+        for c in ['\u{2028}', '\u{2029}', '\u{202A}', '\u{202E}', '\u{2066}', '\u{2069}'] {
+            assert_eq!(edit_path(&format!("/home/u/a{c}b.ts")), None, "{:?}", c);
+        }
+        assert!(edit_path("/home/u/파일 名前.ts").is_some());
         assert_eq!(edit_path(&format!("/{}", "a".repeat(EDIT_PATH_MAX))), None);
         assert!(edit_path(&format!("/{}", "a".repeat(EDIT_PATH_MAX - 1))).is_some());
         // 40 files, one of them edited twice: one entry per path at its latest time, the newest 32

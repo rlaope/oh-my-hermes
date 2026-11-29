@@ -1036,9 +1036,9 @@ RULES = (
     "`*** Update File:`, `*** Add File:`, `*** Delete File:` and `*** Move to:` lines of a Codex `apply_patch` call",
     "A read, a search, a shell command, a path in a tool's result or in anyone's words, a call with no result yet and a"
     " line cut by the window's start are never taken.",
-    "Of each edit only its path (one line, at most 1024 characters, no control character) and that time leave the shell,"
-    " at most 32 per row (the latest), never what was written; with the setting off the shell takes no path from the"
-    " tail at all.",
+    "Of each edit only its path (one line, at most 1024 characters, with no control character, line or paragraph"
+    " separator or bidi control) and that time leave the shell, at most 32 per row (the latest), never what was"
+    " written; with the setting off the shell takes no path from the tail at all.",
     # rule 63: two rows' agents editing the same file, shown and never acted on (2026-11-29)
     "The page keeps the paths rule 58's tail read gives for each running Claude Code or Codex row, with their times, in"
     " its memory only: at most 32 per row (the latest), each for 10 minutes after its edit.",
@@ -1049,6 +1049,11 @@ RULES = (
     "Nothing is typed into either terminal, nothing is paused, blocked or written, no notification is shown and no sound"
     " plays, and the entry adds nothing to ⌘J or the Dock count.",
     "The paths are not written to disk, kept in omher's saved sessions or storage, logged or sent off the computer.",
+    # rule 63: Dismiss quiets the whole pair, marks too; the hover's age keeps time (review O1, O3, 2026-11-29)
+    "and Dismiss, which quiets that pair, its entry and both rows' marks, for every file it lists, those behind \"+N\""
+    " too, for as long as they overlap; a new file between the same pair shows it again.",
+    "The mark and the entry leave when the 10 minutes pass, either row's CLI ends or the pair is dismissed.",
+    "The hover's \"how long ago\" is read again every 5 seconds while the mark shows.",
     "the page then asks the shell for no paths and forgets those it held.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
@@ -3142,6 +3147,7 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn('"NotebookEdit" => "notebook_path",', state)
         self.assertIn('if let (false, Some(at)) = (flag(p, "is_error"), line_ms(v)) {', state)
         self.assertIn('[prog, patch] if prog.as_str() == Some("apply_patch") => patch.as_str().map(str::to_string),', state)
+        self.assertIn("let bad = |c: char| c.is_control() || matches!(c, '\\u{2028}' | '\\u{2029}' | '\\u{202A}'..='\\u{202E}' | '\\u{2066}'..='\\u{2069}');", state)
         self.assertIn("if edits {\n            t.edits = if agent == \"codex\" { codex_edits(&lines) } else { claude_edits(&lines) };", state)
         self.assertIn('#[serde(skip_serializing_if = "Vec::is_empty")]\n    pub edits: Vec<Edited>,', state)
         self.assertIn("out.tail = tail_for(&row.home, &a.agent, id, a.edits);", state)
@@ -3164,6 +3170,9 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         for word in ("write(", "typeInto", "showNote", "notify", "invoke(", "localStorage"):
             self.assertNotIn(word, faces, word)
         self.assertIn("s.focusTerm(id);", faces)
+        self.assertIn("const now = useNow(marks.length > 0, 5_000);", faces)
+        # Dismiss quiets every file of the pair, those behind "+N" too
+        self.assertIn("for (const f of p.files) quiet.add(f.key);", page)
         poll = (UI_SRC / "sessions" / "agentState.ts").read_text(encoding="utf-8")
         self.assertIn("const edits = !!d.editsOk?.();", poll)
         self.assertIn("...(edits ? { edits } : {}) }));", poll)

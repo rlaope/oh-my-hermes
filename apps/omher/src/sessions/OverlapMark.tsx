@@ -2,6 +2,7 @@
 // a file another row's agent edited too, and the Needs-you entry for such a pair (Focus each row, Dismiss). Both only
 // show; Focus opens a row with the keyboard in its terminal, as a terminal ask's entry does, and types nothing.
 import { t } from "../i18n";
+import { useNow } from "../elsewhere/useNow";
 import { getStore } from "../state/store";
 import { agentLabel, folderName, type AgentId, type AgentInfo } from "./agents";
 import { dismissOverlap, overlapRow, shownFiles, useRowOverlap, type OverlapPair } from "./editOverlap";
@@ -19,11 +20,13 @@ export function overlapName(id: string, agents: AgentInfo[] | null): string {
   return r ? `${folderName(r.cwd)} · ${agentLabel(r.agent as AgentId, agents)}` : "";
 }
 
-/** Row `id`'s mark, or nothing while its agent shares no file. Its hover says, per file, who else edited it and when. */
+/** Row `id`'s mark, or nothing while its agent shares no file. Its hover says, per file, who else edited it and when;
+ *  "N min ago" is read again every 5 s while the mark shows (the Needs-you list's clock), not only when the row
+ *  re-renders. */
 export function TermOverlapMark({ id, agents }: { id: string; agents: AgentInfo[] | null }) {
   const marks = useRowOverlap(id);
+  const now = useNow(marks.length > 0, 5_000);
   if (!marks.length) return null;
-  const now = Date.now();
   const lines = marks.map((m) => {
     const o = overlapRow(m.other);
     return t("needs.overlapLine", { file: m.path, agent: o ? agentLabel(o.agent as AgentId, agents) : "", folder: o ? folderName(o.cwd) : "", ago: overlapAgo(m.otherAt, now) });
