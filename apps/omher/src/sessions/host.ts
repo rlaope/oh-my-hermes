@@ -12,7 +12,9 @@ import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
 import { t } from "../i18n";
 import { steersOf } from "./controls";
 import type { DiskLevel, DiskState } from "../lib/disk";
+import type { CpuHog, CpuState } from "../lib/cpu";
 import type { ImportApp, ImportProfile } from "./term/import";
+import type { ShellFacts } from "./agentState";
 
 /** What the person did in a chat. Mirrors `Input` in src-tauri/src/agent_chat.rs. `images`: saved copies
  *  (`saveFile`) of attached pictures, for the agent's own image input. */
@@ -134,6 +136,10 @@ export interface SessionHost extends HistoryHost {
    *  Antigravity's own workspace cache names for the folder that session started in, written since it started, or
    *  null while there is none (rule 11; only the id comes back). */
   agyConversation?(id: number): Promise<string | null>;
+  /** What the Claude Code or Codex in front of each asked terminal (its pty) is doing, from the CLI's own words (rule
+   *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
+   *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
+  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
@@ -157,6 +163,12 @@ export interface SessionHost extends HistoryHost {
   diskWatch(warnGb: number): Promise<DiskState>;
   /** The shell's `disk-level` event: the level got worse. Returns what stops listening. */
   onDiskLevel(fn: (s: DiskState) => void): () => void;
+  /** Another app keeping a CPU core busy (src/lib/cpu.ts): the warning on or off, answered with the current hogs. */
+  cpuWatch(on: boolean): Promise<CpuState>;
+  /** The shell's `cpu-hog` event: one warning for a hog not told about yet. Returns what stops listening. */
+  onCpuHog(fn: (h: CpuHog) => void): () => void;
+  /** The shell's `cpu-hogs` event: the current hogs changed. Returns what stops listening. */
+  onCpuHogs(fn: (s: CpuState) => void): () => void;
   /** Settings › Terminal › Import from… (macOS): which of iTerm2 / Apple Terminal have a prefs file the shell can read
    *  (its fixed file, not a symlink, at most 8 MB). Nothing is read until the person presses the button. */
   termImportList(): Promise<ImportApp[]>;
@@ -290,6 +302,10 @@ export class TauriHost implements SessionHost {
     const { invoke } = await this.core();
     return invoke<string | null>("agy_conversation", { id });
   }
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]) {
+    const { invoke } = await this.core();
+    return invoke<ShellFacts[]>("agent_state", { asks });
+  }
   async badge(count: number) {
     const { invoke } = await this.core();
     await invoke("asks_badge", { count });
@@ -333,7 +349,29 @@ export class TauriHost implements SessionHost {
       gone = true;
       stop?.();
     };
+  }  async cpuWatch(on: boolean) {
+    const { invoke } = await this.core();
+    return invoke<CpuState>("cpu_watch", { on });
   }
+  onCpuHog(fn: (h: CpuHog) => void) {
+    return this.listenTo<CpuHog>("cpu-hog", fn);
+  }
+  onCpuHogs(fn: (s: CpuState) => void) {
+    return this.listenTo<CpuState>("cpu-hogs", fn);
+  }
+  private listenTo<T>(name: string, fn: (v: T) => void) {
+    let stop: (() => void) | null = null;
+    let gone = false;
+    void import("@tauri-apps/api/event")
+      .then(({ listen }) => listen<T>(name, (e) => fn(e.payload)))
+      .then((un) => (gone ? un() : (stop = un)))
+      .catch(() => {});
+    return () => {
+      gone = true;
+      stop?.();
+    };
+  }
+
   async write(id: number, data: string) {
     const { invoke } = await this.core();
     await invoke("session_write", { id, data });
@@ -463,6 +501,11 @@ const FLOOD_MESSAGE = `${"build output ".repeat(5).slice(0, 62)}\r\n`.repeat(102
 type MockGlobals = {
   /** Free bytes the mock's disk watch reads (src/lib/disk.ts); unset = 100 GB. */
   __omherDiskFree?: number;
+  /** e2e: the shell's CPU events (src/lib/cpu.ts): `__omherCpuHog({name, pct, pid})` sends a warning and makes it the
+   *  one current hog, `__omherCpuHog(null)` cools it. Set by the mock host. */
+  __omherCpuHog?: (h: CpuHog | null) => void;
+  /** e2e: every `cpuWatch(on)` the page made. */
+  __omherCpuWatch?: boolean[];
   __omherPickFolder?: string | null;
   __omherSessionCalls?: MockCall[];
   /** e2e: every message a mock terminal's program printed and every acknowledgement of one, in the order they happened */
@@ -501,6 +544,10 @@ type MockGlobals = {
   /** e2e: the conversation of the Claude Code or Codex a test runs in a Shell row's pty (pty id -> UUID), as the shell
    *  reads it from the CLI in that terminal's foreground */
   __omherMockFgOwn?: Record<number, string>;
+  /** e2e: what the shell would find for a terminal's CLI (agent_state.rs), by pty id; `changedAt` -1 = now */
+  __omherMockAgentFacts?: Record<number, Omit<ShellFacts, "pty">>;
+  /** e2e: every agent-state ask the page sent */
+  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean }[][];
   /** e2e: the Dock / taskbar count omher last set */
   __omherBadge?: number;
   /** e2e: the mock's copy of omher's custom-agents file (`agents` of `~/.omher/custom-agents.json`, as written) */
@@ -671,6 +718,29 @@ export class MockHost implements SessionHost {
   onDiskLevel(fn: (s: DiskState) => void) {
     this.disk.heard.add(fn);
     return () => void this.disk.heard.delete(fn);
+  }
+  private cpu: { on: boolean; hogs: CpuHog[]; warn: Set<(h: CpuHog) => void>; state: Set<(s: CpuState) => void> } = { on: false, hogs: [], warn: new Set(), state: new Set() };
+  /** The shell's CPU watcher (src-tauri/src/cpu.rs) as e2e drives it: `__omherCpuHog` stands in for its readings. */
+  async cpuWatch(on: boolean) {
+    (this.g.__omherCpuWatch ??= []).push(on);
+    this.cpu.on = on;
+    if (!on) this.cpu.hogs = [];
+    this.g.__omherCpuHog ??= (h) => {
+      if (!this.cpu.on) return;
+      this.cpu.hogs = h ? [h] : [];
+      const s: CpuState = { hogs: this.cpu.hogs, supported: true };
+      for (const f of this.cpu.state) f(s);
+      if (h) for (const f of this.cpu.warn) f(h);
+    };
+    return { hogs: this.cpu.hogs, supported: true };
+  }
+  onCpuHog(fn: (h: CpuHog) => void) {
+    this.cpu.warn.add(fn);
+    return () => void this.cpu.warn.delete(fn);
+  }
+  onCpuHogs(fn: (s: CpuState) => void) {
+    this.cpu.state.add(fn);
+    return () => void this.cpu.state.delete(fn);
   }
   async home() {
     return "/home/you";
@@ -953,6 +1023,19 @@ export class MockHost implements SessionHost {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "claude", pty: id });
     if (this.live.has(id)) return null;
     return this.g.__omherMockFgOwn?.[id] ?? null;
+  }
+  /** As the shell (agent_state.rs): what a test says the CLI in pty `id` is doing (`__omherMockAgentFacts`), and
+   *  nothing for a pty it says nothing of. */
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]> {
+    (this.g.__omherAgentStateAsks ??= []).push(asks);
+    const told = this.g.__omherMockAgentFacts ?? {};
+    const now = Date.now();
+    return asks.flatMap((a) => {
+      const f = told[a.pty];
+      if (!f) return [];
+      const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt } : f.tail;
+      return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), tail }];
+    });
   }
   /** As the shell: the conversation of the Antigravity running in pty `id` (`__omherMockAgyOwn[id]`, set by the test as
    *  that process's Antigravity writes its workspace cache), and nothing once that program ended or is not Antigravity. */

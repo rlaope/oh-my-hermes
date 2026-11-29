@@ -13,6 +13,7 @@ import { DiffView, PlanList, ThinkingText } from "./Work";
 import { COMPUTER_TOOL, computerLine } from "./computerSteps";
 import { browserLine, isBrowserSentence } from "./browserSteps";
 import { Lightbox } from "../parts/Media";
+import { ERROR_OPEN_CAP, ERROR_SHOWN, StepText } from "./StepText";
 import "./activity.css";
 
 /** A fan-out still counts as running this long after its last event, though its turn ended (background). */
@@ -161,7 +162,9 @@ function StepShot({ url, line }: { url?: string; line: string }) {
 }
 
 /** One step row. `io` (a read-only session view, `src/harness/AgentChat`): the call's full input and result, shown
- *  under the row when it is opened, the way a file edit opens to its diff. `shot`: the step's screenshot (rule 53). */
+ *  under the row when it is opened, the way a file edit opens to its diff. `shot`: the step's screenshot (rule 53).
+ *  A failed step has a red edge and an "error" chip, and when its end said why (rule 57) it opens to that text: its
+ *  first ERROR_SHOWN lines, "+N lines" for the rest. Each opened block copies, renders colour codes, and shows Raw. */
 export function StepRow({
   step,
   live,
@@ -183,7 +186,8 @@ export function StepRow({
   const running = step.endedAt === undefined;
   const ms = (step.endedAt ?? now) - step.startedAt;
   const diff = step.diff?.length ? step.diff : null;
-  const opens = !!diff || !!io;
+  const error = failed && step.error ? step.error : null;
+  const opens = !!diff || !!io || !!error;
   const cu =
     step.name === COMPUTER_TOOL
       ? computerLine(step.action, step.detail, false)
@@ -227,6 +231,11 @@ export function StepRow({
           </span>
         ))}
       {!opens && pic}
+      {failed && (
+        <span className="act-err-chip" data-testid="activity-step-error-chip">
+          {tr("act.errorChip")}
+        </span>
+      )}
       <span className="s" data-testid="activity-step-time">
         {step.untimed ? "" : running && live ? "…" : stopped ? stoppedTime(step, ms) : failed ? tr("act.stepFailed", { t: stepTime(ms) }) : stepTime(ms)}
       </span>
@@ -243,10 +252,22 @@ export function StepRow({
       {row}
       {pic}
       {diffOpen && diff && <DiffView files={diff} />}
+      {diffOpen && error && (
+        <div className="act-io" data-testid="activity-step-error">
+          <StepText
+            text={error}
+            kind="error"
+            label={tr("act.error")}
+            testId="activity-step-error-block"
+            fold={{ shown: ERROR_SHOWN, cap: ERROR_OPEN_CAP }}
+            note={step.errorCut ? tr("act.errorCut") : undefined}
+          />
+        </div>
+      )}
       {diffOpen && io && (
         <div className="act-io" data-testid="activity-step-io">
-          {io.input && <pre className="act-io-in" data-testid="activity-step-input">{io.input}</pre>}
-          {io.result && <pre className="act-io-out" data-testid="activity-step-result">{io.result}</pre>}
+          {io.input && <StepText text={io.input} kind="in" label={tr("act.input")} testId="activity-step-input" />}
+          {io.result && <StepText text={io.result} kind={failed ? "error" : "out"} label={tr(failed ? "act.error" : "act.result")} testId="activity-step-result" />}
         </div>
       )}
     </>

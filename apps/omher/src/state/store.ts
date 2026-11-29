@@ -91,6 +91,10 @@ export interface Step {
   diff?: DiffFile[];
   /** Read back from a record with no later timestamp (a child's session): its length is unknown, none is shown. */
   untimed?: boolean;
+  /** A failed step's reason (rule 57): the end of its result, masked and clipped by the bridge; in memory only.
+   *  `errorCut`: earlier text was left out. */
+  error?: string;
+  errorCut?: boolean;
 }
 
 export interface Turn {
@@ -849,6 +853,10 @@ function lateStepEnd(chat: Chat, ev: EventOf<"tool.end">, now: number): Chat {
   }));
 }
 
+/** A failed step's reason as its end gave it (rule 57): text only, on a failed step only. */
+const stepError = (ev: EventOf<"tool.end">): Pick<Step, "error" | "errorCut"> =>
+  !ev.ok && typeof ev.error === "string" && ev.error.trim() ? { error: ev.error, ...(ev.error_cut === true ? { errorCut: true } : {}) } : {};
+
 function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppState {
   const chat = state.chats[bot] ?? emptyChat();
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
@@ -1113,6 +1121,13 @@ export function setChatRoute(key: string, route: ChatRoute | null): void {
   else chatRoutes.delete(key);
 }
 export const chatRoute = (key: string): ChatRoute | undefined => chatRoutes.get(key);
+/** The key prefix of a terminal agent's ask (sessions/termAsks.ts): `term:<session id>`. */
+export const TERM_ASK = "term:";
+let termAskOpen: ((session: string) => void) | null = null;
+/** Set by SESSIONS: open a TERMINALS row with the keyboard in its terminal (a terminal ask was picked). */
+export function setTermAskOpen(fn: ((session: string) => void) | null): void {
+  termAskOpen = fn;
+}
 /** Key of a folder chat's events. */
 export const folderKey = (bot: string, session: string) => `fold:${bot}:${session}`;
 /** True for a SESSIONS chat key (not a bot's main chat). */
@@ -1242,7 +1257,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         return c.turn?.steps.some((s) => s.id === ev.tool_id)
           ? patchTurn(c, (t) => ({
               ...t,
-              steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok } : s)),
+              steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok, ...stepError(ev) } : s)),
             }))
           : lateStepEnd(c, ev, now);
       });
@@ -2226,7 +2241,7 @@ export interface Actions {
   threadPrs(bot: string, thread: string, fresh: boolean): Promise<ThreadOps["thread.prs"]["result"]>;
   runsCli(params?: { agent?: CliAgent; cwd?: string; since?: number }): Promise<{ runs: AgentRunSummary[] }>;
   /** A SESSIONS chat's title from the agent's own session files (`cli.title`). */
-  cliTitle(agent: "claude" | "codex", session: string, cwd?: string): Promise<{ title: string }>;
+  cliTitle(agent: "claude" | "codex", session: string, cwd?: string): Promise<{ title: string; model?: string; started?: number }>;
   /** Subscription usage meters (sidebar); the meter keeps its own copy. */
   usage(): Promise<{ providers: UsageProvider[] }>;
   /** Settings › Accounts (the page keeps its own copy). */
@@ -3242,6 +3257,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     async jumpToAsk(bot, id) {
       dispatch({ type: "ui.focusAsk", bot, id });
+      // a terminal agent's ask opens its TERMINALS row, the keyboard in its terminal (1/2/3/Enter answer it there)
+      if (bot.startsWith(TERM_ASK)) return termAskOpen?.(bot.slice(TERM_ASK.length));
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();

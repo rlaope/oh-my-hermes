@@ -3,7 +3,7 @@
 // The reset-first choice follows the idea of spending the quota that resets soonest first from yetone/magpie
 // (commit 5e933e153a87c4017a19502e1d2e87aa714572b9, MIT): concept only, reimplemented here against omher's own code.
 // The threshold, the headroom, the fresh-reading rule, model-scoped weekly limits and Codex's one switch per five
-// minutes follow 2rami/kasaterm (MIT): ideas and numbers only, code written fresh.
+// minutes are written here against omher's own code.
 import type { Account, AccountCli, AccountGroup, UsageProvider, UsageWindow } from "../../lib/protocol";
 import { clock, limitName } from "../../sidebar/usageFormat";
 import type { LoginStatus } from "./native";
@@ -107,9 +107,11 @@ export interface Row extends Account {
   plan: string;
   signedIn: boolean;
   method: string | null;
+  /** When this login runs out (ISO time from Claude Code's status), or null when unknown. Codex logins have no expiry. */
+  loginExpiresAt: string | null;
 }
 
-export function mergeRow(a: Account, st: LoginStatus | null | undefined): Row {
+export function mergeRow(a: Account, st: LoginStatus | null | undefined, cli?: string): Row {
   const signedIn = st ? st.logged_in : a.state !== "login";
   const state = !signedIn ? "login" : a.state === "login" ? "ready" : a.state;
   return {
@@ -119,6 +121,7 @@ export function mergeRow(a: Account, st: LoginStatus | null | undefined): Row {
     plan: planName(st?.plan) || planName(a.usage?.plan),
     signedIn,
     method: st?.method ?? null,
+    loginExpiresAt: (cli === "claude" && st?.logged_in && st.login_expires_at) || null,
   };
 }
 
@@ -142,7 +145,7 @@ export function accountForNewSessions(groups: AccountGroup[] | null, cli: Accoun
 export const SWITCH_AT_STEPS = [80, 85, 90, 95, 100] as const;
 export const SWITCH_AT_DEFAULT = 90;
 /** The account moved to must be at least this many points under the threshold. Moving at 100% onto a 98% account
- *  meant hitting that one's limit minutes later (kasaterm's own note). */
+ *  meant hitting that one's limit minutes later. */
 export const SWITCH_ROOM = 5;
 /** Codex: one automatic switch at most this often. Its numbers come from session files, written only while a session
  *  runs, so the account just left keeps its old reading for a while; this keeps the switch from bouncing on it. */
@@ -151,15 +154,17 @@ export const CODEX_SWITCH_EVERY_S = 300;
 /** The models running sessions use, by account id (`default` = the CLI's own login). */
 export type ModelsInUse = Record<string, readonly string[]>;
 
-/** The models of the running (or starting) sessions of `cli`, by the account each runs as. A session whose model is
- *  not known (a TERMINALS one) adds none. Only Claude Code's windows are scoped to a model today. */
+/** The models of the running (or starting) sessions of `cli`, by the account each runs as: a chat's, and a TERMINALS
+ *  row's once its own conversation named one (agentState.ts reads it from the transcript's answers; a Shell row counts
+ *  for the CLI in its front). A session whose model is not known adds none. Only Claude Code's windows are scoped to a
+ *  model today. */
 export function modelsInUse(
-  list: readonly { agent: string; status: string; account?: string; model?: string }[],
+  list: readonly { agent: string; status: string; account?: string; model?: string; fgAgent?: string | null }[],
   cli: AccountCli,
 ): Record<string, string[]> {
   const out: Record<string, string[]> = {};
   for (const r of list) {
-    if (r.agent !== cli || (r.status !== "running" && r.status !== "starting") || !r.model) continue;
+    if ((r.fgAgent ?? r.agent) !== cli || (r.status !== "running" && r.status !== "starting") || !r.model) continue;
     const id = r.account || "default";
     const have = (out[id] ??= []);
     if (!have.includes(r.model)) have.push(r.model);
@@ -262,8 +267,8 @@ export type SwitchCheck = { from: number; to: number; soonest?: number; at?: Swi
  * in use is limited, every new session there fails, so any other account that is not limited is better, however full
  * (a fresh reading at 100% counts as limited). A model's window applies by `applies`; a candidate is judged on the
  * models its own sessions use and on those of the account being left, since the sessions started after the move will
- * use those models there. A TERMINALS session reports no model, so a model's window applies only where a chat row
- * reports one: a full Opus week on a candidate is not seen while the person runs Opus only in TERMINALS.
+ * use those models there. A TERMINALS session reports its model once its transcript's answers name one (agentState.ts);
+ * before that it reports none, and a model's window applies only where another row reports one.
  * Returns null when nothing should move, or when there is no other login to move to.
  *
  * With `resetFirst`, the same candidates are ordered by when their limit resets, compared like with like: the

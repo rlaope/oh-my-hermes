@@ -1,5 +1,8 @@
-// In-app update button in the sidebar's user row. No Tauri here: `window.__omherUpdateHost` stands in
-// for the shell's updater (check / install with progress / relaunch) and records what the page asked for.
+// In-app updates in the sidebar's user row: found (Download / Later / Skip this version), downloading (MB, percent,
+// Cancel), ready (Restart to update / Later, install at quit), failed (why, Retry, release page), the manual check
+// (Settings › General, the app menu) and "Updated to" after an update. No Tauri here: `window.__omherUpdateHost`
+// stands in for the shell's updater (check / download with progress / cancel / install / later / relaunch) and
+// records what the page asked for; a write of the resume snapshot shows in that list as "save".
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -16,10 +19,23 @@ type Plan = {
   /** What the first checks answer, in order, before `version` applies: "fail" throws, "none" finds no update,
    *  "hold" stays unanswered until `window.__updCheckGo()` and then answers with `version`. */
   first?: ("fail" | "none" | "hold")[];
-  /** Install throws this message after the progress steps. */
-  installFails?: string;
-  /** Install waits for `window.__updGo()` before finishing, so the test can see the progress. */
+  /** The download throws this message after the progress steps. */
+  downloadFails?: string;
+  /** The download waits for `window.__updGo()` before finishing (Cancel ends it first), so the test sees the progress. */
   hold?: boolean;
+  /** The install throws this message. */
+  installFails?: string;
+  /** The install ends the process inside the call, as on Windows: nothing the page does afterwards happens. */
+  installExits?: boolean;
+  /** This omher's version (default 0.1.1), and the version the shell already holds downloaded. */
+  current?: string;
+  held?: string;
+  /** What this copy may do (default "full"), and the failed install the last run left. */
+  mode?: "full" | "restart" | "manual";
+  failed?: { version: string; code: string; message: string };
+  /** Windows, Restart to update: the install fails after the shell stopped everything, so the shell leaves the
+   *  failure record and starts omher again (here: the page reloads). */
+  installFailsWindows?: boolean;
 };
 
 async function stub(page: Page, plan: Plan) {
@@ -27,12 +43,20 @@ async function stub(page: Page, plan: Plan) {
     const w = window as unknown as Record<string, unknown>;
     const calls: string[] = [];
     w.__updCalls = calls;
+    const set = Storage.prototype.setItem;
+    let gone = false;
+    Storage.prototype.setItem = function (k: string, v: string) {
+      if (gone) return; // the process ended: nothing more is written
+      if (k === "omher.resume") calls.push("save");
+      return set.call(this, k, v);
+    };
     let go: () => void = () => {};
-    const gate = new Promise<void>((r) => (go = r));
+    let stop: (e: Error) => void = () => {};
     w.__updGo = () => go();
     const first = [...(plan.first ?? [])];
     let checkGo: () => void = () => {};
     w.__updCheckGo = () => checkGo();
+    const MB = 1_000_000;
     w.__omherUpdateHost = {
       check: async () => {
         calls.push("check");
@@ -43,24 +67,63 @@ async function stub(page: Page, plan: Plan) {
         if (!plan.version) return null;
         return {
           version: plan.version,
-          install: async (onProgress: (p: { done: number; total: number | null }) => void) => {
+          download: async (onProgress: (p: { done: number; total: number | null }) => void) => {
+            calls.push("download");
+            onProgress({ done: 0, total: 48 * MB });
+            onProgress({ done: 20.16 * MB, total: 48 * MB });
+            if (plan.hold) await new Promise<void>((r, j) => ((go = r), (stop = j)));
+            if (plan.downloadFails) throw new Error(plan.downloadFails);
+            onProgress({ done: 48 * MB, total: 48 * MB });
+          },
+          cancel: async () => {
+            calls.push("cancel");
+            stop(new Error("cancelled"));
+          },
+          install: async () => {
             calls.push("install");
-            onProgress({ done: 0, total: 1000 });
-            onProgress({ done: 420, total: 1000 });
-            if (plan.hold) await gate;
             if (plan.installFails) throw new Error(plan.installFails);
-            onProgress({ done: 1000, total: 1000 });
+            if (plan.installFailsWindows) {
+              sessionStorage.setItem("__updFailedNext", JSON.stringify({ version: plan.version, code: "permission", message: "Access is denied. (os error 5)" }));
+              location.reload();
+              await new Promise<void>(() => {});
+            }
+            if (plan.installExits) {
+              gone = true;
+              w.__exited = true;
+              await new Promise<void>(() => {});
+            }
+          },
+          later: async () => {
+            calls.push("later");
           },
         };
       },
       relaunch: async () => {
+        if (gone) return;
         calls.push("relaunch");
+      },
+      held: async () => plan.held ?? null,
+      version: async () => plan.current ?? "0.1.1",
+      mode: async () => plan.mode ?? "full",
+      failed: async () => {
+        const next = sessionStorage.getItem("__updFailedNext");
+        sessionStorage.removeItem("__updFailedNext");
+        return next ? JSON.parse(next) : (plan.failed ?? null);
       },
     };
   }, plan);
 }
 
-const calls = (page: Page) => page.evaluate(() => (window as unknown as { __updCalls: string[] }).__updCalls);
+/** What the page asked the host for; `withSaves` keeps the snapshot writes (only right before an install matters). */
+const calls = (page: Page, withSaves = false) =>
+  page.evaluate((all) => (window as unknown as { __updCalls: string[] }).__updCalls.filter((c) => all || c !== "save"), withSaves);
+
+/** Found → Download → Ready. */
+async function toReady(page: Page) {
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+}
 
 test("no update: the user row shows no button", async ({ page }) => {
   await stub(page, { version: null });
@@ -77,9 +140,10 @@ test("a failed check stays quiet", async ({ page }) => {
   await expect.poll(() => calls(page)).toEqual(["check"]);
   await expect(page.getByTestId("update-btn")).toHaveCount(0);
   await expect(page.getByTestId("update-error")).toHaveCount(0);
+  await expect(page.getByTestId("update-note")).toHaveCount(0);
 });
 
-test("update available: button with the version, bottom-left in the user row", async ({ page }) => {
+test("found: the button opens Download, Later and Skip this version, and nothing downloads by itself", async ({ page }) => {
   await stub(page, { version: "0.1.2", hold: true });
   await page.goto("/");
   const btn = page.getByTestId("me").getByTestId("update-btn");
@@ -91,41 +155,335 @@ test("update available: button with the version, bottom-left in the user row", a
   expect(b.x + b.width).toBeLessThanOrEqual(side.x + side.width);
   expect(b.y).toBeGreaterThan(settings.y);
   expect(b.y + b.height).toBeGreaterThan(side.y + side.height - 60);
-
   if (SHOTS) {
     mkdirSync(SHOTS, { recursive: true });
     await page.mouse.move(700, 400);
     await page.waitForTimeout(350);
     await page.screenshot({ path: join(SHOTS, "omher-update-button.png") });
-    await page.getByTestId("sidebar").screenshot({ path: join(SHOTS, "omher-update-sidebar.png") });
   }
+  await page.waitForTimeout(500);
+  expect(await calls(page)).toEqual(["check"]);
 
   await btn.click();
-  await page.getByTestId("update-go").click();
-  const prog = page.getByTestId("update-progress");
-  await expect(prog).toHaveText("Updating 42%");
-  await expect(page.getByTestId("update-btn")).toHaveCount(0);
-  if (SHOTS) await page.getByTestId("sidebar").screenshot({ path: join(SHOTS, "omher-update-progress.png") });
-  await page.evaluate(() => (window as unknown as { __updGo: () => void }).__updGo());
-  await expect.poll(() => calls(page)).toEqual(["check", "install", "relaunch"]);
-  await expect(prog).toHaveText("Restarting…");
+  const offer = page.getByTestId("update-offer");
+  await expect(offer).toContainText("omher 0.1.2 is available");
+  await expect(page.getByTestId("update-download")).toBeFocused();
+  for (const id of ["update-skip", "update-later", "update-download"]) {
+    const r = (await page.getByTestId(id).boundingBox())!;
+    expect(r.x + r.width, id).toBeLessThanOrEqual(side.x + side.width);
+  }
+  if (SHOTS) await page.getByTestId("sidebar").screenshot({ path: join(SHOTS, "omher-update-found.png") });
+  // Esc closes the card and gives the focus back to the button
+  await page.keyboard.press("Escape");
+  await expect(offer).toHaveCount(0);
+  await expect(btn).toBeFocused();
+  expect(await calls(page)).toEqual(["check"]);
 });
 
-test("a failed install says why and offers a retry", async ({ page }) => {
-  await stub(page, { version: "0.1.2", installFails: "signature mismatch\nstack…" });
+test("download: MB and percent with Cancel; Cancel leaves the offer and installs nothing", async ({ page }) => {
+  await stub(page, { version: "0.1.2", hold: true });
   await page.goto("/");
   await page.getByTestId("update-btn").click();
-  await page.getByTestId("update-go").click();
-  await expect(page.getByTestId("update-error")).toHaveText("signature mismatch");
-  await expect(page.getByTestId("update-btn")).toHaveText("Retry update");
-  expect(await calls(page)).toEqual(["check", "install"]);
-  // the app stays usable: the composer and the bot list still respond
-  await expect(page.getByTestId("side-bots")).toBeVisible();
-  // a retry asks again
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-progress")).toHaveText("Downloading 42%");
+  await expect(page.getByTestId("update-mb")).toHaveText("20.2 of 48.0 MB");
+  await expect(page.getByTestId("update-btn")).toHaveCount(0);
+  if (SHOTS) await page.getByTestId("sidebar").screenshot({ path: join(SHOTS, "omher-update-downloading.png") });
+  await page.getByTestId("update-dl-cancel").click();
+  await expect(page.getByTestId("update-progress")).toHaveCount(0);
+  await expect(page.getByTestId("update-btn")).toHaveText("Update to 0.1.2");
+  await expect(page.getByTestId("update-error")).toHaveCount(0);
+  expect(await calls(page)).toEqual(["check", "download", "cancel"]);
+  // Download again starts over
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-progress")).toHaveText("Downloading 42%");
+  await page.evaluate(() => (window as unknown as { __updGo: () => void }).__updGo());
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  expect(await calls(page)).toEqual(["check", "download", "cancel", "download"]);
+});
+
+test("ready: Restart to update asks first, then saves what is open, installs and restarts", async ({ page }) => {
+  await stub(page, { version: "0.1.2" });
+  await page.goto("/");
+  await toReady(page);
+  if (SHOTS) await page.getByTestId("sidebar").screenshot({ path: join(SHOTS, "omher-update-ready.png") });
+  expect(await calls(page)).toEqual(["check", "download"]);
   await page.getByTestId("update-btn").click();
   await expect(page.getByTestId("update-confirm")).toBeVisible();
   await page.getByTestId("update-go").click();
-  await expect.poll(() => calls(page)).toEqual(["check", "install", "install"]);
+  await expect.poll(() => calls(page)).toEqual(["check", "download", "install", "relaunch"]);
+  const all = await calls(page, true);
+  expect(all[all.indexOf("install") - 1], "a save right before the install").toBe("save");
+  await expect(page.getByTestId("update-progress")).toHaveText("Restarting…");
+});
+
+test("Windows: an install that ends omher inside the call still finds what is open saved", async ({ page }) => {
+  await stub(page, { version: "0.1.2", installExits: true });
+  await page.goto("/");
+  await toReady(page);
+  // a draft typed a moment ago, inside the snapshot's 400 ms debounce
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await page.getByTestId("composer").first().fill("half-written thought");
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-go").click();
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __exited?: boolean }).__exited)).toBe(true);
+  await page.waitForTimeout(800);
+  const all = await calls(page, true);
+  expect(all.slice(all.indexOf("download") + 1)).toEqual(["save", "install"]);
+  const snap = await page.evaluate(() => localStorage.getItem("omher.resume") ?? "");
+  expect(snap).toContain("half-written thought");
+});
+
+test("Later on ready: installs when the person quits, and the row says so", async ({ page }) => {
+  await stub(page, { version: "0.1.2" });
+  await page.goto("/");
+  await toReady(page);
+  // the ready line stays inside the sidebar, clear of its resize edge
+  const side = (await page.getByTestId("sidebar").boundingBox())!;
+  const later = page.getByTestId("me").getByTestId("update-later");
+  const l = (await later.boundingBox())!;
+  expect(l.x + l.width).toBeLessThanOrEqual(side.x + side.width - 6);
+  await later.click();
+  await expect(page.getByTestId("update-at-quit")).toHaveText("Installs when you quit omher");
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  expect(await calls(page)).toEqual(["check", "download", "later"]);
+  const pending = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.update.pending") ?? "null"));
+  expect(pending).toEqual({ to: "0.1.2", how: "quit" });
+  if (SHOTS) await page.getByTestId("sidebar").screenshot({ path: join(SHOTS, "omher-update-at-quit.png") });
+});
+
+test("the launch after a quit that did not install downloads the same version again by itself, and says so", async ({ page }) => {
+  await stub(page, { version: "0.1.2", hold: true });
+  await page.addInitScript(() => localStorage.setItem("omher.update.pending", JSON.stringify({ to: "0.1.2", how: "quit" })));
+  await page.goto("/");
+  await expect(page.getByTestId("update-again")).toHaveText("omher closed before it installed 0.1.2, so it is downloading it again.");
+  await expect(page.getByTestId("update-progress")).toHaveText("Downloading 42%");
+  expect(await calls(page)).toEqual(["check", "download"]);
+});
+
+test("a page that reloaded while the shell holds the download is ready at once", async ({ page }) => {
+  await stub(page, { version: "0.1.2", held: "0.1.2" });
+  await page.goto("/");
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  expect(await calls(page)).toEqual(["check"]);
+});
+
+test("skip this version: gone, not offered after a reload, offered by a manual check; a newer one is offered", async ({ page }) => {
+  await stub(page, { version: "0.1.2" });
+  await page.goto("/");
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-skip").click();
+  await expect(page.getByTestId("update-btn")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("omher.update.skip"))).toBe("0.1.2");
+  await page.reload();
+  await expect.poll(() => calls(page)).toEqual(["check"]);
+  await expect(page.getByTestId("update-btn")).toHaveCount(0);
+  // the app menu's Check for Updates… shows it anyway
+  await page.evaluate(() => (window as unknown as { __omherMenuCheck: () => void }).__omherMenuCheck());
+  await expect(page.getByTestId("update-btn")).toHaveText("Update to 0.1.2");
+});
+
+test("skip, then a newer version is offered again", async ({ page }) => {
+  await stub(page, { version: "0.1.3" });
+  await page.addInitScript(() => localStorage.setItem("omher.update.skip", "0.1.2"));
+  await page.goto("/");
+  await expect(page.getByTestId("update-btn")).toHaveText("Update to 0.1.3");
+});
+
+test("Settings › General: Check for updates says omher is up to date for about 4 s", async ({ page }) => {
+  await stub(page, { version: null, current: "0.1.1" });
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  const row = page.getByTestId("set-update-check");
+  await row.scrollIntoViewIfNeeded();
+  await expect(page.getByText("This is omher 0.1.1.", { exact: false })).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("set-update-note")).toHaveText("omher is up to date");
+  await expect(page.getByTestId("update-note")).toHaveText("omher is up to date");
+  if (SHOTS) await page.getByTestId("set-update-note").locator("xpath=ancestor::*[contains(@class,'st-grp')]").screenshot({ path: join(SHOTS, "omher-update-settings.png") });
+  await expect(page.getByTestId("set-update-note")).toHaveCount(0, { timeout: 6_000 });
+  expect(await calls(page)).toEqual(["check", "check"]);
+});
+
+test("Settings › General: a failed manual check says why in one line; one that finds a version names it", async ({ page }) => {
+  await stub(page, { version: "0.1.2", first: ["none", "fail"] });
+  await page.goto("/");
+  await expect.poll(() => calls(page)).toEqual(["check"]);
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("set-update-check").click();
+  await expect(page.getByTestId("set-update-note")).toHaveText("Could not check for updates: network down");
+  await page.getByTestId("set-update-check").click();
+  await expect(page.getByTestId("set-update-note")).toHaveText("omher 0.1.2 is available: the sidebar offers it.");
+  await expect(page.getByTestId("update-btn")).toHaveText("Update to 0.1.2");
+});
+
+test("the first launch after an update says Updated to <version> once, for about 6 s", async ({ page }) => {
+  await stub(page, { version: null, current: "0.1.2" });
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("seen")) localStorage.setItem("omher.update.pending", JSON.stringify({ to: "0.1.2", how: "restart" }));
+    sessionStorage.setItem("seen", "1");
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("update-note")).toHaveText("Updated to 0.1.2");
+  await expect(page.getByTestId("update-note")).toHaveCount(0, { timeout: 8_000 });
+  await page.reload();
+  await expect.poll(() => calls(page)).toEqual(["check"]);
+  await page.waitForTimeout(300);
+  await expect(page.getByTestId("update-note")).toHaveCount(0);
+});
+
+test("a failed download says why, links the release page, and Retry downloads again", async ({ page }) => {
+  await stub(page, { version: "0.1.2", downloadFails: "signature mismatch\nstack…" });
+  await page.goto("/");
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-error")).toHaveText("signature mismatch");
+  await expect(page.getByTestId("update-btn")).toHaveText("Retry update");
+  await expect(page.getByTestId("update-releases")).toHaveText("Release page");
+  // the app stays usable
+  await expect(page.getByTestId("side-bots")).toBeVisible();
+  const popup = page.waitForEvent("popup");
+  await page.getByTestId("update-releases").click();
+  expect((await popup).url()).toBe("https://github.com/rlaope/oh-my-hermes/releases/tag/omher-v0.1.2");
+  await page.getByTestId("update-btn").click();
+  await expect.poll(() => calls(page)).toEqual(["check", "download", "download"]);
+});
+
+test("an install that failed at quit is said as a failure on the next launch, with Retry and the release page", async ({ page }) => {
+  await stub(page, { version: "0.1.2", failed: { version: "0.1.2", code: "permission", message: "Permission denied (os error 13)" } });
+  // the quit marker is there too: the failure wins over downloading again by itself
+  await page.addInitScript(() => localStorage.setItem("omher.update.pending", JSON.stringify({ to: "0.1.2", how: "quit" })));
+  await page.goto("/");
+  await expect(page.getByTestId("update-error")).toHaveText("omher could not install 0.1.2: Permission denied (os error 13)");
+  await expect(page.getByTestId("update-btn")).toHaveText("Retry update");
+  await expect(page.getByTestId("update-releases")).toBeVisible();
+  await expect(page.getByTestId("update-again")).toHaveCount(0);
+  expect(await calls(page)).toEqual(["check"]);
+  await page.getByTestId("update-btn").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  expect(await calls(page)).toEqual(["check", "download"]);
+});
+
+test("Windows: an install that fails after the shell stopped everything relaunches into what was saved and says why, once", async ({ page }) => {
+  await stub(page, { version: "0.1.2", installFailsWindows: true });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await page.getByTestId("composer").first().fill("kept across the failed update");
+  await toReady(page);
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-go").click();
+  // the relaunched omher: the failure and why, the draft back, and nothing downloads or installs by itself
+  await expect(page.getByTestId("update-error")).toHaveText("omher could not install 0.1.2: Access is denied. (os error 5)");
+  await expect(page.getByTestId("composer").first()).toHaveValue("kept across the failed update");
+  await page.waitForTimeout(500);
+  expect(await calls(page)).toEqual(["check"]);
+  // said once: another launch shows the plain offer
+  await page.reload();
+  await expect(page.getByTestId("update-btn")).toHaveText("Update to 0.1.2");
+  await expect(page.getByTestId("update-error")).toHaveCount(0);
+});
+
+test("a .deb install: the card names the version and links the release page, with no download", async ({ page }) => {
+  await stub(page, { version: "0.1.2", mode: "manual" });
+  await page.goto("/");
+  await page.getByTestId("update-btn").click();
+  const offer = page.getByTestId("update-offer");
+  await expect(offer).toContainText("This copy of omher cannot update itself: install the new release from its page.");
+  await expect(page.getByTestId("update-download")).toHaveCount(0);
+  await expect(offer.getByTestId("update-skip")).toBeVisible();
+  const popup = page.waitForEvent("popup");
+  await offer.getByTestId("update-releases").click();
+  expect((await popup).url()).toBe("https://github.com/rlaope/oh-my-hermes/releases/tag/omher-v0.1.2");
+  expect(await calls(page)).toEqual(["check"]);
+});
+
+test("an install that may ask for a password: Restart to update only, no Later at quit", async ({ page }) => {
+  await stub(page, { version: "0.1.2", mode: "restart" });
+  await page.goto("/");
+  await toReady(page);
+  await expect(page.getByTestId("me").getByTestId("update-later")).toHaveCount(0);
+  await expect(page.getByTestId("update-at-quit")).toHaveCount(0);
+  expect(await calls(page)).toEqual(["check", "download"]);
+});
+
+test("a failed install says why and Retry asks again, then installs the same download again", async ({ page }) => {
+  await stub(page, { version: "0.1.2", installFails: "permission denied" });
+  await page.goto("/");
+  await toReady(page);
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-go").click();
+  await expect(page.getByTestId("update-error")).toHaveText("permission denied");
+  await expect(page.getByTestId("update-btn")).toHaveText("Retry update");
+  await page.getByTestId("update-btn").click();
+  await expect(page.getByTestId("update-confirm")).toBeVisible();
+  await page.getByTestId("update-go").click();
+  await expect.poll(() => calls(page)).toEqual(["check", "download", "install", "install"]);
+});
+
+test("the confirm names only work a restart would break, measured again while it is open", async ({ page }) => {
+  await stub(page, { version: "0.1.2" });
+  await page.addInitScript(() => {
+    for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.term.folders"]) localStorage.removeItem(k);
+    (window as unknown as Record<string, unknown>).__omherMockAgents = ["claude", "codex", "omh"];
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  // two idle terminals: a Shell at its prompt and Claude Code waiting at its own
+  const [shell, claude] = await page.evaluate(async () => {
+    const s = (window as any).__omherSessions;
+    const ids: string[] = [];
+    for (const [agent, cwd] of [["shell", "/home/you/code/web-app"], ["claude", "/home/you/code/api"]]) {
+      const id = s.startTerminal(agent, cwd);
+      ids.push(id);
+      for (let k = 0; k < 300 && s.ptyOf(id) === null; k++) await new Promise((r) => setTimeout(r, 10));
+    }
+    return ids;
+  });
+  for (const id of [shell, claude]) await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-status", "running");
+  const fg = (id: string, agent: string | null, other: boolean) =>
+    page.evaluate(([i, a, o]) => {
+      const w = window as any;
+      w.__omherEmitSessionFg({ id: w.__omherSessions.ptyOf(i), agent: a, other: o });
+    }, [id, agent, other] as const);
+  // Claude Code is always in front, idle or not: that alone is nothing to warn of
+  await fg(claude, null, true);
+  await page.waitForTimeout(600); // the shells' start-up output is behind them
+  await toReady(page);
+  const btn = page.getByTestId("update-btn");
+  await btn.click();
+  const go = page.getByTestId("update-go");
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
+  await expect(go).toHaveText("Update and restart");
+  await expect(go).not.toHaveClass(/\bwarn\b/);
+
+  // a build starts in the Shell while the prompt is open: named within the next look
+  await fg(shell, null, true);
+  const risk = page.getByTestId("update-risk");
+  await expect(risk).toHaveText("Working: a command in web-app/. It comes back with a Resume button.", { timeout: 4_000 });
+  await expect(go).toHaveText("Restart anyway");
+  await expect(go).toHaveClass(/\bwarn\b/);
+  if (SHOTS) {
+    mkdirSync(SHOTS, { recursive: true });
+    await page.getByTestId("update-confirm").screenshot({ path: join(SHOTS, "omher-update-risk.png") });
+  }
+  // Claude Code works too (prints steadily): it leads, the build is counted
+  const pty = await page.evaluate((id) => (window as any).__omherSessions.ptyOf(id) as number, claude);
+  const steady = page.evaluate(async (p) => {
+    for (let n = 0; n < 16; n++) {
+      (window as any).__omherMockOut(p, `Reading src/file-${n}.ts\r\n`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }, pty);
+  await expect(risk).toHaveText(/^Working: claude in api\/ and 1 more\./, { timeout: 4_000 });
+  await steady;
+  // both stop: the plain confirm again
+  await fg(shell, null, false);
+  await expect(risk).toHaveCount(0, { timeout: 6_000 });
+  await expect(go).toHaveText("Update and restart");
+  expect(await calls(page)).toEqual(["check", "download"]);
 });
 
 // An app that is left open. The page's clock is held by the test, so a jump stands in for the hours an open app

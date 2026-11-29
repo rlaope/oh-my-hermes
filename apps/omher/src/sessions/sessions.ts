@@ -40,7 +40,8 @@ import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
 import { GIVES_ID, learns, ONE_PER_FOLDER, otherInFolder, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
-import { nextBusySince, termActs } from "./termActivity";
+import { flowing, nextBusySince, termActs, type TermAct } from "./termActivity";
+import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
 import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
@@ -48,7 +49,10 @@ import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type ConvState, type PastChat, type SessionHost } from "./host";
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
-import { folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, type OutFile, type SentFile, type Store } from "../state/store";
+import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
+import { ASK_AGENTS, createAskDebounce, screenAsk } from "./term/screenAsk";
+import { clearTermAsk, notifyTermAsk, screenAskOf, setTermAsk, termAsks } from "./termAsks";
+import { needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
@@ -176,6 +180,8 @@ const SAID_MAX = 2_048;
 
 /** The row's last-output time is written at most this often (a flood would otherwise re-render the sidebar). */
 const OUT_MARK_MS = 500;
+/** A terminal agent's screen is read for a dialog at most this often while it prints (termAsks.ts). */
+const ASK_READ_MS = 250;
 
 /** A terminal's new size goes to its program once it has stopped changing for this long. Dragging a window gives
  *  one size per frame (16.7 ms at 60 Hz), so a wait of one frame or less collapses nothing; two frames does, and
@@ -322,6 +328,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS Shell rows put back after a restart with Claude Code, Codex or oh-my-hermes in front: the line their
    *  next start types once its shell is ready (once; fgResume.ts `restoreLine`). */
   const fgBack = new Map<string, string>();
+  /** Paused Shell rows whose program asked to be started again (Program Resume): their next start (Resume) asks the
+   *  shell to bring that program back, once. */
+  const progBack = new Set<string>();
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
@@ -1185,6 +1194,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // once that line was typed (not a CLI the rc started first); any CLI in front ends what was kept for that line
     const back = r.fgBack?.typed && agent === r.fgBack.cli ? r.fgBack.session : undefined;
     patchRec(id, { fgAgent: agent, fgSession: back, ...(agent && r.fgBack ? { fgBack: undefined } : {}) });
+    // the agent that asked left the foreground: its dialog went with it
+    if (!agent || !ASK_AGENTS.includes(agent)) clearTermAsk(id);
     clearTimeout(fgIdTimer.get(id));
     fgIdTimer.delete(id);
     const t = terms.get(id);
@@ -1552,9 +1563,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       typing = true;
       void typeRestore(id, t, run);
     };
-    const stopPrompt = t.restore ? onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS)) : null;
+    let stopPrompt = t.restore ? onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS)) : null;
     const { cols, rows } = t.term;
     let marked = 0;
+    let beat = 0;
     // this program's pty id once known, and what was drawn of its output before that
     let pty: number | null = null;
     let owed = 0;
@@ -1579,6 +1591,42 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       readLine();
     };
     t.el.addEventListener(PARKING_EVENT, lineBeforePark);
+    // a Claude Code or Codex in front stopped on its permission dialog or a choice menu: read off the screen after
+    // output (at most once per ASK_READ_MS), and once more ASK_CONFIRM_MS later while a dialog waits to be confirmed;
+    // nothing runs while the row is quiet
+    const askSeen = createAskDebounce();
+    let askTimer: ReturnType<typeof setTimeout> | null = null;
+    const readAsk = () => {
+      askTimer = null;
+      if (terms.get(id) !== t || t.run !== run || t.closed) return;
+      const r = rec(id);
+      const agent = r ? termMarkAgent(r) : null;
+      const lines: string[] = [];
+      if (agent && ASK_AGENTS.includes(agent)) {
+        const b = t.term.buffer.active;
+        for (let y = 0; y < t.term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
+      }
+      const seen = askSeen.read(screenAsk(lines, agent), Date.now());
+      if (seen.confirmIn !== undefined) askTimer = setTimeout(readAsk, seen.confirmIn);
+      // only the screen's own ask leaves here: one the CLI's words told of (agentState.ts) leaves with them
+      if (!seen.live || !r) return clearTermAsk(id, "screen");
+      const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent!, state.agents)}`;
+      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name })) {
+        const a = termAsks().find((x) => x.session === id);
+        if (a) notifyTermAsk(a);
+      }
+    };
+    const askOnOutput = () => {
+      if (askTimer === null) askTimer = setTimeout(readAsk, ASK_READ_MS);
+    };
+    // parked before that read came: read it now, from the xterm being parked
+    const askBeforePark = () => {
+      if (t.run !== run) return t.el.removeEventListener(PARKING_EVENT, askBeforePark);
+      if (askTimer === null) return;
+      clearTimeout(askTimer);
+      readAsk();
+    };
+    t.el.addEventListener(PARKING_EVENT, askBeforePark);
     // a CLI started with the row's conversation id: whether it set up its screen before the person pressed a key in
     // it, and the last of what it printed (a refusal), read when it ends (termEnd)
     let drew = false;
@@ -1606,14 +1654,32 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         else io.ack(pty, bytes);
       });
       histOf.get(id)?.touch();
-      // the TERMINALS row's spinner and age: when output last flowed (throttled)
+      // the TERMINALS row's age: when output last flowed (throttled); and whether it works (the row's spinner, keep
+      // awake): a beat when this output draws something (workSignal.ts), looked at once per BEAT_GAP_MS at most, with
+      // the busy streak's start (the split card's elapsed time) kept while it works. One patch for both, and a beat
+      // that leaves it working (or not) as it was wakes no reader: they look again by their own clock (useTermFace),
+      // and a row would otherwise render per beat.
       const now = Date.now();
-      if (!ofChat && now - marked >= OUT_MARK_MS) {
-        marked = now;
-        // the busy streak's start (the split card's elapsed time): kept while output keeps coming, new after a quiet gap
-        termActs.patch(id, { lastOut: now, busySince: nextBusySince(termActs.get(id), now) });
+      if (!ofChat && (now - marked >= OUT_MARK_MS || now - beat >= BEAT_GAP_MS)) {
+        const prev = termActs.get(id);
+        const p: TermAct = {};
+        if (now - marked >= OUT_MARK_MS) {
+          marked = now;
+          p.lastOut = now;
+        }
+        const bytes = now - beat >= BEAT_GAP_MS ? (typeof d === "string" ? utf8.encode(d) : d) : null;
+        let same = true;
+        if (bytes && drawsText(bytes)) {
+          beat = now;
+          p.beats = addBeat(prev.beats, now, printsLines(bytes));
+          const works = flowing({ ...prev, beats: p.beats }, now);
+          if (works) p.busySince = nextBusySince(prev, now);
+          same = works === flowing(prev, now);
+        }
+        if (p.lastOut !== undefined || p.beats) termActs.patch(id, p, p.lastOut === undefined && same);
       }
       if (!ofChat && lineTimer === null) lineTimer = setTimeout(readLine, OUT_MARK_MS);
+      if (!ofChat) askOnOutput();
     };
     // when this program was asked for: a CLI continuing its conversation that ends soon after could not continue it
     const began = Date.now();
@@ -1625,9 +1691,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (quiet !== null) clearTimeout(quiet);
         stopPrompt?.();
         t.restore = undefined;
-        termActs.patch(id, { progress: undefined, busySince: undefined });
+        termActs.patch(id, { progress: undefined, busySince: undefined, fgOther: undefined });
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
+        if (askTimer !== null) clearTimeout(askTimer);
+        askTimer = null;
+        clearTermAsk(id);
         fgOff.get(id)?.();
         fgOff.delete(id);
         if (rec(id)?.fgAgent) setSessionFg(id, null);
@@ -1679,8 +1748,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       await learnThisHost();
       let hostId: number;
       if (shell) {
-        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link);
+        // Program Resume (Settings › Terminal, on by default): a Shell row's shell may let its program ask to be started
+        // again; a paused row whose program asked brings it back on Resume, once (the shell takes the record out first)
+        const prog = link && readTermSettings().programResume ? progBack.has(id) : undefined;
+        progBack.delete(id);
+        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link, prog);
         hostId = got.id;
+        // the line the shell made (omher's own program and a one-use file: never the command) is typed once the shell
+        // is at its first prompt, as a CLI put back after a restart is (typeRestore)
+        if (got.resumeLine && t.run === run && !t.restore) {
+          t.restore = got.resumeLine;
+          stopPrompt = onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS));
+          readyIn(RESTORE_QUIET_MS);
+        }
         if (got.missing && t.run === run) {
           // the shell it was made with is gone from this computer: the default one runs, and the row says so once
           feed(t.term, `\x1b[33m${tr("term.shellMissing", { shell: got.missing })}\x1b[0m\r\n`);
@@ -1710,7 +1790,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       pty = hostId;
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
-      fgOff.set(id, onSessionFg(hostId, (agent) => setSessionFg(id, agent)));
+      fgOff.set(id, onSessionFg(hostId, (agent, other) => {
+        setSessionFg(id, agent);
+        // a command its shell runs (the update prompt names it); only that one is, not what it is
+        if (rec(id)) termActs.patch(id, { fgOther: other || undefined });
+      }));
       if (t.closed) {
         // closed while starting
         void io.close(hostId);
@@ -1794,6 +1878,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     fgIdTimer.delete(id);
     fgOff.get(id)?.();
     fgOff.delete(id);
+    clearTermAsk(id);
     if (t.hostId !== null && !t.closed) void t.io.close(t.hostId).catch(() => undefined);
     t.closed = true;
     if (t.settle !== null) clearTimeout(t.settle);
@@ -1867,6 +1952,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       el.addEventListener(TERM_INPUT_EVENT, () => {
         if (tt.hostId === null || tt.closed || tt.held) return;
         pressed(id, tt);
+        // what the program draws next is the echo of this key, not work (workSignal.ts); focus reports never come here
+        termActs.patch(id, { keyAt: Date.now() });
       });
       // a parked terminal made again: the same options and handlers, at the size it had, where it was
       tt.remake = ({ cols, rows }) => {
@@ -1885,6 +1972,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         term.onData((d) => {
           if (tt.hostId === null || tt.closed || tt.held) return;
           void tt.io.write(tt.hostId, d).catch(() => undefined);
+          // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
+          if (d === "\r") termActs.patch(id, { enterAt: Date.now() }, true);
         });
         // the title the program sets (OSC 0/2): the TERMINALS card's second line until it prints a line
         term.onTitleChange((title) => {
@@ -1897,8 +1986,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (tt.settle !== null) clearTimeout(tt.settle);
           tt.settle = setTimeout(() => tellSize(tt), RESIZE_SETTLE_MS);
         });
-        // The program rang the terminal's bell, as agents do when they wait for the person. omher reads nothing the
-        // program prints: the bell is the one thing a terminal tells it. The row says so and a notification goes
+        // The program rang the terminal's bell, as agents do when they wait for the person. Apart from the row card's
+        // last line and, for a Claude Code or Codex row, its permission or choice dialog on screen (screenAsk.ts), omher
+        // reads nothing the program prints: the bell is what a terminal tells it. The row says so and a notification goes
         // out, once, until the person comes back to the session.
         const ring = () => {
           const r = rec(id);
@@ -2205,8 +2295,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchRec(id, { error: tr("remote.noLocalHermes") });
         return;
       }
+      // a Shell row whose program asked to be started again: this start brings it back (once)
+      if (r.resumeProgram) progBack.add(id);
       // the terminal view starts the program when it mounts
-      patchRec(id, { paused: undefined, status: "starting", error: undefined, exitCode: null });
+      patchRec(id, { paused: undefined, status: "starting", error: undefined, exitCode: null, resumeProgram: undefined });
       return;
     }
     // oh-my-hermes on a server: nothing of this folder is sent; the row stays paused with why (rule 47)
@@ -2241,6 +2333,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!saved.length) {
       void ready().then(() => host.pruneFiles([]).catch(() => undefined));
       void ready().then(() => pruneHistory(host, savedPanelKeys()));
+      // Program Resume: only the panel panes put back keep their records
+      if (readTermSettings().programResume) void getShellHost().resumeRecords(savedPanelKeys()).catch(() => undefined);
       saveSentFiles({});
       return;
     }
@@ -2358,6 +2452,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
+    // Program Resume: a paused Shell row keeps the record its program left (shown on the row; Resume runs it once), a
+    // bottom-panel pane put back keeps its own (its shell brings it back as it starts); every other record goes, a row
+    // that comes back by its own CLI's conversation id included. Off: none is read.
+    if (readTermSettings().programResume) {
+      const paused = list.filter((r) => r.paused && isShell(r.agent) && r.linkId);
+      void getShellHost()
+        .resumeRecords([...paused.map((r) => r.linkId!), ...savedPanelKeys()])
+        .then((kept) => {
+          for (const [link, program] of kept) {
+            const r = state.list.find((x) => x.linkId === link);
+            if (r?.paused && isShell(r.agent)) patchRec(r.id, { resumeProgram: program });
+          }
+        })
+        .catch(() => undefined);
+    }
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles(ids).catch(() => undefined));
@@ -2520,6 +2629,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histBack.delete(id);
     termAgain.delete(id);
     fgBack.delete(id);
+    progBack.delete(id);
+    // a paused row whose program asked to be started again: closing it removes that record (the rest stay)
+    if (r?.resumeProgram) {
+      const keep = state.list.filter((x) => x.id !== id && x.resumeProgram && x.linkId).map((x) => x.linkId!);
+      void getShellHost().resumeRecords(keep).catch(() => undefined);
+    }
     if (r && isTerminalRec(state.agents, { ...r, status: "exited" })) forgetHistory(host, id);
     disposeTerm(id);
     void stopChat(id).then(() => host.removeFiles(id).catch(() => undefined));
@@ -2681,6 +2796,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
+    /** The model TERMINALS session `id`'s own conversation names (agentState.ts): kept with the row, so the account
+     *  switch's model-scoped limits count it (settings/accounts/rules.ts `modelsInUse`). */
+    noteModel(id: string, model: string) {
+      const r = rec(id);
+      if (r && r.model !== model && isTerminalRec(state.agents, r)) patchRec(id, { model });
+    },
+    /** Put the keyboard in session `id`'s terminal once its view has drawn (a terminal ask was picked). */
+    focusTerm(id: string) {
+      const go = () => {
+        const t = terms.get(id);
+        if (t && !t.closed && t.el.isConnected) t.term.focus();
+      };
+      requestAnimationFrame(() => requestAnimationFrame(go));
+    },
     /** The native folder dialog (TERMINALS + menu's "Choose folder…"); null when cancelled. */
     pickFolder: (at: string) => host.pickFolder(at),
     continuePast,
@@ -2784,8 +2913,14 @@ export function getSessions(): SessionsStore {
     // e2e (mock host only): drive a terminal's foreground CLI the way the shell's event will
     if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) (window as unknown as { __omherSessions?: SessionsStore }).__omherSessions = s;
     setSessionKeyLookup((id) => s.chatKey(id));
+    setTermAskOpen((id) => {
+      if (!s.getState().list.some((r) => r.id === id)) return;
+      getStore().actions.openSession(id);
+      s.focusTerm(id);
+    });
     s.setNotify((ev) => notifySessionEvent(ev, getStore().getState()));
     s.setNotifyState((id, n) => notifySessionNote(id, n, getStore().getState()));
+    watchAgentStates(s);
   }
   return singleton;
 }
@@ -2793,4 +2928,45 @@ export function getSessions(): SessionsStore {
 export function useSessions(): SessionsState {
   const s = getSessions();
   return useSyncExternalStore(s.subscribe, s.getState, s.getState);
+}
+
+/** Follow what each TERMINALS Claude Code or Codex is doing (agentState.ts, rule 58): every running row with one of
+ *  them in front (its own CLI, or the one its shell runs), with the conversation it holds. A wait for an approval or
+ *  an answer that only the CLI's words tell of (no dialog omher can read on the screen) joins Needs you as a
+ *  terminal ask and notifies as one, once, under the same quiet rules (termAsks.ts `notifyTermAsk`); an error, a
+ *  limit, a retry and a finished turn notify nothing. Claude Code's list is asked only while omher is in view or may
+ *  notify. */
+function watchAgentStates(s: SessionsStore): void {
+  const host = getHost();
+  if (!host.agentState || typeof window === "undefined") return;
+  startAgentStatePoll({
+    rows: () =>
+      s.getState().list.flatMap((r) => {
+        const agent = termMarkAgent(r);
+        const pty = s.ptyOf(r.id);
+        if (r.status !== "running" || pty === null || !agent || !STATE_AGENTS.includes(agent) || !isTerminalRec(s.getState().agents, r)) return [];
+        const conversation = isShell(r.agent) ? r.fgSession : r.agent === agent ? r.agentSession : undefined;
+        return [{ id: r.id, pty, agent, ...(conversation ? { conversation } : {}) }];
+      }),
+    ask: (asks) => host.agentState!(asks),
+    listOk: () => !document.hidden || notifyEnabled(),
+    local: (id, now) => {
+      const a = termActs.get(id);
+      return { screen: screenAskOf(id), working: flowing(a, now), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
+    },
+    changed: (id, st) => {
+      if (!needsYou(st)) return clearTermAsk(id, "state");
+      if (st!.by === "screen") return;
+      const r = s.getState().list.find((x) => x.id === id);
+      const agent = r ? termMarkAgent(r) : null;
+      if (!r || !agent) return;
+      const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent, s.getState().agents)}`;
+      const kind = st!.wait === "permission" ? "approve" : "question";
+      if (setTermAsk(id, { from: "state", agent, kind, title: tr(kind === "approve" ? "astate.askApprove" : "astate.askQuestion"), options: [], name })) {
+        const a = termAsks().find((x) => x.session === id);
+        if (a) notifyTermAsk(a);
+      }
+    },
+    model: (id, model) => s.noteModel(id, model),
+  });
 }

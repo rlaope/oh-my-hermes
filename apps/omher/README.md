@@ -201,7 +201,8 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   npm/pnpm/bun globals, `%APPDATA%\npm`) with their official marks, the missing ones dimmed with their install line;
   the folder chip picks the folder (the last one used, else home; recent folders, Choose folder… or home), and picking
   an agent starts it at once. Rows are grouped by folder under its git branch; each card shows its status (a spinner
-  while output flows, a check or an x when the program ends), the mark of the CLI in the foreground (a Shell running
+  while the program works: it prints steadily or reports progress, while the echo of typing, an idle animation and a
+  once-a-second status line do not count; a check or an x when the program ends), the mark of the CLI in the foreground (a Shell running
   `codex` shows Codex's), its name and age, and on its second line the CLI and the last line it printed. ⌘⇧] and ⌘⇧[
   step through the terminals, and BOTS and TERMINALS scroll on their own. Up to four sessions share the view as a
   split: ⌘D / ⌘⇧D (Ctrl+Shift+D / Alt+Shift+D off macOS) splits with a new Shell, a row dragged onto the terminal
@@ -268,8 +269,7 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   nothing moves: a busy cell gets a thin steady edge and a waiting cell a steady amber one. A terminal's bell, OSC 9
   message or progress done is shown as news (an accent dot on its row, that soft edge on its cell), since it may mean
   it finished as well as that it waits; the amber warning sign is kept for a request omher knows about. A terminal that reports no
-  background work never shows the dashed edge. The Plans panel keeps its own split map. The layout card borrows its
-  ideas from kasaterm's sidebar map (2rami/kasaterm, MIT); the code is written fresh.
+  background work never shows the dashed edge. The Plans panel keeps its own split map.
 - **ACP agents** (`src-tauri/src/acp_chat.rs`): one adapter for agents that speak the Agent Client Protocol
   (JSON-RPC on stdio), one table row per agent. OpenCode (`opencode acp`) is the first. omher turns off the
   protocol's file and terminal capabilities, so the agent uses its own tools; its permission requests become

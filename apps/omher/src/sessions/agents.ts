@@ -3,6 +3,7 @@ import type { FgCli } from "./fgResume";
 import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
 import { pathKey } from "./folders";
+import { needsYou, stoppedWrong, type AgentState } from "./agentState";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
 // Two kinds, both decided by the shell (it refuses anything else):
@@ -357,6 +358,9 @@ export interface SessionRec {
    *  (and saved) until that CLI comes to the front or the line is dropped, so a second restart soon after keeps it;
    *  `typed` once the line went, so only the CLI it typed is handed that conversation. */
   fgBack?: { cli: FgCli; session?: string; typed?: true };
+  /** A paused Shell row whose program asked to be started again (Program Resume, OSC 7577): that program's name, as the
+   *  shell escaped it. Resume runs it again in its folder, once. Not saved: the shell keeps the record. */
+  resumeProgram?: string;
   /** ms since epoch of the terminal's last output (throttled), for the row's spinner and age. */
   lastOut?: number;
   /** The last line the terminal shows with text on it (read from its own screen, throttled): the card's second line. */
@@ -424,19 +428,23 @@ export function termGroups<T extends Pick<SessionRec, "cwd">>(list: readonly T[]
   return out;
 }
 
-/** The output counts as flowing for this long after the terminal's last output (the row's spinner). */
-export const BUSY_MS = 2_000;
-
-/** What a TERMINALS row's status glyph shows: `busy` (output in the last BUSY_MS), `news` (it rang while unseen: a
- *  bell, an OSC 9 message or a progress done; it may have finished or be waiting, omher cannot tell), `bell` (a wait
- *  omher knows: a bot's open request to type into it, which the row passes in itself; termStatus never returns it),
- *  `ok` (exited 0), `err` (exited non-zero or failed to start), or nothing (idle at a prompt, or stopped). */
+/** What a TERMINALS row's status glyph shows: `busy` (its program works: `busy`, from termActivity.ts `flowing`, or its
+ *  Claude Code or Codex says it works), `news` (it rang while unseen: a bell, an OSC 9 message or a progress done, and
+ *  its CLI's own words, when it has them, say nothing more), `bell` (a wait omher knows: a bot's open request to type
+ *  into it, which the row passes in itself, or its Claude Code or Codex waiting for an approval or an answer), `ok`
+ *  (exited 0, or its CLI finished its turn: done), `err` (exited non-zero, failed to start, or its CLI stopped on a
+ *  limit, a lost login or an error), or nothing (idle at a prompt, or stopped). `agent`: the resolved state of the
+ *  CLI in front (agentState.ts), for a running row that has one. */
 export type TermStatus = "busy" | "news" | "bell" | "ok" | "err" | null;
-export function termStatus(rec: Pick<SessionRec, "status" | "exitCode" | "lastOut">, unseen: Unseen | undefined, now: number): TermStatus {
+export function termStatus(rec: Pick<SessionRec, "status" | "exitCode"> & { busy?: boolean }, unseen: Unseen | undefined, agent?: AgentState | null): TermStatus {
   if (rec.status === "failed") return "err";
   if (rec.status === "exited") return rec.exitCode === 0 ? "ok" : typeof rec.exitCode === "number" ? "err" : null;
+  const alive = rec.status === "running" || rec.status === "starting";
+  if (alive && needsYou(agent)) return "bell";
+  if (alive && stoppedWrong(agent)) return "err";
   if (isNews(unseen)) return "news";
-  if ((rec.status === "running" || rec.status === "starting") && rec.lastOut && now - rec.lastOut < BUSY_MS) return "busy";
+  if (alive && (rec.busy || agent?.state === "working")) return "busy";
+  if (alive && agent?.state === "done") return "ok";
   return null;
 }
 

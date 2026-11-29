@@ -103,6 +103,12 @@ describe("mergeRow + pill", () => {
   });
   it("without a status the bridge's file check stands", () => {
     expect(mergeRow(acc("default", "active"), undefined).signedIn).toBe(true);
+  });
+  it("keeps a login expiry for a signed-in Claude Code login only (Codex logins have no expiry)", () => {
+    const st = { logged_in: true, email: "owner@example.com", plan: "max_20x", method: "claude.ai", login_expires_at: "2026-12-10T00:00:00Z" };
+    expect(mergeRow(acc("default", "active"), st, "claude").loginExpiresAt).toBe("2026-12-10T00:00:00Z");
+    expect(mergeRow(acc("default", "active"), st, "codex").loginExpiresAt).toBeNull();
+    expect(mergeRow(acc("default", "active"), { ...st, logged_in: false }, "claude").loginExpiresAt).toBeNull();
     expect(mergeRow(acc("x", "login"), null).signedIn).toBe(false);
   });
   it("In use / Limited until / Not signed in / nothing", () => {
@@ -567,6 +573,15 @@ describe("modelsInUse", () => {
     ];
     expect(modelsInUse(list, "claude")).toEqual({ default: ["claude-opus-4-5"], work: ["claude-sonnet-4-5"] });
     expect(modelsInUse(list, "codex")).toEqual({ default: ["gpt-5.2-codex"] });
+  });
+
+  it("counts a TERMINALS row once its transcript named its model, a Shell row for the CLI in its front", () => {
+    const list = [
+      { agent: "claude", status: "running", account: "work", model: "claude-opus-5-5" },
+      { agent: "shell", status: "running", fgAgent: "claude", model: "claude-sonnet-5-5" },
+      { agent: "shell", status: "running", fgAgent: null, model: "claude-haiku-5-5" },
+    ];
+    expect(modelsInUse(list, "claude")).toEqual({ work: ["claude-opus-5-5"], default: ["claude-sonnet-5-5"] });
   });
 });
 

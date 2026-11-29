@@ -1,4 +1,5 @@
 mod accounts;
+mod agent_state;
 mod acp_agents;
 mod acp_chat;
 mod agent_chat;
@@ -6,6 +7,7 @@ mod app_menu;
 mod appimage;
 mod bridge;
 mod claude_usage;
+mod cpu;
 mod custom_agents;
 mod disk;
 mod dsh_chat;
@@ -18,6 +20,7 @@ mod hermes_auth;
 mod past_chats;
 mod peers;
 mod power;
+mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
@@ -32,7 +35,9 @@ mod term_link;
 mod term_share;
 mod this_host;
 mod tray;
+mod updates;
 mod voice;
+mod window_state;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -226,7 +231,7 @@ async fn install_engine(shell: State<'_, Shell>, on_event: Channel<InstallEvent>
     outcome
 }
 
-fn user_home() -> Result<PathBuf, String> {
+pub(crate) fn user_home() -> Result<PathBuf, String> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -403,8 +408,9 @@ async fn session_start(
 
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
 /// never by the page) in `cwd` when that is an existing folder, else home. The page sends a folder and a size only,
-/// and for a TERMINALS Shell row its shell id and its link id (`OMHER_TERMINAL_LINK`, `sessions::terminal_env`); the
-/// session is then written, acknowledged, resized and closed with the `session_*` commands like any other.
+/// and for a TERMINALS Shell row its shell id and its link id (`OMHER_TERMINAL_LINK`, `sessions::terminal_env`), or
+/// for a bottom-panel pane its record key (`panel` and digits: Program Resume only, no variable); the session is then
+/// written, acknowledged, resized and closed with the `session_*` commands like any other.
 #[tauri::command]
 async fn shell_start(
     app: AppHandle,
@@ -412,6 +418,8 @@ async fn shell_start(
     cwd: Option<String>,
     shell_id: Option<String>,
     link: Option<String>,
+    panel: Option<String>,
+    resume: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -420,7 +428,13 @@ async fn shell_start(
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
-        let (id, at, missing) = sessions.start_shell(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), &home, cols, rows, move |ev| match ev {
+        // Program Resume (OSC 7577) for a TERMINALS Shell row with its link id, or a bottom-panel pane with its key,
+        // while Settings › Terminal allows it (`resume` set; `true`: bring back the record that row or pane kept, once)
+        let pr = match (resume, program_resume::resume_key(link.as_deref(), panel.as_deref())) {
+            (Some(take), Some(key)) if program_resume::supported() => Some(sessions::ShellResume { key: key.to_string(), store: resume_store(&home), take }),
+            _ => None,
+        };
+        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, &home, cols, rows, move |ev| match ev {
             Output::Data(b) => {
                 let _ = on_data.send(InvokeResponseBody::Raw(b));
             }
@@ -428,8 +442,9 @@ async fn shell_start(
                 let _ = on_exit.send(code);
             }
         })?;
+        let id = started.id;
         watch_foreground(&sessions, &app, id);
-        Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })
+        Ok(ShellStarted { id, cwd: started.cwd.to_string_lossy().into_owned(), missing: started.missing, resume_line: started.resume_line, resume_program: started.resume_label })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -447,13 +462,15 @@ async fn shells_available(shell: State<'_, Shell>) -> Result<Vec<sessions::Shell
 /// was last looked at is looked at on the next wake, an idle one every `sessions::FG_IDLE_TICKS` wakes (5 s).
 const FOREGROUND_EVERY: Duration = Duration::from_secs(1);
 
-/// The page hears `session-fg` `{id, agent}` when the agent CLI in the foreground of terminal session `id` changes:
-/// its id (`claude`, `codex`, … the ids of src/ui/AgentIcon.tsx) or null (a shell or any other program). Nothing is
-/// sent while it stays the same; a session starts at null, and one that ends goes back to null (`fg.rs`).
+/// The page hears `session-fg` `{id, agent, other}` when the agent CLI in the foreground of terminal session `id`
+/// changes: its id (`claude`, `codex`, … the ids of src/ui/AgentIcon.tsx) or null (a shell or any other program), and
+/// whether any program other than the session's own is in front (`other`: a command its shell runs; no name of it is
+/// sent). Nothing is sent while both stay the same; a session starts at null and false, and one that ends goes back
+/// to them (`fg.rs`).
 fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
     let app = app.clone();
-    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent| {
-        let _ = app.emit("session-fg", SessionFg { id, agent });
+    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent, other| {
+        let _ = app.emit("session-fg", SessionFg { id, agent, other });
     });
 }
 
@@ -462,16 +479,49 @@ fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
 struct SessionFg {
     id: u32,
     agent: Option<&'static str>,
+    other: bool,
 }
 
 /// A started terminal-panel shell: its session id and the folder it started in.
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ShellStarted {
     id: u32,
     cwd: String,
     /// the shell asked for was not on this machine's list: its name (the default shell started instead)
     #[serde(skip_serializing_if = "Option::is_none")]
     missing: Option<String>,
+    /// Program Resume: the line the page types at the shell's first prompt to bring back the program the row kept
+    /// (omher's own path and a one-use launch file; never the program's command, never the token)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume_line: Option<String>,
+    /// that program's name, escaped, for the row
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume_program: Option<String>,
+}
+
+/// Program Resume's record store (`~/.omher/resume`), opened on first use: with Settings › Terminal's toggle off
+/// nothing calls this, so no record is read.
+fn resume_store(home: &std::path::Path) -> Arc<program_resume::Store> {
+    static STORE: std::sync::OnceLock<Arc<program_resume::Store>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| program_resume::Store::open(program_resume::default_dir(home))).clone()
+}
+
+/// After omher started (Settings › Terminal "Programs may ask to restart" on): the TERMINALS Shell rows that came
+/// back (`keep`, link ids; a row whose own CLI comes back by its conversation id is not among them) and the
+/// bottom-panel panes put back (`panel-<n>`) keep their records, every other record goes. Each kept row's program name (escaped) comes back; argv, cwd and token never do.
+/// Nothing on Windows or as root.
+#[tauri::command]
+async fn program_resume_records(keep: Vec<String>) -> Result<Vec<(String, String)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !program_resume::supported() {
+            return Ok(Vec::new());
+        }
+        let keep: Vec<String> = keep.into_iter().filter(|k| term_link::is_link_id(k) || program_resume::is_panel_key(k)).collect();
+        Ok(resume_store(&user_home()?).restore(&keep))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// This computer's name (empty when the system gives none), asked once when the page starts: the page uses it only to
@@ -691,7 +741,7 @@ async fn gh_login_start(
                 let _ = on_exit.send(code);
             }
         })?;
-        Ok(ShellStarted { id, cwd: home.to_string_lossy().into_owned(), missing: None })
+        Ok(ShellStarted { id, cwd: home.to_string_lossy().into_owned(), missing: None, resume_line: None, resume_program: None })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -941,6 +991,23 @@ async fn claude_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<
         .map_err(|e| e.to_string())?
 }
 
+/// What the Claude Code or Codex in front of each asked TERMINALS row is doing, from the CLI's own words (rule 58):
+/// Claude Code's list of its sessions (`claude agents --json`, at most once per Claude home per 4 s) and the tail of
+/// the row's own conversation file, both in the home of the account that row's session runs with. The page sends
+/// only pty ids, the CLI's name, the conversation id it holds and whether the list may be asked; a status word, a
+/// wait kind, the turn's state, an error's kind and text (120 characters), a question flag, a model name and the
+/// file's mtime come back.
+#[tauri::command]
+async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        Ok(agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
 /// session continues it (rule 30): `exists`, `absent`, or `unknown`, in the home of the account it runs with
 /// (`account`). Only names are looked at. An account whose folder is gone, or a home that cannot be read, is
@@ -1136,6 +1203,12 @@ async fn remote_status(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, 
 #[cfg(windows)]
 pub use session_end::fail_critical_errors;
 
+/// `omher --resume-exec <launch file>` (Program Resume, typed at a restored Shell row's first prompt): runs the
+/// program a launch file names in place of this process, each element one argument. No app start-up happens.
+pub fn resume_exec(args: &[std::ffi::OsString]) -> Option<i32> {
+    program_resume::resume_exec(args, user_home().ok())
+}
+
 pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.get(1)?.to_str()? != claude_usage::RELAY_FLAG {
         return None;
@@ -1167,17 +1240,23 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        // In-app updates: the UI checks the fixed GitHub endpoint in tauri.conf.json and installs only a
-        // build signed with the key whose public half is pinned there; process restarts into it.
+        // In-app updates: the UI checks the fixed GitHub endpoint in tauri.conf.json; updates.rs downloads and holds a
+        // build signed with the key whose public half is pinned there and installs it on Restart or at Quit.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_menu_event(|app, event| {
             if app_menu::is_close(event.id().as_ref()) {
                 let _ = app.emit(app_menu::CLOSE_EVENT, ());
+            } else if app_menu::is_check_updates(event.id().as_ref()) {
+                let _ = app.emit(app_menu::CHECK_UPDATES_EVENT, ());
             }
         })
-        // the window's close hides it while Settings › General says so (tray.rs)
-        .on_window_event(tray::window_event)
+        // the main window's frame is saved as it moves (window_state.rs), and its close first saves it, then hides
+        // it while Settings › General says so (tray.rs)
+        .on_window_event(|window, event| {
+            window_state::window_event(window, event);
+            tray::window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             bridge_url,
             bridge_status,
@@ -1209,6 +1288,7 @@ pub fn run() {
             session_resize,
             session_close,
             session_close_all,
+            program_resume_records,
             chat_start,
             chat_input,
             chat_close,
@@ -1236,6 +1316,7 @@ pub fn run() {
             session_open_terminal,
             past_chats_list,
             conversation_state,
+            agent_state,
             codex_conversation,
             claude_conversation,
             agy_conversation,
@@ -1263,10 +1344,20 @@ pub fn run() {
             window_prefs,
             term_link::term_link_take,
             disk::disk_watch,
+            cpu::cpu_watch,
+            updates::update_download,
+            updates::update_cancel,
+            updates::update_at_quit,
+            updates::update_held,
+            updates::update_install,
+            updates::update_mode,
+            updates::update_failed,
             session_end::session_end_state,
             session_end::session_end_saved
         ])
         .setup(|app| {
+            // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
+            window_state::make_main(app.handle(), user_home().ok())?;
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
             #[cfg(target_os = "linux")]
             if let Some(w) = app.get_webview_window("main") {
@@ -1296,8 +1387,11 @@ pub fn run() {
             app.manage(Arc::new(gh_me::Me::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
+            // another app keeping a CPU core busy, read every 5 s once the page turns it on (cpu.rs)
+            app.manage(cpu::Cpu::start(app.handle().clone()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
+            app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
             if let Err(e) = tray::build(app.handle()) {
                 // no tray (a Linux desktop without one): the close quits, as before
@@ -1345,6 +1439,10 @@ pub fn run() {
         if let RunEvent::Reopen { .. } = event {
             tray::show_main(handle);
         }
+        // quitting saves the main window's frame once more (window_state.rs)
+        if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+            window_state::flush(handle);
+        }
         // a quit: the page saves first (tray Quit) and nothing new starts from here on (session_end.rs)
         if let RunEvent::ExitRequested { code, api, .. } = &event {
             if session_end::exit_requested(handle, *code) {
@@ -1352,24 +1450,35 @@ pub fn run() {
             }
         }
         if let RunEvent::Exit = event {
-            session_end::exiting();
-            if let Some(power) = handle.try_state::<power::Power>() {
-                power.quit();
-            }
-            if let Some(shell) = handle.try_state::<Shell>() {
-                shell.sessions.close_all();
-                shell.chats.close_all();
-                shell.logins.cancel_all();
-                shell.peers.stop_all();
-                shell.remote.stop();
-                shell.bridge.stop();
-            }
-            // the sessions are gone: so are the status files bots read
-            if let Ok(home) = user_home() {
-                let _ = term_share::prune(&home, &[]);
+            quit_cleanup(handle);
+            // last, now that no pty and no bridge runs: the update the person chose Later for (updates.rs)
+            if let Some(updates) = handle.try_state::<updates::Updates>() {
+                updates.install_at_quit();
             }
         }
     });
+}
+
+/// What every quit does (rule 36): stop every pty, chat, sign-in, peer link and the bridge. The exit path runs it, and
+/// so does Restart to update on Windows, where the updater's install ends the process inside its own call.
+pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
+    // nothing new starts during the teardown, on every path that ends here (session_end.rs)
+    session_end::exiting();
+    if let Some(power) = handle.try_state::<power::Power>() {
+        power.quit();
+    }
+    if let Some(shell) = handle.try_state::<Shell>() {
+        shell.sessions.close_all();
+        shell.chats.close_all();
+        shell.logins.cancel_all();
+        shell.peers.stop_all();
+        shell.remote.stop();
+        shell.bridge.stop();
+    }
+    // the sessions are gone: so are the status files bots read
+    if let Ok(home) = user_home() {
+        let _ = term_share::prune(&home, &[]);
+    }
 }
 
 #[cfg(test)]

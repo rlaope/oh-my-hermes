@@ -1,8 +1,10 @@
 //! The macOS menu bar, as Tauri's default one, with one change: File › Close Window and Window › Close Window (⌘W)
 //! are omher's own item instead of the system's. The system item closes the window at once; omher's asks the page
 //! first (`menu-close`), which closes the focused split pane when a split has the keyboard (TERMINALS or the bottom
-//! panel) and otherwise asks back to close the window (`window_close`). Other systems keep Tauri's default menu
-//! (their Close is Alt+F4, which no split uses).
+//! panel) and otherwise asks back to close the window (`window_close`). The app menu also has "Check for Updates…"
+//! under About, which only tells the page (`menu-check-updates`); the page runs the same manual check as Settings ›
+//! General. Other systems keep Tauri's default menu (their Close is Alt+F4, which no split uses), and their manual
+//! check is the Settings row.
 
 /// The id of omher's Close Window item.
 pub const CLOSE_ID: &str = "omher-close";
@@ -12,6 +14,15 @@ pub const CLOSE_EVENT: &str = "menu-close";
 /// Whether a menu event is omher's Close Window.
 pub fn is_close(id: &str) -> bool {
     id == CLOSE_ID
+}
+
+/// The id of the app menu's Check for Updates… item, and the event the page hears for it.
+pub const CHECK_UPDATES_ID: &str = "omher-check-updates";
+pub const CHECK_UPDATES_EVENT: &str = "menu-check-updates";
+
+/// Whether a menu event is Check for Updates….
+pub fn is_check_updates(id: &str) -> bool {
+    id == CHECK_UPDATES_ID
 }
 
 #[cfg(target_os = "macos")]
@@ -37,6 +48,7 @@ pub fn build<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> tauri::Result<taur
                 true,
                 &[
                     &PredefinedMenuItem::about(app, None, Some(about))?,
+                    &MenuItem::with_id(app, CHECK_UPDATES_ID, "Check for Updates…", true, None::<&str>)?,
                     &PredefinedMenuItem::separator(app)?,
                     &PredefinedMenuItem::services(app, None)?,
                     &PredefinedMenuItem::separator(app)?,
@@ -76,5 +88,13 @@ mod tests {
         assert!(!super::is_close("close"));
         assert!(!super::is_close(""));
         assert_eq!(super::CLOSE_EVENT, "menu-close");
+    }
+
+    #[test]
+    fn only_the_check_item_asks_for_a_check() {
+        assert!(super::is_check_updates("omher-check-updates"));
+        assert!(!super::is_check_updates("omher-close"));
+        assert!(!super::is_close("omher-check-updates"));
+        assert_eq!(super::CHECK_UPDATES_EVENT, "menu-check-updates");
     }
 }

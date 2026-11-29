@@ -59,6 +59,11 @@ fn appdir() -> Option<OsString> {
     appdir_from(|k| std::env::var_os(k))
 }
 
+/// Whether omher runs as a Linux AppImage now (the updater's own test for what it can replace, updates.rs).
+pub(crate) fn in_appimage() -> bool {
+    appdir().is_some()
+}
+
 /// A command omher is about to start: the whole environment the child would get, and a way to change it.
 pub(crate) trait HostCommand {
     fn child_env(&self) -> Vec<(OsString, OsString)>;

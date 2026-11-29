@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ageOf } from "./SessionsSection";
-import { BUSY_MS } from "./agents";
+import { NEWEST_MS, type Beat } from "./workSignal";
 import { ageBucket, ageChangeAt, createTermActivity, faceKey, flowing, nextBusySince, nextFaceAt } from "./termActivity";
 
 describe("termActivity store", () => {
@@ -56,30 +56,37 @@ describe("row face timing", () => {
     }
   });
 
-  it("the spinner runs BUSY_MS after the last output; the face changes when it stops", () => {
-    const a = { lastOut: at };
-    expect(flowing(a, at + BUSY_MS - 1)).toBe(true);
-    expect(flowing(a, at + BUSY_MS)).toBe(false);
-    expect(nextFaceAt(a, at - 10_000, at + 100)).toBe(at + BUSY_MS);
-    expect(faceKey(a, 0, at + BUSY_MS - 1)).not.toBe(faceKey(a, 0, at + BUSY_MS));
-    // a new mark within the same age label and line, spinner on both: the same face (no re-render)
-    expect(faceKey({ lastOut: at + 500 }, 0, at + 600)).toBe(faceKey({ lastOut: at }, 0, at + 100));
+  // a log printing every 300 ms up to `at` (workSignal.ts): working until NEWEST_MS after its last line
+  const log = (to: number): readonly Beat[] => [0, 300, 600, 900, 1_200].map((d) => ({ at: to - 1_200 + d, line: true }));
+
+  it("the spinner runs while the output means work; the face changes when it stops", () => {
+    const a = { lastOut: at, beats: log(at) };
+    expect(flowing(a, at + NEWEST_MS - 1)).toBe(true);
+    expect(flowing(a, at + NEWEST_MS)).toBe(false);
+    expect(nextFaceAt(a, at - 10_000, at + 100)).toBe(at + NEWEST_MS);
+    expect(faceKey(a, 0, at + NEWEST_MS - 1)).not.toBe(faceKey(a, 0, at + NEWEST_MS));
+    // output that is not work (one line, the echo of a key) never lights it
+    expect(flowing({ lastOut: at, beats: [{ at, line: true }] }, at + 10)).toBe(false);
+    expect(flowing({ lastOut: at, beats: log(at), keyAt: at - 100 }, at + 10)).toBe(false);
+    // a new beat within the same age label and line, spinner on both: the same face (no re-render)
+    expect(faceKey({ lastOut: at + 500, beats: log(at + 500) }, 0, at + 600)).toBe(faceKey(a, 0, at + 100));
     // the second line is part of the face
     expect(faceKey({ lastOut: at, lastLine: "x" }, 0, at)).not.toBe(faceKey({ lastOut: at, lastLine: "y" }, 0, at));
   });
 });
 
 describe("busy streak", () => {
-  it("starts on the first flow, holds while output keeps coming and starts over after a quiet gap", () => {
+  const log = (to: number): readonly Beat[] => [0, 300, 600, 900, 1_200].map((d) => ({ at: to - 1_200 + d, line: true }));
+  it("starts when work is first seen, holds while it works and starts over after a break", () => {
     const t0 = 1_000_000;
     expect(nextBusySince({}, t0)).toBe(t0);
-    let a = { lastOut: t0, busySince: nextBusySince({}, t0) };
-    // output again within BUSY_MS: the same streak
-    a = { lastOut: t0 + 500, busySince: nextBusySince(a, t0 + 500) };
-    a = { lastOut: t0 + 1500, busySince: nextBusySince(a, t0 + 1500) };
+    let a = { beats: log(t0), busySince: nextBusySince({}, t0) };
+    // still working at the next beat: the same streak
+    a = { beats: log(t0 + 300), busySince: nextBusySince(a, t0 + 300) };
+    a = { beats: log(t0 + 600), busySince: nextBusySince(a, t0 + 600) };
     expect(a.busySince).toBe(t0);
-    // quiet for longer than BUSY_MS: a new streak
-    const later = a.lastOut + BUSY_MS + 1;
+    // no longer working by the next beat: a new streak
+    const later = t0 + 600 + NEWEST_MS;
     expect(nextBusySince(a, later)).toBe(later);
   });
 

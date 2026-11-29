@@ -247,11 +247,17 @@ export function Timeline({
       className={`thread${nav.pin ? " pin-on" : ""}`}
       ref={ref}
       data-testid="timeline"
-      // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom
+      // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom, and Alt+ArrowUp /
+      // Alt+ArrowDown move between the person's own messages (in the composer those keys recall earlier prompts)
       tabIndex={-1}
       onKeyDown={(e) => {
         const tgt = e.target as HTMLElement;
         if (tgt.closest("input, textarea, select, [contenteditable]")) return;
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault();
+          nav.own(e.key === "ArrowDown");
+          return;
+        }
         const plainEnd = e.key === "End" && !e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey;
         const modEnd = isMac() ? e.key === "ArrowDown" && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey : e.key === "End" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
         if (!plainEnd && !modEnd) return;

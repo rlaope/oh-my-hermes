@@ -385,6 +385,16 @@
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
+/* another app keeping a CPU core busy (src/sidebar/CpuChip.tsx): the disk chip's shape, a warning tint */
+.cpu-chip svg {
+  color: var(--warn, var(--danger));
+}
+.cpu-chip span {
+  max-width: 200px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .foot-row {
   position: relative; /* the usage card spans this row */
   display: flex;
@@ -500,6 +510,8 @@
   align-items: center;
   gap: 10px;
   width: 100%;
+  /* the update's second line never widens the row past the sidebar */
+  min-width: 0;
   padding: 5px var(--side-x);
   margin-top: 2px;
   border-radius: var(--r);
@@ -559,6 +571,27 @@ button.upd:hover {
 .upd:focus-visible {
   outline: 2px solid var(--line-strong);
   outline-offset: 2px;
+}
+/* A restart that did not happen: a small card on its own line under "You" (the row wraps), inside the sidebar and
+   not modal, with Restart again / Later. */
+.upd-wait {
+  flex: 1 0 100%;
+  min-width: 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--pop);
+  border: 1px solid var(--line-strong);
+  font-size: 12px;
+  color: var(--body);
+}
+.upd-wait-b {
+  margin: 0;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+}
+.upd-wait .upd-dlg-f {
+  margin-top: 10px;
+  flex-wrap: wrap;
 }
 /* The update confirm: a small calm card over a dimmed app, the popovers' look (8px radius, --pop, one line). */
 .upd-veil {
@@ -653,6 +686,54 @@ button.upd:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A second line under the update pill: the MB of a download with Cancel, "ready" with Later, a failure with the release
+   page link. It wraps onto its own line in the user row, under the name. */
+.upd-line {
+  flex-basis: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding-left: 30px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.upd-line .upd-err {
+  flex: 1 1 auto;
+  flex-basis: auto;
+  min-width: 0;
+  padding-left: 0;
+}
+.upd-mb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.upd-again {
+  overflow-wrap: anywhere;
+}
+.upd-link {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--body);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.upd-link:hover {
+  color: var(--ink);
+}
+.upd-link:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 .me-i {
   width: 20px;
@@ -1536,4 +1617,31 @@ body.row-dragging .bot-w .bot-new {
 .needs-tag-pr {
   color: var(--danger);
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 45%, transparent);
+}
+/* the update prompt names work a restart would break: an amber line, and the primary reads "Restart anyway" in amber
+   (the sidebar's waiting amber; the dialog sits outside the sidebar, so it takes the colours itself) */
+.upd-dlg {
+  --needs: #e9a23b;
+  --needs-ink: #1b1204;
+}
+[data-theme="light"] .upd-dlg {
+  --needs: #e39a2a;
+}
+.upd-dlg-b p.upd-dlg-risk {
+  color: var(--body);
+}
+.upd-dlg-risk::before {
+  content: "";
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  margin-right: 6px;
+  border-radius: 50%;
+  background: var(--needs);
+  vertical-align: 1px;
+}
+.upd-dlg-btn.primary.warn,
+.upd-dlg-btn.primary.warn:hover {
+  background: var(--needs);
+  color: var(--needs-ink);
 }

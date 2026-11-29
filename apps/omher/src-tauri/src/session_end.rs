@@ -563,6 +563,7 @@ mod tests {
     const SPAWNS: &[(&str, &str, Site)] = &[
         ("accounts.rs", "command", Site::Builder(&["run_to_end", "spawn"])),
         ("agent_chat.rs", "command_for", Site::Gated),
+        ("agent_state.rs", "run_list", Site::Gated),
         ("appimage.rs", "open", Site::Gated),
         ("bridge.rs", "launch", Site::Gated),
         ("claude_usage.rs", "run_user", Site::Allowed("the status line relay: an omher process Claude Code starts, not the app, and it holds no state that ends")),
@@ -570,18 +571,20 @@ mod tests {
         ("folder_open.rs", "open_terminal", Site::Gated),
         ("hermes_auth.rs", "open", Site::Gated),
         ("peers.rs", "spawn_ssh", Site::Gated),
-        ("sessions.rs", "command_for", Site::Builder(&["spawn_cmd"])),
-        ("sessions.rs", "spawn_cmd", Site::Gated),
+        ("program_resume.rs", "exec_command", Site::Allowed("`omher --resume-exec`: a separate omher process a restored Shell row's own shell runs when the person presses Resume, replacing itself with the program; the app never runs it, and that shell's pty was started through spawn_cmd_with, which asks the gate")),
+        ("sessions.rs", "command_for", Site::Builder(&["spawn_cmd_with"])),
+        ("sessions.rs", "spawn_cmd_with", Site::Gated),
         ("setup.rs", "run_install", Site::Gated),
         ("tasks.rs", "run_full", Site::Gated),
     ];
 
     const GATE: &str = "session_end::may_start()";
 
-    /// The text before the file's test module (a Windows checkout has CRLF line ends).
+    /// The text before the file's test module, from the `#[cfg(test)]` that opens its attributes (a Windows checkout
+    /// has CRLF line ends).
     fn production(text: &str) -> String {
         let text = text.replace("\r\n", "\n");
-        match text.find("\n#[cfg(test)]\nmod tests") {
+        match text.find("\nmod tests {").and_then(|m| text[..m].rfind("#[cfg(test)]")) {
             Some(at) => text[..at].to_string(),
             None => text,
         }

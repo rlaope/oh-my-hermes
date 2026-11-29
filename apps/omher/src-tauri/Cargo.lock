@@ -2573,6 +2573,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tokio",
  "webkit2gtk",
  "zeroize",
 ]

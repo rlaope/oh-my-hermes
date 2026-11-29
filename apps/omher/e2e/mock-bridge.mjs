@@ -6,7 +6,9 @@
 //
 // Without --token it accepts `e2e` (playwright.config.ts) and `dev` (the UI's built-in default URL).
 // Test-control ops (not part of the protocol): mock.calls, mock.submits, mock.emit {events}, mock.reset,
-// mock.cliTitle {agent, session, title} (the title a CLI wrote in its own session files),
+// mock.cliTitle {agent, session, title, model?, started?} (the title, Claude Code's model and first line's time a CLI
+// wrote in its own session files), mock.shellRun {session, cwd, title, running?} (a Claude Code conversation typed in a
+// Shell row wrote its record with two subagents),
 // mock.ask {bot, kind: approval|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open),
 // mock.demo (Kami's live "Docs dark mode" plan on top of his list, its nodes' PRs in mixed states; `--demo` seeds it
 // at start and on every reset), mock.botMade {bot, kind: routine|plugin} (the bot made an automation or installed a
@@ -1419,6 +1421,8 @@ const NS_SESSIONS = {
       { type: "status", code: "api_error", text: "Overloaded", status: 529, retry: 3, retries: 10, ts: now() - 190 },
       { type: "status", code: "compacted", ts: now() - 180 },
       { type: "assistant", text: "Both pages use the tokens now." },
+      // the turn ended with a command it started with run_in_background still out (bridge `_claude_items`)
+      { type: "status", code: "background", n: 1, ts: now() - 170 },
     ],
   }),
 };
@@ -2001,7 +2005,8 @@ const OPS = {
     if (p.agent !== "claude" && p.agent !== "codex") throw new OpError("bad_request", "agent must be claude or codex");
     if (typeof p.session !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.session))
       throw new OpError("bad_request", "session must be the agent's session id");
-    return { title: cliTitles.get(`${p.agent}:${p.session}`) ?? "" };
+    const got = cliTitles.get(`${p.agent}:${p.session}`);
+    return got ? { ...got } : { title: "", model: "" };
   },
   "runs.node_session": (p) => nodeSessionOp(p),
   "runs.get": (p) => {
@@ -2428,7 +2433,11 @@ const OPS = {
     return {};
   },
   "mock.cliTitle": (p) => {
-    cliTitles.set(`${p.agent}:${p.session}`, String(p.title ?? ""));
+    cliTitles.set(`${p.agent}:${p.session}`, {
+      title: String(p.title ?? ""),
+      model: typeof p.model === "string" ? p.model : "",
+      ...(typeof p.started === "number" ? { started: p.started } : {}),
+    });
     return {};
   },
   "mock.calls": () => ({ calls: calls.map((c) => ({ ...c })) }),
@@ -2439,6 +2448,23 @@ const OPS = {
     return { count: p.events.length };
   },
   // mock.sessionRun: the MockHost Claude session's own record appears (as the agent writes it during "/subagents")
+  "mock.shellRun": (p) => {
+    const sid = needStr(p, "session");
+    const t = now() - 300;
+    const node = (id, label, started, ended, summary) => ({
+      id, label, deps: [], layer: 0, state: ended === undefined ? "running" : "done", model: "claude-fable-5-2", executor: "claude",
+      lane: "general-purpose", started, attempts: [{ n: 1, outcome: ended === undefined ? "open" : "completed", started, ...(ended === undefined ? {} : { ended }) }],
+      ...(ended === undefined ? {} : { summary, ended }),
+    });
+    const running = p.running === true;
+    const nodes = [node("sa-1", "Map the API routes", t + 20, t + 140, "12 routes"), node("sa-2", "Check the tests", t + 30, running ? undefined : t + 200, "all pass")];
+    cliRuns = [
+      ...cliRuns.filter((r) => r.id !== `claude:${sid}`),
+      { id: `claude:${sid}`, kind: "claude-task", agent: "claude", owner: { type: "session", id: sid }, title: String(p.title ?? "Claude Code session"),
+        cwd: needStr(p, "cwd"), state: running ? "running" : "done", started: t, updated: running ? now() : t + 200, ...(running ? {} : { ended: t + 200 }), nodes },
+    ];
+    return { ok: true };
+  },
   "mock.sessionRun": (p) => {
     const ago = typeof p.ago === "number" ? p.ago : undefined;
     cliRuns = [...cliRuns.filter((r) => r.owner?.type !== "session"), p.agent === "omo" ? (p.batch ? omoBatchRun({ ago }) : omoSessionRun({ ago })) : sessionRun({ ago, hold: p.hold === true })];
@@ -2778,6 +2804,7 @@ function startTurn(bot, text, folder) {
   if (text.startsWith("/delegate")) return scriptDelegate(bot);
   if (text.startsWith("/browser")) return scriptBrowser(bot);
   if (text.startsWith("/diff")) return scriptDiff(bot);
+  if (text.startsWith("/fail")) return scriptFail(bot);
   if (peerAsk(text)) return scriptPeer(bot, text);
   scriptNormal(bot, text);
 }
@@ -2976,6 +3003,31 @@ function scriptDiff(bot) {
     [160, () => ev(bot, "tool.end", { tool_id: "df1", name: "patch", ok: true, ms: 80 })],
     [220, () => say(bot, "Fixed sub and added mul.")],
     [300, () => endTurn(bot, "done")],
+  ]);
+}
+
+// `/fail`: a command that fails, and the end the bridge sends for it (rule 57): the masked, clipped end of Hermes'
+// result as `error`, with colour codes, more lines than a closed step shows, and a cut mark; then a read that worked
+// (no error on its end) and a failed step whose result had no text (no `error`).
+function scriptFail(bot) {
+  const out = [
+    "\x1b[1mvite v7.1.0\x1b[22m building for production...",
+    "transforming (42) src/main.tsx",
+    "\x1b[31merror\x1b[39m TS2322: Type 'string' is not assignable to type 'number'.",
+    "  src/calc.ts:12:5",
+    "\x1b[38;5;208mwarning\x1b[0m 1 chunk is larger than 500 kB",
+    "  token=•••• was read from .env",
+    "\x1b[2K\x1b[1;31mBuild failed in 1.2s\x1b[0m",
+  ].join("\n");
+  schedule(bot, [
+    [80, () => ev(bot, "tool.start", { tool_id: "fl1", name: "terminal", detail: "pnpm build" })],
+    [200, () => ev(bot, "tool.end", { tool_id: "fl1", name: "terminal", ok: false, ms: 2140, error: out, error_cut: true })],
+    [240, () => ev(bot, "tool.start", { tool_id: "fl2", name: "read_file", detail: "src/calc.ts" })],
+    [280, () => ev(bot, "tool.end", { tool_id: "fl2", name: "read_file", ok: true, ms: 40 })],
+    [320, () => ev(bot, "tool.start", { tool_id: "fl3", name: "terminal", detail: "pnpm lint" })],
+    [360, () => ev(bot, "tool.end", { tool_id: "fl3", name: "terminal", ok: false, ms: 40 })],
+    [420, () => say(bot, "The build fails on a type error in src/calc.ts.")],
+    [500, () => endTurn(bot, "done")],
   ]);
 }
 

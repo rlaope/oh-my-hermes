@@ -1,9 +1,12 @@
 // Wires resume.ts into the running app: at boot, put back the drafts and the SESSIONS list saved before omher
 // last closed (the store puts back the bot, panel and Plans view itself, once the bot list is known); after that,
 // save a fresh snapshot a moment after anything it holds changes, when the page goes away, and right before an
-// update restarts omher. Nothing is saved until the boot has put the old snapshot back, so a slow start never
-// overwrites it with an empty one. While the session ends (sessionEnd.ts) only the shell's own save request writes:
-// the debounce and the unload listeners keep the snapshot taken before the terminals were torn down.
+// update installs (holding later saves until the install returns: `saveResumeAndHold`). Nothing is saved until the
+// boot has put the old snapshot back, so a slow start never overwrites it with an empty one. While the session ends
+// (sessionEnd.ts) only the shell's own save request writes: the debounce and the unload listeners keep the snapshot
+// taken before the terminals were torn down. The two stops are separate and both must be open for a save: an update's
+// hold also refuses the session end's save (the held snapshot is the one from before the install), and the session
+// end coming down never releases a hold, nor a hold's release the session end.
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
@@ -18,6 +21,8 @@ let booted = false;
 let live = false;
 let previous: ResumeSnap | null = null;
 let timer: ReturnType<typeof setTimeout> | null = null;
+/** Restart to update holds every save after its own (`saveResumeAndHold`) until the install returns. */
+let holds = 0;
 
 function read(): ResumeSnap | null {
   try {
@@ -95,7 +100,7 @@ function snapshot(): ResumeSnap {
 
 /** Write the snapshot now (the update button calls this right before it restarts omher). */
 export function saveResumeNow(): void {
-  if (!live) return;
+  if (!live || holds > 0) return;
   if (timer) {
     clearTimeout(timer);
     timer = null;
@@ -107,6 +112,22 @@ export function saveResumeNow(): void {
   } catch {
     /* no storage, or full: the next change tries again */
   }
+}
+
+/**
+ * Save now, then drop every save until the returned function is called. Restart to update calls it right before the
+ * install: on Windows the shell stops every pty for the installer and omher ends inside the install, so a save after
+ * this one would only record the terminals as ended.
+ */
+export function saveResumeAndHold(): () => void {
+  saveResumeNow();
+  holds += 1;
+  let gone = false;
+  return () => {
+    if (gone) return;
+    gone = true;
+    holds -= 1;
+  };
 }
 
 /** A save nobody asked for (the debounce, the page going away): none while the session ends. */

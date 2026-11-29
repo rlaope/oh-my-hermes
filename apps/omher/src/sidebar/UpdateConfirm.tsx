@@ -1,47 +1,52 @@
 // The Update button's confirm: a small dialog over the app that says omher will restart and that chats, panels and
-// sessions pick up where they were, names the sessions that are running, and installs only on "Update and restart".
+// sessions pick up where they were, names the work a restart would break (restartRisk.ts: agents working or waiting
+// on the person, background work, a command a Shell runs; measured again every RISK_EVERY_MS while it is open), and
+// installs only on "Update and restart", which reads "Restart anyway" in the warning style while anything is named.
 // Keyboard: focus starts on the primary button, Tab and Shift+Tab stay inside, Esc or Cancel closes and gives the
 // focus back to the Update button.
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { t } from "../i18n";
-import { agentDef, folderName, type SessionRec } from "../sessions/agents";
-import { continuesItself } from "../app/resume";
-import { termComesBack } from "../sessions/termConv";
+import { sessionMode } from "../sessions/agents";
+import { getSessions } from "../sessions/sessions";
+import { termActs } from "../sessions/termActivity";
+import { getTermShare } from "../sessions/termShare";
+import { termAsks } from "../sessions/termAsks";
+import { agentStateOf } from "../sessions/agentState";
+import { getStore, selectAsks } from "../state/store";
+import { restartRisks, riskLine, riskName, type Risk } from "./restartRisk";
 
-/** The running-sessions line, or "" when none runs. */
-export function runningLine(list: readonly SessionRec[], modeOf: (r: SessionRec) => string): string {
-  const live = list.filter((r) => r.status === "running" || r.status === "starting");
-  if (!live.length) return "";
-  // each "folder (Agent)" stays on one line
-  const names = live.map((r) => `${folderName(r.cwd)} (${agentDef(r.agent).label})`.replace(/ /g, "\u00a0")).join(", ");
-  const head = live.length === 1 ? t("update.running1", { list: names }) : t("update.runningN", { n: live.length, list: names });
-  // a chat that continues its conversation, or a terminal that does (termConv.ts), comes back by itself
-  const auto = live.filter((r) => (modeOf(r) === "chat" && continuesItself(r)) || (modeOf(r) === "terminal" && termComesBack(r))).length;
-  const one = live.length === 1;
-  const then =
-    auto === live.length
-      ? t(one ? "update.thenAuto1" : "update.thenAuto")
-      : auto === 0
-        ? t(one ? "update.thenManual1" : "update.thenManual")
-        : t("update.thenMixed");
-  return `${head} ${then}`;
+/** How often the dialog measures again what a restart would break: what runs changes while it waits for an answer. */
+export const RISK_EVERY_MS = 2_000;
+
+/** What a restart would break now, from the sessions, their terminals, their chats and the bots' requests. */
+function measure(): { risks: Risk[]; line: string } {
+  const ss = getSessions().getState();
+  const app = getStore().getState();
+  const modeOf = (r: (typeof ss.list)[number]) => sessionMode(ss.agents, r);
+  const waiting = new Set<string>(getTermShare().pending().map((p) => p.sessionId));
+  for (const a of selectAsks(app)) if (a.bot.startsWith("agent:")) waiting.add(a.bot.slice("agent:".length));
+  for (const a of termAsks()) waiting.add(a.session);
+  const agentWorking = (id: string) => agentStateOf(id)?.state === "working";
+  const risks = restartRisks({ list: ss.list, modeOf, act: (id) => termActs.get(id), chatTurn: (id) => !!app.chats[`agent:${id}`]?.turn, waiting, agentWorking, now: Date.now() });
+  return { risks, line: riskLine(risks, modeOf) };
 }
 
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex='-1'])";
 
-export function UpdateConfirm({
-  version,
-  running,
-  onCancel,
-  onConfirm,
-}: {
-  version: string;
-  running: string;
-  onCancel: () => void;
-  onConfirm: () => void;
-}) {
+export function UpdateConfirm({ version, onCancel, onConfirm }: { version: string; onCancel: () => void; onConfirm: () => void }) {
   const box = useRef<HTMLDivElement>(null);
+  const [risk, setRisk] = useState(measure);
+  useEffect(() => {
+    const id = setInterval(() => setRisk((was) => {
+      const now = measure();
+      // the same names and line: no new render
+      const key = (r: typeof was) => `${r.line}\n${r.risks.map(riskName).join("\n")}`;
+      return key(now) === key(was) ? was : now;
+    }), RISK_EVERY_MS);
+    return () => clearInterval(id);
+  }, []);
+  const warn = risk.risks.length > 0;
   const primary = useRef<HTMLButtonElement>(null);
   useEffect(() => {
     primary.current?.focus();
@@ -100,14 +105,18 @@ export function UpdateConfirm({
         </h2>
         <div id="upd-dlg-b" className="upd-dlg-b">
           <p>{t("update.body")}</p>
-          {running && <p data-testid="update-running">{running}</p>}
+          {warn && (
+            <p className="upd-dlg-risk" data-testid="update-risk" title={risk.risks.map(riskName).join("\n")}>
+              {risk.line}
+            </p>
+          )}
         </div>
         <div className="upd-dlg-f">
           <button type="button" className="upd-dlg-btn" onClick={onCancel} data-testid="update-cancel">
             {t("update.cancel")}
           </button>
-          <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={onConfirm} data-testid="update-go">
-            {t("update.confirm")}
+          <button ref={primary} type="button" className={`upd-dlg-btn primary${warn ? " warn" : ""}`} onClick={onConfirm} data-testid="update-go">
+            {t(warn ? "update.restartAnyway" : "update.confirm")}
           </button>
         </div>
       </div>

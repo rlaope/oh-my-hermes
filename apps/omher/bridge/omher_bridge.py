@@ -4550,21 +4550,38 @@ class _LineFeed:
 _SESSION_UUID = re.compile(r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$")
 
 
+# a model id as Claude Code writes it (`claude-opus-5-5`); `<synthetic>` and anything longer than a model id are not one
+_MODEL_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:@/-]{0,79}")
+
+
 def _title_state() -> dict:
-    return {"custom": "", "ai": ""}
+    return {"custom": "", "ai": "", "model": "", "started": None}
 
 
 def _title_fold(s: dict, raw: bytes) -> None:
     """One transcript line for a Claude Code session's name: its last `custom-title` (the person renamed it in Claude
-    Code) and last `ai-title` (Claude Code's own title). Only lines naming one of the two are parsed."""
-    if b'"custom-title"' not in raw and b'"ai-title"' not in raw:
+    Code) and last `ai-title` (Claude Code's own title); the line's own (top-level) `timestamp` of its first stamped
+    line; and `message.model` of its last main-thread assistant line (top-level `type` assistant, not a sidechain).
+    A key of the same name inside a message or a tool result is not the line's. Only lines that can carry one of
+    these are parsed, and nothing else is kept from them."""
+    start = s["started"] is None and b'"timestamp"' in raw
+    reply = b'"assistant"' in raw and b'"model"' in raw
+    if not (start or reply or b'"custom-title"' in raw or b'"ai-title"' in raw):
         return
     o = json.loads(raw)
     if not isinstance(o, dict):
         return
-    if o.get("type") == "custom-title" and isinstance(o.get("customTitle"), str) and o["customTitle"].strip():
+    if start:
+        s["started"] = _iso_ts(o.get("timestamp"))  # None (look on) when only a nested key had one
+    kind = o.get("type")
+    if kind == "assistant" and o.get("isSidechain") is not True:
+        msg = o.get("message")
+        model = msg.get("model") if isinstance(msg, dict) else None
+        if isinstance(model, str) and _MODEL_ID.fullmatch(model):
+            s["model"] = model
+    elif kind == "custom-title" and isinstance(o.get("customTitle"), str) and o["customTitle"].strip():
         s["custom"] = _one_line(o["customTitle"], CLI_TITLE)
-    elif o.get("type") == "ai-title" and isinstance(o.get("aiTitle"), str) and o["aiTitle"].strip():
+    elif kind == "ai-title" and isinstance(o.get("aiTitle"), str) and o["aiTitle"].strip():
         s["ai"] = _one_line(o["aiTitle"], CLI_TITLE)
 
 
@@ -4652,6 +4669,24 @@ def _claude_fold(s: dict, raw: bytes) -> None:
         state = _NOTE_STATE.get(str(att.get("status") or ""))
         if att.get("type") == "task_status" and state and isinstance(att.get("taskId"), str):
             s["notes"].setdefault(att["taskId"], {"state": state, "text": "", "ended": ts})
+
+
+def _claude_ended_tasks(o: dict) -> set[str]:
+    """The task ids and tool call ids a transcript line says ended: each `<task-notification>` block in its text (its
+    `task-id` and `tool-use-id`, with a status that ends the task) and a `task_status` attachment's `taskId`."""
+    att = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
+    msg = o.get("message") if isinstance(o.get("message"), dict) else {}
+    names: set[str] = set()
+    blob = "\n".join(_texts(msg.get("content")) + _texts(o.get("content")) + _texts(att.get("prompt")))
+    for block in _NOTE.findall(blob):
+        tags: dict[str, str] = {}
+        for k, v in _NOTE_TAG.findall(block):
+            tags.setdefault(k, v.strip())
+        if _NOTE_STATE.get(tags.get("status", "")):
+            names |= {tags.get("task-id", ""), tags.get("tool-use-id", "")}
+    if att.get("type") == "task_status" and _NOTE_STATE.get(str(att.get("status") or "")) and isinstance(att.get("taskId"), str):
+        names.add(att["taskId"])
+    return names - {""}
 
 
 _TOOLS_USED = re.compile(r"<tools-used-before-summary>.*?</tools-used-before-summary>", re.S)
@@ -4978,31 +5013,48 @@ class CliRuns:
             return names
         return (self._cached(idx, read) or {}) if _plain_file(idx) else {}
 
+    def _claude_transcript(self, session: str, cwd: str | None = None) -> Path | None:
+        """A Claude Code session's own transcript (`<claude>/projects/<cwd slug>/<id>.jsonl`, any project folder when
+        the cwd is unknown or moved), a plain file; None when there is none."""
+        root = self.homes["claude"] / "projects"
+        if not _SESSION_UUID.match(session) or not root.is_dir() or root.is_symlink():
+            return None
+        name = f"{session}.jsonl"
+        path = root / claude_slug(cwd) / name if cwd else None
+        if path is not None and _plain_file(path):
+            return path
+        try:
+            with os.scandir(root) as it:
+                return next((Path(d.path) / name for d in it
+                             if d.is_dir(follow_symlinks=False) and _plain_file(Path(d.path) / name)), None)
+        except OSError:
+            return None
+
     def title(self, agent: str, session: str, cwd: str | None = None) -> str:
         """The title a Claude Code session or Codex thread carries in the agent's own files, or "": Claude Code's
         last `custom-title` (a rename in Claude Code) else its last `ai-title`, read from the session's transcript
         (`<claude>/projects/<cwd slug>/<id>.jsonl`, any project folder when the cwd is unknown or moved); Codex's
         thread name from `session_index.jsonl`. Reads only those title lines, never a message."""
+        return self.about(agent, session, cwd)["title"]
+
+    def about(self, agent: str, session: str, cwd: str | None = None) -> dict:
+        """`title` as above, and for Claude Code the `model` id of the session's last main-thread reply ("" when
+        none) and `started`, the time of its first stamped line (absent when none), from the same read of the same
+        transcript."""
         if agent == "codex":
-            return self._codex_titles().get(session, "")
+            return {"title": self._codex_titles().get(session, ""), "model": ""}
         if agent != "claude":
-            return ""
-        root = self.homes["claude"] / "projects"
-        if not root.is_dir() or root.is_symlink():
-            return ""
-        name = f"{session}.jsonl"
-        path = root / claude_slug(cwd) / name if cwd else None
-        if path is None or not _plain_file(path):
-            try:
-                with os.scandir(root) as it:
-                    path = next((Path(d.path) / name for d in it
-                                 if d.is_dir(follow_symlinks=False) and _plain_file(Path(d.path) / name)), None)
-            except OSError:
-                path = None
+            return {"title": "", "model": ""}
+        path = self._claude_transcript(session, cwd)
         if path is None:
-            return ""
+            return {"title": "", "model": ""}
         st = self._titles.read(path)  # only the lines appended since the last look
-        return (st["custom"] or st["ai"]) if st else ""
+        if not st:
+            return {"title": "", "model": ""}
+        out = {"title": st["custom"] or st["ai"], "model": st["model"]}
+        if st["started"] is not None:
+            out["started"] = st["started"]
+        return out
 
     def _codex_meta(self, path: Path) -> dict | None:
         """The first line only (immutable once written): cached per file without reading the rest."""
@@ -5199,7 +5251,23 @@ class CliRuns:
 
     def get(self, run_id: str) -> dict:
         agent = run_id.split(":", 1)[0]
-        run = self._last.get(run_id)
+        run = None
+        if agent == "claude":
+            # by its own id on every read, however long ago it started: a resumed conversation keeps its subagents, and
+            # a transcript that grew since the last read shows its new subagents and their ends (the line feed reads
+            # only the lines appended since, the subagent files only when their stamp moved)
+            # its folder from the last read first, so a follow-up read looks in one folder, not every one
+            known = self._last.get(run_id)
+            path = self._claude_transcript(run_id.split(":", 1)[1], (known or {}).get("cwd") or None)
+            if path is not None:
+                with self._lock:
+                    run = self._claude_run(path, self.clock())
+                    if run is not None and run["id"] == run_id:
+                        self._last[run_id] = run
+                    else:
+                        run = None
+        if run is None:
+            run = self._last.get(run_id)
         if run is None and agent in ("claude", "codex", "omo"):
             self.list(agent, None, 0.0)
             run = self._last.get(run_id)
@@ -5547,11 +5615,19 @@ class NodeSessions:
         """A transcript's chat items: what the person and the agent said, the agent's tool calls, and quiet status
         items (`interrupted`, `compacted`, `api_error`) for what happened to the session; nothing the harness wrote
         into a user turn shows as the person's words. Side-chain lines are skipped in a session's own transcript; a
-        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation."""
+        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation.
+
+        Work the agent left running in the background is counted too: a Bash call started with `run_in_background`
+        (its result names a `backgroundTaskId`) or an Agent call that launched in the background (`async_launched`, its
+        `agentId`) is one job until a `<task-notification>` (or a `task_status` attachment) that names its task id or
+        its tool call says it ended. While any is left, the items end with one `background` status item (`n` jobs):
+        the view's line after the turn ("waiting on 2 background jobs")."""
         items: list[dict] = []
         calls: dict[str, dict] = {}
         info = {"model": "", "started": None, "ended": None, "cwd": ""}
         own = path.parent.name != "subagents"
+        # background jobs still out: each the ids that name it (its task or agent id, its tool call's id)
+        jobs: list[set[str]] = []
 
         def status(code: str, ts) -> None:  # an interrupt or a compaction shows once, however many lines say it
             last = items[-1] if items else {}
@@ -5578,6 +5654,9 @@ class NodeSessions:
                     continue
                 if not isinstance(o, dict) or (own and o.get("isSidechain") is True):
                     continue
+                if jobs and (b"<task-notification>" in raw or b'"task_status"' in raw):
+                    done = _claude_ended_tasks(o)
+                    jobs[:] = [j for j in jobs if not (j & done)]
                 if o.get("type") == "system":
                     ts = _iso_ts(o.get("timestamp"))
                     if o.get("subtype") == "compact_boundary":
@@ -5616,12 +5695,20 @@ class NodeSessions:
                         items.append(step)
                         calls[step["_id"]] = step
                     elif kind == "tool_result":
-                        step = calls.get(str(part.get("tool_use_id") or ""))
+                        tid = str(part.get("tool_use_id") or "")
+                        tur = o.get("toolUseResult") if isinstance(o.get("toolUseResult"), dict) else {}
+                        bg = tur.get("backgroundTaskId") if isinstance(tur.get("backgroundTaskId"), str) else (
+                            tur.get("agentId") if tur.get("status") == "async_launched" and isinstance(tur.get("agentId"), str) else None)
+                        if bg and part.get("is_error") is not True:
+                            jobs.append({bg, tid} - {""})
+                        step = calls.get(tid)
                         if step is not None:
                             res = part.get("content")
                             step["result"] = _ns_clip("\n".join(_texts(res)) if not isinstance(res, str) else res)
                             step["ok"] = part.get("is_error") is not True
                     # `thinking` / `redacted_thinking` parts are never read
+        if jobs and own:
+            items.append({"type": "status", "code": "background", "n": len(jobs), "ts": info["ended"]})
         return items, info
 
     def claude_read(self, path: Path, ref: str, parent_name: str = "") -> dict:
@@ -5655,8 +5742,14 @@ class NodeSessions:
                     rel = f"{path.parent.name}/{path.stem}/{aid}"
                     out.append({"type": "child", "ref": f"claude-sub:{rel}", "kind": "claude", "goal": _one_line(goal, 200),
                                 "summary": _one_line(it["result"], 300), "state": "done" if it["result"] else "running"})
+        # background work still out keeps the view looking (it polls a running session) while the transcript moves
+        bg = bool(out) and out[-1].get("code") == "background"
+        try:
+            fresh = time.time() - path.stat().st_mtime <= CLI_STALE
+        except OSError:
+            fresh = False
         return _ns_finish("claude", out, ref=ref, model=info["model"], parent=parent_name, started=info["started"],
-                          ended=info["ended"], cwd=info["cwd"])
+                          ended=info["ended"], cwd=info["cwd"], state="running" if bg and fresh else None)
 
     @staticmethod
     def _claude_head(path: Path) -> tuple[str, float | None]:
@@ -6535,6 +6628,114 @@ def peer_shot(fields: dict) -> dict | None:
     if len(raw) > SHOT_MAX or mime is None:
         return None
     return {"tool_id": tool_id, "mime": mime, "data_base64": data, **({"session": session} if session is not None else {})}
+
+
+# Why a step failed (rule 57). A failed step's `tool.end` carries the end of what Hermes' own `tool.complete` gave the
+# bridge for it: the gateway's `result` (gateway/run_turn_progress.py `_tool_complete_payload`: the result text, at most
+# Hermes' event cap, and `is_error`, the executor's verdict). Nothing is asked of Hermes for it. Only the last
+# STEP_ERROR_LINES lines and at most STEP_ERROR_BYTES bytes go to the page, masked by `mask_secrets` first; a step that
+# succeeded, a browser or computer step (rule 53: their results never leave the bridge) and a step whose result has no
+# text carry none. The page keeps it in memory with the step; omher writes it nowhere.
+STEP_ERROR_LINES = 400
+STEP_ERROR_BYTES = 16384
+# what is masked before the tail is cut: the end of the result, from a line start, so a token is never cut in two first
+STEP_ERROR_SCAN = 65536
+# the fields of a JSON result that say what went wrong, in the order they are shown: a denied approval's one human
+# sentence, a terminal command's own output, then the error (Hermes' truncated result keeps its text under `error`)
+_STEP_ERROR_KEYS = ("user_summary", "output", "stderr", "error", "message")
+_STEP_ERROR_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]")
+# a colour code (SGR) stays for the page to render; every other escape sequence (cursor moves, titles, links) goes
+_STEP_ERROR_SGR = re.compile(r"(\x1b\[[0-9;:]*m)")
+_STEP_ERROR_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[ -/]*[0-~])")
+
+
+def _step_error_mask(text: str) -> str:
+    """`mask_secrets` over the text between colour codes, so a code right before a token (`\\x1b[31msk-…`) does not
+    hide it from the token pattern's word boundary; other escape sequences and control characters are removed."""
+    parts = _STEP_ERROR_SGR.split(text)
+    out = []
+    for i, part in enumerate(parts):
+        if i % 2:
+            out.append(part)
+        else:
+            out.append(mask_secrets(_STEP_ERROR_CTRL.sub("", _STEP_ERROR_ESC.sub("", part)).replace("\x1b", "")))
+    return "".join(out)
+
+
+def _step_error_text(result) -> str:
+    """The text of a failed step's result: its known error fields when it is a JSON object, else the text itself."""
+    data = result
+    if isinstance(result, str):
+        try:
+            data = json.loads(result)
+        except ValueError:
+            return result
+    if isinstance(data, dict):
+        parts = []
+        for key in _STEP_ERROR_KEYS:
+            v = data.get(key)
+            if isinstance(v, dict):
+                v = v.get("message") if isinstance(v.get("message"), str) else json.dumps(v, ensure_ascii=False)
+            if isinstance(v, str) and v.strip() and v.strip() not in parts:
+                parts.append(v.strip())
+        if parts or any(k in data for k in _STEP_ERROR_KEYS):
+            return "\n".join(parts)
+        return result if isinstance(result, str) else json.dumps(data, ensure_ascii=False)
+    if isinstance(data, str):
+        return data
+    return result if isinstance(result, str) else ""
+
+
+def step_error_clip(text: str) -> tuple[str, bool]:
+    """The tail of a step's error text as the page gets it: carriage-return overwrites resolved as a terminal shows
+    them, every escape sequence but a colour code and every control character but tab and newline removed, masked, then the
+    last STEP_ERROR_LINES lines within STEP_ERROR_BYTES bytes, cut only at a line start. Returns (text, cut)."""
+    cut = False
+    if len(text) > STEP_ERROR_SCAN:
+        text, cut = text[-STEP_ERROR_SCAN:], True
+        text = text.split("\n", 1)[1] if "\n" in text else ""
+    lines = [ln.rsplit("\r", 1)[-1] for ln in text.replace("\r\n", "\n").split("\n")]
+    text = _step_error_mask("\n".join(lines)).strip("\n")
+    lines = text.split("\n")
+    if len(lines) > STEP_ERROR_LINES:
+        lines, cut = lines[-STEP_ERROR_LINES:], True
+    kept: list[str] = []
+    size = 0
+    for ln in reversed(lines):
+        size += len(ln.encode("utf-8")) + (1 if kept else 0)
+        if size > STEP_ERROR_BYTES:
+            cut = True
+            break
+        kept.append(ln)
+    return "\n".join(reversed(kept)).strip("\n"), cut
+
+
+def step_error(tool: str, p: dict) -> dict:
+    """The `error` (and `error_cut`) fields of a failed step's `tool.end`, from its `tool.complete` payload `p`; empty
+    for a step that succeeded, a browser or computer step, or a result with no text."""
+    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL:
+        return {}
+    raw = _step_error_text(p.get("result"))
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    text, cut = step_error_clip(raw)
+    if not text.strip():
+        return {}
+    return {"error": text, **({"error_cut": True} if cut else {})}
+
+
+def peer_step_end(fields: dict) -> dict:
+    """A `tool.end` another computer's bridge sent (rule 31's link): its error text only on a failed step, as text,
+    clipped and masked again here under the same caps."""
+    out = {k: v for k, v in fields.items() if k not in ("error", "error_cut")}
+    err, tool = fields.get("error"), str(fields.get("name") or "")
+    if fields.get("ok") is False and isinstance(err, str) and err.strip() and not browser_quiet(tool) and tool != COMPUTER_TOOL:
+        text, cut = step_error_clip(err)
+        if text.strip():
+            out["error"] = text
+            if cut or fields.get("error_cut") is True:
+                out["error_cut"] = True
+    return out
 
 
 def tool_detail(tool: str, args: dict, context: str, n: int = 160) -> str:
@@ -7472,6 +7673,10 @@ def term_link_block(lid: str, status: dict | None) -> str:
         v = _one_line(status.get(key) or "", 120)
         if v:
             parts.append(f"{label} {v}")
+    # what a waiting terminal waits for, when its CLI says: only one of the two words omher writes
+    wait = status.get("wait")
+    if status.get("state") == "waiting" and wait in ("permission", "question"):
+        parts[-1] += f" for {'an approval' if wait == 'permission' else 'an answer'}"
     last = _one_line(status.get("last_line") or "", 200)
     if last:
         parts.append(f"last line: {last}")
@@ -8419,9 +8624,11 @@ class Bridge:
             dur = p.get("duration_s")
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
-            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it
+            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it; a failed
+            # step's end carries the clipped, masked end of its result (rule 57)
             await out("tool.end", tool_id=tool_id, name=tool,
-                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0)
+                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0,
+                      **step_error(tool, p))
             # rule 53: the capture Hermes names is read now, within this event, so before the next frame (and before the
             # turn's end) and before a later capture is likely to overwrite it; the path comes only from this event
             if tool in SHOT_TOOLS and isinstance(p.get("image_path"), str) and not p.get("is_error"):
@@ -9986,8 +10193,10 @@ class Bridge:
         return await asyncio.to_thread(self.node_sessions.read, bot, self.runs, run, node, ref, goal, since)
 
     async def op_cli_title(self, p) -> dict:
-        """The title of one Claude Code session or Codex thread a SESSIONS chat runs (`agent`, `session`: the id the
-        agent reported, `cwd`: its folder), from the agent's own files; `""` when it has none yet."""
+        """The title of one Claude Code session or Codex thread a SESSIONS row runs (`agent`, `session`: the id the
+        agent reported, `cwd`: its folder), from the agent's own files; `""` when it has none yet. `model`: Claude
+        Code's model id from the same transcript (`""` for Codex, or before its first reply); `started`: when that
+        transcript's first line was stamped (Claude Code only, when it has one)."""
         agent, session, cwd = p.get("agent"), p.get("session"), p.get("cwd")
         if agent not in ("claude", "codex"):
             raise BridgeError("bad_request", "agent must be claude or codex")
@@ -9995,7 +10204,7 @@ class Bridge:
             raise BridgeError("bad_request", "session must be the agent's session id")
         if cwd is not None and (not isinstance(cwd, str) or not cwd):
             raise BridgeError("bad_request", "cwd must be a folder path")
-        return {"title": await asyncio.to_thread(self.cli.title, agent, session, cwd)}
+        return await asyncio.to_thread(self.cli.about, agent, session, cwd)
 
     async def op_routines_list(self, p) -> dict:
         return {"routines": read_routines(self._bot(p.get("bot"))["path"])}
@@ -10806,6 +11015,8 @@ class Bridge:
             fields = peer_shot(fields)
             if fields is None:
                 return
+        elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
+            fields = peer_step_end(fields)
         await self.emit(event, f"{link.peer}:{bot}", **fields)
 
     async def _peer_turns_end(self, link: PeerLink, reason: str) -> None:
