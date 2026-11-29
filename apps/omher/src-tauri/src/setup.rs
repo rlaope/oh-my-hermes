@@ -120,6 +120,7 @@ pub enum InstallEvent {
 
 /// Run the fixed installer, sending every output line to `emit`, and return its exit code.
 pub fn run_install<F: FnMut(InstallEvent)>(cmd: &InstallCommand, mut emit: F) -> Result<Option<i32>, String> {
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let mut command = Command::new(cmd.program);
     command.args(cmd.args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     for (k, v) in cmd.env {

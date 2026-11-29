@@ -128,6 +128,7 @@ mod imp {
 
     /// Hand `target` (a URL or an absolute file path) to the desktop's default handler.
     pub(crate) fn open(target: &str) -> Result<(), String> {
+        crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         let Some(appdir) = super::appdir() else {
             return if target.starts_with('/') {
                 tauri_plugin_opener::open_path(target, None::<&str>).map_err(|e| e.to_string())

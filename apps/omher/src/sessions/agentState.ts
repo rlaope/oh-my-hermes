@@ -26,6 +26,7 @@
 import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import type { ScreenAskKind } from "./term/screenAsk";
+import { sessionEnding } from "../app/sessionEnd";
 
 /** How long after Enter the turn counts as open with no source saying so yet. */
 export const ENTER_OPEN_MS = 4_000;
@@ -231,7 +232,8 @@ export interface PollDeps {
 }
 
 /** Start the poll: every POLL_MS while some row has Claude Code or Codex in front; nothing runs otherwise. Returns
- *  what stops it. */
+ *  what stops it. While the session ends (app/sessionEnd.ts) it asks nothing and changes nothing: the CLIs dying as
+ *  the desktop goes away are not "stopped" or "failed" turns, and the shell starts no `claude agents` then anyway. */
 export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
   let stopped = false;
   let timer: ReturnType<typeof setTimeout> | null = null;
@@ -241,6 +243,7 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
     if (stopped || busy) return;
     busy = true;
     try {
+      if (sessionEnding()) return;
       const rows = d.rows().filter((r) => STATE_AGENTS.includes(r.agent));
       const ids = new Set(rows.map((r) => r.id));
       for (const id of [...states.keys()]) if (!ids.has(id)) change(id, null, null);

@@ -24,6 +24,7 @@ mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
+mod session_end;
 mod session_files;
 mod sessions;
 mod setup;
@@ -1198,6 +1199,10 @@ async fn remote_status(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, 
 
 /// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
 /// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
+/// Windows: called first in `main` (session_end.rs).
+#[cfg(windows)]
+pub use session_end::fail_critical_errors;
+
 /// `omher --resume-exec <launch file>` (Program Resume, typed at a restored Shell row's first prompt): runs the
 /// program a launch file names in place of this process, each element one argument. No app start-up happens.
 pub fn resume_exec(args: &[std::ffi::OsString]) -> Option<i32> {
@@ -1346,7 +1351,9 @@ pub fn run() {
             updates::update_held,
             updates::update_install,
             updates::update_mode,
-            updates::update_failed
+            updates::update_failed,
+            session_end::session_end_state,
+            session_end::session_end_saved
         ])
         .setup(|app| {
             // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
@@ -1418,6 +1425,9 @@ pub fn run() {
                 sessions: Sessions::new(),
                 chats: ChatSessions::new(),
             });
+            // Windows: the end-session query and its cancel, which Tauri does not report (session_end.rs)
+            #[cfg(windows)]
+            session_end::listen(app.handle().clone());
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -1433,6 +1443,12 @@ pub fn run() {
         if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
             window_state::flush(handle);
         }
+        // a quit: the page saves first (tray Quit) and nothing new starts from here on (session_end.rs)
+        if let RunEvent::ExitRequested { code, api, .. } = &event {
+            if session_end::exit_requested(handle, *code) {
+                api.prevent_exit();
+            }
+        }
         if let RunEvent::Exit = event {
             quit_cleanup(handle);
             // last, now that no pty and no bridge runs: the update the person chose Later for (updates.rs)
@@ -1446,6 +1462,8 @@ pub fn run() {
 /// What every quit does (rule 36): stop every pty, chat, sign-in, peer link and the bridge. The exit path runs it, and
 /// so does Restart to update on Windows, where the updater's install ends the process inside its own call.
 pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
+    // nothing new starts during the teardown, on every path that ends here (session_end.rs)
+    session_end::exiting();
     if let Some(power) = handle.try_state::<power::Power>() {
         power.quit();
     }

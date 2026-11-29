@@ -468,6 +468,7 @@ fn command_for(argv: &[OsString], cwd: &Path, path_env: &OsString) -> Result<Com
 
 /// [`command_for`] with the last environment step given (`host`, run after the command's own variables).
 fn command_with(argv: &[OsString], cwd: &Path, path_env: &OsString, host: impl FnOnce(&mut Command)) -> Result<Command, String> {
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let (prog, rest) = argv.split_first().ok_or("empty argv")?;
     let mut cmd = Command::new(prog);
     cmd.args(rest).current_dir(cwd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());

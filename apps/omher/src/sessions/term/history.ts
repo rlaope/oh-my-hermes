@@ -4,8 +4,10 @@
 // The text is the terminal's buffer serialized with `@xterm/addon-serialize` (its last HISTORY_LINES lines, no modes
 // and no full-screen program's alternate screen), saved every HISTORY_EVERY_MS while it changed and when the page
 // goes away. Settings › Terminal › History "Keep history across restarts" (`keepHistory`) turns all of it off, and
-// turning it off removes every kept file at once.
+// turning it off removes every kept file at once. While the session ends (app/sessionEnd.ts) only the shell's own
+// save request writes: the tick, the unload and park saves and a closed terminal's removal keep what was there.
 import type { Terminal } from "@xterm/xterm";
+import { onEndSave, sessionEnding } from "../../app/sessionEnd";
 import { locale, t } from "../../i18n";
 import { onTermSettings, readTermSettings } from "./settings";
 
@@ -93,29 +95,42 @@ let host: HistoryHost | null = null;
 let onSince = Date.now();
 let timer: ReturnType<typeof setInterval> | null = null;
 
-function save(key: string, tr: Tracked): void {
-  if (!tr.dirty || !Ser || !host) return;
+/** Save terminal `key` if it changed; settles when the shell has it. */
+function save(key: string, tr: Tracked): Promise<void> {
+  if (!tr.dirty || !Ser || !host) return Promise.resolve();
   const term = tr.term();
-  if (!term) return;
+  if (!term) return Promise.resolve();
   let text: string;
   try {
     text = serializeTail(term, Ser);
   } catch {
-    return;
+    return Promise.resolve();
   }
   tr.dirty = false;
   try {
-    void host.historySave(key, text, onSince).catch(() => (tr.dirty = true));
+    return host.historySave(key, text, onSince).catch(() => {
+      tr.dirty = true;
+    });
   } catch {
     tr.dirty = true;
+    return Promise.resolve();
   }
 }
 
-/** Save every terminal that changed since it was last saved (the 30-s tick, the page going away). */
+/** Save every terminal that changed since it was last saved (the page going away); none while the session ends. */
 export function flushHistory(): void {
-  if (!historyOn()) return;
-  for (const [key, tr] of tracked) save(key, tr);
+  if (!historyOn() || sessionEnding()) return;
+  for (const [key, tr] of tracked) void save(key, tr);
 }
+
+/** The shell's save request as the session ends (and the one save when it resumes): every terminal that changed,
+ *  settled once the shell has them all. */
+export async function flushHistoryNow(): Promise<void> {
+  if (!historyOn()) return;
+  if (!Ser) await loadSer();
+  await Promise.all([...tracked].map(([key, tr]) => save(key, tr)));
+}
+onEndSave(flushHistoryNow);
 
 /** `term`'s screen changed without its program printing (the person cleared or reset it): it is saved again, so a
  *  restart does not bring back what was cleared. */
@@ -131,12 +146,12 @@ export const HISTORY_SPREAD_MS = 50;
  *  printed and 86 to 99 ms with ten (Playwright WebKit): a dropped frame every 30 s while agents stream. The page
  *  going away still saves all at once. */
 function flushSpread(): void {
-  if (!historyOn()) return;
+  if (!historyOn() || sessionEnding()) return;
   let n = 0;
   for (const [key, tr] of tracked)
     if (tr.dirty)
       setTimeout(() => {
-        if (tracked.get(key) === tr && historyOn()) save(key, tr);
+        if (tracked.get(key) === tr && historyOn() && !sessionEnding()) void save(key, tr);
       }, n++ * HISTORY_SPREAD_MS);
 }
 
@@ -178,7 +193,7 @@ export function trackHistory(h: HistoryHost, key: string, term: () => Terminal |
     },
     /** save now if it changed (the terminal is about to be parked) */
     flush: () => {
-      if (historyOn()) save(key, tr);
+      if (historyOn() && !sessionEnding()) void save(key, tr);
     },
   };
 }
@@ -199,7 +214,8 @@ export async function restoredText(h: HistoryHost, key: string): Promise<string>
 export function forgetHistory(h: HistoryHost, key: string): void {
   tracked.delete(key);
   tick();
-  if (!historyOn()) return;
+  // a terminal whose program the session's end killed comes back with the rest: its history stays
+  if (!historyOn() || sessionEnding()) return;
   try {
     void h.historyRemove(key).catch(() => undefined);
   } catch {

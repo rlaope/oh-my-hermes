@@ -2,14 +2,18 @@
 // last closed (the store puts back the bot, panel and Plans view itself, once the bot list is known); after that,
 // save a fresh snapshot a moment after anything it holds changes, when the page goes away, and right before an
 // update installs (holding later saves until the install returns: `saveResumeAndHold`). Nothing is saved until the
-// boot has put the old snapshot back, so a slow start never
-// overwrites it with an empty one.
+// boot has put the old snapshot back, so a slow start never overwrites it with an empty one. While the session ends
+// (sessionEnd.ts) only the shell's own save request writes: the debounce and the unload listeners keep the snapshot
+// taken before the terminals were torn down. The two stops are separate and both must be open for a save: an update's
+// hold also refuses the session end's save (the held snapshot is the one from before the install), and the session
+// end coming down never releases a hold, nor a hold's release the session end.
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
 import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
+import { onEndSave, sessionEnding } from "./sessionEnd";
 
 const DEBOUNCE_MS = 400;
 
@@ -126,11 +130,16 @@ export function saveResumeAndHold(): () => void {
   };
 }
 
+/** A save nobody asked for (the debounce, the page going away): none while the session ends. */
+function autosave(): void {
+  if (!sessionEnding()) saveResumeNow();
+}
+
 function schedule(): void {
   if (!live || timer) return;
   timer = setTimeout(() => {
     timer = null;
-    saveResumeNow();
+    autosave();
   }, DEBOUNCE_MS);
 }
 
@@ -150,8 +159,9 @@ export function bootResume(): void {
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);
     onDraftChange(schedule);
-    window.addEventListener("beforeunload", saveResumeNow);
-    window.addEventListener("pagehide", saveResumeNow);
-    saveResumeNow();
+    window.addEventListener("beforeunload", autosave);
+    window.addEventListener("pagehide", autosave);
+    onEndSave(saveResumeNow);
+    autosave();
   });
 }

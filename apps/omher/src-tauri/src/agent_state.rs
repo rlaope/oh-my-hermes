@@ -103,6 +103,7 @@ pub fn pick<'a>(list: &'a [Listed], conversation: Option<&str>, tree: &[u32]) ->
 /// session of it gets, `env` the row's account variable. stdin is empty, stderr dropped; past [`LIST_TIMEOUT`] the
 /// process is killed. `None` for any failure.
 fn run_list(argv: &[std::ffi::OsString], path: &std::ffi::OsStr, env: &[(String, String)]) -> Option<Vec<Listed>> {
+    crate::session_end::may_start().ok()?; // nothing new starts while omher is quitting (session_end.rs)
     let (exe, rest) = argv.split_first()?;
     let mut cmd = Command::new(exe);
     cmd.args(rest).arg("agents").arg("--json").stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).env("PATH", path);

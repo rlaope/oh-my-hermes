@@ -153,6 +153,7 @@ fn write_command_file(_body: &str) -> Result<PathBuf, String> {
 /// handed the window off (or exited).
 pub fn open(form: Form, provider: &str) -> Result<(), String> {
     form_args(form, provider)?;
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let os = Os::current();
     let dirs = search_dirs(&host_env, os);
     let hermes = resolve("hermes", &dirs, is_program, os).ok_or("Hermes is not on this computer")?;

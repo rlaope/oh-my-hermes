@@ -252,6 +252,10 @@ RULES = (
     "The app starts the bridge as a child process and stops it when the app exits.",
     "A bridge that stops on its own after it was ready is started again, on a new port with a new token,",
     "A bridge the app stopped (quit, Retry) is never started again that way; one that stops while the installer runs is started when the installer ends.",
+    # the session end (session_end.rs): no revive while omher quits; a Windows logoff stops it after the page saved
+    "While omher is quitting or the computer's session is ending, a bridge that stops is not started again; on a Windows"
+    " logoff, restart or shutdown the app stops it once the page has saved, and starts it again only if that logoff is"
+    " cancelled or two minutes pass without it ending.",
     "The Python `omh` package never imports omher, and nothing under `src/` refers to `apps/omher`.",
     "omher writes to a Hermes profile only its display name (`profile.yaml` `display_name`) and its picture",
     "Outside Hermes, omher reads only the usage records coding CLIs write about themselves",
@@ -523,6 +527,12 @@ RULES = (
     "It opens and reads no file, runs no program and deletes nothing. The page hears `disk-level`",
     "Quitting is always explicit: tray Quit, ⌘Q / the app menu Quit, or the updater's restart, and each goes through the"
     " one exit path that stops every pty and the bridge. If no tray icon can be made, the close quits.",
+    # the session end (session_end.rs): no new program and no automatic save from the start of a quit
+    "From the moment a quit begins, and from Windows' question whether the session may end (logoff, restart, shutdown),"
+    " omher starts no new program (every process the shell starts asks one gate first) and the page's automatic saves"
+    " of the resume snapshot and the terminal history write nothing, until omher has exited or the logoff is cancelled,"
+    " and for at most two minutes; the tray Quit and Windows' question first ask the page to save both once, while the"
+    " terminals still run, and wait at most 3 s for it.",
     "omher also keeps where and how big the main window was, in one file, `~/.omher/window.json`, which only the desktop"
     " shell writes:",
     "and nothing about what the window shows. It is written owner-only (0600 on macOS and Linux) through a new temporary"
@@ -4475,6 +4485,16 @@ class DiskTrayAndKeepAwake(unittest.TestCase):
         self.assertIn("api.prevent_close()", tray)
         self.assertIn("OnClose::Hide", tray)
         self.assertIn("Item::Quit => app.exit(0)", tray)
+        # the quit's save and gate (session_end.rs): asked on every exit request, armed before the teardown starts
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("if session_end::exit_requested(handle, *code) {", lib)
+        exit_arm = lib.split("RunEvent::Exit = event {", 1)[1].split("shell.sessions.close_all();", 1)[0]
+        self.assertIn("session_end::exiting();", exit_arm)
+        end = (SHELL / "session_end.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn("pub const TTL: Duration = Duration::from_secs(120);", end)
+        self.assertIn("pub const SAVE_WAIT: Duration = Duration::from_secs(3);", end)
+        bridge = (SHELL / "bridge.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn("if g.held || g.ending {", bridge)
 
     def test_the_window_frame_is_one_checked_file_only_the_shell_writes(self) -> None:
         import json
