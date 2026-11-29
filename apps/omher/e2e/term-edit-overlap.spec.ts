@@ -128,3 +128,56 @@ test("Settings › Terminal turns it off: no paths asked, marks and entries gone
   await page.getByTestId("term-overlap").getByRole("radio", { name: "Off" }).click();
   await expect(page.getByTestId("term-overlap").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
 });
+
+test("past three entries, \"+N more\" puts the keyboard on the next pair's first button (review O4)", async ({ page }) => {
+  await openApp(page);
+  // four rows on one file: six pairs, three shown before "+3 more"
+  const rows = [];
+  for (let i = 0; i < 4; i++) rows.push(await agentRow(page, "claude", "/home/you/code/api"));
+  for (const [i, r] of rows.entries()) await edited(page, r.pty, [["/home/you/code/api/src/app.ts", 1000 + i * 1000]]);
+  await expect(page.getByTestId("needs-strip")).toBeVisible(POLL);
+  await page.getByTestId("needs-strip").click();
+  await expect(page.getByTestId("needs-overlap")).toHaveCount(3);
+  await page.getByTestId("needs-more").click();
+  await expect(page.getByTestId("needs-overlap")).toHaveCount(6);
+  // the fourth entry's header is no button: its Focus button has the keyboard
+  await expect.poll(() => page.evaluate(() => {
+    const a = document.activeElement;
+    const entries = [...document.querySelectorAll('[data-testid="needs-overlap"]')];
+    return a?.matches('[data-testid="needs-overlap-focus"]') ? entries.indexOf(a.closest('[data-testid="needs-overlap"]')!) : -1;
+  })).toBe(3);
+});
+
+test("the hover's \"N min ago\" keeps time while the row itself does not re-render (review O3)", async ({ page }) => {
+  await page.clock.install();
+  await openApp(page);
+  const a = await agentRow(page, "claude", "/home/you/code/api");
+  const b = await agentRow(page, "codex", "/home/you/code/api");
+  // edited 20 s ago: "just now"; the rows printed their last output moments ago, so their own age label reads "now"
+  // for most of a minute and they have no reason of their own to draw again
+  await edited(page, a.pty, [["/home/you/code/api/src/app.ts", 20_000]]);
+  await edited(page, b.pty, [["src/app.ts", 20_000]]);
+  const mark = row(page, a.id).getByTestId("term-overlap");
+  await expect(mark).toHaveAttribute("title", /also edited by Codex in api, just now$/, POLL);
+  // 45 s on: the edit is over a minute old, the rows' last output still under one
+  await page.clock.fastForward(45_000);
+  await expect(mark).toHaveAttribute("title", /also edited by Codex in api, 1 min ago$/, { timeout: 7_000 });
+});
+
+test("a restore question left for later is listed before a same-file pair", async ({ page }) => {
+  await openApp(page);
+  const a = await agentRow(page, "claude", "/home/you/code/api");
+  const b = await agentRow(page, "codex", "/home/you/code/api");
+  await edited(page, a.pty, [["/home/you/code/api/src/app.ts", 1000]]);
+  await edited(page, b.pty, [["src/app.ts", 1000]]);
+  await expect(page.getByTestId("needs-strip")).toBeVisible(POLL);
+  // the crash lane's question about a saved Shell row, left for later (app/restoreAsk.ts)
+  await page.evaluate(async () => {
+    const m = (await import("/src/app/restoreAsk.ts" as string)) as { startAsk(a: object, s: object[]): boolean; later(): void };
+    m.startAsk({ v: 1, launch: Date.now(), pending: true, loop: false, from: null }, [{ id: "s9001", agent: "shell", cwd: "/home/you/code/omher", startedAt: Date.now(), view: "terminal", running: true }]);
+    m.later();
+  });
+  await page.getByTestId("needs-strip").click();
+  const order = await page.getByTestId("needs-list").locator('[data-testid="needs-restore"], [data-testid="needs-overlap"]').evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")));
+  expect(order).toEqual(["needs-restore", "needs-overlap"]);
+});

@@ -152,9 +152,12 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   useEffect(() => {
     if (!open) setAll(false);
   }, [open]);
-  // "+N more" leaves with the click: the focus goes to the first ask it showed
+  // "+N more" leaves with the click: the focus goes to the first entry it showed; a same-file pair's header is no
+  // button, so its first button (Focus) takes it
   useEffect(() => {
-    if (all) ref.current?.querySelectorAll<HTMLButtonElement>(".needs-item")[SHOW]?.focus();
+    if (!all) return;
+    const item = ref.current?.querySelectorAll<HTMLElement>(".needs-item")[SHOW];
+    (item?.matches("button") ? item : item?.closest(".needs-term")?.querySelector<HTMLButtonElement>("button"))?.focus();
   }, [all]);
   useEffect(() => {
     if (!open) return;
