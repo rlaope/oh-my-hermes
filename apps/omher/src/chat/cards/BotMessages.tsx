@@ -1,11 +1,12 @@
 // A bot's message to another bot (BOUNDARY rule 57), as omher shows what the bots did by themselves; omher sends
 // nothing here.
 // - BotAskCard: under a `message_agent` step, "<Sender> asked <Target>": the message, what it expects back, and how it
-//   stands (sent, working while the teammate's own chat shows its turn, answered with the reply, or no answer with
-//   Hermes' outcome). A link opens the teammate's chat.
+//   stands (sent; not sent, with Hermes' reason; may not have been delivered; sent with no reply to come; working while
+//   the teammate's own chat runs the turn it began; answered with the reply; came back; or no answer with Hermes'
+//   outcome). A link opens the teammate's chat.
 // - BotReplyLine: where the delivery's wake came in, one quiet line before the bot's follow-up answer.
 // - BotInBubble: a teammate's message in the bot it reached, drawn as a message from that bot, never the person's.
-// - ProcessDoneLine: any other background process that finished, one quiet line.
+// - ProcessDoneLine: any other background process that finished, or a batch of them, one quiet line.
 import "./cards.css";
 import { useState } from "react";
 import type { Bot } from "../../lib/protocol";
@@ -26,7 +27,25 @@ const STATE_KEY: Record<BotAskState, Key> = {
   answered: "botmsg.answered",
   failed: "botmsg.failed",
   expired: "botmsg.expired",
+  uncertain: "botmsg.uncertain",
+  noWake: "botmsg.noWake",
+  back: "botmsg.back",
 };
+/** Hermes' short reason a send went nowhere (tools/bot_failure_reasons.py), as one sentence; any other is "not sent". */
+const WHY_KEY: Record<string, Key> = {
+  runtime_unavailable: "botmsg.why.offline",
+  runtime_offline: "botmsg.why.offline",
+  runtime_coordination_required: "botmsg.why.held",
+  target_busy: "botmsg.why.busy",
+};
+
+/** The line under a card that did not get its answer: Hermes' outcome, why nothing was sent, or why it is unsure. */
+function outcomeText(item: BotAskItem, state: BotAskState, name: string): string {
+  if (item.result?.outcome) return item.result.outcome;
+  if (state === "uncertain") return t("botmsg.uncertainWhy", { name });
+  if (item.ack === "failed") return t((item.reason && WHY_KEY[item.reason]) || "botmsg.notSent", { name });
+  return t(STATE_KEY[state], { name });
+}
 
 /** A bot's face: its own picture when omher has that bot, else a neutral mark with the first letter of its name. */
 function Face({ botKey, name, size }: { botKey: string | null; name: string; size: number }) {
@@ -84,7 +103,7 @@ export function BotAskCard({ bot, item }: { bot: Bot; item: BotAskItem }) {
           {t("botmsg.asked", { from: bot.display_name, to: name })}
         </span>
         <span className={`bm-state ${state}`} data-testid="bot-ask-state">
-          {t(STATE_KEY[state], { name })}
+          {t(state === "failed" && item.ack === "failed" && !item.result ? "botmsg.notSentState" : STATE_KEY[state], { name })}
         </span>
       </div>
       <Clamped text={item.message} testId="bot-ask-text" />
@@ -105,9 +124,9 @@ export function BotAskCard({ bot, item }: { bot: Bot; item: BotAskItem }) {
           )}
         </div>
       )}
-      {(state === "failed" || state === "expired") && (
+      {(state === "failed" || state === "expired" || state === "uncertain") && (
         <div className="bm-outcome" data-testid="bot-ask-outcome">
-          {item.result?.outcome || (item.ack === "error" ? t("botmsg.notSent") : t(STATE_KEY[state], { name }))}
+          {outcomeText(item, state, name)}
         </div>
       )}
       {key && <OpenChat botKey={key} name={name} testId="bot-ask-open" />}
@@ -123,7 +142,7 @@ export function BotReplyLine({ bot, item }: { bot: Bot; item: BotReplyItem }) {
   const name = (key && s.bots.find((b) => b.name === key)?.display_name) || item.target || card?.target || t("botmsg.someone");
   return (
     <div className="line sys" data-testid="bot-reply-line" data-delivery={item.delivery}>
-      <span className="line-t">{t(item.status === "settled" ? "botmsg.replied" : "botmsg.notReplied", { name })}</span>
+      <span className="line-t">{t(item.status === "settled" ? "botmsg.replied" : item.status === "" ? "botmsg.backLine" : "botmsg.notReplied", { name })}</span>
     </div>
   );
 }
@@ -154,8 +173,13 @@ export function BotInBubble({ bot, item }: { bot: Bot; item: BotInItem }) {
   );
 }
 
-export function ProcessDoneLine({ item }: { item: ProcessDoneItem }) {
-  const text =
+/** One process: how it ended (never "finished" when that is not known). A batch: how many, and how many failed. */
+function processText(item: ProcessDoneItem): string {
+  if (typeof item.count === "number" && item.count > 1) {
+    const n = { count: item.count, failed: item.failed ?? 0 };
+    return item.failed ? t("botmsg.procManyFailed", n) : item.state === "" ? t("botmsg.procManyEnded", n) : t("botmsg.procMany", n);
+  }
+  const one =
     item.state === "failed"
       ? typeof item.exit === "number"
         ? t("botmsg.procFailed", { code: item.exit })
@@ -164,10 +188,16 @@ export function ProcessDoneLine({ item }: { item: ProcessDoneItem }) {
         ? t("botmsg.procStopped")
         : item.state === "lost"
           ? t("botmsg.procLost")
-          : t("botmsg.procOk");
+          : item.state === "ok"
+            ? t("botmsg.procOk")
+            : t("botmsg.procEnded");
+  return item.subagent ? `${one} · ${t("botmsg.procSub")}` : one;
+}
+
+export function ProcessDoneLine({ item }: { item: ProcessDoneItem }) {
   return (
-    <div className="line sys" data-testid="process-done-line" data-state={item.state || "unknown"}>
-      <span className="line-t">{text}</span>
+    <div className="line sys" data-testid="process-done-line" data-state={item.state || "unknown"} data-count={item.count ?? 1}>
+      <span className="line-t">{processText(item)}</span>
     </div>
   );
 }

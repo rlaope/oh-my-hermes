@@ -205,7 +205,10 @@ export interface Msg {
    *  (`bot_ask`), its delivery's wake (`bot_reply`), a teammate's message to this bot (`bot_in`) or another background
    *  process that finished (`process_done`). Its `text` is empty; the field of the same name holds what it shows. */
   kind?: "bot_ask" | "bot_reply" | "bot_in" | "process_done";
-  bot_ask?: BotAsk & { delivery_id?: string; status?: string; reply?: string; outcome?: string; final?: boolean };
+  /** `status`: Hermes' word on the call (`failed`, `ambiguous`, `queued`…) until `final`, then the delivery's outcome
+   *  ("" when it came back in a shape the bridge does not read); `reason` Hermes' short code for a refusal; `wake`
+   *  false when no completion can wake the sender. */
+  bot_ask?: BotAsk & { delivery_id?: string; status?: string; reason?: string; wake?: boolean; reply?: string; outcome?: string; final?: boolean };
   bot_reply?: { delivery_id: string; status: string; target?: string; target_bot?: string };
   bot_in?: BotIncoming;
   process_done?: ProcessDone;
@@ -231,12 +234,19 @@ export interface BotIncoming {
   text: string;
   expects_reply: boolean;
   expecting?: string;
+  /** Hermes' one retry of a delivery whose first turn failed (`bot:<id>:retry`). */
+  retry?: boolean;
 }
 
-/** A background process the bot ran finished (rule 57): how it ended ("" when Hermes did not say) and its exit code. */
+/** Background processes the bot ran finished (rule 57). One: how it ended ("" when that is not known), its exit code
+ *  and whether a subagent started it. Several (Hermes' batch): `count` of them, `failed` how many did not succeed, and
+ *  `state` "" when how some ended is not known. `id` (live) is the line's id as the chat read back has it. */
 export interface ProcessDone {
   state: "ok" | "failed" | "stopped" | "lost" | "";
   exit?: number;
+  subagent?: boolean;
+  count?: number;
+  failed?: number;
 }
 
 /** A turn Hermes lost when its gateway stopped mid-turn (a crash or a kill): `id` is its admission, `text` what the
@@ -978,16 +988,18 @@ export type BridgeEvent =
       bot_ask?: BotAsk;
     })
   | (EventBase & { event: "tool.end"; tool_id: string; name: string; ok: boolean; ms: number })
-  /** A message_agent step's delivery, right after its end (rule 57): its id and Hermes' status (`error` for a refused
-   *  call, with no id). */
-  | (EventBase & { event: "bot.sent"; tool_id: string; id?: string; status: string })
-  /** A bot's message to a teammate came back (rule 57: its delivery runner's wake): Hermes' status, the reply, and
-   *  Hermes' outcome line when there is no answer. The turn it wakes starts right after. */
+  /** A message_agent step's delivery, right after its end (rule 57): its id and Hermes' status (`failed` for a send
+   *  that sent nothing, with no id and Hermes' short `reason`; `ambiguous` when it may not have been delivered), and
+   *  `wake` false when no completion can wake the sender (notify only, its waiter did not start, or the bot is to
+   *  poll). */
+  | (EventBase & { event: "bot.sent"; tool_id: string; id?: string; status: string; reason?: string; wake?: boolean })
+  /** A bot's message to a teammate came back (rule 57: the wake of the process its ack named): Hermes' status ("" when
+   *  it came back in a shape the bridge does not read), the reply, and Hermes' outcome line when there is no answer. */
   | (EventBase & { event: "bot.reply"; delivery_id: string; status: string; reply?: string; outcome?: string })
   /** A teammate's message reached this bot (rule 57); the turn that answers it starts right after. */
   | (EventBase & { event: "bot.incoming" } & BotIncoming)
   /** Another background process of the bot finished (rule 57); the turn it wakes starts right after. */
-  | (EventBase & { event: "process.done" } & ProcessDone)
+  | (EventBase & { event: "process.done"; id?: string } & ProcessDone)
   /** The screenshot a browser_exec or computer_use step captured (BOUNDARY rule 53): read by the bridge from the file
    *  Hermes named, when the step ended. `mime` is what its first bytes say. Kept in memory only (SHOTS_KEPT a chat). */
   | (EventBase & { event: "tool.shot"; tool_id: string; mime: string; data_base64: string })

@@ -76,13 +76,15 @@
 // (mock.createNext {line, unconfirmed: true}), or finishes with a failed setup step (mock.createNext {line, incomplete:
 // true}: `ok` with that `⚠` line and `incomplete`).
 // A bot's message to another bot (BOUNDARY rule 57), in the events and history rows the bridge makes of it:
-// mock.botAsk {bot, to, message, expecting?} (`bot`'s turn calls message_agent: tool.start with `bot_ask`, tool.end and
-// `bot.sent` with the delivery, its answer; answers {delivery_id}), mock.botDeliver {delivery_id} (the message reaches `to`'s Bot Chat:
+// mock.botAsk {bot, to, message, expecting?, refused?, noWake?} (`bot`'s turn calls message_agent: tool.start with
+// `bot_ask`, tool.end and `bot.sent` with the delivery, its answer; answers {delivery_id}; `refused` is Hermes' reason
+// for a send that sent nothing: `bot.sent` {status: "failed", reason}, no delivery; `noWake`: sent, and no completion
+// will wake the sender: `wake: false`), mock.botDeliver {delivery_id} (the message reaches `to`'s Bot Chat:
 // `bot.incoming`, then `to`'s turn starts and runs until mock.botAnswer), mock.botAnswer {delivery_id, reply?, status?,
 // outcome?} (`to` answers and its turn ends; `from` wakes: `bot.reply`, then its follow-up turn), mock.processDone {bot,
-// state?, exit?} (an ordinary background process of `bot` finished: `process.done`, then the turn it wakes). Each also
-// writes the rows chat.open reads back (`kind` bot_ask / bot_reply / bot_in / process_done), as the bridge's
-// chat_messages makes them.
+// state?, exit?, count?, failed?} (background processes of `bot` finished, one or a batch: `process.done` with the
+// line's id, then the turn it wakes). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
+// bot_in / process_done), as the bridge's chat_messages makes them.
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -2699,12 +2701,16 @@ const OPS = {
     if (!bots[to]) throw new OpError("unknown_bot", `no bot named ${to}`);
     const message = needStr(p, "message");
     const expecting = typeof p.expecting === "string" ? p.expecting : "";
+    const refused = typeof p.refused === "string" ? p.refused : "";
     const delivery = [...Array(64)].map(() => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
     const tool_id = nextId("toolu");
     const ask = { target: to, target_bot: to, message, expects_reply: true, ...(expecting ? { expecting } : {}) };
-    const card = { id: `botask-${tool_id}`, role: "assistant", text: "", ts: now(), kind: "bot_ask", bot_ask: { ...ask, delivery_id: delivery, status: "queued" } };
+    // what the bridge's delivery_ack makes of Hermes' result
+    const sent = refused ? { status: "failed", reason: refused } : { id: delivery, status: "queued", ...(p.noWake ? { wake: false } : {}) };
+    const { id: _id, ...ackRow } = sent;
+    const card = { id: `botask-${tool_id}`, role: "assistant", text: "", ts: now(), kind: "bot_ask", bot_ask: { ...ask, ...(refused ? {} : { delivery_id: delivery }), ...ackRow } };
     history[from].push(card);
-    botDeliveries.set(delivery, { from, to, message, expecting, card });
+    if (!refused) botDeliveries.set(delivery, { from, to, message, expecting, card });
     turns[from] = { timers: [], text: message };
     bots[from].running = true;
     ev(from, "bot.status", { status: bots[from].status, running: true });
@@ -2713,9 +2719,9 @@ const OPS = {
       [200, () => ev(from, "tool.start", { tool_id, name: "message_agent", detail: to, bot_ask: ask })],
       [450, () => {
         ev(from, "tool.end", { tool_id, name: "message_agent", ok: true, ms: 250 });
-        ev(from, "bot.sent", { tool_id, id: delivery, status: "queued" });
+        ev(from, "bot.sent", { tool_id, ...sent });
       }],
-      [650, () => say(from, `I sent ${bots[to].display_name} the message. Their answer will come here.`)],
+      [650, () => say(from, refused ? `I could not reach ${bots[to].display_name}.` : `I sent ${bots[to].display_name} the message. Their answer will come here.`)],
       [750, () => endTurn(from, "done")],
     ]);
     return { delivery_id: delivery };
@@ -2764,9 +2770,14 @@ const OPS = {
   "mock.processDone": (p) => {
     const b = needBot(p).name;
     const state = typeof p.state === "string" ? p.state : "ok";
-    const done = { state, ...(typeof p.exit === "number" ? { exit: p.exit } : state === "ok" ? { exit: 0 } : {}) };
-    history[b].push({ id: nextId("procdone"), role: "assistant", text: "", ts: now(), kind: "process_done", process_done: done });
-    ev(b, "process.done", done);
+    const many = typeof p.count === "number" && p.count > 1;
+    const done = many
+      ? { state, count: p.count, failed: typeof p.failed === "number" ? p.failed : 0 }
+      : { state, ...(typeof p.exit === "number" ? { exit: p.exit } : state === "ok" ? { exit: 0 } : {}) };
+    // the bridge gives the live line the id the chat read back has (a digest of Hermes' identity of the completion)
+    const id = nextId("procdone");
+    history[b].push({ id, role: "assistant", text: "", ts: now(), kind: "process_done", process_done: done });
+    ev(b, "process.done", { id, ...done });
     turns[b] = { timers: [], text: "" };
     bots[b].running = true;
     ev(b, "bot.status", { status: bots[b].status, running: true });

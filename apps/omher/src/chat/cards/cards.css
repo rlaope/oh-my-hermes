@@ -500,7 +500,8 @@
   color: var(--ink);
 }
 .bm-state.failed,
-.bm-state.expired {
+.bm-state.expired,
+.bm-state.uncertain {
   color: var(--danger);
 }
 .bm-text {

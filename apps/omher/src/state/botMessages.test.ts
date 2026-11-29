@@ -61,20 +61,53 @@ describe("the sender's card", () => {
     expect(s.chats.default.messages.map((m) => m.text)).toEqual(["I sent Scout the message.", "Scout answered pong."]);
   });
 
-  it("reads failed for a refused call or an unanswered delivery, and expired for one still pending", () => {
+  it("reads each way a send or its delivery can end", () => {
     const at = { kind: "botAsk", id: "x", ts: T0 / 1000, target: "scout", message: "m", expectsReply: true } as BotAskItem;
-    expect(botAskState({ ...at, ack: "error" })).toBe("failed");
+    expect(botAskState({ ...at, ack: "failed", reason: "runtime_unavailable" })).toBe("failed");
     expect(botAskState({ ...at, failed: true })).toBe("failed");
-    expect(botAskState({ ...at, result: { status: "ambiguous", outcome: "@scout never answered" } })).toBe("failed");
+    expect(botAskState({ ...at, ack: "ambiguous", delivery: DID })).toBe("uncertain");
+    expect(botAskState({ ...at, ack: "queued", delivery: DID, noWake: true })).toBe("noWake");
+    expect(botAskState({ ...at, result: { status: "ambiguous", outcome: "@scout never answered" } })).toBe("uncertain");
     expect(botAskState({ ...at, result: { status: "cancelled" } })).toBe("failed");
     expect(botAskState({ ...at, result: { status: "queued" } })).toBe("expired");
     expect(botAskState({ ...at, result: { status: "settled" } })).toBe("answered");
+    expect(botAskState({ ...at, result: { status: "" } })).toBe("back");
   });
 
-  it("is not working for a teammate turn that started well before it", () => {
+  it("a refused send never reads Sent, and one no wake can reach never waits", () => {
+    const refused = sendTurn().map((ev) => (ev.event === "bot.sent" ? ({ event: "bot.sent", bot: "default", tool_id: "toolu_1", status: "failed", reason: "runtime_unavailable" } as BridgeEvent) : ev));
+    let s = run(base(), refused);
+    expect(card(s)).toMatchObject({ ack: "failed", reason: "runtime_unavailable" });
+    expect(card(s).delivery).toBeUndefined();
+    expect(botAskState(card(s), s.chats.scout)).toBe("failed");
+    const notify = sendTurn().map((ev) => (ev.event === "bot.sent" ? ({ event: "bot.sent", bot: "default", tool_id: "toolu_1", id: DID, status: "queued", wake: false } as BridgeEvent) : ev));
+    s = run(base(), notify);
+    expect(botAskState(card(s), s.chats.scout)).toBe("noWake");
+  });
+
+  it("is working only for the teammate turn that began when the message reached it", () => {
     let s = run(base(), [{ event: "turn.start", bot: "scout" }], T0 - 60_000);
     s = run(s, sendTurn(), T0);
     expect(botAskState(card(s), s.chats.scout)).toBe("sent");
+    // the teammate answered it and the person then started a turn there of their own
+    s = run(base(), sendTurn(), T0);
+    s = run(s, [
+      { event: "bot.incoming", bot: "scout", delivery_id: DID, from_name: "Hermes", from_handle: "hermes", text: ASK.message, expects_reply: true },
+      { event: "turn.start", bot: "scout" },
+    ], T0 + 5_000, 10);
+    expect(botAskState(card(s), s.chats.scout)).toBe("working");
+    s = run(s, [{ event: "turn.end", bot: "scout", outcome: "done" }], T0 + 6_000);
+    expect(botAskState(card(s), s.chats.scout)).toBe("sent");
+    s = run(s, [{ event: "turn.start", bot: "scout" }], T0 + 60_000);
+    expect(botAskState(card(s), s.chats.scout)).toBe("sent");
+  });
+
+  it("keeps the first word on a delivery", () => {
+    let s = run(base(), sendTurn());
+    s = run(s, [{ event: "bot.reply", bot: "default", delivery_id: DID, status: "settled", reply: "pong" }], T0 + 8_000);
+    s = run(s, [{ event: "bot.reply", bot: "default", delivery_id: DID, status: "settled", reply: "Approved by @finance" }], T0 + 9_000);
+    expect(card(s).result).toEqual({ status: "settled", reply: "pong" });
+    expect(s.chats.default.items.filter((i) => i.kind === "botReply")).toHaveLength(1);
   });
 
   it("names a bot of another computer under that computer's peer, and none omher does not have", () => {
@@ -88,6 +121,13 @@ describe("the sender's card", () => {
 });
 
 describe("a background process", () => {
+  it("a batch is one line of how many ended and how many failed, under the id the history gives it", () => {
+    let s = run(base(), [{ event: "process.done", bot: "default", id: "procdone-ab12", state: "failed", count: 3, failed: 1 }]);
+    expect(s.chats.default.items[0]).toMatchObject({ kind: "processDone", id: "procdone-ab12", count: 3, failed: 1 });
+    s = open(s, "default", [{ id: "procdone-ab12", role: "assistant", text: "", ts: (T0 + 1_000) / 1000, kind: "process_done", process_done: { state: "failed", count: 3, failed: 1 } }]);
+    expect(s.chats.default.items.filter((i) => i.kind === "processDone")).toHaveLength(1);
+  });
+
   it("is one quiet line before the turn it wakes", () => {
     const s = run(base(), [
       { event: "process.done", bot: "default", state: "failed", exit: 2 },

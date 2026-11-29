@@ -153,3 +153,37 @@ test("an ordinary background process that finished is one quiet line, live and f
   await expect(page.getByTestId("process-done-line")).toHaveCount(1);
   await expect(page.getByTestId("process-done-line")).toHaveText("A background process failed with code 2");
 });
+
+test("a refused send says so with Hermes' reason, and a send no reply can wake says that, live and from history", async ({ page }) => {
+  await mock("mock.botAsk", { bot: "default", to: "omh-tui", message: MESSAGE, refused: "runtime_unavailable" });
+  const card = page.getByTestId("bot-ask");
+  await expect(card).toHaveAttribute("data-state", "failed");
+  await expect(card.getByTestId("bot-ask-state")).toHaveText("Not sent");
+  await expect(card.getByTestId("bot-ask-outcome")).toHaveText("OMH TUI's chat is not running, so nothing was sent");
+  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(1);
+  await expect(card).not.toHaveAttribute("data-delivery", /./);
+  await shot(page, "sender-card-not-sent");
+  await page.reload();
+  await openBot(page, "default");
+  await expect(page.getByTestId("bot-ask")).toHaveAttribute("data-state", "failed");
+  await expect(page.getByTestId("bot-ask-state")).toHaveText("Not sent");
+
+  await mock("mock.clearHistory", { bot: "default" });
+  await page.reload();
+  await openBot(page, "default");
+  await mock("mock.botAsk", { bot: "default", to: "omh-tui", message: MESSAGE, noWake: true });
+  await expect(page.getByTestId("bot-ask")).toHaveAttribute("data-state", "noWake");
+  await expect(page.getByTestId("bot-ask-state")).toHaveText("Sent, no reply will come back");
+});
+
+test("a batch of background processes is one line of how many ended and how many failed, live and from history", async ({ page }) => {
+  await mock("mock.processDone", { bot: "default", state: "failed", count: 3, failed: 1 });
+  const line = page.getByTestId("process-done-line");
+  await expect(line).toHaveText("3 background processes ended, 1 of them failed");
+  await expect(line).toHaveAttribute("data-count", "3");
+  await expect(page.locator("[data-testid=activity][data-state=done]")).toHaveCount(1);
+  await page.reload();
+  await openBot(page, "default");
+  await expect(page.getByTestId("process-done-line")).toHaveCount(1);
+  await expect(page.getByTestId("process-done-line")).toHaveText("3 background processes ended, 1 of them failed");
+});
