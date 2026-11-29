@@ -1,0 +1,164 @@
+// Terminals that keep running across Restart to update (BOUNDARY rule 69), on the mock host. The shell's part (the
+// keeper, the descriptors, the token) is proven in src-tauri keep.rs; here, the page's: Restart to update names the
+// running TERMINALS rows (pty id and link id) with Settings › Terminal's switch on and none with it off; after the
+// restart (a reload whose initialization script says which link ids came back, `window.__OMHER_KEPT__`), each such row
+// is attached to its running program (`kept_attach`) with what it printed meanwhile, and nothing is started, continued
+// or typed for it: no `--resume`, no restore line, no restore question, not paused. A row the shell did not keep
+// restores as before.
+import { expect, test, type Page } from "@playwright/test";
+
+const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const FOLDER = "/home/you/code/web-app";
+const CONV = "11111111-2222-4333-8444-555555555555";
+
+async function mock(op: string): Promise<void> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  await new Promise<void>((res) => {
+    ws.onmessage = () => res();
+    ws.send(JSON.stringify({ id: "x1", op }));
+  });
+  ws.close();
+}
+
+type Call = { op: string; id?: number; agent?: string; link?: string; resume?: string; sessionId?: string; data?: string };
+const calls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []) as Call[]);
+const shellCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherShellCalls?: Call[] }).__omherShellCalls ?? []) as Call[]);
+const saved = (page: Page) => page.evaluate(() => JSON.parse(localStorage.getItem("omher.resume") || "null"));
+const linkOf = async (page: Page, id: string) => ((await saved(page))?.sessions ?? []).find((s: { id: string }) => s.id === id)?.linkId as string;
+const keepRows = (page: Page) => page.evaluate(() => (window as unknown as { __omherSessions: { keepRows(): [number, string][] } }).__omherSessions.keepRows());
+
+/** Open omher; after a reload with `kept` set in this tab's storage, the shell says those link ids came back (with
+ *  what each printed meanwhile), as its initialization script does after Restart to update. */
+async function open(page: Page) {
+  await page.addInitScript((folder) => {
+    if (!sessionStorage.getItem("__kept")) {
+      for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.termpanel.tabs", "__omherMockHistory", "omher.term", "__omherMockResume", "omher.restore.ask"]) localStorage.removeItem(k);
+      sessionStorage.setItem("__kept", "1");
+    }
+    const w = window as unknown as Record<string, unknown>;
+    w.__omherPickFolder = folder;
+    w.__omherMockAgents = ["claude", "codex", "omh"];
+    const kept = sessionStorage.getItem("__keptLinks");
+    if (kept) {
+      w.__OMHER_KEPT__ = JSON.parse(kept);
+      w.__omherMockKept = JSON.parse(sessionStorage.getItem("__keptOut") || "{}");
+    }
+  }, FOLDER);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+}
+
+async function newTerm(page: Page, agent: string): Promise<string> {
+  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
+  await expect(page.getByTestId("session-menu")).toBeVisible();
+  await page.getByTestId("session-folder").click();
+  await page.getByTestId("session-choose").click();
+  await page.getByTestId(`session-agent-${agent}`).click();
+  await expect(page.getByTestId("terminal")).toBeVisible();
+  await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
+  return (await page.getByTestId("terminal").getAttribute("data-session"))!;
+}
+
+/** The restart: the shell kept `links`, whose programs printed `out` meanwhile. */
+async function restartKeeping(page: Page, links: string[], out: Record<string, string>) {
+  await page.evaluate(([l, o]) => {
+    sessionStorage.setItem("__keptLinks", JSON.stringify(l));
+    sessionStorage.setItem("__keptOut", JSON.stringify(o));
+  }, [links, out] as const);
+  await page.reload();
+}
+
+test.beforeEach(async () => {
+  await mock("mock.reset");
+});
+
+test("Restart to update names the running TERMINALS rows to keep, and none with the switch off", async ({ page }) => {
+  await open(page);
+  const shell = await newTerm(page, "shell");
+  const claude = await newTerm(page, "claude");
+  await expect.poll(async () => (await saved(page))?.sessions?.length).toBe(2);
+  const rows = await keepRows(page);
+  expect(rows.map((r) => r[1]).sort()).toEqual([await linkOf(page, shell), await linkOf(page, claude)].sort());
+  for (const [pty, link] of rows) {
+    expect(typeof pty).toBe("number");
+    expect(link).toMatch(/^[a-z2-7]{10}$/);
+  }
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-terminal").click();
+  await expect(page.getByTestId("term-keep-update-row")).toContainText("Keep running across updates");
+  const sw = page.getByTestId("term-keep-update");
+  await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+  await sw.getByRole("radio", { name: "Off" }).click();
+  expect(await keepRows(page)).toEqual([]);
+});
+
+test("a kept Shell row is attached to its program with what it printed meanwhile; nothing is started or typed for it", async ({ page }) => {
+  await open(page);
+  const kept = await newTerm(page, "shell");
+  const other = await newTerm(page, "shell");
+  // Claude Code in front of the kept one: without the keeper, its fresh shell would type `claude --resume <id>`
+  const pty = await page.evaluate((i) => (window as unknown as { __omherSessions: { ptyOf(id: string): number | null } }).__omherSessions.ptyOf(i), kept);
+  await page.evaluate(([p, c]) => void (((window as unknown as { __omherMockFgOwn?: Record<number, string> }).__omherMockFgOwn ??= {})[p as number] = c as string), [pty, CONV] as const);
+  await page.evaluate((p) => (window as unknown as { __omherEmitSessionFg(x: { id: number; agent: string }): void }).__omherEmitSessionFg({ id: p as number, agent: "claude" }), pty);
+  await expect.poll(async () => (await saved(page))?.sessions?.find((s: { id: string }) => s.id === kept), { timeout: 15_000 }).toMatchObject({ fgCli: "claude", fgSession: CONV });
+  const link = await linkOf(page, kept);
+  await restartKeeping(page, [link], { [link]: "build step 41\r\nbuild step 42\r\n" });
+  await expect(page.getByTestId(`session-${kept}`)).toBeVisible();
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "kept.attach").map((c) => c.link)).toEqual([link]);
+  // the kept one starts no shell; the other comes back as before (a plain Shell row: paused)
+  expect((await shellCalls(page)).filter((c) => c.op === "start")).toEqual([]);
+  await page.getByTestId(`session-${kept}`).locator(".ss-open").click();
+  await expect(page.locator(".xterm-rows").last()).toContainText("build step 42");
+  await expect(page.getByTestId("session-paused")).toHaveCount(0);
+  // it takes input as any terminal: through the same pty commands
+  const attached = (await calls(page)).find((c) => c.op === "kept.attach")!.id!;
+  await page.locator("[data-testid=terminal] .xterm-helper-textarea").last().focus();
+  await page.keyboard.type("echo hi");
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "write" && c.id === attached).map((c) => c.data).join("")).toContain("echo hi");
+  // nothing omher typed by itself: no restore line ever
+  await page.waitForTimeout(4_000);
+  expect((await calls(page)).filter((c) => c.op === "write" && c.id === attached).map((c) => c.data).join("")).not.toContain("--resume");
+  await page.getByTestId(`session-${other}`).locator(".ss-open").click();
+  await expect(page.getByTestId("session-paused")).toBeVisible();
+  // the row is saved running, so a later restart without a keeper restores it as before
+  await expect.poll(async () => (await saved(page))?.sessions?.find((s: { id: string }) => s.id === kept)?.running).toBe(true);
+});
+
+test("a kept Claude Code row is not started again with --resume; a row the shell did not keep is", async ({ page }) => {
+  await open(page);
+  const kept = await newTerm(page, "claude");
+  const again = await newTerm(page, "claude");
+  for (const id of [kept, again]) {
+    await page.getByTestId(`session-${id}`).locator(".ss-open").click();
+    await page.locator("[data-testid=terminal] .xterm-helper-textarea").last().focus();
+    await page.keyboard.type("hello");
+    await page.keyboard.press("Enter");
+    await expect(page.locator(".xterm-rows").last()).toContainText("you said");
+  }
+  await expect.poll(async () => (await saved(page))?.sessions?.filter((s: { agentSession?: string }) => s.agentSession).length).toBe(2);
+  const link = await linkOf(page, kept);
+  await restartKeeping(page, [link], { [link]: "kept and still thinking\r\n" });
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "kept.attach").map((c) => c.link)).toEqual([link]);
+  // only the other one starts again, continuing its conversation
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "start").length).toBe(1);
+  const starts = (await calls(page)).filter((c) => c.op === "start");
+  const againConv = ((await saved(page))?.sessions ?? []).find((s: { id: string }) => s.id === again)?.agentSession;
+  expect(starts[0]).toMatchObject({ agent: "claude", resume: againConv });
+  await page.getByTestId(`session-${kept}`).locator(".ss-open").click();
+  await expect(page.locator(".xterm-rows").last()).toContainText("kept and still thinking");
+});
+
+test("a link the shell did not take back is never attached: the row restores as before", async ({ page }) => {
+  await open(page);
+  const id = await newTerm(page, "claude");
+  await expect.poll(async () => (await saved(page))?.sessions?.length).toBe(1);
+  // the script names a row this page does not have, and not this one (the keeper refused, a version changed)
+  await restartKeeping(page, ["zzzzzzzzzz"], {});
+  await expect(page.getByTestId(`session-${id}`)).toBeVisible();
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "start").length).toBe(1);
+  expect((await calls(page)).filter((c) => c.op === "kept.attach")).toEqual([]);
+});
