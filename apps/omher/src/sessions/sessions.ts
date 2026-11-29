@@ -52,12 +52,13 @@ import { modeKnown, remoteOnly } from "../app/remote";
 import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
 import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
-import { cleanPrompt, createKeyHold, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
+import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
 import { clearTermAsk, markTermAskUnsent, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
 import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
+import { sessionEnding } from "../app/sessionEnd";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { modesOf, steersOf } from "./controls";
 import { parseCommands, type AgentCommand } from "../chat/parts/commands";
@@ -202,7 +203,7 @@ export const ANSWER_ENTER_MS = 150;
 export const ANSWER_GAP_MS = 1_200;
 
 /** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
-const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o, m.options) })) });
+const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o, m.options, [m.title, ...m.context]) })) });
 
 
 /** A terminal's new size goes to its program once it has stopped changing for this long. Dragging a window gives
@@ -1714,7 +1715,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (quiet !== null) clearTimeout(quiet);
         stopPrompt?.();
         t.restore = undefined;
-        termActs.patch(id, { progress: undefined, busySince: undefined, fgOther: undefined });
+        termActs.patch(id, { progress: undefined, busySince: undefined, fgOther: undefined, fgUnsure: undefined });
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
         if (askTimer !== null) clearTimeout(askTimer);
@@ -1813,10 +1814,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       pty = hostId;
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
-      fgOff.set(id, onSessionFg(hostId, (agent, other) => {
+      fgOff.set(id, onSessionFg(hostId, (agent, other, unsure) => {
         setSessionFg(id, agent);
-        // a command its shell runs (the update prompt names it); only that one is, not what it is
-        if (rec(id)) termActs.patch(id, { fgOther: other || undefined });
+        // a command its shell runs (the update prompt names it); only that one is, not what it is; and whether the
+        // shell could not tell (a bot's prompt waits then, termDeliver.ts)
+        if (rec(id)) termActs.patch(id, { fgOther: other || undefined, fgUnsure: (other && unsure) || undefined });
       }));
       if (t.closed) {
         // closed while starting
@@ -2182,7 +2184,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // a prompt typed first: the restore line is not typed after it (typeRestore)
     if (t.restore !== undefined) dropRestore(id, t);
     const pty = t.hostId!;
-    t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+    // the hold writes only while this terminal may still be typed into: not once it closed into its undo window, its
+    // program was replaced or the computer's session started ending
+    const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();
+    t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
     const rev = t.rev;
     return t.io.write(pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text).then(() => ({ rev, dropped: false }), () => none);
   };
@@ -2220,8 +2225,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  again. Only a once-only option is answered (term/screenAsk.ts `onceOnly`), and a click within ANSWER_GAP_MS of
    *  the last one is ignored. It sends the arrow keys from the cursor's row to the option in one write, waits for the
    *  screen to show the cursor on that option (within ANSWER_STEP_MS), then, ANSWER_ENTER_MS later and only if that
-   *  menu is still there in the same program with its cursor on the option clicked, Enter; for Dismiss, Esc. Nothing else, never a digit. A key dropped or merged, or the person's own arrow
-   *  in the terminal meanwhile, stops it before Enter: the card reads the menu again and says the answer was not sent.
+   *  menu is still there in the same program with its cursor on the option clicked, Enter; for Dismiss, Esc. Nothing
+   *  else, never a digit. The menu is compared by what it is about too (its context: the command or file), not only
+   *  its question and options. A key dropped or merged, or any key of the person's in the terminal meanwhile, stops
+   *  it before Enter: the card reads the menu again and says the answer was not sent.
    *  True: Enter (or Esc) was sent. Nothing else calls this. */
   const answerTermAsk = async (id: string, menuKey: string, pick: number | "dismiss"): Promise<boolean> => {
     const t = terms.get(id);
@@ -2251,7 +2258,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const at = Date.now();
     if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;
     const m = now.menu;
-    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!, m.options)) return false;
+    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])) return false;
     answeredAt.set(id, at);
     markTermAskUnsent(id, false);
     const pty = t.hostId;
@@ -2281,16 +2288,23 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         return true;
       }
       const app = !!t.raw.modes.applicationCursorKeysMode;
+      // the terminal's input count after omher's own keys: a key of the person's in it meanwhile (an Enter on the
+      // dialog the card showed, and another of the same shape in its place) stops it before Enter
+      let typed = t.rev;
       if (pick !== m.cursor) {
         // the arrow keys in one write, then the screen must show the cursor on the pick (a key dropped or merged, or
         // the person's own arrow meanwhile, leaves it elsewhere)
-        await send(menuKeys(m.cursor, pick, app));
+        // the count right after omher's own keys and before their write resolves: a key of the person's that lands
+        // while that write is in flight counts too
+        const arrows = send(menuKeys(m.cursor, pick, app));
+        typed = t.rev;
+        await arrows;
         if (!(await cursorOn(pick))) return same() ? reread(true) : false;
         await wait(ANSWER_ENTER_MS);
       }
-      // still the same menu in the same program, its cursor on the option clicked
+      // still the same menu in the same program, its cursor on the option clicked, and no key of the person's since
       const again = look().menu;
-      if (!same() || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;
+      if (!same() || t.rev !== typed || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;
       await send("\r");
       return true;
     } catch {
@@ -2312,7 +2326,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return {
       running: runs && !t!.held,
       // a Shell row: whether the foreground watcher last saw a program other than the shell in front (termDeliver.ts)
-      front: { agent, conv: (r.fgAgent ? r.fgSession : r.agentSession) || undefined, run: runs ? t!.run : -1, ...(agent === SHELL && act.fgOther ? { other: true } : {}) },
+      front: { agent, conv: (r.fgAgent ? r.fgSession : r.agentSession) || undefined, run: runs ? t!.run : -1, ...(agent === SHELL && act.fgOther ? { other: true, ...(act.fgUnsure ? { unsure: true } : {}) } : {}) },
       bracketed: !!t && bracketedPaste(t.raw),
       composing: !!t?.el.querySelector(".composition-view.active"),
       working: flowing(act, Date.now()),

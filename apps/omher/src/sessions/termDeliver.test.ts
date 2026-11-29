@@ -650,3 +650,249 @@ describe("the person's held keys on a withheld outcome (M4)", () => {
     expect(y.last("a")).toEqual({ phase: "done", outcome: "pasted", why: "no_echo", dropped: true });
   });
 });
+
+describe("keys typed while the hold's own writes are in flight (N4)", () => {
+  /** A write that resolves only when the test lets it, one at a time. */
+  function slowWrites() {
+    const w: string[] = [];
+    const open: (() => void)[] = [];
+    const write = (d: string) => {
+      w.push(d);
+      return new Promise<void>((r) => open.push(r));
+    };
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    /** let every write out so far resolve, and those that follow from it, until none is left */
+    const drain = async () => {
+      await settle();
+      while (open.length) {
+        open.shift()!();
+        await settle();
+      }
+    };
+    /** let the oldest write out resolve */
+    const step = async () => {
+      open.shift()?.();
+      await settle();
+    };
+    return { w, write, settle, step, drain };
+  }
+
+  it("a key typed while Enter's write is out is held behind the keys held before it, never ahead of them", async () => {
+    const s = slowWrites();
+    const c = clock();
+    const h = createKeyHold(s.write, c.later, c.cancel);
+    h.take("abc");
+    const done = h.end("enter");
+    await s.settle();
+    expect(s.w).toEqual(["\r"]);
+    // typed while Enter's write is in flight: still held, not handed to the program
+    expect(h.take("X\r")).toBe(true);
+    expect(h.holding()).toBe(true);
+    await s.drain();
+    expect(await done).toEqual({ ok: true, dropped: false });
+    // after Enter, in the order typed (what was held before and during Enter's flight goes out as one write)
+    expect(s.w).toEqual(["\r", "abcX\r"]);
+    // the hold is over once everything it took is written
+    expect(h.take("y")).toBe(false);
+  });
+
+  it("a key typed while the held keys' own write is out comes after them", async () => {
+    const s = slowWrites();
+    const c = clock();
+    const h = createKeyHold(s.write, c.later, c.cancel);
+    h.take("one");
+    const done = h.end("enter");
+    await s.settle();
+    expect(s.w).toEqual(["\r"]);
+    // Enter's write resolves; "one" goes out and is still in flight when "two" is typed
+    await s.step();
+    expect(s.w).toEqual(["\r", "one"]);
+    expect(h.take("two")).toBe(true);
+    await s.drain();
+    expect(await done).toEqual({ ok: true, dropped: false });
+    expect(s.w).toEqual(["\r", "one", "two"]);
+  });
+
+  it("without Enter (the echo never showed), keys typed while the safe text's write is out follow it, cut at the same keys", async () => {
+    const s = slowWrites();
+    const c = clock();
+    const h = createKeyHold(s.write, c.later, c.cancel);
+    h.take("ab");
+    const done = h.end("text");
+    await s.settle();
+    expect(s.w).toEqual(["ab"]);
+    expect(h.take("c")).toBe(true);
+    expect(h.take("\rd")).toBe(true);
+    await s.drain();
+    // the text typed meanwhile follows; an Enter and what comes after it are never sent without the delivery's Enter
+    expect(await done).toEqual({ ok: true, dropped: true });
+    expect(s.w).toEqual(["ab", "c"]);
+    expect(h.take("e")).toBe(false);
+  });
+});
+
+describe("a withheld paste sends the person's text only where the prompt is known to be the same (S4, S5)", () => {
+  it("Claude Code or Codex whose input box was not found at the deadline: the held keys are dropped, never typed blind", async () => {
+    const x = world();
+    x.st.echo = false;
+    x.st.keys = true;
+    x.d.allow("a", "s1", "run it", CLAUDE);
+    await x.c.run(0);
+    expect(x.w).toEqual(["paste:run it"]);
+    // the box went from the screen after the paste (something drew over it)
+    x.st.screen.box = { found: false, empty: true };
+    x.st.screen.shown = null;
+    await x.c.run(ECHO_WAIT_MS + 500);
+    expect(x.w).toEqual(["paste:run it", "release:drop"]);
+    expect(x.last("a")).toEqual({ phase: "done", outcome: "pasted", why: "no_echo", dropped: true });
+  });
+
+  /** A Shell row whose paste never shows; the fresh looks at the front answer in turn. */
+  function quietShell(fresh: (FreshFront | null)[]) {
+    const c = clock();
+    const w: string[] = [];
+    const st = { holding: false };
+    const states: [string, DeliverState][] = [];
+    const SH: Front = { agent: "shell", run: 1 };
+    const d = createDeliverer(
+      {
+        look: () => ({ ...look({ front: SH, holding: st.holding }), screen: () => ({ dialog: false, box: null, shown: "$ " }) }),
+        front: async () => (fresh.length > 1 ? fresh.shift()! : (fresh[0] ?? null)),
+        paste: async (_id, p) => {
+          w.push(`paste:${p}`);
+          st.holding = true;
+          return 0;
+        },
+        enter: async () => {
+          w.push("enter");
+          return { ok: true, dropped: false };
+        },
+        release: async (_id, how) => {
+          w.push(`release:${how}`);
+          st.holding = false;
+          return true;
+        },
+        ...c,
+      },
+      (k, s) => states.push([k, s]),
+    );
+    d.allow("a", "s1", "make test", SH);
+    return { c, w, last: () => [...states].reverse().find(([k]) => k === "a")?.[1] };
+  }
+
+  it("a Shell row: the text goes back only when a fresh look still finds the shell itself in front", async () => {
+    const alone = quietShell([{ other: false }]);
+    await alone.c.run(ECHO_WAIT_MS + 500);
+    expect(alone.w).toEqual(["paste:make test", "release:text"]);
+    // the watcher has not reported it yet, but a program came to the front: dropped
+    for (const now of [{ other: true }, {}, null] as (FreshFront | null)[]) {
+      const x = quietShell([{ other: false }, now]);
+      await x.c.run(ECHO_WAIT_MS + 500);
+      expect(x.w, JSON.stringify(now)).toEqual(["paste:make test", "release:drop"]);
+      expect(x.last(), JSON.stringify(now)).toEqual({ phase: "done", outcome: "pasted", why: "no_echo", dropped: true });
+    }
+  });
+});
+
+describe("Send now: keys typed while the fresh look at the front is out (S6)", () => {
+  it("the person typed during the look: nothing is pasted on that look; it starts over and types on a quiet one", async () => {
+    const x = world({ working: true });
+    let answer: (f: FreshFront) => void = () => undefined;
+    x.st.front = new Promise<FreshFront>((r) => (answer = r)) as unknown as FreshFront;
+    x.d.allow("a", "s1", "go", CLAUDE);
+    await x.c.run(0);
+    x.d.force("a");
+    await x.c.run(0);
+    expect(x.st.asked).toBe(1);
+    // "psql\r" typed while the look is out: it went to the program, nothing held it
+    x.st.look.rev = 7;
+    answer({});
+    await x.c.run(0);
+    expect(x.w).toEqual([]);
+    // the next look sees no new key in its own round trip: typed then
+    x.st.front = {};
+    await x.c.run(LOOK_MS);
+    expect(x.st.asked).toBe(2);
+    expect(x.w).toEqual(["paste:go", "enter"]);
+  });
+});
+
+describe("the watcher could not tell what is in a Shell row's front: the delivery waits, never refused for it (A2)", () => {
+  const SH: Front = { agent: "shell", run: 1 };
+  const shellLook = (front: Front) => look({ front }, { box: null });
+  const unsure = { ...SH, other: true, unsure: true } as Front;
+
+  it("waits while it cannot be told, and decides once it can", () => {
+    expect(check(shellLook(unsure), SH, "git pull", ready)).toEqual({ hold: "front" });
+    expect(check(shellLook(unsure), SH, "git pull", { ...ready, force: true })).toEqual({ hold: "front" });
+    expect(check(shellLook({ ...SH, other: true }), SH, "git pull", ready)).toEqual({ refuse: "other" });
+    expect(check(shellLook({ ...SH, other: false }), SH, "git pull", ready)).toBeNull();
+    // after the paste: no Enter while it cannot be told; the echo is waited for, then the fresh look decides
+    const pasted = (front: Front) => ({ ...shellLook(front), holding: true, screen: () => ({ dialog: false, box: null, shown: "$ git pull" }) });
+    expect(commitStep(pasted(unsure), SH, "git pull", 0, 100)).toBe("wait");
+    expect(commitStep(pasted(unsure), SH, "git pull", 0, ECHO_WAIT_MS)).toBe("no_echo");
+  });
+
+  it("a request that came while it could not be told is judged by what is in front when it would be typed", () => {
+    expect(check(shellLook({ ...SH, other: false }), unsure, "git pull", ready)).toBeNull();
+    expect(check(shellLook({ ...SH, other: true }), unsure, "git pull", ready)).toEqual({ refuse: "other" });
+    expect(check(shellLook(unsure), unsure, "git pull", ready)).toEqual({ hold: "front" });
+  });
+});
+
+describe("the hold's drain stops once the terminal may no longer be typed into (A4)", () => {
+  /** A write that resolves only when the test lets it. */
+  function gate() {
+    const w: string[] = [];
+    let open: (() => void) | null = null;
+    const write = (d: string) => {
+      w.push(d);
+      return new Promise<void>((r) => (open = r));
+    };
+    const settle = async () => {
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+    };
+    const release = async () => {
+      open?.();
+      open = null;
+      await settle();
+    };
+    return { w, write, settle, release };
+  }
+
+  it("closed into its undo window, or the session ending, while Enter's write is out: the held keys are dropped", async () => {
+    for (const how of ["enter", "text"] as const) {
+      const g = gate();
+      const c = clock();
+      let may = true;
+      const h = createKeyHold(g.write, c.later, c.cancel, HOLD_MAX_MS, () => may);
+      h.take("abc");
+      const done = h.end(how);
+      await g.settle();
+      expect(g.w, how).toEqual([how === "enter" ? "\r" : "abc"]);
+      // typed meanwhile, then the row closes before the next write
+      h.take("def");
+      may = false;
+      await g.release();
+      await g.release();
+      expect(await done, how).toEqual({ ok: true, dropped: true });
+      expect(g.w, how).toEqual([how === "enter" ? "\r" : "abc"]);
+      expect(h.take("x"), how).toBe(false);
+    }
+  });
+
+  it("while it may still be typed into, the drain goes on as before", async () => {
+    const g = gate();
+    const c = clock();
+    const h = createKeyHold(g.write, c.later, c.cancel, HOLD_MAX_MS, () => true);
+    h.take("abc");
+    const done = h.end("enter");
+    await g.settle();
+    await g.release();
+    await g.release();
+    expect(await done).toEqual({ ok: true, dropped: false });
+    expect(g.w).toEqual(["\r", "abc"]);
+  });
+});

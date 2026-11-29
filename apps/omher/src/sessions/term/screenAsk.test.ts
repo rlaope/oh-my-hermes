@@ -366,3 +366,114 @@ describe("a wrapped label is measured in terminal columns (N6)", () => {
     expect(screenMenu(short, "claude")!.options[1]).toEqual({ n: 2, label: "예", note: "설명" });
   });
 });
+
+describe("what a menu is compared by when it is answered (confirm review N2, S2, S3)", () => {
+  /** Claude Code's Bash dialog for `cmd`, as 2.1.x draws it. */
+  const bash = (cmd: string, about: string) => [
+    "─".repeat(70),
+    " Bash command",
+    "",
+    `   ${cmd}`,
+    `   ${about}`,
+    "",
+    " Do you want to proceed?",
+    " ❯ 1. Yes",
+    "   2. Yes, and don't ask again for this command in /work/demo",
+    "   3. No",
+    "",
+    " Esc to cancel",
+  ];
+
+  it("two dialogs with the same question and options but another command are not the same menu", async () => {
+    const ls = screenMenu(bash("ls", "List files"), "claude")!;
+    const rm = screenMenu(bash("rm -rf ~", "Remove the home folder"), "claude")!;
+    expect(ls.title).toBe(rm.title);
+    expect(ls.options).toEqual(rm.options);
+    expect(ls.cursor).toBe(rm.cursor);
+    expect(rm.key).not.toBe(ls.key);
+    expect(rm.shape).not.toBe(ls.shape);
+    // the recorded dialog with only its command changed reads another key and shape too
+    const lines = await screen(fixture("claude-bash-dialog.bin"));
+    const a = screenMenu(lines, "claude")!;
+    const b = screenMenu(lines.map((l) => l.replace("touch probe.txt", "rm -rf ~/work  ")), "claude")!;
+    expect(b.title).toBe(a.title);
+    expect(b.key).not.toBe(a.key);
+    expect(b.shape).not.toBe(a.shape);
+    // the same dialog with the cursor elsewhere is still the same shape
+    const moved = screenMenu(bash("ls", "List files").map((l) => l.replace(" ❯ 1.", "   1.").replace("   3. No", " ❯ 3. No")), "claude")!;
+    expect(moved.cursor).toBe(2);
+    expect(moved.shape).toBe(ls.shape);
+    expect(moved.key).not.toBe(ls.key);
+  });
+
+  it("what follows two spaces after a label is its note, and the once-only test reads it", () => {
+    const q = ["─".repeat(70), " Bash command", "", "   ls", "", " Do you want to proceed?", " ❯ 1. Yes   and don't ask again this session", "   2. No", "", " Esc to cancel"];
+    const m = screenMenu(q, "claude")!;
+    expect(m.options[0]).toEqual({ n: 1, label: "Yes", note: "and don't ask again this session" });
+    expect(onceOnly("approve", m.options[0]!, m.options)).toBe(false);
+    expect(onceOnly("approve", m.options[1]!, m.options)).toBe(true);
+    // a description under it as well: both are kept
+    const two = [...q.slice(0, 7), "      for every command in /work/demo", ...q.slice(7)];
+    expect(screenMenu(two, "claude")!.options[0]).toEqual({ n: 1, label: "Yes", note: "and don't ask again this session for every command in /work/demo" });
+  });
+
+  it("a two-option plan-mode exit (Yes / No, keep planning): none of its options is answered from the card", () => {
+    const plan = [
+      "─".repeat(70),
+      " Ready to code?",
+      "",
+      " Here is Claude's plan:",
+      "  Add the migration, then update the model and its tests.",
+      "",
+      " Would you like to proceed?",
+      "",
+      " ❯ 1. Yes",
+      "   2. No, keep planning",
+      "",
+      " Esc to cancel",
+    ];
+    const a = screenAsk(plan, "claude")!;
+    expect(a.kind).toBe("approve");
+    const m = screenMenu(plan, "claude")!;
+    expect(m.options.map((o) => onceOnly(a.kind, o, m.options))).toEqual([false, false]);
+    expect(m.options.map((o) => onceOnly("question", o, m.options))).toEqual([false, false]);
+    // "stay in plan mode" says the same
+    const stay = [{ label: "Yes", note: "" }, { label: "No, stay in plan mode", note: "" }];
+    expect(stay.map((o) => onceOnly("approve", o, stay))).toEqual([false, false]);
+  });
+});
+
+describe("a plan-mode exit whose options carry no plan word (second pass A5)", () => {
+  const plan = [
+    "─".repeat(70),
+    " Ready to code?",
+    "",
+    " Here is Claude's plan:",
+    "  Add the migration, then update the model and its tests.",
+    "",
+    " Would you like to proceed?",
+    "",
+    " ❯ 1. Yes",
+    "   2. No",
+    "",
+    " Esc to cancel",
+  ];
+
+  it("a question whose title or context mentions a plan has none of its options answered from the card", () => {
+    const a = screenAsk(plan, "claude")!;
+    expect(a.kind).toBe("question");
+    const m = screenMenu(plan, "claude")!;
+    const about = [m.title, ...m.context];
+    expect(m.options.map((o) => onceOnly(a.kind, o, m.options, about))).toEqual([false, false]);
+    // "Ready to code?" alone says it too
+    expect(onceOnly("question", { label: "Yes", note: "" }, [], ["Ready to code?"])).toBe(false);
+  });
+
+  it("a plain question is still answered, a word that only starts like plan is no plan, and approvals are not widened", () => {
+    const q = [{ label: "Postgres", note: "" }, { label: "SQLite", note: "" }];
+    expect(q.map((o) => onceOnly("question", o, q, ["Which database should the app use?"]))).toEqual([true, true]);
+    expect(onceOnly("question", q[0]!, q, ["Which planner view do you want?", "Planet names"])).toBe(true);
+    // an approval about a plan keeps its plain yes and no (it was already strict about lasting options)
+    expect(onceOnly("approve", { label: "Yes", note: "" }, [{ label: "Yes", note: "" }, { label: "No", note: "" }], ["Run the plan step?"])).toBe(true);
+  });
+});

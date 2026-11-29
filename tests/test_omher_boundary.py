@@ -34,22 +34,26 @@ RULES = (
     " row prints, to see whether the program is waiting on a permission or choice dialog,",
     # rule 11: answering a terminal agent's dialog from its Needs-you card (2026-11-28)
     "A click on one of them (or its 1, 2, 3 key while the card has the focus) reads the screen again and acts only when"
-    " the menu there is the one the card showed, with its cursor on the same option;",
+    " the menu there is the one the card showed (the same question, the same options and the same context the card"
+    " shows: the command or file it is about), with its cursor on the same option;",
     "it then sends that terminal only the arrow keys from the cursor's option to the one clicked, in one write, and, once"
     " the screen shows the cursor on the option clicked (within half a second), 150 ms later and only if that menu is"
-    " still on screen with its cursor on the option clicked, Enter;"
+    " still on screen with its cursor on the option clicked and no key of the person's reached that terminal from the"
+    " moment its arrow keys went out, Enter;"
     " otherwise it sends nothing more, and the card reads the menu again and says the answer was not sent.",
     "Dismiss sends Esc where the dialog offers it.",
     "omher sends nothing else for a dialog, never a digit, never without that click, and takes at most one click per 1.2"
     " seconds.",
     "are shown on the card but answered only in the terminal, and a dialog with any such option is an approval as a whole"
-    " (Claude Code's plan-mode exit asks \"Would you like to proceed?\"); an option the card cannot tell is once-only is"
-    " treated the same way.",
+    " (Claude Code's plan-mode exit asks \"Would you like to proceed?\"), and a dialog with an option about planning (a"
+    " plan-mode exit's \"No, keep planning\", whose plain \"Yes\" leaves plan mode) has none of its options answered"
+    " from the card, and neither has a question whose title or what it is about mentions a plan (\"Ready to code?\","
+    " \"Here is Claude's plan\"); an option the card cannot tell is once-only is treated the same way.",
     # rule 11: only a positively once-only option is answered from the card (2026-11-29)
     "Only an option the card recognises as once-only is answered from it: of an approval, a plain yes, no, proceed or"
     " cancel, or one that says it is for this once; of a question, an option that is a plain choice.",
-    "any that mentions accepting, allowing, approving, always, a permission, a conversation, a session, a project or a"
-    " mode, or begins \"Yes, and\" or \"Yes, clear\")",
+    "any that mentions accepting, allowing, approving, always, a permission, a conversation, a session, a project, a"
+    " mode or planning, or begins \"Yes, and\" or \"Yes, clear\")",
     # rule 11: colour edits stay in omher's own record
     "the edits are kept in that same `omher.term` record, one set per app theme (dark, light), and are never written to"
     " another terminal app's settings or theme files.",
@@ -120,7 +124,25 @@ RULES = (
     " inside the same run is not seen.",
     "A request for a Shell row's shell is typed only into the shell's own prompt: it is refused when a program other"
     " than the shell was in front when it came or is in front when it would be typed",
-    "and it waits while that cannot be told, never taking the shell to be alone; on Windows, which has no foreground"
+    # rule 11: the shell itself, told from a program `exec` put in its place (2026-11-29)
+    "the shell itself is in front only when its own process leads the terminal's foreground process group and is at a"
+    " shell's prompt: it runs a shell named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu, pwsh or xonsh, or the program"
+    " omher started it with while its first argument still names that program or a shell (busybox runs whichever"
+    " program that argument names), for an interpreter the script it runs, and was told to run no command (`-c`, `-lc`,"
+    " `--command`), all read from that process's executable and command line, starting nothing, so a shell that `exec`"
+    " replaced with `ssh`, `tmux`, `psql` or `sh -c '…; …'` counts as a program other than the shell and one replaced"
+    " with `zsh` or `bash` as the shell;",
+    # rule 11: the limit of telling a prompt by the foreground group (2026-11-29, second pass A1)
+    "omher tells a shell's prompt from a command it runs only by the terminal's foreground process group, so a shell"
+    " that runs commands in its own group (job control turned off with `set +m` or `unsetopt monitor`, or a shell"
+    " without job control such as elvish) is not told apart from its prompt;",
+    # rule 71: a shell session's probe reads the command line of whatever is in front
+    "and for a shell session (rule 11) the command line of whatever program is in front (each read again while the"
+    " process is new and then at most every 5 seconds);",
+    "and it waits while that cannot be told (the foreground or that program cannot be read, by the watcher, which then"
+    " says so apart from `other`, or by the fresh look), never taking the shell to be alone, and a request that came"
+    " while it could not be told is judged by what is in front when it would be typed; on Windows, which has no"
+    " foreground"
     " process group, any child process of the shell that is no console host counts as a program in front, a background"
     " one too",
     "it counts as seen only where it was not already on screen right before the paste",
@@ -132,6 +154,15 @@ RULES = (
     "it does not press Enter, the card says the prompt was pasted and not submitted, and nothing is retried by itself.",
     "From the paste to the Enter the person's keys in that terminal (and a file dropped on it) are held and then sent"
     " after the Enter in the order typed, once the Enter's write is done, for at most 20 seconds.",
+    # rule 11: a key typed while the hold's own writes are out waits behind them; text goes back only to a prompt seen
+    # the same; a key during the last look before the paste starts over (2026-11-29)
+    "A key typed while one of those writes is out is held as well and sent after it, never ahead of the keys held"
+    " before it, and none is sent once that terminal no longer takes input (closed into its undo window, its program"
+    " replaced, the computer's session ending): the rest is dropped.",
+    "(the same program at the same prompt, no dialog, Claude Code's or Codex's input box found on screen, a Shell row's"
+    " shell itself seen in front by a fresh look) only their text is sent,",
+    "A key the person types while omher's last look at the front before the paste is out (nothing holds keys yet)"
+    " starts the checks over, Send now or not.",
     # rule 11: held keys are never replayed into what is there when the prompt is not submitted (2026-11-29)
     "When the prompt is not submitted they are never sent into what is there then: after a dialog came up, the program"
     " changed, the terminal stopped, something else was written to it or the 20 seconds ran out they are dropped;",
@@ -153,9 +184,10 @@ RULES = (
     " read the last request's outcome there whatever the tool hands on.",
     # rule 11: a prompt the agent reads as a command is flagged, not refused
     "says so on its card, under the prompt and before Allow; it is not refused.",
-    # rule 58: the tail is never waited on
-    "opened without blocking and read only when what was opened is a regular file, so a FIFO put in its place is never"
-    " waited on",
+    # rule 58: the tail is never waited on, and a link swapped in after the look is never followed (2026-11-29)
+    "opened without blocking and, on macOS and Linux, without following a link (`O_NOFOLLOW`), and read only when what"
+    " was opened is a regular file, so a FIFO put in its place is never waited on and a link put there after the look is"
+    " never followed)",
     # a Shell row puts back the CLI it had in front after a restart (2026-11-24): one fixed line, once, never over the person
     "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth writer to a terminal's"
     " pseudo-terminal), the keys that answer a terminal agent's dialog when the person clicks one of its options on its"
@@ -165,7 +197,7 @@ RULES = (
     "a key, paste or dropped file of the person's, a bot's prompt typed there first, or anything but the shell in front"
     " (a CLI the person's rc started, OMH's own auto-resume among them) drops the line, which is then never typed.",
     "and a fresh look at that terminal's foreground (`session_shell_in_front`: only the session id goes out, only whether"
-    " the shell itself is in front comes back) finds the shell itself there,",
+    " the shell itself is in front, or that it cannot be told, comes back) finds the shell itself there,",
     "A Shell row whose Claude Code or Codex had no id yet, and any other Shell row that was running, comes back paused, as"
     " before.",
     "first for the foreground Claude Code process and, only when that has none, for the Claude Code processes under it,"
@@ -2860,8 +2892,12 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         # opened read-only (a non-blocking open for the tail, its handle a regular file), never for writing
         for word in ("fs::write", ".write(true)", ".append(true)", ".create(true)", ".truncate(", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
             self.assertNotIn(word, state, word)
-        self.assertIn("open.custom_flags(libc::O_NONBLOCK);", state)
+        # (S7) the tail's open neither blocks nor follows a link swapped in after the look by path
+        self.assertIn("open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);", state)
         self.assertIn("let meta = f.metadata().ok().filter(|m| m.is_file())?;", state)
+        # (S8) a list run that panics leaves its home free: a drop guard clears `running`
+        self.assertIn("let mut running = Running(Some(home));", state)
+        self.assertIn("memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner).running.remove(home);", state)
         lib = self._read("src-tauri", "src", "lib.rs")
         self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
         # the status file's wait kind is one of two words, and only with `waiting`
@@ -2993,15 +3029,27 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertEqual(answer.count("io.write("), 1)
         for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) return reread(false);",
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
-                       "!onceOnly(now.ask.kind, m.options[pick]!, m.options)",
+                       "!onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])",
                        'await send("\\x1b");', 'await send("\\r");',
-                       "await send(menuKeys(m.cursor, pick, app));",
+                       "const arrows = send(menuKeys(m.cursor, pick, app));\n        typed = t.rev;\n        await arrows;",
                        "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
-                       "if (!same() || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
+                       "typed = t.rev;",
+                       "if (!same() || t.rev !== typed || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
             self.assertIn(needle, answer, needle)
+        # (N2) the menu is compared by what it is about too: its context goes into its shape, and so into its key
+        menu = (UI_SRC / "sessions" / "term" / "screenAsk.ts").read_text(encoding="utf-8")
+        self.assertIn("const shape = [...context, title, ...options.map(", menu)
+        self.assertIn("key: `${shape}\\n@${cursor}`, shape", menu)
+        # (S3) a plan-mode exit has no option answered from the card
+        self.assertIn("if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;", menu)
+        # (A5) a question whose title or context mentions a plan has no option answered from the card; the card's
+        # options are judged by the same title and context
+        self.assertIn("const PLAN_ABOUT = /\\bplan\\b|\\bready to code\\b/i;", menu)
+        self.assertIn("if (!approve && about.some((l) => PLAN_ABOUT.test(l))) return false;", menu)
+        self.assertIn("once: onceOnly(kind, o, m.options, [m.title, ...m.context])", self.ui)
         self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
         # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
-        self.assertLess(answer.index("await send(menuKeys("), answer.index('await send("\\r");'))
+        self.assertLess(answer.index("const arrows = send(menuKeys("), answer.index('await send("\\r");'))
         self.assertIn("export const ANSWER_STEP_MS = 500;", self.ui)
         self.assertIn("export const ANSWER_ENTER_MS = 150;", self.ui)
         self.assertIn("export const ANSWER_GAP_MS = 1_200;", self.ui)
@@ -3025,24 +3073,62 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         hold = deliver.split("export function createKeyHold(", 1)[1].split("\n}\n", 1)[0]
         # Enter, then the held keys only once Enter's write resolved; text replays only safeText's part; the cap drops
         self.assertIn('await write("\\r");', hold)
-        self.assertLess(hold.index('await write("\\r");'), hold.index("return write(held).then("))
-        self.assertIn("const { keep, cut } = safeText(held);", hold)
-        self.assertIn('if (how === "drop") return { ok: true, dropped: !!held };', hold)
+        drain = "for (let held = takeAll(); held; held = takeAll()) {"
+        self.assertLess(hold.index('await write("\\r");'), hold.index(drain))
+        # (N4) the hold takes keys until its last write is done: it ends only after the drain loop
+        self.assertLess(hold.index(drain), hold.rindex("keys = null;"))
+        self.assertIn('const s = cut ? { keep: "", cut: held } : safeText(held);', hold)
+        # (A4) every drain write first asks whether the terminal may still be typed into; the page's says no once it
+        # closed, was replaced or the session is ending
+        self.assertLess(hold.index("if (!open()) {"), hold.index("await write(send);"))
+        self.assertIn("const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();", allowed)
+        self.assertIn("HOLD_MAX_MS, open);", allowed)
+        self.assertIn('if (how === "drop") {', hold)
+        self.assertIn("return { ok: true, dropped: !!held };", hold)
         self.assertNotIn("end(false)", hold)
         # (rule 11) a Shell row's prompt goes only to the shell's own prompt: another program in front when the request
         # came or now refuses it; a fresh look right before the paste and before the Enter; never assumed alone
-        self.assertIn('const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && (!!bound.other || !!now.other);', deliver)
+        self.assertIn('const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && ((!!bound.other && !bound.unsure) || (!!now.other && !now.unsure));', deliver)
         self.assertIn('if (otherInFront(bound, look.front)) return { refuse: "other" };', deliver)
         self.assertIn('if (otherInFront(bound, look.front)) return "other";', deliver)
         self.assertIn('if (f?.other !== false) return { hold: "front" };', deliver)
         self.assertIn('if (step === "enter" && j.bound.agent === SHELL) {', deliver)
         self.assertIn("return !!a.conv && a.conv !== b.conv;", deliver)
+        # (rule 11, N1) the shell itself: its own process leads the group and still runs a shell, by the program omher
+        # started or by a name on the doc's list; what cannot be read is never the shell alone
+        fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
+        names = re.search(r'pub const SHELL_NAMES: \[&str; \d+\] = \[([^\]]*)\];', fg)
+        self.assertIsNotNone(names)
+        listed = [n.strip().strip('"') for n in names.group(1).split(",")]
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("it runs a shell named " + ", ".join(listed[:-1]) + " or " + listed[-1] + ", or the program", doc)
+        self.assertNotIn("elvish", listed)
+        self.assertIn("if argv.iter().skip(1).any(|a| runs_a_command(a)) {\n        return false;", fg)
+        self.assertIn("Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))", fg)
+        self.assertIn("if self.pid != f || !self.argv_ok {\n            return None;", fg)
+        rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn shell_in_front(&self, id: u32) -> Option<bool> {", rs)
+        # (A2) the watcher's "cannot tell" goes out apart from `other`, and the delivery waits on it
+        self.assertIn("let (other, unsure) = (seen.unwrap_or(true), seen.is_none());", rs)
+        self.assertIn('if (unsureNow(bound, look.front)) return { hold: "front" };', deliver)
+        self.assertEqual(rs.count("self.mark_shell(id, argv0.as_ref());"), 2)
+        # a shell session's probe reads the command line of whatever is in front, in the watcher and the fresh look
+        self.assertIn("w.probe.argv_always = shell.is_some();", rs)
+        self.assertIn("probe.argv_always = true;", rs)
         front = self.ui.split("const deliverFront = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("await getShellHost().shellInFront(pty)", front)
         self.assertIn("return alone === null ? {} : { other: !alone };", front)
-        self.assertIn("...(agent === SHELL && act.fgOther ? { other: true } : {})", self.ui)
+        self.assertIn("...(agent === SHELL && act.fgOther ? { other: true, ...(act.fgUnsure ? { unsure: true } : {}) } : {})", self.ui)
         commit = deliver.split("const withhold = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertIn('io.release(j.session, why === "no_echo" ? "text" : "drop")', commit)
+        self.assertIn('io.release(j.session, text ? "text" : "drop")', commit)
+        # (S4, S5) the text goes back only where the same prompt is seen: the box found, a Shell row's shell in front
+        unseen = deliver.split("const unseen = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn('if (look.screen().shown === null) return withhold(j, "no_echo");', unseen)
+        self.assertIn('if (f?.other !== false) return withhold(j, "no_echo");', unseen)
+        self.assertIn('return withhold(j, "no_echo", true);', unseen)
+        self.assertIn('if (step === "no_echo") return unseen(j, look!, rev, waited, before);', deliver)
+        # (S6) a key typed while the last look before the paste is out starts the checks over
+        self.assertIn("if (look && look.rev !== typed) {", deliver)
         # every key goes either to the program or to the hold: onData asks the hold first
         self.assertIn("if (tt.keyHold?.take(d)) return;", self.ui)
         # the restore line is one fixed program name and a checked UUID (fgResume.ts), typed once, never over the

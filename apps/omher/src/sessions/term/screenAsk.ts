@@ -208,7 +208,8 @@ export interface ScreenMenu {
   esc: boolean;
   /** the same menu with the cursor on the same option reads the same key */
   key: string;
-  /** the same menu wherever its cursor is reads the same `shape` */
+  /** the same menu wherever its cursor is reads the same `shape`: its context (what it is about), title and options
+   *  with their notes */
   shape: string;
 }
 
@@ -245,7 +246,7 @@ const MENU_ROWS = 13;
 const MENU_RULE = /^[─━—-]{8,}$/;
 const MARKS = ["❯", "›", "●"];
 
-function optionLine(line: string): { cur: boolean; n: number; label: string } | null {
+function optionLine(line: string): { cur: boolean; n: number; label: string; rest: string } | null {
   let s = line.trim();
   if (s.startsWith("│") || s.startsWith("|")) s = s.slice(1).trimStart();
   let cur = false;
@@ -258,10 +259,12 @@ function optionLine(line: string): { cur: boolean; n: number; label: string } | 
   if (!m) return null;
   let label = m[2]!.trim();
   if (label.endsWith("│") || label.endsWith("|")) label = label.slice(0, -1).trimEnd();
-  // a description set off by more than one space after the name is not the name
-  label = label.split("  ")[0]!.trim();
+  // a description set off by more than one space after the name is not the name, but it is the option's: its note
+  const cut = label.indexOf("  ");
+  const rest = cut < 0 ? "" : label.slice(cut).trim();
+  if (cut >= 0) label = label.slice(0, cut).trim();
   if (!label) return null;
-  return { cur, n: Number(m[1]), label };
+  return { cur, n: Number(m[1]), label, rest };
 }
 
 /** The live numbered menu at the bottom of this screen, or null. Only for Claude Code and Codex. */
@@ -278,7 +281,7 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
       break;
     }
   }
-  const opts: { cur: boolean; n: number; label: string; y: number }[] = [];
+  const opts: { cur: boolean; n: number; label: string; rest: string; y: number }[] = [];
   for (let y = start; y <= last; y++) {
     const o = optionLine(lines[y]!);
     if (o) opts.push({ ...o, y });
@@ -315,8 +318,8 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
       more.push(s);
     }
     // a name that filled the line goes on in the next one (a long "Yes, and …" wraps); else they describe it
-    if (more.length && columns(lines[o.y]!.trimEnd()) + 4 >= width) return { n: o.n, label: `${o.label} ${more.join(" ")}`, note: "" };
-    return { n: o.n, label: o.label, note: more.join(" ") };
+    if (more.length && columns(lines[o.y]!.trimEnd()) + 4 >= width) return { n: o.n, label: `${o.label} ${more.join(" ")}`, note: o.rest };
+    return { n: o.n, label: o.label, note: [o.rest, ...more].filter(Boolean).join(" ") };
   });
   const context: string[] = [];
   for (let y = titleAt - 1; y >= Math.max(0, titleAt - 16); y--) {
@@ -326,7 +329,9 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
     context.unshift(s);
   }
   const cursor = opts.findIndex((o) => o.cur);
-  const shape = [title, ...options.map((o) => `${o.n}. ${o.label}`)].join("\n");
+  // what the dialog is about (the command, the file: its context, as the card shows it), its question and its options
+  // with their notes: two dialogs that ask the same about another command are not the same menu
+  const shape = [...context, title, ...options.map((o) => `${o.n}. ${o.label}${o.note ? ` — ${o.note}` : ""}`)].join("\n");
   const esc = lines.slice(opts[opts.length - 1]!.y + 1, last + 1).some((l) => /\besc\b/i.test(l));
   return { title, context, options, cursor, row: first, esc, key: `${shape}\n@${cursor}`, shape };
 }
@@ -334,10 +339,16 @@ export function screenMenu(lines: readonly string[], agent: string | null | unde
 /** Options that change the agent's own rules, mode or what it may do from then on ("Yes, and always allow access to
  *  …", "Yes, and don't ask again for …", "Yes, allow all edits during this session", "Yes, and auto-accept edits",
  *  "Yes, clear context and auto-accept edits", "Yes, and allow example.com for this conversation", "Yes, and switch to
- *  auto mode"): any that mentions accepting, allowing, approving, always, not asking, a permission, a conversation, a
- *  session, a project or a mode, or that begins "Yes, and" or "Yes, clear". */
+ *  auto mode", "No, keep planning"): any that mentions accepting, allowing, approving, always, not asking, a permission,
+ *  a conversation, a session, a project, a mode or planning, or that begins "Yes, and" or "Yes, clear". */
 const LASTING =
-  /\b(accept|accepts|accepted|auto-accept|allow|allows|approve|approves|always|don['’]t ask|do not ask|never ask|from now on|permission|permissions|conversation|session|project|mode|modes|all edits|switch to|bypass|remember|trust)\b|^\s*yes,\s*(and|clear)\b/i;
+  /\b(accept|accepts|accepted|auto-accept|allow|allows|approve|approves|always|don['’]t ask|do not ask|never ask|from now on|permission|permissions|conversation|session|project|mode|modes|planning|all edits|switch to|bypass|remember|trust)\b|^\s*yes,\s*(and|clear)\b/i;
+/** An option that keeps or leaves plan mode ("No, keep planning", "No, stay in plan mode"): the dialog is Claude Code's
+ *  plan-mode exit, whose plain "Yes" leaves plan mode too, so none of its options is answered from the card. */
+const PLAN = /\b(planning|plan mode)\b/i;
+/** A dialog's title or context that says it is about a plan ("Ready to code?", "Here is Claude's plan:"): a question
+ *  there is Claude Code's plan-mode exit, whose plain "Yes" leaves plan mode. */
+const PLAN_ABOUT = /\bplan\b|\bready to code\b/i;
 /** Options that ask for typed text ("No, and tell Codex what to do differently", "Type something.", "Chat about this",
  *  "Type here to tell Claude what to change"). */
 const TYPED = /\b(tell (claude|codex|me) what|type something|type here|chat about this|something else|other\b)/i;
@@ -350,11 +361,14 @@ const bare = (s: string) => s.replace(/\s+\((?:[a-z]|esc|enter|tab|shift\+tab)\)
 /** Whether option `o` of a `kind` dialog is a once-only choice the Needs-you card may answer (else it is shown and
  *  answered in the terminal). Only an option positively recognised as once-only is: in an approval, a plain yes, no,
  *  proceed or cancel (ONCE); in a question, an option that neither changes the agent's rules nor asks for typed text.
- *  A question menu any of whose options (`all`) changes the agent's rules is an approval as a whole. When unsure: not
- *  answerable. */
-export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">, all: readonly Pick<MenuOption, "label" | "note">[] = []): boolean {
+ *  A question menu any of whose options (`all`) changes the agent's rules is an approval as a whole, and a plan-mode
+ *  exit (an option about planning, or a question whose title or context, `about`, mentions a plan) has no option
+ *  answered from the card. When unsure: not answerable. */
+export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">, all: readonly Pick<MenuOption, "label" | "note">[] = [], about: readonly string[] = []): boolean {
   const lasting = (x: Pick<MenuOption, "label" | "note">) => LASTING.test(bare(x.label)) || LASTING.test(x.note);
+  if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;
   const approve = kind === "approve" || all.some(lasting);
+  if (!approve && about.some((l) => PLAN_ABOUT.test(l))) return false;
   if (approve && ONCE.test(bare(o.label)) && !LASTING.test(o.note) && !TYPED.test(o.note)) return true;
   if (approve || lasting(o) || TYPED.test(`${o.label} ${o.note}`)) return false;
   return true;

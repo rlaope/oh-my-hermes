@@ -49,13 +49,14 @@ All notable changes will be documented here.
   permission dialog or a numbered question, its Needs-you entry now shows the dialog's title, what it is about (the
   command or file) and its options. Click an option, or press 1, 2 or 3 with the entry focused, and omher moves the
   agent's cursor to it with the arrow keys and presses Enter only once the screen shows the cursor there and only
-  while the dialog on screen is still the one the entry showed with its cursor on your choice; if the dialog changed
-  first nothing is sent and the entry shows what is there now, and if a key did not land the entry says the answer was
+  while the dialog on screen is still the one the entry showed (the same command or file, question and options) with
+  its cursor on your choice and you pressed no key in that terminal meanwhile; if the dialog changed first nothing is
+  sent and the entry shows what is there now, and if a key did not land the entry says the answer was
   not sent. Dismiss presses Esc where the dialog offers it. Only a plain yes, no, proceed or cancel (or a question's
   plain choices) is answered from the entry: options that would change the agent's own rules or mode ("always allow",
   "don't ask again", auto-accepting edits, "for this conversation", switching to auto mode) or that need you to type
-  are shown but answered in the terminal, and a dialog with any of them, such as Claude Code's plan-mode exit, counts
-  as an approval. A second click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  are shown but answered in the terminal, and a dialog with any of them counts as an approval; Claude Code's plan-mode
+  exit is answered only in the terminal, its plain "Yes" too. A second click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sessions/term/screenAsk.ts`, `apps/omher/src/sidebar/Needs.tsx`)
 
 - **omher: a bot's allowed prompt lands where it was meant to, or does not land and says why.** Allow once on a
@@ -66,7 +67,9 @@ All notable changes will be documented here.
   prompt, you typed in the last 3 seconds, you are composing text, or the input box is not empty. It goes only into the
   program the request was raised for; if that program has gone (the agent quit to its shell, another one started, it
   moved to another conversation) the card says so and nothing is typed. In a Shell row it goes only to the shell's own
-  prompt: while `ssh`, `psql`, `python` or any other command runs in front it is refused. The prompt is pasted alone,
+  prompt: while `ssh`, `psql`, `python` or any other command runs in front, or has taken the shell's place (`exec ssh
+  host`, `exec tmux`, `exec sh -c '…'`), it is refused, and while omher cannot tell what is there it waits. A shell with
+  job control turned off runs commands where its prompt is, so omher cannot tell them apart. The prompt is pasted alone,
   and Enter follows as its own keystroke only once the paste shows in the input box (text that was on screen before
   does not count); if it never shows, or the terminal changed in between, Enter is not pressed and the card says the
   prompt was pasted but not submitted. Keys you type between the paste and the Enter wait and follow it, in order;

@@ -467,12 +467,13 @@ const FOREGROUND_EVERY: Duration = Duration::from_secs(1);
 /// The page hears `session-fg` `{id, agent, other}` when the agent CLI in the foreground of terminal session `id`
 /// changes: its id (`claude`, `codex`, … the ids of src/ui/AgentIcon.tsx) or null (a shell or any other program), and
 /// whether any program other than the session's own is in front (`other`: a command its shell runs; no name of it is
-/// sent). Nothing is sent while both stay the same; a session starts at null and false, and one that ends goes back
-/// to them (`fg.rs`).
+/// sent), and `unsure`: a shell session whose front could not be read (`other` is true with it, so every reader but a
+/// bot's prompt treats it as a command; that prompt waits on it). Nothing is sent while all stay the same; a session
+/// starts at null, false and false, and one that ends goes back to them (`fg.rs`).
 fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
     let app = app.clone();
-    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent, other| {
-        let _ = app.emit("session-fg", SessionFg { id, agent, other });
+    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent, other, unsure| {
+        let _ = app.emit("session-fg", SessionFg { id, agent, other, unsure });
     });
 }
 
@@ -482,6 +483,7 @@ struct SessionFg {
     id: u32,
     agent: Option<&'static str>,
     other: bool,
+    unsure: bool,
 }
 
 /// A started terminal-panel shell: its session id and the folder it started in.
@@ -978,10 +980,11 @@ async fn agy_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<Str
         .map_err(|e| e.to_string())?
 }
 
-/// Whether the shell of terminal session `id` is itself in its foreground now (a fresh look): a Shell row's restore
-/// line is typed only then (rule 11). The page sends only the session id; only true or false comes back.
+/// Whether the shell of terminal session `id` is itself in its foreground now (a fresh look, [`sessions::Sessions::shell_in_front`]):
+/// a Shell row's restore line and a bot's prompt are typed only then (rule 11). The page sends only the session id;
+/// only true, false or null (it cannot be told) comes back.
 #[tauri::command]
-async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<bool, String> {
+async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Option<bool>, String> {
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || sessions.shell_in_front(id)).await.map_err(|e| e.to_string())
 }
