@@ -1777,6 +1777,7 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
                         forward = forward && out.pipe.push(&back);
                     }
                     forward = forward && out.flow.may_read();
+                    out.hold.room(buf.len());
                     if out.hold.stop.load(Ordering::SeqCst) {
                         break;
                     }
@@ -1878,12 +1879,16 @@ impl Hold {
             return false;
         }
         g.extend_from_slice(b);
-        while g.len() >= crate::keep::OUT_CAP && self.on.load(Ordering::SeqCst) && !self.stop.load(Ordering::SeqCst) {
-            drop(g);
-            thread::sleep(Duration::from_millis(20));
-            g = self.bytes.lock().unwrap();
-        }
         true
+    }
+
+    /// Before a read of up to `n` bytes: while a hold is on, wait until they fit under [`crate::keep::OUT_CAP`], so what
+    /// is held never passes it (the hand-over refuses more) and the program waits on its terminal meanwhile. Without a
+    /// hold, one load and nothing else.
+    fn room(&self, n: usize) {
+        while self.on.load(Ordering::SeqCst) && !self.stop.load(Ordering::SeqCst) && self.bytes.lock().unwrap().len() + n > crate::keep::OUT_CAP {
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn woken(&self) -> bool {

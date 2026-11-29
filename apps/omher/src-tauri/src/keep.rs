@@ -886,7 +886,10 @@ mod imp {
         }
         let (rows, out, fds) = match recv(&conn, ROWS_MAX) {
             Ok((Msg::Kept { v: VERSION, rows }, out, fds)) if check_rows(&rows, out.len(), fds.len()).is_ok() => (rows, out, fds),
-            _ => {
+            other => {
+                // our copies of the masters close before the keeper ends the programs: a copy open anywhere keeps a
+                // program that ends with unread output in its terminal's close (macOS)
+                drop(other);
                 let _ = send(&conn, &encode(&Msg::Stop { v: VERSION }, &[]), &[]);
                 return Vec::new();
             }
@@ -1229,14 +1232,42 @@ mod real {
         s.program_pid(id).unwrap()
     }
 
+    /// The terminal device a descriptor is open on.
+    fn device(fd: std::os::fd::RawFd) -> Option<libc::dev_t> {
+        // SAFETY: fstat into a zeroed stat on the stack
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        (unsafe { libc::fstat(fd, &mut st) } == 0 && st.st_mode & libc::S_IFMT == libc::S_IFCHR).then_some(st.st_rdev)
+    }
+
+    /// What the old omher's exit does to the masters it handed over: this process closes every copy it still has of
+    /// those terminals (the forgotten session's master and its writer's copy, which an exiting omher closes with its
+    /// process). The test process stands in for the old omher but goes on running, and a copy left open would keep each
+    /// terminal open: on macOS a program that ends with output nobody read then waits in the terminal's close for as
+    /// long as any copy is open, which no product path allows (the old omher has exited before the keeper ends anything).
+    fn exit_like_the_old_omher(devices: &[libc::dev_t]) {
+        // SAFETY: getdtablesize has no preconditions
+        let top = unsafe { libc::getdtablesize() };
+        for fd in 3..top {
+            if device(fd).is_some_and(|d| devices.contains(&d)) {
+                // SAFETY: a copy owned by a forgotten session that nothing in this process will touch again
+                unsafe {
+                    libc::close(fd);
+                }
+            }
+        }
+    }
+
     /// Up to the keeper holding `rows` of `old`'s sessions (each a session id and a link id): hold, start the keeper
-    /// process, hand over.
+    /// process, hand over, and let go of this process's copies as the old omher's exit does.
     fn handed(old: &Sessions, home: &Path, hold_ms: u64, rows: &[(u32, String)]) -> Keeper {
         let ids: Vec<u32> = rows.iter().map(|r| r.0).collect();
+        let devices: Vec<libc::dev_t> = ids.iter().filter_map(|id| old.master_of(*id).and_then(|(fd, _)| device(fd))).collect();
+        assert_eq!(devices.len(), ids.len());
         assert_eq!(old.hold(&ids, Duration::from_millis(100)), ids);
         let mut k = Keeper::run(keeper_cmd(home, hold_ms)).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(old.hand_over(&mut k, rows), rows.len(), "the keeper took them");
+        exit_like_the_old_omher(&devices);
         k
     }
 
@@ -1369,16 +1400,18 @@ mod real {
     }
 
     /// Each way the keeper must end what it holds and exit: its time passes, the hand-back fails, a stop, a wrong token,
-    /// another version, a signal of the session's end.
+    /// another version, a signal of the session's end; and its time passing for a program that prints faster than
+    /// anyone reads (`flood`: its 1 MiB fills and the terminal's own buffer after it, so it is always ended with
+    /// output nobody read, the case where any copy of its master left open would keep it in its terminal's close).
     #[test]
     fn a_keeper_never_leaves_a_program_behind() {
-        let cases: [(&str, u64); 6] = [("time", 1500), ("dropped", 30_000), ("stop", 30_000), ("token", 30_000), ("version", 30_000), ("signal", 30_000)];
+        let cases: [(&str, u64); 7] = [("time", 1500), ("flood", 1500), ("dropped", 30_000), ("stop", 30_000), ("token", 30_000), ("version", 30_000), ("signal", 30_000)];
         for (case, hold_ms) in cases {
             let home = home();
             let old = Sessions::new();
             let a = Arc::new(Seen::default());
-            let id = start(&old, COUNTER, &a);
-            assert!(until(Duration::from_secs(5), || !numbers(&a.bytes.lock().unwrap()).is_empty()));
+            let id = start(&old, if case == "flood" { "exec /usr/bin/yes" } else { COUNTER }, &a);
+            assert!(until(Duration::from_secs(5), || !a.bytes.lock().unwrap().is_empty()));
             let pid = pid_of(&old, id);
             let mut k = handed(&old, &home, hold_ms, &[(id, "abcdefgh23".into())]);
             let sock = dir(&home).join(SOCKET);
@@ -1391,7 +1424,7 @@ mod real {
                 c
             };
             match case {
-                "time" => {}
+                "time" | "flood" => {}
                 "dropped" => {
                     // takes the rows and goes away without confirming
                     let c = ask(Msg::Take { v: VERSION, token: token.clone() });
