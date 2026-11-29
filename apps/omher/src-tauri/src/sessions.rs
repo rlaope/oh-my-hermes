@@ -1210,6 +1210,17 @@ impl Sessions {
         crate::fg::agy_conversation(fg, user_home)
     }
 
+    /// The executables of session `id`'s foreground process tree ([`crate::fg::front_programs`]), for file links
+    /// (file_links.rs, rule 59); `None` once the session ended, or when that tree cannot be read whole.
+    pub fn front_programs(&self, id: u32) -> Option<Vec<String>> {
+        let fg = {
+            let g = self.live.lock().unwrap();
+            let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
+            l.foreground()?
+        };
+        crate::fg::front_programs(fg)
+    }
+
     /// Whether the shell of session `id` is itself in its terminal's foreground now, nothing it started in front and
     /// nothing in its place (a fresh look, not the last `session-fg`): unix, the pseudo-terminal's foreground process
     /// group is led by the shell's own process and that process still runs a shell (`exec ssh host` keeps the pid and
