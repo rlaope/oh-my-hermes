@@ -7181,6 +7181,17 @@ BOT_TARGET_MAX, BOT_NAME_MAX, BOT_MESSAGE_MAX, BOT_EXPECT_MAX, BOT_REPLY_MAX = 2
 BOT_ACKED_MAX = 64  # deliveries a chat waits on at once, as the bridge keeps them
 BOT_SENT_MAX = 256  # a bot's own acked deliveries kept as proof of its teammate messages
 BOT_PROOF_ROWS = 256  # newest message_agent tool rows read from a sender's own Bot Chat, among its newest PANEL_WINDOW rows
+# A bot's Bot Chat in its state.db: the session titled Bot Chat and the sessions it continues after a compression, as
+# Hermes' lineage walks them (persistence/sqlite/conversation/_store/sessions.py `_LINEAGE_CTE_SQL` ancestors, with
+# sql_common.py `_non_continuation_child_sql`): compression carries the title to the newest session and clears it on
+# the ones before (agent/conversation_compression.py `_carry_session_state_to_child`), which hold the older acks.
+_MARKER = "COALESCE(json_extract(CASE WHEN json_valid(child.model_config) THEN child.model_config ELSE json_object() END, '$.{}'), '')"
+BOT_CHAT_LINEAGE = (
+    "WITH RECURSIVE chat(id) AS (SELECT id FROM sessions WHERE title = ? UNION SELECT parent.id FROM chat"
+    " JOIN sessions child ON child.id = chat.id JOIN sessions parent ON parent.id = child.parent_session_id"
+    " WHERE parent.end_reason = 'compression'"
+    + "".join(f" AND {_MARKER.format(m)} != parent.id" for m in ("_branched_from", "_delegate_from", "_reset_from"))
+    + " AND COALESCE(child.source, '') != 'tool') ")
 BOT_RECEIPT_TRIES = 8  # receipt reads for one pending teammate message before the stored row decides
 BOT_RECEIPTS_OPEN = 32  # receipts read for a chat read back (its newest teammate messages)
 BOT_NO_REPLY = "[no reply needed]"  # tools/bot_mode_probe.py NO_REPLY_MARKER
@@ -7433,11 +7444,13 @@ def _delivery_outcome(output, delivery_id: str, state: str) -> dict:
     delivery, ``state`` (how its process ended) decides: status "" (it came back, how is the bot's to say) only for a
     process that ended normally, whose reply was cut short or came as text (a relay's); "failed" for any other end (a
     waiter that gave up, a runner that crashed or was stopped, an end not known). A fan-out's joined outcome naming
-    this delivery came back too: how each teammate did is the bot's to say."""
+    this delivery (tools/bot_mode_dm_coordination.py `run_fan_out`: `replies`, and `settled` of `of` entries) came back
+    when any entry settled, how each teammate did being the bot's to say; "failed" when none did."""
     data = _runner_json(output)
     replies = data.get("replies") if data else None
     if isinstance(replies, list) and any(isinstance(r, dict) and r.get("delivery_id") == delivery_id for r in replies):
-        return {"delivery_id": delivery_id, "status": ""}
+        settled = data.get("settled")
+        return {"delivery_id": delivery_id, "status": "failed" if type(settled) is int and settled == 0 else ""}
     status = data.get("status") if data else None
     if not data or data.get("delivery_id") != delivery_id or not isinstance(status, str) or not DELIVERY_STATUS.fullmatch(status):
         return {"delivery_id": delivery_id, "status": "" if state == "ok" else "failed"}
@@ -7545,8 +7558,9 @@ def delivery_sender(profile_dir: Path, delivery_id: str, bots: dict[str, str],
 
 def sent_deliveries(profile_dir: Path) -> dict[str, str]:
     """The deliveries a bot's own stored Bot Chat acked (rule 57), delivery id -> whom it was to (`ack_targets`): its
-    newest BOT_PROOF_ROWS `message_agent` tool rows in a session titled Bot Chat, among its newest PANEL_WINDOW rows,
-    from its own state.db opened read-only. {} when that cannot be read."""
+    newest BOT_PROOF_ROWS `message_agent` tool rows of its Bot Chat (the session titled Bot Chat and the ones it
+    continues after a compression, BOT_CHAT_LINEAGE), among its newest PANEL_WINDOW rows, from its own state.db opened
+    read-only. {} when that cannot be read."""
     import sqlite3
     db = Path(profile_dir) / "state.db"
     if not db.is_file():
@@ -7556,9 +7570,9 @@ def sent_deliveries(profile_dir: Path) -> dict[str, str]:
         try:
             top = con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
             rows = con.execute(
-                "SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id"
-                " WHERE m.id > ? AND m.role = 'tool' AND m.tool_name = ? AND s.title = ? ORDER BY m.id DESC LIMIT ?",
-                (top - PANEL_WINDOW, BOT_TOOL, BOT_CHAT_TITLE, BOT_PROOF_ROWS)).fetchall()
+                BOT_CHAT_LINEAGE + "SELECT m.content FROM messages m WHERE m.session_id IN (SELECT id FROM chat)"
+                " AND m.id > ? AND m.role = 'tool' AND m.tool_name = ? ORDER BY m.id DESC LIMIT ?",
+                (BOT_CHAT_TITLE, top - PANEL_WINDOW, BOT_TOOL, BOT_PROOF_ROWS)).fetchall()
         finally:
             con.close()
     except sqlite3.Error:

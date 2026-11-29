@@ -98,17 +98,23 @@ LEAKS = ("bot_mode_dm.py", "--run-delivery", "/opt/hermes", "C:/hermes", "/tmp/h
          "INTERNAL NOTIFICATION", "Durably queued", "IMPORTANT", "runtime/", "bot_live_delivery")
 
 
-def state_db(home: Path, results: list[str], title: str = "Bot Chat") -> None:
-    """A bot's own state.db holding its Bot Chat's `message_agent` tool rows (the columns sent_deliveries reads)."""
+def state_db(home: Path, results: list[str], title: str | None = "Bot Chat", *, sessions: list[dict] | None = None) -> None:
+    """A bot's own state.db holding `message_agent` tool rows, in the columns sent_deliveries reads: by default one
+    session titled ``title``; ``sessions`` lists each session (id, title, parent, end_reason, model_config, source) with
+    its own ``results``, oldest first, as Hermes' compression leaves them."""
     home.mkdir(parents=True, exist_ok=True)
     con = sqlite3.connect(home / "state.db")
-    con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT)")
+    con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, parent_session_id TEXT,"
+                " end_reason TEXT, model_config TEXT)")
     con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT,"
                 " tool_call_id TEXT, tool_name TEXT, timestamp REAL)")
-    con.execute("INSERT INTO sessions VALUES ('local-s1', 'tui', ?)", (title,))
-    for k, result in enumerate(results):
-        con.execute("INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)"
-                    " VALUES ('local-s1', 'tool', ?, ?, 'message_agent', ?)", (result, f"toolu_{k}", 100.0 + k))
+    for k, row in enumerate(sessions or [{"id": "local-s1", "title": title, "results": results}]):
+        con.execute("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)",
+                    (row["id"], row.get("source", "tui"), row.get("title"), row.get("parent"), row.get("end_reason"),
+                     row.get("model_config")))
+        for j, result in enumerate(row.get("results", [])):
+            con.execute("INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)"
+                        " VALUES (?, 'tool', ?, ?, 'message_agent', ?)", (row["id"], result, f"toolu_{k}_{j}", 100.0 + j))
     con.commit()
     con.close()
 
@@ -195,6 +201,13 @@ class Wake(unittest.TestCase):
         for end in ("exited (exit code 1)", "completed normally (exit code 0)"):
             self.assertEqual(ob.wake_parts(wake_text(output=joined, end=end), {PROC: DID})[0],
                              [{"delivery_id": DID, "status": ""}])
+        # no entry settled (`settled` counts the entries whose status is settled): it failed
+        none = {"outcome": "@scout never answered: busy. Do not resend blindly. @atlas never answered within the wait: "
+                "it has not finished.", "settled": 0, "of": 2,
+                "replies": [{"to": "@scout", "delivery_id": DID, "status": "failed", "error": "busy"},
+                            {"to": "@atlas", "delivery_id": DID2, "status": "pending", "detail": "x"}]}
+        self.assertEqual(ob.wake_parts(wake_text(output=none, end="exited (exit code 1)"), {PROC: DID})[0],
+                         [{"delivery_id": DID, "status": "failed"}])
 
     def test_a_head_that_says_exit_code_none_is_read(self):
         # format_process_notification writes `exit code None` when the exit code is not known
@@ -541,6 +554,30 @@ class History(unittest.TestCase):
         (home / "state.db").unlink()
         state_db(home, [ACK], title="Research")
         self.assertEqual(bridge._senders(conn, rows, bots, {}), {})
+
+    def test_a_compressed_bot_chats_earlier_sessions_still_prove_their_acks(self):
+        # agent/conversation_compression.py `_carry_session_state_to_child`: the title moves to the new session and is
+        # cleared on the one it continues; Hermes walks that lineage (`_LINEAGE_CTE_SQL`)
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        other = json.dumps({**json.loads(ACK), "delivery_id": DID2})
+        state_db(home, [], sessions=[
+            {"id": "s1", "title": None, "end_reason": "compression", "results": [ACK]},
+            {"id": "s2", "title": None, "parent": "s1", "end_reason": "compression"},
+            {"id": "s3", "title": "Bot Chat", "parent": "s2", "results": [other]}])
+        self.assertEqual(ob.sent_deliveries(home), {DID: "@scout", DID2: "@scout"})
+        # not a fork of a compressed session, a subagent's run, a tool session or a chat the bot titled itself
+        for fork in ({"model_config": json.dumps({"_branched_from": "s1"})},
+                     {"model_config": json.dumps({"_delegate_from": "s1"})}, {"source": "tool"}):
+            (home / "state.db").unlink()
+            state_db(home, [], sessions=[{"id": "s1", "title": None, "end_reason": "compression", "results": [ACK]},
+                                         {"id": "s3", "title": "Bot Chat", "parent": "s1", **fork}])
+            self.assertEqual(ob.sent_deliveries(home), {}, fork)
+        (home / "state.db").unlink()
+        state_db(home, [], sessions=[{"id": "s1", "title": "Research", "end_reason": "compression", "results": [ACK]},
+                                     {"id": "s3", "title": "Bot Chat #2", "parent": "s1", "results": [ACK]}])
+        self.assertEqual(ob.sent_deliveries(home), {})
 
     def test_a_cron_jobs_report_stays_as_main_shows_it(self):
         rows = [{"role": "user", "content": CRON, "display_kind": "internal_notification", "message_id": f"bot:{DID}",

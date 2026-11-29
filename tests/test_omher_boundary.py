@@ -69,8 +69,11 @@ RULES = (
     "and the sending bot's state.db for that proof are the Hermes files read here; the receipt through the bridge's"
     " fixed-path reader (never through a link, a regular file inside that profile, bounded in size),",
     "When the output is not the delivery runner's JSON for that delivery, the status is empty (it came back, the bot"
-    " says how) only when its process ended normally or the output is a fan-out's joined outcome naming that delivery,"
-    " and `failed` for any other end",
+    " says how) only when its process ended normally or the output is a fan-out's joined outcome naming that delivery"
+    " in which some entry settled, and `failed` for any other end or a joined outcome in which none did",
+    "read back, a `message_agent` tool row of that bot's Bot Chat (the session titled Bot Chat and the sessions it"
+    " continues after a compression, which Hermes leaves untitled, followed as Hermes follows that lineage and never into"
+    " a fork, a subagent's run or a session the bot titled itself) in its own state.db, opened read-only,",
     "never Hermes' outcome sentence, which is written for the bot.",
     "`partial` when a message to several bots was not sent to some of them, read from every entry of the fan-out",
     "Hermes sends a turn's start again on a reconnect or a second socket; the bridge reads each admission's start once.",
@@ -5324,6 +5327,8 @@ class BotMessagesShowWhatTheBotsDid(unittest.TestCase):
         self.assertIn("data.get('delivery_id') != delivery_id", outcome)
         # an output it cannot read came back only from a process that ended normally; any other end failed
         self.assertIn("return {'delivery_id': delivery_id, 'status': '' if state == 'ok' else 'failed'}", outcome)
+        self.assertIn("return {'delivery_id': delivery_id, 'status': 'failed' if type(settled) is int and settled == 0 else ''}",
+                      outcome)
         self.assertIn("|None|", self._pattern("PROCESS_HEAD"))
         # live: the process is kept per chat when the step ends and never sent; the wake reads that chat's acks
         main = self._body("_main_event")
@@ -5425,8 +5430,15 @@ class BotMessagesShowWhatTheBotsDid(unittest.TestCase):
         # the proof: the sending bot's own state.db, read-only, its Bot Chat's message_agent tool rows, bounded
         sent = self._body("sent_deliveries")
         self.assertIn("con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)", sent)
-        self.assertIn("WHERE m.id > ? AND m.role = 'tool' AND m.tool_name = ? AND s.title = ? ORDER BY m.id DESC LIMIT ?\"", sent)
-        self.assertIn("(top - PANEL_WINDOW, BOT_TOOL, BOT_CHAT_TITLE, BOT_PROOF_ROWS)", sent)
+        self.assertIn("BOT_CHAT_LINEAGE + \"SELECT m.content FROM messages m WHERE m.session_id IN (SELECT id FROM chat) AND"
+                      " m.id > ? AND m.role = 'tool' AND m.tool_name = ? ORDER BY m.id DESC LIMIT ?\"", sent)
+        self.assertIn("(BOT_CHAT_TITLE, top - PANEL_WINDOW, BOT_TOOL, BOT_PROOF_ROWS)", sent)
+        # the Bot Chat is the session titled so and the ones it continues after a compression, never a fork
+        lineage = self.src[self.src.index("BOT_CHAT_LINEAGE = ("):self.src.index("def _bot_text")]
+        self.assertIn("SELECT id FROM sessions WHERE title = ? UNION SELECT parent.id FROM chat", lineage)
+        self.assertIn("WHERE parent.end_reason = 'compression'", lineage)
+        for marker in ("_branched_from", "_delegate_from", "_reset_from", "COALESCE(child.source, '') != 'tool'"):
+            self.assertIn(marker, lineage)
         users = {f for f, fn in self.fns.items() for n in ast.walk(fn)
                  if isinstance(n, ast.Name) and n.id == "sent_deliveries" and f != "sent_deliveries"}
         self.assertEqual(users, {"proven_senders"})
