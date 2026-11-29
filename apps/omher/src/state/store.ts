@@ -65,6 +65,8 @@ import type {
   PlanItem,
   Msg,
   LostTurn,
+  BotIncoming,
+  ProcessDone,
 } from "../lib/protocol";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
@@ -320,6 +322,48 @@ export type ThreadRouteItem = {
   done?: "sent" | "kept";
   error?: string;
 };
+/** A bot's message to a teammate (`message_agent`, BOUNDARY rule 59), as a card under its step: whom to (`target` as
+ *  the bot wrote it, `targetBot` the profile when it is one of this computer's bots), what it says and what it expects
+ *  back. `ack` is Hermes' status when the call returned (`queued`; `failed` when nothing was sent, with Hermes' short
+ *  `reason`; `ambiguous` when it may not have been delivered), `noWake` an ack after which no completion can wake the
+ *  sender, `failed` a step that ended in error, `result` the delivery's outcome once its wake came (or the history said
+ *  it; status "" when it came back in a shape the bridge does not read). */
+export type BotAskItem = {
+  kind: "botAsk";
+  id: string;
+  ts: number;
+  target: string;
+  targetBot?: string;
+  message: string;
+  expectsReply: boolean;
+  expecting?: string;
+  delivery?: string;
+  ack?: string;
+  reason?: string;
+  noWake?: boolean;
+  failed?: boolean;
+  result?: { status: string; reply?: string; reason?: string };
+};
+/** Where the wake of a bot's delivery came in (rule 59): one quiet line ("<Target> answered") before the bot's
+ *  follow-up answer, never the notification's text. */
+export type BotReplyItem = { kind: "botReply"; id: string; ts: number; delivery: string; status: string; target?: string; targetBot?: string };
+/** A teammate's message to this bot (rule 59): drawn as a message from that bot, never as the person's. */
+export type BotInItem = {
+  kind: "botIn";
+  id: string;
+  ts: number;
+  delivery: string;
+  fromName: string;
+  fromHandle: string;
+  fromBot?: string;
+  text: string;
+  expectsReply: boolean;
+  expecting?: string;
+};
+/** Background processes of the bot finished (rule 59): one quiet line, never a command or an output. */
+export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number } & ProcessDone;
+const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone"]);
+
 export type ChatItem =
   | MessageItem
   | ActivityItem
@@ -331,8 +375,122 @@ export type ChatItem =
   | SystemItem
   | BriefNoticeItem
   | ThreadLinkItem
-  | ThreadRouteItem;
+  | ThreadRouteItem
+  | BotAskItem
+  | BotReplyItem
+  | BotInItem
+  | ProcessDoneItem;
 export type TimelineItem = ChatItem;
+
+/** The chat key of the bot a teammate message names (`ref`, a profile as the bridge that read it knows it), when that
+ *  bot is in the sidebar's list of bots: a bot on another computer names its own computer's profiles, so they are
+ *  read under the same `<peer>:` as the chat (rule 31). null for a bot omher does not have. */
+export function teammateKey(bots: Bot[], chatBot: string, ref?: string): string | null {
+  if (!ref) return null;
+  const peer = bots.find((b) => b.name === chatBot)?.host?.peer;
+  const key = peer ? `${peer}:${ref}` : ref;
+  return bots.some((b) => b.name === key) ? key : null;
+}
+
+/** `uncertain`: it may not have been delivered; `partial`: some of the bots it was to did not get it; `noWake`: sent,
+ *  and no reply will come back to wake the sender; `back`: the wake came in a shape the bridge does not read (the bot's
+ *  own answer after it says how it went). */
+export type BotAskState = "sent" | "working" | "answered" | "failed" | "expired" | "uncertain" | "partial" | "noWake" | "back";
+/** Hermes' delivery statuses that mean the teammate had not answered when the wait ended (tools/bot_mode_dm_outcome.py). */
+const DELIVERY_NOT_YET = new Set(["queued", "claimed", "pending"]);
+/** How near the teammate's turn starts to the moment its chat took the message, for that turn to be the one answering it. */
+const ASK_TURN_SLACK_MS = 5_000;
+
+/** How a bot's message to a teammate stands: by its delivery's outcome once that came; failed when nothing was sent
+ *  or the call itself failed; uncertain when Hermes cannot say it was delivered; noWake when no reply can come back;
+ *  working while the teammate's own main chat (`target`, when omher has that bot) runs the turn that began when this
+ *  delivery reached it (never a later turn, such as one the person started there); sent until then. */
+export function botAskState(it: BotAskItem, target?: Chat): BotAskState {
+  if (it.result) {
+    const s = it.result.status;
+    return s === "settled" ? "answered" : s === "" ? "back" : s === "ambiguous" ? "uncertain" : DELIVERY_NOT_YET.has(s) ? "expired" : "failed";
+  }
+  // Hermes' word on the send first: a result that may have been delivered is also a failed step (it holds an `error`)
+  if (it.ack === "failed") return "failed";
+  if (it.ack === "ambiguous") return "uncertain";
+  if (it.ack === "partial") return "partial";
+  if (it.failed) return "failed";
+  if (it.noWake) return "noWake";
+  const reached = it.delivery ? target?.items.find((i): i is BotInItem => i.kind === "botIn" && i.delivery === it.delivery) : undefined;
+  if (reached && target?.turn && Math.abs(target.turn.startedAt - reached.ts * 1000) <= ASK_TURN_SLACK_MS) return "working";
+  return "sent";
+}
+
+/** A history row that is no message (rule 59) as its timeline item, or null when the bridge's row is not one. */
+function teammateItem(m: Msg): ChatItem | null {
+  if (m.kind === "bot_ask" && m.bot_ask) {
+    const a = m.bot_ask;
+    return {
+      kind: "botAsk",
+      id: m.id,
+      ts: m.ts,
+      target: a.target,
+      ...(a.target_bot ? { targetBot: a.target_bot } : {}),
+      message: a.message,
+      expectsReply: a.expects_reply !== false,
+      ...(a.expecting ? { expecting: a.expecting } : {}),
+      ...(a.delivery_id ? { delivery: a.delivery_id } : {}),
+      ...(a.status && !a.final ? { ack: a.status } : {}),
+      ...(a.reason && !a.final ? { reason: a.reason } : {}),
+      ...(a.wake === false ? { noWake: true } : {}),
+      ...(a.final ? { result: { status: a.status ?? "", ...(a.reply ? { reply: a.reply } : {}), ...(a.reason ? { reason: a.reason } : {}) } } : {}),
+    };
+  }
+  if (m.kind === "bot_reply" && m.bot_reply) {
+    const r = m.bot_reply;
+    return {
+      kind: "botReply",
+      id: m.id,
+      ts: m.ts,
+      delivery: r.delivery_id,
+      status: r.status,
+      ...(r.target ? { target: r.target } : {}),
+      ...(r.target_bot ? { targetBot: r.target_bot } : {}),
+    };
+  }
+  if (m.kind === "bot_in" && m.bot_in) return botInItem(m.id, m.ts, m.bot_in);
+  if (m.kind === "process_done" && m.process_done) return processDoneItem(m.id, m.ts, m.process_done);
+  return null;
+}
+
+function processDoneItem(id: string, ts: number, d: ProcessDone): ProcessDoneItem {
+  return {
+    kind: "processDone",
+    id,
+    ts,
+    state: d.state,
+    ...(typeof d.exit === "number" ? { exit: d.exit } : {}),
+    ...(d.subagent ? { subagent: true } : {}),
+    ...(typeof d.count === "number" && d.count > 1 ? { count: d.count, failed: typeof d.failed === "number" ? d.failed : 0 } : {}),
+  };
+}
+
+function botInItem(id: string, ts: number, b: BotIncoming): BotInItem {
+  return {
+    kind: "botIn",
+    id,
+    ts,
+    delivery: b.delivery_id,
+    fromName: b.from_name,
+    fromHandle: b.from_handle,
+    ...(b.from_bot ? { fromBot: b.from_bot } : {}),
+    text: b.text,
+    expectsReply: b.expects_reply !== false,
+    ...(b.expecting ? { expecting: b.expecting } : {}),
+  };
+}
+
+/** `item` at the running answer's place (answerSlot), unless the chat already has an item of that id. */
+function withItemAtSlot(c: Chat, item: ChatItem): Chat {
+  if (c.items.some((i) => i.id === item.id)) return c;
+  const slot = answerSlot(c);
+  return withItems(c, [...c.items.slice(0, slot), item, ...c.items.slice(slot)]);
+}
 
 export interface Chat {
   /** user / assistant / activity / approval / clarify / routine rows in arrival order. */
@@ -481,6 +639,7 @@ const VERBS: Record<string, Key> = {
   skill_view: "live.usingSkill",
   skill_use: "live.usingSkill",
   browser_cdp: "live.br.cdp",
+  message_agent: "live.messaging",
 };
 
 /** "<Verb> <detail>" for a tool call, the verb in the current language; unknown tools keep their own name. A
@@ -954,7 +1113,10 @@ const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord
 
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
-function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
+function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
+  // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
+  // take their place among the messages and nothing else below reads them
+  const res = opened.messages.some((m) => m.kind) ? { ...opened, messages: opened.messages.filter((m) => !m.kind) } : opened;
   const server: MessageItem[] = res.messages.map((m) => ({
     kind: m.role,
     id: m.id,
@@ -976,11 +1138,24 @@ function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, 
   const lastUser = [...server].reverse().find((m) => m.kind === "user" && !m.waiting);
   if (res.running && lastUser && lastUser.readAt === undefined) lastUser.readAt = 0;
   const ids = new Set(server.map((m) => m.id));
+  const teammates = new Map<string, ChatItem>();
+  for (const m of opened.messages) {
+    const it = m.kind ? teammateItem(m) : null;
+    if (it) teammates.set(m.id, it);
+  }
+  let k = 0;
+  const serverAll: ChatItem[] = opened.messages.flatMap((m): ChatItem[] => {
+    if (!m.kind) return [server[k++]];
+    const it = teammates.get(m.id);
+    return it ? [it] : [];
+  });
   // the transcript's last row: a row still in Hermes' queue (`waiting`) is not part of it and says nothing about
   // which local rows the transcript already holds
   const transcript = server.filter((m) => !(m.kind === "user" && m.waiting));
   const lastServerTs = transcript.length ? transcript[transcript.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
+    // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
+    if (TEAMMATE_KINDS.has(i.kind)) return !teammates.has(i.id) && i.ts >= lastServerTs;
     if (i.kind !== "user" && i.kind !== "assistant") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
     if (ids.has(i.id)) {
@@ -1011,7 +1186,7 @@ function applyOpened(chat: Chat, res: ChatOpenResult, now: number, bot: string, 
     return i.ts >= lastServerTs;
   });
   let next: Chat = {
-    ...withItems(chat, mergeByTs(server, keep)),
+    ...withItems(chat, mergeByTs(serverAll, keep)),
     model: res.model,
     provider: res.provider,
     reasoning: res.reasoning,
@@ -1272,7 +1447,22 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // an ask is a tool call too, and the words just before it are what the person has to read to answer:
         // keep them before the cut takes them (they show right above the card, see clarify.request)
         const ask = ev.name === "clarify";
-        return patchTurn(c, (t) => ({
+        // a message to a teammate (rule 59): its card goes under the step, where the turn's answer will land
+        const a = ev.bot_ask;
+        const card: BotAskItem | null =
+          a && typeof a.target === "string" && typeof a.message === "string"
+            ? {
+                kind: "botAsk",
+                id: `botask-${ev.tool_id}`,
+                ts: now / 1000,
+                target: a.target,
+                ...(a.target_bot ? { targetBot: a.target_bot } : {}),
+                message: a.message,
+                expectsReply: a.expects_reply !== false,
+                ...(a.expecting ? { expecting: a.expecting } : {}),
+              }
+            : null;
+        const stepped = patchTurn(c, (t) => ({
           ...t,
           status: activityText(ev.name, ev.detail, ev.action),
           ...(ask ? { askNote: hideSplitBlocks(t.streaming.slice(t.cut ?? 0).trim()) } : {}),
@@ -1290,19 +1480,73 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
             },
           ],
         }));
+        return card && stepped.turn ? withItemAtSlot(stepped, card) : stepped;
       });
     case "tool.end":
       // a tool step ended: Hermes hands what was steered in to the model with its result
       return touchChat(state, bot, (c0) => {
         const c = c0.steeredUnread ? consumeSteers({ ...c0, steeredUnread: undefined }, c0.steeredUnread) : c0;
-        if (!c.turn?.steps.some((s) => s.id === ev.tool_id)) return lateStepEnd(c, ev, now);
+        // a teammate card's call that ended in error (rule 59)
+        const id = `botask-${ev.tool_id}`;
+        const marked = (x: Chat) =>
+          ev.ok || !x.items.some((i) => i.id === id) ? x : withItems(x, x.items.map((i) => (i.kind === "botAsk" && i.id === id ? { ...i, failed: true } : i)));
+        if (!c.turn?.steps.some((s) => s.id === ev.tool_id)) return marked(lateStepEnd(c, ev, now));
         const err = stepError(ev);
-        const next = patchTurn(c, (t) => ({
-          ...t,
-          steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok, ...err } : s)),
-        }));
+        const next = marked(
+          patchTurn(c, (t) => ({
+            ...t,
+            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok, ...err } : s)),
+          })),
+        );
         return err.error ? keptErrors(next) : next;
       });
+    case "bot.sent":
+      // a teammate card's call returned (rule 59): its delivery's id and Hermes' word on it
+      return touchChat(state, bot, (c) => {
+        const id = `botask-${ev.tool_id}`;
+        if (!c.items.some((i) => i.id === id)) return c;
+        return withItems(
+          c,
+          c.items.map((i) =>
+            i.kind === "botAsk" && i.id === id
+              ? { ...i, ...(ev.id ? { delivery: ev.id } : {}), ...(ev.status ? { ack: ev.status } : {}), ...(ev.reason ? { reason: ev.reason } : {}), ...(ev.wake === false ? { noWake: true } : {}) }
+              : i,
+          ),
+        );
+      });
+    case "bot.reply":
+      // a bot's message to a teammate came back (rule 59): its card takes the outcome, and where the wake came in a
+      // quiet line says so; the turn it wakes starts right after
+      return touchChat(state, bot, (c) => {
+        const result = { status: ev.status, ...(ev.reply ? { reply: ev.reply } : {}), ...(ev.reason ? { reason: ev.reason } : {}) };
+        const card = c.items.find((i): i is BotAskItem => i.kind === "botAsk" && i.delivery === ev.delivery_id);
+        // the first word on a delivery stands (the bridge sends one; a replayed frame changes nothing)
+        const answered = card && !card.result ? withItems(c, c.items.map((i) => (i === card ? { ...card, result } : i))) : c;
+        const line: BotReplyItem = {
+          kind: "botReply",
+          id: `botreply-${ev.delivery_id}`,
+          ts: now / 1000,
+          delivery: ev.delivery_id,
+          status: ev.status,
+          ...(card ? { target: card.target, ...(card.targetBot ? { targetBot: card.targetBot } : {}) } : {}),
+        };
+        return withItemAtSlot(answered, line);
+      });
+    case "bot.incoming":
+      // a teammate's message reached this bot (rule 59): a message from that bot, before the turn that answers it; sent
+      // again with `from_bot` once the sending bot's own ack proves it, which only names the bot on the one drawn
+      return touchChat(state, bot, (c) => {
+        if (typeof ev.delivery_id !== "string" || typeof ev.text !== "string") return c;
+        const id = `botin-${ev.delivery_id}${ev.retry ? "-retry" : ""}`;
+        const drawn = c.items.find((i): i is BotInItem => i.kind === "botIn" && i.id === id);
+        if (!drawn) return withItemAtSlot(c, botInItem(id, now / 1000, ev));
+        return ev.from_bot && !drawn.fromBot ? withItems(c, c.items.map((i) => (i === drawn ? { ...drawn, fromBot: ev.from_bot } : i))) : c;
+      });
+    case "process.done":
+      // another background process of the bot finished (rule 59): one quiet line before the turn it wakes
+      return touchChat(state, bot, (c) =>
+        withItemAtSlot(c, processDoneItem(typeof ev.id === "string" && ev.id ? ev.id : `procdone-${now}-${c.items.length}`, now / 1000, ev)),
+      );
     case "tool.shot": {
       // only a step of the turn running in this chat; the bytes stay in memory (rule 53)
       const c = state.chats[bot];

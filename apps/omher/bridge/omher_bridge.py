@@ -6587,6 +6587,7 @@ _DETAIL_ARG = {
     "patch": ("path", "file_path"), "search_files": ("pattern", "query"), "web_search": ("query",),
     "web_extract": ("urls", "url"), "delegate_task": ("goal",), "skill_view": ("name",), "skill_use": ("name",),
     "browser_navigate": ("url",),    # an older Hermes' browser tool; current Hermes has the four of BROWSER_TOOLS
+    "message_agent": ("target",),    # rule 59: whom it is to; what it says goes in the step's own `bot_ask`
 }
 
 
@@ -6981,10 +6982,13 @@ def step_error_clip(text: str) -> tuple[str, bool]:
     return "\n".join(reversed(kept)).strip("\n"), cut
 
 
-def step_error(tool: str, p: dict) -> dict:
+def step_error(tool: str, p: dict, carded: bool = False) -> dict:
     """The `error` (and `error_cut`) fields of a failed step's `tool.end`, from its `tool.complete` payload `p`; empty
-    for a step that succeeded, a browser or computer step, or a result with no text."""
-    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL:
+    for a step that succeeded, a browser or computer step, a `message_agent` step whose `tool.start` drew a card
+    (``carded``: the card says how the send went, rule 59, and its result's prose never leaves), or a result with no
+    text. A `message_agent` step with no card (a withdrawal, a call with no message, a start this bridge missed) keeps
+    its reason here."""
+    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL or (tool == BOT_TOOL and carded):
         return {}
     raw = _step_error_text(p.get("result"))
     if not isinstance(raw, str) or not raw.strip():
@@ -7579,6 +7583,524 @@ def _steer_ack(rows, at: int) -> dict:
     return {}
 
 
+# ---------------------------------------------------------------- one bot's message to another (BOUNDARY rule 59)
+# Hermes' `message_agent` tool (tools/bot_mode_dm.py), offered only in a bot's Bot Chat, hands a message to another
+# profile's Bot Chat. The sender's call is acked at once with a delivery id and, when a reply is to wake it, the id of
+# the background process that waits for the teammate's turn; that process's completion wakes the sender as a
+# `process_complete` notification whose output is the delivery's JSON, alone or in one of Hermes' batches of
+# completions. The teammate's Bot Chat gets an internal admission `bot:<delivery id>` (`bot:<delivery id>:retry` for its
+# one retry) whose text is Hermes' envelope `Message from 🤖 <name> (@<handle>): <body>`, stored as an
+# `internal_notification` row with that platform id. Who sent it is on the delivery's receipt in that profile
+# (`runtime/bot_live_delivery/<id>.json`, its `author`), and nowhere else Hermes sets. omher shows the three as what
+# they are and passes the page only the fields below: never the command line, a path, the author JSON, the notice prose
+# or the process id. omher starts and sends nothing here.
+BOT_TOOL = "message_agent"
+DELIVERY_ID = re.compile(r"[0-9a-f]{32,64}")  # tools/bot_live_delivery.py `_delivery_id`
+BOT_INPUT = re.compile(r"bot:([0-9a-f]{32,64})(:retry)?")  # gateway/session_bot.py `'bot:' + key`, `_retry_identity`
+DELIVERY_STATUS = re.compile(r"[a-z_]{1,24}")
+DELIVERY_REASON = re.compile(r"[a-z_]{1,40}")  # tools/bot_failure_reasons.py: a closed set of codes
+PROCESS_ID = re.compile(r"proc_[0-9a-f]{6,32}")  # tools/process_registry.py `proc_<12 hex>`
+BOT_HANDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+BOT_AUTHOR = re.compile(r"bot:([A-Za-z0-9][A-Za-z0-9_.-]{0,63})")  # agent/turn_author.py `bot_author_id` with no origin
+BOT_TARGET_MAX, BOT_NAME_MAX, BOT_MESSAGE_MAX, BOT_EXPECT_MAX, BOT_REPLY_MAX = 200, 80, 4000, 500, 4000
+BOT_ACKED_MAX = 64  # deliveries a chat waits on at once, as the bridge keeps them
+BOT_SENT_MAX = 256  # a bot's own acked deliveries kept as proof of its teammate messages
+BOT_PROOF_ROWS = 256  # newest message_agent tool rows read from a sender's own Bot Chat, among its newest PANEL_WINDOW rows
+# A bot's Bot Chat in its state.db: the session titled Bot Chat and the sessions it continues after a compression, as
+# Hermes' lineage walks them (persistence/sqlite/conversation/_store/sessions.py `_LINEAGE_CTE_SQL` ancestors, with
+# sql_common.py `_non_continuation_child_sql`): compression carries the title to the newest session and clears it on
+# the ones before (agent/conversation_compression.py `_carry_session_state_to_child`), which hold the older acks.
+_MARKER = "COALESCE(json_extract(CASE WHEN json_valid(child.model_config) THEN child.model_config ELSE json_object() END, '$.{}'), '')"
+BOT_CHAT_LINEAGE = (
+    "WITH RECURSIVE chat(id) AS (SELECT id FROM sessions WHERE title = ? UNION SELECT parent.id FROM chat"
+    " JOIN sessions child ON child.id = chat.id JOIN sessions parent ON parent.id = child.parent_session_id"
+    " WHERE parent.end_reason = 'compression'"
+    + "".join(f" AND {_MARKER.format(m)} != parent.id" for m in ("_branched_from", "_delegate_from", "_reset_from"))
+    + " AND COALESCE(child.source, '') != 'tool') ")
+BOT_RECEIPT_TRIES = 8  # receipt reads for one pending teammate message before the stored row decides
+BOT_RECEIPTS_OPEN = 32  # receipts read for a chat read back (its newest teammate messages)
+BOT_NO_REPLY = "[no reply needed]"  # tools/bot_mode_probe.py NO_REPLY_MARKER
+BOT_ENVELOPE = re.compile(r"Message from 🤖 ([^\n]{1,200}?) \(@(" + BOT_HANDLE.pattern + r")\): (.*)", re.S)
+BOT_TYPED = ("Constraints: ", "Reply needed: ")  # tools/bot_mode_dm.py `_envelope`: the typed lines, last
+# tools/process_registry_notifications.py `format_process_notification`: one completion's first line, then the line a
+# subagent's process carries (`_delegation_attribution_line`, a handoff note), then `Command:` and `Output:`
+PROCESS_HEAD = re.compile(r"\[IMPORTANT: Background process (\S{1,80}) (completed normally|exited|terminated by [^\n()]{0,80}"
+                          r"|marked lost[^\n()]{0,80}) \(exit code (-?\d{1,6}|None|\?)(?:, SIGTERM)?\)\.\n")
+PROCESS_BY_SUBAGENT = ("Started by subagent ", "Handed off to you by a subagent")
+# gateway/run_notifications.py `_format_coalesced_process_completions`: the completions of one short window, an entry
+# line each (after an empty line) and its output, at most BATCH_SHOWN of them
+BATCH_HEAD = re.compile(r"\[IMPORTANT: (\d{1,4}) background processes completed for this session\.\n")
+BATCH_ENTRY = re.compile(r"- (\S{1,80}): exit_code=(-?\d{1,6}|None|\?), reason=([a-z_]{1,40})")
+BATCH_SHOWN = 10
+# gateway/session_automation.py `_FOLD_HEADER` and its earlier wording: completions that came while the chat was busy,
+# each as it came, one after another
+FOLD_HEAD = re.compile(r"\[IMPORTANT: (\d{1,4}) background process(?:es completed| results arrived while this session was"
+                       r" busy)\. Treat [^\n\]]{0,300}\]\n\n")
+NOTICE_FOOTER = "\n\n[INTERNAL NOTIFICATION — generated by the Hermes gateway"  # gateway/run_notifications.py
+
+
+def _bot_text(value, n: int) -> str:
+    """A teammate message's text as the page shows it: its lines kept, escape and control characters dropped, trimmed
+    and clipped."""
+    if not isinstance(value, str):
+        return ""
+    import unicodedata
+    text = PLATFORM_ESCAPES.sub("", value).replace("\r\n", "\n")
+    text = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf")).strip()
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def bot_ref(name, bots: dict[str, str], handle: bool = False) -> str | None:
+    """The bot of this computer (``bots``: profile name -> display name) a Hermes target or @handle names, as
+    tools/bot_mode_dm.py `_resolve_local_name` resolves one: `hermes` is the default profile unless a profile holds that
+    name, a profile name matches without case, and (not for a ``handle``) else a display name that names exactly one
+    bot. None for a list of targets, a peer's or another machine's name, or no match."""
+    if not isinstance(name, str):
+        return None
+    want = name.strip().lstrip("@").lower()
+    if not want or any(c in want for c in ",/@"):
+        return None
+    names = {n.lower(): n for n in bots}
+    if want == "hermes" and "hermes" not in names:
+        want = "default"
+    if want in names:
+        return names[want]
+    if handle:
+        return None
+    hits = [n for n, d in bots.items() if isinstance(d, str) and d.strip().lower() == want]
+    return hits[0] if len(hits) == 1 else None
+
+
+def bot_ask(args, bots: dict[str, str]) -> dict | None:
+    """What a `message_agent` step shows: whom it is to (``target`` as the bot wrote it, ``target_bot`` when that is one
+    of this computer's bots), the message, whether a reply is expected (Hermes' `_wants_reply`) and what is expected.
+    None for a call that sends no message (a ``cancel``, which Hermes takes before anything else). No other argument
+    leaves."""
+    if not isinstance(args, dict) or str(args.get("cancel") or "").strip():
+        return None
+    target, message = _platform_text(args.get("target"), BOT_TARGET_MAX), _bot_text(args.get("message"), BOT_MESSAGE_MAX)
+    if not target or not message:
+        return None
+    out: dict = {"target": target, "message": message,
+                 "expects_reply": str(args.get("expects_reply", True)).strip().lower() not in ("false", "0", "no")}
+    ref = bot_ref(target, bots)
+    if ref:
+        out["target_bot"] = ref
+    expecting = _bot_text(args.get("expecting"), BOT_EXPECT_MAX)
+    if expecting:
+        out["expecting"] = expecting
+    return out
+
+
+def delivery_ack(result) -> dict | None:
+    """How a `message_agent` call's result leaves the delivery, from every shape tools/bot_mode_dm.py returns:
+    ``{status: "failed", reason?}`` when nothing was sent (an `error` with no in-flight status, as Hermes'
+    `_definitely_not_sent` reads it, or a fan-out none of whose entries was sent); ``{id, status: "ambiguous", reason?}``
+    when it may not have been delivered; ``{id, status: "partial"}`` for a fan-out some of whose entries were not sent;
+    else ``{id, status}``; and then ``wake: False`` when no completion will wake the sender (notify only,
+    `expects_reply` false, a `notification_error`, a session told to poll for it, no runner), or the runner's
+    ``process`` id, which the bridge keeps to know that delivery's wake and never passes on. A fan-out's id is its first
+    sent entry's. ``reason`` is Hermes' short code, never the error's prose; nothing else of the result (its `detail`,
+    `to`, entries or error text)."""
+    try:
+        data = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    fan = [e for e in data["fan_out"] if isinstance(e, dict)] if isinstance(data.get("fan_out"), list) else None
+    status = data.get("status") if isinstance(data.get("status"), str) and DELIVERY_STATUS.fullmatch(data["status"]) else ""
+    # tools/bot_mode_dm_chain.py `_definitely_not_sent`: an error with no in-flight status
+    sent = [e for e in fan if not (e.get("error") and e.get("status") in (None, "failed"))] if fan is not None else None
+    did = next((e["delivery_id"] for e in ([data] if sent is None else sent)
+                if isinstance(e.get("delivery_id"), str) and DELIVERY_ID.fullmatch(e["delivery_id"])), None)
+    reason = next((e["reason"] for e in ([data] + (fan or []))
+                   if isinstance(e.get("reason"), str) and DELIVERY_REASON.fullmatch(e["reason"])), None)
+    error = isinstance(data.get("error"), str) and data["error"].strip()
+    if (error and status in ("", "failed")) or (fan is not None and (status == "failed" or not sent)):
+        return {"status": "failed", **({"reason": reason} if reason else {})}
+    if did is None:
+        return None
+    if fan is not None and len(sent) < len(fan):
+        status = "partial"
+    elif fan is not None and any(e.get("status") == "ambiguous" for e in sent):
+        status = "ambiguous"
+    if status == "ambiguous":
+        return {"id": did, "status": status, **({"reason": reason} if reason else {})}
+    out: dict = {"id": did, "status": status}
+    proc = data.get("process_id")
+    # `reply_delivery: "poll"`: a session that cannot take a completion notification (tools/bot_mode_dm.py
+    # `_spawn_delivery`); the bot fetches the outcome itself and no wake comes
+    if (data.get("notification_error") or data.get("expects_reply") is False or data.get("reply_delivery") == "poll"
+            or not (isinstance(proc, str) and PROCESS_ID.fullmatch(proc))):
+        out["wake"] = False
+    else:
+        out["process"] = proc
+    return out
+
+
+def ack_targets(result) -> dict[str, str]:
+    """Every delivery a `message_agent` result names (its own, or each fan-out entry's) and whom Hermes says it went to
+    (`to`, `@<handle>` for a bot of this computer): what proves that a teammate's message came from the bot whose own
+    result this is (rule 59). Never passed to the page."""
+    try:
+        data = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    entries = [data] + ([e for e in data["fan_out"] if isinstance(e, dict)] if isinstance(data.get("fan_out"), list) else [])
+    return {e["delivery_id"]: e["to"] if isinstance(e.get("to"), str) else "" for e in entries
+            if isinstance(e.get("delivery_id"), str) and DELIVERY_ID.fullmatch(e["delivery_id"])}
+
+
+def _without_footer(text: str) -> str:
+    head, sep, _ = text.rpartition(NOTICE_FOOTER)
+    return head if sep else text
+
+
+def _completion_state(words: str) -> str:
+    return ("ok" if words == "completed normally" else "stopped" if words.startswith("terminated")
+            else "lost" if words.startswith("marked lost") else "failed")
+
+
+def _one_completion(text: str) -> dict | None:
+    """One completion as Hermes writes it: its process id, how it ended, its exit code, whether a subagent started it
+    and its output; None for any other text."""
+    m = PROCESS_HEAD.match(text)
+    if not m:
+        return None
+    block: dict = {"process": m.group(1), "state": _completion_state(m.group(2))}
+    if m.group(3) not in ("?", "None"):
+        block["exit"] = int(m.group(3))
+    rest = text[m.end():]
+    if rest.startswith(PROCESS_BY_SUBAGENT):
+        block["subagent"] = True
+    _, sep, out = rest.partition("\nOutput:\n")
+    if sep:
+        block["output"] = out
+    return block
+
+
+def _batch_completions(text: str) -> tuple[int, list[dict]] | None:
+    """A batch of one short window: (how many finished, each entry), the entries [] when they are not exactly the ones
+    its head counts; None for any other text."""
+    m = BATCH_HEAD.match(text)
+    if not m:
+        return None
+    count, blocks = int(m.group(1)), []
+    lines = text[m.end():].split("\n")
+    for k, line in enumerate(lines):
+        e = BATCH_ENTRY.fullmatch(line) if k and lines[k - 1] == "" else None
+        if e:
+            code, reason = e.group(2), e.group(3)
+            known = code.lstrip("-").isdigit()
+            state = ("stopped" if reason == "killed" else "lost" if reason == "lost" else "" if not known
+                     else "ok" if code == "0" else "failed")
+            blocks.append({"process": e.group(1), "state": state, **({"exit": int(code)} if known else {}), "output": []})
+        elif blocks:
+            blocks[-1]["output"].append(line)
+    if len(blocks) != min(count, BATCH_SHOWN):
+        return count, []
+    for b in blocks:
+        out = b["output"]
+        while out and (not out[-1].strip() or out[-1].startswith(("- … and ", "If a result does not change"))):
+            out.pop()
+        b["output"] = "\n".join(out).strip()
+    return count, blocks
+
+
+def completion_blocks(text) -> tuple[int, list[dict]]:
+    """How many background processes a `process_complete` text says finished, and each one Hermes wrote out in it: one
+    completion, a batch of one short window, or the completions that came while the chat was busy (each of either
+    kind). The blocks are [] when the text is not Hermes' wording or does not split into exactly the completions its
+    head counts, so an output holding a completion's own head never passes as one."""
+    if not isinstance(text, str):
+        return 1, []
+    text = _without_footer(text)
+    one = _one_completion(text)
+    if one:
+        return 1, [one]
+    batch = _batch_completions(text)
+    if batch:
+        return batch
+    m = FOLD_HEAD.match(text)
+    if not m:
+        return 1, []
+    count, body = int(m.group(1)), text[m.end():]
+    cuts = [0] + [k.start() + 2 for k in re.finditer(r"\n\n(?=\[IMPORTANT: )", body)
+                  if PROCESS_HEAD.match(body, k.start() + 2) or BATCH_HEAD.match(body, k.start() + 2)]
+    blocks: list[dict] = []
+    seen = 0
+    for a, b in zip(cuts, cuts[1:] + [len(body) + 2]):
+        piece = body[a:b - 2]
+        one = _one_completion(piece)
+        batch = None if one else _batch_completions(piece)
+        if one:
+            blocks.append(one)
+            seen += 1
+        elif batch and batch[1]:
+            blocks += batch[1]
+            seen += batch[0]
+        else:
+            return count, []
+    return (count, blocks) if seen == count else (count, [])
+
+
+def _runner_json(out) -> dict | None:
+    """The delivery runner's one JSON line, as the completion's output holds it."""
+    if not isinstance(out, str):
+        return None
+    first, _, after = out.partition("\n")
+    if first.endswith("}]") and not after.startswith("]"):
+        first = first[:-1]
+    elif after.strip() and not after.startswith("]"):
+        return None
+    try:
+        data = json.loads(first)
+    except ValueError:
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def _delivery_outcome(output, delivery_id: str, state: str) -> dict:
+    """A delivery's wake: its id, Hermes' status, the reply and, when the teammate did not answer, Hermes' short reason
+    code (never its outcome sentence, which is written for the bot). When the output is not the runner's JSON for that
+    delivery, ``state`` (how its process ended) decides: status "" (it came back, how is the bot's to say) only for a
+    process that ended normally, whose reply was cut short or came as text (a relay's); "failed" for any other end (a
+    waiter that gave up, a runner that crashed or was stopped, an end not known). A fan-out's joined outcome naming
+    this delivery (tools/bot_mode_dm_coordination.py `run_fan_out`: `replies`, and `settled` of `of` entries) came back
+    when any entry settled, how each teammate did being the bot's to say; "failed" when none did."""
+    data = _runner_json(output)
+    replies = data.get("replies") if data else None
+    if isinstance(replies, list) and any(isinstance(r, dict) and r.get("delivery_id") == delivery_id for r in replies):
+        settled = data.get("settled")
+        return {"delivery_id": delivery_id, "status": "failed" if type(settled) is int and settled == 0 else ""}
+    status = data.get("status") if data else None
+    if not data or data.get("delivery_id") != delivery_id or not isinstance(status, str) or not DELIVERY_STATUS.fullmatch(status):
+        return {"delivery_id": delivery_id, "status": "" if state == "ok" else "failed"}
+    notice: dict = {"delivery_id": delivery_id, "status": status}
+    reply = _bot_text(data.get("reply"), BOT_REPLY_MAX)
+    if reply:
+        notice["reply"] = reply
+    reason = data.get("reason")
+    if status != "settled" and isinstance(reason, str) and DELIVERY_REASON.fullmatch(reason):
+        notice["reason"] = reason
+    return notice
+
+
+def wake_parts(text, acked: dict[str, str]) -> tuple[list[dict], dict | None]:
+    """What a `process_complete` notification is: the outcome of each bot delivery in it, and one quiet line for every
+    other process. A completion is a delivery's only when its process id is the one a `message_agent` result of this
+    chat acked for it (``acked``: process id -> delivery id), and only once: it leaves ``acked``. The line says how many
+    others ended and how many of them failed (``count`` and ``failed``, for more than one), or one's state, exit code
+    and whether a subagent started it; ``state`` "" when how one ended is not known."""
+    count, blocks = completion_blocks(text)
+    notices: list[dict] = []
+    rest: list[dict] = []
+    for b in blocks:
+        did = acked.pop(b["process"], None)
+        if did:
+            notices.append(_delivery_outcome(b.get("output"), did, b["state"]))
+        else:
+            rest.append(b)
+    left = count - len(notices)
+    if left <= 0:
+        return notices, None
+    if left == 1:
+        b = rest[0] if rest else {"state": ""}
+        return notices, {"state": b["state"], **({"exit": b["exit"]} if "exit" in b else {}),
+                         **({"subagent": True} if b.get("subagent") else {})}
+    failed = sum(b["state"] in ("failed", "stopped", "lost") for b in rest)
+    unknown = left - len(rest) + sum(b["state"] == "" for b in rest)
+    return notices, {"count": left, "failed": failed, "state": "" if unknown else "failed" if failed else "ok"}
+
+
+def notice_key(identity) -> str | None:
+    """A completion's id for the page: a digest of Hermes' identity of it (the stored row's platform id, the pending
+    admission's input id live), so a line drawn live and the same line read back are one; the process id stays here."""
+    return hashlib.sha256(identity.encode()).hexdigest()[:16] if isinstance(identity, str) and identity else None
+
+
+def bot_incoming(message_id, text, senders: dict[str, str] | None = None) -> dict | None:
+    """A teammate's message by its shape: Hermes' platform id `bot:<delivery id>` (or its retry's) and Hermes' envelope
+    as the text; None for anything else. Where it is taken as one is the caller's (an `internal_notification` row, or a
+    pending admission Hermes' receipt names). The sender's name and handle as Hermes wrote them, the text and what it
+    expects back; the sending bot (``from_bot``) only from ``senders`` (delivery id -> a profile of this computer, read
+    from the delivery's receipt), never from the text."""
+    mid = BOT_INPUT.fullmatch(message_id) if isinstance(message_id, str) else None
+    m = BOT_ENVELOPE.fullmatch(text.strip()) if mid and isinstance(text, str) else None
+    if not m:
+        return None
+    body, expects = m.group(3), True
+    if body.startswith(BOT_NO_REPLY):
+        body, expects = body[len(BOT_NO_REPLY):].lstrip(), False
+    head, sep, typed = body.rpartition("\n\n")
+    lines = typed.split("\n") if sep else []
+    expecting = ""
+    if lines and all(ln.startswith(BOT_TYPED) for ln in lines):
+        kept = [ln for ln in lines if ln.startswith(BOT_TYPED[0])]
+        body = head + ("\n\n" + "\n".join(kept) if kept else "")
+        expecting = next((ln[len(BOT_TYPED[1]):] for ln in lines if ln.startswith(BOT_TYPED[1])), "")
+    did = mid.group(1)
+    out: dict = {"delivery_id": did, "from_name": _platform_text(m.group(1), BOT_NAME_MAX), "from_handle": m.group(2),
+                 "text": _bot_text(body, BOT_MESSAGE_MAX), "expects_reply": expects}
+    if mid.group(2):
+        out["retry"] = True
+    sender = (senders or {}).get(did)
+    if sender:
+        out["from_bot"] = sender
+    expecting = _bot_text(expecting, BOT_EXPECT_MAX)
+    if expecting:
+        out["expecting"] = expecting
+    return out
+
+
+def delivery_sender(profile_dir: Path, delivery_id: str, bots: dict[str, str],
+                    admission_id: str | None = None) -> tuple[bool, str | None]:
+    """What Hermes' own receipt of a delivery to this profile says (rule 59): ``(bound, sender)``. The one file read is
+    `<profile>/runtime/bot_live_delivery/<delivery id>.json` (the id validated first) through `read_page_file`: never
+    through a link, a regular file inside the profile, at most MEMORY_FILE_BYTES. ``bound``: the receipt is that
+    delivery's and, when ``admission_id`` is given, names that admission (or its retry's). ``sender``: the author's
+    profile when the author is a bot of this computer (`bot:<profile>` with no origin, `is_bot` true, one of ``bots``),
+    else None. Nothing else of the receipt is kept."""
+    if not isinstance(delivery_id, str) or not DELIVERY_ID.fullmatch(delivery_id):
+        return False, None
+    got = read_page_file(Path(profile_dir), "runtime", "bot_live_delivery", f"{delivery_id}.json")
+    try:
+        rec = json.loads(got["text"]) if got["state"] == "ok" else None
+    except ValueError:
+        rec = None
+    if not isinstance(rec, dict) or rec.get("delivery_id") != delivery_id:
+        return False, None
+    bound = admission_id is None or (isinstance(admission_id, str) and bool(admission_id)
+                                     and admission_id in (rec.get("admission_id"), rec.get("retry_admission_id")))
+    author = rec.get("author")
+    m = (BOT_AUTHOR.fullmatch(author["id"]) if isinstance(author, dict) and author.get("is_bot") is True
+         and isinstance(author.get("id"), str) else None)
+    return bound, (m.group(1) if m and m.group(1) in bots else None)
+
+
+def sent_deliveries(profile_dir: Path) -> dict[str, str]:
+    """The deliveries a bot's own stored Bot Chat acked (rule 59), delivery id -> whom it was to (`ack_targets`): its
+    newest BOT_PROOF_ROWS `message_agent` tool rows of its Bot Chat (the session titled Bot Chat and the ones it
+    continues after a compression, BOT_CHAT_LINEAGE), among its newest PANEL_WINDOW rows, from its own state.db opened
+    read-only. {} when that cannot be read."""
+    import sqlite3
+    db = Path(profile_dir) / "state.db"
+    if not db.is_file():
+        return {}
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            top = con.execute("SELECT MAX(id) FROM messages").fetchone()[0] or 0
+            rows = con.execute(
+                BOT_CHAT_LINEAGE + "SELECT m.content FROM messages m WHERE m.session_id IN (SELECT id FROM chat)"
+                " AND m.id > ? AND m.role = 'tool' AND m.tool_name = ? ORDER BY m.id DESC LIMIT ?",
+                (BOT_CHAT_TITLE, top - PANEL_WINDOW, BOT_TOOL, BOT_PROOF_ROWS)).fetchall()
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}
+    out: dict[str, str] = {}
+    for (content,) in rows:
+        for did, to in ack_targets(content).items():
+            out.setdefault(did, to)
+    return out
+
+
+def proven_senders(claimed: dict[str, str], receiver: str, bots: dict[str, str], known: dict[str, dict[str, str]],
+                   home: Path) -> dict[str, str]:
+    """Of the senders Hermes' receipts name for teammate messages to ``receiver`` (``claimed``: delivery id -> a bot of
+    this computer), the ones proven (rule 59): that bot's own `message_agent` result acked that very delivery to
+    ``receiver`` (its `to` names ``receiver``'s handle), as the bridge saw it on that bot's connection (``known``: bot ->
+    its `sent`) or, failing that, as that bot's stored Bot Chat holds it (`sent_deliveries`, one read per bot). A
+    receipt's author is what the delivering side said, a peer included; this ack is written by the named bot's own
+    Hermes."""
+    out: dict[str, str] = {}
+    read: dict[str, dict[str, str]] = {}
+    paths: dict[str, Path] | None = None
+    for did, bot in claimed.items():
+        to = known.get(bot, {}).get(did)
+        if to is None:
+            if bot not in read:
+                paths = paths if paths is not None else {b["name"]: b["path"] for b in discover_bots(home)}
+                read[bot] = sent_deliveries(paths[bot]) if bot in paths else {}
+            to = read[bot].get(did)
+        if to is not None and bot_ref(to, bots, handle=True) == receiver:
+            out[did] = bot
+    return out
+
+
+def teammate_deliveries(rows) -> list[str]:
+    """The delivery ids of a transcript's teammate messages (`internal_notification` rows of that shape), its newest
+    BOT_RECEIPTS_OPEN: whose receipts a chat read back reads for the sender."""
+    out: list[str] = []
+    for row in reversed(list(rows or [])):
+        if (isinstance(row, dict) and row.get("role") == "user" and row.get("display_kind") == "internal_notification"):
+            found = bot_incoming(row.get("message_id") or row.get("platform_message_id"), _row_text(row))
+            if found and found["delivery_id"] not in out:
+                out.append(found["delivery_id"])
+                if len(out) >= BOT_RECEIPTS_OPEN:
+                    break
+    return out
+
+
+def _bot_rows(rows, bots: dict[str, str], acked: dict[str, str], sent: dict[str, str]
+              ) -> tuple[dict[int, list[dict]], dict[int, tuple[list[dict], dict | None]], dict[str, dict]]:
+    """One pass over a transcript in order, as the live events go: a `message_agent` call is a card at its row (row
+    index -> its cards), its tool row's ack fills it in and names the delivery's process (``acked``), and a
+    `process_complete` row is read as its live wake is (`wake_parts`, row index -> its parts), so a completion counts as
+    a delivery's only after that delivery's ack and only the first time. Also the cards by delivery id. ``acked`` keeps
+    the processes acked and not heard from yet, ``sent`` every delivery the acks name (`ack_targets`)."""
+    cards: dict[int, list[dict]] = {}
+    wakes: dict[int, tuple[list[dict], dict | None]] = {}
+    calls: dict[str, dict] = {}
+    by_delivery: dict[str, dict] = {}
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict):
+            continue
+        role = row.get("role")
+        if role == "assistant" and isinstance(row.get("tool_calls"), list):
+            for call in row["tool_calls"]:
+                fn = call.get("function") if isinstance(call, dict) and isinstance(call.get("function"), dict) else {}
+                cid = call.get("id") if isinstance(call, dict) else None
+                if fn.get("name") != BOT_TOOL or not isinstance(cid, str) or not cid:
+                    continue
+                try:
+                    args = json.loads(fn["arguments"]) if isinstance(fn.get("arguments"), str) else fn.get("arguments")
+                except ValueError:
+                    continue
+                ask = bot_ask(args, bots)
+                if ask is None:
+                    continue
+                calls[cid] = ask
+                cards.setdefault(i, []).append({"id": f"botask-{_one_line(cid, 80)}", "role": "assistant", "text": "",
+                                                "ts": float(row.get("timestamp") or 0.0), "kind": "bot_ask", "bot_ask": ask})
+        elif role == "tool" and isinstance(row.get("tool_call_id"), str) and row["tool_call_id"] in calls:
+            ask = calls.pop(row["tool_call_id"])
+            ack = delivery_ack(row.get("content", row.get("text")))
+            sent.update(ack_targets(row.get("content", row.get("text"))))
+            if ack:
+                proc = ack.pop("process", None)
+                if "id" in ack:
+                    ask["delivery_id"] = ack.pop("id")
+                    by_delivery[ask["delivery_id"]] = ask
+                    if proc:
+                        acked[proc] = ask["delivery_id"]
+                ask.update(ack)
+        elif role == "user" and row.get("display_kind") == "process_complete":
+            wakes[i] = wake_parts(_row_text(row), acked)
+            for n in wakes[i][0]:
+                ask = by_delivery.get(n["delivery_id"])
+                if ask is not None:
+                    ask.pop("reason", None)  # the ack's reason; the wake's own, if any, follows
+                    ask.update({k: v for k, v in n.items() if k != "delivery_id"}, final=True)
+    while len(acked) > BOT_ACKED_MAX:
+        acked.pop(next(iter(acked)))
+    return cards, wakes, by_delivery
+
+
 def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset()
                    ) -> tuple[str, dict | None, bool, str | None]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
@@ -7598,24 +8120,56 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
 
 
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
-                  main: bool = False) -> list[dict]:
+                  main: bool = False, bots: dict[str, str] | None = None, senders: dict[str, str] | None = None,
+                  acked: dict[str, str] | None = None, sent: dict[str, str] | None = None) -> list[dict]:
     """`watch_names`: the channel watches delivering into this chat; their delivered row is hidden and the answer
     after it tagged `watch`. Any other automation's row stays a normal row. `running`: see `_turn_answers`. ``main``:
-    the bot's main chat, whose answers may hold ```omher-thread``` blocks (shown without them)."""
+    the bot's main chat, whose answers may hold ```omher-thread``` blocks (shown without them). Rule 59: a
+    `message_agent` call is a `bot_ask` card (``bots``: this computer's bots, profile -> display name, which its target
+    may name), the wake of its delivery a `bot_reply` line, any other background process completion one `process_done`
+    line and a teammate's message a `bot_in` row (``senders``: delivery id -> the sending bot, from its receipt and proven
+    by that bot's own ack, `proven_senders`), none of them a person's message. ``acked``, when given, is filled with the
+    deliveries still waiting for their wake (process id -> delivery id), ``sent`` with every delivery this chat's acks
+    name. The window is MAX_OPEN_MESSAGES messages; the cards and lines among them do not count."""
     out = []
+    rows = list(rows or [])
     answers = _turn_answers(rows, running) | _ask_notes(rows)
+    cards, wakes, asks = _bot_rows(rows, bots or {}, {} if acked is None else acked, {} if sent is None else sent)
     watch = None  # an automation's delivered result: its inbound row is not shown, the answer after it carries `watch`
-    for i, row in enumerate(rows or []):
+    for i, row in enumerate(rows):
         if not isinstance(row, dict) or row.get("role") not in ("user", "assistant"):
             continue
         if row.get("display_kind") == "hidden":
             continue
+        out.extend(cards.get(i, ()))
         if row["role"] == "assistant" and i not in answers:
             continue
         text = _row_text(row)
         if not text:
             continue
         rid = row.get("row_id")
+        ts = float(row.get("timestamp") or 0.0)
+        if row["role"] == "user" and row.get("display_kind") == "process_complete":
+            watch = None
+            notices, quiet = wakes.get(i, ([], None))
+            for notice in notices:
+                ask = asks.get(notice["delivery_id"], {})
+                line = {"delivery_id": notice["delivery_id"], "status": notice["status"],
+                        **{k: ask[k] for k in ("target", "target_bot") if k in ask}}
+                out.append({"id": f"botreply-{notice['delivery_id']}", "role": "assistant", "text": "", "ts": ts,
+                            "kind": "bot_reply", "bot_reply": line})
+            if quiet:
+                key = notice_key(row.get("message_id") or row.get("platform_message_id")) or (rid if rid is not None else i)
+                out.append({"id": f"procdone-{key}", "role": "assistant", "text": "", "ts": ts, "kind": "process_done",
+                            "process_done": quiet})
+            continue
+        incoming = (bot_incoming(row.get("message_id") or row.get("platform_message_id"), text, senders)
+                    if row["role"] == "user" and row.get("display_kind") == "internal_notification" else None)
+        if incoming:
+            watch = None
+            out.append({"id": f"botin-{incoming['delivery_id']}{'-retry' if incoming.get('retry') else ''}",
+                        "role": "assistant", "text": "", "ts": ts, "kind": "bot_in", "bot_in": incoming})
+            continue
         reply = None
         steered = False
         if row["role"] == "user":
@@ -7637,7 +8191,43 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
         if watch and row["role"] == "assistant":
             m["watch"], watch = watch, None
         out.append(m)
-    return out[-MAX_OPEN_MESSAGES:]
+    return _open_window(out)
+
+
+def _open_window(out: list[dict]) -> list[dict]:
+    """A chat read back from its end: MAX_OPEN_MESSAGES messages, and among them the newest rule 59 cards and lines (up
+    to as many again), so a run of background completions never pushes the messages out."""
+    keep: list[dict] = []
+    shown = lines = 0
+    for m in reversed(out):
+        if "kind" not in m:
+            keep.append(m)
+            shown += 1
+            if shown >= MAX_OPEN_MESSAGES:
+                break
+        elif lines < MAX_OPEN_MESSAGES:
+            keep.append(m)
+            lines += 1
+    return keep[::-1]
+
+
+def _machine_input(row: dict) -> bool:
+    """Whether a pending admission is positively Hermes' own input, not the person's (rule 59): a teammate's message
+    (input id `bot:<delivery id>` or its retry's, with Hermes' envelope as its text) or a background process completion
+    (input id Hermes' identity `["completion", <process>, ...]`, with Hermes' completion wording as its text). Neither
+    is shown as the person's queued message; it shows once it runs, as its own row. Anything else that waits (a cron
+    job's `bot:` delivery included) stays as main shows it."""
+    iid, text = row.get("input_id"), row.get("text")
+    if not isinstance(iid, str) or not isinstance(text, str):
+        return False
+    if BOT_INPUT.fullmatch(iid):
+        return bot_incoming(iid, text) is not None
+    try:
+        ident = json.loads(iid) if iid.startswith('["completion",') else None
+    except ValueError:
+        return False
+    return (isinstance(ident, list) and len(ident) >= 2 and isinstance(ident[1], str) and bool(ident[1])
+            and any(h.match(text) for h in (PROCESS_HEAD, BATCH_HEAD, FOLD_HEAD)))
 
 
 def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset(),
@@ -7668,7 +8258,7 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         if status == "unknown" and type(row.get("execution_generation")) is int:
             lost[aid] = row["execution_generation"]
             shown_lost.append({"id": aid, "text": text})
-        elif status == "queued" and not row.get("steering") and text and not name:
+        elif status == "queued" and not row.get("steering") and text and not name and not _machine_input(row):
             keep.add(aid)
             m = {"id": f"q-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), "queued": True}
             if reply:
@@ -8335,6 +8925,10 @@ class FolderChat:
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.lost_turns: dict[str, int] = {}  # turns Hermes lost in a restart (pending_turns): admission id -> generation
         self.queued_seen: dict[str, float] = {}  # queued admission id -> when this bridge first saw it (pending_turns)
+        self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
+        self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
+        self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
+        self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
         self.last = ""  # a thread's latest answer, its last line (the threads note on main-chat turns quotes it)
         self.last_at = 0.0
 
@@ -8381,6 +8975,16 @@ class Conn:
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
         self.staged_attachments: dict[str, tuple[str, dict[str, str]]] = {}  # opaque attachment_id -> (session_id, {path, mime})
         self.watch_names: set[str] = set()  # names of the channel watches (collector jobs) that deliver into this Bot Chat
+        # rule 59: pending admission id -> {found, bound, tries, shown}: the teammate's message it is, whether Hermes'
+        # receipt names that admission, how often the receipt was read, whether the page has it
+        self.bot_in: dict[str, dict] = {}
+        self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
+        self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
+        self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
+        self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
+        # rule 59: delivery id -> whom it was to (`to`), for each delivery this bot's own message_agent results acked, as
+        # seen live on this connection or read back from its Bot Chat: what proves a teammate's message came from it
+        self.sent: dict[str, str] = {}
 
     @property
     def connected(self) -> bool:
@@ -8417,6 +9021,9 @@ class Bridge:
         self.poll_s = poll_s
         self.elsewhere_poll_s = elsewhere_poll_s
         self.conns: dict[str, Conn] = {}
+        # rule 59: delivery id -> (receiving bot, the bot its receipt names, the message as drawn): a teammate's message
+        # drawn live before its sender's ack was seen, drawn again with that bot once the ack comes
+        self.unproved: dict[str, tuple[str, str, dict]] = {}
         self.clients: set = set()
         self.server = None
         self.port = 0
@@ -8854,6 +9461,14 @@ class Bridge:
         if params.get("execution_generation") is not None:
             t.generation = params["execution_generation"]
         if typ == "message.start":
+            # Hermes sends a turn's start again on a reconnect or a second socket: what it says is said once
+            aid = params.get("admission_id")
+            if not isinstance(aid, str) or aid not in t.woken:
+                if isinstance(aid, str):
+                    t.woken[aid] = None
+                    while len(t.woken) > BOT_ACKED_MAX:
+                        t.woken.pop(next(iter(t.woken)))
+                await self._wake_notice(conn, chat, params, p)
             await self._begin_turn(conn, chat)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
@@ -8862,6 +9477,10 @@ class Bridge:
             if lost != t.lost_turns:
                 t.lost_turns = lost
                 await out("chat.lost", lost=shown)
+            t.pending_inputs = dict([(r["admission_id"], r["input_id"]) for r in p["pending"] if isinstance(r, dict)
+                                     and isinstance(r.get("admission_id"), str) and isinstance(r.get("input_id"), str)][:64])
+            if chat is None:
+                await self._note_incoming(conn, p["pending"])
         elif typ == "status.update":
             text = p.get("text")
             if isinstance(text, str) and text.strip():
@@ -8886,6 +9505,13 @@ class Bridge:
                 extra["action"] = computer_step(args)[0]
             elif tool in BROWSER_TOOLS and browser_step(tool, args)[0]:
                 extra["action"] = browser_step(tool, args)[0]
+            elif tool == BOT_TOOL:  # rule 59: whom it is to and what it says, no other argument
+                ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
+                if ask:
+                    extra["bot_ask"] = ask
+                    t.carded[tool_id] = None
+                    while len(t.carded) > BOT_ACKED_MAX:
+                        t.carded.pop(next(iter(t.carded)))
             await out("tool.start", tool_id=tool_id, name=tool, detail=tool_detail(tool, args, context), **extra)
             if tool in ("skill_view", "skill_use"):
                 args = p.get("args") if isinstance(p.get("args"), dict) else {}
@@ -8898,9 +9524,25 @@ class Bridge:
             tool = str(p.get("name") or p.get("tool_name") or "tool")
             # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it; a failed
             # step's end carries the clipped, masked end of its result (rule 57)
+            carded = tool_id in t.carded  # rule 59: its card says how the send went
+            t.carded.pop(tool_id, None)
             await out("tool.end", tool_id=tool_id, name=tool,
                       ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0,
-                      **step_error(tool, p))
+                      **step_error(tool, p, carded))
+            # rule 59: a message_agent step's delivery, in an event of its own: its id, Hermes' status, its short reason and
+            # whether a wake can come; the process that will wake it is kept here, in this chat, and never sent
+            args = p.get("args")
+            sends = tool == BOT_TOOL and (not isinstance(args, dict) or bot_ask(args, {}) is not None)
+            ack = delivery_ack(p.get("result")) if sends else None
+            if ack:
+                proc = ack.pop("process", None)
+                if proc and "id" in ack:
+                    t.acked[proc] = ack["id"]
+                    while len(t.acked) > BOT_ACKED_MAX:
+                        t.acked.pop(next(iter(t.acked)))
+                await out("bot.sent", tool_id=tool_id, **ack)
+            if sends and chat is None:
+                await self._own_acks(conn, ack_targets(p.get("result")))
             # rule 53: the capture Hermes names is read now, within this event, so before the next frame (and before the
             # turn's end) and before a later capture is likely to overwrite it; the path comes only from this event
             if tool in SHOT_TOOLS and isinstance(p.get("image_path"), str) and not p.get("is_error"):
@@ -8977,6 +9619,116 @@ class Bridge:
                 t.batches.pop(rid, None)
                 reason = str(p.get("reason") or "")
                 await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat)
+
+    def _bot_names(self) -> dict[str, str]:
+        """This computer's bots, profile name -> display name, as the sidebar names them (rule 59)."""
+        return {b["name"]: b["display_name"] for b in discover_bots(self.home)}
+
+    def _senders(self, conn: Conn, rows, bots: dict[str, str], known: dict[str, dict[str, str]]) -> dict[str, str]:
+        """The sending bot of each teammate message a chat read back holds (its newest BOT_RECEIPTS_OPEN): the bot
+        Hermes' receipt of that delivery in this bot's profile names, when that bot's own ack proves it
+        (`proven_senders`; ``known``: what the bridge holds of each bot's acks) (rule 59)."""
+        claimed: dict[str, str] = {}
+        for did in teammate_deliveries(rows):
+            sender = delivery_sender(conn.bot["path"], did, bots)[1]
+            if sender:
+                claimed[did] = sender
+        return proven_senders(claimed, conn.name, bots, known, self.home)
+
+    async def _own_acks(self, conn: Conn, targets: dict[str, str]) -> None:
+        """A `message_agent` result this bot's Bot Chat returned, as the bridge saw it (rule 59): every delivery it
+        names is kept as this bot's own (`sent`), and a teammate's message drawn before it with this bot only claimed
+        is drawn again with this bot as its sender, when the ack names that message's bot."""
+        bots: dict[str, str] | None = None
+        for did, to in targets.items():
+            conn.sent[did] = to
+            held = self.unproved.get(did)
+            if held is None or held[1] != conn.name:
+                continue
+            bots = bots if bots is not None else await asyncio.to_thread(self._bot_names)
+            receiver = self.conns.get(held[0])
+            if receiver is not None and bot_ref(to, bots, handle=True) == held[0]:
+                del self.unproved[did]
+                await self._chat_emit(receiver, None, "bot.incoming", **held[2], from_bot=conn.name)
+        while len(conn.sent) > BOT_SENT_MAX:
+            conn.sent.pop(next(iter(conn.sent)))
+
+    async def _bind_incoming(self, conn: Conn, st: dict, aid: str, bots: dict[str, str] | None = None) -> None:
+        """One read of Hermes' receipt of a pending teammate message (rule 59): bound once it names this admission, and
+        the bot it names as the sender kept as only claimed."""
+        st["tries"] += 1
+        bots = bots if bots is not None else await asyncio.to_thread(self._bot_names)
+        bound, sender = await asyncio.to_thread(delivery_sender, conn.bot["path"], st["found"]["delivery_id"], bots, aid)
+        if bound:
+            st["bound"] = True
+            st["claimed"] = sender
+
+    async def _draw_incoming(self, conn: Conn, st: dict) -> None:
+        """A bound teammate message to the page (rule 59): with the sending bot only when that bot's own ack proves it
+        (`proven_senders`); else with Hermes' name alone, kept until that bot's ack comes (`_own_acks`)."""
+        st["shown"] = True
+        found, claimed = dict(st["found"]), st.get("claimed")
+        if claimed:
+            did = found["delivery_id"]
+            bots = await asyncio.to_thread(self._bot_names)
+            own = self.conns.get(claimed)
+            known = {claimed: dict(own.sent)} if own is not None else {}
+            if await asyncio.to_thread(proven_senders, {did: claimed}, conn.name, bots, known, self.home):
+                found["from_bot"] = claimed
+            else:
+                self.unproved[did] = (conn.name, claimed, dict(found))
+                while len(self.unproved) > BOT_ACKED_MAX:
+                    self.unproved.pop(next(iter(self.unproved)))
+        await self._chat_emit(conn, None, "bot.incoming", **found)
+
+    async def _note_incoming(self, conn: Conn, pending: list) -> None:
+        """The teammates' messages among the Bot Chat's pending admissions (rule 59). An input id and a text are what any
+        client may submit, so one is drawn live only once Hermes' own receipt of that delivery in this bot's profile
+        names this very admission (`delivery_sender`); the sender it names is shown only once proven
+        (`_draw_incoming`). The receipt is read at most BOT_RECEIPT_TRIES times per admission while it is queued or
+        started, and once more at its turn's start; one never bound is left to the stored row. Hermes' `message.start`
+        for such a turn carries nothing of it, so it is said at that start, or at the next report of it running once
+        the receipt names it."""
+        keep: dict[str, dict] = {}
+        rows = [r for r in pending if isinstance(r, dict) and isinstance(r.get("admission_id"), str)
+                and isinstance(r.get("input_id"), str) and BOT_INPUT.fullmatch(r["input_id"])][:32]
+        bots: dict[str, str] | None = None
+        for r in rows:
+            aid = r["admission_id"]
+            st = conn.bot_in.get(aid)
+            if st is None:
+                found = bot_incoming(r["input_id"], r.get("text"))
+                if not found:
+                    continue
+                st = {"found": found, "bound": False, "tries": 0, "shown": False}
+            if not st["bound"] and st["tries"] < BOT_RECEIPT_TRIES and r.get("status") in ("queued", "started"):
+                bots = bots if bots is not None else await asyncio.to_thread(self._bot_names)
+                await self._bind_incoming(conn, st, aid, bots)
+            if st["bound"] and not st["shown"] and r.get("status") == "started":
+                await self._draw_incoming(conn, st)
+            keep[aid] = st
+        conn.bot_in = keep
+
+    async def _wake_notice(self, conn: Conn, chat: FolderChat | None, params: dict, p: dict) -> None:
+        """What a turn Hermes starts by itself is, said before it (rule 59): the outcome of each bot delivery whose
+        process this chat acked (`bot.reply`), one quiet line for every other background process that finished
+        (`process.done`, its id a digest of Hermes' identity of the completion), or a teammate's message Hermes' receipt
+        names (`bot.incoming`). Nothing else of the notification's text leaves."""
+        t = chat or conn
+        if p.get("display_kind") == "process_complete" and p.get("notification_category") != "diagnostic":
+            notices, quiet = wake_parts(p.get("text"), t.acked)
+            for notice in notices:
+                await self._chat_emit(conn, chat, "bot.reply", **notice)
+            if quiet:
+                key = notice_key(t.pending_inputs.get(params.get("admission_id")))
+                await self._chat_emit(conn, chat, "process.done", **quiet, **({"id": f"procdone-{key}"} if key else {}))
+        elif chat is None and isinstance(params.get("admission_id"), str):
+            st = conn.bot_in.get(params["admission_id"])
+            if st and not st["bound"]:
+                # Hermes writes the admission into the receipt only after admitting it: one more read at its start
+                await self._bind_incoming(conn, st, params["admission_id"])
+            if st and st["bound"] and not st["shown"]:
+                await self._draw_incoming(conn, st)
 
     def _timeout(self, conn: Conn, pid: str, p: dict, chat: FolderChat | None = None) -> dict:
         t = p.get("timeout_s")
@@ -9146,8 +9898,18 @@ class Bridge:
         conn.in_turn = running
         conn.watch_names = self._watch_names(conn.name)
         conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen)
-        result = {"session_id": conn.main_id, "messages": chat_messages(snap.get("messages"), conn.watch_names, running,
-                                                                        main=True) + waiting,
+        bots = await asyncio.to_thread(self._bot_names)
+        # rule 59: who sent the teammate messages it holds, from their receipts and proven by that bot's own ack; the
+        # deliveries it still waits on, and the ones it sent (proof of its own teammate messages)
+        known = {name: dict(c.sent) for name, c in self.conns.items()}
+        senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
+        acked: dict[str, str] = {}
+        sent: dict[str, str] = {}
+        messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
+                                 acked=acked, sent=sent)
+        conn.acked = {**acked, **conn.acked}
+        await self._own_acks(conn, sent)
+        result = {"session_id": conn.main_id, "messages": messages + waiting,
                   "running": running, "lost": lost,
                   "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
                   "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),

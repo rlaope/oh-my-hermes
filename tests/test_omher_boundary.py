@@ -155,6 +155,40 @@ RULES = (
     "Nothing about a forward is written to disk.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
+    # rule 59: a bot's message to another bot, shown in both chats; omher starts and sends nothing
+    "omher shows that as what it is, in both chats; omher starts nothing and sends nothing here, it only shows what the"
+    " bots did.",
+    "a delivery's reply is a `process_complete` notification block whose process id, as Hermes' own completion head names"
+    " it, equals the process id a `message_agent` result in that same chat acked for that delivery (in a chat read back,"
+    " the stored tool row before it), and only the first block that names it; the command line is not read for it.",
+    "a batch whose blocks are not exactly the ones its head counts is read as no delivery at all.",
+    "in a chat read back only on an `internal_notification` row, and live only once Hermes' receipt of that delivery in"
+    " that bot's own profile names that very pending admission (read while it waits and once more at its turn's start,"
+    " since Hermes writes the admission into the receipt only after admitting it), else only the stored row shows it.",
+    "The sending bot is never read from the text: it is the receipt's author only when that is `bot:<profile>` with no"
+    " origin, marked a bot, and a profile of this computer, and only when that bot's own `message_agent` result acked"
+    " that very delivery to this bot,",
+    "Without that proof, and wherever it cannot be had (a sender whose state.db cannot be read, an ack older than that"
+    " window, an author on another computer), the message shows Hermes' name with no bot's face and no link.",
+    "and the sending bot's state.db for that proof are the Hermes files read here; the receipt through the bridge's"
+    " fixed-path reader (never through a link, a regular file inside that profile, bounded in size),",
+    "When the output is not the delivery runner's JSON for that delivery, the status is empty (it came back, the bot"
+    " says how) only when its process ended normally or the output is a fan-out's joined outcome naming that delivery"
+    " in which some entry settled, and `failed` for any other end or a joined outcome in which none did",
+    "read back, a `message_agent` tool row of that bot's Bot Chat (the session titled Bot Chat and the sessions it"
+    " continues after a compression, which Hermes leaves untitled, followed as Hermes follows that lineage and never into"
+    " a fork, a subagent's run or a session the bot titled itself) in its own state.db, opened read-only,",
+    "never Hermes' outcome sentence, which is written for the bot.",
+    "`partial` when a message to several bots was not sent to some of them, read from every entry of the fan-out",
+    "Hermes sends a turn's start again on a reconnect or a second socket; the bridge reads each admission's start once.",
+    "Hermes' batch of one short window writes out only its first completions, so a delivery past them is not read, and"
+    " neither is a delivery in a batch holding anything that is not Hermes' completion wording: that card stays at its"
+    " ack's word.",
+    "The command line, any path, the author JSON, the notification's prose, the process id and any other tool's arguments"
+    " never leave the bridge;",
+    "a pending input is kept from the person's queued messages only when it is positively Hermes' own",
+    "a person's own message that starts the same way, or any other row with such an id (a cron job's report), stays as"
+    " main shows it.",
     # rule 65: Report a problem and the input trace
     "with `title`, `body` and `labels=omher` in its address, in the system browser through the same opener as a link"
     " (rule 22), only when the person presses Open in browser; omher itself sends nothing.",
@@ -1026,7 +1060,12 @@ RULES = (
     "masks secret-shaped text as the session view masks it (`mask_secrets`, over at most the last 64 KB of the result,"
     " from a line start, on the text without its colour codes, and sends no colour codes when anything was masked), and"
     " sends at most the last 400 lines and 16 KB.",
-    "A step that succeeded, a result with no text, and a browser or computer step (rule 53) carry none.",
+    "A step that succeeded, a result with no text, a browser or computer step (rule 53) and a `message_agent` step that"
+    " drew a card (the card says how the send went, rule 59; the bridge keeps those steps' ids per chat, since a"
+    " `tool.complete` may come without its arguments) carry none; a `message_agent` step with no card (a withdrawal, a"
+    " call with no message, a step whose start this bridge did not see) keeps its reason.",
+    "and never rule 57's error text (a send that may not have been delivered is still a failed step, since Hermes counts"
+    " any result with an error as one, while its card reads that it may not have been delivered);",
     "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
     "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
     " and keeps it in memory with the step, on the newest 20 failed steps of a chat only (an older one says its text is"
@@ -1299,37 +1338,43 @@ class DocPins(unittest.TestCase):
         # element one argument, no shell); 56: rule 56 (CPU warning: the CPU time of the person's own processes every
         # 5 s while the switch is on, no program run, nothing killed or sent);
         # 57: rule 57 (a failed step's `tool.end` carries the masked end of the result Hermes' own `tool.complete` gave,
-        # at most 400 lines and 16 KB, none for a success, an empty result or a browser or computer step; a peer's is
+        # at most 400 lines and 16 KB, none for a success, an empty result, a browser or computer step or a carded message_agent step; a peer's is
         # clipped and masked again; drawn as elements, kept in memory only; a step block's copy writes only its text).
         # 58: rule 58 (a TERMINALS Claude Code or Codex's state from its own words: one fixed read-only
         # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
         # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
         # reason, a model name and an mtime leave the shell; nothing written or sent).
-        # 59: rule 60 (a file path in a terminal's output: the one hovered path's existence, type, mode and volume read
+        # 59: rule 59 (a bot's message to another bot:
+        # a `message_agent` step's target, message and expectation, its delivery's id, status, reason and wake; a reply
+        # only from the process its ack named in that chat; a teammate's message by Hermes' envelope and `bot:` id, live
+        # only once its receipt names the admission, its sender only from that receipt and only when that bot's own ack
+        # proves it; never the command, a path, the author JSON, the notice prose or the process id; the receipt and the
+        # sender's state.db read-only, no op, nothing sent).
+        # 60: rule 60 (a file path in a terminal's output: the one hovered path's existence, type, mode and volume read
         # by the shell, none on a terminal whose foreground tree reaches another computer; a regular file opened with
         # its default program on a Cmd/Ctrl+click, a folder or anything that could run only revealed; nothing run).
-        # 60: rule 61 (a TERMINALS row's listening ports: one fixed read-only `lsof` / `ss` / `netstat` by an absolute
+        # 61: rule 61 (a TERMINALS row's listening ports: one fixed read-only `lsof` / `ss` / `netstat` by an absolute
         # path, 3 s stop, 1 MB, one run for the app, run on a process change and 2 s and 10 s after it; only the row's
         # own processes' port, loopback-or-not and executable name kept; a chip opens `http://localhost:<port>`; a
         # confirmed stop re-reads the tree and the sockets and sends one SIGTERM / TerminateProcess to that process).
-        # 61: rule 62 (git state on each TERMINALS folder header: the bridge's stamps of HEAD, index and the branch's
+        # 62: rule 62 (git state on each TERMINALS folder header: the bridge's stamps of HEAD, index and the branch's
         # ref every 1.5 s for at most 32 folders, one hardened `git status --porcelain=v2` read on a change, a working
         # to idle turn or after 30 s, 5 s floor, 4 a look, 4 s timeout, 2 MB cap; counts and names only; never sent to a
         # server; Settings › Terminal turns it off). 60 and 61 belong to other wave 3 lanes.
-        # 62: rule 63 (a peer bot's `http(s)://localhost|127.0.0.1|[::1]:<1024-65535>` link opened, after the person's
+        # 63: rule 63 (a peer bot's `http(s)://localhost|127.0.0.1|[::1]:<1024-65535>` link opened, after the person's
         # Open, through one `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<port>` with the peer's fixed options, loopback at
         # both ends, never -R or -D; 12 s wait, one silent check connection, the masked last ssh line on failure;
         # reused per computer and port, 30 minutes after the last click, at most 4, Stop, Remove, quit, session end).
-        # 63: rule 64 (two TERMINALS rows' agents editing the same file: rule 58's tail lines also give the edited
+        # 64: rule 64 (two TERMINALS rows' agents editing the same file: rule 58's tail lines also give the edited
         # paths and times, 32 per row, kept 10 minutes in the page's memory only; compared by `pathKey`; a mark on each
         # row and one Needs-you entry per pair, 8 pairs, 3 files named; nothing typed, written or sent; Settings ›
-        # Terminal turns it off; numbered 64 until rule 64 stayed unused, 2026-11-29).
-        # 64: rule 65 (Report a problem: the new-issue address with an allow-listed body the person sees and ticks first,
+        # Terminal turns it off).
+        # 65: rule 65 (Report a problem: the new-issue address with an allow-listed body the person sees and ticks first,
         # opened by the link opener, nothing sent; the input trace: off by default, memory only, 500 entries, 30 minutes,
         # kinds and counts, never text, every terminal write through `writePty`).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 64, len(rules))
+        self.assertTrue(6 <= len(rules) <= 65, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -4983,7 +5028,7 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
                 and c.args and isinstance(c.args[0], ast.Constant) and c.args[0].value == "tool.end"]
         self.assertEqual(len(ends), 1)
         self.assertEqual({k.arg for k in ends[0].keywords}, {"tool_id", "name", "ok", "ms", None})
-        self.assertEqual([ast.unparse(k.value) for k in ends[0].keywords if k.arg is None], ["step_error(tool, p)"])
+        self.assertEqual([ast.unparse(k.value) for k in ends[0].keywords if k.arg is None], ["step_error(tool, p, carded)"])
         self.assertIn("browser_quiet(tool) or tool == COMPUTER_TOOL", ast.unparse(self.fns["step_error"]))
         # a read-only session view drops what was typed and the whole result (a screenshot, the screen's field text)
         self.assertIn("shown, res = (computer_args(shown), '')", ast.unparse(self.fns["hermes_read"]))
@@ -4999,7 +5044,7 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
 
 class FailedStepErrors(unittest.TestCase):
     """Rule 57: a failed step's `tool.end` carries the masked, clipped end of the result Hermes' own `tool.complete`
-    gave the bridge, nothing for a step that succeeded or a browser or computer step; a peer's is checked again here;
+    gave the bridge, nothing for a step that succeeded, a browser or computer step or a message_agent step that drew a card; a peer's is checked again here;
     the page draws it as elements and keeps it in memory only."""
 
     @classmethod
@@ -5023,8 +5068,8 @@ class FailedStepErrors(unittest.TestCase):
 
     def test_only_a_failed_step_that_is_no_browser_or_computer_step_carries_its_result(self) -> None:
         body = self._body("step_error")
-        self.assertTrue(body.startswith("if not p.get('is_error') or browser_quiet(tool) or tool == COMPUTER_TOOL:\n"
-                                        "    return {}"), body)
+        self.assertTrue(body.startswith("if not p.get('is_error') or browser_quiet(tool) or tool == COMPUTER_TOOL or "
+                                        "(tool == BOT_TOOL and carded):\n    return {}"), body)
         # the text comes from the event's own `result`, nothing else is read for it
         self.assertIn("raw = _step_error_text(p.get('result'))", body)
         self.assertNotIn("await", body)
@@ -5042,7 +5087,11 @@ class FailedStepErrors(unittest.TestCase):
         callers = sorted(n for n, f in self.fns.items() if n != "step_error"
                          and any(isinstance(c, ast.Name) and c.id == "step_error" for c in ast.walk(f)))
         self.assertEqual(callers, ["_main_event"])
-        self.assertIn("**step_error(tool, p))", self._body("_main_event"))
+        main = self._body("_main_event")
+        self.assertIn("**step_error(tool, p, carded))", main)
+        # carded: only a message_agent step whose own start drew a card, kept by its tool id in that chat
+        self.assertIn("if ask:\n            extra['bot_ask'] = ask\n            t.carded[tool_id] = None", main)
+        self.assertIn("carded = tool_id in t.carded", main)
         self.assertIn("fields = peer_step_end(fields)", self.src)
         peer = self._body("peer_step_end")
         self.assertIn("(not browser_quiet(tool)) and (tool != COMPUTER_TOOL)", peer)
@@ -6559,3 +6608,229 @@ class PeerLocalhostForward(unittest.TestCase):
         self.assertIn("if (asking === req) setAsking(null);", self.ui)
         self.assertIn("if (asking === shown || asking === null) setAsking({ ...req, error: failLine(e) });", self.ui)
         self.assertIn("onPeerRemoved((peer) => remembered.delete(peer));", self.ui)
+
+
+class BotMessagesShowWhatTheBotsDid(unittest.TestCase):
+    """Rule 59: a bot's `message_agent` step, the wake of its delivery and a teammate's message reach the page as the
+    fields the rule names and nothing else. A reply is bound to the process id the delivery's own ack named in that chat
+    (never to command text), a batch is read only when it splits into exactly what its head counts, a teammate's message
+    is drawn live only once Hermes' receipt names that admission, and its sender comes only from that receipt's author.
+    The receipt is the one file read; no op is added and nothing is sent."""
+
+    PROTOCOL = ROOT / "apps" / "omher" / "src" / "lib" / "protocol.ts"
+    REMOTE_OPS = ROOT / "apps" / "omher" / "src" / "lib" / "remoteOps.ts"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        # the bridge's string values, its docstrings aside (they cite Hermes' files by name)
+        docs = {id(d.body[0].value) for d in ast.walk(cls.tree)
+                if isinstance(d, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and d.body
+                and isinstance(d.body[0], ast.Expr) and isinstance(d.body[0].value, ast.Constant)}
+        cls.strings = [n.value for n in ast.walk(cls.tree)
+                       if isinstance(n, ast.Constant) and isinstance(n.value, str) and id(n) not in docs]
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def _const(self, name: str):
+        return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == name for t in n.targets))
+
+    def _pattern(self, name: str) -> str:
+        return ast.literal_eval(self._const(name).args[0])
+
+    def _keys(self, name: str) -> set[str]:
+        """Every key a function's dict literals and item assignments name: what its answer can carry."""
+        out: set[str] = set()
+        for node in ast.walk(self.fns[name]):
+            if isinstance(node, ast.Dict):
+                out |= {k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant):
+                        out.add(t.slice.value)
+        return out
+
+    def test_a_reply_is_bound_to_the_process_its_ack_named(self) -> None:
+        # the ack names the process only when Hermes' result has a process id of its shape
+        ack = self._body("delivery_ack")
+        self.assertIn("out['process'] = proc", ack)
+        self.assertIn("isinstance(proc, str) and PROCESS_ID.fullmatch(proc)", ack)
+        self.assertEqual(self._pattern("PROCESS_ID"), r"proc_[0-9a-f]{6,32}")
+        # a block's process id is the one Hermes' completion head names, and a block counts once, for the delivery
+        # whose ack named that process
+        self.assertTrue(self._pattern("PROCESS_HEAD").startswith(r"\[IMPORTANT: Background process (\S{1,80}) "))
+        self.assertIn("m = PROCESS_HEAD.match(text)", self._body("_one_completion"))
+        self.assertIn("block: dict = {'process': m.group(1), 'state': _completion_state(m.group(2))}",
+                      self._body("_one_completion"))
+        wake = self._body("wake_parts")
+        self.assertIn("did = acked.pop(b['process'], None)\n    if did:\n        notices.append(_delivery_outcome(b.get('output'), did, b['state']))",
+                      wake)
+        self.assertEqual(wake.count("notices.append("), 1)
+        outcome = self._body("_delivery_outcome")
+        self.assertIn("data.get('delivery_id') != delivery_id", outcome)
+        # an output it cannot read came back only from a process that ended normally; any other end failed
+        self.assertIn("return {'delivery_id': delivery_id, 'status': '' if state == 'ok' else 'failed'}", outcome)
+        self.assertIn("return {'delivery_id': delivery_id, 'status': 'failed' if type(settled) is int and settled == 0 else ''}",
+                      outcome)
+        self.assertIn("|None|", self._pattern("PROCESS_HEAD"))
+        # live: the process is kept per chat when the step ends and never sent; the wake reads that chat's acks
+        main = self._body("_main_event")
+        self.assertIn("proc = ack.pop('process', None)\n        if proc and 'id' in ack:\n            t.acked[proc] = ack['id']",
+                      main)
+        self.assertLess(main.index("proc = ack.pop('process', None)"), main.index("await out('bot.sent', tool_id=tool_id, **ack)"))
+        self.assertIn("notices, quiet = wake_parts(p.get('text'), t.acked)", self._body("_wake_notice"))
+        # history: the same, in row order, the ack from the stored tool row of that call
+        rows = self._body("_bot_rows")
+        self.assertIn("elif role == 'tool' and isinstance(row.get('tool_call_id'), str) and (row['tool_call_id'] in calls):",
+                      rows)
+        self.assertIn("acked[proc] = ask['delivery_id']", rows)
+        self.assertIn("wakes[i] = wake_parts(_row_text(row), acked)", rows)
+        self.assertIn("cards, wakes, asks = _bot_rows(rows, bots or {}, {} if acked is None else acked, {} if sent is None else sent)",
+                      self._body("chat_messages"))
+        # a turn's start is read once per admission (Hermes sends it again on a reconnect)
+        self.assertIn("if not isinstance(aid, str) or aid not in t.woken:", main)
+        # no command text decides it: the runner's name and flag appear nowhere in the bridge's strings
+        for text in ("bot_mode_dm.py", "--run-delivery", "Command: "):
+            self.assertFalse([s for s in self.strings if text in s], text)
+
+    def test_a_batch_counts_only_when_it_splits_into_what_its_head_counts(self) -> None:
+        batch = self._body("_batch_completions")
+        self.assertIn("e = BATCH_ENTRY.fullmatch(line) if k and lines[k - 1] == '' else None", batch)
+        self.assertIn("if len(blocks) != min(count, BATCH_SHOWN):\n    return (count, [])", batch)
+        blocks = self._body("completion_blocks")
+        self.assertIn("return (count, blocks) if seen == count else (count, [])", blocks)
+        self.assertIn("else:\n        return (count, [])", blocks)
+        self.assertTrue(self._pattern("BATCH_HEAD").startswith(r"\[IMPORTANT: (\d{1,4}) background processes completed"))
+        self.assertTrue(self._pattern("FOLD_HEAD").startswith(r"\[IMPORTANT: (\d{1,4}) background process(?:es completed"))
+        # an unknown end is never said to be fine
+        self.assertIn("'state': '' if unknown else 'failed' if failed else 'ok'", self._body("wake_parts"))
+
+    def test_a_teammates_message_is_drawn_live_only_once_its_receipt_names_the_admission(self) -> None:
+        self.assertEqual(self._pattern("BOT_INPUT"), r"bot:([0-9a-f]{32,64})(:retry)?")
+        note = self._body("_note_incoming")
+        self.assertIn("bound, sender = await asyncio.to_thread(delivery_sender, conn.bot['path'], st['found']['delivery_id'], bots, aid)",
+                      self._body("_bind_incoming"))
+        self.assertIn("if st['bound'] and (not st['shown']) and (r.get('status') == 'started'):", note)
+        self.assertIn("st['tries'] < BOT_RECEIPT_TRIES", note)
+        self.assertNotIn("internal_notification", note)
+        wake = self._body("_wake_notice")
+        # one more read at the turn's start, then the same draw
+        self.assertIn("if st and (not st['bound']):\n        await self._bind_incoming(conn, st, params['admission_id'])", wake)
+        self.assertIn("if st and st['bound'] and (not st['shown']):", wake)
+        sender = self._body("delivery_sender")
+        self.assertIn("if not isinstance(rec, dict) or rec.get('delivery_id') != delivery_id:\n    return (False, None)", sender)
+        self.assertIn("admission_id in (rec.get('admission_id'), rec.get('retry_admission_id'))", sender)
+        # a chat read back: only an internal_notification row
+        self.assertIn("if row['role'] == 'user' and row.get('display_kind') == 'internal_notification' else None",
+                      self._body("chat_messages"))
+        inc = self._body("bot_incoming")
+        self.assertTrue(inc.startswith("mid = BOT_INPUT.fullmatch(message_id) if isinstance(message_id, str) else None\n"
+                                       "m = BOT_ENVELOPE.fullmatch(text.strip()) if mid and isinstance(text, str) else None"), inc)
+        self.assertTrue(self._const("BOT_ENVELOPE").args[0].left.left.value.startswith("Message from 🤖 "))
+
+    def test_the_sender_comes_only_from_the_receipts_author(self) -> None:
+        inc = self._body("bot_incoming")
+        self.assertIn("sender = (senders or {}).get(did)", inc)
+        self.assertNotIn("bot_ref", inc)
+        self.assertNotIn("bots", inc)
+        sender = self._body("delivery_sender")
+        self.assertIn("BOT_AUTHOR.fullmatch(author['id']) if isinstance(author, dict) and author.get('is_bot') is True", sender)
+        self.assertIn("return (bound, m.group(1) if m and m.group(1) in bots else None)", sender)
+        self.assertEqual(self._pattern("BOT_AUTHOR"), r"bot:([A-Za-z0-9][A-Za-z0-9_.-]{0,63})")  # no origin, no slash
+        self.assertIn("senders = await asyncio.to_thread(self._senders, conn, snap.get('messages'), bots, known)",
+                      self._body("op_chat_open"))
+        senders = self._body("_senders")
+        self.assertIn("sender = delivery_sender(conn.bot['path'], did, bots)[1]", senders)
+        self.assertTrue(senders.endswith("return proven_senders(claimed, conn.name, bots, known, self.home)"), senders)
+        # the receipt alone never names a bot: only the claimed bot's own ack of that delivery to this bot
+        proven = self._body("proven_senders")
+        self.assertIn("if to is not None and bot_ref(to, bots, handle=True) == receiver:\n        out[did] = bot", proven)
+        self.assertEqual(proven.count("out[did] ="), 1)
+        draw = self._body("_draw_incoming")
+        self.assertIn("if await asyncio.to_thread(proven_senders, {did: claimed}, conn.name, bots, known, self.home):\n"
+                      "        found['from_bot'] = claimed", draw)
+        self.assertEqual(draw.count("from_bot"), 1)
+        self.assertNotIn("from_bot", self._body("_bind_incoming") + self._body("_note_incoming"))
+        own = self._body("_own_acks")
+        self.assertIn("if receiver is not None and bot_ref(to, bots, handle=True) == held[0]:", own)
+        self.assertIn("await self._chat_emit(receiver, None, 'bot.incoming', **held[2], from_bot=conn.name)", own)
+        # a bot's own acks: live only from its main chat's message_agent results, read back from its Bot Chat
+        main = self._body("_main_event")
+        self.assertIn("if sends and chat is None:\n        await self._own_acks(conn, ack_targets(p.get('result')))", main)
+        self.assertIn("sent.update(ack_targets(row.get('content', row.get('text'))))", self._body("_bot_rows"))
+
+    def test_the_one_file_read_is_the_receipt_by_its_checked_id(self) -> None:
+        sender = self._body("delivery_sender")
+        self.assertTrue(sender.startswith("if not isinstance(delivery_id, str) or not DELIVERY_ID.fullmatch(delivery_id):\n"
+                                          "    return (False, None)\n"
+                                          "got = read_page_file(Path(profile_dir), 'runtime', 'bot_live_delivery', f'{delivery_id}.json')"),
+                        sender)
+        self.assertEqual([s for s in self.strings if "bot_live_delivery" in s], ["bot_live_delivery"])
+        self.assertEqual(self._const("DELIVERY_ID").args[0].value, "[0-9a-f]{32,64}")
+        users = {f for f, fn in self.fns.items() for n in ast.walk(fn)
+                 if isinstance(n, ast.Name) and n.id == "delivery_sender" and f != "delivery_sender"}
+        self.assertEqual(users, {"_bind_incoming", "_senders"})
+        # the proof: the sending bot's own state.db, read-only, its Bot Chat's message_agent tool rows, bounded
+        sent = self._body("sent_deliveries")
+        self.assertIn("con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)", sent)
+        self.assertIn("BOT_CHAT_LINEAGE + \"SELECT m.content FROM messages m WHERE m.session_id IN (SELECT id FROM chat) AND"
+                      " m.id > ? AND m.role = 'tool' AND m.tool_name = ? ORDER BY m.id DESC LIMIT ?\"", sent)
+        self.assertIn("(BOT_CHAT_TITLE, top - PANEL_WINDOW, BOT_TOOL, BOT_PROOF_ROWS)", sent)
+        # the Bot Chat is the session titled so and the ones it continues after a compression, never a fork
+        lineage = self.src[self.src.index("BOT_CHAT_LINEAGE = ("):self.src.index("def _bot_text")]
+        self.assertIn("SELECT id FROM sessions WHERE title = ? UNION SELECT parent.id FROM chat", lineage)
+        self.assertIn("WHERE parent.end_reason = 'compression'", lineage)
+        for marker in ("_branched_from", "_delegate_from", "_reset_from", "COALESCE(child.source, '') != 'tool'"):
+            self.assertIn(marker, lineage)
+        users = {f for f, fn in self.fns.items() for n in ast.walk(fn)
+                 if isinstance(n, ast.Name) and n.id == "sent_deliveries" and f != "sent_deliveries"}
+        self.assertEqual(users, {"proven_senders"})
+        self.assertIn("read[bot] = sent_deliveries(paths[bot]) if bot in paths else {}", self._body("proven_senders"))
+
+    def test_only_the_named_fields_leave(self) -> None:
+        self.assertEqual(self._keys("bot_ask"), {"target", "message", "expects_reply", "target_bot", "expecting"})
+        self.assertEqual(self._keys("delivery_ack"), {"id", "status", "reason", "wake", "process"})
+        self.assertEqual(self._keys("_delivery_outcome"), {"delivery_id", "status", "reply", "reason"})
+        self.assertEqual(self._keys("wake_parts") - {"state"}, {"exit", "subagent", "count", "failed"})
+        self.assertEqual(self._keys("bot_incoming"), {"delivery_id", "from_name", "from_handle", "text", "expects_reply",
+                                                      "retry", "from_bot", "expecting"})
+        self.assertEqual(self._pattern("DELIVERY_REASON"), r"[a-z_]{1,40}")
+        # Hermes' outcome sentence is written for the bot: only its short reason code leaves
+        self.assertNotIn("outcome'", self._body("_delivery_outcome"))
+        self.assertIn("if status != 'settled' and isinstance(reason, str) and DELIVERY_REASON.fullmatch(reason):",
+                      self._body("_delivery_outcome"))
+        wake = self._body("_wake_notice")
+        self.assertIn("await self._chat_emit(conn, chat, 'bot.reply', **notice)", wake)
+        self.assertIn("key = notice_key(t.pending_inputs.get(params.get('admission_id')))", wake)
+        self.assertIn("await self._chat_emit(conn, chat, 'process.done', **quiet, **{'id': f'procdone-{key}'} if key else {})", wake)
+        self.assertIn("await self._chat_emit(conn, None, 'bot.incoming', **found)", self._body("_draw_incoming"))
+        self.assertIn("return hashlib.sha256(identity.encode()).hexdigest()[:16]", self._body("notice_key"))
+        main = self._body("_main_event")
+        self.assertIn("ask = bot_ask(args, await asyncio.to_thread(self._bot_names))", main)
+        # only Hermes' own pending inputs are kept from the person's queued messages
+        self.assertIn("not _machine_input(row)", self._body("pending_turns"))
+        machine = self._body("_machine_input")
+        self.assertIn("return bot_incoming(iid, text) is not None", machine)
+        self.assertIn("any((h.match(text) for h in (PROCESS_HEAD, BATCH_HEAD, FOLD_HEAD)))", machine)
+
+    def test_no_op_nothing_sent(self) -> None:
+        self.assertFalse([n for n in self.fns if n.startswith("op_") and ("bot_message" in n or "delivery" in n)])
+        for name in ("bot_ask", "delivery_ack", "completion_blocks", "_one_completion", "_batch_completions", "wake_parts",
+                     "_delivery_outcome", "bot_incoming", "delivery_sender", "teammate_deliveries", "bot_ref", "_bot_rows",
+                     "_wake_notice", "_note_incoming", "_senders", "_machine_input", "ack_targets", "sent_deliveries",
+                     "proven_senders", "_own_acks", "_bind_incoming", "_draw_incoming"):
+            body = self._body(name)
+            for call in ("open(", "read_text", "read_bytes", "self._call(", "prompt.submit", "subprocess", "_run_hermes_argv",
+                         "write"):
+                self.assertNotIn(call, body, (name, call))
+        self.assertEqual(self._body("_bot_names"), "return {b['name']: b['display_name'] for b in discover_bots(self.home)}")
+        protocol = self.PROTOCOL.read_text(encoding="utf-8")
+        for event in ('event: "bot.reply"', 'event: "bot.incoming"', 'event: "process.done"'):
+            self.assertIn(event, protocol)
+        self.assertNotIn("process_id", protocol)
+        self.assertNotIn("bot.reply", self.REMOTE_OPS.read_text(encoding="utf-8"))

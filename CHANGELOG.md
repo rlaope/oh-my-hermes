@@ -118,6 +118,20 @@ All notable changes will be documented here.
   code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 64; `apps/omher/src-tauri/src/agent_state.rs`,
   `apps/omher/src/sessions/editOverlap.ts`)
 
+- **omher: a bot's message to another bot reads as that, in both chats.** When a bot messages a teammate by itself
+  (Hermes' `message_agent`), the sender's chat shows a card under the step, "Hermes asked OMH TUI", with the message, the
+  reply it needs and how it stands (sent; not sent, with Hermes' reason; may not have been delivered; sent to only some
+  of the bots it was meant for; sent with no reply to come; working while the teammate's turn for it runs; answered
+  with the reply; or no answer, with Hermes' reason, and never "came back" for a delivery whose process failed or was
+  stopped); the reply's wake is one quiet line, not a bubble of yours holding the raw notification. Only the wake of the delivery
+  process Hermes named for that send counts as its reply, so another background command cannot pose as one. A refused
+  send says why on its card only, not again as the step's error text. The
+  teammate's chat shows the message as from the sending bot, with its face and an Open link only when Hermes' own
+  delivery record names a bot of this computer and that bot's own Bot Chat acked that very delivery to it; otherwise
+  with the name Hermes wrote. Any other background process that finished, or a batch of them, is one quiet
+  line of how many ended and failed. Live and when a chat is reopened; boundary rule 59. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/chat/cards/BotMessages.tsx`, `apps/omher/src/state/store.ts`)
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow

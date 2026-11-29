@@ -459,3 +459,106 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+
+/* A bot's message to another bot (BOUNDARY rule 59): the sender's card under its step, at the bubbles' text column, and
+   the teammate's message drawn as that bot's, with its name and a small Bot tag above it. Existing tokens only. */
+.thread > .row-botAsk {
+  padding-left: calc(28px + 10px);
+}
+.bm-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.bm-head .card-title {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.bm-face {
+  flex: none;
+  border-radius: 50%;
+}
+.bm-face-none {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--line-strong);
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+}
+.msg.a.face > .bm-face {
+  margin-top: 1px;
+}
+.bm-state {
+  flex: none;
+  font-size: 11px;
+  color: var(--muted);
+}
+.bm-state.answered {
+  color: var(--ink);
+}
+.bm-state.failed,
+.bm-state.expired,
+.bm-state.uncertain {
+  color: var(--danger);
+}
+.bm-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  color: var(--body);
+  line-height: 1.5;
+}
+.bm-text.clamped {
+  display: -webkit-box;
+  -webkit-line-clamp: 4;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.bm-more {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 11px;
+  color: var(--muted);
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+.bm-more:hover {
+  color: var(--ink);
+}
+.bm-expect,
+.bm-outcome,
+.bm-reply-l {
+  font-size: 11px;
+  color: var(--muted);
+}
+.bm-reply {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  border-top: 1px solid var(--line);
+  padding-top: 6px;
+}
+.bm-open {
+  align-self: flex-start;
+}
+.bm-from {
+  gap: 6px;
+}
+.bm-from-n {
+  color: var(--body);
+  font-weight: 600;
+}
+.bm-tag {
+  border: 1px solid var(--line-strong);
+  border-radius: 4px;
+  padding: 0 4px;
+  font-size: 10px;
+  line-height: 14px;
+  color: var(--muted);
+}
