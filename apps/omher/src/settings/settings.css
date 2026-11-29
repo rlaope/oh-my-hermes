@@ -1380,3 +1380,58 @@ a.bp-row:hover {
 [data-theme="light"] .st-page .mseg {
   background: var(--raise2);
 }
+
+/* Report a problem (ReportDialog.tsx): the update confirm's card, wider, with a checkbox per line and the exact text */
+.rp-dlg {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+.rp-lines {
+  margin: 4px 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.rp-lines label {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+.rp-lines .rp-k {
+  flex: none;
+  color: var(--ink);
+}
+.rp-lines .rp-v {
+  min-width: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.rp-text-k {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.rp-text {
+  flex: 1 1 auto;
+  min-height: 72px;
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  color: var(--body);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.st-trace {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}

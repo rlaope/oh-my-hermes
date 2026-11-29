@@ -33,7 +33,7 @@ export const closeHides = (): boolean => read(CLOSE_KEY) !== "quit";
 export const awakeEnabled = (): boolean => read(AWAKE_KEY) !== "off";
 
 /** The tray menu's labels in the page's language. */
-const trayLabels = () => ({ open: t("tray.open"), quit: t("tray.quit") });
+const trayLabels = () => ({ open: t("tray.open"), report: t("tray.report"), quit: t("tray.quit") });
 
 /** Tell the shell whether the close hides the window (and the tray's labels). The mock records it. */
 export async function sendWindowPrefs(): Promise<void> {

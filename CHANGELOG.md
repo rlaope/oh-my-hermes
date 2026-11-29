@@ -4,6 +4,24 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: Report a problem.** Settings › General, the macOS app menu's Help and the tray menu have Report a
+  problem, which opens a new issue on the oh-my-hermes repository in your browser with a few facts filled in: omher's
+  version, the system's name, version and CPU, the display language, whether omher runs on this computer or on a
+  server, and which CLIs it found (Hermes with its version). Before anything opens a small dialog shows the exact text
+  that goes into the address, with a checkbox per line; untick what you would rather not share, then Open in browser,
+  Copy or Cancel. omher sends nothing itself, and the text never holds a path, a folder or user name, a host, an
+  account, a bot's name, a terminal's text or a log line. A long text is cut by whole lines to stay under 8000
+  characters. (`docs/OMHER-BOUNDARY.md` rule 65; `apps/omher/src/settings/report.ts`)
+
+- **omher: an input trace for "my keys went to the wrong place".** Settings › General has Input trace, off by
+  default. While it is on, each write to a terminal (a TERMINALS row or a bottom-panel shell) leaves one line in
+  memory: when, the row and its program, who wrote (your key or paste, the terminal's own report, a bot's prompt, a
+  card's answer, a restore line, held keys, a dropped file's path), how many bytes and of what kind (text, Enter, an
+  arrow, Esc, a control key, a paste), never what was typed. It keeps the last 500 lines, writes nothing to disk,
+  turns itself off after 30 minutes and when omher quits, and says so. Copy trace puts the lines on the clipboard, and
+  Report a problem offers them, unticked. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 65; `apps/omher/src/sessions/inputTrace.ts`)
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow
