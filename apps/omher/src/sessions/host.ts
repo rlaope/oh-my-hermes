@@ -1047,7 +1047,8 @@ export class MockHost implements SessionHost {
       (this.g.__omherSessionFlow ??= []).push({ op: "feed", id, bytes: utf8.encode(d).length });
       onData(d);
     };
-    this.live.set(id, { agent: "shell", line: "", out, exit: onExit });
+    // as the shell: a kept program is not omher's child, so its end comes with no exit code
+    this.live.set(id, { agent: "shell", line: "", out, exit: () => onExit(null) });
     mockPtyOut(id, out);
     const meanwhile = this.g.__omherMockKept?.[link] ?? "";
     setTimeout(() => {

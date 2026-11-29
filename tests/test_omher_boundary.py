@@ -745,6 +745,7 @@ RULES = (
     " other value of the file,",
     "Besides the TERMINALS agents, the status line command a TERMINALS Claude Code runs through omher's relay (rule 17),"
     " omher's hook relay that such a Claude Code runs from omher's `--settings` (rule 66),"
+    " omher's own keeper of the TERMINALS programs on Restart to update (`omher --terminal-keeper`, rule 69),"
     " the GitHub and GitLab CLIs' read-only lists of rule 33 and gh's own sign-in of rule 18 (in a panel tab, below) and"
     " the `ssh` of a TERMINALS row on another computer (rule 68),",
     "A panel tab runs one other program: gh's own sign-in (`gh auth login`, or `gh auth login --hostname <host>`) when"
@@ -7263,18 +7264,28 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         " to update whose install fails stop every terminal exactly as rule 36 says.",
         "With the switch off, or with no running row, omher does exactly what it did before:",
         "its own binary with one fixed argument, `omher --terminal-keeper`, and nothing in its environment but `HOME`,",
-        "its link id, its size, its program's pid, the variables it was started with (its account's home variable,"
+        "its link id, its size, its program's pid and that program's start (read from the system's process table), the"
+        " variables it was started with (its account's home variable,"
         " `OMHER_TERMINAL_LINK`), the shell it started, its Program Resume token and record (rule 11), and the output held"
         " for it;",
         "it reads each one into a buffer of at most 1 MiB, and past that stops reading it,",
         "It listens on a socket in `~/.omher/keep/`, a folder only this user can enter (0700,",
         "Nothing about a terminal is written to disk beyond what rule 11 already keeps;",
-        "Any other version, a wrong token, a stop, a frame it cannot read or anything unexpected is a refusal on either"
-        " side:",
+        "A connection that sends nothing (a look for a live keeper) is no request and ends nothing; any other version, a"
+        " wrong token, a stop, a frame it cannot read or anything unexpected is a refusal on either side:",
+        "a row that cannot cross (its start cannot be read, a field is out of bounds) is left out alone and stopped as every"
+        " quit stops it, and the others still cross;",
+        "at most 1 MiB a row, and past that omher stops reading that row, so its program waits on its next write and"
+        " nothing is dropped;",
+        "(when a token waits, it first waits up to 3 s for the old omher to let go of that lock as it ends)",
+        "the keeper and both omhers signal it only while its pid is still that program; a kept row on another computer"
+        " whose `ssh` ends is therefore not connected again",
+        "and after it was killed the next keeper's start empties the folder",
         "The keeper never outlives 90 s after the hand-over:",
         "before the hand-over it waits at most 15 minutes",
         "Rows nobody attaches within 60 s of the take-back are ended.",
-        "its end is seen when its pid goes away (checked every 200 ms) and shows without an exit code.",
+        "its end is seen when its pid goes away or is another process's (another start; checked every 200 ms) and shows"
+        " without an exit code,",
         "A process of the same user can do nothing here it could not already do:",
     )
 
@@ -7316,7 +7327,7 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         self.assertIn('#[cfg(target_os = "macos")]\nmod imp {', self.keep)
 
     def test_the_numbers_the_rule_states(self) -> None:
-        for line in ("pub const VERSION: u32 = 2;", "pub const HOLD_FOR: Duration = Duration::from_secs(90);",
+        for line in ("pub const VERSION: u32 = 3;", "pub const HOLD_FOR: Duration = Duration::from_secs(90);",
                      "pub const WAIT_FOR_GIVE: Duration = Duration::from_secs(15 * 60);",
                      "pub const GIVE_WAIT: Duration = Duration::from_secs(2);", "pub const CLAIM_WAIT: Duration = Duration::from_secs(60);",
                      "pub const OUT_CAP: usize = 1024 * 1024;", "pub const ROWS_MAX: usize = 64;", 'pub const DIR: &str = ".omher/keep";'):
@@ -7369,7 +7380,15 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         self.assertIn('let taken = keep::claim(&link).ok_or("no terminal was kept for that row")?;', self.lib)
         # the row's run is the kept program's own (rule 66's hook records count from it): its start, read from the
         # process table, and nothing else of the process
-        self.assertIn("let started = program_resume::proc_info(taken.row.pid).and_then(|p| u64::try_from(p.start / 1000).ok()).filter(|ms| *ms > 0);", self.lib)
+        self.assertIn("let started = u64::try_from(taken.row.start / 1000).ok().filter(|ms| *ms > 0);", self.lib)
+        # review K2: every signal to a kept program first checks that its pid is still that program (its start)
+        self.assertIn("crate::program_resume::proc_info(pid).is_none_or(|p| p.start != start || p.uid != euid())", self.keep)
+        self.assertNotIn("pid_gone(", self.keep.split("#[cfg(test)]\n    pub fn pid_gone", 1)[0].split("pub fn program_gone", 1)[1])
+        # review K3 and K5
+        self.assertIn("Err(e) if e == NOTHING => continue,", self.keep)
+        self.assertIn("pub const LOCK_WAIT: Duration = Duration::from_secs(3);", self.keep)
+        setup = self.lib.split(".setup(|app| {", 1)[1]
+        self.assertLess(setup.index("run_mark::wait_free(&home, keep::LOCK_WAIT);"), setup.index("run_mark::launched(user_home().ok());"))
         self.assertIn("termActs.patch(id, { runAt: got.started }, true);", self._ui("sessions/sessions.ts"))
         host = self._ui("sessions/host.ts")
         self.assertIn('return invoke<{ id: number; cols: number; rows: number; started?: number }>("kept_attach", { link, remote, onData: data, onExit: exit });', host)

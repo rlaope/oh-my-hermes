@@ -67,8 +67,9 @@ use std::io::Read;
 use std::time::Duration;
 
 /// The protocol's version: any other on either side is a refusal (the keeper ends what it holds; rows restore as
-/// before). Raised whenever a message or a [`Row`] changes shape (2: a row's shell no longer carries its arguments).
-pub const VERSION: u32 = 2;
+/// before). Raised whenever a message or a [`Row`] changes shape (2: a row's shell no longer carries its arguments; 3:
+/// a row carries its program's start).
+pub const VERSION: u32 = 3;
 /// The one argument that turns the omher binary into the keeper (checked in `main` before Tauri starts).
 pub const KEEPER_FLAG: &str = "--terminal-keeper";
 /// How long the keeper holds the terminals after the hand-over. The new omher takes them at its start-up, a few
@@ -130,6 +131,9 @@ pub struct Row {
     pub link: String,
     /// the program omher started in it (its process group's id too: the pty made it a session leader)
     pub pid: u32,
+    /// when that program started (microseconds since the epoch, the system's process table): every signal and every
+    /// look at whether it still runs checks that the pid is still this program ([`program_gone`])
+    pub start: i64,
     pub cols: u16,
     pub rows: u16,
     /// the variables it was started with besides the terminal's own: its account's home variable, its link
@@ -228,7 +232,7 @@ pub fn check_rows(rows: &[Row], out: usize, fds: usize) -> Result<(), String> {
             return Err("a row's link id".into());
         }
         links.push(&r.link);
-        if r.pid <= 1 || !(2..=1000).contains(&r.cols) || !(2..=500).contains(&r.rows) {
+        if r.pid <= 1 || r.start <= 0 || !(2..=1000).contains(&r.cols) || !(2..=500).contains(&r.rows) {
             return Err("a row's pid or size".into());
         }
         if !env_ok(&r.env) {
@@ -355,6 +359,10 @@ mod imp {
         (&*s).write_all(&frame[sent..])
     }
 
+    /// [`recv`]'s error when the other side sent nothing at all before it closed or before the wait ran out (a look for
+    /// a live keeper, [`keeper_alive`]): no frame, so nothing to refuse.
+    pub const NOTHING: &str = "nothing was sent";
+
     /// Read one frame from `s`, and the descriptors that came with it (at most `max_fds`; more, or a truncated
     /// control message, is an error and closes them all).
     pub fn recv(s: &UnixStream, max_fds: usize) -> Result<(Msg, Vec<u8>, Vec<OwnedFd>), String> {
@@ -374,7 +382,11 @@ mod imp {
             // SAFETY: the buffers outlive the call
             let n = unsafe { libc::recvmsg(s.as_raw_fd(), &mut msg, 0) };
             if n < 0 {
-                return Err(std::io::Error::last_os_error().to_string());
+                let e = std::io::Error::last_os_error();
+                if got == 0 && matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) {
+                    return Err(NOTHING.into());
+                }
+                return Err(e.to_string());
             }
             // SAFETY: walking the control messages the kernel wrote into `cbuf`
             unsafe {
@@ -396,7 +408,7 @@ mod imp {
                 return Err("descriptors were cut off".into());
             }
             if n == 0 {
-                return Err("the other side closed".into());
+                return Err(if got == 0 { NOTHING.into() } else { "the other side closed".into() });
             }
             got += n as usize;
         }
@@ -606,43 +618,63 @@ mod imp {
         eof: bool,
     }
 
-    /// The process `pid` is gone (or is now another user's, so no longer the program).
+    /// The program `pid` that started at `start` no longer runs: no process has that pid, or the one that has it now
+    /// started at another time or runs as another user (the pid was given to another process).
+    pub fn program_gone(pid: u32, start: i64) -> bool {
+        crate::program_resume::proc_info(pid).is_none_or(|p| p.start != start || p.uid != euid())
+    }
+
+    /// The process `pid` is gone (or is now another user's): the tests' look at a program they started themselves.
+    #[cfg(test)]
     pub fn pid_gone(pid: u32) -> bool {
         // SAFETY: signal 0 only checks
         let failed = unsafe { libc::kill(pid as i32, 0) } != 0;
         failed && matches!(std::io::Error::last_os_error().raw_os_error(), Some(libc::ESRCH | libc::EPERM))
     }
 
-    /// End the programs of `pids` that still run: a hang-up to each one's process group and to it, up to 1.5 s for
-    /// them to go, then a kill.
-    pub fn end_programs(pids: &[u32]) {
-        let live: Vec<u32> = pids.iter().copied().filter(|p| *p > 1 && !pid_gone(*p)).collect();
-        for p in &live {
+    /// End the programs of `pids` (each a pid and its start) that still run: a hang-up to each one's process group and
+    /// to it, up to 1.5 s for them to go, then a kill; each signal only while the pid is still that program.
+    pub fn end_programs(pids: &[(u32, i64)]) {
+        let live: Vec<(u32, i64)> = pids.iter().copied().filter(|(p, st)| *p > 1 && !program_gone(*p, *st)).collect();
+        for (p, st) in &live {
+            if program_gone(*p, *st) {
+                continue;
+            }
             crate::sessions::signal_group(Some(*p), false);
-            // SAFETY: signalling a pid that was just seen alive
+            // SAFETY: signalling a pid that was just seen to be the program
             unsafe {
                 libc::kill(*p as i32, libc::SIGHUP);
             }
         }
         let until = Instant::now() + Duration::from_millis(1500);
-        while Instant::now() < until && live.iter().any(|p| !pid_gone(*p)) {
+        while Instant::now() < until && live.iter().any(|(p, st)| !program_gone(*p, *st)) {
             std::thread::sleep(Duration::from_millis(25));
         }
-        for p in live.iter().filter(|p| !pid_gone(**p)) {
-            crate::sessions::signal_group(Some(*p), true);
+        for (p, st) in &live {
+            if !program_gone(*p, *st) {
+                crate::sessions::signal_group(Some(*p), true);
+            }
         }
     }
 
     /// End every held program: the masters close first (the terminals hang up, and a program that ends with output
     /// nobody reads does not wait in its terminal's close), then [`end_programs`].
     fn end_all(held: &mut Vec<Held>) {
-        let pids: Vec<u32> = held.iter().filter(|h| !h.row.ended).map(|h| h.row.pid).collect();
+        let pids: Vec<(u32, i64)> = held.iter().filter(|h| !h.row.ended).map(|h| (h.row.pid, h.row.start)).collect();
         held.clear();
         end_programs(&pids);
     }
 
     /// The keeper process. Exit codes: 0 after any orderly end, 2 when started any other way than by omher.
     pub fn keeper() -> i32 {
+        // nothing it inherited but its channel (fd 0) and standard output and error: a copy of anything of the old
+        // omher's (a pty master above all) would otherwise stay open in it
+        // SAFETY: getdtablesize has no preconditions; closing descriptors this process does not use
+        unsafe {
+            for fd in 3..libc::getdtablesize() {
+                libc::close(fd);
+            }
+        }
         // its own session: nothing aimed at the old omher's process group reaches it
         // SAFETY: setsid has no preconditions
         unsafe {
@@ -777,7 +809,7 @@ mod imp {
                 }
             }
             for h in held.iter_mut().filter(|h| !h.row.ended) {
-                if pid_gone(h.row.pid) {
+                if program_gone(h.row.pid, h.row.start) {
                     h.row.ended = true;
                 }
             }
@@ -807,6 +839,8 @@ mod imp {
                         }
                         return end_all(&mut held);
                     }
+                    // a connection that sent nothing (a look for a live keeper) is no request: nothing ends
+                    Err(e) if e == NOTHING => continue,
                     // another version, a wrong token, a stop, anything else: everything ends (the new omher restores
                     // every row as before)
                     _ => {
@@ -842,6 +876,16 @@ mod imp {
         let mut s = String::new();
         f.read_to_string(&mut s).ok()?;
         token_shape(&s).then_some(s)
+    }
+
+    /// How long the new omher waits for the run lock when a keeper's token is waiting for it: the old omher lets go of
+    /// the lock only as its process ends, which can come after LaunchServices started the new one. 3 s covers that
+    /// exit (it follows the relaunch at once); past it the take-back is skipped and the keeper ends the rows.
+    pub const LOCK_WAIT: Duration = Duration::from_secs(3);
+
+    /// Whether a keeper's token waits in `home`'s folder (the take-back is worth waiting for the run lock).
+    pub fn token_waiting(home: &Path) -> bool {
+        private_dir(&dir(home)) && std::fs::symlink_metadata(dir(home).join(TOKEN)).is_ok_and(|m| m.is_file())
     }
 
     /// At start-up, before the window exists: take back the terminals a keeper holds for this user, if any. Every
@@ -886,7 +930,10 @@ mod imp {
         }
         let (rows, out, fds) = match recv(&conn, ROWS_MAX) {
             Ok((Msg::Kept { v: VERSION, rows }, out, fds)) if check_rows(&rows, out.len(), fds.len()).is_ok() => (rows, out, fds),
-            _ => {
+            other => {
+                // our copies of the masters close before the keeper ends the programs: a copy open anywhere keeps a
+                // program that ends with unread output in its terminal's close (macOS)
+                drop(other);
                 let _ = send(&conn, &encode(&Msg::Stop { v: VERSION }, &[]), &[]);
                 return Vec::new();
             }
@@ -914,7 +961,7 @@ mod imp {
     /// End the rows nobody attached.
     pub fn end_unclaimed() {
         let left: Vec<Taken> = std::mem::take(&mut *TAKEN.lock().unwrap_or_else(|e| e.into_inner()));
-        let pids: Vec<u32> = left.iter().filter(|t| !t.row.ended).map(|t| t.row.pid).collect();
+        let pids: Vec<(u32, i64)> = left.iter().filter(|t| !t.row.ended).map(|t| (t.row.pid, t.row.start)).collect();
         drop(left);
         end_programs(&pids);
     }
@@ -995,13 +1042,13 @@ mod imp {
     }
 
     /// Stop by pid: what a session's killer does for a program this omher did not start (a hang-up; the session's
-    /// stop then kills its group).
+    /// stop then kills its group), only while the pid is still that program (its start).
     #[derive(Debug, Clone)]
-    pub struct PidKiller(pub u32);
+    pub struct PidKiller(pub u32, pub i64);
 
     impl ChildKiller for PidKiller {
         fn kill(&mut self) -> std::io::Result<()> {
-            if self.0 > 1 && !pid_gone(self.0) {
+            if self.0 > 1 && !program_gone(self.0, self.1) {
                 // SAFETY: signalling a pid that was just seen alive
                 unsafe {
                     libc::kill(self.0 as i32, libc::SIGHUP);
@@ -1032,7 +1079,7 @@ mod tests {
     }
 
     fn row(link: &str, out: u32) -> Row {
-        Row { link: link.into(), pid: 4242, cols: 80, rows: 24, env: vec![], shell: None, resume: None, out, ended: false }
+        Row { link: link.into(), pid: 4242, start: 1, cols: 80, rows: 24, env: vec![], shell: None, resume: None, out, ended: false }
     }
 
     #[test]
@@ -1073,7 +1120,7 @@ mod tests {
 
     #[test]
     fn a_row_with_unknown_fields_is_not_a_row() {
-        let json = br#"{"m":"kept","v":1,"rows":[{"link":"abcdefgh23","pid":9,"cols":80,"rows":24,"env":[],"shell":null,"resume":null,"out":0,"ended":false,"cmd":"rm"}]}"#;
+        let json = br#"{"m":"kept","v":1,"rows":[{"link":"abcdefgh23","pid":9,"start":1,"cols":80,"rows":24,"env":[],"shell":null,"resume":null,"out":0,"ended":false,"cmd":"rm"}]}"#;
         assert!(serde_json::from_slice::<Msg>(json).is_err());
     }
 
@@ -1084,7 +1131,7 @@ mod tests {
         }
         // the wire names are part of the protocol: a rename is a version change
         assert_eq!(serde_json::to_string(&Msg::Got { v: 1 }).unwrap(), r#"{"m":"got","v":1}"#);
-        assert_eq!(VERSION, 2);
+        assert_eq!(VERSION, 3);
     }
 
     #[test]
@@ -1100,6 +1147,9 @@ mod tests {
         r.pid = 1;
         assert!(check_rows(&[r.clone()], 0, 1).is_err(), "init is never a program");
         r.pid = 99;
+        r.start = 0;
+        assert!(check_rows(&[r.clone()], 0, 1).is_err(), "a program whose start is not known");
+        r.start = 1;
         r.cols = 5000;
         assert!(check_rows(&[r.clone()], 0, 1).is_err(), "a size the pty does not take");
         r.cols = 80;
@@ -1229,14 +1279,42 @@ mod real {
         s.program_pid(id).unwrap()
     }
 
+    /// The terminal device a descriptor is open on.
+    fn device(fd: std::os::fd::RawFd) -> Option<libc::dev_t> {
+        // SAFETY: fstat into a zeroed stat on the stack
+        let mut st: libc::stat = unsafe { std::mem::zeroed() };
+        (unsafe { libc::fstat(fd, &mut st) } == 0 && st.st_mode & libc::S_IFMT == libc::S_IFCHR).then_some(st.st_rdev)
+    }
+
+    /// What the old omher's exit does to the masters it handed over: this process closes every copy it still has of
+    /// those terminals (the forgotten session's master and its writer's copy, which an exiting omher closes with its
+    /// process). The test process stands in for the old omher but goes on running, and a copy left open would keep each
+    /// terminal open: on macOS a program that ends with output nobody read then waits in the terminal's close for as
+    /// long as any copy is open, which no product path allows (the old omher has exited before the keeper ends anything).
+    fn exit_like_the_old_omher(devices: &[libc::dev_t]) {
+        // SAFETY: getdtablesize has no preconditions
+        let top = unsafe { libc::getdtablesize() };
+        for fd in 3..top {
+            if device(fd).is_some_and(|d| devices.contains(&d)) {
+                // SAFETY: a copy owned by a forgotten session that nothing in this process will touch again
+                unsafe {
+                    libc::close(fd);
+                }
+            }
+        }
+    }
+
     /// Up to the keeper holding `rows` of `old`'s sessions (each a session id and a link id): hold, start the keeper
-    /// process, hand over.
+    /// process, hand over, and let go of this process's copies as the old omher's exit does.
     fn handed(old: &Sessions, home: &Path, hold_ms: u64, rows: &[(u32, String)]) -> Keeper {
         let ids: Vec<u32> = rows.iter().map(|r| r.0).collect();
+        let devices: Vec<libc::dev_t> = ids.iter().filter_map(|id| old.master_of(*id).and_then(|(fd, _)| device(fd))).collect();
+        assert_eq!(devices.len(), ids.len());
         assert_eq!(old.hold(&ids, Duration::from_millis(100)), ids);
         let mut k = Keeper::run(keeper_cmd(home, hold_ms)).unwrap();
         std::thread::sleep(Duration::from_millis(200));
         assert_eq!(old.hand_over(&mut k, rows), rows.len(), "the keeper took them");
+        exit_like_the_old_omher(&devices);
         k
     }
 
@@ -1369,16 +1447,18 @@ mod real {
     }
 
     /// Each way the keeper must end what it holds and exit: its time passes, the hand-back fails, a stop, a wrong token,
-    /// another version, a signal of the session's end.
+    /// another version, a signal of the session's end; and its time passing for a program that prints faster than
+    /// anyone reads (`flood`: its 1 MiB fills and the terminal's own buffer after it, so it is always ended with
+    /// output nobody read, the case where any copy of its master left open would keep it in its terminal's close).
     #[test]
     fn a_keeper_never_leaves_a_program_behind() {
-        let cases: [(&str, u64); 6] = [("time", 1500), ("dropped", 30_000), ("stop", 30_000), ("token", 30_000), ("version", 30_000), ("signal", 30_000)];
+        let cases: [(&str, u64); 7] = [("time", 1500), ("flood", 1500), ("dropped", 30_000), ("stop", 30_000), ("token", 30_000), ("version", 30_000), ("signal", 30_000)];
         for (case, hold_ms) in cases {
             let home = home();
             let old = Sessions::new();
             let a = Arc::new(Seen::default());
-            let id = start(&old, COUNTER, &a);
-            assert!(until(Duration::from_secs(5), || !numbers(&a.bytes.lock().unwrap()).is_empty()));
+            let id = start(&old, if case == "flood" { "exec /usr/bin/yes" } else { COUNTER }, &a);
+            assert!(until(Duration::from_secs(5), || !a.bytes.lock().unwrap().is_empty()));
             let pid = pid_of(&old, id);
             let mut k = handed(&old, &home, hold_ms, &[(id, "abcdefgh23".into())]);
             let sock = dir(&home).join(SOCKET);
@@ -1391,7 +1471,7 @@ mod real {
                 c
             };
             match case {
-                "time" => {}
+                "time" | "flood" => {}
                 "dropped" => {
                     // takes the rows and goes away without confirming
                     let c = ask(Msg::Take { v: VERSION, token: token.clone() });
@@ -1468,6 +1548,130 @@ mod real {
         drop(UnixStream::connect(dir(&home).join(SOCKET)).map(|c| send(&c, &encode(&Msg::Stop { v: VERSION }, &[]), &[])));
         assert!(until(Duration::from_secs(8), || pid_gone(pid)));
         assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Review K1: a row whose program printed 2 MiB while held crosses with exactly 1 MiB held (no more: the check
+    /// would refuse it; no less: the rule says 1 MiB), the rest waits in the program, and nothing is lost on the way.
+    #[test]
+    fn a_row_that_printed_two_mib_while_held_crosses_with_exactly_one() {
+        const TWO: usize = 2 * 1024 * 1024;
+        let home = home();
+        let old = Sessions::new();
+        let a = Arc::new(Seen::default());
+        // prints `go` and waits for a line, then prints 2 MiB of `x` and waits
+        let id = start(&old, "stty -echo; echo go; read _; head -c 2097152 /dev/zero | tr '\\0' x; sleep 30", &a);
+        assert!(until(Duration::from_secs(5), || String::from_utf8_lossy(&a.bytes.lock().unwrap()).contains("go")));
+        assert_eq!(old.hold(&[id], Duration::from_millis(100)), vec![id]);
+        old.write(id, b"\n").unwrap();
+        std::thread::sleep(Duration::from_millis(1500));
+        let mut k = handed(&old, &home, 30_000, &[(id, "abcdefgh23".into())]);
+        let mut taken = take_back_from(&home);
+        assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        assert_eq!(taken.len(), 1);
+        assert_eq!(taken[0].out.len(), OUT_CAP, "exactly the cap crossed");
+        let xs = |b: &[u8]| b.iter().filter(|c| **c == b'x').count();
+        let before = xs(&a.bytes.lock().unwrap());
+        let new = Sessions::new();
+        let b = Arc::new(Seen::default());
+        let nid = new.adopt(taken.pop().unwrap(), None, sink(&b)).unwrap();
+        assert!(until(Duration::from_secs(10), || before + xs(&b.bytes.lock().unwrap()) == TWO), "all 2 MiB arrived, once");
+        new.close(nid);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Review K1: a row that cannot cross (here a link id out of shape) is left out and stays with the old omher, whose
+    /// quit stops it as before; the others still cross.
+    #[test]
+    fn a_row_that_cannot_cross_leaves_only_itself_out() {
+        let home = home();
+        let old = Sessions::new();
+        let (a, c) = (Arc::new(Seen::default()), Arc::new(Seen::default()));
+        let good = start(&old, COUNTER, &a);
+        let bad = start(&old, COUNTER, &c);
+        assert!(until(Duration::from_secs(5), || !a.bytes.lock().unwrap().is_empty() && !c.bytes.lock().unwrap().is_empty()));
+        let bad_pid = pid_of(&old, bad);
+        let devices: Vec<libc::dev_t> = [good].iter().filter_map(|id| old.master_of(*id).and_then(|(fd, _)| device(fd))).collect();
+        old.hold(&[good, bad], Duration::from_millis(100));
+        let mut k = Keeper::run(keeper_cmd(&home, 30_000)).unwrap();
+        std::thread::sleep(Duration::from_millis(200));
+        assert_eq!(old.hand_over(&mut k, &[(good, "abcdefgh23".into()), (bad, "NOT-A-LINK".into())]), 1);
+        exit_like_the_old_omher(&devices);
+        assert_eq!(old.count(), 1, "the row left out stays with the old omher");
+        assert_eq!(take_back_from(&home).len(), 1);
+        assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        old.close_all();
+        assert!(until(Duration::from_secs(5), || pid_gone(bad_pid)), "and is stopped as at a quit");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Review K3: a connection that closes without sending anything (another omher's look for a live keeper) ends
+    /// nothing; the terminals are still there to take.
+    #[test]
+    fn a_look_for_a_live_keeper_ends_nothing() {
+        let home = home();
+        let old = Sessions::new();
+        let a = Arc::new(Seen::default());
+        let id = start(&old, COUNTER, &a);
+        assert!(until(Duration::from_secs(5), || !a.bytes.lock().unwrap().is_empty()));
+        let pid = pid_of(&old, id);
+        let mut k = handed(&old, &home, 30_000, &[(id, "abcdefgh23".into())]);
+        assert!(keeper_alive(&home));
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!pid_gone(pid), "the look ended nothing");
+        let taken = take_back_from(&home);
+        assert_eq!(taken.len(), 1, "and the terminal is still there to take");
+        assert!(keeper_gone(&mut k, Duration::from_secs(5)));
+        drop(taken);
+        // SAFETY: the test's own child
+        unsafe {
+            libc::kill(pid as i32, libc::SIGKILL);
+        }
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Review K2: a pid whose process is not the program any more (its start differs) is never signalled, never read
+    /// as the program alive, and never stopped through a kept session's killer.
+    #[test]
+    fn a_pid_that_is_another_process_now_is_never_signalled() {
+        let mut other = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let pid = other.id();
+        let start = crate::program_resume::proc_info(pid).unwrap().start;
+        assert!(!program_gone(pid, start));
+        assert!(program_gone(pid, start + 1), "another start: not the program");
+        end_programs(&[(pid, start + 1)]);
+        let mut k = PidKiller(pid, start + 1);
+        let _ = portable_pty::ChildKiller::kill(&mut k);
+        std::thread::sleep(Duration::from_millis(300));
+        assert!(matches!(other.try_wait(), Ok(None)), "nothing was signalled");
+        end_programs(&[(pid, start)]);
+        assert!(until(Duration::from_secs(5), || matches!(other.try_wait(), Ok(Some(_)))), "its own start: ended");
+    }
+
+    /// Hardening (review N-K2): the keeper keeps no descriptor it inherited beyond its channel, so nothing of the old
+    /// omher stays open in it.
+    #[test]
+    fn the_keeper_keeps_no_inherited_descriptor() {
+        use std::os::fd::AsRawFd;
+        let home = home();
+        let marker = home.join("inherited-marker");
+        let f = std::fs::File::create(&marker).unwrap();
+        // left inheritable on purpose (std opens with close-on-exec)
+        // SAFETY: clearing a flag on our own descriptor
+        unsafe {
+            libc::fcntl(f.as_raw_fd(), libc::F_SETFD, 0);
+        }
+        let mut k = Keeper::run(keeper_cmd(&home, 30_000)).unwrap();
+        drop(f);
+        let pid = k.child().id();
+        std::thread::sleep(Duration::from_millis(400));
+        let out = Command::new("/usr/sbin/lsof").args(["-n", "-P", "-p", &pid.to_string(), "-Fn"]).output().unwrap();
+        let open = String::from_utf8_lossy(&out.stdout).into_owned();
+        let mut child = k.take_child().unwrap();
+        drop(k);
+        let _ = child.wait();
+        assert!(open.lines().any(|l| l.starts_with('p')), "lsof read the keeper: {open}");
+        assert!(!open.contains("inherited-marker"), "the keeper closed what it inherited: {open}");
         let _ = std::fs::remove_dir_all(&home);
     }
 }

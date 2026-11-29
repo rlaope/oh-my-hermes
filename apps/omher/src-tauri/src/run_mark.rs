@@ -262,6 +262,23 @@ pub fn page_script() -> String {
     format!("window.__OMHER_LAST_END__ = {}; {}", serde_json::to_string(&last).unwrap_or_else(|_| "null".into()), crate::keep::page_script())
 }
 
+/// Wait up to `bound` for the run lock to be free (it is tried every 50 ms and let go again at once), so that
+/// [`launched`] can take it: the take-back of rule 69 runs only in the omher holding it, and the old omher lets go of it
+/// only as its process ends. Whether it was free in time.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn wait_free(home: &Path, bound: std::time::Duration) -> bool {
+    let until = std::time::Instant::now() + bound;
+    loop {
+        if take_lock(home).is_some() {
+            return true;
+        }
+        if std::time::Instant::now() >= until {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
 /// Whether this omher holds the run lock (the one omher that reads and writes the run mark).
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn holds_lock() -> bool {
@@ -280,6 +297,29 @@ mod tests {
     }
 
     const MIN: u64 = 60 * 1000;
+
+    /// Review K5: a start that finds a keeper's terminals waiting waits for the run lock the old omher still holds,
+    /// and gives up after its bound when it is never let go.
+    #[cfg(unix)]
+    #[test]
+    fn the_run_lock_is_waited_for_within_its_bound() {
+        use std::time::{Duration, Instant};
+        let home = tmp_home("wait");
+        let held = take_lock(&home).unwrap();
+        let began = Instant::now();
+        assert!(!wait_free(&home, Duration::from_millis(300)), "held throughout: not free");
+        assert!(began.elapsed() >= Duration::from_millis(300));
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(400));
+            drop(held);
+        });
+        let began = Instant::now();
+        assert!(wait_free(&home, Duration::from_secs(3)), "let go within the bound: free");
+        assert!(began.elapsed() >= Duration::from_millis(350));
+        release.join().unwrap();
+        assert!(take_lock(&home).is_some(), "and the start can take it");
+        let _ = std::fs::remove_dir_all(&home);
+    }
 
     #[test]
     fn no_mark_is_a_clean_end_and_this_run_writes_its_own() {

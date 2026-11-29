@@ -37,6 +37,8 @@ async function open(page: Page) {
   await page.addInitScript((folder) => {
     if (!sessionStorage.getItem("__kept")) {
       for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.termpanel.tabs", "__omherMockHistory", "omher.term", "__omherMockResume", "omher.restore.ask"]) localStorage.removeItem(k);
+      // one connected Remote machine, for a row on another computer (rule 68)
+      localStorage.setItem("omher.mockPeers", JSON.stringify([{ id: "mini", label: "Mac mini", host: "demo@mini" }]));
       sessionStorage.setItem("__kept", "1");
     }
     const w = window as unknown as Record<string, unknown>;
@@ -169,4 +171,29 @@ test("a link the shell did not take back is never attached: the row restores as 
   await expect(page.getByTestId(`session-${id}`)).toBeVisible();
   await expect.poll(async () => (await calls(page)).filter((c) => c.op === "start").length).toBe(1);
   expect((await calls(page)).filter((c) => c.op === "kept.attach")).toEqual([]);
+});
+
+test("a kept row on another computer whose ssh ends is not connected again: it ends, and Restart takes it up", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
+  await expect(page.getByTestId("session-menu")).toBeVisible();
+  await page.locator('[data-testid="session-remote"][data-on="mini"]').click();
+  await expect(page.locator('[data-testid="terminal"] .xterm-rows').last()).toContainText("tmux");
+  type Rec = { id: string; agent: string; linkId?: string; status: string; remote?: { state: string } };
+  const list = () => page.evaluate(() => (window as unknown as { __omherSessions: { getState(): { list: Rec[] } } }).__omherSessions.getState().list);
+  const row = (await list()).find((r) => r.agent === "@ssh")!;
+  await expect.poll(async () => (await saved(page))?.sessions?.find((s: { id: string }) => s.id === row.id)?.running).toBe(true);
+  await restartKeeping(page, [row.linkId!], { [row.linkId!]: "still attached\r\n" });
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "kept.attach").map((c) => c.link)).toEqual([row.linkId]);
+  await page.getByTestId(`session-${row.id}`).locator(".ss-open").click();
+  await expect(page.locator(".xterm-rows").last()).toContainText("still attached");
+  // the tmux session ended from inside (or the connection dropped: the kept ssh's exit code cannot be known)
+  await page.locator("[data-testid=terminal] .xterm-helper-textarea").last().focus();
+  await page.keyboard.type("exit");
+  await page.keyboard.press("Enter");
+  await expect.poll(async () => (await list()).find((r) => r.id === row.id)).toMatchObject({ status: "exited", remote: { state: "ended" } });
+  await expect(page.locator(".xterm-rows").last()).toContainText("cannot tell whether its tmux session ended");
+  // a try would make a new session in place of an ended one: none comes, not after the first wait either
+  await page.waitForTimeout(2_500);
+  expect((await calls(page)).filter((c) => c.op === "rterm.start")).toEqual([]);
 });

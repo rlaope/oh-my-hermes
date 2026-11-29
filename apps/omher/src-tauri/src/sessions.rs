@@ -886,6 +886,10 @@ struct Live {
     resume: Option<Arc<crate::program_resume::TapState>>,
     /// ...and the token its program reports with, which crosses to the next omher with the row (rule 69)
     resume_token: Option<String>,
+    /// A program this omher did not start (taken back from the keeper, rule 69): its start (microseconds since the
+    /// epoch), so it is signalled only while its pid is still that program ([`still_ours`]); `None` for omher's own
+    /// children, which it waits for.
+    start: Option<i64>,
     /// A shell session (the bottom panel, a TERMINALS Shell row): the shell it started (its real path and the name it
     /// was started by), so the shell's own prompt is told from a program that replaced it by `exec`
     /// ([`crate::fg::Probe::other`]).
@@ -1117,7 +1121,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, shell: None, conv: None });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, start: None, shell: None, conv: None });
         Ok(id)
     }
 
@@ -1510,13 +1514,20 @@ impl Sessions {
             let g = self.live.lock().unwrap();
             let Some(l) = g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst)) else { continue };
             let (Some(pid), Some(fd), Ok(size)) = (l.pid, l.master.as_raw_fd(), l.master.get_size()) else { continue };
+            // its start, which every later signal checks first (a row whose start cannot be read is left out)
+            let Some(start) = crate::program_resume::proc_info(pid).map(|p| p.start).filter(|s| *s > 0) else { continue };
             let held = std::mem::take(&mut *l.out.hold.bytes.lock().unwrap());
             let shell = l.shell.as_ref().map(|s| ShellOf { path: s.path.to_string_lossy().into_owned(), name: s.name.clone() });
             let resume = match (&l.resume, &l.resume_token) {
                 (Some(st), Some(token)) => st.key.clone().map(|key| ResumeOf { token: token.clone(), key, run: st.run }),
                 _ => None,
             };
-            let row = Row { link: link.clone(), pid, cols: size.cols.clamp(2, 1000), rows: size.rows.clamp(2, 500), env: l.account_env.clone(), shell, resume, out: held.len() as u32, ended: false };
+            let row = Row { link: link.clone(), pid, start, cols: size.cols.clamp(2, 1000), rows: size.rows.clamp(2, 500), env: l.account_env.clone(), shell, resume, out: held.len() as u32, ended: false };
+            // a row that cannot cross (a field out of bounds, a link id twice) is left out alone: it stays here and the
+            // quit stops it, and the others still cross
+            if crate::keep::check_rows(std::slice::from_ref(&row), held.len(), 1).is_err() || picked.iter().any(|p| p.1.link == row.link) {
+                continue;
+            }
             picked.push((*id, row, fd, held));
         }
         if picked.is_empty() {
@@ -1557,7 +1568,7 @@ impl Sessions {
         let reader = master.try_clone_reader().map_err(|e| e.to_string())?;
         let reader: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(buffered).chain(reader));
         let writer = master.take_writer().map_err(|e| e.to_string())?;
-        let pid = row.pid;
+        let (pid, start) = (row.pid, row.start);
         let exited = Arc::new(AtomicBool::new(false));
         let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
@@ -1576,8 +1587,9 @@ impl Sessions {
         {
             let (exited, out, resume, ended) = (exited.clone(), out.clone(), resume_state.clone(), row.ended);
             named(format!("omher-pty-{id}-wait"), move || {
-                // not this omher's child: its end is its pid going away (the system reaps it)
-                while !ended && !crate::keep::pid_gone(pid) {
+                // not this omher's child: its end is its pid going away, or becoming another process (the system reaps
+                // it)
+                while !ended && !crate::keep::program_gone(pid, start) {
                     thread::sleep(Duration::from_millis(200));
                 }
                 exited.store(true, Ordering::SeqCst);
@@ -1590,9 +1602,9 @@ impl Sessions {
                 }
             });
         }
-        let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(crate::keep::PidKiller(pid));
+        let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(crate::keep::PidKiller(pid, start));
         let shell = row.shell.map(|s| Arc::new(crate::fg::ShellProgram { path: PathBuf::from(s.path), name: s.name }));
-        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, shell, conv: None });
+        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, start: Some(start), shell, conv: None });
         Ok(id)
     }
 
@@ -1816,10 +1828,11 @@ fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<
                         forward = forward && out.pipe.push(&back);
                     }
                     forward = forward && out.flow.may_read();
+                    let room = out.hold.room(buf.len());
                     if out.hold.stop.load(Ordering::SeqCst) {
                         break;
                     }
-                    match reader.read(&mut buf) {
+                    match reader.read(&mut buf[..room]) {
                         Ok(0) => break,
                         // a held session's reader is woken from its read by a signal (`Hold::wake_until`)
                         Err(e) if e.kind() == std::io::ErrorKind::Interrupted && out.hold.woken() => continue,
@@ -1917,12 +1930,24 @@ impl Hold {
             return false;
         }
         g.extend_from_slice(b);
-        while g.len() >= crate::keep::OUT_CAP && self.on.load(Ordering::SeqCst) && !self.stop.load(Ordering::SeqCst) {
-            drop(g);
-            thread::sleep(Duration::from_millis(20));
-            g = self.bytes.lock().unwrap();
-        }
         true
+    }
+
+    /// How much the next read may take, at most `n`: while a hold is on, only what still fits under
+    /// [`crate::keep::OUT_CAP`], waiting while nothing does, so what is held reaches the cap exactly and never passes it
+    /// (the hand-over refuses more) and the program waits on its terminal meanwhile, as at the keeper. Without a hold,
+    /// `n` after one load. Never 0 unless a stop is under way (the reader then ends without reading).
+    fn room(&self, n: usize) -> usize {
+        loop {
+            if !self.on.load(Ordering::SeqCst) || self.stop.load(Ordering::SeqCst) {
+                return n;
+            }
+            let held = self.bytes.lock().unwrap().len();
+            if held < crate::keep::OUT_CAP {
+                return n.min(crate::keep::OUT_CAP - held);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
     }
 
     fn woken(&self) -> bool {
@@ -2208,12 +2233,13 @@ pub(crate) fn coalesce(rx: Receiver<Vec<u8>>, max: usize, window: Duration, mut 
 /// is waited for only briefly: it ends once the terminal is gone, and nothing here waits on it for long.
 fn stop(mut s: Live, grace: Duration) {
     s.out.close();
-    // A program that already ended is not signalled: its pid may belong to someone else by now.
-    if !s.exited.load(Ordering::SeqCst) {
+    // A program that already ended is not signalled: its pid may belong to someone else by now (for a program omher
+    // did not start, also not once its pid is another process: `still_ours`).
+    if !s.exited.load(Ordering::SeqCst) && still_ours(s.pid, s.start) {
         signal_group(s.pid, false);
         let _ = s.killer.kill();
     }
-    let Live { master, input, writer_done, exited, pid, .. } = s;
+    let Live { master, input, writer_done, exited, pid, start, .. } = s;
     drop(input); // the writer thread ends after the write it is in, if any
     let wait = |flag: &AtomicBool, limit: Duration| {
         let deadline = Instant::now() + limit;
@@ -2222,11 +2248,21 @@ fn stop(mut s: Live, grace: Duration) {
         }
         flag.load(Ordering::SeqCst)
     };
-    if !wait(&exited, grace) {
+    if !wait(&exited, grace) && still_ours(pid, start) {
         signal_group(pid, true);
     }
     drop(master);
     wait(&writer_done, Duration::from_millis(200));
+}
+
+/// Whether `pid` is still the session's own program: always for one omher started (it is omher's child, so its pid is
+/// not reused before omher waited for it), and for one taken back from the keeper (`start`) only while the process with
+/// that pid has that start.
+fn still_ours(pid: Option<u32>, start: Option<i64>) -> bool {
+    match (pid, start) {
+        (Some(p), Some(st)) => crate::program_resume::proc_info(p).is_some_and(|i| i.start == st),
+        _ => true,
+    }
 }
 
 /// SIGHUP (or SIGKILL when `hard`) to the session's process group. The child is a session leader (the
