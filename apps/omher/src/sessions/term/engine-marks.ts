@@ -1,6 +1,7 @@
-// What a shell or CLI tells its terminal about itself by its own escapes. omher puts no hook into the shell; these
-// come only from programs that already send them (fish, zsh prompt themes, Codex, Claude Code). Three are read, and
-// nothing in them is kept beyond what is said here or sent anywhere:
+// What a shell or CLI tells its terminal about itself by its own escapes: from programs that already send them (fish,
+// zsh prompt themes, Codex, Claude Code), and from the zsh or bash omher starts while Settings › Terminal › Shell
+// integration is on (src-tauri/src/shell_init.rs, rule 67: OSC 133 and OSC 7 only). This file only reads them. Three
+// are read, and nothing in them is kept beyond what is said here or sent anywhere:
 //
 // - OSC 133 (FinalTerm marks `A` prompt, `B` command, `C` output, `D[;exit]` finished): the buffer line each prompt
 //   starts on (an xterm marker, gone when that line leaves the scrollback) and whether its command ended non-zero. A

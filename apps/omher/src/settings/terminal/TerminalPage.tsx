@@ -352,6 +352,9 @@ export function TerminalPage() {
         <Row title={t("term.programResume")} hints={[t("term.programResumeHint")]} testId="term-program-resume-row">
           <Seg small label={t("term.programResume")} value={term.programResume ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ programResume: v === "on" })} testId="term-program-resume" />
         </Row>
+        <Row title={t("term.shellIntegration")} hints={[t("term.shellIntegrationHint")]} testId="term-shell-integration-row">
+          <Seg small label={t("term.shellIntegration")} value={term.shellIntegration ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ shellIntegration: v === "on" })} testId="term-shell-integration" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.history")}</div>

@@ -122,6 +122,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "term.rightClickPaste", alias: "term.rightClickPasteAlias" },
     { title: "term.confirmPaste", alias: "term.confirmPasteAlias" },
     { title: "term.programResume", alias: "term.programResumeAlias" },
+    { title: "term.shellIntegration", alias: "term.shellIntegrationAlias" },
     { title: "term.osc52", alias: "term.osc52Alias" },
     { title: "term.history", alias: "term.historyAlias" },
     { title: "term.keepHistory", alias: "term.keepHistoryAlias" },

@@ -1755,6 +1755,10 @@ class LinkChipsFetchNothing(unittest.TestCase):
                 self.assertNotIn(bad, code, f"{name}: {bad}")
         lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
         self.assertIn("pr, integrate == Some(true), &home,", lib)
+        page = (UI_SRC / "terminal" / "host.ts").read_text(encoding="utf-8")
+        self.assertIn("const integrate = readTermSettings().shellIntegration;", page)
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("  shellIntegration: true,\n", settings)
 
     def test_terminal_pictures_stay_in_the_terminals_memory(self) -> None:
         # rule 11: decoded pictures only in memory, 32 MB per terminal; no Kitty file or shared-memory transfer

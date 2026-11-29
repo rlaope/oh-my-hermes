@@ -4,6 +4,17 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: shell integration for zsh and bash.** The zsh or bash omher starts for a TERMINALS Shell row or a
+  bottom-panel shell now marks each prompt and each command's exit code (OSC 133) and reports its folder (OSC 7), so
+  prompt marks, Cmd+Up / Cmd+Down between prompts, the red mark of a failed command, the row's folder and the "shell
+  is ready" check after a restart work without any setup of your own. omher loads a small script of its own after
+  your startup files, which load as before and are never written to: for zsh through `ZDOTDIR`, for bash 5 or later
+  through `--posix` and `ENV`, each put back before your own files run, so programs you start see none of it. It
+  sends no command text, and adds no marks when your shell or prompt theme already sends its own. Settings ›
+  Terminal › Shell integration turns it off (on by default) for shells started after the change. Other shells,
+  macOS's own `/bin/bash` 3.2 and Windows start as before. (`docs/OMHER-BOUNDARY.md` rule 67;
+  `apps/omher/src-tauri/src/shell_init.rs`)
+
 - **omher: Report a problem.** Settings › General, the macOS app menu's Help and the tray menu have Report a
   problem, which opens a new issue on the oh-my-hermes repository in your browser with a few facts filled in: omher's
   version, the system's name, version and CPU, the display language, whether omher runs on this computer or on a

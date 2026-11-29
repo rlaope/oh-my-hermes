@@ -122,6 +122,11 @@ describe("terminal settings", () => {
     expect(parseTermSettings({}).programResume).toBe(true);
     expect(parseTermSettings({ programResume: false }).programResume).toBe(false);
     expect(parseTermSettings({ programResume: "no" }).programResume).toBe(true);
+    // shell integration (rule 67): on by default, a stored false kept, anything else the default
+    expect(TERM_DEFAULTS.shellIntegration).toBe(true);
+    expect(parseTermSettings({}).shellIntegration).toBe(true);
+    expect(parseTermSettings({ shellIntegration: false }).shellIntegration).toBe(false);
+    expect(parseTermSettings({ shellIntegration: 0 }).shellIntegration).toBe(true);
   });
 
   it("a change is saved, read back after a restart, and handed to listeners until they leave", () => {
