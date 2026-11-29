@@ -5,8 +5,8 @@
 //!
 //! Nothing here runs what a path names. A regular file is handed to the system opener, which opens it with the
 //! default program for its type, only when [`opens`] says so: its extension is on the allow-list [`OPENS`] (shown or
-//! edited, never run, on every system), it has no execute bit, it is not inside a `.app` bundle and (macOS, Linux)
-//! [`trusted`] holds. Everything else, a folder, no extension and an unknown one included, is only shown selected in
+//! edited, never run, on every system), it has no execute bit, it is not inside a `.app` bundle, (macOS, Linux)
+//! [`trusted`] holds and (Linux) a desktop environment types files by name ([`desktop_opener`]). Everything else, a folder, no extension and an unknown one included, is only shown selected in
 //! the file manager. A terminal whose
 //! foreground process tree holds a program that reaches another computer or hides what runs inside it ([`ELSEWHERE`])
 //! has no file links, since a path there is not one on this computer; neither has one whose tree cannot be read.
@@ -49,13 +49,14 @@ pub const ELSEWHERE: &[&str] = &[
 /// Extensions of the only files a click opens with their default program: on every system that program shows or edits
 /// them and never runs them. Lowercase, without the dot. Any other file is only revealed: no extension (Linux types it
 /// by its content), an unknown extension, a script (`js`, `py`, `sh`, `ps1`, ...), a web page or `svg` (the browser
-/// runs its script), `jsx` (Adobe's ExtendScript runs it), an Office document, an archive, a disk image, a shortcut.
+/// runs its script), `jsx` (Adobe's ExtendScript runs it), `m` (Octave on Linux runs a file it is given), an Office
+/// document, an archive, a disk image, a shortcut.
 pub const OPENS: &[&str] = &[
     // plain text and data
     "txt", "md", "markdown", "rst", "log", "json", "jsonl", "yaml", "yml", "toml", "ini", "cfg", "conf", "csv", "tsv",
     "lock", "diff", "patch",
     // source that no system runs by a double click
-    "rs", "go", "c", "h", "cc", "cpp", "hpp", "java", "kt", "swift", "m", "mm", "cs", "ts", "tsx", "css", "scss",
+    "rs", "go", "c", "h", "cc", "cpp", "hpp", "java", "kt", "swift", "mm", "cs", "ts", "tsx", "css", "scss",
     "sass", "less", "sql", "graphql", "proto", "vue", "svelte",
     // pictures and PDF
     "png", "jpg", "jpeg", "gif", "webp", "bmp", "ico", "tif", "tiff", "heic", "avif", "pdf",
@@ -80,13 +81,14 @@ pub fn reaches_elsewhere(programs: &[String]) -> bool {
 
 /// Whether a click may open a file named `name` with its default program: its extension is on [`OPENS`], it has no
 /// execute bit (`exec_bit`, macOS and Linux), and its extension is not in `pathext` (Windows' `PATHEXT`,
-/// `;`-separated, with or without dots, any case). Trailing dots and spaces are dropped first, as Windows drops them
-/// from a name. No extension, a dotfile (`.bashrc`) and an unknown extension are never opened.
-pub fn opens(name: &str, exec_bit: bool, pathext: &str) -> bool {
+/// `;`-separated, with or without dots, any case). Only `windows` drops trailing dots and spaces from a name, as
+/// Windows itself does; elsewhere `notes.txt.` is another name, which no `*.txt` rule types, so it is never opened.
+/// No extension, a dotfile (`.bashrc`) and an unknown extension are never opened.
+pub fn opens(name: &str, exec_bit: bool, pathext: &str, windows: bool) -> bool {
     if exec_bit {
         return false;
     }
-    let name = name.trim_end_matches(['.', ' ']).to_ascii_lowercase();
+    let name = if windows { name.trim_end_matches(['.', ' ']) } else { name }.to_ascii_lowercase();
     let Some((stem, ext)) = name.rsplit_once('.') else { return false };
     if stem.is_empty() || !OPENS.contains(&ext) {
         return false;
@@ -94,12 +96,63 @@ pub fn opens(name: &str, exec_bit: bool, pathext: &str) -> bool {
     !pathext.split(';').map(|e| e.trim().trim_start_matches('.').to_ascii_lowercase()).any(|e| e == ext)
 }
 
-/// macOS and Linux: whether `me` may open a file owned by `owner` in a folder owned by `folder_owner` with mode
-/// `folder_mode`. The file belongs to `me` or root, and so does its folder, which group and others may not write, so
-/// nobody else can put another file in its place between the last check and the opener.
-pub fn trusted(owner: u32, folder_owner: u32, folder_mode: u32, me: u32) -> bool {
+/// Linux: whether the system opener types a file by its name. `xdg-open` does so only inside a desktop environment
+/// (`XDG_CURRENT_DESKTOP` set and not empty, as `desktop`); without one it picks a program by the file's content, which
+/// the allow-list cannot bind, so nothing is opened there. Other systems always type by name.
+pub fn desktop_opener(linux: bool, desktop: Option<&str>) -> bool {
+    !linux || desktop.is_some_and(|d| !d.trim().is_empty())
+}
+
+/// The folder a file is in, as [`trusted`] reads it.
+#[derive(Debug, Clone, Copy)]
+pub struct Folder {
+    pub uid: u32,
+    pub gid: u32,
+    pub mode: u32,
+}
+
+/// macOS and Linux: whether `me` (primary group `my_gid`) may open a file owned by `owner` in `folder`. The file and
+/// the folder belong to `me` or root; nobody else may write the folder: never others (sticky or not), and its group
+/// only when that group is `my_gid` and `private` says it has no member other than `me` (Ubuntu's and Fedora's own
+/// group per user, whose folders are 0775). `private` is asked only then. The folders above are not looked at.
+pub fn trusted(owner: u32, folder: Folder, me: u32, my_gid: u32, private: impl FnOnce() -> bool) -> bool {
     let ours = |uid: u32| uid == me || uid == 0;
-    ours(owner) && ours(folder_owner) && folder_mode & 0o022 == 0
+    if !ours(owner) || !ours(folder.uid) || folder.mode & 0o002 != 0 {
+        return false;
+    }
+    folder.mode & 0o020 == 0 || (folder.gid == my_gid && private())
+}
+
+/// Whether a group whose member list is `members` has no member but `me` (an empty list, or only that name).
+pub fn only_me(members: &[String], me: &str) -> bool {
+    !me.is_empty() && members.iter().all(|m| m == me)
+}
+
+/// Group `gid`'s member list and this user's name (`getgrgid_r`, `getpwuid_r`): whether the group is this user's own.
+/// A lookup that fails is no.
+#[cfg(unix)]
+fn private_group(gid: u32, me: u32) -> bool {
+    use std::ffi::CStr;
+    let mut buf = vec![0 as libc::c_char; 64 * 1024];
+    let mut grp: libc::group = unsafe { std::mem::zeroed() };
+    let mut found: *mut libc::group = std::ptr::null_mut();
+    if unsafe { libc::getgrgid_r(gid as libc::gid_t, &mut grp, buf.as_mut_ptr(), buf.len(), &mut found) } != 0 || found.is_null() {
+        return false;
+    }
+    let mut members = Vec::new();
+    let mut at = grp.gr_mem;
+    while !at.is_null() && !unsafe { *at }.is_null() {
+        members.push(unsafe { CStr::from_ptr(*at) }.to_string_lossy().into_owned());
+        at = unsafe { at.add(1) };
+    }
+    let mut pbuf = vec![0 as libc::c_char; 64 * 1024];
+    let mut pw: libc::passwd = unsafe { std::mem::zeroed() };
+    let mut pfound: *mut libc::passwd = std::ptr::null_mut();
+    if unsafe { libc::getpwuid_r(me as libc::uid_t, &mut pw, pbuf.as_mut_ptr(), pbuf.len(), &mut pfound) } != 0 || pfound.is_null() {
+        return false;
+    }
+    let name = unsafe { CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned();
+    only_me(&members, &name)
 }
 
 /// A Windows device name (`CON`, `NUL`, `COM1`, `LPT1`, `CONIN$`, ...), with or without an extension: opening one
@@ -241,9 +294,10 @@ fn look(path: &Path) -> Option<(PathBuf, Act)> {
     #[cfg(unix)]
     let (exec_bit, safe) = {
         use std::os::unix::fs::{MetadataExt, PermissionsExt};
-        let me = unsafe { libc::getuid() };
+        let (me, my_gid) = unsafe { (libc::getuid(), libc::getgid()) };
         let folder = real.parent().and_then(|p| std::fs::metadata(p).ok());
-        (meta.permissions().mode() & 0o111 != 0, folder.is_some_and(|f| trusted(meta.uid(), f.uid(), f.mode(), me)))
+        let safe = folder.is_some_and(|f| trusted(meta.uid(), Folder { uid: f.uid(), gid: f.gid(), mode: f.mode() }, me, my_gid, || private_group(f.gid(), me)));
+        (meta.permissions().mode() & 0o111 != 0, safe)
     };
     #[cfg(not(unix))]
     let (exec_bit, safe) = (false, true);
@@ -251,7 +305,8 @@ fn look(path: &Path) -> Option<(PathBuf, Act)> {
     let name = real.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     // a file inside an application bundle is part of a program too
     let in_bundle = real.components().any(|c| c.as_os_str().to_string_lossy().to_ascii_lowercase().ends_with(".app"));
-    let act = if !in_bundle && safe && opens(&name, exec_bit, &pathext) { Act::Open } else { Act::Reveal };
+    let desktop = desktop_opener(cfg!(target_os = "linux"), std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref());
+    let act = if !in_bundle && safe && desktop && opens(&name, exec_bit, &pathext, cfg!(windows)) { Act::Open } else { Act::Reveal };
     Some((real, act))
 }
 
@@ -347,40 +402,75 @@ mod tests {
     #[test]
     fn only_an_allow_listed_extension_opens_and_everything_else_is_revealed() {
         // the allow-list: shown or edited, never run
-        for name in ["notes.txt", "README.md", "a.markdown", "b.rst", "app.log", "data.json", "x.jsonl", "c.yaml", "c.yml", "Cargo.toml", "a.ini", "a.cfg", "a.conf", "t.csv", "t.tsv", "Cargo.lock", "a.diff", "a.patch", "main.rs", "main.go", "a.c", "a.h", "a.cc", "a.cpp", "a.hpp", "A.java", "a.kt", "a.swift", "a.m", "a.mm", "a.cs", "a.ts", "a.tsx", "a.css", "a.scss", "a.sass", "a.less", "q.sql", "s.graphql", "s.proto", "C.vue", "C.svelte", "photo.PNG", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.bmp", "a.ico", "a.tif", "a.tiff", "a.heic", "a.avif", "report.pdf"] {
-            assert!(opens(name, false, ""), "{name}");
+        for name in ["notes.txt", "README.md", "a.markdown", "b.rst", "app.log", "data.json", "x.jsonl", "c.yaml", "c.yml", "Cargo.toml", "a.ini", "a.cfg", "a.conf", "t.csv", "t.tsv", "Cargo.lock", "a.diff", "a.patch", "main.rs", "main.go", "a.c", "a.h", "a.cc", "a.cpp", "a.hpp", "A.java", "a.kt", "a.swift", "a.mm", "a.cs", "a.ts", "a.tsx", "a.css", "a.scss", "a.sass", "a.less", "q.sql", "s.graphql", "s.proto", "C.vue", "C.svelte", "photo.PNG", "a.jpg", "a.jpeg", "a.gif", "a.webp", "a.bmp", "a.ico", "a.tif", "a.tiff", "a.heic", "a.avif", "report.pdf"] {
+            assert!(opens(name, false, "", false) && opens(name, false, "", true), "{name}");
         }
         // what the reviews named: handlers that run code on open, on Windows, macOS or Linux
-        let reviewed = ["chm", "theme", "themepack", "deskthemepack", "pyzw", "wsb", "rbw", "ahk", "au3", "html", "htm", "xhtml", "svg", "mht", "webarchive", "js", "mjs", "cjs", "jsx", "py", "rb", "pl", "sh", "ps1", "bat", "cmd", "vbs", "wsf", "php", "lua", "tcl", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "odt", "zip", "tar", "gz", "7z", "rar", "dmg", "iso", "img", "vhd", "vhdx"];
+        let reviewed = ["m", "chm", "theme", "themepack", "deskthemepack", "pyzw", "wsb", "rbw", "ahk", "au3", "html", "htm", "xhtml", "svg", "mht", "webarchive", "js", "mjs", "cjs", "jsx", "py", "rb", "pl", "sh", "ps1", "bat", "cmd", "vbs", "wsf", "php", "lua", "tcl", "docx", "docm", "xlsx", "xlsm", "pptx", "pptm", "odt", "zip", "tar", "gz", "7z", "rar", "dmg", "iso", "img", "vhd", "vhdx"];
         // what the earlier deny-list held: still revealed
         let before = ["bash", "zsh", "fish", "csh", "tcsh", "ksh", "command", "tool", "pyw", "pyc", "pyo", "pyz", "awk", "com", "exe", "vbe", "jse", "wsh", "msc", "lnk", "url", "scr", "msi", "msp", "mst", "reg", "psm1", "psd1", "ps1xml", "psc1", "hta", "cpl", "pif", "application", "appref-ms", "gadget", "inf", "scf", "settingcontent-ms", "library-ms", "search-ms", "diagcab", "appx", "appxbundle", "msix", "msixbundle", "appinstaller", "jar", "jnlp", "app", "pkg", "mpkg", "terminal", "workflow", "action", "scpt", "scptd", "applescript", "webloc", "inetloc", "fileloc", "prefpane", "saver", "mobileconfig", "kext", "plugin", "osax", "service", "bundle", "xpc", "shortcut", "desktop", "appimage", "run", "bin", "deb", "rpm", "snap", "flatpakref", "flatpakrepo", "elf"];
         for ext in reviewed.iter().chain(&before) {
             assert!(!OPENS.contains(ext), "{ext} is on the allow-list");
-            assert!(!opens(&format!("file.{ext}"), false, ""), "{ext}");
+            assert!(!opens(&format!("file.{ext}"), false, "", false) && !opens(&format!("file.{ext}"), false, "", true), "{ext}");
         }
         // no extension, a dotfile, an unknown extension, an execute bit, a name Windows trims to another extension
         for name in ["Makefile", "README", ".bashrc", "a.xyz", "a.", "evil.exe.", "evil.exe ", "a.txt.exe", "a.txt.lnk"] {
-            assert!(!opens(name, false, ""), "{name}");
+            assert!(!opens(name, false, "", false) && !opens(name, false, "", true), "{name}");
         }
-        assert!(!opens("notes.txt", true, ""), "an execute bit");
-        assert!(opens("notes.txt.", false, ""), "Windows drops a trailing dot: still a .txt");
+        assert!(!opens("notes.txt", true, "", false), "an execute bit");
+        // Windows drops trailing dots and spaces from a name; macOS and Linux do not, and type `notes.txt.` by content
+        for name in ["notes.txt.", "notes.txt ", "notes.txt. ."] {
+            assert!(opens(name, false, "", true), "Windows: {name:?} is a .txt");
+            assert!(!opens(name, false, "", false), "elsewhere: {name:?} is no .txt");
+        }
         // an allow-listed extension that PATHEXT names runs on that computer
-        assert!(!opens("a.txt", false, ".COM;.EXE;.TXT"));
-        assert!(!opens("a.md", false, "md"));
-        assert!(opens("a.md", false, &format!("{PATHEXT_DEFAULT};")));
+        assert!(!opens("a.txt", false, ".COM;.EXE;.TXT", true));
+        assert!(!opens("a.md", false, "md", true));
+        assert!(opens("a.md", false, &format!("{PATHEXT_DEFAULT};"), true));
     }
 
     #[test]
     fn a_file_opens_only_where_nobody_else_can_swap_it() {
-        let me = 501;
-        assert!(trusted(me, me, 0o40755, me));
-        assert!(trusted(0, 0, 0o40755, me), "root's file in root's folder");
-        assert!(trusted(me, 0, 0o40700, me));
-        assert!(!trusted(502, me, 0o40755, me), "another user's file");
-        assert!(!trusted(me, 502, 0o40755, me), "another user's folder");
-        assert!(!trusted(me, me, 0o40775, me), "a folder the group may write");
-        assert!(!trusted(me, 0, 0o41777, me), "a shared folder such as /tmp, sticky or not");
-        assert!(!trusted(me, me, 0o40757, me), "a folder others may write");
+        let (me, my_gid, other_gid) = (501, 1001, 20);
+        let dir = |uid: u32, gid: u32, mode: u32| Folder { uid, gid, mode };
+        let t = |owner: u32, f: Folder, private: bool| trusted(owner, f, me, my_gid, || private);
+        assert!(t(me, dir(me, my_gid, 0o40755), false));
+        assert!(t(0, dir(0, 0, 0o40755), false), "root's file in root's folder");
+        assert!(t(me, dir(0, 0, 0o40700), false));
+        assert!(!t(502, dir(me, my_gid, 0o40755), true), "another user's file");
+        assert!(!t(me, dir(502, my_gid, 0o40755), true), "another user's folder");
+        // a group-writable folder: only this user's own primary group, with no other member (Ubuntu, Fedora: 0775)
+        assert!(t(me, dir(me, my_gid, 0o40775), true), "this user's private group");
+        assert!(!t(me, dir(me, my_gid, 0o40775), false), "this user's primary group, but others are in it");
+        assert!(!t(me, dir(me, other_gid, 0o40775), true), "another group (macOS staff, a team's group)");
+        // others may write: never, sticky or not, whatever the group
+        assert!(!t(me, dir(0, 0, 0o41777), true), "a shared folder such as /tmp");
+        assert!(!t(me, dir(me, my_gid, 0o40757), true), "a folder others may write");
+        assert!(!t(me, dir(me, my_gid, 0o40777), true));
+        // the group is asked about only when it matters
+        assert!(trusted(me, dir(me, my_gid, 0o40755), me, my_gid, || panic!("not asked")));
+        assert!(!trusted(me, dir(me, my_gid, 0o40757), me, my_gid, || panic!("not asked")));
+    }
+
+    #[test]
+    fn a_group_is_private_when_it_lists_no_one_but_this_user() {
+        let v = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert!(only_me(&v(&[]), "you"));
+        assert!(only_me(&v(&["you"]), "you"));
+        assert!(!only_me(&v(&["you", "alex"]), "you"));
+        assert!(!only_me(&v(&["alex"]), "you"));
+        assert!(!only_me(&v(&[]), ""), "no name: no");
+    }
+
+    #[test]
+    fn on_linux_only_a_desktop_environment_opens_by_name() {
+        assert!(desktop_opener(true, Some("GNOME")));
+        assert!(desktop_opener(true, Some("ubuntu:GNOME")));
+        for none in [None, Some(""), Some("  ")] {
+            assert!(!desktop_opener(true, none), "{none:?}");
+        }
+        // macOS and Windows type a file by its name whatever the variable says
+        assert!(desktop_opener(false, None));
     }
 
     #[test]
@@ -416,8 +506,10 @@ mod tests {
         std::os::unix::fs::symlink(&doc, d.join("link.txt")).unwrap();
         std::os::unix::fs::symlink(&script, d.join("link-to-build.txt")).unwrap();
         let real = |p: &Path| p.canonicalize().unwrap();
-        assert_eq!(look(&doc), Some((real(&doc), Act::Open)));
-        assert_eq!(look(&d.join("link.txt")), Some((real(&doc), Act::Open)), "a link is followed");
+        // a Linux machine with no desktop session (CI) opens nothing: there the document is only revealed too
+        let opened = if desktop_opener(cfg!(target_os = "linux"), std::env::var("XDG_CURRENT_DESKTOP").ok().as_deref()) { Act::Open } else { Act::Reveal };
+        assert_eq!(look(&doc), Some((real(&doc), opened)));
+        assert_eq!(look(&d.join("link.txt")), Some((real(&doc), opened)), "a link is followed");
         assert_eq!(look(&script), Some((real(&script), Act::Reveal)), "an execute bit");
         assert_eq!(look(&d.join("link-to-build.txt")), Some((real(&script), Act::Reveal)), "the target decides, not the link's name");
         assert_eq!(look(&sh), Some((real(&sh), Act::Reveal)), "a script by its extension");
