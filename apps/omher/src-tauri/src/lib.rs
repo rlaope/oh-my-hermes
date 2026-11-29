@@ -13,6 +13,7 @@ mod disk;
 mod dsh_chat;
 mod fg;
 mod folder_open;
+mod forward;
 mod gh_dash;
 mod gh_me;
 mod git_branch;
@@ -1148,6 +1149,42 @@ async fn peers_remove(shell: State<'_, Shell>, id: String) -> Result<(), String>
     tauri::async_runtime::spawn_blocking(move || p.remove(&id)).await.map_err(|e| e.to_string())?
 }
 
+/// A link in a peer bot's chat to a server on that computer's loopback, opened through a forward of one port after the
+/// person's Open (rule 62). The page names only the computer's id and the link; the shell checks both, starts the
+/// forward and opens the rewritten `http(s)://localhost:<local>/…` through the system opener. The address it opened.
+#[tauri::command]
+async fn forward_open(shell: State<'_, Shell>, peer: String, url: String) -> Result<String, String> {
+    no_peer_links_in_remote_mode(&shell.remote)?;
+    let p = shell.peers.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let to = p.forward_open(&peer, &url)?;
+        if !web_link(&to) {
+            return Err("not a web link".into());
+        }
+        system_open_url(&to)?;
+        Ok(to)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The open forwards, for Settings › Remote machines.
+#[tauri::command]
+async fn forward_list(shell: State<'_, Shell>) -> Result<Vec<forward::ForwardInfo>, String> {
+    Ok(shell.peers.forwards.list())
+}
+
+/// Settings › Remote machines' Stop on one forward.
+#[tauri::command]
+async fn forward_stop(shell: State<'_, Shell>, peer: String, port: u16) -> Result<(), String> {
+    let p = shell.peers.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        p.forwards.stop(&peer, port);
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
 /// Try a failed link again now.
 #[tauri::command]
 async fn peers_retry(shell: State<'_, Shell>, id: String) -> Result<(), String> {
@@ -1336,6 +1373,9 @@ pub fn run() {
             peers_add,
             peers_remove,
             peers_retry,
+            forward_open,
+            forward_list,
+            forward_stop,
             tasks_status,
             tasks_list,
             tasks_view,

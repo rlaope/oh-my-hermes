@@ -20,6 +20,7 @@ import { useLookAttributes, useThemeAttribute } from "./theme";
 import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { startPeers } from "../peers/links";
+import { ForwardAsk } from "../peers/ForwardAsk";
 import { useServerMode } from "./remote";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
@@ -99,6 +100,7 @@ export function App() {
           </Suspense>
         )}
         <TermMenu />
+        <ForwardAsk />
       </main>
       {/* inert while closed: the off-screen panel takes no focus and no clicks */}
       <aside className="details" aria-hidden={!panelOpen} inert={!panelOpen} data-testid="details">
