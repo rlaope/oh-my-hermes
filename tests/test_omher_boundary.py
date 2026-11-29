@@ -138,8 +138,10 @@ RULES = (
     # rule 71: a shell session's probe reads the command line of whatever is in front
     "and for a shell session (rule 11) the command line of whatever program is in front (each read again while the"
     " process is new and then at most every 5 seconds);",
-    "and it waits while that cannot be told (the foreground or that program cannot be read), never taking the shell to"
-    " be alone; on Windows, which has no foreground"
+    "and it waits while that cannot be told (the foreground or that program cannot be read, by the watcher, which then"
+    " says so apart from `other`, or by the fresh look), never taking the shell to be alone, and a request that came"
+    " while it could not be told is judged by what is in front when it would be typed; on Windows, which has no"
+    " foreground"
     " process group, any child process of the shell that is no console host counts as a program in front, a background"
     " one too",
     "it counts as seen only where it was not already on screen right before the paste",
@@ -3074,7 +3076,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertNotIn("end(false)", hold)
         # (rule 11) a Shell row's prompt goes only to the shell's own prompt: another program in front when the request
         # came or now refuses it; a fresh look right before the paste and before the Enter; never assumed alone
-        self.assertIn('const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && (!!bound.other || !!now.other);', deliver)
+        self.assertIn('const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && ((!!bound.other && !bound.unsure) || (!!now.other && !now.unsure));', deliver)
         self.assertIn('if (otherInFront(bound, look.front)) return { refuse: "other" };', deliver)
         self.assertIn('if (otherInFront(bound, look.front)) return "other";', deliver)
         self.assertIn('if (f?.other !== false) return { hold: "front" };', deliver)
@@ -3094,7 +3096,9 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn("if self.pid != f || !self.argv_ok {\n            return None;", fg)
         rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
         self.assertIn("pub fn shell_in_front(&self, id: u32) -> Option<bool> {", rs)
-        self.assertIn("let other = w.probe.other(pid, own, shell.as_deref()).unwrap_or(true);", rs)
+        # (A2) the watcher's "cannot tell" goes out apart from `other`, and the delivery waits on it
+        self.assertIn("let (other, unsure) = (seen.unwrap_or(true), seen.is_none());", rs)
+        self.assertIn('if (unsureNow(bound, look.front)) return { hold: "front" };', deliver)
         self.assertEqual(rs.count("self.mark_shell(id, argv0.as_ref());"), 2)
         # a shell session's probe reads the command line of whatever is in front, in the watcher and the fresh look
         self.assertIn("w.probe.argv_always = shell.is_some();", rs)
@@ -3102,7 +3106,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         front = self.ui.split("const deliverFront = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("await getShellHost().shellInFront(pty)", front)
         self.assertIn("return alone === null ? {} : { other: !alone };", front)
-        self.assertIn("...(agent === SHELL && act.fgOther ? { other: true } : {})", self.ui)
+        self.assertIn("...(agent === SHELL && act.fgOther ? { other: true, ...(act.fgUnsure ? { unsure: true } : {}) } : {})", self.ui)
         commit = deliver.split("const withhold = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn('io.release(j.session, text ? "text" : "drop")', commit)
         # (S4, S5) the text goes back only where the same prompt is seen: the box found, a Shell row's shell in front

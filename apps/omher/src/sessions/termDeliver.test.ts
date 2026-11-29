@@ -818,3 +818,26 @@ describe("Send now: keys typed while the fresh look at the front is out (S6)", (
     expect(x.w).toEqual(["paste:go", "enter"]);
   });
 });
+
+describe("the watcher could not tell what is in a Shell row's front: the delivery waits, never refused for it (A2)", () => {
+  const SH: Front = { agent: "shell", run: 1 };
+  const shellLook = (front: Front) => look({ front }, { box: null });
+  const unsure = { ...SH, other: true, unsure: true } as Front;
+
+  it("waits while it cannot be told, and decides once it can", () => {
+    expect(check(shellLook(unsure), SH, "git pull", ready)).toEqual({ hold: "front" });
+    expect(check(shellLook(unsure), SH, "git pull", { ...ready, force: true })).toEqual({ hold: "front" });
+    expect(check(shellLook({ ...SH, other: true }), SH, "git pull", ready)).toEqual({ refuse: "other" });
+    expect(check(shellLook({ ...SH, other: false }), SH, "git pull", ready)).toBeNull();
+    // after the paste: no Enter while it cannot be told; the echo is waited for, then the fresh look decides
+    const pasted = (front: Front) => ({ ...shellLook(front), holding: true, screen: () => ({ dialog: false, box: null, shown: "$ git pull" }) });
+    expect(commitStep(pasted(unsure), SH, "git pull", 0, 100)).toBe("wait");
+    expect(commitStep(pasted(unsure), SH, "git pull", 0, ECHO_WAIT_MS)).toBe("no_echo");
+  });
+
+  it("a request that came while it could not be told is judged by what is in front when it would be typed", () => {
+    expect(check(shellLook({ ...SH, other: false }), unsure, "git pull", ready)).toBeNull();
+    expect(check(shellLook({ ...SH, other: true }), unsure, "git pull", ready)).toEqual({ refuse: "other" });
+    expect(check(shellLook(unsure), unsure, "git pull", ready)).toEqual({ hold: "front" });
+  });
+});

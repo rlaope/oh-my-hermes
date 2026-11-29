@@ -71,6 +71,10 @@ export interface Front {
   /** a Shell row: a program other than the shell itself was in front, as the foreground watcher last reported it
    *  (`session-fg`'s `other`; absent: not reported, which never reads as "the shell is alone") */
   other?: boolean;
+  /** a Shell row: the watcher could not tell what is in front (`session-fg`'s `unsure`; `other` is set with it, for
+   *  every other reader): the delivery waits on it, and a request bound while it could not be told is judged by what is
+   *  in front when it would be typed */
+  unsure?: boolean;
 }
 
 /** A fresh look at the front right before typing (sessions.ts `deliverFront`): for a Shell row whether a program
@@ -129,8 +133,10 @@ export function changed(a: Front, b: Front): boolean {
 }
 
 /** A request for a Shell row's shell finds another program in front: it was in front when the request came (the bot
- *  could not have meant the shell's prompt), or it is now. */
-const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && (!!bound.other || !!now.other);
+ *  could not have meant the shell's prompt), or it is now; what the watcher could not tell is neither. */
+const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && ((!!bound.other && !bound.unsure) || (!!now.other && !now.unsure));
+/** A Shell row whose front the watcher cannot tell now: wait. */
+const unsureNow = (bound: Front, now: Front) => bound.agent === SHELL && !!now.unsure;
 
 /** What a fresh look at the front right before typing says: a Shell row's shell not seen alone refuses (another
  *  program) or waits (it could not be told); a conversation known when bound and not the one held now refuses. */
@@ -151,6 +157,7 @@ export function check(look: Look, bound: Front, prompt: string, o: { now: number
   if (!look.running) return { hold: "closed" };
   if (changed(bound, look.front)) return { refuse: "changed" };
   if (otherInFront(bound, look.front)) return { refuse: "other" };
+  if (unsureNow(bound, look.front)) return { hold: "front" };
   if (look.composing) return { hold: "composing" };
   // the CLI's own report: waiting on the person is a dialog even when the screen shows none omher can read; a limit
   // or a lost sign-in holds whatever Send now says; working is the same wait as the screen's work signal
@@ -204,6 +211,8 @@ export function commitStep(look: Look | null, bound: Front, prompt: string, rev:
   const s = look.screen();
   if (s.dialog) return "dialog";
   if (waited >= ECHO_WAIT_MS) return "no_echo";
+  // no Enter while the watcher cannot tell the shell is alone (the fresh look before Enter decides once it can)
+  if (unsureNow(bound, look.front)) return "wait";
   return pasteEchoed(prompt, s.shown, before) ? "enter" : "wait";
 }
 

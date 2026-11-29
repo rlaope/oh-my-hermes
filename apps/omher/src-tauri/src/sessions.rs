@@ -999,11 +999,13 @@ struct FgWatch {
     every: Duration,
     /// ...and at least this often without
     idle: Duration,
-    on_change: Box<dyn FnMut(Option<&'static str>, bool) + Send>,
+    on_change: Box<dyn FnMut(Option<&'static str>, bool, bool) + Send>,
     probe: crate::fg::Probe,
     last: Option<&'static str>,
     /// the last look found a program other than the session's own in front (a command its shell runs)
     other: bool,
+    /// ...or, for a shell session, could not tell (`other` is true then too)
+    unsure: bool,
     /// [`Out::io`] at the last probe, and when that was (`None`: not probed yet)
     io: u64,
     probed: Option<Instant>,
@@ -1401,9 +1403,10 @@ impl Sessions {
 
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or
     /// `None`: a shell, any other program) and whether any program other than the session's own is in front
-    /// ([`crate::fg::Probe::other`]: a command its shell runs, an agent too), only when either differs from the last it
-    /// got; it starts from `(None, false)`. The watch ends when the session ends or is closed, handing on `(None, false)`
-    /// then if it had handed on anything else.
+    /// ([`crate::fg::Probe::other`]: a command its shell runs, an agent too), and whether, for a shell session, that
+    /// could not be told (then the second is true as well), only when any differs from the last it got; it starts from
+    /// `(None, false, false)`. The watch ends when the session ends or is closed, handing on `(None, false, false)` then
+    /// if it had handed on anything else.
     ///
     /// One thread (`omher-fg`) watches every session; it starts with the first watch and ends when none is left. It
     /// wakes every `every` and looks at a session's foreground process only when its terminal had output or input since
@@ -1413,9 +1416,9 @@ impl Sessions {
     /// process groups (unix) or the programs' pids (Windows); processes are read outside it.
     pub fn watch_foreground<F>(self: &Arc<Self>, id: u32, every: Duration, on_change: F)
     where
-        F: FnMut(Option<&'static str>, bool) + Send + 'static,
+        F: FnMut(Option<&'static str>, bool, bool) + Send + 'static,
     {
-        let w = FgWatch { id, every, idle: every * FG_IDLE_TICKS, on_change: Box::new(on_change), probe: crate::fg::Probe::default(), last: None, other: false, io: 0, probed: None };
+        let w = FgWatch { id, every, idle: every * FG_IDLE_TICKS, on_change: Box::new(on_change), probe: crate::fg::Probe::default(), last: None, other: false, unsure: false, io: 0, probed: None };
         let mut inbox = self.fg.lock().unwrap();
         inbox.pending.push(w);
         if !inbox.running {
@@ -1482,7 +1485,7 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
             let Some((pid, own, io, shell)) = at else {
                 let mut gone = watches.remove(i);
                 if gone.last.is_some() || gone.other {
-                    (gone.on_change)(None, false);
+                    (gone.on_change)(None, false, false);
                 }
                 continue;
             };
@@ -1507,12 +1510,15 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
                 w.probe.argv_always = shell.is_some();
             }
             let agent = pid.and_then(|p| w.probe.agent(p));
-            // a shell session whose front cannot be told reads as another program in front, never as the shell alone
-            let other = w.probe.other(pid, own, shell.as_deref()).unwrap_or(true);
-            if agent != w.last || other != w.other {
+            // a shell session whose front cannot be told reads as another program in front, never as the shell
+            // alone, and says it could not tell (a bot's prompt waits on that instead of being refused)
+            let seen = w.probe.other(pid, own, shell.as_deref());
+            let (other, unsure) = (seen.unwrap_or(true), seen.is_none());
+            if agent != w.last || other != w.other || unsure != w.unsure {
                 w.last = agent;
                 w.other = other;
-                (w.on_change)(agent, other);
+                w.unsure = unsure;
+                (w.on_change)(agent, other, unsure);
             }
         }
         drop(s);
@@ -1520,7 +1526,7 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
     // the app is gone: every watch ends
     for mut w in watches {
         if w.last.is_some() || w.other {
-            (w.on_change)(None, false);
+            (w.on_change)(None, false, false);
         }
     }
     #[cfg(test)]
@@ -2799,7 +2805,7 @@ mod tests {
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let o = seen.clone();
-        s.watch_foreground(id, Duration::from_millis(50), move |a, _| o.lock().unwrap().push(a));
+        s.watch_foreground(id, Duration::from_millis(50), move |a, _, _| o.lock().unwrap().push(a));
         (id, seen, exited)
     }
 
@@ -2811,7 +2817,7 @@ mod tests {
         let id = s.spawn(argv, &std::env::temp_dir().canonicalize().unwrap(), None, &[], 80, 24, |_| {}).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let o = seen.clone();
-        s.watch_foreground(id, Duration::from_millis(50), move |a, other| o.lock().unwrap().push((a, other)));
+        s.watch_foreground(id, Duration::from_millis(50), move |a, other, _| o.lock().unwrap().push((a, other)));
         thread::sleep(Duration::from_millis(800));
         // a shell with job control hands the terminal to the command it runs: no agent, another program in front
         assert_eq!(seen.lock().unwrap().first(), Some(&(None, true)));
@@ -2947,7 +2953,7 @@ mod tests {
         let ids: Vec<u32> = (0..20)
             .map(|_| {
                 let id = s.spawn(argv(), &std::env::temp_dir().canonicalize().unwrap(), None, &[], 80, 24, |_| {}).unwrap();
-                s.watch_foreground(id, Duration::from_secs(1), |_, _| {});
+                s.watch_foreground(id, Duration::from_secs(1), |_, _, _| {});
                 id
             })
             .collect();
@@ -3701,7 +3707,7 @@ mod tests {
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
         let w = seen.clone();
-        s.watch_foreground(id, Duration::from_millis(50), move |_, other| w.lock().unwrap().push(other));
+        s.watch_foreground(id, Duration::from_millis(50), move |_, other, _| w.lock().unwrap().push(other));
         let printed = |t: &str| String::from_utf8_lossy(&out.lock().unwrap()).contains(t);
         s.write(id, b"echo \"rea\"\"dy\"\r").unwrap();
         assert!(wait_for(|| printed("ready")));
@@ -3735,7 +3741,7 @@ mod tests {
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
         let w = seen.clone();
-        s.watch_foreground(id, Duration::from_millis(50), move |_, other| w.lock().unwrap().push(other));
+        s.watch_foreground(id, Duration::from_millis(50), move |_, other, _| w.lock().unwrap().push(other));
         s.write(id, b"echo \"rea\"\"dy\"\r").unwrap();
         assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("ready")));
         assert!(wait_for(|| s.shell_in_front(id) == Some(true)));

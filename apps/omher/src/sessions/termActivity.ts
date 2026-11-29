@@ -25,6 +25,8 @@ export interface TermAct {
   cwd?: string;
   /** A program other than the session's own runs in front of it (fg.ts `other`: a command its shell runs, or a CLI). */
   fgOther?: boolean;
+  /** The shell could not tell what is in front of it (fg.ts `unsure`; `fgOther` is set with it). */
+  fgUnsure?: boolean;
   /** Its program reports progress (OSC 9;4 working) and has not reported done: the row shows it working. */
   progress?: boolean;
   /** ms since epoch the current unbroken busy streak began (working output or progress without a break): the split

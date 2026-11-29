@@ -1714,7 +1714,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (quiet !== null) clearTimeout(quiet);
         stopPrompt?.();
         t.restore = undefined;
-        termActs.patch(id, { progress: undefined, busySince: undefined, fgOther: undefined });
+        termActs.patch(id, { progress: undefined, busySince: undefined, fgOther: undefined, fgUnsure: undefined });
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
         if (askTimer !== null) clearTimeout(askTimer);
@@ -1813,10 +1813,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       pty = hostId;
       // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
       fgOff.get(id)?.();
-      fgOff.set(id, onSessionFg(hostId, (agent, other) => {
+      fgOff.set(id, onSessionFg(hostId, (agent, other, unsure) => {
         setSessionFg(id, agent);
-        // a command its shell runs (the update prompt names it); only that one is, not what it is
-        if (rec(id)) termActs.patch(id, { fgOther: other || undefined });
+        // a command its shell runs (the update prompt names it); only that one is, not what it is; and whether the
+        // shell could not tell (a bot's prompt waits then, termDeliver.ts)
+        if (rec(id)) termActs.patch(id, { fgOther: other || undefined, fgUnsure: (other && unsure) || undefined });
       }));
       if (t.closed) {
         // closed while starting
@@ -2318,7 +2319,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return {
       running: runs && !t!.held,
       // a Shell row: whether the foreground watcher last saw a program other than the shell in front (termDeliver.ts)
-      front: { agent, conv: (r.fgAgent ? r.fgSession : r.agentSession) || undefined, run: runs ? t!.run : -1, ...(agent === SHELL && act.fgOther ? { other: true } : {}) },
+      front: { agent, conv: (r.fgAgent ? r.fgSession : r.agentSession) || undefined, run: runs ? t!.run : -1, ...(agent === SHELL && act.fgOther ? { other: true, ...(act.fgUnsure ? { unsure: true } : {}) } : {}) },
       bracketed: !!t && bracketedPaste(t.raw),
       composing: !!t?.el.querySelector(".composition-view.active"),
       working: flowing(act, Date.now()),

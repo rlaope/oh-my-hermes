@@ -204,6 +204,26 @@ test("a Shell row's prompt goes only to the shell's own prompt: with ssh, psql o
   await expect.poll(() => note(page, s.link)).toMatchObject({ id: "r-ok", outcome: "typed" });
 });
 
+test("a Shell row whose front the watcher cannot tell: the prompt waits and is typed once the shell is seen alone (A2)", async ({ page }) => {
+  await openApp(page);
+  const s = await shellRow(page);
+  const before = (await writes(page, s.pty)).length;
+  const fg = (e: object) => page.evaluate(([p, x]) => (window as unknown as { __omherEmitSessionFg(e: object): void }).__omherEmitSessionFg({ id: p, agent: null, ...(x as object) }), [s.pty, e] as const);
+  // the watcher could not read the front (a read failed around an exec): another program for every other reader,
+  // "cannot tell" for the delivery
+  await fg({ other: true, unsure: true });
+  await ask(page, s.link, "git status", "r-unsure");
+  const card = page.getByTestId("term-share-card");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card.getByTestId("term-share-wait")).toHaveAttribute("data-hold", "front");
+  await page.waitForTimeout(800);
+  expect((await writes(page, s.pty)).slice(before)).toEqual([]);
+  // told again: the shell alone
+  await fg({ other: false });
+  await expect.poll(async () => (await writes(page, s.pty)).slice(before)).toEqual(["git status", "\r"]);
+  await expect.poll(() => note(page, s.link)).toMatchObject({ id: "r-unsure", outcome: "typed" });
+});
+
 test("a dialog that comes up before the echo: no Enter, and the keys the person typed meanwhile are dropped, never sent into it (M4)", async ({ page }) => {
   await openApp(page);
   const a = await claudeRow(page);
