@@ -585,13 +585,18 @@ impl Drop for Moving {
 }
 
 /// The move itself, after the person pressed Move and the row's program ended (`lib.rs` stops it first): the check
-/// again (nothing changed there since the dialog), the file here hashed, then the look and one `ssh` with
-/// [`copy_script`], the file on its stdin. One at a time. Nothing here is changed or deleted, whatever happens.
-pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration) -> Result<Sent, String> {
+/// again (nothing changed there since the dialog), `not_open_here` (Claude Code's own list, run then: [`not_open`])
+/// right before the file here is hashed, then the look and one `ssh` with [`copy_script`], the file on its stdin, and
+/// `not_open_here` once more after the copy landed, whose refusal then says the conversation may be there now. One at
+/// a time. Nothing here is changed or deleted, whatever happens.
+pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration, not_open_here: &dyn Fn() -> Result<(), String>) -> Result<Sent, String> {
     let _one = Moving::take()?;
     check(program, home, remote_active, on, root, id, CHECK_WAIT.min(wait))?;
     let here = local(root, id)?;
     let (host, port) = crate::rterm::target(home, remote_active, on)?;
+    // the check there can take its 30 s: a `claude --resume` of this conversation started here meanwhile is caught
+    // right before the file is read (refused, nothing sent) ...
+    not_open_here()?;
     let (bytes, sha) = sha256_of(open_plain(&here.file)?)?;
     let script = copy_script(&here.cwd, id, bytes, &sha).ok_or("not a conversation omher can move")?;
     let file = open_plain(&here.file)?;
@@ -613,6 +618,8 @@ pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &
     if !out.lines().any(|l| l.trim() == DONE_MARK) {
         return Err(may_be_there("that computer did not confirm the copy"));
     }
+    // ... and once more after the copy landed, before it counts as done: the file is there now, so it is named
+    not_open_here().map_err(|why| may_be_there(&why))?;
     Ok(Sent { cwd: here.cwd, bytes })
 }
 
@@ -1065,7 +1072,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         use std::os::unix::fs::PermissionsExt;
         let r = rig("copy", "2.1.332");
         let before = std::fs::read(r.here()).unwrap();
-        let sent = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).unwrap();
+        let sent = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap();
         assert_eq!(sent, Sent { cwd: r.cwd(), bytes: before.len() as u64 });
         assert_eq!(std::fs::read(r.arrived()).unwrap(), before);
         assert_eq!(std::fs::metadata(r.arrived()).unwrap().permissions().mode() & 0o777, 0o600);
@@ -1075,7 +1082,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         assert_eq!(r.files_there(), vec![format!(".claude/projects/{slug}/{ID}.jsonl")]);
         assert_eq!(std::fs::read(r.here()).unwrap(), before);
         // a second move finds it there and overwrites nothing
-        assert!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).unwrap_err().starts_with("that computer already has a file of this conversation"));
+        assert!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err().starts_with("that computer already has a file of this conversation"));
         assert_eq!(std::fs::read(r.arrived()).unwrap(), before);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
@@ -1106,7 +1113,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         // a failed ssh: nothing here changed
         let before = std::fs::read(r.here()).unwrap();
         std::fs::remove_file(r.arrived()).unwrap();
-        assert!(send(r.prog.as_os_str(), &r.home, false, "down", &r.root, ID, COPY_WAIT).is_err());
+        assert!(send(r.prog.as_os_str(), &r.home, false, "down", &r.root, ID, COPY_WAIT, &|| Ok(())).is_err());
         assert_eq!(std::fs::read(r.here()).unwrap(), before);
         assert!(!r.arrived().exists());
         let _ = std::fs::remove_dir_all(&r.dir);
@@ -1118,10 +1125,10 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         let _serial = serial();
         let r = rig("one", "2.1.332");
         let held = Moving::take().unwrap();
-        assert_eq!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).unwrap_err(), "another conversation is being moved; wait for it to finish");
+        assert_eq!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err(), "another conversation is being moved; wait for it to finish");
         assert!(r.files_there().is_empty());
         drop(held);
-        assert!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).is_ok());
+        assert!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).is_ok());
         let _ = std::fs::remove_dir_all(&r.dir);
     }
 
@@ -1237,12 +1244,12 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         let _serial = serial();
         // S1: the file landed, the connection dropped before its done line: the person is told to look there
         let r = rig("lost", "2.1.332");
-        let why = send(r.prog.as_os_str(), &r.home, false, "lost", &r.root, ID, COPY_WAIT).unwrap_err();
+        let why = send(r.prog.as_os_str(), &r.home, false, "lost", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err();
         assert!(why.contains("may now be on that computer"), "{why}");
         assert!(why.contains("two separate conversations"), "{why}");
         assert!(r.arrived().exists());
         // a refusal that kept nothing there says nothing of the kind
-        let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).unwrap_err();
+        let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err();
         assert!(!why.contains("may now be on that computer"), "{why}");
         let _ = std::fs::remove_dir_all(&r.dir);
     }
@@ -1296,5 +1303,32 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         // a session that is not running is not stopped "successfully": the move asking for it is refused
         assert!(!crate::sessions::Sessions::new().close_wait(4242, Duration::from_millis(10)));
         assert_eq!(crate::sessions::Sessions::new().claude_conv(4242), None);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_conversation_opened_here_during_the_move_is_refused_or_named() {
+        let _serial = serial();
+        use std::cell::Cell;
+        // S-R1: opened in another terminal before the hash: refused, nothing sent there
+        let r = rig("racehere", "2.1.332");
+        let open = || Err::<(), String>("this conversation is open in another terminal on this computer; close it there first".into());
+        let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &open).unwrap_err();
+        assert_eq!(why, "this conversation is open in another terminal on this computer; close it there first");
+        assert!(r.files_there().is_empty(), "{:?}", r.files_there());
+        let _ = std::fs::remove_dir_all(&r.dir);
+        // opened while it streamed: the file landed, so the person is told it may be there and that both make two
+        let r = rig("racelate", "2.1.332");
+        let asked = Cell::new(0);
+        let later = || {
+            asked.set(asked.get() + 1);
+            if asked.get() == 1 { Ok(()) } else { Err("this conversation is open in another terminal on this computer; close it there first".to_string()) }
+        };
+        let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &later).unwrap_err();
+        assert!(why.starts_with("this conversation is open in another terminal on this computer"), "{why}");
+        assert!(why.contains("may now be on that computer") && why.contains("two separate conversations"), "{why}");
+        assert!(r.arrived().exists());
+        assert_eq!(asked.get(), 2);
+        let _ = std::fs::remove_dir_all(&r.dir);
     }
 }

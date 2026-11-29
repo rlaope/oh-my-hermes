@@ -7439,10 +7439,13 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         " it is there,",
         "omher's script writes nothing (what `claude --version` itself does there is Claude Code's, and is not documented),",
         "then it runs Claude Code's list once more and refuses when it shows that conversation open in a process that"
-        " still runs, or does not answer.",
+        " still runs, or does not answer;",
         "and removes it again (`rmdir`, only while empty) when this copy made it and failed,",
         "its reason also says that the conversation may now be on that computer, to look there before continuing it here,",
         "never resumes the conversation twice while that tmux session lives;",
+        "it runs it again right before it reads the file (the check there can take its 30 seconds: a refusal then sends"
+        " nothing) and once more after the copy landed, before the move counts as done,",
+        "for a kept row the dialog says to restart the row first, and once restarted it can move)",
         "that the row here will be stopped,",
         "a file outside that home, an empty file or one over 512 MiB (kasaterm's cap for one transcript),",
         "the folder exists there at the same path (`pwd -P` gives it back:",
@@ -7570,9 +7573,16 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
                  "sessions.close_wait(pty, conv_move::STOP_WAIT)",
                  "let after = agent_state::list_now(&seen.home, &seen.account_env);",
                  "conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive)?;",
-                 "conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT)"]
+                 "conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here)"]
         self.assertEqual([body.index(x) for x in order], sorted(body.index(x) for x in order))
         self.assertNotIn("listed_now", body)
+        # and right before the file is read and after the copy landed (review S-R1)
+        self.assertIn("let not_open_here = || conv_move::not_open(agent_state::list_now(&seen.home, &seen.account_env).as_deref(), &conv, conv_move::pid_alive);", body)
+        send_fn = self._fn(self.rs, "pub fn send(")
+        steps = ["check(program, home, remote_active, on, root, id, CHECK_WAIT.min(wait))?;", "not_open_here()?;",
+                 "sha256_of(open_plain(&here.file)?)?", "match run_ssh(program, &args, Some(file), wait) {",
+                 "not_open_here().map_err(|why| may_be_there(&why))?;", "Ok(Sent { cwd: here.cwd, bytes })"]
+        self.assertEqual([send_fn.index(x) for x in steps], sorted(send_fn.index(x) for x in steps))
         # every "cannot tell" refuses
         bound = self._fn(self.rs, "pub fn bound(")
         self.assertIn("let listed = listed.ok_or(", bound)

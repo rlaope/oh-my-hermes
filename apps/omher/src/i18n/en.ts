@@ -915,6 +915,7 @@ export const en = {
   "cmove.close": "Close",
   "cmove.not": "This row has no Claude Code conversation to move.",
   "cmove.notRunning": "This row's Claude Code is not running. Start it here, then move it.",
+  "cmove.kept": "This row kept running across the update, so omher cannot tell which conversation it holds. Restart the row, then move it.",
   "cmove.off": "Continue on other computers is off in Settings › Terminal.",
   "cmove.oneAtATime": "Another conversation is being moved. Wait for it to finish.",
   "cmove.ending": "omher is quitting or restarting; nothing was moved.",

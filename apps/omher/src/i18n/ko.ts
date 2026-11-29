@@ -913,6 +913,7 @@ export const ko: Record<Key, string> = {
   "cmove.close": "닫기",
   "cmove.not": "이 행에는 옮길 Claude Code 대화가 없어요.",
   "cmove.notRunning": "이 행의 Claude Code가 실행 중이 아니에요. 여기서 먼저 시작한 뒤 옮겨 주세요.",
+  "cmove.kept": "이 행은 업데이트 동안 계속 실행되어서, omher가 어떤 대화를 담고 있는지 알 수 없어요. 행을 다시 시작한 뒤 옮겨 주세요.",
   "cmove.off": "설정 › 터미널에서 '다른 컴퓨터에서 이어 하기'가 꺼져 있어요.",
   "cmove.oneAtATime": "다른 대화를 옮기는 중이에요. 끝날 때까지 기다려 주세요.",
   "cmove.ending": "omher가 끝나거나 다시 시작하는 중이라 옮기지 않았어요.",

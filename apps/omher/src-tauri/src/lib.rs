@@ -551,7 +551,10 @@ async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) 
         }
         let after = agent_state::list_now(&seen.home, &seen.account_env);
         conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive)?;
-        conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT)
+        // and again right before the file is read and once its copy landed: a `claude --resume` of it started in
+        // another terminal meanwhile refuses (before) or is named (after)
+        let not_open_here = || conv_move::not_open(agent_state::list_now(&seen.home, &seen.account_env).as_deref(), &conv, conv_move::pid_alive);
+        conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here)
     })
     .await
     .map_err(|e| e.to_string())?

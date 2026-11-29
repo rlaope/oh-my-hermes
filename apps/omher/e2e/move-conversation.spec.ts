@@ -57,6 +57,9 @@ async function open(page: Page, o: { refuse?: string; fail?: string; off?: boole
       w.__omherMockMoveCwd = cwd;
       if (refuse) w.__omherMockMoveRefuse = { mini: refuse };
       if (fail) w.__omherMockMoveFail = { mini: fail };
+      // after a reload that stands for Restart to update: the link ids the shell's keeper gave back (rule 69)
+      const kept = sessionStorage.getItem("__keptLinks");
+      if (kept) w.__OMHER_KEPT__ = JSON.parse(kept);
     },
     [o.refuse ?? null, o.fail ?? null, !!o.off, CWD] as const,
   );
@@ -207,4 +210,27 @@ test("with Settings › Terminal's switch off the menu offers none; the switch i
   const r = page.getByTestId("term-move-conv-row");
   await expect(r).toBeInViewport();
   await expect(r.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-remote-terms-row");
+});
+
+test("a row kept running across an update cannot be moved until it is restarted, and the dialog says so", async ({ page }) => {
+  await open(page);
+  const a = await claudeRow(page);
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("omher.resume") ?? "")).toContain(a.conv);
+  const link = (await page.evaluate((i) => (window as unknown as { __omherSessions: { getState(): { list: { id: string; linkId?: string }[] } } }).__omherSessions.getState().list.find((r) => r.id === i)?.linkId, a.id))!;
+  // Restart to update kept its program: after the reload it is attached to it, and nothing was started for it
+  await page.evaluate((l) => sessionStorage.setItem("__keptLinks", JSON.stringify([l])), link);
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  await row(page, a.id).locator(".ss-open").click();
+  await expect.poll(async () => (await calls(page, "kept.attach")).length).toBe(1);
+  await expect.poll(async () => (await list(page)).find((r) => r.id === a.id)?.status).toBe("running");
+  await (await menuOf(page, a.id)).getByTestId("session-move").click();
+  const dialog = page.getByTestId("cmove-dialog");
+  await expect(dialog).toHaveAttribute("data-step", "refused");
+  await expect(dialog.getByTestId("cmove-why")).toHaveText(
+    "Cannot move it to Mac mini: This row kept running across the update, so omher cannot tell which conversation it holds. Restart the row, then move it.",
+  );
+  await expect(dialog.getByTestId("cmove-yes")).toHaveCount(0);
+  // the shell was not even asked
+  expect(await calls(page, "move.check")).toHaveLength(0);
 });

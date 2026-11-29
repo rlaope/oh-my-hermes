@@ -913,6 +913,7 @@ export const zh: Record<Key, string> = {
   "cmove.close": "关闭",
   "cmove.not": "这一行没有可移动的 Claude Code 对话。",
   "cmove.notRunning": "这一行的 Claude Code 没有在运行。请先在这里启动,再移动。",
+  "cmove.kept": "这一行在更新期间一直在运行,omher 无法确定它持有的是哪个对话。请先重新开始这一行,再移动。",
   "cmove.off": "设置 › 终端中的“在其他电脑上继续”已关闭。",
   "cmove.oneAtATime": "正在移动另一个对话。请等它完成。",
   "cmove.ending": "omher 正在退出或重启,没有移动。",

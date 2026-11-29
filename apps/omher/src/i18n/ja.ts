@@ -913,6 +913,7 @@ export const ja: Record<Key, string> = {
   "cmove.close": "閉じる",
   "cmove.not": "この行には移せる Claude Code の会話がありません。",
   "cmove.notRunning": "この行の Claude Code は動いていません。ここで起動してから移してください。",
+  "cmove.kept": "この行はアップデートの間も動き続けたため、omher はどの会話を持っているか判断できません。行を再起動してから移してください。",
   "cmove.off": "設定 › ターミナルで「ほかのコンピューターで続ける」がオフです。",
   "cmove.oneAtATime": "別の会話を移しています。終わるまでお待ちください。",
   "cmove.ending": "omher が終了または再起動中のため、移していません。",

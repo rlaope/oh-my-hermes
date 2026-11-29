@@ -138,6 +138,9 @@ export interface AgentLive {
 }
 
 interface Term {
+  /** this run is a program kept across Restart to update (rule 69): the shell holds no record of the conversation it
+   *  was started with, so it cannot be moved to another computer (rule 70) until it starts again */
+  adopted?: boolean;
   /** the terminal now: reading it makes a parked one again (term/park.ts) */
   readonly term: Terminal;
   /** the xterm it has, parked or not */
@@ -1317,6 +1320,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r || !host.moveCheck || !isConvId(r.agentSession)) throw new Error(tr("cmove.not"));
     const pty = runningPty(id);
     if (pty === null) throw new Error(tr("cmove.notRunning"));
+    if (terms.get(id)?.adopted) throw new Error(tr("cmove.kept"));
     return host.moveCheck(on, r.agentSession, pty);
   };
 
@@ -1337,6 +1341,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (sessionEnding()) return tr("cmove.ending");
     const pty = runningPty(id);
     if (pty === null) return tr("cmove.notRunning");
+    if (terms.get(id)?.adopted) return tr("cmove.kept");
     moving = true;
     try {
       const t = terms.get(id);
@@ -1662,6 +1667,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const kept = !ofChat && keptBack.delete(id) && isKept(r.linkId) && !!host.keptAttach;
     const io: TermIo = shell && !kept ? getShellHost() : host;
     t.io = io;
+    t.adopted = kept;
     t.hostId = null;
     t.closed = false;
     t.keyed = false;
