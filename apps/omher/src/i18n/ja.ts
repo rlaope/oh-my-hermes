@@ -832,7 +832,7 @@ export const ja: Record<Key, string> = {
   "term.overlapWarnHint": "2 つのターミナルの Claude Code や Codex が 10 分以内に同じファイルを編集すると、両方の行にオレンジの印が付き、Needs you に表示します。止めたり入力したりはしません。",
   "term.claudeHooks": "Claude Code フック",
   "term.claudeHooksAlias": "claude code hooks turn approval state boundary relay フック ターン 承認 状態 境界",
-  "term.claudeHooksHint": "Claude Code のターミナルが自身のフックでターンの開始・終了・承認待ちを知らせ、行がすぐに変わります。新しいセッションから、macOS と Linux のみ。ブロックや承認はしません。",
+  "term.claudeHooksHint": "既定はオフです。オンにすると、その後に開始する Claude Code のターミナルが、omher がそのセッションに加えるフックでターンの開始・終了・承認待ちを知らせ、行がすぐに変わります。Claude Code のドキュメントによると、ご自身のフックもそのまま一緒に動きます。セッションで /hooks と入力すると両方が見えます。macOS と Linux のみ。ブロックや承認はしません。",
   "term.undoClose": "閉じた後に元に戻せる時間",
   "term.undoCloseAlias": "undo close reopen closed terminal 閉じる 取り消し 元に戻す",
   "term.undoCloseHint": "閉じたターミナルのプログラムをこの間動かしたままにし、閉じる操作を元に戻せます",

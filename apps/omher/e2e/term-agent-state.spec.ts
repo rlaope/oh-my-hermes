@@ -120,12 +120,25 @@ test("a Codex row's open question is a question in Needs you", async ({ page }) 
   expect(asks.every((a) => !a.list)).toBe(true);
 });
 
-test("Claude Code's own hooks (rule 66): a new approval shows at once, a newer reading wins, and Settings › Terminal turns them off", async ({ page }) => {
+test("Claude Code's own hooks (rule 66): off by default; on, a new approval shows at once, a newer reading wins; off again, nothing is asked", async ({ page }) => {
   await openApp(page);
+  const lastStart = () => page.evaluate(() => ((window as unknown as W).__omherSessionCalls ?? []).filter((c) => c.op === "start").at(-1));
+  // off by default: a Claude Code starts without hooks and no record is asked for
+  const plain = await claudeRow(page, "/home/you/code/docs");
+  expect((await lastStart())!.hooks).toBeUndefined();
+  await expect.poll(() => page.evaluate((p) => (window as unknown as W).__omherAgentStateAsks?.at(-1)?.some((x) => x.pty === p), plain.pty), POLL).toBe(true);
+  expect(await page.evaluate(() => (window as unknown as W).__omherAgentStateAsks!.flat().some((x) => x.hooks))).toBe(false);
+  // turned on in Settings › Terminal (found by search; Off is shown first)
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-search").fill("approval boundary");
+  await page.getByTestId("settings-result").filter({ hasText: "Claude Code hooks" }).click();
+  const sw = page.getByTestId("term-claude-hooks");
+  await expect(sw.getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
+  await sw.getByRole("radio", { name: "On" }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
   const a = await claudeRow(page, "/home/you/code/web-app");
-  // a Claude Code omher starts is started with the hooks switch on (the shell adds the hooks; the mock logs the flag)
-  const starts = await page.evaluate(() => ((window as unknown as W).__omherSessionCalls ?? []).filter((c) => c.op === "start"));
-  expect(starts.at(-1)).toMatchObject({ agent: "claude", hooks: true });
+  // a Claude Code started now carries the hooks (the shell adds them; the mock logs the flag)
+  expect(await lastStart()).toMatchObject({ agent: "claude", hooks: true });
   // the page asks for the row's hook record
   await expect.poll(() => page.evaluate((p) => (window as unknown as W).__omherAgentStateAsks?.at(-1)?.find((x) => x.pty === p)?.hooks, a.pty), POLL).toBe(true);
 
@@ -145,13 +158,11 @@ test("Claude Code's own hooks (rule 66): a new approval shows at once, a newer r
   await tell(page, a.pty, { status: "idle", listAt: -1, tail: { turn: "done", changedAt: -1 }, hook: { event: "stop", at: -1 } });
   await expect(row(page, a.id)).toHaveAttribute("data-agent-state", "done", POLL);
 
-  // switched off in Settings › Terminal (found by search): no record is asked for, and the other sources decide
+  // switched off again: no record is asked for, and the other sources decide
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-search").fill("approval boundary");
   await page.getByTestId("settings-result").filter({ hasText: "Claude Code hooks" }).click();
-  const sw = page.getByTestId("term-claude-hooks");
-  await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
-  await sw.getByRole("radio", { name: "Off" }).click();
+  await page.getByTestId("term-claude-hooks").getByRole("radio", { name: "Off" }).click();
   await page.getByRole("button", { name: "Close settings" }).click();
   await tell(page, a.pty, { status: "busy", listAt: Date.now() - 3_000, tail: { turn: "open", changedAt: Date.now() - 2_000 }, hook: { event: "permission", at: -1 } });
   await expect(row(page, a.id)).toHaveAttribute("data-agent-state", "working", POLL);
@@ -159,6 +170,5 @@ test("Claude Code's own hooks (rule 66): a new approval shows at once, a newer r
   await expect(page.getByTestId("needs-strip")).toHaveCount(0);
   // a Claude Code started now gets no hooks
   await claudeRow(page, "/home/you/code/api-server");
-  const after = await page.evaluate(() => ((window as unknown as W).__omherSessionCalls ?? []).filter((c) => c.op === "start"));
-  expect(after.at(-1)!.hooks).toBeUndefined();
+  expect((await lastStart())!.hooks).toBeUndefined();
 });

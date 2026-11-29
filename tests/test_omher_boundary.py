@@ -1209,7 +1209,8 @@ RULES = (
     " rule 66.",
     "the model name of the latest answer and the file's modification time, and, as rule 66 says, when the list answered"
     " and the row's latest hook event.",
-    "With Settings › Terminal \"Claude Code hooks\" on (it is on by default), a TERMINALS Claude Code that omher starts"
+    "With Settings › Terminal \"Claude Code hooks\" on (it is off by default: that Claude Code adds these hooks beside"
+    " the person's own rests on its documentation, not on an observed session), a TERMINALS Claude Code that omher starts"
     " reports its own turn and approval boundaries through Claude Code's hooks, as a supplement to rule 58, never in its"
     " place.",
     "Only on macOS and on Linux outside an AppImage, where the status line relay of rule 17 runs (Windows and an AppImage"
