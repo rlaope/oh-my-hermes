@@ -131,9 +131,9 @@ export interface SessionHost extends HistoryHost {
    *  Claude Code's own record of that running process names, or null while there is none (rule 11; only the id comes
    *  back). */
   claudeConversation?(id: number): Promise<string | null>;
-  /** The conversation the Antigravity CLI in the foreground of terminal session `id` (its pty) is on: the UUID
-   *  Antigravity's own workspace cache names for the folder that session started in, written since it started, or
-   *  null while there is none (rule 11; only the id comes back). */
+  /** The conversation the Antigravity CLI in the foreground of terminal session `id` (its pty) holds open: the UUID of
+   *  the conversation file that process keeps open in the user's Antigravity folder, or null while it holds none (rule
+   *  11; only the id comes back). */
   agyConversation?(id: number): Promise<string | null>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
@@ -530,7 +530,8 @@ type MockGlobals = {
   __omherMockCodexOwn?: Record<number, string>;
   /** e2e: agents whose mock CLI is from before `--session-id` (it refuses the option and ends at once) */
   __omherMockNoSessionId?: AgentId[];
-  /** e2e: the conversation each mock pty's Antigravity is on (pty id -> UUID), as its workspace cache names it */
+  /** e2e: the conversation each mock pty's Antigravity holds open (pty id -> UUID), as a real one does once it got its
+   *  first prompt */
   __omherMockAgyOwn?: Record<number, string>;
   /** e2e: the conversation of the Claude Code or Codex a test runs in a Shell row's pty (pty id -> UUID), as the shell
    *  reads it from the CLI in that terminal's foreground */
@@ -1011,8 +1012,8 @@ export class MockHost implements SessionHost {
     if (this.live.has(id)) return null;
     return this.g.__omherMockFgOwn?.[id] ?? null;
   }
-  /** As the shell: the conversation of the Antigravity running in pty `id` (`__omherMockAgyOwn[id]`, set by the test as
-   *  that process's Antigravity writes its workspace cache), and nothing once that program ended or is not Antigravity. */
+  /** As the shell: the conversation the Antigravity running in pty `id` holds open (`__omherMockAgyOwn[id]`, set by the
+   *  test as that process opens it), and nothing once that program ended or is not Antigravity. */
   async agyConversation(id: number) {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "agy", pty: id });
     const s = this.live.get(id);

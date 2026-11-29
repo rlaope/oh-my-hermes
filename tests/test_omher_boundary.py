@@ -889,7 +889,7 @@ class DocPins(unittest.TestCase):
         # turn through the same `slash.exec`, `chat.command`, its answer as `command.output`; a bare /model opens the
         # picker; every other command waits in the steer queue); 49: rule 49 (a run stopped past its time ends its whole
         # process tree on Windows through one fixed `taskkill /T /F /PID`); 50: rule 50 (an Antigravity session's
-        # conversation id from its own workspace cache, read-only); 51: rule 51 (Tasks › GitHub: pinned repositories'
+        # conversation id from the conversation file its own process holds open, nothing opened); 51: rule 51 (Tasks › GitHub: pinned repositories'
         # open pull requests, runs and releases through rule 33's runner as a chosen account, six fixed read argv); 52:
         # rule 52 (Settings › Computer: Hermes' own computer-use status read, install and macOS grant, and a bot's
         # `hermes -p <bot> tools enable|disable computer_use` read back from its gateway; a chat step names only the
@@ -2325,43 +2325,48 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
             self.assertIn(needle, flags)
         self.assertEqual(flags.count("=>"), 5)
 
-    def test_an_antigravity_terminal_reads_only_its_folders_id_from_its_own_cache(self) -> None:
-        # rule 50: only when the foreground is Antigravity, one fixed file, no link, capped, written since the session
-        # started, only this folder's entry, only a UUID; the page sends only the session id and the shell never writes it
+    def test_an_antigravity_terminal_learns_only_the_conversation_its_own_process_holds_open(self) -> None:
+        # rule 50: only when the foreground is Antigravity, only Antigravity processes in its tree, only the exact
+        # conversations/<uuid>.db path inside the user's home (no link, no -wal/-shm, no other folder), only a UUID; no
+        # file is opened; the page sends only the session id; Windows: none. The per-folder cache is never read.
         text = _flat(DOC.read_text(encoding="utf-8"))
-        self.assertIn("50. For a TERMINALS Antigravity CLI (`agy`) session that has no conversation id yet, the shell reads, when the page asks (`agy_conversation`, only the session id goes out), one file of Antigravity's own: its workspace cache `<home>/.gemini/antigravity-cli/cache/last_conversations.json`", text)
-        self.assertIn("an Antigravity the person runs in that folder outside omher, active after this one started, can be named instead", text)
-        self.assertIn("and never the id that entry held right before the session's program started", text)
+        self.assertIn("50. For a TERMINALS Antigravity CLI (`agy`) session that has no conversation id yet, the shell lists, when the page asks (`agy_conversation`, only the session id goes out), the open files of that session's foreground process and the processes under it (at most 64)", text)
+        self.assertIn("so a process only ever names its own conversation, also when several Antigravity rows run in one folder", text)
+        self.assertIn("No file is opened or read, and omher never writes any of Antigravity's files.", text)
+        self.assertIn("an Antigravity terminal's the conversation file its own Antigravity holds open (rule 50)", text)
         self.assertIn("is started once more without it, keeps no id, and comes back paused after a restart as before", text)
+        self.assertNotIn("last_conversations.json", text)
         fg = (SHELL / "fg.rs").read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
-        self.assertIn('home.join(".gemini").join("antigravity-cli").join("cache").join("last_conversations.json")', fg)
-        self.assertIn("const AGY_CACHE_MAX: u64 = 256 * 1024;", fg)
-        own = fg.split("pub fn agy_conversation(fg: u32, home: &Path, cwd: &Path, started: std::time::SystemTime, before: Option<&str>)", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn('if Probe::default().agent(fg) != Some("agy") {', own)
-        # the file is read in one place (no link, capped); the folder's entry from before the start is refused
-        text_of = fg.split("fn agy_cache_text(", 1)[1].split("\n}\n", 1)[0]
-        for needle in ("open_record(&agy_cache_path(home))?", "meta.len() > AGY_CACHE_MAX", ".take(AGY_CACHE_MAX)"):
-            self.assertIn(needle, text_of)
-        read = fg.split("pub fn agy_cache_conversation(", 1)[1].split("\n}\n", 1)[0]
-        for needle in ("agy_cache_text(home)?", "if at < since {", "agy_workspace_conversation(&text, cwd).filter(|id| Some(id.as_str()) != before)"):
-            self.assertIn(needle, read)
-        self.assertIn('(agent_id == "agy" && resume.is_none()).then(|| user_home_dir().and_then(|h| crate::fg::agy_cache_entry(&h, cwd)))', self.prod)
-        entry = fg.split("pub fn agy_workspace_conversation(", 1)[1].split("\n}\n", 1)[0]
-        self.assertIn("crate::sessions::is_uuid(id).then(|| id.to_ascii_lowercase())", entry)
-        for body in (own, text_of, read, entry):
-            for banned in ("Command::new", "fs::write", "OpenOptions", "remove_file", "read_dir"):
+        self.assertNotIn("last_conversations", fg)
+        self.assertNotIn("agy_cache", fg)
+        own = fg.split("pub fn agy_conversation(fg: u32, home: &Path)", 1)[1].split("\n}\n", 1)[0]
+        for needle in ('Probe::default().agent(pid) == Some("agy")', "if !is_agy(fg) {", ".filter(|p| is_agy(*p))",
+                       ".flat_map(open_paths)", "agy_conversation_id(home, &p)", "tree.len() < TREE_MAX", ".min()"):
+            self.assertIn(needle, own)
+        self.assertIn("pub fn agy_conversation(_fg: u32, _home: &Path) -> Option<String> {\n    None\n}", fg)
+        accept = fg.split("pub fn agy_conversation_id(home: &Path, path: &Path)", 1)[1].split("\n}\n", 1)[0]
+        for needle in ('home.join(".gemini").join("antigravity-cli").join("conversations")', "crate::past_chats::inside(&root, path)?",
+                       "let &[name] = parts.as_slice() else { return None };", 'name.strip_suffix(".db")?',
+                       "crate::sessions::is_uuid(id).then(|| id.to_ascii_lowercase())"):
+            self.assertIn(needle, accept)
+        for body in (own, accept):
+            for banned in ("Command::new", "fs::write", "OpenOptions", "File::open", "read_to_", "remove_file", "read_dir", "open_record"):
                 self.assertNotIn(banned, body, banned)
+        self.assertNotIn("agy_before", self.prod)
+        self.assertNotIn("agy_cache", self.prod)
         sig = re.search(r"async fn agy_conversation\((.*?)\) -> ", self.lib, re.S)
         self.assertIsNotNone(sig)
         self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, id: u32")
         self.assertIn("Ok(sessions.agy_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c)))", self.lib)
-        # the page asks only for its own Antigravity row, and not while another runs in the same folder
+        # the page asks for its own Antigravity row like a Codex row, with no per-folder hold-off
         ui = (UI_SRC / "sessions" / "sessions.ts").read_text(encoding="utf-8")
         conv = (UI_SRC / "sessions" / "termConv.ts").read_text(encoding="utf-8")
-        self.assertIn('export const ONE_PER_FOLDER: readonly AgentId[] = ["agy"];', conv)
-        self.assertIn("(o.agent === agent || o.fgAgent === agent) && normDir(o.cwd) === here", conv)
+        self.assertIn('export const LEARNS: readonly Learner[] = ["codex", "agy"];', conv)
         self.assertIn('export const GIVES_ID: readonly AgentId[] = ["claude", "gemini", "qwen", "grok", "copilot", "pi"];', conv)
-        self.assertIn("const got = shared ? null : await askOf(agent)!.call(host, pty).catch(() => null);", ui)
+        for gone in ("ONE_PER_FOLDER", "otherInFolder"):
+            self.assertNotIn(gone, conv)
+            self.assertNotIn(gone, ui)
+        self.assertIn("const got = await askOf(agent)!.call(host, pty).catch(() => null);", ui)
 
     def test_only_an_omh_terminal_and_a_shell_row_get_their_checked_link_as_one_variable(self) -> None:
         # rule 11: an oh-my-hermes terminal and a TERMINALS Shell row are told their row's link id (OMHER_TERMINAL_LINK)

@@ -157,8 +157,8 @@ pub const TERM_GIVES_ID: [&str; 6] = ["claude", "gemini", "qwen", "grok", "copil
 
 /// The argument before the id that continues agent `id`'s conversation in its own terminal UI: `--resume` (Claude
 /// Code; Gemini CLI, Qwen Code and Grok, an id omher gave it), `resume` (Codex, a thread id it wrote), `--conversation`
-/// (Antigravity CLI 1.5.18 `agy --help`: "Resume a previous conversation by ID", the id its workspace cache named:
-/// [`Sessions::agy_conversation`]) or the chat-era `--session` (OmO). Copilot CLI and pi continue by the same
+/// (Antigravity CLI 1.5.18 `agy --help`: "Resume a previous conversation by ID", the id of the conversation file its
+/// own process held open: [`Sessions::agy_conversation`]) or the chat-era `--session` (OmO). Copilot CLI and pi continue by the same
 /// `--session-id` that started them; every other agent has none.
 fn terminal_resume_flag(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -205,11 +205,6 @@ pub fn terminal_env(id: &str, link: Option<&str>) -> Result<Vec<(String, String)
         return Err("not a terminal link id".into());
     }
     Ok(vec![("OMHER_TERMINAL_LINK".into(), link.into())])
-}
-
-/// The person's home folder (`HOME`, `USERPROFILE` on Windows), as the shell's commands read it.
-pub(crate) fn user_home_dir() -> Option<PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// `8-4-4-4-12` hex digits, nothing else.
@@ -887,13 +882,6 @@ struct Live {
     /// The account home variable it was started with (`account_env`): its Codex home, for
     /// [`Sessions::codex_conversation`].
     account_env: Vec<(String, String)>,
-    /// The folder it started in and when (just before its program was spawned), for
-    /// [`Sessions::agy_conversation`].
-    cwd: PathBuf,
-    started: std::time::SystemTime,
-    /// An Antigravity row: the id Antigravity's workspace cache named for its folder right before its program started
-    /// (`fg::agy_cache_entry`), never taken as its own.
-    agy_before: Option<String>,
     /// A Shell row that may ask to be restarted: how it ended, for its record ([`crate::program_resume::TapState`]).
     resume: Option<Arc<crate::program_resume::TapState>>,
 }
@@ -1070,7 +1058,6 @@ impl Sessions {
             cmd.env(crate::program_resume::TOKEN_ENV, token);
         }
         let pair = native_pty_system().openpty(clamp_size(cols, rows)).map_err(|e| e.to_string())?;
-        let started = std::time::SystemTime::now();
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave); // only the child holds the terminal side, so its exit ends our reads
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
@@ -1122,7 +1109,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf(), started, agy_before: None, resume: resume_state });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state });
         Ok(id)
     }
 
@@ -1155,17 +1142,11 @@ impl Sessions {
         env.extend(terminal_env(agent_id, link)?);
         let (mut argv, path_env) = launch_for(agent_id)?;
         argv.extend(extra);
-        // a new Antigravity row: what its folder's entry in Antigravity's cache was before it starts (rule 50)
-        let agy_before = (agent_id == "agy" && resume.is_none()).then(|| user_home_dir().and_then(|h| crate::fg::agy_cache_entry(&h, cwd))).flatten();
         // Claude Code's status line runs omher's relay, which records the usage it reports and runs the person's own
         // status line unchanged (`claude_usage.rs`; Claude Code with the person's own status line, on macOS and Linux
         // outside an AppImage)
         argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, account_env, &crate::claude_usage::RelayHost::current()));
-        let id = self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)?;
-        if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
-            l.agy_before = agy_before;
-        }
-        Ok(id)
+        self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)
     }
 
     /// The conversation the Codex in the foreground of session `id` holds open ([`crate::fg::codex_conversation`]), in
@@ -1195,17 +1176,16 @@ impl Sessions {
         crate::fg::claude_conversation(fg, &root)
     }
 
-    /// The conversation the Antigravity CLI in the foreground of session `id` (a TERMINALS `agy` row) is on
-    /// ([`crate::fg::agy_conversation`]): the one Antigravity's own workspace cache names for the folder the session
-    /// started in, written since the session started and not the one it named there before; `None` while there is none, or once the session ended. Only the
-    /// id comes back.
+    /// The conversation the Antigravity CLI in the foreground of session `id` (a TERMINALS `agy` row) holds open
+    /// ([`crate::fg::agy_conversation`]): its own `<home>/.gemini/antigravity-cli/conversations/<uuid>.db`; `None` while
+    /// it holds none, or once the session ended. Only the id comes back.
     pub fn agy_conversation(&self, id: u32, user_home: &Path) -> Option<String> {
-        let (fg, cwd, started, before) = {
+        let fg = {
             let g = self.live.lock().unwrap();
             let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
-            (l.foreground()?, l.cwd.clone(), l.started, l.agy_before.clone())
+            l.foreground()?
         };
-        crate::fg::agy_conversation(fg, user_home, &cwd, started, before.as_deref())
+        crate::fg::agy_conversation(fg, user_home)
     }
 
     /// Whether the shell of session `id` is itself in its terminal's foreground now, nothing it started in front (a

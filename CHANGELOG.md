@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: two Antigravity terminals in one folder each come back to their own conversation.** A TERMINALS
+  Antigravity row learned its conversation from Antigravity's per-folder cache, so with two rows in the same folder
+  neither was ever asked, and both started a new conversation after an update. A row now learns the conversation file
+  its own `agy` process holds open (`~/.gemini/antigravity-cli/conversations/<uuid>.db`), as a Codex row does with its
+  rollout, so each row gets its own id and continues it with `agy --conversation <id>`; the cache is no longer read.
+  Windows rows come back paused. (`docs/OMHER-BOUNDARY.md` rule 50; `apps/omher/src-tauri/src/fg.rs`,
+  `apps/omher/src/sessions/termConv.ts`)
+
 - **omher: a login expiry on a day that does not exist shows nothing.** Settings › Accounts no longer turns a malformed
   expiry such as 30 November + 1 (`11-31`) into "3 days left": the date is checked against the calendar in the shell and on
   the page. (`apps/omher/src-tauri/src/accounts.rs`, `apps/omher/src/settings/accounts/loginLeft.ts`)

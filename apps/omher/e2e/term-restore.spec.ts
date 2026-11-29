@@ -2,7 +2,8 @@
 // omher restarts (a reload with the same storage; the mock host starts empty, as the shell does) it continues that
 // conversation (`--resume <same id>`) in the same folder, once (one nobody typed in: e2e/term-resume-fail.spec.ts);
 // a Codex terminal asks the shell which conversation its own Codex holds open (5 s after it starts, then every 15 s)
-// and continues it (`codex resume <id>`) the same way; no other terminal's conversation ever comes to it, whatever order Codex writes in or rows close or exit; an agent without its own conversation comes back
+// and continues it (`codex resume <id>`) the same way; no other terminal's conversation ever comes to it, whatever order Codex writes in or rows close or exit; an Antigravity
+// terminal learns the conversation file its own Antigravity holds open the same way (`agy --conversation <id>`), two in one folder each their own; an agent without its own conversation comes back
 // paused as before. A Shell row where the person ran Claude Code (or Codex, or omh) keeps that CLI and the conversation
 // the shell names for it, and after a restart its fresh shell types `claude --resume <id>` once; a plain Shell row
 // types nothing. Each terminal's scrollback is kept by the shell (`history.*` calls; the mock keeps it in this
@@ -256,7 +257,8 @@ test("Resume right after a restart learns only the new Codex's own conversation"
   await expect.poll(() => conv(page, a), { timeout: 20_000 }).toBe(C);
 });
 
-/** The Antigravity now running in session `id`'s terminal is on conversation `conv`, as its workspace cache names it. */
+/** The Antigravity now running in session `id`'s terminal holds conversation `conv`'s file open, as a real one does
+ *  once it got its first prompt. */
 async function agyOn(page: Page, id: string, conv: string) {
   const pty = await ptyOf(page, id);
   expect(pty).not.toBeNull();
@@ -287,23 +289,38 @@ test("an Antigravity terminal learns its conversation and continues it by itself
   await expect(page.locator(".xterm-rows").last()).toContainText("(mock)");
 });
 
-test("two Antigravity terminals in one folder learn nothing while both run; the one left learns its own", async ({ page }) => {
+test("two Antigravity terminals in one folder each learn their own conversation and continue it after a restart", async ({ page }) => {
   test.setTimeout(60_000);
   await open(page);
   const a = await newTerm(page, "agy");
   const b = await newTerm(page, "agy");
-  // Antigravity keeps one id per folder: with both running, neither row is asked about it
-  await agyOn(page, a, A);
+  // the second one's Antigravity got its first prompt and holds its conversation open; the first one's holds none yet
   await agyOn(page, b, B);
-  await page.waitForTimeout(6_000);
+  await expect.poll(() => conv(page, b), { timeout: 15_000 }).toBe(B);
+  await expect.poll(async () => (await asks(page)).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(2);
   await flush(page);
-  expect([await conv(page, a), await conv(page, b)]).toEqual([undefined, undefined]);
-  expect(await asks(page)).toEqual([]);
-  // with one closed, the other learns its own at its next ask
-  await closeRow(page, b);
+  // another row's conversation in the same folder never comes to it
+  expect(await conv(page, a)).toBeUndefined();
+  await agyOn(page, a, A);
   await expect.poll(() => conv(page, a), { timeout: 20_000 }).toBe(A);
+  expect(await conv(page, b)).toBe(B);
+  // each ask named one of the two terminals' own ptys, nothing else
+  const ptys = [await ptyOf(page, a), await ptyOf(page, b)];
+  expect([...new Set((await asks(page)).map((r) => r.pty))].sort()).toEqual([...ptys].sort());
+  expect((await asks(page)).every((r) => r.agent === "agy")).toBe(true);
+
+  // after a restart each starts by itself as `agy --conversation <its own id>`, in the same folder
   await page.reload();
-  await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "agy", resume: A })]);
+  await expect.poll(async () => (await starts(page)).length).toBe(2);
+  expect((await starts(page)).map((c) => [c.agent, c.cwd, c.resume]).sort()).toEqual([["agy", FOLDER, A], ["agy", FOLDER, B]]);
+  expect([await conv(page, a), await conv(page, b)]).toEqual([A, B]);
+  // each row's new program is its own: row a's terminal runs the one started with A, b's the one with B
+  for (const [id, c] of [[a, A], [b, B]] as const) {
+    await expect.poll(() => ptyOf(page, id)).not.toBeNull();
+    const pty = await ptyOf(page, id);
+    const own = await page.evaluate((p) => ((window as unknown as { __omherSessionCalls?: { op: string; id?: number; resume?: string }[] }).__omherSessionCalls ?? []).find((x) => x.op === "start" && x.id === p)?.resume, pty);
+    expect(own).toBe(c);
+  }
 });
 
 test("a Grok terminal starts under an id omher made: used, it continues by --resume after a restart; unused, a new one starts", async ({ page }) => {
