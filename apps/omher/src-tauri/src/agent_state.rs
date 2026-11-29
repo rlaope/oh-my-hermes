@@ -19,6 +19,11 @@
 //! Nothing is written to those files and nothing is sent anywhere. What leaves the shell: a status word and the wait
 //! kind of source 1, and of source 2 the turn's state, an error's kind and its text (at most [`REASON_MAX`]
 //! characters, so a limit's reset time survives), whether a question waits, the model name and the file's mtime.
+//!
+//! When the page asks for them (`Ask::edits`, Settings › Terminal "Warn when agents edit the same file", rule 64), the
+//! same lines of the same window also give the files the CLI edited, as paths and times only ([`claude_edits`],
+//! [`codex_edits`]): the page compares them across rows (`src/sessions/editOverlap.ts`). Nothing more is read for
+//! them, and with the setting off none is taken.
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
@@ -47,6 +52,12 @@ pub const REASON_MAX: usize = 120;
 const MISS_WAIT: Duration = Duration::from_secs(10);
 /// Rows one ask may name.
 const ASKS_MAX: usize = 64;
+/// Edited files one tail gives, the latest (the page keeps as many per row, rule 64).
+pub const EDITS_MAX: usize = 32;
+/// Characters of an edited file's path; a longer one is not taken.
+pub const EDIT_PATH_MAX: usize = 1024;
+/// The lines of a Codex patch that name a file it writes: changed, added, deleted, or the new name of a moved one.
+const PATCH_FILE_LINES: [&str; 4] = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "];
 
 // ---- source 1: `claude agents --json` ----------------------------------------------------------------------------
 
@@ -188,6 +199,17 @@ pub struct Tail {
     pub model: Option<String>,
     /// The file's modification time, ms since the epoch.
     pub changed_at: f64,
+    /// The files the CLI edited in the window read, only when asked: the latest [`EDITS_MAX`], newest first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<Edited>,
+}
+
+/// One file the CLI edited: its path as the CLI wrote it (absolute for Claude Code, often relative to the folder for
+/// Codex; the page resolves it) and when the edit's result came, ms since the epoch. Never what was written.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Edited {
+    pub path: String,
+    pub at: f64,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -379,6 +401,139 @@ pub fn codex_tail(lines: &[Value]) -> Tail {
     t
 }
 
+/// A path an edit names, as it may leave the shell: one line, at most [`EDIT_PATH_MAX`] characters, no control
+/// character; anything else is not taken.
+fn edit_path(p: &str) -> Option<String> {
+    let p = p.trim();
+    (!p.is_empty() && p.chars().count() <= EDIT_PATH_MAX && !p.chars().any(char::is_control)).then(|| p.to_string())
+}
+
+/// A line's own `timestamp` (`2026-11-29T10:00:00.000Z`), ms since the epoch.
+fn line_ms(v: &Value) -> Option<f64> {
+    crate::past_chats::iso_secs(s(v, "timestamp")).map(|t| t * 1000.0)
+}
+
+/// `edits` with one entry per path (its latest time), newest first, at most [`EDITS_MAX`].
+fn latest(mut edits: Vec<Edited>) -> Vec<Edited> {
+    edits.sort_by(|a, b| b.at.total_cmp(&a.at));
+    let mut seen = std::collections::HashSet::new();
+    edits.into_iter().filter(|e| seen.insert(e.path.clone())).take(EDITS_MAX).collect()
+}
+
+/// The files a Claude Code transcript's lines (oldest first) say were edited: an assistant line's `tool_use` of
+/// `Edit`, `Write` or `MultiEdit` (its `file_path`) or `NotebookEdit` (its `notebook_path`), taken only once a later
+/// line in these lines carries its `tool_result` without `is_error` (a refused or failed edit changed nothing; a call
+/// still waiting on an approval has not edited yet), at that result line's time. Any other tool (a read, a search, a
+/// shell command), a path in a tool's result and a path in anyone's words are never taken.
+pub fn claude_edits(lines: &[Value]) -> Vec<Edited> {
+    let mut calls: HashMap<String, String> = HashMap::new();
+    let mut out = Vec::new();
+    for v in lines {
+        let Some(parts) = v["message"]["content"].as_array() else { continue };
+        match s(v, "type") {
+            "assistant" => {
+                for p in parts.iter().filter(|p| s(p, "type") == "tool_use") {
+                    let key = match s(p, "name") {
+                        "Edit" | "Write" | "MultiEdit" => "file_path",
+                        "NotebookEdit" => "notebook_path",
+                        _ => continue,
+                    };
+                    if let Some(path) = edit_path(s(&p["input"], key)).filter(|_| !s(p, "id").is_empty()) {
+                        calls.insert(s(p, "id").to_string(), path);
+                    }
+                }
+            }
+            "user" => {
+                for p in parts.iter().filter(|p| s(p, "type") == "tool_result") {
+                    let Some(path) = calls.remove(s(p, "tool_use_id")) else { continue };
+                    if let (false, Some(at)) = (flag(p, "is_error"), line_ms(v)) {
+                        out.push(Edited { path, at });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    latest(out)
+}
+
+/// The patch of a Codex call, when it is `apply_patch`: the patch tool's own call (`custom_tool_call` `input`, or a
+/// `function_call` whose arguments hold `input`), or the shell tool given exactly `["apply_patch", <patch>]` as its
+/// command (Codex runs that as its patch tool). Any other command, a script that calls `apply_patch` among them, is a
+/// shell command and not taken.
+fn codex_patch(p: &Value) -> Option<String> {
+    let name = s(p, "name");
+    if s(p, "type") == "custom_tool_call" {
+        return (name == "apply_patch").then(|| s(p, "input").to_string());
+    }
+    let args: Value = serde_json::from_str(s(p, "arguments")).ok()?;
+    if name == "apply_patch" {
+        return args.get("input").and_then(Value::as_str).map(str::to_string);
+    }
+    match args.get("command")?.as_array()?.as_slice() {
+        [prog, patch] if prog.as_str() == Some("apply_patch") => patch.as_str().map(str::to_string),
+        _ => None,
+    }
+}
+
+/// The files a patch names on its file lines ([`PATCH_FILE_LINES`]); none when it is not a patch.
+fn patch_paths(patch: &str) -> Vec<String> {
+    if !patch.trim_start().starts_with("*** Begin Patch") {
+        return Vec::new();
+    }
+    patch.lines().filter_map(|l| PATCH_FILE_LINES.iter().find_map(|h| l.strip_prefix(h)).and_then(edit_path)).collect()
+}
+
+/// Whether a Codex call's output says the patch applied: `success: true`, an exit code of 0, or Codex's own "Success.
+/// Updated the following files" (the output as text, or the `output` of the JSON it is). Anything else (a failed
+/// check, a refusal, words omher does not know) is no edit.
+fn codex_output_ok(o: &Value) -> bool {
+    let text = match o {
+        Value::Object(_) => {
+            if let Some(ok) = o.get("success").and_then(Value::as_bool) {
+                return ok;
+            }
+            s(o, "content").to_string()
+        }
+        Value::String(t) => t.clone(),
+        _ => return false,
+    };
+    let applied = |t: &str| t.contains("Success. Updated the following files");
+    match serde_json::from_str::<Value>(&text) {
+        Ok(j) if j.is_object() => j["metadata"]["exit_code"].as_i64().map_or_else(|| applied(s(&j, "output")), |c| c == 0),
+        _ => applied(&text),
+    }
+}
+
+/// The files a Codex rollout's lines (oldest first) say were edited: those an `apply_patch` call ([`codex_patch`])
+/// names, taken only once a later line in these lines carries its output and that output says it applied
+/// ([`codex_output_ok`]), at that output line's time. A read, a search, any other shell command and a path in an output
+/// or in anyone's words are never taken.
+pub fn codex_edits(lines: &[Value]) -> Vec<Edited> {
+    let mut calls: HashMap<String, Vec<String>> = HashMap::new();
+    let mut out = Vec::new();
+    for v in lines.iter().filter(|v| s(v, "type") == "response_item") {
+        let p = &v["payload"];
+        let id = s(p, "call_id");
+        match s(p, "type") {
+            "custom_tool_call" | "function_call" if !id.is_empty() => {
+                let paths = codex_patch(p).map(|x| patch_paths(&x)).unwrap_or_default();
+                if !paths.is_empty() {
+                    calls.insert(id.to_string(), paths);
+                }
+            }
+            "custom_tool_call_output" | "function_call_output" => {
+                let Some(paths) = calls.remove(id) else { continue };
+                if let (true, Some(at)) = (codex_output_ok(&p["output"]), line_ms(v)) {
+                    out.extend(paths.into_iter().map(|path| Edited { path, at }));
+                }
+            }
+            _ => {}
+        }
+    }
+    latest(out)
+}
+
 /// Whether `t` holds a line that decides (a wider window is read when it does not).
 fn decides(t: &Tail) -> bool {
     t.turn.is_some()
@@ -405,8 +560,9 @@ fn tail_lines(f: &mut File, size: u64, len: u64) -> Vec<Value> {
 /// window). The path was looked at before, but something can stand there now: it is opened read-only and, on unix,
 /// without blocking (a FIFO put in its place is not waited on) and without following a link (`O_NOFOLLOW`: a link put
 /// in its place after the look by path cannot lead outside the home), and read only when the open handle is a regular
-/// file.
-pub fn read_tail(path: &Path, agent: &str) -> Option<Tail> {
+/// file. With `edits` the same lines of the window also give the files edited ([`claude_edits`], [`codex_edits`]);
+/// without it none is taken.
+pub fn read_tail(path: &Path, agent: &str, edits: bool) -> Option<Tail> {
     let mut open = File::options();
     open.read(true);
     #[cfg(unix)]
@@ -423,6 +579,9 @@ pub fn read_tail(path: &Path, agent: &str) -> Option<Tail> {
         let lines = tail_lines(&mut f, size, w);
         let mut t = if agent == "codex" { codex_tail(&lines) } else { claude_tail(&lines) };
         t.changed_at = changed_at;
+        if edits {
+            t.edits = if agent == "codex" { codex_edits(&lines) } else { claude_edits(&lines) };
+        }
         out = t;
         if decides(&out) || w >= size {
             break;
@@ -488,6 +647,9 @@ pub struct Ask {
     /// Whether Claude Code's list may be asked (the page says no while it is hidden with nothing to show).
     #[serde(default)]
     pub list: bool,
+    /// Whether the tail also gives the files edited (Settings › Terminal, rule 64; off: none is taken).
+    #[serde(default)]
+    pub edits: bool,
 }
 
 /// What the shell found for one row.
@@ -513,7 +675,7 @@ pub struct RowSeen {
 struct Memo {
     /// Claude home -> when its list was read and what it said (`None`: absent).
     lists: HashMap<PathBuf, (Instant, Option<Arc<Vec<Listed>>>)>,
-    /// (home, agent, id) -> the file found, its size and mtime when last read, and what it said.
+    /// (home, agent, id, edits asked) -> the file found, its size and mtime when last read, and what it said.
     files: HashMap<(PathBuf, String), FileMemo>,
     /// Claude homes whose list runs now: a second ask meanwhile takes the last answer instead of starting another.
     running: std::collections::HashSet<PathBuf>,
@@ -571,9 +733,10 @@ fn list_with(home: &Path, run: impl FnOnce() -> Option<Vec<Listed>>) -> Option<A
     got
 }
 
-/// The tail of `agent`'s conversation `id` in `home`, read again only when the file's size or mtime changed.
-fn tail_for(home: &Path, agent: &str, id: &str) -> Option<Tail> {
-    let key = (home.to_path_buf(), format!("{agent}:{}", id.to_ascii_lowercase()));
+/// The tail of `agent`'s conversation `id` in `home`, read again only when the file's size or mtime changed (or the
+/// edits are asked for where they were not, and the other way).
+fn tail_for(home: &Path, agent: &str, id: &str, edits: bool) -> Option<Tail> {
+    let key = (home.to_path_buf(), format!("{agent}:{}:{}", id.to_ascii_lowercase(), u8::from(edits)));
     let cached = memo().lock().unwrap().files.get(&key).map(|f| match f {
         FileMemo::Found { path, size, mtime, tail } => Ok((path.clone(), *size, *mtime, tail.clone())),
         FileMemo::Missing(at) => Err(*at),
@@ -595,7 +758,7 @@ fn tail_for(home: &Path, agent: &str, id: &str) -> Option<Tail> {
         return None;
     };
     let meta = std::fs::metadata(&path).ok()?;
-    let tail = read_tail(&path, agent);
+    let tail = read_tail(&path, agent, edits);
     let mut m = memo().lock().unwrap();
     if m.files.len() > ASKS_MAX * 4 {
         m.files.clear();
@@ -623,7 +786,7 @@ pub fn facts(asks: &[Ask], seen: &dyn Fn(&Ask) -> Option<RowSeen>) -> Vec<Facts>
                 }
             }
             if let Some(id) = conv {
-                out.tail = tail_for(&row.home, &a.agent, id);
+                out.tail = tail_for(&row.home, &a.agent, id, a.edits);
             }
             out
         })
@@ -826,7 +989,7 @@ mod tests {
         assert!(size > TAIL_WINDOWS[0]);
         let mut file = File::open(&f).unwrap();
         assert_eq!(claude_tail(&tail_lines(&mut file, size, TAIL_WINDOWS[0])).turn, None, "the first window alone holds no conversation line");
-        let t = read_tail(&f, "claude").unwrap();
+        let t = read_tail(&f, "claude", false).unwrap();
         assert_eq!(t.turn, Some("done"));
         assert!(t.changed_at > 0.0);
         let _ = std::fs::remove_dir_all(&d);
@@ -861,8 +1024,8 @@ mod tests {
     #[test]
     fn rows_without_a_live_terminal_or_of_another_cli_read_nothing() {
         let asks = vec![
-            Ask { pty: 1, agent: "claude".into(), conversation: None, list: false },
-            Ask { pty: 2, agent: "grok".into(), conversation: None, list: true },
+            Ask { pty: 1, agent: "claude".into(), conversation: None, list: false, edits: true },
+            Ask { pty: 2, agent: "grok".into(), conversation: None, list: true, edits: true },
         ];
         let got = facts(&asks, &|_| None);
         assert_eq!(got.len(), 1);
@@ -909,10 +1072,10 @@ mod tests {
         let d = scratch("tail-link");
         let real = d.join("real.jsonl");
         std::fs::write(&real, format!("{}\n", assistant(Some("end_turn"), "Done."))).unwrap();
-        assert_eq!(read_tail(&real, "claude").unwrap().turn, Some("done"));
+        assert_eq!(read_tail(&real, "claude", false).unwrap().turn, Some("done"));
         let link = d.join("x.jsonl");
         std::os::unix::fs::symlink(&real, &link).unwrap();
-        assert_eq!(read_tail(&link, "claude"), None);
+        assert_eq!(read_tail(&link, "claude", true), None);
         let _ = std::fs::remove_dir_all(&d);
     }
 
@@ -947,9 +1110,157 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let p = fifo.clone();
         std::thread::spawn(move || {
-            let _ = tx.send(read_tail(&p, "claude"));
+            let _ = tx.send(read_tail(&p, "claude", true));
         });
         assert_eq!(rx.recv_timeout(Duration::from_secs(2)).expect("read_tail blocked on a FIFO"), None);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    // ---- rule 64: the files edited, from the same tail lines ----------------------------------------------------
+
+    const T0: &str = "2026-11-29T10:00:00.000Z";
+    const T1: &str = "2026-11-29T10:01:00.000Z";
+    const T0_MS: f64 = 1_795_946_400_000.0;
+
+    fn call(id: &str, name: &str, input: Value) -> Value {
+        json!({"type":"assistant","timestamp":T0,"message":{"stop_reason":"tool_use","content":[{"type":"tool_use","id":id,"name":name,"input":input}]}})
+    }
+    fn result(id: &str, error: bool, text: &str) -> Value {
+        json!({"type":"user","timestamp":T1,"message":{"content":[{"type":"tool_result","tool_use_id":id,"is_error":error,"content":text}]}})
+    }
+    fn paths(e: &[Edited]) -> Vec<&str> {
+        let mut v: Vec<&str> = e.iter().map(|x| x.path.as_str()).collect();
+        v.sort_unstable();
+        v
+    }
+
+    #[test]
+    fn claude_edits_are_the_four_edit_tools_with_a_good_result() {
+        let lines = vec![
+            user("fix the app at /home/u/proj/src/prose.ts"),
+            call("e1", "Edit", json!({"file_path":"/home/u/proj/src/app.ts","old_string":"a","new_string":"b"})),
+            result("e1", false, "The file /home/u/proj/src/app.ts has been updated."),
+            call("e2", "Write", json!({"file_path":"/home/u/proj/src/new.ts","content":"x"})),
+            result("e2", false, "File created successfully at: /home/u/proj/src/new.ts"),
+            call("e3", "MultiEdit", json!({"file_path":"/home/u/proj/src/multi.ts","edits":[]})),
+            result("e3", false, "Applied 2 edits"),
+            call("e4", "NotebookEdit", json!({"notebook_path":"/home/u/proj/nb.ipynb","new_source":"x"})),
+            result("e4", false, "Updated cell"),
+            // reads, searches and shell commands are not edits, whatever path they name
+            call("r1", "Read", json!({"file_path":"/home/u/proj/src/read.ts"})),
+            result("r1", false, "1 const a = 1"),
+            call("r2", "Grep", json!({"pattern":"x","path":"/home/u/proj/src/grep.ts"})),
+            result("r2", false, "/home/u/proj/src/found-in-result.ts:1:x"),
+            call("r3", "Bash", json!({"command":"sed -i s/a/b/ /home/u/proj/src/sed.ts","file_path":"/home/u/proj/src/bash.ts"})),
+            result("r3", false, ""),
+            // an edit refused or failed changed nothing; one with no result yet (an approval open) has not happened
+            call("x1", "Edit", json!({"file_path":"/home/u/proj/src/refused.ts"})),
+            result("x1", true, "The user doesn't want to proceed with this tool use."),
+            call("x2", "Write", json!({"file_path":"/home/u/proj/src/pending.ts"})),
+            assistant(Some("end_turn"), "I edited /home/u/proj/src/said.ts"),
+        ];
+        let got = claude_edits(&lines);
+        assert_eq!(paths(&got), ["/home/u/proj/nb.ipynb", "/home/u/proj/src/app.ts", "/home/u/proj/src/multi.ts", "/home/u/proj/src/new.ts"]);
+        // at the result line's time
+        assert!(got.iter().all(|e| e.at == T0_MS + 60_000.0), "{got:?}");
+        // a result with no time is not taken (fail closed)
+        let untimed = json!({"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"e9","content":"ok"}]}});
+        assert!(claude_edits(&[call("e9", "Edit", json!({"file_path":"/home/u/proj/a.ts"})), untimed]).is_empty());
+        // a result whose call is not in the lines is nothing
+        assert!(claude_edits(&[result("gone", false, "ok")]).is_empty());
+    }
+
+    fn item(payload: Value) -> Value {
+        json!({"type":"response_item","timestamp":T1,"payload":payload})
+    }
+    const PATCH: &str = "*** Begin Patch\n*** Update File: src/app.ts\n@@\n-a\n+*** Add File: src/fake-in-content.ts\n*** Add File: src/new.ts\n+x\n*** Delete File: src/old.ts\n*** Update File: src/from.ts\n*** Move to: src/to.ts\n*** End Patch\n";
+
+    #[test]
+    fn codex_edits_are_the_files_an_applied_patch_names() {
+        let ok_json = "{\"output\":\"Success. Updated the following files:\\nM src/app.ts\\n\",\"metadata\":{\"exit_code\":0,\"duration_seconds\":0.0}}";
+        let lines = vec![
+            item(json!({"type":"custom_tool_call","status":"completed","call_id":"c1","name":"apply_patch","input":PATCH})),
+            item(json!({"type":"custom_tool_call_output","call_id":"c1","output":ok_json})),
+        ];
+        let got = codex_edits(&lines);
+        // a `+` line of the patch's content that looks like a file line is content, not a file line
+        assert_eq!(paths(&got), ["src/app.ts", "src/from.ts", "src/new.ts", "src/old.ts", "src/to.ts"]);
+        assert!(got.iter().all(|e| e.at == T0_MS + 60_000.0));
+
+        // the shell tool given exactly `apply_patch <patch>`, its output plain text
+        let shell = json!({"command":["apply_patch","*** Begin Patch\n*** Update File: /home/u/proj/b.ts\n@@\n-a\n+b\n*** End Patch"],"workdir":"/home/u/proj"}).to_string();
+        let via_shell = vec![
+            item(json!({"type":"function_call","call_id":"c2","name":"shell","arguments":shell})),
+            item(json!({"type":"function_call_output","call_id":"c2","output":"Success. Updated the following files:\nM /home/u/proj/b.ts\n"})),
+        ];
+        assert_eq!(paths(&codex_edits(&via_shell)), ["/home/u/proj/b.ts"]);
+        // the patch tool as a function call
+        let args = json!({"input":"*** Begin Patch\n*** Add File: c.ts\n+x\n*** End Patch"}).to_string();
+        let fc = vec![
+            item(json!({"type":"function_call","call_id":"c3","name":"apply_patch","arguments":args})),
+            item(json!({"type":"function_call_output","call_id":"c3","output":{"content":"done","success":true}})),
+        ];
+        assert_eq!(paths(&codex_edits(&fc)), ["c.ts"]);
+
+        // a script that runs apply_patch, a read and a search are shell commands: not taken
+        let heredoc = json!({"command":["bash","-lc","apply_patch <<'EOF'\n*** Begin Patch\n*** Update File: d.ts\n*** End Patch\nEOF"]}).to_string();
+        let cat = json!({"command":["cat","e.ts"]}).to_string();
+        let rg = json!({"command":["rg","-n","x","f.ts"]}).to_string();
+        let mut others = Vec::new();
+        for (i, a) in [heredoc, cat, rg].into_iter().enumerate() {
+            let id = format!("s{i}");
+            others.push(item(json!({"type":"function_call","call_id":id,"name":"shell","arguments":a})));
+            others.push(item(json!({"type":"function_call_output","call_id":id,"output":"Success. Updated the following files:\nM d.ts\n"})));
+        }
+        // a patch that failed, and one with no output yet
+        others.push(item(json!({"type":"custom_tool_call","call_id":"f1","name":"apply_patch","input":"*** Begin Patch\n*** Update File: g.ts\n*** End Patch"})));
+        others.push(item(json!({"type":"custom_tool_call_output","call_id":"f1","output":"{\"output\":\"apply_patch verification failed: no such line\",\"metadata\":{\"exit_code\":1}}"})));
+        others.push(item(json!({"type":"custom_tool_call_output","call_id":"f2","output":"Success. Updated the following files:\nM h.ts\n"})));
+        others.push(item(json!({"type":"custom_tool_call","call_id":"f3","name":"apply_patch","input":"*** Begin Patch\n*** Update File: i.ts\n*** End Patch"})));
+        // a file line in words: the person's, the agent's, a reasoning summary
+        others.push(item(json!({"type":"message","role":"user","content":[{"type":"input_text","text":"*** Begin Patch\n*** Update File: j.ts"}]})));
+        others.push(item(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"*** Update File: k.ts"}]})));
+        assert!(codex_edits(&others).is_empty(), "{:?}", codex_edits(&others));
+        // an output that is not a patch tool's own words is no proof it applied
+        assert!(!codex_output_ok(&json!("Done")));
+        assert!(!codex_output_ok(&json!(null)));
+    }
+
+    #[test]
+    fn an_edit_path_is_one_short_line_and_the_list_is_capped_to_the_latest() {
+        assert_eq!(edit_path(" /home/u/a.ts "), Some("/home/u/a.ts".into()));
+        assert_eq!(edit_path("/home/u/a\nb.ts"), None);
+        assert_eq!(edit_path("/home/u/a\u{1b}[31m.ts"), None);
+        assert_eq!(edit_path(""), None);
+        assert_eq!(edit_path(&format!("/{}", "a".repeat(EDIT_PATH_MAX))), None);
+        assert!(edit_path(&format!("/{}", "a".repeat(EDIT_PATH_MAX - 1))).is_some());
+        // 40 files, one of them edited twice: one entry per path at its latest time, the newest 32
+        let many: Vec<Edited> = (0..40).map(|i| Edited { path: format!("/p/{i}.ts"), at: f64::from(i) }).chain([Edited { path: "/p/0.ts".into(), at: 100.0 }]).collect();
+        let got = latest(many);
+        assert_eq!(got.len(), EDITS_MAX);
+        assert_eq!((got[0].path.as_str(), got[0].at), ("/p/0.ts", 100.0));
+        assert_eq!(got.iter().filter(|e| e.path == "/p/0.ts").count(), 1);
+        assert_eq!(got[EDITS_MAX - 1].path, "/p/9.ts");
+    }
+
+    #[test]
+    fn edits_come_from_the_window_read_only_when_asked_and_never_from_a_cut_first_line() {
+        let d = scratch("edits");
+        let f = d.join("t.jsonl");
+        // the first line is a whole edit call, led by spaces (still one JSON value): a window that starts inside them
+        // cuts it, and what is left would parse, but a cut line is never read
+        let first = format!("{}{}", " ".repeat(40 * 1024), call("e1", "Edit", json!({"file_path":"/home/u/proj/cut.ts"})));
+        let body = [first, result("e1", false, "ok").to_string(), call("e2", "Edit", json!({"file_path":"/home/u/proj/kept.ts"})).to_string(), result("e2", false, "ok").to_string(), assistant(Some("end_turn"), "Done.").to_string()].join("\n") + "\n";
+        std::fs::write(&f, body).unwrap();
+        let t = read_tail(&f, "claude", true).unwrap();
+        // the 32 KB window decided (`done`): it alone was read, and its cut first line gave nothing
+        assert_eq!(t.turn, Some("done"));
+        assert_eq!(paths(&t.edits), ["/home/u/proj/kept.ts"]);
+        // not asked: none taken
+        assert!(read_tail(&f, "claude", false).unwrap().edits.is_empty());
+        // and none leaves the shell then: the field is not even in the answer
+        let sent = serde_json::to_value(read_tail(&f, "claude", false).unwrap()).unwrap();
+        assert!(sent.get("edits").is_none(), "{sent}");
+        let _ = std::fs::remove_dir_all(&d);
     }
 }

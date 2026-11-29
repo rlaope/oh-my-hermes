@@ -321,6 +321,9 @@ export function TerminalPage() {
         <Row title={t("term.agentAsks")} hints={[t("term.agentAsksHint")]} testId="term-agent-asks-row">
           <Seg small label={t("term.agentAsks")} value={term.agentAsks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ agentAsks: v === "on" })} testId="term-agent-asks" />
         </Row>
+        <Row title={t("term.overlapWarn")} hints={[t("term.overlapWarnHint")]} testId="term-overlap-row">
+          <Seg small label={t("term.overlapWarn")} value={term.overlapWarn ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ overlapWarn: v === "on" })} testId="term-overlap" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.clipboard")}</div>

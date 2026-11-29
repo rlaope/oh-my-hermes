@@ -82,6 +82,9 @@ export interface TermSettings {
   /** A Claude Code or Codex in a TERMINALS row that stops on its permission dialog or a choice menu is an ask in Needs
    *  you, ⌘J and the Dock count, read off its screen (termAsks.ts). Off: only its row's ring marks it, as before. */
   agentAsks: boolean;
+  /** Two TERMINALS rows' Claude Code or Codex editing the same file within 10 minutes mark both rows and list the pair
+   *  in Needs you (editOverlap.ts, rule 64). Off: the shell takes no edited path from the tails at all. On by default. */
+  overlapWarn: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -173,6 +176,7 @@ export const TERM_DEFAULTS: TermSettings = {
   custom: null,
   edits: { dark: null, light: null },
   agentAsks: true,
+  overlapWarn: true,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -243,6 +247,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
       return { dark: parseTermEdit(e.dark), light: parseTermEdit(e.light) };
     })(),
     agentAsks: bool(o.agentAsks, d.agentAsks),
+    overlapWarn: bool(o.overlapWarn, d.overlapWarn),
   };
 }
 

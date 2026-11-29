@@ -23,6 +23,7 @@ import { AgentMark } from "./AgentMark";
 import { agentDef, agentLabel, draftFolder, folderChoices, folderName, hermesOnly, installLine, isNews, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { useServerMode } from "../app/remote";
 import { TermRowMark } from "./TermRowMark";
+import { TermOverlapMark } from "./OverlapMark";
 import { SplitGlyph, splitWith, useSplit, useSplitPrune } from "./SplitView";
 import { SplitCard, type RowMenuKit } from "./SplitLayoutCard";
 import { pressToSplit } from "./splitDrag";
@@ -1645,6 +1646,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       </span>
       {/* line 2, muted: the CLI, then what it last printed (else the title it set) */}
       <span className="tr-sub" data-testid="term-meta" title={activity.line || undefined}>
+        {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 64) */}
+        {live && <TermOverlapMark id={rec.id} agents={agents} />}
         <span className="tr-cli">{activity.cli}</span>
         {movedTo && (
           <>

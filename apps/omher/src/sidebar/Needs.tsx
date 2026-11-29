@@ -15,6 +15,9 @@
 // A thread whose pull request is open with failing checks is listed too, after the asks, with its own reason
 // ("checks failing on #12", tag Checks); its item opens the thread. It is a display only: the thread's own state is
 // untouched, and ⌘J still steps through the asks alone. It leaves when the checks pass or the PR is merged or closed.
+// Two TERMINALS rows whose agents edited the same file within 10 minutes are listed too, one entry per pair, after the
+// asks (sessions/editOverlap.ts, rule 64): the files, Focus for each row and Dismiss. A display only, like a failing
+// pull request: ⌘J steps through the asks alone and the Dock count does not include it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
@@ -26,6 +29,8 @@ import { getSessions } from "../sessions/sessions";
 import { choiceIndexForKey } from "../chat/cards/choices";
 import { Avatar, ChevronDown } from "../ui";
 import type { FailingThread } from "../threads/prs";
+import { useOverlapPairs } from "../sessions/editOverlap";
+import { OverlapEntry, overlapName } from "../sessions/OverlapMark";
 
 /** An ask as one plain line, with `code` spans set in mono instead of showing raw backticks. */
 export function AskLine({ text }: { text: string }) {
@@ -133,10 +138,11 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   const [all, setAll] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const terms = useTermAsks();
+  const overlaps = useOverlapPairs();
   const now = useNow(asks.length + terms.length > 0, 5_000);
   // bot asks and terminal agents' asks, oldest first
   const entries: ({ bot: Ask } | { term: TermAsk })[] = [...asks.map((a) => ({ bot: a, ts: a.ts })), ...terms.map((x) => ({ term: x, ts: x.ts }))].sort((a, b) => a.ts - b.ts);
-  const total = entries.length + prs.length;
+  const total = entries.length + overlaps.length + prs.length;
   useEffect(() => {
     if (!open) setAll(false);
   }, [open]);
@@ -159,9 +165,12 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   const name = (bot: string) => askFrom(s, bot);
   const n = total;
   const shown = all || entries.length <= SHOW ? entries : entries.slice(0, SHOW);
-  const shownPrs = all || entries.length + prs.length <= SHOW ? prs : prs.slice(0, Math.max(0, SHOW - shown.length));
-  // who waits, in the list's order (asks oldest first, then the failing pull requests)
-  const line = stripText(n, [...entries.map((e) => ("bot" in e ? name(e.bot.bot) : e.term.name)), ...prs.map((f) => prWho(s, f, name(f.bot)))]);
+  const shownOverlaps = all || entries.length + overlaps.length + prs.length <= SHOW ? overlaps : overlaps.slice(0, Math.max(0, SHOW - shown.length));
+  const shownPrs = all || entries.length + overlaps.length + prs.length <= SHOW ? prs : prs.slice(0, Math.max(0, SHOW - shown.length - shownOverlaps.length));
+  // who waits, in the list's order (asks oldest first, then the rows editing the same file, then the failing pull
+  // requests)
+  const agents = getSessions().getState().agents;
+  const line = stripText(n, [...entries.map((e) => ("bot" in e ? name(e.bot.bot) : e.term.name)), ...overlaps.flatMap((p) => [overlapName(p.a, agents), overlapName(p.b, agents)]), ...prs.map((f) => prWho(s, f, name(f.bot)))]);
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘J" : "Ctrl+J";
   return (
     <div
@@ -273,6 +282,9 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
               </button>
             );
           })}
+          {shownOverlaps.map((p) => (
+            <OverlapEntry key={`overlap:${p.key}`} pair={p} onFocus={() => setOpen(false)} />
+          ))}
           {shownPrs.map((f) => (
             <button
               key={`pr:${f.bot}:${f.thread}`}
@@ -300,9 +312,9 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
               </span>
             </button>
           ))}
-          {shown.length + shownPrs.length < n && (
+          {shown.length + shownOverlaps.length + shownPrs.length < n && (
             <button type="button" className="needs-more" onClick={() => setAll(true)} data-testid="needs-more">
-              {t("needs.more", { n: n - shown.length - shownPrs.length })}
+              {t("needs.more", { n: n - shown.length - shownOverlaps.length - shownPrs.length })}
             </button>
           )}
         </div>

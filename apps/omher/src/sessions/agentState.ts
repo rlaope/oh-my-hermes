@@ -75,6 +75,9 @@ export interface TailFacts {
   model?: string | null;
   /** the file's mtime, ms since the epoch */
   changedAt: number;
+  /** the files the CLI edited in the window read, only when asked (`edits`, rule 64): the path as the CLI wrote it and
+   *  when the edit's result came, ms since the epoch; at most 32, the latest */
+  edits?: { path: string; at: number }[] | null;
 }
 
 /** What the shell found for one row (agent_state.rs `Facts`). */
@@ -228,7 +231,7 @@ export interface PollDeps {
   /** the rows with Claude Code or Codex in front, running */
   rows(): PollRow[];
   /** the shell's read (absent in an older shell or the mock without it) */
-  ask?(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]>;
+  ask?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]): Promise<ShellFacts[]>;
   /** whether Claude Code's list may be run now (not while omher is hidden with nothing to show) */
   listOk(): boolean;
   /** the rest of a row's input: its screen's dialog, its work signal, its last Enter, its background work */
@@ -239,6 +242,11 @@ export interface PollDeps {
   changed(id: string, s: AgentState | null, prev: AgentState | null, facts: ShellFacts | null): void;
   /** the model its transcript names */
   model(id: string, model: string): void;
+  /** whether the tails should also give the files edited (Settings › Terminal, rule 64); absent: never */
+  editsOk?(): boolean;
+  /** every row looked at this tick with the edits the shell sent for it (none when it sent none or did not answer);
+   *  an empty list when no row is left (editOverlap.ts `noteEdits`) */
+  edits?(seen: { row: PollRow; edits: { path: string; at: number }[] }[], now: number): void;
 }
 
 /** Start the poll: every POLL_MS while some row has Claude Code or Codex in front; nothing runs otherwise. Returns
@@ -265,6 +273,7 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
       if (sessionEnding()) return;
       const rows = d.rows().filter((r) => STATE_AGENTS.includes(r.agent));
       const ids = new Set(rows.map((r) => r.id));
+      if (!rows.length || !d.ask) d.edits?.([], Date.now());
       for (const id of [...states.keys()]) if (!ids.has(id)) change(id, null, null);
       for (const id of [...lists.keys()]) if (!ids.has(id)) lists.delete(id);
       if (rows.length && d.ask) {
@@ -277,7 +286,8 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
           if (!m || !d.activity) return true;
           return t0 - m.at >= (d.activity(r.id) > m.at ? LIST_BASE_MS : m.every);
         };
-        const asks = rows.map((r) => ({ pty: r.pty, agent: r.agent, ...(r.conversation ? { conversation: r.conversation } : {}), list: due(r) }));
+        const edits = !!d.editsOk?.();
+        const asks = rows.map((r) => ({ pty: r.pty, agent: r.agent, ...(r.conversation ? { conversation: r.conversation } : {}), list: due(r), ...(edits ? { edits } : {}) }));
         if (out && t0 - out.at >= ASK_STALE_MS) out = null;
         let got: ShellFacts[] | null = null;
         if (!out) {
@@ -289,6 +299,7 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
           got = await Promise.race([mine.p, new Promise<null>((res) => setTimeout(() => res(null), ASK_TIMEOUT_MS))]);
         }
         const now = Date.now();
+        const seen: { row: PollRow; edits: { path: string; at: number }[] }[] = [];
         for (const r of d.rows().filter((x) => ids.has(x.id))) {
           const f = got?.find((x) => x.pty === r.pty) ?? null;
           const asked = asks.find((a) => a.pty === r.pty)?.list;
@@ -302,7 +313,9 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
           change(r.id, s, f);
           const model = f?.tail?.model;
           if (model) d.model(r.id, model);
+          seen.push({ row: r, edits: (edits && f?.tail?.edits) || [] });
         }
+        d.edits?.(seen, now);
       }
     } finally {
       busy = false;

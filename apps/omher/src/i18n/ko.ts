@@ -807,6 +807,9 @@ export const ko: Record<Key, string> = {
   "term.agentAsks": "에이전트 질문을 Needs you에",
   "term.agentAsksAlias": "agent asks needs you permission dialog question approval 에이전트 질문 승인 권한 대화 상자",
   "term.agentAsksHint": "터미널의 Claude Code나 Codex가 권한·선택 창에서 멈추면 Needs you, ⌘J, Dock 숫자에 나타나요.",
+  "term.overlapWarn": "같은 파일을 고치는 에이전트 알림",
+  "term.overlapWarnAlias": "warn agents edit same file overlap conflict 같은 파일 에이전트 수정 겹침 충돌 알림",
+  "term.overlapWarnHint": "두 터미널의 Claude Code나 Codex가 10분 안에 한 파일을 고치면 두 행에 주황 표시가 붙고 Needs you에 나타나요. 멈추거나 입력하는 건 없어요.",
   "term.undoClose": "닫은 뒤 되돌릴 시간",
   "term.undoCloseAlias": "undo close reopen closed terminal 닫기 취소 되돌리기",
   "term.undoCloseHint": "닫은 터미널의 프로그램을 이 시간 동안 계속 실행해 두어서 닫기를 되돌릴 수 있어요",
@@ -1221,6 +1224,13 @@ export const ko: Record<Key, string> = {
   "needs.termNotSent": "보내지 않았어요: Enter 전에 메뉴가 바뀌었어요. 터미널을 확인하고 다시 답하세요.",
   "needs.checks": "체크",
   "needs.prFailing": "#{n} 체크 실패",
+  "needs.overlap": "같은 파일",
+  "needs.overlapFiles": "둘 다 수정: {files}",
+  "needs.overlapFocus": "{name} 열기",
+  "needs.overlapMark": "다른 터미널에서도 수정함",
+  "needs.overlapLine": "{file}: 다른 곳에서도 수정 · {agent} · 폴더 {folder} · {ago}",
+  "needs.overlapNow": "방금",
+  "needs.overlapAgo": "{n}분 전",
   "side.noBot": "“{q}”라는 봇이 없어요",
 
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)

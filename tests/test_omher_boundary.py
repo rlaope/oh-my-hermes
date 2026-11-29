@@ -917,6 +917,28 @@ RULES = (
     " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
+    # rule 58 widened for rule 64: the edited files, from the same tail lines, only paths and times (2026-11-29)
+    "the page also asks for the files the CLI edited, and the shell takes them from the same lines of the same window it"
+    " read above, reading nothing more for them:",
+    "Claude Code's `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls (their `file_path` or `notebook_path`) whose"
+    " result in that window came back without an error,",
+    "`*** Update File:`, `*** Add File:`, `*** Delete File:` and `*** Move to:` lines of a Codex `apply_patch` call",
+    "A read, a search, a shell command, a path in a tool's result or in anyone's words, a call with no result yet and a"
+    " line cut by the window's start are never taken.",
+    "Of each edit only its path (one line, at most 1024 characters, no control character) and that time leave the shell,"
+    " at most 32 per row (the latest), never what was written; with the setting off the shell takes no path from the"
+    " tail at all.",
+    # rule 64: two rows' agents editing the same file, shown and never acted on (2026-11-29)
+    "The page keeps the paths rule 58's tail read gives for each running Claude Code or Codex row, with their times, in"
+    " its memory only: at most 32 per row (the latest), each for 10 minutes after its edit.",
+    "nothing on disk is looked at for it, and a relative path with no absolute folder is dropped.",
+    "Two worktrees of one repository are two folders, so the same relative file in each is two paths and no overlap.",
+    "Needs you lists one entry per pair of rows (at most 8 pairs, the latest first) naming up to three files and \"+N\""
+    " for the rest,",
+    "Nothing is typed into either terminal, nothing is paused, blocked or written, no notification is shown and no sound"
+    " plays, and the entry adds nothing to ⌘J or the Dock count.",
+    "The paths are not written to disk, kept in omher's saved sessions or storage, logged or sent off the computer.",
+    "the page then asks the shell for no paths and forgets those it held.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -1099,9 +1121,13 @@ class DocPins(unittest.TestCase):
         # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
         # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
         # reason, a model name and an mtime leave the shell; nothing written or sent).
+        # 64: rule 64 (two TERMINALS rows' agents editing the same file: rule 58's tail lines also give the edited
+        # paths and times, 32 per row, kept 10 minutes in the page's memory only; compared by `pathKey`; a mark on each
+        # row and one Needs-you entry per pair, 8 pairs, 3 files named; nothing typed, written or sent; Settings ›
+        # Terminal turns it off). 59 to 63 belong to other wave 3 lanes.
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 58, len(rules))
+        self.assertTrue(6 <= len(rules) <= 64, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -2918,6 +2944,48 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn('IN_USE.includes(st.hold) ? "in_use" : st.hold', page)
         tool = (ROOT / "src" / "plugin_bundle" / "omh" / "tools" / "omher_terminal_tool.py").read_text(encoding="utf-8")
         self.assertIn('if last is not None and isinstance(rid, str) and rid == last["id"]:', tool)
+
+    def test_edit_overlap_reads_the_same_tail_and_keeps_paths_in_memory_only(self) -> None:
+        # rule 58 widened for rule 64: the edited files come from the lines the tail read already holds, only when asked
+        state = self._read("src-tauri", "src", "agent_state.rs").split("#[cfg(test)]", 1)[0]
+        self.assertIn("pub const EDITS_MAX: usize = 32;", state)
+        self.assertIn("pub const EDIT_PATH_MAX: usize = 1024;", state)
+        self.assertIn('const PATCH_FILE_LINES: [&str; 4] = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "];', state)
+        self.assertIn('"Edit" | "Write" | "MultiEdit" => "file_path",', state)
+        self.assertIn('"NotebookEdit" => "notebook_path",', state)
+        self.assertIn('if let (false, Some(at)) = (flag(p, "is_error"), line_ms(v)) {', state)
+        self.assertIn('[prog, patch] if prog.as_str() == Some("apply_patch") => patch.as_str().map(str::to_string),', state)
+        self.assertIn("if edits {\n            t.edits = if agent == \"codex\" { codex_edits(&lines) } else { claude_edits(&lines) };", state)
+        self.assertIn('#[serde(skip_serializing_if = "Vec::is_empty")]\n    pub edits: Vec<Edited>,', state)
+        self.assertIn("out.tail = tail_for(&row.home, &a.agent, id, a.edits);", state)
+        # still one program and no new read: the window is the one rule 58 reads
+        self.assertEqual(state.count("Command::new("), 1)
+        self.assertEqual(state.count("tail_lines(&mut f, size, w)"), 1)
+        # rule 64: the page compares in memory, by `pathKey`, and sends, types or stores nothing for it
+        page = (UI_SRC / "sessions" / "editOverlap.ts").read_text(encoding="utf-8")
+        for needle in ("export const OVERLAP_WINDOW_MS = 10 * 60_000;", "export const EDITS_MAX = 32;",
+                       "export const PAIRS_MAX = 8;", "export const FILES_SHOWN = 3;",
+                       'import { pathKey, pathSpelling } from "./folders";',
+                       "add({ key: pathKey(path), path, at: Math.min(f.at, now) });",
+                       "if (!cwd || !isAbs(cwd)) return null;",
+                       "if (!overlapOn()) return clearOverlaps();"):
+            self.assertIn(needle, page, needle)
+        for word in ("localStorage", "sessionStorage", "indexedDB", "invoke(", "getHost", "showNote", "fetch(", "console.",
+                     "write(", "setBadge", "notify"):
+            self.assertNotIn(word, page, word)
+        faces = (UI_SRC / "sessions" / "OverlapMark.tsx").read_text(encoding="utf-8")
+        for word in ("write(", "typeInto", "showNote", "notify", "invoke(", "localStorage"):
+            self.assertNotIn(word, faces, word)
+        self.assertIn("s.focusTerm(id);", faces)
+        poll = (UI_SRC / "sessions" / "agentState.ts").read_text(encoding="utf-8")
+        self.assertIn("const edits = !!d.editsOk?.();", poll)
+        self.assertIn("...(edits ? { edits } : {}) }));", poll)
+        sessions = (UI_SRC / "sessions" / "sessions.ts").read_text(encoding="utf-8")
+        self.assertIn("    editsOk: overlapOn,", sessions)
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("  overlapWarn: true,", settings)
+        lib = self._read("src-tauri", "src", "lib.rs")
+        self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
 
     def test_program_resume_token_and_exec(self) -> None:
         sessions = self._read("src-tauri", "src", "sessions.rs")
