@@ -86,7 +86,8 @@ All notable changes will be documented here.
   verified the button reads "Restart to update", which asks first as before. Later instead installs it when you quit
   omher, after every terminal and the bridge have stopped (a window close that only hides omher does not count).
   Skip this version is kept on this computer until a newer one comes out. Settings › General has Check for updates,
-  as does the macOS app menu: it says "omher is up to date" or what it found, or why the check failed. A failed
+  as does the macOS app menu: it says "omher is up to date" or what it found, or why the check failed; while an
+  update is downloading, downloaded or installed and waiting for the restart it is off and says that instead. A failed
   download or install says why in one line, with Retry and a link to the release page, and the first launch after an
   update says "Updated to <version>". On Windows an update no longer loses what was open: it is now saved before the
   installer takes over, where before the installer ended omher before the save. Ideas from 2rami/kasaterm (MIT), code
@@ -134,7 +135,7 @@ All notable changes will be documented here.
   block with its first 3 lines and "+N lines" for the rest. The bridge takes that text from the event Hermes already
   sends, masks secret-shaped text in it (also a token with colour codes inside it, and then the text comes without
   its colours) and keeps only its last 400 lines and 16 KB; a step that worked and a browser
-  or computer step carry none, and omher keeps it in memory only. Every opened block (that error, and a session view's
+  or computer step carry none, and omher keeps it in memory only, for the newest 20 failed steps of a chat. Every opened block (that error, and a session view's
   input and result) has a copy button that copies all of its text, also the lines a folded error hides, and says
   "Copied" for a moment, draws a program's colour codes in the theme's
   own 16 colours (256 colours and truecolor too, with bold, dim, italic and underline) and drops every other escape

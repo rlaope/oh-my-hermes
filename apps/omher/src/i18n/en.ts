@@ -2348,6 +2348,9 @@ export const en = {
   "upd.checkNow": "Check for updates",
   "upd.rowFound": "omher {version} is available: the sidebar offers it.",
   "upd.rowReady": "omher {version} is downloaded: Restart to update in the sidebar.",
+  "upd.rowRestarting": "Restarting to install omher {version}…",
+  "upd.rowWaiting": "omher {version} is installed and waits for a restart: the sidebar offers Restart again.",
+  "upd.rowInstalled": "omher {version} is installed: restart omher to use it.",
   // voice (BOUNDARY rule 54): the composer's microphone and an answer's read aloud
   "voice.record": "Record voice",
   "voice.stopRecording": "Stop recording",

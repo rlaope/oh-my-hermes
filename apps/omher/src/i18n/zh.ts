@@ -2344,6 +2344,9 @@ export const zh: Record<Key, string> = {
   "upd.checkNow": "检查更新",
   "upd.rowFound": "omher {version} 已发布，可在侧边栏获取。",
   "upd.rowReady": "omher {version} 已下载，可在侧边栏重启以更新。",
+  "upd.rowRestarting": "正在重启以安装 omher {version}…",
+  "upd.rowWaiting": "omher {version} 已安装，正在等待重启：可在侧边栏再次重启。",
+  "upd.rowInstalled": "omher {version} 已安装：重启 omher 即可使用。",
   // voice
   "voice.record": "语音输入",
   "voice.stopRecording": "停止录音",

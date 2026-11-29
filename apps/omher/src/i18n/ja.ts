@@ -2344,6 +2344,9 @@ export const ja: Record<Key, string> = {
   "upd.checkNow": "アップデートを確認",
   "upd.rowFound": "omher {version} が出ました。サイドバーから入手できます。",
   "upd.rowReady": "omher {version} をダウンロードしました。サイドバーから再起動してアップデートできます。",
+  "upd.rowRestarting": "omher {version} をインストールするため再起動しています…",
+  "upd.rowWaiting": "omher {version} はインストール済みで、再起動を待っています。サイドバーからもう一度再起動できます。",
+  "upd.rowInstalled": "omher {version} はインストール済みです。使うには omher を再起動してください。",
   // voice
   "voice.record": "音声で入力",
   "voice.stopRecording": "録音を停止",

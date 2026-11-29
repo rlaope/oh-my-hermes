@@ -2344,6 +2344,9 @@ export const ko: Record<Key, string> = {
   "upd.checkNow": "업데이트 확인",
   "upd.rowFound": "omher {version} 버전이 나왔어요. 사이드바에서 받을 수 있어요.",
   "upd.rowReady": "omher {version} 버전을 받았어요. 사이드바에서 다시 시작해서 업데이트하세요.",
+  "upd.rowRestarting": "omher {version} 버전을 설치하려고 다시 시작하는 중…",
+  "upd.rowWaiting": "omher {version} 버전을 설치했고 다시 시작을 기다리고 있어요. 사이드바에서 다시 시작할 수 있어요.",
+  "upd.rowInstalled": "omher {version} 버전을 설치했어요. 쓰려면 omher를 다시 시작하세요.",
   // voice
   "voice.record": "음성 녹음",
   "voice.stopRecording": "녹음 멈추기",

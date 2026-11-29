@@ -37,6 +37,7 @@ import { useShells } from "../sessions/newMenu";
 import { SHORTCUTS } from "./shortcuts";
 import { updates, useUpdates } from "../sidebar/updateApp";
 import { updateHost } from "../sidebar/updater";
+import { busy } from "../sidebar/updateFlow";
 import { searchSettings, settingsEntries, type SearchEntry } from "./search";
 
 export const slot = "settings";
@@ -92,28 +93,43 @@ export default function Settings({ page }: SlotProps["settings"]) {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // the picked row: found once its page has drawn it (a page may still be loading), scrolled to and lit
+  // the row lit by the last pick, and the timer that puts it out (kept past the pick, which is cleared once found)
+  const lit = useRef<{ el: HTMLElement; timer: number } | null>(null);
+  const unlight = () => {
+    if (!lit.current) return;
+    window.clearTimeout(lit.current.timer);
+    lit.current.el.removeAttribute("data-search-hit");
+    lit.current = null;
+  };
+  useEffect(() => unlight, []);
+
+  // the picked row: found once its page has drawn it (a page may still be loading), scrolled to and lit; then the
+  // pick is done, so coming back to that page later never scrolls to it again. A row that never shows is said in
+  // the console (search.ts names a row its page does not draw) and the page is shown from its top.
   useEffect(() => {
     if (!hit || current !== hit.page) return;
     let tries = 0;
     let timer = 0;
-    let lit: HTMLElement | null = null;
     const find = () => {
       const el = findRow(body.current, hit.row);
       if (!el) {
-        if (++tries < 40) timer = window.setTimeout(find, 50);
+        if (++tries < 40) {
+          timer = window.setTimeout(find, 50);
+          return;
+        }
+        console.warn(`[omher] settings search: no row "${hit.row}" on the ${hit.page} page`);
+        body.current?.scrollTo?.({ top: 0 });
+        setHit(null);
         return;
       }
       el.scrollIntoView({ block: "center" });
-      lit = el;
+      unlight();
       el.setAttribute("data-search-hit", "");
-      timer = window.setTimeout(() => el.removeAttribute("data-search-hit"), 1600);
+      lit.current = { el, timer: window.setTimeout(unlight, 1600) };
+      setHit(null);
     };
     find();
-    return () => {
-      window.clearTimeout(timer);
-      lit?.removeAttribute("data-search-hit");
-    };
+    return () => window.clearTimeout(timer);
   }, [hit, current]);
 
   const pick = (e: SearchEntry) => {
@@ -768,9 +784,17 @@ function UpdatesRow() {
                 : t("upd.downloading")
               : m.k === "ready"
                 ? t(m.atQuit ? "upd.atQuitTip" : "upd.rowReady", { version: m.update.version })
-                : m.k === "failed"
-                  ? m.error
-                  : "";
+                : m.k === "restarting"
+                  ? t("upd.rowRestarting", { version: m.update.version })
+                  : m.k === "waiting"
+                    ? t("upd.rowWaiting", { version: m.update.version })
+                    : m.k === "installed"
+                      ? t("upd.rowInstalled", { version: m.update.version })
+                      : m.k === "failed"
+                        ? m.error
+                        : "";
+  // while an update is on its way (downloading, ready, restarting, installed) a check could change nothing
+  const held = busy(m);
   return (
     <Row title={t("upd.row")} hint={t("upd.rowHint", { version: u.current ?? "—" })}>
       <div className="st-upd">
@@ -779,7 +803,7 @@ function UpdatesRow() {
             {line}
           </span>
         )}
-        <button type="button" className="st-btn" data-testid="set-update-check" disabled={n.k === "checking" || !updateHost()} onClick={() => void ctl.checkNow()}>
+        <button type="button" className="st-btn" data-testid="set-update-check" disabled={n.k === "checking" || held || !updateHost()} onClick={() => void ctl.checkNow()}>
           {t("upd.checkNow")}
         </button>
       </div>
