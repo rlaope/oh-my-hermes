@@ -887,7 +887,7 @@ export const zh: Record<Key, string> = {
   "term.programResumeHint": "TERMINALS shell 中的程序(编辑器、代理)可以请求 omher 在重启后再次启动它(OSC 7577)。它要用只交给该 shell 的密钥证明自己在这个终端中运行;omher 把命令保存在只有你能读的 ~/.omher/resume 中,在你点继续时运行一次。不支持 Windows。",
   "term.shellIntegration": "shell 集成",
   "term.shellIntegrationAlias": "shell integration prompt marks osc 133 osc 7 folder zsh bash powershell exit code shell 集成 提示符 标记 文件夹",
-  "term.shellIntegrationHint": "omher 会把自己的一个小脚本加载到它启动的 zsh、bash 或 PowerShell 中:先读取你自己的启动文件(不会修改它们),然后让 shell 报告每个提示符、每条命令的 exit code 和当前文件夹(OSC 133、OSC 7)。不会发送命令内容;如果你的 shell 已经发送自己的标记,就不再添加。更改后新启动的 shell 才会生效;其他 shell 和低于 5 的 bash 照旧启动。",
+  "term.shellIntegrationHint": "omher 会把自己的一个小脚本加载到它启动的 zsh、bash 或 PowerShell 中:先读取你自己的启动文件(不会修改它们),然后让 shell 报告每个提示符、每条命令的 exit code 和当前文件夹(OSC 133、OSC 7)。不会发送命令内容;如果你的 shell 已经发送自己的标记,就不再添加。更改后新启动的 shell 才会生效;其他 shell 和低于 5 的 bash 照旧启动。 在 macOS 和 Linux 上默认开启;在尚未验证可用的 Windows 上默认关闭,你也可以在 Windows 上手动开启。",
   "paste.label": "确认粘贴",
   "paste.title": "粘贴 {n} 行?",
   "paste.titleOne": "粘贴以换行结尾的文本?",

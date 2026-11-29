@@ -79,8 +79,9 @@ export interface TermSettings {
   programResume: boolean;
   /** Shell integration (rule 67): omher's own script loaded into the zsh, bash or PowerShell it starts for a TERMINALS
    *  Shell row or a bottom-panel shell, after the person's own startup files, so it sends OSC 133 prompt marks and
-   *  OSC 7. Off: the shell starts exactly as before. On by default; zsh, bash 5 or later and PowerShell only. Read when
-   *  a shell starts, so a change applies to shells started after it. */
+   *  OSC 7. Off: the shell starts exactly as before. On by default on macOS and Linux, off on Windows
+   *  (`shellIntegrationDefault`); zsh, bash 5.1 or later and PowerShell only. Read when a shell starts, so a change
+   *  applies to shells started after it. */
   shellIntegration: boolean;
   /** The shell a new TERMINALS Shell row runs: an id from the shell's `shells_available` list. "" = the login shell
    *  (Windows PowerShell on Windows), as before. An id no longer on the list opens the default. */
@@ -171,6 +172,10 @@ export function parseTermEdit(v: unknown): TermEdit | null {
 
 export const TERM_KEY = "omher.term";
 
+/** Shell integration's default (rule 67): on for macOS and Linux, off on Windows (`navigator.platform` starts with
+ *  `Win`) until a run there has shown PowerShell's marks reaching omher through Windows' pseudo-console. */
+export const shellIntegrationDefault = (platform: string): boolean => !/^Win/.test(platform);
+
 export const TERM_DEFAULTS: TermSettings = {
   themeDark: "omher-dark",
   themeLight: "omher-light",
@@ -196,7 +201,7 @@ export const TERM_DEFAULTS: TermSettings = {
   dimUnfocused: 0.72,
   undoClose: 10,
   programResume: true,
-  shellIntegration: true,
+  shellIntegration: shellIntegrationDefault(typeof navigator !== "undefined" ? navigator.platform : ""),
   defaultShell: "",
   custom: null,
   edits: { dark: null, light: null },

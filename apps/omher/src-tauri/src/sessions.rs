@@ -1276,9 +1276,8 @@ impl Sessions {
         let Some(p) = argv.first().map(Path::new) else { return };
         let path = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
         let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-        let args = argv[1..].iter().map(|a| a.to_string_lossy().into_owned()).collect();
         if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
-            l.shell = Some(Arc::new(crate::fg::ShellProgram { path, name, args }));
+            l.shell = Some(Arc::new(crate::fg::ShellProgram { path, name }));
         }
     }
 
@@ -1340,7 +1339,6 @@ impl Sessions {
             p.apply(&mut cmd);
         }
         let id = self.spawn_cmd_with(cmd, &at, &env, program, cols, rows, sink)?;
-        // the argv it was started with: PowerShell's exact start is how its prompt is told (fg.rs `started_as_omher_did`)
         self.mark_shell(id, &started);
         let (resume_line, resume_label) = line.unzip();
         Ok(ShellStart { id, cwd: at, missing, resume_line, resume_label })
@@ -3776,8 +3774,9 @@ mod tests {
     /// A zsh and a bash started with omher's shell integration (rule 67: bash as `bash --posix -l` with its script in a
     /// variable, zsh with its folder) still read as the shell itself at their prompt, and still not once `exec` put a
     /// shell told to run a command or another program in their place: the foreground check of rule 11 gives the same
-    /// answers as without it. pwsh, started `-l -NoExit -EncodedCommand <omher's script>`, reads as the shell at its
-    /// prompt by its exact start. Each shell where `/etc/shells` lists it here (bash only from version 5).
+    /// answers as without it. pwsh, started `-l -NoExit -Command <omher's script>`, never reads as the shell itself (it
+    /// has no job control; review M2 of wave 4), not even at its prompt. Each shell where `/etc/shells` lists it here
+    /// (bash only from version 5.1).
     #[cfg(unix)]
     #[test]
     fn a_shell_with_omhers_integration_is_still_the_shell_only_at_its_prompt() {
@@ -3786,11 +3785,11 @@ mod tests {
         let s = Arc::new(Sessions::default());
         let mut ran = vec![];
         for e in s.shells() {
-            // PowerShell has no `exec`: its other direction is fg.rs's pure tests
-            let (loaded, replace) = match e.label.as_str() {
-                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec /bin/sh -c 'sleep 30; :'")),
-                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec sleep 30")),
-                "pwsh" => ("if (Get-Command __omher_si_cwd -ErrorAction Ignore) { Write-Output ('LOA'+'DED') }", None),
+            // PowerShell: never the shell itself, at its prompt too
+            let (loaded, replace, at_prompt) = match e.label.as_str() {
+                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec /bin/sh -c 'sleep 30; :'"), true),
+                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", Some("exec sleep 30"), true),
+                "pwsh" => ("if (Get-Command __omher_si_cwd -ErrorAction Ignore) { Write-Output ('LOA'+'DED') }", None, false),
                 _ => continue,
             };
             if crate::shell_init::for_shell(&e.argv(), &home).is_none() {
@@ -3809,7 +3808,7 @@ mod tests {
             let printed = |t: &str| String::from_utf8_lossy(&out.lock().unwrap()).contains(t);
             s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
             assert!(wait_for(|| printed("LOADED")), "{}: {:?}", e.path, String::from_utf8_lossy(&out.lock().unwrap()));
-            assert!(wait_for(|| s.shell_in_front(id) == Some(true)), "{}", e.path);
+            assert!(wait_for(|| s.shell_in_front(id) == Some(at_prompt)), "{}", e.path);
             if let Some(replace) = replace {
                 s.write(id, format!("{replace}\r").as_bytes()).unwrap();
                 assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);

@@ -31,12 +31,13 @@ All notable changes will be documented here.
   its folder (OSC 7), so prompt marks, Cmd+Up / Cmd+Down between prompts, the red mark of a failed command, the row's
   folder and the "shell is ready" check after a restart work without any setup of your own. omher loads a small script
   of its own after your startup files, which load as before and are never written to: for zsh through `ZDOTDIR`, for
-  bash 5 or later through `--posix` and `ENV`, each put back before your own files run, so programs you start see none
-  of it; for PowerShell as `-NoExit -EncodedCommand`, wrapping your own prompt. It sends no command text, and adds no
-  marks when your shell or prompt theme already sends its own. Settings › Terminal › Shell integration turns it off
-  (on by default) for shells started after the change. fish 4.0 and later send their own marks; other shells and
-  macOS's own `/bin/bash` 3.2 start as before. (`docs/OMHER-BOUNDARY.md` rule 67;
-  `apps/omher/src-tauri/src/shell_init.rs`)
+  bash 5.1 or later through `--posix` and `ENV`, each put back before your own files run (the bash is then the same as
+  a plain login bash, history included), so programs you start see none of it; for PowerShell as `-NoExit -Command`
+  with the script in plain text, wrapping your own prompt. It sends no command text, and adds no marks when your shell
+  or prompt theme already sends its own. Settings › Terminal › Shell integration turns it off (on by default on macOS
+  and Linux, off on Windows until it has been shown to work there) for shells started after the change. fish 4.0 and
+  later send their own marks; other shells and macOS's own `/bin/bash` 3.2 start as before. (`docs/OMHER-BOUNDARY.md`
+  rule 67; `apps/omher/src-tauri/src/shell_init.rs`)
 
 - **omher: a terminal on another computer.** The TERMINALS `+` menu offers "On <computer>" for each connected Remote
   machine (and, when omher runs on a server, for that server). The row is your own `ssh` there, with your key, inside a

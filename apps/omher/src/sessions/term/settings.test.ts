@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { cleanTermFont, onTermSettings, parseTermSettings, readTermSettings, resetTermSettings, TERM_DEFAULTS, TERM_KEY, TERM_SCROLLBACKS, writeTermSettings } from "./settings";
+import { cleanTermFont, onTermSettings, parseTermSettings, readTermSettings, resetTermSettings, TERM_DEFAULTS, TERM_KEY, TERM_SCROLLBACKS, writeTermSettings, shellIntegrationDefault } from "./settings";
 
 describe("terminal settings", () => {
   beforeEach(() => {
@@ -124,6 +124,10 @@ describe("terminal settings", () => {
     expect(parseTermSettings({ programResume: "no" }).programResume).toBe(true);
     // shell integration (rule 67): on by default, a stored false kept, anything else the default
     expect(TERM_DEFAULTS.shellIntegration).toBe(true);
+    // off by default on Windows only (review S9 of wave 4)
+    expect(shellIntegrationDefault("MacIntel")).toBe(true);
+    expect(shellIntegrationDefault("Linux x86_64")).toBe(true);
+    expect(shellIntegrationDefault("Win32")).toBe(false);
     expect(parseTermSettings({}).shellIntegration).toBe(true);
     expect(parseTermSettings({ shellIntegration: false }).shellIntegration).toBe(false);
     expect(parseTermSettings({ shellIntegration: 0 }).shellIntegration).toBe(true);

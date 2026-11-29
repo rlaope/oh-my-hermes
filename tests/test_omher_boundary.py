@@ -190,8 +190,8 @@ RULES = (
     "a person's own message that starts the same way, or any other row with such an id (a cron job's report), stays as"
     " main shows it.",
     # rule 67: omher's own shell integration for the zsh or bash it starts
-    "Settings › Terminal › Shell integration turns this off (it is on by default); while it is off, and for any shell or"
-    " start named below as getting nothing, the shell starts exactly as rule 11 says.",
+    "while it is off, and for any shell or start named below as getting nothing, the shell starts exactly as rule 11"
+    " says.",
     "The page sends one more value with `shell_start`, `integrate` (true or false), read from that setting each time a"
     " shell starts, so a change applies to shells started after it.",
     "It applies only to rule 11's own start of these: on macOS and Linux `[<path>, -l]` of a program whose file is named"
@@ -206,13 +206,15 @@ RULES = (
     " file and loaded history (a real-terminal test compares the two).",
     "fish 4.0 and later send their own OSC 133 marks and OSC 7 by themselves (fish's release notes) and work as rule 11"
     " says; an older fish sends none and omher adds none, a known gap.",
-    "For PowerShell the argv gets three more arguments at its end, `-NoExit -EncodedCommand <omher's script>` (the"
-    " script's text without its comment lines, as UTF-16LE in base64, so no file is written and no execution policy"
-    " applies), and no variable is set;",
-    "PowerShell counts as the shell at its prompt only while its process's program (`argv[0]` by its real path, as"
-    " pwsh's own login start runs it again) and every argument after it are exactly those omher started it with,"
-    " `-NoExit` among them (`fg.rs` `started_as_omher_did`); the person's own `pwsh -NoExit -Command …`, `-c`, `-File`"
-    " or any other argument still counts as a shell running a command.",
+    "For PowerShell the argv gets three more arguments at its end, `-NoExit -Command <omher's script>` (the script's"
+    " text without its comment lines and leading spaces, in plain text that a process listing shows as it is, holding"
+    " no double quote so the Windows command line carries it unchanged;",
+    "On macOS and Linux rule 11's foreground check never reads a PowerShell as the shell itself, with or without this"
+    " integration (it has no job control, so a program it runs is not told from its prompt), so no bot prompt is typed"
+    " into it; on Windows it is the shell itself only while it has no child process, as for any shell there, whatever"
+    " its arguments.",
+    "Settings › Terminal › Shell integration turns this off (it is on by default on macOS and Linux and off by default"
+    " on Windows, where no run has yet shown PowerShell's marks reaching omher through the system's pseudo-console;",
     "For zsh the argv stays `[<zsh>, -l]`, and the shell gets `ZDOTDIR=~/.omher/shell/zsh` and, when omher's own"
     " environment holds a `ZDOTDIR`, that value as `OMHER_SHELL_ZDOTDIR`",
     "For bash the argv becomes `[<bash>, --posix, -l]`, and the shell gets `ENV=~/.omher/shell/bash/bash.bash` and,"
@@ -281,12 +283,13 @@ RULES = (
     " than the shell was in front when it came or is in front when it would be typed",
     # rule 11: the shell itself, told from a program `exec` put in its place (2026-11-29)
     "the shell itself is in front only when its own process leads the terminal's foreground process group and is at a"
-    " shell's prompt: it runs a shell named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu, pwsh or xonsh, or the program"
+    " shell's prompt: it runs a shell named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu or xonsh, or the program"
     " omher started it with while its first argument still names that program or a shell (busybox runs whichever"
     " program that argument names), for an interpreter the script it runs, and was told to run no command (`-c`, `-lc`,"
     " `-Cc`, `--command`, `--command=…`) and given no script (an argument after it that is no option: `fish x.fish`,"
-    " `tcsh x.csh`), rule 67's exact PowerShell start excepted, all read from that process's executable and command"
-    " line, starting nothing, so a shell that `exec`"
+    " `tcsh x.csh`), and is no PowerShell (`pwsh`, `powershell`: on macOS and Linux it has no job control, so a program"
+    " it runs keeps its foreground group and is never told from its prompt), all read from that process's executable"
+    " and command line, starting nothing, so a shell that `exec`"
     " replaced with `ssh`, `tmux`, `psql` or `sh -c '…; …'` counts as a program other than the shell and one replaced"
     " with `zsh` or `bash` as the shell;",
     # rule 11: the limit of telling a prompt by the foreground group (2026-11-29, second pass A1)
@@ -423,7 +426,7 @@ RULES = (
     " TERMINALS Shell row:"
     " `[$SHELL, -l]` when `$SHELL` is an absolute path to an executable file that `/etc/shells` lists,",
     "the page sends only a folder and a size (`shell_start`; for a TERMINALS Shell row also its shell id and its link id,"
-    " below), omher types nothing into it but a TERMINALS Shell row's one restore line, a bot's prompt the person allowed"
+    " below; and rule 67's `integrate`), omher types nothing into it but a TERMINALS Shell row's one restore line, a bot's prompt the person allowed"
     " and the keys that answer a dialog from its Needs-you card (below), and the shell is stopped"
     " when its tab closes and when the app exits.",
     "omher also reads the messages of the subagent sessions of the bot's own runs from its `state.db` (read-only),",
@@ -919,7 +922,9 @@ RULES = (
     " pseudo-terminal,",
     "that is an executable file (`-l`); each only when its file exists, and rule 67 adds its own arguments for bash and"
     " PowerShell.",
-    "(an argument after it that is no option: `fish x.fish`, `tcsh x.csh`), rule 67's exact PowerShell start excepted,",
+    "(an argument after it that is no option: `fish x.fish`, `tcsh x.csh`), and is no PowerShell (`pwsh`, `powershell`: on"
+    " macOS and Linux it has no job control, so a program it runs keeps its foreground group and is never told from its"
+    " prompt),",
     "None of these is kept beyond the open terminal or sent anywhere, and nothing is run, opened or read from the"
     " reported folder.",
     "none of it is sent anywhere, and it is kept only as the terminal history of rule 26.",
@@ -1809,11 +1814,14 @@ class LinkChipsFetchNothing(unittest.TestCase):
         self.assertIn('if argv[1] != "-l" || !p.starts_with(\'/\') {', prod)
         self.assertIn('if argv[1] != "-NoLogo" || !absolute {', prod)
         self.assertIn('"powershell.exe" | "pwsh.exe" => Some(Shell::Pwsh),', prod)
-        self.assertIn('argv.extend([OsString::from("-NoExit"), OsString::from("-EncodedCommand"), OsString::from(pwsh_command())]);', prod)
+        self.assertIn('argv.extend([OsString::from("-NoExit"), OsString::from("-Command"), OsString::from(pwsh_command())]);', prod)
+        self.assertNotIn("EncodedCommand\"", prod)
         self.assertIn('pub const PWSH: &str = include_str!("shell_init/pwsh.ps1");', prod)
-        # fg.rs: PowerShell's command reads as its prompt only by the exact start omher recorded, with -NoExit
+        # fg.rs: on macOS and Linux a PowerShell is never the shell itself (no job control; review M2 of wave 4)
         fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
-        self.assertIn('shell.args.iter().any(|a| a == "-NoExit") && Path::new(exe) == shell.path && named && rest.len() == shell.args.len() && rest.iter().zip(&shell.args).all(|(a, b)| a == b)', fg)
+        self.assertIn('pub const NO_JOB_CONTROL: [&str; 2] = ["pwsh", "powershell"];', fg)
+        self.assertIn("if rest.iter().any(|a| !a.starts_with('-')) || NO_JOB_CONTROL.iter().any(|s| s.eq_ignore_ascii_case(stem(file_name(&program)))) {", fg)
+        self.assertNotIn('"pwsh", "xonsh"', fg)
         self.assertIn('vec![argv[0].clone(), OsString::from("--posix"), argv[1].clone()]', prod)
         self.assertIn('if env("POSIXLY_CORRECT").is_some() || expands {', prod)
         self.assertIn("let expands = file.to_str().is_none_or(|p| p.contains(['$', '`', '(', ')', '\\\\']));", prod)
@@ -1839,7 +1847,8 @@ class LinkChipsFetchNothing(unittest.TestCase):
         page = (UI_SRC / "terminal" / "host.ts").read_text(encoding="utf-8")
         self.assertIn("const integrate = readTermSettings().shellIntegration;", page)
         settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
-        self.assertIn("  shellIntegration: true,\n", settings)
+        self.assertIn('  shellIntegration: shellIntegrationDefault(typeof navigator !== "undefined" ? navigator.platform : ""),', settings)
+        self.assertIn("export const shellIntegrationDefault = (platform: string): boolean => !/^Win/.test(platform);", settings)
 
     def test_terminal_pictures_stay_in_the_terminals_memory(self) -> None:
         # rule 11: decoded pictures only in memory, 32 MB per terminal; no Kitty file or shared-memory transfer
@@ -3766,7 +3775,7 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # argument that is no option (a script) take a shell off its prompt
         self.assertIn('return long.starts_with("command");', fg)
         self.assertIn("let cluster = (1..=8).contains(&flags.len()) && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains('c');", fg)
-        self.assertIn("if rest.iter().any(|a| !a.starts_with('-')) {\n        return false;", fg)
+        self.assertIn("if rest.iter().any(|a| !a.starts_with('-')) || NO_JOB_CONTROL.iter().any(|s| s.eq_ignore_ascii_case(stem(file_name(&program)))) {\n        return false;", fg)
         self.assertIn("Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))", fg)
         self.assertIn("if self.pid != f || !self.argv_ok {\n            return None;", fg)
         rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
