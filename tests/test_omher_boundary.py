@@ -1244,6 +1244,12 @@ RULES = (
     "only while every reading newer than it agrees:",
     "a list whose time is unknown counts as newer.",
     "rule 58 decides exactly as without this rule.",
+    # rule 66: what ends a hook's say (review M3, S1, S2 of the page review, 2026-11-30)
+    "or an answer its Needs-you card sent there, from 1 second before an approval or a question was recorded on (the"
+    " relay stamps an event only once it has started, so its time trails the dialog on screen; the time compared is the"
+    " relay's, with that allowance),",
+    "an Enter or any work signal after a finished turn (the person's own `Stop` hook can make Claude Code go on),",
+    "an event from before the current run of the row's program started (a Restart or a restore starts a new run)",
     "With the switch off, a Claude Code started after that gets no `hooks` key at all",
     "Codex gets nothing of this:",
 )
@@ -2654,6 +2660,17 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         self.assertIn('json!({"type": "command", "command": command, "timeout": 1})', code)
         self.assertIn('"SessionEnd": all(false)', code)
         self.assertIn('pub const NOTIFY_MATCHER: &str = "permission_prompt|elicitation_dialog|elicitation_url_dialog";', code)
+        # the page (review M3, S1, S2): a wait is met by a key or card answer from HOOK_LAG_MS before its stamp, or by
+        # output that works; a stop holds only without work; "before the row started" means this run of its program
+        ui = (ROOT / "apps" / "omher" / "src" / "sessions")
+        state = (ui / "agentState.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("export const HOOK_LAG_MS = 1_000;", state)
+        self.assertIn("if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || i.beating)) return null;", state)
+        self.assertIn('if (h.event === "stop" && ((i.enterAt !== undefined && i.enterAt > h.at) || i.working)) return null;', state)
+        sess = (ui / "sessions.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("termActs.patch(id, { runAt: began }, true);", sess)
+        self.assertIn("since: termActs.get(r.id).runAt ?? r.startedAt", sess)
+        self.assertIn("termActs.patch(id, { keyAt: at });", sess.split("const answerTermAsk = async", 1)[1].split("\n  };\n", 1)[0])
         main_rs = (src / "main.rs").read_text(encoding="utf-8")
         self.assertIn("omher_lib::claude_hook_relay(&args)", main_rs)
 

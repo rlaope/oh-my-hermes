@@ -29,6 +29,9 @@ export interface TermAct {
   fgUnsure?: boolean;
   /** Its program reports progress (OSC 9;4 working) and has not reported done: the row shows it working. */
   progress?: boolean;
+  /** ms since epoch this run of the terminal's program began (a Restart or a restore starts another): a Claude Code
+   *  hook record from before it is of an earlier run (agentState.ts, rule 66). */
+  runAt?: number;
   /** ms since epoch the current unbroken busy streak began (working output or progress without a break): the split
    *  card's elapsed time. A break ends the streak; the next work starts a new one. */
   busySince?: number;

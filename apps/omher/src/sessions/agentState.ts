@@ -53,6 +53,10 @@ export const ASK_STALE_MS = 30_000;
 export const LIST_BASE_MS = 4_000;
 export const LIST_MAX_MS = 60_000;
 
+/** A key or a card answer at most this long before a hook's recorded time still answers its wait: the relay stamps
+ *  an event only once `sh` and the omher binary have started, so its time trails the dialog on screen (rule 66). */
+export const HOOK_LAG_MS = 1_000;
+
 /** The CLIs this reads. */
 export const STATE_AGENTS: readonly string[] = ["claude", "codex"];
 
@@ -123,9 +127,13 @@ export interface StateInput {
   /** rule 66: the latest hook event of the row's conversation, and when the list in `list` was read */
   hook?: HookFacts | null;
   listAt?: number | null;
-  /** ms since the epoch of the person's last key in this terminal */
+  /** ms since the epoch of the person's last key in this terminal, or of an answer the Needs-you card sent there */
   keyAt?: number;
-  /** when the row started (ms since the epoch): a hook event from before it is of an earlier run */
+  /** its output means work by itself (workSignal.ts `outputWorking`: beats, not a progress report, which a program
+   *  may hold through a dialog) */
+  beating?: boolean;
+  /** when this run of the row's program started (ms since the epoch; a Restart or a restore starts a new one): a hook
+   *  event from before it is of an earlier run */
   since?: number;
 }
 
@@ -144,9 +152,11 @@ export function waitOf(waitingFor: string | null | undefined): WaitKind | null {
  *    moved on after the dialog opened);
  *  - a newer list (read after the event) agrees with a prompt when busy, with a finished turn when idle, and with an
  *    approval or a question when waiting; a list whose time is unknown counts as newer;
- *  - the person's own key after an approval or a question opened (they answered it, or at least met it), and an Enter
- *    after a finished turn (a new prompt), end the hook's say; so does an event from before the row started, and a
- *    prompt with no work signal and nothing written for QUIET_CLOSE_MS (an interrupt sends no Stop).
+ *  - the person's own key or a card answer from HOOK_LAG_MS before an approval or a question was recorded on (they
+ *    answered it, or at least met it; the relay's stamp trails the dialog), and output that means work while it is
+ *    held (a dialog does not animate), end a wait's say; an Enter or any work signal after a finished turn (the
+ *    person's own Stop hook can make Claude Code go on) end a stop's; an event from before this run of the program,
+ *    and a prompt with no work signal and nothing written for QUIET_CLOSE_MS (an interrupt sends no Stop), end any.
  *  Then a prompt is working unless the screen shows a dialog; a finished turn is done unless the screen shows a dialog or
  *  background work still runs; an approval is a wait for permission (an `AskUserQuestion` request, or a question
  *  event, a wait for an answer). Pure. */
@@ -155,11 +165,11 @@ export function hookState(i: StateInput): AgentState | null {
   if (!h || !Number.isFinite(h.at)) return null;
   if (i.since !== undefined && h.at < i.since) return null;
   const wait = h.event === "permission" || h.event === "question";
-  if (wait && i.keyAt !== undefined && i.keyAt > h.at) return null;
+  if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || i.beating)) return null;
   // a prompt that never became a turn (Esc while hooks still checked it: no Stop comes and the transcript may not move)
   // expires as rule 58's open turn does: no work signal and nothing written for QUIET_CLOSE_MS
   if (h.event === "prompt" && !i.working && i.now - Math.max(h.at, i.tail?.changedAt ?? 0) >= QUIET_CLOSE_MS) return null;
-  if (h.event === "stop" && i.enterAt !== undefined && i.enterAt > h.at) return null;
+  if (h.event === "stop" && ((i.enterAt !== undefined && i.enterAt > h.at) || i.working)) return null;
   const { tail, list } = i;
   if (tail && tail.changedAt > h.at) {
     const agrees = !tail.error && ((h.event === "prompt" && tail.turn === "open") || (h.event === "stop" && tail.turn === "done"));
