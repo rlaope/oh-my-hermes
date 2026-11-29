@@ -7,13 +7,13 @@ import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { remoteOnly } from "../app/remote";
 import { peerList } from "../peers/links";
-import { getSessions } from "./sessions";
+import { getSessions, useSessions } from "./sessions";
 import { readTermSettings } from "./term/settings";
 import { useAgentState } from "./agentState";
 import { busyState, canMove, sizeText, type MoveChecked } from "./convMove";
 import { pickTitle } from "./titles";
 import { useRemotePlaces } from "./RemoteTerm";
-import type { SessionRec } from "./agents";
+import { termFallbackName, type SessionRec } from "./agents";
 
 /** Whether row `rec`'s menu offers "Continue on another computer…" now (convMove.ts `canMove`), from the settings,
  *  the connected Remote machines and the mode, read when the menu's items are built. */
@@ -94,7 +94,9 @@ function MoveCard({ rec, at }: { rec: SessionRec; at: { x: number; y: number } |
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
   }, []);
-  const name = pickTitle(rec, rec.cwd.split(/[\\/]/).filter(Boolean).pop() ?? rec.cwd).title;
+  // the name its row shows
+  const agents = useSessions().agents;
+  const name = pickTitle(rec, termFallbackName(rec, agents)).title;
   const left = Math.max(6, Math.min(at?.x ?? (window.innerWidth - W) / 2, window.innerWidth - W - 6));
   const top = Math.max(6, Math.min(at?.y ?? window.innerHeight / 4, window.innerHeight - 360));
   const move = async () => {
