@@ -2460,7 +2460,7 @@ export const zh: Record<Key, string> = {
   "report.failed": "无法打开浏览器：{error}",
   "trace.row": "输入记录",
   "trace.rowAlias": "input trace keys keyboard typing paste debug diagnostics 输入 记录 按键 键盘 粘贴 诊断",
-  "trace.rowHint": "用于报告按键去错终端的问题。每次写入终端只记录时间、行和程序、写入方、字节数和类型（文字、Enter、方向键），从不记录输入的内容。只保存在内存中，30 分钟后和 omher 退出时自动关闭。",
+  "trace.rowHint": "用于报告按键去错终端的问题。每次写入终端只记录时间、行和程序、写入方、字节数和类型（文字、回车、方向键），从不记录输入的内容。只保存在内存中，30 分钟后和 omher 退出时自动关闭。",
   "trace.copy": "复制记录",
   "trace.onUntil": "已开启，到 {time} 为止 · {n} 条",
   "trace.expired": "30 分钟后已自动关闭 · {n} 条保留到 omher 退出",
