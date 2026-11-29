@@ -1428,6 +1428,9 @@ pub fn run() {
             // Windows: the end-session query and its cancel, which Tauri does not report (session_end.rs)
             #[cfg(windows)]
             session_end::listen(app.handle().clone());
+            // macOS: a logout, restart or shutdown the person asked for (session_end.rs)
+            #[cfg(target_os = "macos")]
+            session_end::listen();
             Ok(())
         })
         .build(tauri::generate_context!())

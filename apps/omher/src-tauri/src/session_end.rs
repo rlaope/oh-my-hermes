@@ -26,10 +26,12 @@
 //! where the installer would be killed halfway or start beside another one. What tells the two apart:
 //! - Windows: the end-session query, its confirmation and an installer's close request (`ENDSESSION_CLOSEAPP`) are
 //!   the operating system; a cancel clears it.
-//! - macOS: a logout, restart or shutdown reaches the app as the Apple event `quit` carrying a reason (`why?`:
-//!   log out, restart, shut down, quit all), and Tauri's exit runs inside its handler, so the event is still the
-//!   current one there ([`os_quit`]). ⌘Q, the menu's Quit and the tray's Quit carry no event; the Dock's or Activity
-//!   Monitor's Quit is a `quit` event with no reason, also the person's.
+//! - macOS: AppKit posts `NSWorkspaceWillPowerOffNotification` when the person has asked to log out, restart or shut
+//!   down, before any app is asked to quit; omher observes it from start-up ([`listen`], main thread) and records the
+//!   end as the system's. ⌘Q, the menu's Quit, the tray's Quit and the Dock's Quit post nothing. (The quit Apple event
+//!   itself cannot tell: measured on macOS, Tauri's exit runs after AppKit has finished handling it, so no event is
+//!   current there, with or without its `why?` reason.) A logout another app then cancels posts no cancel; the record
+//!   lapses after [`OS_TTL`], so until then a Later update waits for the next launch, the safe side.
 //! - Linux: nothing reports a session's end (below), and a logout ends omher by `SIGTERM` or the loss of its display
 //!   without Tauri's exit, so the exit path, and the install with it, never runs then. Every exit omher sees there is
 //!   one it made itself (the tray's Quit, a window close that quits), so it is read as the person's.
@@ -400,25 +402,17 @@ pub fn exit_requested<R: Runtime>(app: &AppHandle<R>, code: Option<i32>) -> bool
     true
 }
 
-/// Tauri's `Exit` (every quit ends here, ⌘Q and a macOS logout only here): nothing new starts during the teardown. On
-/// macOS a logout, restart or shutdown is told apart from ⌘Q here, by the Apple event being handled ([`os_quit`]).
+/// Tauri's `Exit` (every quit ends here, ⌘Q and a macOS logout only here): nothing new starts during the teardown.
+/// Whether the end is the system's was recorded before (Windows' window, macOS's power-off notification).
 pub fn exiting() {
-    let now = Instant::now();
-    let cause = if os_quit(mac::current_quit()) { Cause::Os } else { Cause::Quit };
-    ENDING.arm(now, cause);
+    ENDING.arm(Instant::now(), Cause::Quit);
     quiet_errors(true);
 }
 
-/// `kCoreEventClass` and `kAEQuitApplication`.
-const AEVT: u32 = u32::from_be_bytes(*b"aevt");
-const QUIT: u32 = u32::from_be_bytes(*b"quit");
-
-/// Whether the Apple event being handled as omher exits (`(class, id, reason)`, the reason being the `why?`
-/// parameter's type code, 0 when absent) is the system ending the session: a `quit` with a reason. loginwindow sends
-/// one with `logo`, `rlgo`, `rrst`, `rsdn`, `rest`, `shut` or `quia` (AERegistry.h); the Dock's and Activity Monitor's
-/// Quit send one with none, and ⌘Q or the tray's Quit run with no event at all.
-pub fn os_quit(event: Option<(u32, u32, u32)>) -> bool {
-    matches!(event, Some((AEVT, QUIT, why)) if why != 0)
+/// macOS: the person asked to log out, restart or shut down (`NSWorkspaceWillPowerOffNotification`).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+fn powering_off() {
+    ENDING.os_asked(Instant::now());
 }
 
 /// Windows: the error mode that hides the "unable to start correctly" box of a program that fails to start, from
@@ -472,10 +466,13 @@ pub fn listen(app: AppHandle<tauri::Wry>) {
     win::listen(Box::new(move |action| on_action(&app, action)));
 }
 
-/// The Apple event the main thread is handling now, as `(class, id, why?)`: `[NSAppleEventManager
-/// sharedAppleEventManager].currentAppleEvent`, which is set only while one of AppKit's handlers runs (the quit
-/// handler calls `terminate:`, which runs `applicationWillTerminate:` and Tauri's exit inside it). `None` off macOS,
-/// off the main thread, or with no event.
+/// macOS: hear `NSWorkspaceWillPowerOffNotification` for the life of the process. Call once, on the main thread
+/// (Tauri's setup), since AppKit posts workspace notifications there.
+#[cfg(target_os = "macos")]
+pub fn listen() {
+    mac::listen();
+}
+
 #[cfg(target_os = "macos")]
 mod mac {
     use std::ffi::{c_char, c_void};
@@ -486,42 +483,50 @@ mod mac {
     #[link(name = "objc")]
     extern "C" {
         fn objc_getClass(name: *const c_char) -> Id;
+        fn objc_allocateClassPair(superclass: Id, name: *const c_char, extra: usize) -> Id;
+        fn objc_registerClassPair(class: Id);
+        fn class_addMethod(class: Id, name: Sel, imp: *const c_void, types: *const c_char) -> bool;
         fn sel_registerName(name: *const c_char) -> Sel;
         fn objc_msgSend();
     }
-    // NSAppleEventManager and NSAppleEventDescriptor
-    #[link(name = "Foundation", kind = "framework")]
-    extern "C" {}
-
-    pub fn current_quit() -> Option<(u32, u32, u32)> {
-        const WHY: u32 = u32::from_be_bytes(*b"why?");
-        // SAFETY: each call is objc_msgSend cast to the exact signature of the method it sends (all take no argument
-        // or one FourCharCode and return an object or a FourCharCode); a nil receiver answers nil or 0, and every
-        // object here is borrowed (autoreleased by AppKit), so nothing is retained or released
-        unsafe {
-            let id_of: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-            let code_of: unsafe extern "C" fn(Id, Sel) -> u32 = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-            let param: unsafe extern "C" fn(Id, Sel, u32) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
-            let class = objc_getClass(c"NSAppleEventManager".as_ptr());
-            if class.is_null() {
-                return None;
-            }
-            let manager = id_of(class, sel_registerName(c"sharedAppleEventManager".as_ptr()));
-            let event = id_of(manager, sel_registerName(c"currentAppleEvent".as_ptr()));
-            if event.is_null() {
-                return None;
-            }
-            let why = param(event, sel_registerName(c"paramDescriptorForKeyword:".as_ptr()), WHY);
-            let why = if why.is_null() { 0 } else { code_of(why, sel_registerName(c"typeCodeValue".as_ptr())) };
-            Some((code_of(event, sel_registerName(c"eventClass".as_ptr())), code_of(event, sel_registerName(c"eventID".as_ptr())), why))
-        }
+    #[link(name = "AppKit", kind = "framework")]
+    extern "C" {
+        static NSWorkspaceWillPowerOffNotification: Id;
     }
-}
 
-#[cfg(not(target_os = "macos"))]
-mod mac {
-    pub fn current_quit() -> Option<(u32, u32, u32)> {
-        None
+    /// The observer's one method: `-omherWillPowerOff:(NSNotification *)note`.
+    extern "C" fn will_power_off(_this: Id, _cmd: Sel, _note: Id) {
+        // nothing may unwind into AppKit
+        let _ = std::panic::catch_unwind(super::powering_off);
+    }
+
+    pub fn listen() {
+        // SAFETY: plain Objective-C runtime calls. Each objc_msgSend is cast to the exact signature of the method it
+        // sends (`+alloc`, `-init`, `+sharedWorkspace` and `-notificationCenter` take nothing and return an object;
+        // `-addObserver:selector:name:object:` takes an object, a selector, a string and nil and returns nothing).
+        // A nil receiver answers nil to the object-returning ones (Objective-C's rule on arm64 and x86_64), and each
+        // result is checked before it is used. The observer is never released: it lives as long as the process.
+        unsafe {
+            let class = objc_allocateClassPair(objc_getClass(c"NSObject".as_ptr()), c"OmherPowerOffObserver".as_ptr(), 0);
+            if class.is_null() {
+                return; // registered already
+            }
+            let sel = sel_registerName(c"omherWillPowerOff:".as_ptr());
+            if !class_addMethod(class, sel, will_power_off as *const c_void, c"v@:@".as_ptr()) {
+                return;
+            }
+            objc_registerClassPair(class);
+            let obj: unsafe extern "C" fn(Id, Sel) -> Id = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let add: unsafe extern "C" fn(Id, Sel, Id, Sel, Id, Id) = std::mem::transmute(objc_msgSend as unsafe extern "C" fn());
+            let observer = obj(obj(class, sel_registerName(c"alloc".as_ptr())), sel_registerName(c"init".as_ptr()));
+            let workspace = obj(objc_getClass(c"NSWorkspace".as_ptr()), sel_registerName(c"sharedWorkspace".as_ptr()));
+            let center = obj(workspace, sel_registerName(c"notificationCenter".as_ptr()));
+            let name = NSWorkspaceWillPowerOffNotification;
+            if observer.is_null() || center.is_null() || name.is_null() {
+                return;
+            }
+            add(center, sel_registerName(c"addObserver:selector:name:object:".as_ptr()), observer, sel, name, std::ptr::null_mut());
+        }
     }
 }
 
@@ -731,18 +736,19 @@ mod tests {
     }
 
     #[test]
-    fn a_macos_quit_with_a_reason_is_the_systems_and_one_without_is_the_persons() {
-        let code = |s: &[u8; 4]| u32::from_be_bytes(*s);
-        for why in [b"logo", b"rlgo", b"rrst", b"rsdn", b"rest", b"shut", b"quia"] {
-            assert!(os_quit(Some((code(b"aevt"), code(b"quit"), code(why)))), "{}", String::from_utf8_lossy(why));
-        }
-        // the Dock's or Activity Monitor's Quit: a quit event with no reason
-        assert!(!os_quit(Some((code(b"aevt"), code(b"quit"), 0))));
-        // ⌘Q, the tray's Quit: no event being handled
-        assert!(!os_quit(None));
-        // another event being handled (a link opened) is not a quit
-        assert!(!os_quit(Some((code(b"GURL"), code(b"GURL"), code(b"shut")))));
-        assert!(!os_quit(Some((code(b"aevt"), code(b"odoc"), code(b"shut")))));
+    fn a_macos_power_off_is_recorded_as_the_systems_end_and_a_plain_quit_is_not() {
+        let me = include_str!("session_end.rs").replace("\r\n", "\n");
+        let me = &me[..me.find("#[cfg(test)]").unwrap()];
+        // the notification's handler records the system's end; Tauri's exit itself arms only a quit
+        let off = &me[me.find("fn powering_off()").unwrap()..];
+        assert!(off[..off.find("\n}\n").unwrap()].contains("ENDING.os_asked(Instant::now());"));
+        let exit = &me[me.find("pub fn exiting()").unwrap()..];
+        assert!(exit[..exit.find("\n}\n").unwrap()].contains("ENDING.arm(Instant::now(), Cause::Quit);"));
+        assert!(me.contains("static NSWorkspaceWillPowerOffNotification: Id;"));
+        assert!(me.contains("let _ = std::panic::catch_unwind(super::powering_off);"));
+        // lib.rs listens from setup, on the main thread
+        let lib = include_str!("lib.rs").replace("\r\n", "\n");
+        assert!(lib.contains("#[cfg(target_os = \"macos\")]\n            session_end::listen();"));
     }
 
     #[test]
