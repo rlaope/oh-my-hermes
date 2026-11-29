@@ -1263,17 +1263,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /** End session on <computer> (rule 68), after the person confirmed: the shell ends row `id`'s tmux session there
-   *  with one fixed `ssh`, then the row closes. Null when done; else why, and the row stays. */
-  const endRemote = async (id: string): Promise<string | null> => {
+   *  with one fixed `ssh`, then the row closes. `none`: there was no such session there, so nothing was ended (the row
+   *  closes all the same); `why`: it could not, and the row stays. */
+  const endRemote = async (id: string): Promise<{ ok: true; none: boolean } | { ok: false; why: string }> => {
     const r = rec(id);
-    if (!r || !isRemote(r) || !isLinkId(r.linkId) || !host.rtermEnd) return tr("rterm.endNot");
+    if (!r || !isRemote(r) || !isLinkId(r.linkId) || !host.rtermEnd) return { ok: false, why: tr("rterm.endNot") };
+    let ended: boolean;
     try {
-      await host.rtermEnd(r.on!, r.linkId);
+      ended = await host.rtermEnd(r.on!, r.linkId);
     } catch (e) {
-      return errText(e);
+      return { ok: false, why: errText(e) };
     }
     close(id);
-    return null;
+    return { ok: true, none: !ended };
   };
 
   /** Folder `cwd` was found gone: it leaves the recent folders (the + menu's list and the folder a new terminal

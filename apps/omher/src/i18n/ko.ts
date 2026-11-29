@@ -881,6 +881,7 @@ export const ko: Record<Key, string> = {
   "rterm.end": "세션 끝내기…",
   "rterm.endAsk": "{computer} tmux 세션을 끝낼까요? 그 안에서 돌던 것도 모두 멈춰요.",
   "rterm.endYes": "세션 끝내기",
+  "rterm.endNone": "{computer} 컴퓨터에 이 터미널의 tmux 세션이 없어서 끝낸 것은 없어요.",
   "rterm.ending": "끝내는 중…",
   "term.programResume": "프로그램 재시작 요청 허용",
   "term.programResumeAlias": "program resume restart rerun reopen after restart 프로그램 다시 시작 재개 재실행 재시작 후",

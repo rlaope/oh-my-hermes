@@ -881,6 +881,7 @@ export const ja: Record<Key, string> = {
   "rterm.end": "セッションを終了…",
   "rterm.endAsk": "{computer} の tmux セッションを終了しますか?その中で動いているものもすべて止まります。",
   "rterm.endYes": "セッションを終了",
+  "rterm.endNone": "{computer} にこのターミナルの tmux セッションがなかったので、何も終了していません。",
   "rterm.ending": "終了中…",
   "term.programResume": "プログラムの再起動要求を許可",
   "term.programResumeAlias": "program resume restart rerun reopen after restart プログラム 再開 再起動 再実行",

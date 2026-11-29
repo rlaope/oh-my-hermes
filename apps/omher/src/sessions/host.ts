@@ -103,8 +103,9 @@ export interface SessionHost extends HistoryHost {
    *  shell, which takes the host from its own files and refuses with a reason; then it is written, acknowledged,
    *  resized and closed as any terminal. */
   rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<number>;
-  /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed. */
-  rtermEnd?(on: string, link: string): Promise<void>;
+  /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed:
+   *  true when it ended, false when there was no such session there. */
+  rtermEnd?(on: string, link: string): Promise<boolean>;
   /** The terminal has drawn `bytes` more of session `id`'s output. The shell stops reading the program while the
    *  page is behind and reads again as these come back, so every message handed to `onData` is acknowledged once,
    *  in order. Never waited for; a session that is gone takes none. */
@@ -239,7 +240,7 @@ export class TauriHost implements SessionHost {
   }
   async rtermEnd(on: string, link: string) {
     const { invoke } = await this.core();
-    await invoke("rterm_end", { on, link });
+    return invoke<boolean>("rterm_end", { on, link });
   }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string) {
     const { invoke, Channel } = await this.core();
@@ -612,6 +613,8 @@ type MockGlobals = {
   __omherMockRtermRefuse?: Record<string, string>;
   __omherMockRtermExit?: Record<string, number>;
   __omherMockRtermEndFail?: Record<string, string>;
+  /** e2e: computers whose tmux has no session of the row's name: End session finds nothing to end there */
+  __omherMockRtermEndNone?: string[];
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
   __omherMockMissing?: AgentId[];
   /** e2e: folders that no longer exist: a terminal started in one is refused, as the shell refuses it (`not a folder`) */
@@ -988,6 +991,7 @@ export class MockHost implements SessionHost {
     this.log({ op: "rterm.end", on, link });
     const refusal = this.g.__omherMockRtermEndFail?.[on];
     if (refusal) throw new Error(refusal);
+    return !this.g.__omherMockRtermEndNone?.includes(on);
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------

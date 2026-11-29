@@ -133,6 +133,8 @@ export function SessionsHeader() {
       </span>
       <TermLinkGone />
       <CloseToasts />
+      {/* End session's question for a row on another computer (rule 68): here, so it outlives the row it closes */}
+      <RemoteEndAsk />
     </div>
   );
 }
@@ -1080,7 +1082,6 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
         </div>
         );
       })}
-      <RemoteEndAsk />
     </nav>
   );
 }

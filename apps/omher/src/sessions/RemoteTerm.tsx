@@ -101,7 +101,7 @@ export function RemoteEndAsk() {
 
 function EndCard({ rec, at }: { rec: SessionRec; at: { x: number; y: number } | null }) {
   const ref = useRef<HTMLDivElement>(null);
-  const [st, setSt] = useState<"ask" | "busy" | { error: string }>("ask");
+  const [st, setSt] = useState<"ask" | "busy" | "none" | { error: string }>("ask");
   const close = () => {
     asking = null;
     tell();
@@ -137,12 +137,12 @@ function EndCard({ rec, at }: { rec: SessionRec; at: { x: number; y: number } | 
         }
       }}
     >
-      <p data-testid="rterm-end-text">{typeof st === "object" ? st.error : t("rterm.endAsk", { computer })}</p>
+      <p data-testid="rterm-end-text">{typeof st === "object" ? st.error : st === "none" ? t("rterm.endNone", { computer }) : t("rterm.endAsk", { computer })}</p>
       <div className="th-confirm-b">
         <button type="button" onClick={close} data-default data-testid="rterm-end-cancel">
-          {t("ss.cancel")}
+          {st === "none" ? t("ports.ok") : t("ss.cancel")}
         </button>
-        {typeof st !== "object" && (
+        {(st === "ask" || st === "busy") && (
           <button
             type="button"
             className="danger"
@@ -150,9 +150,11 @@ function EndCard({ rec, at }: { rec: SessionRec; at: { x: number; y: number } | 
             data-testid="rterm-end-yes"
             onClick={async () => {
               setSt("busy");
-              const why = await getSessions().endRemote(rec.id);
-              if (why === null) close();
-              else setSt({ error: why });
+              // the row closes either way it ended; when there was nothing to end there, the card says so
+              const got = await getSessions().endRemote(rec.id);
+              if (!got.ok) setSt({ error: got.why });
+              else if (got.none) setSt("none");
+              else close();
             }}
           >
             {st === "busy" ? t("rterm.ending") : t("rterm.endYes")}

@@ -881,6 +881,7 @@ export const zh: Record<Key, string> = {
   "rterm.end": "结束会话…",
   "rterm.endAsk": "结束 {computer} 上的 tmux 会话?其中运行的一切也会停止。",
   "rterm.endYes": "结束会话",
+  "rterm.endNone": "{computer} 上没有这个终端的 tmux 会话,所以没有结束任何东西。",
   "rterm.ending": "正在结束…",
   "term.programResume": "允许程序请求重新启动",
   "term.programResumeAlias": "program resume restart rerun reopen after restart 程序 恢复 重启 重新运行",

@@ -883,6 +883,7 @@ export const en = {
   "rterm.end": "End session…",
   "rterm.endAsk": "End the tmux session on {computer}? Everything running in it there stops.",
   "rterm.endYes": "End session",
+  "rterm.endNone": "There was no tmux session for this terminal on {computer}, so nothing was ended there.",
   "rterm.ending": "Ending…",
   "term.programResume": "Programs may ask to restart",
   "term.programResumeAlias": "program resume restart rerun reopen after restart",

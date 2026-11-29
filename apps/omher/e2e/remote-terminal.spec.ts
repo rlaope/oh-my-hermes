@@ -190,3 +190,20 @@ test("the switch is a row of Settings › Terminal, on by default, and search fi
   await expect(row.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-file-links-row");
   await expect(page.getByTestId("term-remote-terms").locator('[aria-checked="true"], [aria-pressed="true"], .on').first()).toContainText("On");
 });
+
+test("End session that finds no such session there closes the row and says nothing was ended", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermEndNone = ["mini"]));
+  await row.click({ button: "right" });
+  await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
+  await page.getByTestId("rterm-end-yes").click();
+  await expect(row).toHaveCount(0);
+  const card = page.getByTestId("rterm-end-confirm");
+  await expect(card.getByTestId("rterm-end-text")).toHaveText("There was no tmux session for this terminal on Mac mini, so nothing was ended there.");
+  await expect(card.getByTestId("rterm-end-yes")).toHaveCount(0);
+  await card.getByTestId("rterm-end-cancel").click();
+  await expect(card).toHaveCount(0);
+});
