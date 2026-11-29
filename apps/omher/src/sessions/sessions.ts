@@ -1301,12 +1301,20 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return { ok: true, none: !ended };
   };
 
-  /** Continue on <computer>'s check (rule 70), from the dialog: the shell reads the conversation's file here and checks
-   *  computer `on`, read-only. */
+  /** The terminal id of row `id` while its program runs, for the shell to tie a move to (rule 70); else null. */
+  const runningPty = (id: string): number | null => {
+    const t = terms.get(id);
+    return t && !t.closed && !t.held && t.hostId !== null && rec(id)?.status === "running" ? t.hostId : null;
+  };
+
+  /** Continue on <computer>'s check (rule 70), from the dialog: the shell ties the row's running terminal to its
+   *  conversation, reads the conversation's file here and checks computer `on`, read-only. */
   const moveCheck = async (id: string, on: string): Promise<MoveChecked> => {
     const r = rec(id);
     if (!r || !host.moveCheck || !isConvId(r.agentSession)) throw new Error(tr("cmove.not"));
-    return host.moveCheck(on, r.agentSession, accountOf(r));
+    const pty = runningPty(id);
+    if (pty === null) throw new Error(tr("cmove.notRunning"));
+    return host.moveCheck(on, r.agentSession, pty);
   };
 
   /** Move (rule 70), on the dialog's own button: refused while the row's Claude Code works or waits for an answer, or
@@ -1324,10 +1332,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // omher is quitting or restarting to update (rule 36, rule 69): no move starts then; one already copying either
     // finishes there or is cut short, and a copy cut short is removed there (conv_move.rs `copy_script`)
     if (sessionEnding()) return tr("cmove.ending");
+    const pty = runningPty(id);
+    if (pty === null) return tr("cmove.notRunning");
     moving = true;
     try {
       const t = terms.get(id);
-      const pty = t && !t.closed && t.hostId !== null ? t.hostId : null;
       // its program's end says nothing more (the shell stops it); the row shows as ended until the move is through
       if (t) {
         t.run++;
@@ -1337,11 +1346,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const title = r.title || r.agentTitle || r.promptTitle;
       let sent: MoveSent;
       try {
-        sent = await host.moveSend(on, r.agentSession, accountOf(r), pty);
+        sent = await host.moveSend(on, r.agentSession, pty);
       } catch (e) {
         const why = errText(e);
-        // a refusal before the shell stopped it: its program is stopped here as Close stops it (a stopped one is gone)
-        if (t && pty !== null) void t.io.close(pty).catch(() => undefined);
+        // a refusal before the shell stopped it (the tie or the list changed since the dialog's check): its program is
+        // stopped here as Close stops it (a stopped one is gone), and the row is Restart-able like any ended one
+        if (t) void t.io.close(pty).catch(() => undefined);
         disposeTerm(id);
         if (rec(id)) patchRec(id, { status: "exited", exitCode: null, error: tr("cmove.failedHere", { why }) });
         return why;

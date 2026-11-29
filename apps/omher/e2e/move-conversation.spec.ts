@@ -90,14 +90,17 @@ test("the menu offers it on a Claude Code row only; the dialog checks first, say
   await menu.getByTestId("session-move").click();
   const dialog = page.getByTestId("cmove-dialog");
   await expect(dialog).toBeVisible();
-  // the check ran with only where, the conversation id and the row's account (no terminal): nothing is copied by it
+  // the check ran with only where, the conversation id and the row's running terminal (the shell ties the two): nothing
+  // is copied or stopped by it
   await expect(dialog).toHaveAttribute("data-step", "ready");
-  expect(await calls(page, "move.check")).toEqual([{ op: "move.check", on: "mini", conv: a.conv, account: "default" }]);
+  expect(await calls(page, "move.check")).toEqual([{ op: "move.check", on: "mini", conv: a.conv, pty: a.pty }]);
   // the conversation by the name its row shows
   const name = await row(page, a.id).getByTestId("session-name").textContent();
   await expect(dialog.getByTestId("cmove-what")).toHaveText(`Move “${name}” (48 KB) to Mac mini, to continue in ${CWD}.`);
-  await expect(dialog.getByTestId("cmove-text")).toHaveText("The conversation's whole text, including anything pasted into it (keys, file contents), will be on Mac mini.");
-  await expect(dialog.getByTestId("cmove-stop")).toHaveText("The row here will be stopped. Its file stays on this computer.");
+  await expect(dialog.getByTestId("cmove-text")).toHaveText(
+    "Everything in the conversation will be on Mac mini: what you typed or pasted, and everything Claude Code read, ran or fetched in it (file contents, command output, web and MCP results), including any keys or passwords that appeared there.",
+  );
+  await expect(dialog.getByTestId("cmove-stop")).toHaveText("The row here will be stopped. Its file stays on this computer; continuing it here as well makes two separate conversations.");
   await expect(dialog.getByTestId("cmove-yes")).toHaveText("Move to Mac mini");
   await dialog.getByTestId("cmove-cancel").click();
   await expect(dialog).toHaveCount(0);
@@ -131,7 +134,7 @@ test("Move is held while Claude Code works, then stops the row here and continue
   await dialog.getByTestId("cmove-yes").click();
   await expect(dialog).toHaveCount(0);
   // the shell was handed the row's own terminal to stop before the copy; the row here is gone
-  expect(await calls(page, "move.send")).toEqual([{ op: "move.send", on: "mini", conv: a.conv, account: "default", pty: a.pty }]);
+  expect(await calls(page, "move.send")).toEqual([{ op: "move.send", on: "mini", conv: a.conv, pty: a.pty }]);
   await expect(row(page, a.id)).toHaveCount(0);
   // a row on the Mac mini continues it, with only its id and folder added to rule 68's start
   await expect.poll(async () => (await list(page)).find((r) => r.on === "mini")?.moved ?? null).toEqual({ conv: a.conv, cwd: CWD });
@@ -174,6 +177,10 @@ test("a copy that fails leaves the row here ended with why, nothing there, and R
   expect(r.status).toBe("exited");
   expect(r.error).toContain("Not moved to the other computer: the copy on that computer did not match");
   expect(r.agentSession).toBe(a.conv);
+  // an ended row offers no move: the shell ties a move to a running terminal
+  const ended = await menuOf(page, a.id);
+  await expect(ended.getByTestId("session-move")).toHaveCount(0);
+  await page.keyboard.press("Escape");
   expect((await list(page)).filter((x) => x.on === "mini")).toHaveLength(0);
   expect(await calls(page, "rterm.start")).toHaveLength(0);
   // Restart continues the same conversation here

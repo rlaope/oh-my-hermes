@@ -35,11 +35,12 @@ export const FOLDER_MAX = 1024;
 /** A conversation id as the shell takes it: a lowercase UUID. */
 export const isConvId = (v: unknown): v is string => typeof v === "string" && isUuid(v) && v === v.toLowerCase();
 
-/** A folder the shell could take (conv_move.rs `valid_folder`): absolute POSIX, no empty, `.` or `..` part, no `\`. */
+/** A folder the shell could take (conv_move.rs `valid_folder`): absolute POSIX, no empty, `.` or `..` part, no `\`
+ *  and no `!` (a csh or tcsh login shell there reads it as history). */
 export function isMoveFolder(v: unknown): v is string {
   if (typeof v !== "string" || v.length < 2 || v.length > FOLDER_MAX || !v.startsWith("/") || v.endsWith("/")) return false;
   // eslint-disable-next-line no-control-regex
-  if (/[\u0000-\u001f\u007f\\]/.test(v)) return false;
+  if (/[\u0000-\u001f\u007f\\!]/.test(v)) return false;
   return v
     .slice(1)
     .split("/")
@@ -54,10 +55,11 @@ export function parseMoved(v: unknown): MovedConv | undefined {
 }
 
 /** Whether row `rec` can be offered "Continue on another computer…": a Claude Code row opened as a terminal, with its
- *  conversation id, on this computer; with the switch and rule 68's switch on and somewhere to go. */
+ *  conversation id, on this computer, whose program runs (the shell ties the move to that running terminal); with the
+ *  switch and rule 68's switch on and somewhere to go. */
 export function canMove(rec: Pick<SessionRec, "agent" | "open" | "agentSession" | "on" | "status">, o: { moveConv: boolean; remoteTerms: boolean; places: number; remoteOnly: boolean }): boolean {
   if (!o.moveConv || !o.remoteTerms || o.remoteOnly || o.places < 1) return false;
-  return rec.agent === "claude" && rec.open === "terminal" && !rec.on && isConvId(rec.agentSession) && rec.status !== "draft";
+  return rec.agent === "claude" && rec.open === "terminal" && !rec.on && isConvId(rec.agentSession) && rec.status === "running";
 }
 
 /** Why Move is not offered now from the row's Claude Code state (rule 58, with rule 66's hooks), or null: working,

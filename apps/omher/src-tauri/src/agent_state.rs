@@ -710,6 +710,16 @@ fn list_for(home: &Path, env: &[(String, String)]) -> Option<Arc<Vec<Listed>>> {
     list_with(home, || crate::sessions::launch_for("claude").ok().and_then(|(argv, path)| run_list(&argv, &path, env)))
 }
 
+/// Claude Code's own list for Claude home `home`, run now, not from the memo (rule 70: the row being moved and the
+/// conversation it names are checked against what Claude Code says at that moment); None when it could not be run or
+/// did not answer within [`LIST_TIMEOUT`]. Its answer is kept in the memo for the poll too.
+pub fn list_now(home: &Path, env: &[(String, String)]) -> Option<Vec<Listed>> {
+    let got = crate::sessions::launch_for("claude").ok().and_then(|(argv, path)| run_list(&argv, &path, env));
+    let mut m = memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    m.lists.insert(home.to_path_buf(), (Instant::now(), got.clone().map(Arc::new)));
+    got
+}
+
 /// Marks a Claude home's list as running until dropped: a run that panics still leaves the home free, so its list is
 /// asked again next time instead of never.
 struct Running<'a>(Option<&'a Path>);

@@ -112,12 +112,12 @@ export interface SessionHost extends HistoryHost {
    *  id and the size the terminal had; nothing is started. Then it is written, acknowledged, resized and closed as any
    *  terminal; its end comes with no exit code. */
   keptAttach?(link: string, remote: boolean, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<{ id: number; cols: number; rows: number; started?: number }>;
-  /** Continue on <computer> (rule 70): the shell checks the conversation's file here and, read-only, computer `on`;
-   *  only the computer's id, the conversation id and the row's account go. */
-  moveCheck?(on: string, conv: string, account?: string): Promise<MoveChecked>;
-  /** Move, after the person confirmed: the shell stops terminal `pty` (when it still runs) and waits for it, then copies
-   *  the conversation's file to computer `on` and checks it there. Nothing here is deleted. */
-  moveSend?(on: string, conv: string, account: string | undefined, pty: number | null): Promise<MoveSent>;
+  /** Continue on <computer> (rule 70): the shell checks that terminal `pty` holds conversation `conv` (its own record
+   *  and Claude Code's list), the conversation's file here and, read-only, computer `on`. Only those three go. */
+  moveCheck?(on: string, conv: string, pty: number): Promise<MoveChecked>;
+  /** Move, after the person confirmed: the shell checks the tie again, stops terminal `pty` and waits for it, then
+   *  copies the conversation's file to computer `on` and checks it there. Nothing here is deleted. */
+  moveSend?(on: string, conv: string, pty: number): Promise<MoveSent>;
   /** The terminal has drawn `bytes` more of session `id`'s output. The shell stops reading the program while the
    *  page is behind and reads again as these come back, so every message handed to `onData` is acknowledged once,
    *  in order. Never waited for; a session that is gone takes none. */
@@ -262,13 +262,13 @@ export class TauriHost implements SessionHost {
     exit.onmessage = (c) => onExit(c);
     return invoke<{ id: number; cols: number; rows: number; started?: number }>("kept_attach", { link, remote, onData: data, onExit: exit });
   }
-  async moveCheck(on: string, conv: string, account?: string) {
+  async moveCheck(on: string, conv: string, pty: number) {
     const { invoke } = await this.core();
-    return invoke<MoveChecked>("move_check", { on, conv, account: account ?? null });
+    return invoke<MoveChecked>("move_check", { on, conv, pty });
   }
-  async moveSend(on: string, conv: string, account: string | undefined, pty: number | null) {
+  async moveSend(on: string, conv: string, pty: number) {
     const { invoke } = await this.core();
-    return invoke<MoveSent>("move_send", { on, conv, account: account ?? null, pty: pty ?? null });
+    return invoke<MoveSent>("move_send", { on, conv, pty });
   }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string) {
     const { invoke, Channel } = await this.core();
@@ -1064,8 +1064,8 @@ export class MockHost implements SessionHost {
     return !this.g.__omherMockRtermEndNone?.includes(on);
   }
   /** As the shell's `move_check`: the refusal a test set, else a conversation of 48 KB in the folder a test set. */
-  async moveCheck(on: string, conv: string, account?: string) {
-    this.log({ op: "move.check", on, conv, ...(account ? { account } : {}) });
+  async moveCheck(on: string, conv: string, pty: number) {
+    this.log({ op: "move.check", on, conv, pty });
     await new Promise((r) => setTimeout(r, 30));
     const refusal = this.g.__omherMockMoveRefuse?.[on];
     if (refusal) throw new Error(refusal);
@@ -1073,9 +1073,9 @@ export class MockHost implements SessionHost {
   }
   /** As the shell's `move_send`: the terminal it names stops (its program ends as a closed one does), then the failure
    *  a test set, else the copy is done. */
-  async moveSend(on: string, conv: string, account: string | undefined, pty: number | null) {
-    this.log({ op: "move.send", on, conv, pty, ...(account ? { account } : {}) });
-    if (pty !== null) this.live.delete(pty);
+  async moveSend(on: string, conv: string, pty: number) {
+    this.log({ op: "move.send", on, conv, pty });
+    this.live.delete(pty);
     await new Promise((r) => setTimeout(r, 30));
     const failure = this.g.__omherMockMoveFail?.[on];
     if (failure) throw new Error(failure);
