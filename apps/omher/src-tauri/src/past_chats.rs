@@ -903,7 +903,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(root);
     }
 
-    #[cfg(unix)]
     #[test]
     fn only_claude_codes_open_conversations_are_marked_running_and_only_with_an_answer() {
         let open = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
@@ -923,6 +922,7 @@ mod tests {
         assert_eq!(serde_json::to_value(&rows[0]).unwrap()["running"], true);
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_folder_that_cannot_be_read_makes_it_unknown_not_absent() {
         use std::os::unix::fs::PermissionsExt;
