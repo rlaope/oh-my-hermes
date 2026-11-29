@@ -123,7 +123,14 @@ RULES = (
     " inside the same run is not seen.",
     "A request for a Shell row's shell is typed only into the shell's own prompt: it is refused when a program other"
     " than the shell was in front when it came or is in front when it would be typed",
-    "and it waits while that cannot be told, never taking the shell to be alone; on Windows, which has no foreground"
+    # rule 11: the shell itself, told from a program `exec` put in its place (2026-11-29)
+    "the shell itself is in front only when its own process leads the terminal's foreground process group and still"
+    " runs a shell, the program omher started it with or one named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu, pwsh,"
+    " elvish or xonsh (for an interpreter, the script it runs; read from that process's executable and command line,"
+    " starting nothing), so a shell that `exec` replaced with `ssh`, `tmux` or `psql` counts as a program other than the"
+    " shell and one replaced with `zsh` or `bash` as the shell;",
+    "and it waits while that cannot be told (the foreground or that program cannot be read), never taking the shell to"
+    " be alone; on Windows, which has no foreground"
     " process group, any child process of the shell that is no console host counts as a program in front, a background"
     " one too",
     "it counts as seen only where it was not already on screen right before the paste",
@@ -176,7 +183,7 @@ RULES = (
     "a key, paste or dropped file of the person's, a bot's prompt typed there first, or anything but the shell in front"
     " (a CLI the person's rc started, OMH's own auto-resume among them) drops the line, which is then never typed.",
     "and a fresh look at that terminal's foreground (`session_shell_in_front`: only the session id goes out, only whether"
-    " the shell itself is in front comes back) finds the shell itself there,",
+    " the shell itself is in front, or that it cannot be told, comes back) finds the shell itself there,",
     "A Shell row whose Claude Code or Codex had no id yet, and any other Shell row that was running, comes back paused, as"
     " before.",
     "first for the foreground Claude Code process and, only when that has none, for the Claude Code processes under it,"
@@ -3059,6 +3066,20 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn('if (f?.other !== false) return { hold: "front" };', deliver)
         self.assertIn('if (step === "enter" && j.bound.agent === SHELL) {', deliver)
         self.assertIn("return !!a.conv && a.conv !== b.conv;", deliver)
+        # (rule 11, N1) the shell itself: its own process leads the group and still runs a shell, by the program omher
+        # started or by a name on the doc's list; what cannot be read is never the shell alone
+        fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
+        names = re.search(r'pub const SHELL_NAMES: \[&str; \d+\] = \[([^\]]*)\];', fg)
+        self.assertIsNotNone(names)
+        listed = [n.strip().strip('"') for n in names.group(1).split(",")]
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("one named " + ", ".join(listed[:-1]) + " or " + listed[-1] + " (for an interpreter", doc)
+        self.assertIn("Path::new(&program) == shell || shell_by_name(file_name(&program))", fg)
+        self.assertIn("if self.pid != f || !self.argv_ok {\n            return None;", fg)
+        rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn shell_in_front(&self, id: u32) -> Option<bool> {", rs)
+        self.assertIn("let other = w.probe.other(pid, own, shell.as_deref()).unwrap_or(true);", rs)
+        self.assertEqual(rs.count("self.mark_shell(id, argv0.as_ref());"), 2)
         front = self.ui.split("const deliverFront = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("await getShellHost().shellInFront(pty)", front)
         self.assertIn("return alone === null ? {} : { other: !alone };", front)

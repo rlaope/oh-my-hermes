@@ -978,10 +978,11 @@ async fn agy_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<Str
         .map_err(|e| e.to_string())?
 }
 
-/// Whether the shell of terminal session `id` is itself in its foreground now (a fresh look): a Shell row's restore
-/// line is typed only then (rule 11). The page sends only the session id; only true or false comes back.
+/// Whether the shell of terminal session `id` is itself in its foreground now (a fresh look, [`sessions::Sessions::shell_in_front`]):
+/// a Shell row's restore line and a bot's prompt are typed only then (rule 11). The page sends only the session id;
+/// only true, false or null (it cannot be told) comes back.
 #[tauri::command]
-async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<bool, String> {
+async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Option<bool>, String> {
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || sessions.shell_in_front(id)).await.map_err(|e| e.to_string())
 }

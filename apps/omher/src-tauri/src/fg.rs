@@ -123,6 +123,29 @@ fn real_path(p: &str) -> Option<String> {
     std::fs::canonicalize(p).ok().map(|r| r.to_string_lossy().into_owned())
 }
 
+/// Shells by program name: a process that runs one of these is a shell, from whatever folder (`exec zsh` after a
+/// Homebrew install, `exec bash`).
+pub const SHELL_NAMES: [&str; 12] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh", "elvish", "xonsh"];
+
+/// Whether `name` (a program's file name, or a login shell's `argv[0]` with its leading `-`) names a shell.
+pub fn shell_by_name(name: &str) -> bool {
+    let n = stem(name.strip_prefix('-').unwrap_or(name));
+    SHELL_NAMES.iter().any(|s| s.eq_ignore_ascii_case(n))
+}
+
+/// Whether a process that runs `exe` with command line `argv` is a shell's prompt: the program it runs (the script an
+/// interpreter runs, by its real path through `real`, else `exe`; the ` (deleted)` Linux adds to a file an update
+/// replaced taken off) is `shell`, the program the session started (its real path), or a shell by name. A shell
+/// running a script runs that script, which is no prompt.
+pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str], shell: &Path, real: R) -> bool {
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+    let program = match script_of(exe, argv) {
+        Some(script) => real(script).unwrap_or_else(|| script.to_string()),
+        None => exe.to_string(),
+    };
+    Path::new(&program) == shell || shell_by_name(file_name(&program))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reading a process (no shelling out; buffers kept between ticks)
 // ---------------------------------------------------------------------------------------------
@@ -135,6 +158,10 @@ pub struct Probe {
     exe: Vec<u8>,
     args: Vec<u8>,
     last: Option<&'static str>,
+    /// unix: `args` is the command line read for `pid` (it is always for a program that is no interpreter, whose
+    /// command line is not read); false when that read failed
+    #[cfg(unix)]
+    argv_ok: bool,
     /// Windows: the last look found a child process under the session's program ([`Probe::other`])
     #[cfg(windows)]
     child: bool,
@@ -211,9 +238,10 @@ impl Probe {
             read(pid, &mut self.scratch)
         } else {
             self.scratch.clone_from(&self.args);
-            true
+            self.argv_ok
         };
         if self.pid == pid && self.exe == exe && self.args == self.scratch {
+            self.argv_ok = args_ok;
             return self.last;
         }
         let agent = if interp && args_ok {
@@ -227,6 +255,7 @@ impl Probe {
         self.exe.clear();
         self.exe.extend_from_slice(exe);
         std::mem::swap(&mut self.args, &mut self.scratch);
+        self.argv_ok = args_ok;
         self.last = agent;
         agent
     }
@@ -337,9 +366,10 @@ impl Probe {
     }
 
     /// Whether a program other than the session's own runs in front of it, as the last [`Probe::agent`] found it: the
-    /// session's program has a child process (Windows has no foreground process group; a shell's command is its child).
-    pub fn other(&self, _fg: Option<u32>, _own: Option<u32>) -> bool {
-        self.child
+    /// session's program has a child process (Windows has no foreground process group; a shell's command is its child,
+    /// and no program replaces a process there as `exec` does, so `shell` is not needed).
+    pub fn other(&self, _fg: Option<u32>, _own: Option<u32>, _shell: Option<&Path>) -> Option<bool> {
+        Some(self.child)
     }
 }
 
@@ -347,9 +377,24 @@ impl Probe {
 impl Probe {
     /// Whether a program other than the session's own runs in front of it: the terminal's foreground process group
     /// leader `fg` is not the session's program `own` (a shell with job control, as every interactive one is, gives
-    /// each command its own group and hands it the terminal). Nothing more of that program is read.
-    pub fn other(&self, fg: Option<u32>, own: Option<u32>) -> bool {
-        matches!((fg, own), (Some(f), Some(o)) if f != o)
+    /// each command its own group and hands it the terminal). For a shell session (`shell`: the real path of the
+    /// program it started) also when the leader is the shell's own process but runs no shell now: `exec ssh host`,
+    /// `exec tmux attach` or `exec psql` keep the shell's pid and its group ([`is_shell_process`], over what the last
+    /// [`Probe::agent`] of `fg` read: its executable and an interpreter's command line, nothing more). `None`: it cannot
+    /// be told (a shell session whose foreground, own pid or program could not be read), never "the shell alone".
+    pub fn other(&self, fg: Option<u32>, own: Option<u32>, shell: Option<&Path>) -> Option<bool> {
+        let (Some(f), Some(o)) = (fg, own) else { return if shell.is_some() { None } else { Some(false) } };
+        if f != o {
+            return Some(true);
+        }
+        let Some(shell) = shell else { return Some(false) };
+        if self.pid != f || !self.argv_ok {
+            return None;
+        }
+        let exe = String::from_utf8_lossy(&self.exe);
+        let argv: Vec<String> = if is_interpreter(stem(file_name(&exe))) { self.args.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect() } else { Vec::new() };
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        Some(!is_shell_process(&exe, &argv, shell, real_path))
     }
 }
 
@@ -1003,10 +1048,71 @@ mod tests {
     #[test]
     fn unix_another_program_is_a_foreground_leader_that_is_not_the_session_program() {
         let p = Probe::default();
-        assert!(!p.other(Some(40), Some(40)));
-        assert!(p.other(Some(41), Some(40)));
-        assert!(!p.other(None, Some(40)));
-        assert!(!p.other(Some(41), None));
+        assert_eq!(p.other(Some(40), Some(40), None), Some(false));
+        assert_eq!(p.other(Some(41), Some(40), None), Some(true));
+        assert_eq!(p.other(None, Some(40), None), Some(false));
+        assert_eq!(p.other(Some(41), None, None), Some(false));
+        // a shell session: another group leader is another program; its own process not read (or unreadable), or no
+        // foreground at all, cannot be told, never "the shell alone"
+        let zsh = Some(Path::new("/bin/zsh"));
+        assert_eq!(p.other(Some(41), Some(40), zsh), Some(true));
+        assert_eq!(p.other(Some(40), Some(40), zsh), None);
+        assert_eq!(p.other(None, Some(40), zsh), None);
+        assert_eq!(p.other(Some(40), None, zsh), None);
+    }
+
+    /// The shell itself in front, told by what its process runs (confirm review N1): the program omher started, or a
+    /// shell by name, plain or as a login shell (`-zsh`); `exec zsh` and `exec bash` are still a shell; `exec ssh`,
+    /// `exec tmux`, `exec psql`, `exec python` and a script a shell runs are not.
+    #[test]
+    fn a_shell_is_known_by_its_program_or_a_shell_name_and_nothing_else_is() {
+        let zsh = Path::new("/bin/zsh");
+        let none = |_: &str| None;
+        assert!(is_shell_process("/bin/zsh", &["/bin/zsh", "-l"], zsh, none));
+        assert!(is_shell_process("/bin/zsh", &["-zsh"], zsh, none));
+        assert!(is_shell_process("/opt/homebrew/Cellar/zsh/5.9/bin/zsh", &["zsh"], Path::new("/bin/bash"), none));
+        assert!(is_shell_process("/usr/bin/bash", &["bash", "--login", "-i"], zsh, none));
+        for name in SHELL_NAMES {
+            assert!(shell_by_name(name), "{name}");
+            assert!(shell_by_name(&format!("-{name}")), "{name}");
+        }
+        assert!(shell_by_name("pwsh.exe") && shell_by_name("BASH"));
+        assert!(!shell_by_name("shasum") && !shell_by_name("bashful") && !shell_by_name("-") && !shell_by_name(""));
+        // Linux: a shell whose file an update replaced
+        assert!(is_shell_process("/usr/bin/zsh (deleted)", &["-zsh"], Path::new("/usr/bin/zsh"), none));
+        // the program omher started, by its real path, whatever its name (a shell under a name of the person's)
+        assert!(is_shell_process("/opt/tools/myshell", &["myshell", "-l"], Path::new("/opt/tools/myshell"), none));
+        // an interpreted shell is its script: xonsh under python, by name or by the script's real path
+        assert!(is_shell_process("/usr/bin/python3.12", &["python3", "/home/u/.local/bin/xonsh", "--login"], Path::new("/opt/x"), none));
+        assert!(is_shell_process("/usr/bin/python3.12", &["python3", "/usr/local/bin/xsh"], Path::new("/opt/xonsh/xsh"), |s| (s == "/usr/local/bin/xsh").then(|| "/opt/xonsh/xsh".to_string())));
+        // what `exec` can put in the shell's place that is no shell
+        for (exe, argv) in [
+            ("/usr/bin/ssh", vec!["ssh", "host"]),
+            ("/opt/homebrew/bin/tmux", vec!["tmux", "attach"]),
+            ("/usr/bin/psql", vec!["psql"]),
+            ("/usr/bin/python3", vec!["python3"]),
+            ("/usr/local/bin/claude", vec!["claude"]),
+        ] {
+            assert!(!is_shell_process(exe, &argv, zsh, none), "{exe}");
+        }
+        // a shell running a script runs that script, not its prompt
+        assert!(!is_shell_process("/bin/bash", &["bash", "./repl.sh"], Path::new("/bin/bash"), none));
+    }
+
+    /// The probe tells this process (a test binary) from a shell, and a process it could not read cannot be told.
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_tells_the_shell_from_what_runs_in_its_process() {
+        let me = std::process::id();
+        let mut p = Probe::default();
+        let _ = p.agent(me);
+        assert_eq!(p.other(Some(me), Some(me), Some(Path::new("/bin/zsh"))), Some(true));
+        let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+        assert_eq!(p.other(Some(me), Some(me), Some(&exe)), Some(false));
+        // a pid nobody has: its program cannot be read
+        let mut q = Probe::default();
+        let _ = q.agent(0x7fff_fff0);
+        assert_eq!(q.other(Some(0x7fff_fff0), Some(0x7fff_fff0), Some(&exe)), None);
     }
 
     /// The Windows probe's choice over a fake process tree: (pid, parent, image, creation time).
