@@ -542,7 +542,10 @@ async fn move_check(shell: State<'_, Shell>, on: String, conv: String, pty: u32)
 async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) -> Result<conv_move::Sent, conv_move::Refusal> {
     let sessions = shell.sessions.clone();
     let remote_active = shell.remote.active();
-    tauri::async_runtime::spawn_blocking(move || {
+    // the stop, recorded as it begins: a task that panics after it still reports the row stopped (conv_move::joined)
+    let stop_begun = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_seen = std::sync::Arc::clone(&stop_begun);
+    let got = tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
         let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;
         let seen = sessions.agent_seen(pty, "claude", &home).ok_or_else(|| conv_move::Refusal::new("not_running", "this row's Claude Code is not running here; start it, then move it"))?;
@@ -553,6 +556,7 @@ async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) 
             r.stopped = true;
             r
         };
+        stop_seen.store(true, std::sync::atomic::Ordering::SeqCst);
         if !sessions.close_wait(pty, conv_move::STOP_WAIT) {
             return Err(stopped(conv_move::Refusal::new("did_not_stop", "Claude Code here did not stop, so its conversation was not moved")));
         }
@@ -564,7 +568,8 @@ async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) 
         conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here).map_err(stopped)
     })
     .await
-    .map_err(|e| conv_move::Refusal::from(e.to_string()))?
+    .map_err(|e| e.to_string());
+    conv_move::joined(got, &stop_begun)
 }
 
 /// "End the session" of a row on another computer, after the person confirmed it: `tmux kill-session` on that row's

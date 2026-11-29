@@ -17,7 +17,8 @@
 // Bot chats are not named: their turns run in the bot's own Hermes, which an omher restart does not stop. Nor, as at
 // risk, are the TERMINALS rows Restart to update keeps running (rule 69: Settings › Terminal "Keep running across
 // updates", macOS): the prompt names them apart, as going on through the restart (`keepLine`), so what it warns about
-// is only what the restart will interrupt.
+// is only what the restart will interrupt. A conversation being moved to another computer (rule 70) is named on a line
+// of its own (`moveLine`): the restart cuts the move short, and its row is not counted among the sessions at risk.
 import { t, type Key } from "../i18n";
 import { folderName, isShell, termCli, type AgentMode, type SessionRec } from "../sessions/agents";
 import { flowing, type TermAct } from "../sessions/termActivity";
@@ -58,6 +59,7 @@ export function restartRisks(i: RiskInput): Risk[] {
   const out: Risk[] = [];
   for (const rec of i.list) {
     if (rec.status !== "running" && rec.status !== "starting") continue;
+    if (rec.moving) continue; // named by `moveLine`
     const mode = i.modeOf(rec);
     if (mode !== "terminal" && mode !== "chat") continue;
     const a = i.act(rec.id);
@@ -84,6 +86,13 @@ export function keepLine(kept: readonly Risk[]): string {
   if (!kept.length) return "";
   const what = riskName(kept[0]!);
   return kept.length === 1 ? t("update.keeps", { what }) : t("update.keepsN", { what, n: kept.length - 1 });
+}
+
+/** The prompt's line for a conversation being moved to another computer (rule 70: one at a time): the restart cuts it
+ *  short. "" when none moves. */
+export function moveLine(list: readonly SessionRec[]): string {
+  const m = list.find((r) => r.moving);
+  return m ? t("update.moving", { computer: m.moving! }) : "";
 }
 
 /** The line's start for one named session, and for one and more. */

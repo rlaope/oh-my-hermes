@@ -7471,8 +7471,11 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         "and the page words the code in the person's language, the shell's English line standing only for a code the page"
         " does not know.",
         "While the move runs the row here says it is moving to that computer, and its Restart and Resume start nothing;",
-        "a refusal before the shell stopped the row's terminal leaves the row running with nothing changed;",
+        "a refusal before the shell stopped the row's terminal leaves the row running with nothing changed (ended, with its"
+        " Restart, when its program ended by itself meanwhile);",
         "never resumes the conversation twice while that tmux session lives;",
+        "and then clears its trap and removes the temporary name; before `ln` a dropped connection or a signal removes the"
+        " temporary name too, and after it a signal ends the copy as one that may have landed;",
         "it runs it again right before it reads the file (the check there can take its 30 seconds: a refusal then sends"
         " nothing) and once more after the copy landed, before the move counts as done,",
         "for a kept row the dialog says to restart the row first, and once restarted it can move)",
@@ -7543,7 +7546,7 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
     def test_the_copy_writes_through_a_temporary_name_and_never_overwrites(self) -> None:
         copy = self._fn(self.rs, "pub fn copy_script(")
         for part in ("umask 077", ".omher-part", "( set -C; cat > ", "sha256sum < ", "shasum -a 256 < ", "ln -- ", "trap 'fail {WRITE_FAILED}'",
-                     "rmdir -- ", "[ -O \\\"$p\\\" ]", "[ ! -L \\\"$s\\\" ]", "CLAUDE_CODE_PROJECT_DIR_NAME",
+                     "rmdir -- ", "trap - HUP INT TERM PIPE; rm -f -- ", "[ -O \\\"$p\\\" ]", "[ ! -L \\\"$s\\\" ]", "CLAUDE_CODE_PROJECT_DIR_NAME",
                      "if [ -e \\\"$f\\\" ] || [ -L \\\"$f\\\" ]; then exit {ALREADY_THERE}; fi;"):
             self.assertIn(part, copy, part)
         self.assertNotIn("mv ", copy)
@@ -7630,6 +7633,9 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertLess(body.index("conv_move::bound("), body.index("let stopped = |mut r: conv_move::Refusal|"))
         self.assertLess(body.index("let stopped = |mut r: conv_move::Refusal|"), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
         self.assertIn("r.stopped = true;", body)
+        # a task that panics after the stop still reports the row stopped (review S-1)
+        self.assertLess(body.index("stop_seen.store(true, std::sync::atomic::Ordering::SeqCst);"), body.index("sessions.close_wait(pty, conv_move::STOP_WAIT)"))
+        self.assertIn("conv_move::joined(got, &stop_begun)", self._fn(self.lib, "async fn move_send("))
         self.assertIn("conv_move::send(ssh.as_os_str(),", body)
 
     def test_the_page_offers_it_behind_a_switch_on_the_persons_click_only(self) -> None:

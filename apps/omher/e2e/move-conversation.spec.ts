@@ -31,7 +31,7 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-type Rec = { id: string; agent: string; status: string; error?: string; on?: string; agentSession?: string; moved?: { conv: string; cwd: string }; resumeFailed?: boolean };
+type Rec = { id: string; agent: string; status: string; error?: string; on?: string; agentSession?: string; moved?: { conv: string; cwd: string }; resumeFailed?: boolean; moving?: string };
 type Call = { op: string; id?: number; on?: string; link?: string; conv?: string; pty?: number | null; moved?: { conv: string; cwd: string }; agent?: string; resume?: string; sessionId?: string };
 type W = {
   __omherSessions: { startTerminal(agent: string, cwd?: string): string | null; ptyOf(id: string): number | null; getState(): { list: Rec[] } };
@@ -310,4 +310,28 @@ test("a copy that may have landed says to look there before Restart here, not th
   const r = (await list(page)).find((x) => x.id === a.id)!;
   expect(r.status).toBe("exited");
   expect(r.error).toBe("May have been copied to Mac mini: look there before Restart here. That computer did not confirm the copy.");
+});
+
+test("a row closed while its move ran, then undone after the move was refused, is not left moving", async ({ page }) => {
+  // review X1: the refusal comes before the stop while the row waits in its undo window
+  await open(page, { moveMs: 2_500, fail: { code: "now_other", stopped: false, why: "this row's Claude Code now holds another conversation" } });
+  await page.evaluate(() => ((window as unknown as { __omherCloseGraceMs: number }).__omherCloseGraceMs = 20_000));
+  const a = await claudeRow(page);
+  await (await menuOf(page, a.id)).getByTestId("session-move").click();
+  const dialog = page.getByTestId("cmove-dialog");
+  await dialog.getByTestId("cmove-yes").click();
+  await expect(dialog).toHaveAttribute("data-step", "moving");
+  // the row's x while it moves: into its undo window
+  await row(page, a.id).dispatchEvent("mouseover");
+  await row(page, a.id).getByTestId("session-close").dispatchEvent("click");
+  await expect(row(page, a.id)).toHaveCount(0);
+  await expect(dialog).toHaveAttribute("data-step", "refused", { timeout: 10_000 });
+  await page.keyboard.press("Escape");
+  await page.getByTestId(`close-toast-${a.id}`).getByTestId("close-toast-undo").click();
+  await expect(row(page, a.id)).toBeVisible();
+  const r = (await list(page)).find((x) => x.id === a.id)!;
+  expect(r.moving).toBeUndefined();
+  expect(r.status).toBe("running");
+  // and the row takes its menu's move again
+  await expect((await menuOf(page, a.id)).getByTestId("session-move")).toBeVisible();
 });

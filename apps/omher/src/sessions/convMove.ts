@@ -63,21 +63,22 @@ export function asRefusal(e: unknown): MoveRefusal {
   return { code: "other", why: e instanceof Error ? e.message : String(e), stopped: false, maybeThere: false };
 }
 
-/** The person's words for each code the shell sends (conv_move.rs `Refusal`), with its values. */
+/** The person's words for each code the shell sends (conv_move.rs `Refusal`), with its values; a code whose value did
+ *  not come has wording that stands without it (no empty slot). */
 export const REFUSAL_WORDS: Record<string, (r: MoveRefusal) => string> = {
   no_tmux: () => t("cmove.r.no_tmux"),
   no_claude: () => t("cmove.r.no_claude"),
   config_dir: () => t("cmove.r.config_dir"),
   not_yours: () => t("cmove.r.not_yours"),
   no_projects: () => t("cmove.r.no_projects"),
-  not_same_folder: (r) => t("cmove.r.not_same_folder", { folder: String(r.folder ?? "") }),
+  not_same_folder: (r) => (r.folder ? t("cmove.r.not_same_folder", { folder: r.folder }) : t("cmove.r.not_same_folder0")),
   already_there: () => t("cmove.r.already_there"),
   no_version: () => t("cmove.r.no_version"),
   no_hash: () => t("cmove.r.no_hash"),
   write_failed: () => t("cmove.r.write_failed"),
   arrived_wrong: () => t("cmove.r.arrived_wrong"),
-  ssh: (r) => t("cmove.r.ssh", { line: String(r.line ?? "") }),
-  older: (r) => t("cmove.r.older", { here: String(r.here ?? ""), there: String(r.there ?? "") }),
+  ssh: (r) => (r.line ? t("cmove.r.ssh", { line: r.line }) : t("cmove.r.ssh0")),
+  older: (r) => (r.here && r.there ? t("cmove.r.older", { here: r.here, there: r.there }) : t("cmove.r.older0")),
   no_check: () => t("cmove.r.no_check"),
   timeout: () => t("cmove.r.timeout"),
   unconfirmed: () => t("cmove.r.unconfirmed"),
@@ -86,11 +87,11 @@ export const REFUSAL_WORDS: Record<string, (r: MoveRefusal) => string> = {
   two_files: () => t("cmove.r.two_files"),
   linked: () => t("cmove.r.linked"),
   empty: () => t("cmove.r.empty"),
-  too_big: (r) => t("cmove.r.too_big", { mb: String(r.mb ?? "") }),
+  too_big: (r) => (typeof r.mb === "number" ? t("cmove.r.too_big", { mb: r.mb }) : t("cmove.r.too_big0")),
   no_cwd: () => t("cmove.r.no_cwd"),
-  bang: (r) => t("cmove.r.bang", { folder: String(r.folder ?? "") }),
-  not_posix: (r) => t("cmove.r.not_posix", { folder: String(r.folder ?? "") }),
-  odd_name: (r) => t("cmove.r.odd_name", { folder: String(r.folder ?? "") }),
+  bang: (r) => (r.folder ? t("cmove.r.bang", { folder: r.folder }) : t("cmove.r.bang0")),
+  not_posix: (r) => (r.folder ? t("cmove.r.not_posix", { folder: r.folder }) : t("cmove.r.not_posix0")),
+  odd_name: (r) => (r.folder ? t("cmove.r.odd_name", { folder: r.folder }) : t("cmove.r.odd_name0")),
   renamed: () => t("cmove.r.renamed"),
   no_file_version: () => t("cmove.r.no_file_version"),
   grew: () => t("cmove.r.grew"),

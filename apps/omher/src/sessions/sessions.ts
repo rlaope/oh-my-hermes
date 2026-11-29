@@ -352,8 +352,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let localSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
-  /** A conversation is being moved to another computer (rule 70): one at a time. */
+  /** A conversation is being moved to another computer (rule 70): one at a time; `movingId` is its row. */
   let moving = false;
+  let movingId: string | null = null;
   /** Saved TERMINALS rows the restore question holds back (app/restoreAsk.ts) until its answer puts them back
    *  (`restoreHeld`) or lets them go (`dropHeld`): their ids are kept from new rows, and their splits, files, history
    *  and Program Resume records are kept meanwhile. Value: the row's link id, when it had one. */
@@ -1351,6 +1352,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (pty === null) return early("cmove.notRunning");
     if (terms.get(id)?.adopted) return early("cmove.kept");
     moving = true;
+    movingId = id;
     // its program's end while it moves says nothing of its own (startTerm's exit): this decides how the row ends
     patchRec(id, { moving: label });
     try {
@@ -1363,8 +1365,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const why = refusalText(no);
         if (!rec(id)) return { why, stopped: no.stopped, maybeThere: no.maybeThere };
         if (!no.stopped) {
-          // refused before the shell stopped it: the row still runs, nothing changed
-          patchRec(id, { moving: undefined });
+          // refused before the shell stopped it: the row still runs, nothing changed; unless its program ended by
+          // itself meanwhile (its end said nothing while it moved): then it is ended, with its Restart
+          const ended = !!terms.get(id)?.closed;
+          patchRec(id, { moving: undefined, ...(ended ? { status: "exited" as const, exitCode: null } : {}) });
           return { why, stopped: false, maybeThere: false };
         }
         disposeTerm(id);
@@ -1385,6 +1389,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       return null;
     } finally {
       moving = false;
+      movingId = null;
     }
   };
 
@@ -3201,7 +3206,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const t = terms.get(g.id);
     if (t) t.held = false;
     const list = [...state.list];
-    list.splice(Math.max(0, Math.min(g.data.index, list.length)), 0, g.data.rec);
+    // a row closed while its conversation was being moved (rule 70), whose move has ended since, is not moving any more
+    const back = g.data.rec.moving && movingId !== g.id ? { ...g.data.rec, moving: undefined } : g.data.rec;
+    list.splice(Math.max(0, Math.min(g.data.index, list.length)), 0, back);
     set({ list });
     if (g.data.split) {
       const groups = restoreSplitIn(getSplit().groups, g.id, g.data.split, new Set(list.map((r) => r.id)));
