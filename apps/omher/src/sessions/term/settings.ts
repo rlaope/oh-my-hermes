@@ -88,6 +88,9 @@ export interface TermSettings {
   /** A TERMINALS row shows the TCP ports its programs listen on (termPorts.ts, rule 60). Off: the shell's listing tool
    *  is never run. */
   ports: boolean;
+  /** Each TERMINALS folder header shows its repository's branch, changed files and ahead/behind (folderGit.ts,
+   *  BOUNDARY rule 61). Off: nothing is looked at or read; the header keeps the branch from `.git/HEAD`. On by default. */
+  folderGit: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -181,6 +184,7 @@ export const TERM_DEFAULTS: TermSettings = {
   edits: { dark: null, light: null },
   agentAsks: true,
   ports: true,
+  folderGit: true,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -253,6 +257,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     })(),
     agentAsks: bool(o.agentAsks, d.agentAsks),
     ports: bool(o.ports, d.ports),
+    folderGit: bool(o.folderGit, d.folderGit),
   };
 }
 

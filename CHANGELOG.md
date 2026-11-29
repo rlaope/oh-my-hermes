@@ -28,6 +28,19 @@ All notable changes will be documented here.
   its port a moment late); everything outside the rows' own processes is dropped as it is read. Settings › Terminal ›
   Listening ports turns it off, and then the tool never runs. BOUNDARY rule 60.
 
+- **omher: each TERMINALS folder shows where its repository stands.** A folder header now reads `main ±3 ↑2 ↓1`:
+  the branch (the short commit when detached, a long name cut in the middle), how many files are changed, and how
+  far the branch is ahead of and behind its upstream as of your last fetch; hover for the same in words. A folder
+  outside a repository shows nothing. omher never fetches and writes nothing: the bridge on this computer runs one
+  read-only `git status` (optional locks off, so no `index.lock`, stopped after 4 s, its output cut at 2 MB) only
+  when the repository's `HEAD`, `index` or current branch's ref changed, when one of the folder's terminals stops
+  working, or 30 s after the last read, never twice within 5 s and at most 4 folders at a time; looking for those
+  changes is three file times every 1.5 s, for the folders on screen only, and nothing while the window is hidden. A
+  big repository whose read is slow backs off (1 minute, doubling to 10) and shows nothing rather than holding the
+  list. Settings › Terminal › Git state on folders turns it off; with it off, or on a server (remote-only mode), the
+  header keeps the branch read from `.git/HEAD`. Intervals from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rules 10 and 61; `apps/omher/src/sessions/folderGit.ts`, `apps/omher/bridge/omher_bridge.py`)
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow
