@@ -4296,7 +4296,7 @@ class FailedStepErrors(unittest.TestCase):
         self.assertIn("_step_error_mask(", self._body("step_error_clip"))
         self.assertIn("mask_coloured(kept)", self._body("_step_error_mask"))
         coloured = self._body("mask_coloured")
-        self.assertIn("plain = _ANY_ESC.sub('', text)", coloured)
+        self.assertIn("plain = _PAGE_CTRL.sub('', _ANY_ESC.sub('', text))", coloured)
         self.assertIn("return masked if masked != plain else mask_secrets(text)", coloured)
         self.assertIn("mask_coloured(", self._body("_ns_clip"))
         # the scan window counts bytes and starts at a character

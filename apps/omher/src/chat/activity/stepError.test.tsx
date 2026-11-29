@@ -117,7 +117,8 @@ describe("the Error block", () => {
   it("draws colour codes as styled spans and step text never as HTML", () => {
     const html = block("\x1b[31m<b>red</b>\x1b[0m & \x1b[1;38;2;1;2;3mbold\x1b[2J");
     expect(html).toContain('<span style="color:var(--ansi-1)">&lt;b&gt;red&lt;/b&gt;</span> &amp; ');
-    expect(html).toContain('<span style="color:rgb(1,2,3);font-weight:650">bold</span>');
+    // an exact colour carries its form for each theme: near-black is lifted on the dark one
+    expect(html).toContain('<span style="--rgb-d:rgb(48,96,145);--rgb-l:rgb(1,2,3);font-weight:650" class="ansi-rgb">bold</span>');
     expect(html).not.toContain("<b>");
     expect(html).not.toContain("\x1b");
     // escape codes: the Raw toggle is offered

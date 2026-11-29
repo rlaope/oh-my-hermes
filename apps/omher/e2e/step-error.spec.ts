@@ -98,7 +98,17 @@ for (const theme of ["dark", "light"] as const)
     expect((await text.textContent())!.split("\n")).toHaveLength(7);
     await expect(text).toContainText("Build failed in 1.2s");
     await expect(text).toContainText("VITE_MODE was read");
-    expect(await text.locator("span", { hasText: /^warning$/ }).evaluate((el) => getComputedStyle(el).color)).toBe("rgb(255, 135, 0)");
+    // the 256-colour orange as sent on the dark theme; on white it is darkened, its hue kept, to 4.5:1
+    const warn = await text.locator("span", { hasText: /^warning$/ }).evaluate((el) => getComputedStyle(el).color);
+    if (theme === "dark") expect(warn).toBe("rgb(255, 135, 0)");
+    else {
+      const [r, g, b] = warn.match(/\d+/g)!.map(Number);
+      const lin = (c: number) => (c / 255 <= 0.03928 ? c / 255 / 12.92 : ((c / 255 + 0.055) / 1.055) ** 2.4);
+      const l = 0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b);
+      expect(1.05 / (l + 0.05)).toBeGreaterThanOrEqual(4.5);
+      expect(r).toBeGreaterThan(g);
+      expect(g).toBeGreaterThan(b);
+    }
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
       await act.screenshot({ path: join(SHOTS, `step-error-${theme}.png`) });

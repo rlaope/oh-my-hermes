@@ -138,7 +138,8 @@ All notable changes will be documented here.
   or computer step carry none, and omher keeps it in memory only, for the newest 20 failed steps of a chat. Every opened block (that error, and a session view's
   input and result) has a copy button that copies all of its text, also the lines a folded error hides, and says
   "Copied" for a moment, draws a program's colour codes in the theme's
-  own 16 colours (256 colours and truecolor too, with bold, dim, italic and underline) and drops every other escape
+  own 16 colours (256 colours and truecolor too, made lighter or darker where they would not read on the theme, with
+  bold, dim, italic and underline) and drops every other escape
   code, and a Raw toggle shows the text as it came. (`docs/OMHER-BOUNDARY.md` rule 57;
   `apps/omher/src/lib/ansi.ts`, `apps/omher/src/chat/activity/StepText.tsx`; ideas from 2rami/kasaterm (MIT), code
   written fresh)

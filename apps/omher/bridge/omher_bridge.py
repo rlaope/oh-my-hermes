@@ -5330,9 +5330,12 @@ def mask_secrets(text: str) -> str:
     return _SECRET_ASSIGNED.sub(lambda m: m.group(1) + "=" + SECRET_MASK, _SECRET.sub(SECRET_MASK, text))
 
 
-# any escape sequence (a colour code, a cursor move, a title, a link) and a lone ESC, as the page reads past them
-# (src/lib/ansi.ts): a string sequence with no terminator is only its introducer, and its text stays
-_ANY_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -/]*[0-~])?")
+# any escape sequence (a colour code, a cursor move, a title, a link, a C1 CSI) and a lone ESC, as the page reads past
+# them (src/lib/ansi.ts): a string sequence ends at its terminator or the next ESC, and one with neither is only its
+# introducer, its text read on; an unfinished CSI goes as far as it was read; then the control characters it drops
+_ANY_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b))|[PX^_][^\x1b]*(?:\x1b\\|(?=\x1b))"
+                      r"|[ -/]*[0-~])?|\x9b[0-?]*[ -/]*[@-~]?")
+_PAGE_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
 
 
 def mask_coloured(text: str) -> str:
@@ -5341,7 +5344,7 @@ def mask_coloured(text: str) -> str:
     `\\x1b[01;31m\\x1b[K`) cannot hide it. When that masked anything, the masked plain text is what is sent, with no
     codes at all; only text that needed no masking keeps its codes (masked once more as it came, for a token inside an
     escape sequence itself)."""
-    plain = _ANY_ESC.sub("", text)
+    plain = _PAGE_CTRL.sub("", _ANY_ESC.sub("", text))
     masked = mask_secrets(plain)
     return masked if masked != plain else mask_secrets(text)
 

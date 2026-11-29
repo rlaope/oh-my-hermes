@@ -82,6 +82,15 @@ class StepEnd(unittest.TestCase):
             self.assertEqual(ob.peer_step_end({"name": "terminal", "ok": False, "error": raw})["error"], want, raw)
             self.assertEqual(ob._ns_clip(raw), want, raw)
 
+    def test_what_the_page_reads_past_cannot_hide_a_token_either(self):
+        gh = "Ab1" * 12
+        # a C1 CSI, a bell, a string sequence another escape ends, a lone ESC: the page drops each and draws the
+        # token whole
+        for raw in (f"ghp_{gh[:10]}\x9b31m{gh[10:]}", f"ghp_{gh[:10]}\x07{gh[10:]}",
+                    f"ghp_{gh[:10]}\x1b]8;;x\x1b[0m{gh[10:]}", f"ghp_{gh[:10]}\x1b{gh[10:]}"):
+            self.assertEqual(ob._ns_clip(raw), ob.SECRET_MASK, repr(raw))
+            self.assertEqual(_end(is_error=True, result=raw)["error"], ob.SECRET_MASK, repr(raw))
+
     def test_colours_stay_on_text_with_no_secret(self):
         raw = "\x1b[1;31merror:\x1b[0m build \x1b[33mfailed\x1b[0m"
         self.assertEqual(_end(is_error=True, result=raw)["error"], raw)
