@@ -77,6 +77,68 @@ const CHECK_MARK: &str = "omher-move-check ";
 /// The line the copy prints once the file is in place.
 const DONE_MARK: &str = "omher-move-done";
 
+/// Why a check or a move did not go through, for the page to word in the person's language (rule 70): a fixed `code`
+/// (one per reason below; `other` for anything else, a refusal of rule 68's look or of the host included), the values
+/// the wording needs, the English line (`why`, shown as it is for a code the page does not know), whether the shell
+/// stopped the row's terminal before it refused (`stopped`: set by `lib.rs` `move_send`) and whether the copy may
+/// have landed there all the same (`maybeThere`: a failure after the file began to stream).
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Refusal {
+    pub code: &'static str,
+    pub why: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub folder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub here: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub there: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub mb: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub line: Option<String>,
+    pub stopped: bool,
+    #[serde(rename = "maybeThere")]
+    pub maybe_there: bool,
+}
+
+impl Refusal {
+    pub fn new(code: &'static str, why: impl Into<String>) -> Self {
+        Refusal { code, why: why.into(), folder: None, here: None, there: None, mb: None, line: None, stopped: false, maybe_there: false }
+    }
+    fn folder(mut self, f: &str) -> Self {
+        self.folder = Some(f.to_string());
+        self
+    }
+}
+
+/// Anything else (a host omher cannot use, rule 68's look, `ssh` missing): `other`, its English line kept.
+impl From<String> for Refusal {
+    fn from(why: String) -> Self {
+        Refusal::new("other", why)
+    }
+}
+impl From<&str> for Refusal {
+    fn from(why: &str) -> Self {
+        Refusal::new("other", why)
+    }
+}
+impl std::fmt::Display for Refusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.why)
+    }
+}
+impl std::ops::Deref for Refusal {
+    type Target = str;
+    fn deref(&self) -> &str {
+        &self.why
+    }
+}
+impl PartialEq<&str> for Refusal {
+    fn eq(&self, other: &&str) -> bool {
+        self.why == *other
+    }
+}
+
 /// One move at a time, from the dialog's Move to its end.
 static MOVING: AtomicBool = AtomicBool::new(false);
 
@@ -240,31 +302,39 @@ fn shown((a, b, c): (u64, u64, u64)) -> String {
 }
 
 /// Why the remote command's exit code `code` (`None`: a signal) stops the move, in the person's words, or `None` for 0.
-pub fn remote_refusal(code: Option<i32>, cwd: &str, last: &str) -> Option<String> {
+pub fn remote_refusal(code: Option<i32>, cwd: &str, last: &str) -> Option<Refusal> {
     Some(match code {
         Some(0) => return None,
-        Some(c) if c == NO_TMUX as i32 => "tmux is not on that computer".into(),
-        Some(NO_CLAUDE) => "Claude Code is not on that computer (looked for on the PATH an ssh command gets and in ~/.local/bin)".into(),
-        Some(CONFIG_DIR_SET) => "CLAUDE_CONFIG_DIR or CLAUDE_CODE_PROJECT_DIR_NAME is set for ssh logins on that computer; omher writes a conversation only into ~/.claude/projects there".into(),
-        Some(NOT_YOURS) => "~/.claude/projects, or this project's folder in it, on that computer is a link or not a folder of your own; omher writes a conversation only into a folder of your own there".into(),
-        Some(NO_PROJECTS) => "Claude Code has not run on that computer yet (no ~/.claude/projects there); run it there once first".into(),
-        Some(NOT_SAME_FOLDER) => format!("{cwd} is not a folder on that computer at that same path; Claude Code there finds the conversation only in the same folder, so clone or move the project to that path there first"),
-        Some(ALREADY_THERE) => "that computer already has a file of this conversation (perhaps from an earlier move); omher never overwrites it: continue it there, or remove that file there first".into(),
-        Some(NO_VERSION) => "Claude Code on that computer did not say its version".into(),
-        Some(NO_HASH) => "that computer has neither sha256sum nor shasum, so the copy could not be checked there".into(),
-        Some(WRITE_FAILED) => "the conversation could not be written on that computer; nothing of it was kept there".into(),
-        Some(ARRIVED_WRONG) => "the copy on that computer did not match this file (its size or hash); nothing of it was kept there".into(),
-        _ => crate::forward::failure_line(&[last.to_string()], "ssh could not reach that computer"),
+        Some(c) if c == NO_TMUX as i32 => Refusal::new("no_tmux", "tmux is not on that computer"),
+        Some(NO_CLAUDE) => Refusal::new("no_claude", "Claude Code is not on that computer (looked for on the PATH an ssh command gets and in ~/.local/bin)"),
+        Some(CONFIG_DIR_SET) => Refusal::new("config_dir", "CLAUDE_CONFIG_DIR or CLAUDE_CODE_PROJECT_DIR_NAME is set for ssh logins on that computer; omher writes a conversation only into ~/.claude/projects there"),
+        Some(NOT_YOURS) => Refusal::new("not_yours", "~/.claude/projects, or this project's folder in it, on that computer is a link or not a folder of your own; omher writes a conversation only into a folder of your own there"),
+        Some(NO_PROJECTS) => Refusal::new("no_projects", "Claude Code has not run on that computer yet (no ~/.claude/projects there); run it there once first"),
+        Some(NOT_SAME_FOLDER) => Refusal::new("not_same_folder", format!("{cwd} is not a folder on that computer at that same path; Claude Code there finds the conversation only in the same folder, so clone or move the project to that path there first")).folder(cwd),
+        Some(ALREADY_THERE) => Refusal::new("already_there", "that computer already has a file of this conversation (perhaps from an earlier move); omher never overwrites it: continue it there, or remove that file there first"),
+        Some(NO_VERSION) => Refusal::new("no_version", "Claude Code on that computer did not say its version"),
+        Some(NO_HASH) => Refusal::new("no_hash", "that computer has neither sha256sum nor shasum, so the copy could not be checked there"),
+        Some(WRITE_FAILED) => Refusal::new("write_failed", "the conversation could not be written on that computer; nothing of it was kept there"),
+        Some(ARRIVED_WRONG) => Refusal::new("arrived_wrong", "the copy on that computer did not match this file (its size or hash); nothing of it was kept there"),
+        _ => {
+            let line = crate::forward::failure_line(&[last.to_string()], "ssh could not reach that computer");
+            let mut r = Refusal::new("ssh", line.clone());
+            r.line = Some(line);
+            r
+        }
     })
 }
 
 /// The version line the check printed, checked against the version that wrote the conversation (`here`): Claude Code
 /// there must be the same or newer, since an older one may not read what a newer one wrote.
-pub fn check_outcome(out: &str, here: (u64, u64, u64)) -> Result<(u64, u64, u64), String> {
-    let line = out.lines().rev().find_map(|l| l.strip_prefix(CHECK_MARK)).ok_or("that computer did not answer the check")?;
-    let there = parse_version(line).ok_or("Claude Code on that computer did not say its version")?;
+pub fn check_outcome(out: &str, here: (u64, u64, u64)) -> Result<(u64, u64, u64), Refusal> {
+    let line = out.lines().rev().find_map(|l| l.strip_prefix(CHECK_MARK)).ok_or_else(|| Refusal::new("no_check", "that computer did not answer the check"))?;
+    let there = parse_version(line).ok_or_else(|| Refusal::new("no_version", "Claude Code on that computer did not say its version"))?;
     if there < here {
-        return Err(format!("Claude Code on that computer is {}, older than the {} that wrote this conversation; update it there first", shown(there), shown(here)));
+        let mut r = Refusal::new("older", format!("Claude Code on that computer is {}, older than the {} that wrote this conversation; update it there first", shown(there), shown(here)));
+        r.here = Some(shown(here));
+        r.there = Some(shown(there));
+        return Err(r);
     }
     Ok(there)
 }
@@ -274,34 +344,34 @@ pub fn check_outcome(out: &str, here: (u64, u64, u64)) -> Result<(u64, u64, u64)
 /// Code's own list, run now (`listed`), must show a session in the row's process tree (`tree`) holding `conv` (after a
 /// `/clear` or `/resume` there it holds another). A list that did not answer, or no session of the row in it, is a
 /// "cannot tell": refused.
-pub fn bound(recorded: Option<&str>, conv: &str, listed: Option<&[crate::agent_state::Listed]>, tree: &[u32]) -> Result<(), String> {
+pub fn bound(recorded: Option<&str>, conv: &str, listed: Option<&[crate::agent_state::Listed]>, tree: &[u32]) -> Result<(), Refusal> {
     started_with(recorded, conv)?;
-    let listed = listed.ok_or("Claude Code's own list of its sessions did not answer, so omher cannot tell which conversation this row holds")?;
+    let listed = listed.ok_or_else(|| Refusal::new("list_silent", "Claude Code's own list of its sessions did not answer, so omher cannot tell which conversation this row holds"))?;
     let mine: Vec<&crate::agent_state::Listed> = listed.iter().filter(|l| l.pid.is_some_and(|p| tree.contains(&p))).collect();
     if mine.is_empty() {
-        return Err("Claude Code's own list does not show this row's session, so omher cannot tell which conversation it holds".into());
+        return Err(Refusal::new("list_missing", "Claude Code's own list does not show this row's session, so omher cannot tell which conversation it holds"));
     }
     if mine.iter().any(|l| !l.session_id.eq_ignore_ascii_case(conv)) {
-        return Err("this row's Claude Code now holds another conversation (after /clear or /resume)".into());
+        return Err(Refusal::new("now_other", "this row's Claude Code now holds another conversation (after /clear or /resume)"));
     }
     Ok(())
 }
 
 /// The first half of [`bound`], all the dialog's check needs: this shell started the row's Claude Code with `conv`.
-pub fn started_with(recorded: Option<&str>, conv: &str) -> Result<(), String> {
-    let recorded = recorded.ok_or("omher does not know which conversation this row's Claude Code was started with; Restart it here once, then move it")?;
+pub fn started_with(recorded: Option<&str>, conv: &str) -> Result<(), Refusal> {
+    let recorded = recorded.ok_or_else(|| Refusal::new("unknown_start", "omher does not know which conversation this row's Claude Code was started with; Restart it here once, then move it"))?;
     if !recorded.eq_ignore_ascii_case(conv) {
-        return Err("this row's Claude Code was started with another conversation".into());
+        return Err(Refusal::new("other_conv", "this row's Claude Code was started with another conversation"));
     }
     Ok(())
 }
 
 /// After the row stopped: Claude Code's own list, run again now, must not show `conv` open anywhere on this computer (a
 /// listed session whose process still lives, `alive`); a list that did not answer is a "cannot tell": refused.
-pub fn not_open(listed: Option<&[crate::agent_state::Listed]>, conv: &str, alive: impl Fn(u32) -> bool) -> Result<(), String> {
-    let listed = listed.ok_or("Claude Code's own list of its sessions did not answer, so omher cannot tell whether this conversation is open elsewhere")?;
+pub fn not_open(listed: Option<&[crate::agent_state::Listed]>, conv: &str, alive: impl Fn(u32) -> bool) -> Result<(), Refusal> {
+    let listed = listed.ok_or_else(|| Refusal::new("open_silent", "Claude Code's own list of its sessions did not answer, so omher cannot tell whether this conversation is open elsewhere"))?;
     if listed.iter().any(|l| l.session_id.eq_ignore_ascii_case(conv) && l.pid.is_none_or(&alive)) {
-        return Err("this conversation is open in another terminal on this computer; close it there first".into());
+        return Err(Refusal::new("open_here", "this conversation is open in another terminal on this computer; close it there first"));
     }
     Ok(())
 }
@@ -345,7 +415,7 @@ const LINKED: &str = "this conversation's folder is a link; omher moves only a c
 
 /// Open `path` read-only as the agent state reader does: without blocking (a FIFO put there is not waited on) and
 /// without following a link; only a regular file is kept.
-fn open_plain(path: &Path) -> Result<File, String> {
+fn open_plain(path: &Path) -> Result<File, Refusal> {
     let mut open = File::options();
     open.read(true);
     #[cfg(unix)]
@@ -353,8 +423,8 @@ fn open_plain(path: &Path) -> Result<File, String> {
         use std::os::unix::fs::OpenOptionsExt;
         open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
     }
-    let f = open.open(path).map_err(|e| format!("could not read the conversation: {e}"))?;
-    f.metadata().ok().filter(|m| m.is_file()).ok_or("the conversation is not a plain file")?;
+    let f = open.open(path).map_err(|e| Refusal::new("unreadable", format!("could not read the conversation: {e}")))?;
+    f.metadata().ok().filter(|m| m.is_file()).ok_or_else(|| Refusal::new("unreadable", "the conversation is not a plain file"))?;
     Ok(f)
 }
 
@@ -362,75 +432,77 @@ fn open_plain(path: &Path) -> Result<File, String> {
 /// file inside `root` (no link), at most [`MAX_BYTES`], whose own first lines name the folder it ran in, whose project
 /// folder is exactly that folder's [`project_dir`] (else the name there would differ), and whose last lines name the
 /// Claude Code version that wrote them.
-pub fn local(root: &Path, id: &str) -> Result<Local, String> {
+pub fn local(root: &Path, id: &str) -> Result<Local, Refusal> {
     if !valid_conv_id(id) {
-        return Err("not a Claude Code conversation id".into());
+        return Err(Refusal::new("not_id", "not a Claude Code conversation id"));
     }
     let name = format!("{id}.jsonl");
     let mut found = Vec::new();
     let is_link = |p: &Path| std::fs::symlink_metadata(p).map(|m| m.file_type().is_symlink()).unwrap_or(false);
     // rule 30 refuses a link anywhere under the CLI's folders: the projects folder and the project folder too
     let projects = root.join("projects");
-    for e in std::fs::read_dir(&projects).map_err(|_| "Claude Code's conversations folder could not be read")?.flatten() {
+    for e in std::fs::read_dir(&projects).map_err(|_| Refusal::new("unreadable", "Claude Code's conversations folder could not be read"))?.flatten() {
         let p = e.path().join(&name);
         if std::fs::symlink_metadata(&p).is_ok() {
             if is_link(&projects) || is_link(&e.path()) {
-                return Err(LINKED.into());
+                return Err(Refusal::new("linked", LINKED));
             }
             found.push(p);
         }
     }
     let file = match found.as_slice() {
         [one] => one.clone(),
-        [] => return Err("this conversation's file is not on this computer".into()),
-        _ => return Err("this conversation has more than one file on this computer".into()),
+        [] => return Err(Refusal::new("no_file", "this conversation's file is not on this computer")),
+        _ => return Err(Refusal::new("two_files", "this conversation has more than one file on this computer")),
     };
-    let real = crate::past_chats::inside(root, &file).ok_or("this conversation's file is a link or outside Claude Code's folder")?;
-    let bytes = std::fs::metadata(&real).map_err(|e| e.to_string())?.len();
+    let real = crate::past_chats::inside(root, &file).ok_or_else(|| Refusal::new("linked", "this conversation's file is a link or outside Claude Code's folder"))?;
+    let bytes = std::fs::metadata(&real).map_err(|e| Refusal::new("unreadable", e.to_string()))?.len();
     if bytes == 0 {
-        return Err("this conversation's file is empty".into());
+        return Err(Refusal::new("empty", "this conversation's file is empty"));
     }
     if bytes > MAX_BYTES {
-        return Err(format!("this conversation's file is {} MB; omher moves one of at most {} MB", bytes / (1024 * 1024), MAX_BYTES / (1024 * 1024)));
+        let mut r = Refusal::new("too_big", format!("this conversation's file is {} MB; omher moves one of at most {} MB", bytes / (1024 * 1024), MAX_BYTES / (1024 * 1024)));
+        r.mb = Some(bytes / (1024 * 1024));
+        return Err(r);
     }
     let head = crate::past_chats::head(&real);
-    let cwd = crate::past_chats::claude_cwd(&head).ok_or("this conversation does not name the folder it ran in")?.to_string();
+    let cwd = crate::past_chats::claude_cwd(&head).ok_or_else(|| Refusal::new("no_cwd", "this conversation does not name the folder it ran in"))?.to_string();
     if cwd.starts_with('/') && cwd.contains('!') {
-        return Err(format!("{cwd} has a `!`, which a csh or tcsh login shell on the other computer reads as a history command even inside quotes; omher does not move a conversation of such a folder"));
+        return Err(Refusal::new("bang", format!("{cwd} has a `!`, which a csh or tcsh login shell on the other computer reads as a history command even inside quotes; omher does not move a conversation of such a folder")).folder(&cwd));
     }
     let Some(slug) = project_dir(&cwd) else {
         return Err(if cwd.starts_with('/') {
-            format!("{cwd} is a folder whose Claude Code project name another computer would not make the same way (too long, or unusual characters)")
+            Refusal::new("odd_name", format!("{cwd} is a folder whose Claude Code project name another computer would not make the same way (too long, or unusual characters)")).folder(&cwd)
         } else {
-            format!("{cwd} is not a folder path a Mac or Linux computer can have; Claude Code there finds a conversation only by its folder's path")
+            Refusal::new("not_posix", format!("{cwd} is not a folder path a Mac or Linux computer can have; Claude Code there finds a conversation only by its folder's path")).folder(&cwd)
         });
     };
     let dir = file.parent().and_then(Path::file_name).and_then(OsStr::to_str).unwrap_or("");
     if dir != slug {
-        return Err("this conversation is kept under a project name Claude Code would not give its folder on another computer".into());
+        return Err(Refusal::new("renamed", "this conversation is kept under a project name Claude Code would not give its folder on another computer"));
     }
     let version = crate::past_chats::last_part(&real)
         .iter()
         .rev()
         .find_map(|o| o.get("version").and_then(Value::as_str).and_then(parse_version))
-        .ok_or("this conversation does not say which Claude Code version wrote it")?;
+        .ok_or_else(|| Refusal::new("no_file_version", "this conversation does not say which Claude Code version wrote it"))?;
     Ok(Local { file: real, cwd, bytes, version })
 }
 
 /// sha256 of `f` from its start and how many bytes it had.
-fn sha256_of(mut f: File) -> Result<(u64, String), String> {
+fn sha256_of(mut f: File) -> Result<(u64, String), Refusal> {
     use sha2::{Digest, Sha256};
     let mut h = Sha256::new();
     let mut buf = vec![0u8; 256 * 1024];
     let mut n = 0u64;
     loop {
-        let got = f.read(&mut buf).map_err(|e| format!("could not read the conversation: {e}"))?;
+        let got = f.read(&mut buf).map_err(|e| Refusal::new("unreadable", format!("could not read the conversation: {e}")))?;
         if got == 0 {
             break;
         }
         n += got as u64;
         if n > MAX_BYTES {
-            return Err("this conversation's file grew past the size omher moves".into());
+            return Err(Refusal::new("grew", "this conversation's file grew past the size omher moves"));
         }
         h.update(&buf[..got]);
     }
@@ -541,9 +613,9 @@ fn stop(mut child: Child) {
 
 /// The check before the dialog offers Move: the file here ([`local`]), then the look and one read-only `ssh` with
 /// [`check_script`] on computer `on` (a Remote machines id; not in remote-only mode). Writes nothing anywhere.
-pub fn check(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration) -> Result<Checked, String> {
+pub fn check(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration) -> Result<Checked, Refusal> {
     if on == "server" || remote_active {
-        return Err("a conversation moves only to a computer under Remote machines".into());
+        return Err(Refusal::new("not_peer", "a conversation moves only to a computer under Remote machines"));
     }
     let here = local(root, id)?;
     let (host, port) = crate::rterm::target(home, remote_active, on)?;
@@ -559,9 +631,11 @@ pub fn check(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: 
 /// [`run_ssh`]'s answer when `ssh` ran past its time.
 const TIMED_OUT: &str = "that computer did not answer in time";
 
-/// `why`, and that the copy may have landed there all the same: a failure after the file began to stream.
-pub fn may_be_there(why: &str) -> String {
-    format!("{why}; the conversation may now be on that computer: look there before continuing it here, since continuing it in both places makes two separate conversations")
+/// `r`, marked as a failure after the file began to stream: the copy may have landed there all the same.
+pub fn may_be_there(mut r: Refusal) -> Refusal {
+    r.why = format!("{}; the conversation may now be on that computer: look there before continuing it here, since continuing it in both places makes two separate conversations", r.why);
+    r.maybe_there = true;
+    r
 }
 
 /// What [`send`] did.
@@ -574,8 +648,8 @@ pub struct Sent {
 /// Holds [`MOVING`] for one move.
 struct Moving;
 impl Moving {
-    fn take() -> Result<Self, String> {
-        MOVING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).map(|_| Moving).map_err(|_| "another conversation is being moved; wait for it to finish".to_string())
+    fn take() -> Result<Self, Refusal> {
+        MOVING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).map(|_| Moving).map_err(|_| Refusal::new("busy", "another conversation is being moved; wait for it to finish"))
     }
 }
 impl Drop for Moving {
@@ -589,7 +663,7 @@ impl Drop for Moving {
 /// right before the file here is hashed, then the look and one `ssh` with [`copy_script`], the file on its stdin, and
 /// `not_open_here` once more after the copy landed, whose refusal then says the conversation may be there now. One at
 /// a time. Nothing here is changed or deleted, whatever happens.
-pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration, not_open_here: &dyn Fn() -> Result<(), String>) -> Result<Sent, String> {
+pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration, not_open_here: &dyn Fn() -> Result<(), Refusal>) -> Result<Sent, Refusal> {
     let _one = Moving::take()?;
     check(program, home, remote_active, on, root, id, CHECK_WAIT.min(wait))?;
     let here = local(root, id)?;
@@ -606,20 +680,20 @@ pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &
     // done line lost), so the person is told to look there before continuing it here
     let (code, out, last) = match run_ssh(program, &args, Some(file), wait) {
         Ok(got) => got,
-        Err(e) if e == TIMED_OUT => return Err(may_be_there(&e)),
-        Err(e) => return Err(e),
+        Err(e) if e == TIMED_OUT => return Err(may_be_there(Refusal::new("timeout", e))),
+        Err(e) => return Err(e.into()),
     };
     if matches!(code, Some(255) | None) {
-        return Err(may_be_there(&remote_refusal(code, &here.cwd, &last).unwrap_or_default()));
+        return Err(may_be_there(remote_refusal(code, &here.cwd, &last).unwrap_or_else(|| Refusal::new("ssh", "ssh could not reach that computer"))));
     }
     if let Some(why) = remote_refusal(code, &here.cwd, &last) {
         return Err(why);
     }
     if !out.lines().any(|l| l.trim() == DONE_MARK) {
-        return Err(may_be_there("that computer did not confirm the copy"));
+        return Err(may_be_there(Refusal::new("unconfirmed", "that computer did not confirm the copy")));
     }
     // ... and once more after the copy landed, before it counts as done: the file is there now, so it is named
-    not_open_here().map_err(|why| may_be_there(&why))?;
+    not_open_here().map_err(may_be_there)?;
     Ok(Sent { cwd: here.cwd, bytes })
 }
 
@@ -1248,6 +1322,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         assert!(why.contains("may now be on that computer"), "{why}");
         assert!(why.contains("two separate conversations"), "{why}");
         assert!(r.arrived().exists());
+        assert!(why.maybe_there && why.code == "ssh", "{why:?}");
         // a refusal that kept nothing there says nothing of the kind
         let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err();
         assert!(!why.contains("may now be on that computer"), "{why}");
@@ -1312,7 +1387,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         use std::cell::Cell;
         // S-R1: opened in another terminal before the hash: refused, nothing sent there
         let r = rig("racehere", "2.1.332");
-        let open = || Err::<(), String>("this conversation is open in another terminal on this computer; close it there first".into());
+        let open = || Err::<(), Refusal>(Refusal::new("open_here", "this conversation is open in another terminal on this computer; close it there first"));
         let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &open).unwrap_err();
         assert_eq!(why, "this conversation is open in another terminal on this computer; close it there first");
         assert!(r.files_there().is_empty(), "{:?}", r.files_there());
@@ -1322,7 +1397,7 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         let asked = Cell::new(0);
         let later = || {
             asked.set(asked.get() + 1);
-            if asked.get() == 1 { Ok(()) } else { Err("this conversation is open in another terminal on this computer; close it there first".to_string()) }
+            if asked.get() == 1 { Ok(()) } else { Err(Refusal::new("open_here", "this conversation is open in another terminal on this computer; close it there first")) }
         };
         let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &later).unwrap_err();
         assert!(why.starts_with("this conversation is open in another terminal on this computer"), "{why}");
@@ -1330,5 +1405,34 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         assert!(r.arrived().exists());
         assert_eq!(asked.get(), 2);
         let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[test]
+    fn every_refusal_carries_a_code_and_the_values_the_page_words_it_with() {
+        // review M2, M3, M6, M7: the page words a code in four languages; the English line is the fallback
+        for (code, want) in [
+            (97, "no_tmux"), (90, "no_claude"), (91, "config_dir"), (89, "not_yours"), (92, "no_projects"), (93, "not_same_folder"),
+            (94, "already_there"), (95, "no_version"), (96, "no_hash"), (98, "write_failed"), (99, "arrived_wrong"), (255, "ssh"),
+        ] {
+            let r = remote_refusal(Some(code), "/w", "demo@mini: Permission denied (publickey).").unwrap();
+            assert_eq!(r.code, want, "{code}");
+            assert!(!r.stopped && !r.maybe_there);
+        }
+        assert_eq!(remote_refusal(Some(93), "/Users/demo/web-app", "").unwrap().folder.as_deref(), Some("/Users/demo/web-app"));
+        assert_eq!(remote_refusal(Some(255), "/w", "demo@mini: Permission denied (publickey).").unwrap().line.as_deref(), Some("demo@mini: Permission denied (publickey)."));
+        let older = check_outcome("omher-move-check 2.1.40 (Claude Code)\n", (2, 1, 332)).unwrap_err();
+        assert_eq!((older.code, older.here.as_deref(), older.there.as_deref()), ("older", Some("2.1.332"), Some("2.1.40")));
+        assert_eq!(check_outcome("", (2, 1, 0)).unwrap_err().code, "no_check");
+        assert_eq!(started_with(None, ID).unwrap_err().code, "unknown_start");
+        assert_eq!(not_open(None, ID, |_| true).unwrap_err().code, "open_silent");
+        assert_eq!(Refusal::from("a host omher cannot use".to_string()).code, "other");
+        let there = may_be_there(Refusal::new("unconfirmed", "that computer did not confirm the copy"));
+        assert!(there.maybe_there && there.why.contains("two separate conversations"));
+        // the page reads these names
+        let v = serde_json::to_value(&there).unwrap();
+        assert_eq!(v["code"], "unconfirmed");
+        assert_eq!(v["maybeThere"], true);
+        assert_eq!(v["stopped"], false);
+        assert!(v.get("folder").is_none());
     }
 }

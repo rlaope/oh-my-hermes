@@ -7,7 +7,7 @@ import { AGENTS, acpRow, agentDef, HERMES_LABEL, type AcpRow, type AgentId, type
 import { mockPtyOut, nextMockPty } from "./fg";
 import { GIVES_ID } from "./termConv";
 import { RTERM } from "./rterm";
-import type { MoveChecked, MovedConv, MoveSent } from "./convMove";
+import type { MoveChecked, MovedConv, MoveRefusal, MoveSent } from "./convMove";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
 import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
@@ -481,6 +481,12 @@ export class TauriHost implements SessionHost {
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
 
+/** A mock refusal as the shell sends it (conv_move.rs `Refusal`): an English line is `other`. */
+function mockRefusal(f: string | Partial<MoveRefusal>, stopped: boolean): MoveRefusal {
+  const o = typeof f === "string" ? { why: f } : f;
+  return { code: o.code ?? "other", why: o.why ?? "", ...o, stopped: o.stopped ?? stopped, maybeThere: o.maybeThere ?? false };
+}
+
 export interface MockCall {
   op:
     | "reset"
@@ -649,9 +655,12 @@ type MockGlobals = {
   __omherMockRtermRefuse?: Record<string, string>;
   __omherMockRtermExit?: Record<string, number>;
   __omherMockRtermEndFail?: Record<string, string>;
-  /** e2e (rule 70): a computer's check refusal, a copy failure, and the folder the mock conversation ran in */
-  __omherMockMoveRefuse?: Record<string, string>;
-  __omherMockMoveFail?: Record<string, string>;
+  /** e2e (rule 70): a computer's check refusal and move failure (an English line: `other`; or a refusal as the shell
+   *  sends it, whose `stopped` says whether the move fails before or after the shell stopped the row), how long the
+   *  mock move takes (ms), and the folder the mock conversation ran in */
+  __omherMockMoveRefuse?: Record<string, string | Partial<MoveRefusal>>;
+  __omherMockMoveFail?: Record<string, string | Partial<MoveRefusal>>;
+  __omherMockMoveMs?: number;
   __omherMockMoveCwd?: string;
   /** e2e: what the program of each kept row printed while omher restarted (rule 69), by link id: the mock shell takes it
    *  back for `window.__OMHER_KEPT__`'s rows only, once, and hands this on first */
@@ -1082,17 +1091,22 @@ export class MockHost implements SessionHost {
     this.log({ op: "move.check", on, conv, pty });
     await new Promise((r) => setTimeout(r, 30));
     const refusal = this.g.__omherMockMoveRefuse?.[on];
-    if (refusal) throw new Error(refusal);
+    if (refusal) throw mockRefusal(refusal, false);
     return { cwd: this.g.__omherMockMoveCwd ?? "/Users/demo/web-app", bytes: 48 * 1024, here: "2.1.332", there: "2.1.340" };
   }
-  /** As the shell's `move_send`: the terminal it names stops (its program ends as a closed one does), then the failure
-   *  a test set, else the copy is done. */
+  /** As the shell's `move_send`: a failure a test set to come before the stop (`stopped: false`) leaves the terminal
+   *  running; else the terminal it names stops (its program ends with no code, as a stopped one does), the move takes
+   *  `__omherMockMoveMs`, then the failure a test set, else the copy is done. */
   async moveSend(on: string, conv: string, pty: number) {
     this.log({ op: "move.send", on, conv, pty });
-    this.live.delete(pty);
-    await new Promise((r) => setTimeout(r, 30));
     const failure = this.g.__omherMockMoveFail?.[on];
-    if (failure) throw new Error(failure);
+    const refusal = failure ? mockRefusal(failure, true) : null;
+    if (refusal && !refusal.stopped) throw refusal;
+    const s = this.live.get(pty);
+    this.live.delete(pty);
+    s?.exit(null);
+    await new Promise((r) => setTimeout(r, this.g.__omherMockMoveMs ?? 30));
+    if (refusal) throw refusal;
     return { cwd: this.g.__omherMockMoveCwd ?? "/Users/demo/web-app", bytes: 48 * 1024 };
   }
 

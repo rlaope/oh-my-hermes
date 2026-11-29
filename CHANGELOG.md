@@ -17,8 +17,9 @@ All notable changes will be documented here.
   for the same project (checked there by size and sha256, never overwriting a file there, at most 512 MiB), and opens a
   terminal row on that computer that runs `claude --resume` in that folder. Only the conversation moves: the project
   must already be there, and file checkpoints, saved large tool outputs and the to-do list stay here. Nothing on this
-  computer is deleted; if the move fails, the row here stays with Restart, and a failure after the copy began says the
-  conversation may already be on that computer. Codex is not offered. Settings › Terminal › Continue on other computers
+  computer is deleted. While it moves, the row says so and Restart starts nothing here; a refusal before the row was
+  stopped changes nothing, a failure after it leaves the row here with Restart, and a failure after the copy began says
+  the copy may already have reached that computer. Every reason is worded in your language. Codex is not offered. Settings › Terminal › Continue on other computers
   turns it off (on by default). (`docs/OMHER-BOUNDARY.md` rule 70; `apps/omher/src-tauri/src/conv_move.rs`,
   `apps/omher/src/sessions/convMove.ts`)
 

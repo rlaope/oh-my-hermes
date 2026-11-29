@@ -66,7 +66,7 @@ import { sessionEnding } from "../app/sessionEnd";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { modesOf, steersOf } from "./controls";
 import { parseCommands, type AgentCommand } from "../chat/parts/commands";
-import { t as tr } from "../i18n";
+import { t as tr, type Key } from "../i18n";
 import { windowWatched, type SessionNote } from "../lib/notify";
 import { createCloseGrace, graceMs, restoreSplitIn, type SplitWas } from "./closeGrace";
 import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
@@ -74,7 +74,7 @@ import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, reve
 import { afterRemoteExit, isOn, isRemote, RTERM, SERVER } from "./rterm";
 import { getPeersHost } from "../peers/host";
 import { dropKept, isKept, keepSupported, type KeepRow } from "./kept";
-import { busyState, isConvId, type MoveChecked, type MovedConv, type MoveSent } from "./convMove";
+import { asRefusal, busyState, isConvId, refusalText, type MoveChecked, type MovedConv, type MoveOutcome, type MoveSent } from "./convMove";
 
 /** The Accounts CLI a session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
 const ACCOUNT_CLI: Partial<Record<AgentId, AccountCli>> = { claude: "claude", codex: "codex", grok: "grok" };
@@ -1328,54 +1328,68 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return host.moveCheck(on, r.agentSession, pty);
   };
 
-  /** Move (rule 70), on the dialog's own button: refused while the row's Claude Code works or waits for an answer, or
-   *  while another move runs. Its terminal is stopped as Close stops it, by the shell, which waits for the program to
-   *  end before it copies the file; this row then shows as ended. Done: the row here closes and a row on `on` (named
-   *  `label`) continues the conversation there. Failed: the row here stays ended with why, and Restart continues it
-   *  here. Null when done, else why. */
-  const moveTo = async (id: string, on: string, label: string): Promise<string | null> => {
+  /** Move (rule 70), on the dialog's own button. Refused, with nothing changed, while the row's Claude Code works or
+   *  waits for an answer, while another move runs, while omher quits, or for a row not running or kept across an
+   *  update. Otherwise the row is moving (`moving`: its line says so, and Restart, Resume and a new conversation are
+   *  refused) while the shell ties the move to the row, stops its terminal as Close stops it, waits for the program to
+   *  end, and copies the file. Done: the row there opens (or, when it cannot, the row here stays with why) and the row
+   *  here closes. A refusal from the shell before it stopped the terminal leaves the row running, nothing changed; one
+   *  after leaves it ended with why (and, when the copy may have landed, says to look there before Restart here). Null
+   *  when done, else what came of it. */
+  const moveTo = async (id: string, on: string, label: string): Promise<MoveOutcome | null> => {
+    const early = (key: Key): MoveOutcome => ({ why: tr(key), stopped: false, maybeThere: false });
     const r = rec(id);
-    if (!r || !host.moveSend || !isConvId(r.agentSession) || !isOn(on)) return tr("cmove.not");
-    if (!readTermSettings().moveConv || !readTermSettings().remoteTerms) return tr("cmove.off");
+    if (!r || !host.moveSend || !isConvId(r.agentSession) || !isOn(on)) return early("cmove.not");
+    if (!readTermSettings().moveConv || !readTermSettings().remoteTerms) return early("cmove.off");
     const busy = busyState(agentStateOf(id));
-    if (busy) return tr(busy === "working" ? "cmove.working" : "cmove.waiting");
-    if (moving) return tr("cmove.oneAtATime");
+    if (busy) return early(busy === "working" ? "cmove.working" : "cmove.waiting");
+    if (moving) return early("cmove.oneAtATime");
     // omher is quitting or restarting to update (rule 36, rule 69): no move starts then; one already copying either
     // finishes there or is cut short, and a copy cut short is removed there (conv_move.rs `copy_script`)
-    if (sessionEnding()) return tr("cmove.ending");
+    if (sessionEnding()) return early("cmove.ending");
     const pty = runningPty(id);
-    if (pty === null) return tr("cmove.notRunning");
-    if (terms.get(id)?.adopted) return tr("cmove.kept");
+    if (pty === null) return early("cmove.notRunning");
+    if (terms.get(id)?.adopted) return early("cmove.kept");
     moving = true;
+    // its program's end while it moves says nothing of its own (startTerm's exit): this decides how the row ends
+    patchRec(id, { moving: label });
     try {
-      const t = terms.get(id);
-      // its program's end says nothing more (the shell stops it); the row shows as ended until the move is through
-      if (t) {
-        t.run++;
-        t.closed = true;
-      }
-      if (rec(id)?.status === "running" || rec(id)?.status === "starting") patchRec(id, { status: "exited", exitCode: null });
       const title = r.title || r.agentTitle || r.promptTitle;
       let sent: MoveSent;
       try {
         sent = await host.moveSend(on, r.agentSession, pty);
       } catch (e) {
-        const why = errText(e);
-        // a refusal before the shell stopped it (the tie or the list changed since the dialog's check): its program is
-        // stopped here as Close stops it (a stopped one is gone), and the row is Restart-able like any ended one
-        if (t) void t.io.close(pty).catch(() => undefined);
+        const no = asRefusal(e);
+        const why = refusalText(no);
+        if (!rec(id)) return { why, stopped: no.stopped, maybeThere: no.maybeThere };
+        if (!no.stopped) {
+          // refused before the shell stopped it: the row still runs, nothing changed
+          patchRec(id, { moving: undefined });
+          return { why, stopped: false, maybeThere: false };
+        }
         disposeTerm(id);
-        if (rec(id)) patchRec(id, { status: "exited", exitCode: null, error: tr("cmove.failedHere", { why }) });
-        return why;
+        patchRec(id, { moving: undefined, status: "exited", exitCode: null, error: tr(no.maybeThere ? "cmove.maybeThereHere" : "cmove.failedHere", { computer: label, why }) });
+        tellEnd(id, "ended", { code: null });
+        return { why, stopped: true, maybeThere: no.maybeThere };
+      }
+      // the row there first: when it cannot be made, the row here stays, saying the copy is there
+      const there = startRemote(on, label, { conv: r.agentSession, cwd: sent.cwd }, title);
+      if (!there) {
+        const why = tr("cmove.r.no_row");
+        disposeTerm(id);
+        if (rec(id)) patchRec(id, { moving: undefined, status: "exited", exitCode: null, error: tr("cmove.maybeThereHere", { computer: label, why }) });
+        return { why, stopped: true, maybeThere: true };
       }
       disposeTerm(id);
       close(id);
-      startRemote(on, label, { conv: r.agentSession, cwd: sent.cwd }, title);
       return null;
     } finally {
       moving = false;
     }
   };
+
+  /** A move runs now (rule 70): one at a time, and its dialog alone is shown. */
+  const isMoving = () => moving;
 
   /** Folder `cwd` was found gone: it leaves the recent folders (the + menu's list and the folder a new terminal
    *  starts in by default), in whatever spelling it was kept. */
@@ -1936,6 +1950,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         fgOff.get(id)?.();
         fgOff.delete(id);
         if (rec(id)?.fgAgent) setSessionFg(id, null);
+        // the shell stopped it to move its conversation (rule 70): moveTo says how the row ends
+        if (rec(id)?.moving) return;
         // its row was closed and waits to be undone: with the program gone there is nothing to undo
         if (t.held) {
           grace.finish(id);
@@ -2760,6 +2776,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * `thread/resume`, OmO `--session`, DSH `--session-id`); the others (pi, oh-my-pi, Grok's terminal) start a new one.
    */
   const restart = async (id: string) => {
+    // its conversation is moving to another computer (rule 70): nothing starts here until the move has ended
+    if (rec(id)?.moving) return;
     lostTerminal(id);
     const r = rec(id);
     if (!r || (r.status !== "exited" && r.status !== "failed") || isGone(r.agent)) return;
@@ -2790,7 +2808,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    *  folder is gone) as a new conversation, in the same folder and account: the old id and the agent's title for it
    *  go first. */
   const startFresh = async (id: string) => {
-    if (!rec(id)?.resumeFailed) return;
+    if (!rec(id)?.resumeFailed || rec(id)?.moving) return;
     patchRec(id, { agentSession: undefined, agentTitle: undefined, resumeFailed: undefined, used: undefined });
     await restart(id);
   };
@@ -2800,6 +2818,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * oh-my-hermes, a chat whose conversation id was never reported), in the same folder and account. Once only.
    */
   const resume = async (id: string) => {
+    if (rec(id)?.moving) return; // a move runs (rule 70)
     lostTerminal(id);
     const r = rec(id);
     if (!r?.paused || procs.has(id) || terms.has(id)) return;
@@ -3099,7 +3118,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const rows: { id: string; pty: number; link: string }[] = [];
     for (const r of state.list) {
       const t = terms.get(r.id);
-      if (!t || t.hostId === null || t.closed || t.held || r.status !== "running" || !isLinkId(r.linkId)) continue;
+      // a row whose conversation moves to another computer (rule 70) is not kept: the move stops its program
+      if (!t || t.hostId === null || t.closed || t.held || r.status !== "running" || r.moving || !isLinkId(r.linkId)) continue;
       if (sessionMode(state.agents, r) !== "terminal") continue;
       rows.push({ id: r.id, pty: t.hostId, link: r.linkId });
     }
@@ -3380,6 +3400,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     endRemote,
     moveCheck,
     moveTo,
+    isMoving,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
