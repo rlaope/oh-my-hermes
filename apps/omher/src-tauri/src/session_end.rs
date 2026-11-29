@@ -301,6 +301,8 @@ fn arm<R: Runtime>(app: &AppHandle<R>, cause: Cause, stop_bridge: bool) {
     quiet_errors(true);
     if let Some(shell) = app.try_state::<crate::Shell>() {
         shell.bridge.end_began(stop_bridge);
+        // a peer's forwards stop as the session end begins (rule 62); a click opens one again
+        shell.peers.forwards.stop_all();
     }
     let app = app.clone();
     let _ = std::thread::Builder::new().name("omher-session-end-ttl".into()).spawn(move || {
@@ -828,6 +830,7 @@ mod tests {
         ("file_links.rs", "open_link", Site::Gated),
         ("folder_open.rs", "open_terminal", Site::Gated),
         ("folder_open.rs", "reveal", Site::Gated),
+        ("forward.rs", "spawn_forward", Site::Gated),
         ("hermes_auth.rs", "open", Site::Gated),
         ("lib.rs", "open_media", Site::Gated),
         ("lib.rs", "system_open_url", Site::Gated),
