@@ -304,18 +304,26 @@ mod tests {
     #[test]
     fn the_run_lock_is_waited_for_within_its_bound() {
         use std::time::{Duration, Instant};
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::sync::Arc;
         let home = tmp_home("wait");
         let held = take_lock(&home).unwrap();
         let began = Instant::now();
         assert!(!wait_free(&home, Duration::from_millis(300)), "held throughout: not free");
-        assert!(began.elapsed() >= Duration::from_millis(300));
-        let release = std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(400));
-            drop(held);
-        });
-        let began = Instant::now();
-        assert!(wait_free(&home, Duration::from_secs(3)), "let go within the bound: free");
-        assert!(began.elapsed() >= Duration::from_millis(350));
+        assert!(began.elapsed() >= Duration::from_millis(300), "it waited its whole bound");
+        // let go a little later, on another thread; marked just before, so that a free lock can only follow it
+        let released = Arc::new(AtomicBool::new(false));
+        let release = {
+            let released = released.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(200));
+                released.store(true, Ordering::SeqCst);
+                drop(held);
+            })
+        };
+        // a generous bound: it ends as soon as the lock is free, however slow the machine
+        assert!(wait_free(&home, Duration::from_secs(30)), "let go within the bound: free");
+        assert!(released.load(Ordering::SeqCst), "free only once it was let go");
         release.join().unwrap();
         assert!(take_lock(&home).is_some(), "and the start can take it");
         let _ = std::fs::remove_dir_all(&home);
