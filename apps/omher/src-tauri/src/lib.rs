@@ -636,8 +636,8 @@ async fn kept_attach(app: AppHandle, shell: State<'_, Shell>, link: String, remo
     {
         let taken = keep::claim(&link).ok_or("no terminal was kept for that row")?;
         let (cols, rows) = (taken.row.cols, taken.row.rows);
-        // microseconds since the epoch on macOS
-        let started = program_resume::proc_info(taken.row.pid).and_then(|p| u64::try_from(p.start / 1000).ok()).filter(|ms| *ms > 0);
+        // the row carries it (microseconds since the epoch, read from the process table at the hand-over)
+        let started = u64::try_from(taken.row.start / 1000).ok().filter(|ms| *ms > 0);
         let store = taken.row.resume.as_ref().and_then(|_| user_home().ok()).map(|h| resume_store(&h));
         let sessions = shell.sessions.clone();
         tauri::async_runtime::spawn_blocking(move || {
@@ -1634,6 +1634,14 @@ pub fn run() {
             session_end::session_end_saved
         ])
         .setup(|app| {
+            // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
+            // which can come after this start, so the lock is waited for (at most keep::LOCK_WAIT) before it is taken
+            #[cfg(target_os = "macos")]
+            if let Ok(home) = user_home() {
+                if keep::token_waiting(&home) {
+                    run_mark::wait_free(&home, keep::LOCK_WAIT);
+                }
+            }
             // whether the last run ended cleanly, before the window whose page is told (run_mark.rs)
             run_mark::launched(user_home().ok());
             // the TERMINALS programs a keeper held across Restart to update, taken back before the window whose page

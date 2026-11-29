@@ -1237,12 +1237,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** A row on another computer's `ssh` ended with `code` after running `ranMs` (rterm.ts `afterRemoteExit`): it is
    *  started again after a wait that grows (no try once the row closed, waits to be undone, was replaced, or the
    *  computer's session ends), or it ends, saying why. */
-  const remoteEnded = (id: string, t: Term, code: number | null, ranMs: number) => {
+  const remoteEnded = (id: string, t: Term, code: number | null, ranMs: number, kept = false) => {
     const r = rec(id);
     if (!r) return;
     const computer = r.onLabel || r.on || "";
-    // its End session is under way: whatever ended the ssh, it is not started again
-    const next = remoteEnding.has(id) ? ({ kind: "ended" } as const) : afterRemoteExit(code, ranMs, remoteTries.get(id) ?? 0);
+    // its End session is under way: whatever ended the ssh, it is not started again; nor is an `ssh` kept running across
+    // Restart to update (rule 69), whose exit code cannot be known: a dropped connection and a tmux session the person
+    // ended look the same, and a try would make a new session in place of an ended one, so the row ends and Restart
+    // takes it up again
+    const next = remoteEnding.has(id) || (kept && code === null) ? ({ kind: "ended" } as const) : afterRemoteExit(code, ranMs, remoteTries.get(id) ?? 0);
     if (next.kind === "retry") {
       remoteTries.set(id, next.attempt);
       const secs = Math.round(next.waitMs / 1000);
@@ -1265,7 +1268,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     remoteTries.delete(id);
     if (next.kind === "ended") {
-      feed(t.term, `\r\n\x1b[2m[${tr("rterm.ended", { computer })}]\x1b[0m\r\n`);
+      feed(t.term, `\r\n\x1b[2m[${tr(kept && code === null ? "rterm.keptEnded" : "rterm.ended", { computer })}]\x1b[0m\r\n`);
       patchRec(id, { status: "exited", exitCode: code, remote: { state: "ended" } });
       tellEnd(id, "ended", { code });
       return;
@@ -1918,7 +1921,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           return;
         }
         // a row on another computer: tried again with a growing wait, or ended with why (rule 68)
-        if (remote) return remoteEnded(id, t, code, Date.now() - began);
+        if (remote) return remoteEnded(id, t, code, Date.now() - began, kept);
         const label = agentDef(r.agent).label;
         // the look missed a conversation Claude Code has (it refused the id as a new one): continue it, once
         if (again && sessionId && !t.keyedHeard && idInUse(said, sessionId)) {
