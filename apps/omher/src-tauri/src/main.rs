@@ -9,5 +9,9 @@ fn main() {
     if let Some(code) = omher_lib::statusline_relay(&args) {
         std::process::exit(code);
     }
+    // its hooks run this binary as a relay too (rule 66): handled before anything of the app starts
+    if let Some(code) = omher_lib::claude_hook_relay(&args) {
+        std::process::exit(code);
+    }
     omher_lib::run()
 }

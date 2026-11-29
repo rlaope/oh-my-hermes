@@ -1126,7 +1126,9 @@ impl Sessions {
     /// exists. `account_env` is `accounts::session_env` for that agent: the chosen account's home variable,
     /// or nothing. `new_session` (the agents of [`TERM_GIVES_ID`]) names the new conversation, `resume` continues
     /// one in the agent's own terminal UI ([`terminal_args`]); `link` (oh-my-hermes only) is the row's link id,
-    /// passed as `OMHER_TERMINAL_LINK` ([`terminal_env`]).
+    /// passed as `OMHER_TERMINAL_LINK` ([`terminal_env`]); `hooks` is Settings › Terminal "Claude Code hooks"
+    /// (claude_hooks.rs, rule 66).
+    #[allow(clippy::too_many_arguments)]
     pub fn start_agent<F>(
         &self,
         agent_id: &str,
@@ -1135,6 +1137,7 @@ impl Sessions {
         resume: Option<&str>,
         link: Option<&str>,
         account_env: &[(String, String)],
+        hooks: bool,
         cols: u16,
         rows: u16,
         sink: F,
@@ -1153,8 +1156,10 @@ impl Sessions {
         argv.extend(extra);
         // Claude Code's status line runs omher's relay, which records the usage it reports and runs the person's own
         // status line unchanged (`claude_usage.rs`; Claude Code with the person's own status line, on macOS and Linux
-        // outside an AppImage)
-        argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, account_env, &crate::claude_usage::RelayHost::current()));
+        // outside an AppImage); with the hooks switch on, the same `--settings` also holds hooks that run omher's hook
+        // relay (`claude_hooks.rs`, rule 66)
+        let host = crate::claude_usage::RelayHost::current();
+        argv.extend(crate::claude_hooks::with_hooks(crate::claude_usage::terminal_args(agent_id, cwd, account_env, &host), agent_id, hooks, &host));
         self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)
     }
 
@@ -2158,7 +2163,7 @@ mod tests {
             assert!(resume_args(agent, id).is_err(), "{agent}");
         }
         let s = Sessions::default();
-        assert!(s.start_agent("claude", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("claude", &std::env::temp_dir(), None, Some("--yolo"), None, &[], false, 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
     }
 
@@ -2215,7 +2220,7 @@ mod tests {
         assert_eq!(dsh_harness(&env, &dirs, fs_of(&[&bot, &shim]), same, Os::Windows), None);
         // and DeepSeek Harness never opens in a terminal session
         let s = Sessions::default();
-        assert!(s.start_agent("dsh", &std::env::temp_dir(), None, None, None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("dsh", &std::env::temp_dir(), None, None, None, &[], false, 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
     }
 
@@ -2271,8 +2276,8 @@ mod tests {
             }
         }
         let s = Sessions::default();
-        assert!(s.start_agent("claude", &std::env::temp_dir(), Some("--dangerously-skip-permissions"), None, None, &[], 80, 24, |_| {}).is_err());
-        assert!(s.start_agent("codex", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("claude", &std::env::temp_dir(), Some("--dangerously-skip-permissions"), None, None, &[], false, 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("codex", &std::env::temp_dir(), None, Some("--yolo"), None, &[], false, 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
     }
 
@@ -2297,8 +2302,8 @@ mod tests {
         // refused before a program is looked up or a process exists
         let s = Sessions::default();
         let tmp = std::env::temp_dir();
-        assert_eq!(s.start_agent("claude", &tmp, None, None, Some("abcdefgh23"), &[], 80, 24, |_| {}).unwrap_err(), "claude sessions are not given a terminal link");
-        assert_eq!(s.start_agent("omh", &tmp, None, None, Some("NOT-A-LINK"), &[], 80, 24, |_| {}).unwrap_err(), "not a terminal link id");
+        assert_eq!(s.start_agent("claude", &tmp, None, None, Some("abcdefgh23"), &[], false, 80, 24, |_| {}).unwrap_err(), "claude sessions are not given a terminal link");
+        assert_eq!(s.start_agent("omh", &tmp, None, None, Some("NOT-A-LINK"), &[], false, 80, 24, |_| {}).unwrap_err(), "not a terminal link id");
         assert_eq!(s.count(), 0);
     }
 
@@ -2333,7 +2338,7 @@ mod tests {
     fn start_agent_accepts_every_allow_listed_agent_for_a_terminal_except_dsh() {
         let s = Sessions::default();
         for a in AGENTS.iter().chain(crate::acp_agents::ACP_LIST.iter().map(|e| &e.agent)) {
-            let err = s.start_agent(a.id, Path::new("relative/dir"), None, None, None, &[], 80, 24, |_| {}).unwrap_err();
+            let err = s.start_agent(a.id, Path::new("relative/dir"), None, None, None, &[], false, 80, 24, |_| {}).unwrap_err();
             if a.id == "dsh" {
                 assert!(err.contains("no terminal view"), "{err}");
             } else {
@@ -2349,7 +2354,7 @@ mod tests {
         let s = Sessions::default();
         let tmp = std::env::temp_dir();
         for bad in ["/bin/sh", "kilo"] {
-            let err = s.start_agent(bad, &tmp, None, None, None, &[], 80, 24, |_| {}).unwrap_err();
+            let err = s.start_agent(bad, &tmp, None, None, None, &[], false, 80, 24, |_| {}).unwrap_err();
             assert_eq!(err, format!("unknown agent \"{bad}\""));
         }
         assert_eq!(s.count(), 0);
@@ -3517,7 +3522,7 @@ mod tests {
         for bad in ["shell", "zsh", "/bin/zsh", "bash -l", "powershell.exe", "cmd"] {
             assert!(agent(bad).is_none(), "{bad}");
             assert!(launch_for(bad).is_err(), "{bad}");
-            assert!(s.start_agent(bad, &std::env::temp_dir(), None, None, None, &[], 80, 24, |_| {}).unwrap_err().contains("unknown agent"));
+            assert!(s.start_agent(bad, &std::env::temp_dir(), None, None, None, &[], false, 80, 24, |_| {}).unwrap_err().contains("unknown agent"));
         }
         assert_eq!(s.count(), 0);
     }
