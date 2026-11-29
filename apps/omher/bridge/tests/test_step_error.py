@@ -56,10 +56,39 @@ class StepEnd(unittest.TestCase):
         self.assertIn(ob.SECRET_MASK, end["error"])
         self.assertIn("token=" + ob.SECRET_MASK, end["error"])
 
-    def test_a_secret_right_after_a_colour_code_is_masked_too(self):
+    def test_a_secret_right_after_a_colour_code_is_masked_and_sent_without_colours(self):
         end = _end(is_error=True, result=f"\x1b[31m{KEY}\x1b[0m failed")
         self.assertNotIn("QQQQQQQQ", end["error"])
-        self.assertEqual(end["error"], f"\x1b[31m{ob.SECRET_MASK}\x1b[0m failed")
+        self.assertEqual(end["error"], f"{ob.SECRET_MASK} failed")
+
+    def test_a_colour_code_inside_a_token_does_not_hide_it(self):
+        gh = "Ab1" * 12  # 36 token characters
+        for raw, want in (
+            (f"ghp_\x1b[31m{gh}\x1b[0m", ob.SECRET_MASK),
+            ("Bearer sk-\x1b[1mliveTokenABCDEFGH1234\x1b[0m rejected", f"Bearer {ob.SECRET_MASK} rejected"),
+            ("OPENAI_API_KEY=sk-proj-\x1b[01;31m\x1b[KAbc123\x1b[mXyZ987qwertyQWERTY0987654", f"OPENAI_API_KEY={ob.SECRET_MASK}"),
+            ("export API_\x1b[01;31mTOKEN\x1b[m=hunter2secret", f"export API_TOKEN={ob.SECRET_MASK}"),
+            # split by two codes
+            ("ghp_Ab1Ab1\x1b[31mAb1Ab1Ab1Ab1\x1b[0mAb1Ab1Ab1Ab1\x1b[1mAb1Ab1 bad", f"{ob.SECRET_MASK} bad"),
+            # a code between the name and its `=`
+            ("password\x1b[31m=\x1b[0mhunter2 denied", f"password={ob.SECRET_MASK} denied"),
+            # a token wrapped over two lines, a code on the line break
+            (f"ghp_{gh[:18]}\x1b[31m\n{gh[18:]}\x1b[0m failed", f"{ob.SECRET_MASK} failed"),
+        ):
+            end = _end(is_error=True, result=raw)
+            self.assertEqual(end["error"], want, raw)
+            self.assertNotIn("\x1b", end["error"], raw)
+            # a peer's text gets the same, and so does the session view's step text, which the page draws with colours
+            self.assertEqual(ob.peer_step_end({"name": "terminal", "ok": False, "error": raw})["error"], want, raw)
+            self.assertEqual(ob._ns_clip(raw), want, raw)
+
+    def test_colours_stay_on_text_with_no_secret(self):
+        raw = "\x1b[1;31merror:\x1b[0m build \x1b[33mfailed\x1b[0m"
+        self.assertEqual(_end(is_error=True, result=raw)["error"], raw)
+        self.assertEqual(ob._ns_clip(raw), raw)
+        # a token inside an escape sequence of its own (a link's address) is still masked where it stands
+        link = f"\x1b]8;;https://x.test/?token={KEY}\x1b\\docs\x1b]8;;\x1b\\"
+        self.assertNotIn(KEY, ob._ns_clip(link))
 
     def test_a_success_carries_no_error(self):
         for p in ({"is_error": False, "result": "Error: this text is data, not a failure"},
@@ -107,6 +136,38 @@ class StepEnd(unittest.TestCase):
         self.assertNotIn(KEY[-20:], json.dumps(end))
         self.assertTrue(end["error"].endswith("ok"))
         self.assertIs(end["error_cut"], True)
+
+    def test_the_scan_window_counts_bytes_and_cuts_at_a_character(self):
+        # 30 lines of 1000 three-byte characters, each overwritten by a carriage return down to "ok": 90 KB that is
+        # 30 000 characters, so a window that counted characters would still reach the first line
+        over = "\n".join("한" * 1000 + "\rok" for _ in range(30))
+        text, cut = ob.step_error_clip("LINE-A\n" + over)
+        self.assertNotIn("LINE-A", text)
+        self.assertIs(cut, True)
+        self.assertNotIn("\ufffd", text)
+        self.assertTrue(set(text.split("\n")) <= {"ok"}, text[:80])
+        # under the window nothing is cut
+        self.assertEqual(ob.step_error_clip("LINE-A\n" + "\n".join("한" * 100 + "\rok" for _ in range(30))),
+                         ("LINE-A\n" + "\n".join(["ok"] * 30), False))
+
+    def test_a_token_wrapped_over_lines_across_the_window_start_never_shows_its_later_pieces(self):
+        token = ["key sk-AB12CD34EF56", "GH78IJ90KL12", "MN34OP56QR78", "ST90UV12WX34"]
+        for into in range(1, 4):  # the window starts 3 characters into the token's 2nd, 3rd or 4th line
+            after = token[into][3:] + "\n" + "".join(t + "\n" for t in token[into + 1:]) + "failed: bad key\n"
+            # then lines a carriage return overwrites down to "ok", so everything after the window start is shown
+            n = (ob.STEP_ERROR_SCAN - len(after)) // 1004
+            tail = "\n".join("z" * 1000 + "\rok" for _ in range(n))
+            tail += "\n" + "z" * (ob.STEP_ERROR_SCAN - len(after) - len(tail) - 4) + "\rok"
+            src = "filler\n" + "\n".join(token[:into]) + "\n" + token[into][:3] + after + tail
+            start = len(src) - ob.STEP_ERROR_SCAN  # all ASCII: bytes are characters
+            self.assertEqual(src[start - 3:start + 1], token[into][:4], into)
+            text, cut = ob.step_error_clip(src)
+            self.assertIs(cut, True)
+            for piece in token[1:]:
+                self.assertNotIn(piece, text, (into, piece))
+            self.assertTrue(text.startswith("failed: bad key\nok\n"), (into, text[:60]))
+            # the masker alone, given the whole text, masks the token over all four lines
+            self.assertNotIn("ST90UV12WX34", ob.mask_secrets("\n".join(token)))
 
     def test_carriage_returns_and_escapes_are_resolved_as_a_terminal_shows_them(self):
         end = _end(is_error=True, result="10%\r50%\r100%\r\nfailed\x1b]0;title\x07 \x1b[2Khere\x1b[1;31m!\x1b[0m\x08")

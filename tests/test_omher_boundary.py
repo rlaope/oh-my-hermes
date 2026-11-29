@@ -815,13 +815,14 @@ RULES = (
     " on the end of the result text that same event carries, as that step's `tool.end` `error`, and asks Hermes for"
     " nothing more.",
     "masks secret-shaped text as the session view masks it (`mask_secrets`, over at most the last 64 KB of the result,"
-    " from a line start), and sends at most the last 400 lines and 16 KB.",
+    " from a line start, on the text without its colour codes, and sends no colour codes when anything was masked), and"
+    " sends at most the last 400 lines and 16 KB.",
     "A step that succeeded, a result with no text, and a browser or computer step (rule 53) carry none.",
     "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
     "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
     " and keeps it in memory with the step; omher writes it nowhere, and a chat read back from Hermes has none.",
-    "An opened step's input, result or error has a copy button that writes only that text (as shown, or as it came under"
-    " Raw) to the clipboard, on a click.",
+    "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
+    " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -4289,9 +4290,16 @@ class FailedStepErrors(unittest.TestCase):
         # the text comes from the event's own `result`, nothing else is read for it
         self.assertIn("raw = _step_error_text(p.get('result'))", body)
         self.assertNotIn("await", body)
-        # masked before it is clipped, between colour codes, with every other escape removed
+        # masked before it is clipped, with every other escape removed, as the text without its colour codes (and
+        # then sent without them when anything was masked); the session view's step text is masked the same way
         self.assertIn("_step_error_mask(", self._body("step_error_clip"))
-        self.assertIn("mask_secrets(", self._body("_step_error_mask"))
+        self.assertIn("mask_coloured(kept)", self._body("_step_error_mask"))
+        coloured = self._body("mask_coloured")
+        self.assertIn("plain = _ANY_ESC.sub('', text)", coloured)
+        self.assertIn("return masked if masked != plain else mask_secrets(text)", coloured)
+        self.assertIn("mask_coloured(", self._body("_ns_clip"))
+        # the scan window counts bytes and starts at a character
+        self.assertIn("raw[-STEP_ERROR_SCAN:].decode('utf-8', 'ignore')", self._body("step_error_clip"))
         # the one producer is the chat event handler's `tool.end`; a peer's goes through peer_step_end
         callers = sorted(n for n, f in self.fns.items() if n != "step_error"
                          and any(isinstance(c, ast.Name) and c.id == "step_error" for c in ast.walk(f)))
@@ -4301,6 +4309,12 @@ class FailedStepErrors(unittest.TestCase):
         peer = self._body("peer_step_end")
         self.assertIn("(not browser_quiet(tool)) and (tool != COMPUTER_TOOL)", peer)
         self.assertIn("step_error_clip(err)", peer)
+
+    def test_copy_writes_the_whole_text_also_what_a_fold_hides(self) -> None:
+        step = (UI_SRC / "chat" / "activity" / "StepText.tsx").read_text(encoding="utf-8")
+        # every parsed span, not the folded `shown` ones; under Raw the text as it came
+        self.assertIn('const plain = () => parsed.spans.map((s) => s.text).join("");', step)
+        self.assertIn("text={() => (raw ? text : plain())}", step)
 
     def test_the_page_draws_it_as_elements_and_keeps_it_in_memory(self) -> None:
         act = UI_SRC / "chat" / "activity"

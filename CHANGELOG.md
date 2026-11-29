@@ -130,9 +130,11 @@ All notable changes will be documented here.
 - **omher: a failed step says why, and an opened step can be copied, coloured and read raw.** In a bot's chat a step
   that failed has a red edge and an "error" chip, and when Hermes' own result for it had text, a click opens an Error
   block with its first 3 lines and "+N lines" for the rest. The bridge takes that text from the event Hermes already
-  sends, masks secret-shaped text in it and keeps only its last 400 lines and 16 KB; a step that worked and a browser
+  sends, masks secret-shaped text in it (also a token with colour codes inside it, and then the text comes without
+  its colours) and keeps only its last 400 lines and 16 KB; a step that worked and a browser
   or computer step carry none, and omher keeps it in memory only. Every opened block (that error, and a session view's
-  input and result) has a copy button that says "Copied" for a moment, draws a program's colour codes in the theme's
+  input and result) has a copy button that copies all of its text, also the lines a folded error hides, and says
+  "Copied" for a moment, draws a program's colour codes in the theme's
   own 16 colours (256 colours and truecolor too, with bold, dim, italic and underline) and drops every other escape
   code, and a Raw toggle shows the text as it came. (`docs/OMHER-BOUNDARY.md` rule 57;
   `apps/omher/src/lib/ansi.ts`, `apps/omher/src/chat/activity/StepText.tsx`; ideas from 2rami/kasaterm (MIT), code

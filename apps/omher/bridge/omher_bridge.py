@@ -5330,8 +5330,24 @@ def mask_secrets(text: str) -> str:
     return _SECRET_ASSIGNED.sub(lambda m: m.group(1) + "=" + SECRET_MASK, _SECRET.sub(SECRET_MASK, text))
 
 
+# any escape sequence (a colour code, a cursor move, a title, a link) and a lone ESC, as the page reads past them
+# (src/lib/ansi.ts): a string sequence with no terminator is only its introducer, and its text stays
+_ANY_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[PX^_][^\x1b]*\x1b\\|[ -/]*[0-~])?")
+
+
+def mask_coloured(text: str) -> str:
+    """`mask_secrets` for text the page draws with its colour codes (rule 57's error, the session view's step input and
+    result): masked as the text without its escape sequences, so a code before or inside a token (`grep --color`'s
+    `\\x1b[01;31m\\x1b[K`) cannot hide it. When that masked anything, the masked plain text is what is sent, with no
+    codes at all; only text that needed no masking keeps its codes (masked once more as it came, for a token inside an
+    escape sequence itself)."""
+    plain = _ANY_ESC.sub("", text)
+    masked = mask_secrets(plain)
+    return masked if masked != plain else mask_secrets(text)
+
+
 def _ns_clip(text, n: int = NS_CLIP) -> str:
-    s = mask_secrets(str(text or ""))
+    s = mask_coloured(str(text or ""))
     b = s.encode("utf-8")
     if len(b) <= n:
         return s
@@ -6633,13 +6649,17 @@ def peer_shot(fields: dict) -> dict | None:
 # Why a step failed (rule 57). A failed step's `tool.end` carries the end of what Hermes' own `tool.complete` gave the
 # bridge for it: the gateway's `result` (gateway/run_turn_progress.py `_tool_complete_payload`: the result text, at most
 # Hermes' event cap, and `is_error`, the executor's verdict). Nothing is asked of Hermes for it. Only the last
-# STEP_ERROR_LINES lines and at most STEP_ERROR_BYTES bytes go to the page, masked by `mask_secrets` first; a step that
+# STEP_ERROR_LINES lines and at most STEP_ERROR_BYTES bytes go to the page, masked by `mask_coloured` first; a step that
 # succeeded, a browser or computer step (rule 53: their results never leave the bridge) and a step whose result has no
 # text carry none. The page keeps it in memory with the step; omher writes it nowhere.
 STEP_ERROR_LINES = 400
 STEP_ERROR_BYTES = 16384
-# what is masked before the tail is cut: the end of the result, from a line start, so a token is never cut in two first
+# what is masked before the tail is cut: the last bytes of the result (cut at a character), from a line start, so a
+# token is never cut in two first; the lines right after that start that look like the later pieces of a token wrapped
+# over lines (at most STEP_ERROR_PIECES, the masker's own limit) go too, as their first piece was cut off
 STEP_ERROR_SCAN = 65536
+STEP_ERROR_PIECES = 4
+_STEP_ERROR_PIECE = re.compile(r"[ \t]?[A-Za-z0-9_-]+(?:[ \t][A-Za-z0-9_-]+)*[ \t]?")
 # the fields of a JSON result that say what went wrong, in the order they are shown: a denied approval's one human
 # sentence, a terminal command's own output, then the error (Hermes' truncated result keeps its text under `error`)
 _STEP_ERROR_KEYS = ("user_summary", "output", "stderr", "error", "message")
@@ -6650,16 +6670,12 @@ _STEP_ERROR_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|
 
 
 def _step_error_mask(text: str) -> str:
-    """`mask_secrets` over the text between colour codes, so a code right before a token (`\\x1b[31msk-…`) does not
-    hide it from the token pattern's word boundary; other escape sequences and control characters are removed."""
+    """The text with every escape sequence but a colour code and every control character but tab and newline removed,
+    then masked by `mask_coloured`: as plain text, sent without its colour codes when anything was masked."""
     parts = _STEP_ERROR_SGR.split(text)
-    out = []
-    for i, part in enumerate(parts):
-        if i % 2:
-            out.append(part)
-        else:
-            out.append(mask_secrets(_STEP_ERROR_CTRL.sub("", _STEP_ERROR_ESC.sub("", part)).replace("\x1b", "")))
-    return "".join(out)
+    kept = "".join(part if i % 2 else _STEP_ERROR_CTRL.sub("", _STEP_ERROR_ESC.sub("", part)).replace("\x1b", "")
+                   for i, part in enumerate(parts))
+    return mask_coloured(kept)
 
 
 def _step_error_text(result) -> str:
@@ -6688,12 +6704,19 @@ def _step_error_text(result) -> str:
 
 def step_error_clip(text: str) -> tuple[str, bool]:
     """The tail of a step's error text as the page gets it: carriage-return overwrites resolved as a terminal shows
-    them, every escape sequence but a colour code and every control character but tab and newline removed, masked, then the
-    last STEP_ERROR_LINES lines within STEP_ERROR_BYTES bytes, cut only at a line start. Returns (text, cut)."""
+    them, every escape sequence but a colour code and every control character but tab and newline removed, masked over at
+    most the last STEP_ERROR_SCAN bytes, then the last STEP_ERROR_LINES lines within STEP_ERROR_BYTES bytes, cut only at
+    a line start. Returns (text, cut)."""
     cut = False
-    if len(text) > STEP_ERROR_SCAN:
-        text, cut = text[-STEP_ERROR_SCAN:], True
-        text = text.split("\n", 1)[1] if "\n" in text else ""
+    raw = text.encode("utf-8")
+    if len(raw) > STEP_ERROR_SCAN:
+        text, cut = raw[-STEP_ERROR_SCAN:].decode("utf-8", "ignore"), True
+        rest = text.split("\n", 1)[1].split("\n") if "\n" in text else []
+        drop = 0
+        while drop < min(STEP_ERROR_PIECES, len(rest) - 1) and _STEP_ERROR_PIECE.fullmatch(
+                _ANY_ESC.sub("", rest[drop]).rsplit("\r", 1)[-1]):
+            drop += 1
+        text = "\n".join(rest[drop:])
     lines = [ln.rsplit("\r", 1)[-1] for ln in text.replace("\r\n", "\n").split("\n")]
     text = _step_error_mask("\n".join(lines)).strip("\n")
     lines = text.split("\n")
