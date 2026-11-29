@@ -129,7 +129,8 @@ RULES = (
     " shell's prompt: it runs a shell named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu, pwsh or xonsh, or the program"
     " omher started it with while its first argument still names that program or a shell (busybox runs whichever"
     " program that argument names), for an interpreter the script it runs, and was told to run no command (`-c`, `-lc`,"
-    " `--command`), all read from that process's executable and command line, starting nothing, so a shell that `exec`"
+    " `-Cc`, `--command`, `--command=…`) and given no script (an argument after it that is no option: `fish x.fish`,"
+    " `tcsh x.csh`), all read from that process's executable and command line, starting nothing, so a shell that `exec`"
     " replaced with `ssh`, `tmux`, `psql` or `sh -c '…; …'` counts as a program other than the shell and one replaced"
     " with `zsh` or `bash` as the shell;",
     # rule 11: the limit of telling a prompt by the foreground group (2026-11-29, second pass A1)
@@ -3104,6 +3105,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn("it runs a shell named " + ", ".join(listed[:-1]) + " or " + listed[-1] + ", or the program", doc)
         self.assertNotIn("elvish", listed)
         self.assertIn("if argv.iter().skip(1).any(|a| runs_a_command(a)) {\n        return false;", fg)
+        # a long option that starts with --command, a cluster of up to 8 letters with a lower-case c, and any
+        # argument that is no option (a script) take a shell off its prompt
+        self.assertIn('return long.starts_with("command");', fg)
+        self.assertIn("let cluster = (1..=8).contains(&flags.len()) && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains('c');", fg)
+        self.assertIn("if rest.iter().any(|a| !a.starts_with('-')) {\n        return false;", fg)
         self.assertIn("Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))", fg)
         self.assertIn("if self.pid != f || !self.argv_ok {\n            return None;", fg)
         rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
