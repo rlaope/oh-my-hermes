@@ -104,8 +104,14 @@ export interface SessionHost extends HistoryHost {
    *  shell, which takes the host from its own files and refuses with a reason; then it is written, acknowledged,
    *  resized and closed as any terminal. */
   rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void, moved?: MovedConv): Promise<number>;
-  /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed. */
-  rtermEnd?(on: string, link: string): Promise<void>;
+  /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed:
+   *  true when it ended, false when there was no such session there. */
+  rtermEnd?(on: string, link: string): Promise<boolean>;
+  /** A TERMINALS row whose program kept running across Restart to update (rule 69, kept.ts): attach it to that program.
+   *  Only its link id goes to the shell, which answers once, for a row it took back from its keeper, with the session
+   *  id and the size the terminal had; nothing is started. Then it is written, acknowledged, resized and closed as any
+   *  terminal; its end comes with no exit code. */
+  keptAttach?(link: string, remote: boolean, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<{ id: number; cols: number; rows: number; started?: number }>;
   /** Continue on <computer> (rule 70): the shell checks the conversation's file here and, read-only, computer `on`;
    *  only the computer's id, the conversation id and the row's account go. */
   moveCheck?(on: string, conv: string, account?: string): Promise<MoveChecked>;
@@ -246,7 +252,15 @@ export class TauriHost implements SessionHost {
   }
   async rtermEnd(on: string, link: string) {
     const { invoke } = await this.core();
-    await invoke("rterm_end", { on, link });
+    return invoke<boolean>("rterm_end", { on, link });
+  }
+  async keptAttach(link: string, remote: boolean, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
+    const { invoke, Channel } = await this.core();
+    const data = new Channel<ArrayBuffer>();
+    data.onmessage = (b) => onData(new Uint8Array(b));
+    const exit = new Channel<number | null>();
+    exit.onmessage = (c) => onExit(c);
+    return invoke<{ id: number; cols: number; rows: number; started?: number }>("kept_attach", { link, remote, onData: data, onExit: exit });
   }
   async moveCheck(on: string, conv: string, account?: string) {
     const { invoke } = await this.core();
@@ -498,7 +512,8 @@ export interface MockCall {
     | "rterm.start"
     | "rterm.end"
     | "move.check"
-    | "move.send";
+    | "move.send"
+    | "kept.attach";
   id?: number;
   /** rterm.start / rterm.end: where the row runs and its link id */
   on?: string;
@@ -638,6 +653,15 @@ type MockGlobals = {
   __omherMockMoveRefuse?: Record<string, string>;
   __omherMockMoveFail?: Record<string, string>;
   __omherMockMoveCwd?: string;
+  /** e2e: what the program of each kept row printed while omher restarted (rule 69), by link id: the mock shell takes it
+   *  back for `window.__OMHER_KEPT__`'s rows only, once, and hands this on first */
+  __omherMockKept?: Record<string, string>;
+  /** e2e: how long the mock End session takes to answer (ms) */
+  __omherMockRtermEndMs?: number;
+  /** e2e: computers whose tmux has no session of the row's name: End session finds nothing to end there */
+  __omherMockRtermEndNone?: string[];
+  /** e2e: when each kept row's program started (ms since the epoch), as the shell reads it from the process table */
+  __omherMockKeptStarted?: Record<string, number>;
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
   __omherMockMissing?: AgentId[];
   /** e2e: folders that no longer exist: a terminal started in one is refused, as the shell refuses it (`not a folder`) */
@@ -1010,10 +1034,34 @@ export class MockHost implements SessionHost {
     }, 30);
     return id;
   }
+  /** As the shell's `kept_attach`: only a row the shell took back (`window.__OMHER_KEPT__`), once; what its program
+   *  printed meanwhile comes first, then it runs as a mock shell does. */
+  private keptTaken = new Set<string>();
+  async keptAttach(link: string, remote: boolean, onData: (d: string) => void, onExit: (c: number | null) => void) {
+    const listed = (globalThis as { __OMHER_KEPT__?: unknown }).__OMHER_KEPT__;
+    if (!Array.isArray(listed) || !listed.includes(link) || this.keptTaken.has(link)) throw new Error("no terminal was kept for that row");
+    this.keptTaken.add(link);
+    const id = nextMockPty();
+    this.log({ op: "kept.attach", id, link, ...(remote ? { on: "remote" } : {}) });
+    const out = (d: string) => {
+      (this.g.__omherSessionFlow ??= []).push({ op: "feed", id, bytes: utf8.encode(d).length });
+      onData(d);
+    };
+    this.live.set(id, { agent: "shell", line: "", out, exit: onExit });
+    mockPtyOut(id, out);
+    const meanwhile = this.g.__omherMockKept?.[link] ?? "";
+    setTimeout(() => {
+      if (this.live.get(id)?.out === out && meanwhile) out(meanwhile);
+    }, 10);
+    return { id, cols: 80, rows: 24, ...(this.g.__omherMockKeptStarted?.[link] ? { started: this.g.__omherMockKeptStarted[link] } : {}) };
+  }
   async rtermEnd(on: string, link: string) {
     this.log({ op: "rterm.end", on, link });
+    // as a real End session takes its connect and the kill
+    if (this.g.__omherMockRtermEndMs) await new Promise((r) => setTimeout(r, this.g.__omherMockRtermEndMs));
     const refusal = this.g.__omherMockRtermEndFail?.[on];
     if (refusal) throw new Error(refusal);
+    return !this.g.__omherMockRtermEndNone?.includes(on);
   }
   /** As the shell's `move_check`: the refusal a test set, else a conversation of 48 KB in the folder a test set. */
   async moveCheck(on: string, conv: string, account?: string) {

@@ -96,7 +96,9 @@ describe("what a row on another computer does and does not do", () => {
     expect(ss).toContain("if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;");
     expect(src("./SessionsSection.tsx")).toContain('const ports = useRowPorts(rec.id, rec.status === "running" && !remoteRow);');
     // no try starts once the row closed, waits to be undone or was replaced, or while the session ends
-    expect(ss).toContain("if (terms.get(id) !== t || t.run !== run || t.held || sessionEnding() || !rec(id)) return;");
+    expect(ss).toContain("if (terms.get(id) !== t || t.run !== run || t.held || remoteEnding.has(id) || !rec(id)) return;");
+    // a try that meets the computer's session ending ends the row where Restart takes it up (review S4)
+    expect(ss).toContain('if (sessionEnding()) return patchRec(id, { status: "exited", exitCode: null, remote: { state: "stopped" } });');
   });
 });
 
@@ -115,5 +117,37 @@ describe("after a restart", () => {
 
   it("is on by default in Settings › Terminal", () => {
     expect(readTermSettings().remoteTerms).toBe(true);
+  });
+});
+
+describe("nothing omher makes is typed into a row on another computer (review M1)", () => {
+  /** Each `writePty(` in sessions.ts, by the `const <name> =` it is in. */
+  const writers = () => {
+    const ss = src("./sessions.ts");
+    const out = new Set<string>();
+    for (const m of ss.matchAll(/writePty\(/g)) {
+      const before = ss.slice(0, m.index);
+      const fn = [...before.matchAll(/\n {2}const (\w+) = /g)].pop()?.[1];
+      out.add(fn ?? "?");
+    }
+    return out;
+  };
+  const body = (name: string) => {
+    const ss = src("./sessions.ts");
+    const at = ss.indexOf(`  const ${name} = `);
+    return ss.slice(at, ss.indexOf("\n  };\n", at));
+  };
+
+  it("lists every writer: the person's own keys, and the four that type what omher made, each refusing such a row", () => {
+    // `mount` wires the person's own keys and pastes (term.onData): those are the person's, and go there
+    expect([...writers()].sort()).toEqual(["answerTermAsk", "mount", "typeAllowed", "typeAt", "typeRestore"]);
+    for (const name of ["answerTermAsk", "typeAllowed", "typeAt", "typeRestore"]) expect(body(name), name).toMatch(/isRemote\(/);
+  });
+
+  it("a file dropped or pasted on such a row is not saved and no path is typed", () => {
+    const drop = body("dropOnTerminal");
+    expect(drop).toMatch(/isRemote\(rec\(id\)\)/);
+    // the refusal comes before anything is saved
+    expect(drop.indexOf("isRemote(rec(id))")).toBeLessThan(drop.indexOf("host.saveFile("));
   });
 });

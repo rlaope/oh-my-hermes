@@ -5,6 +5,7 @@ import {
   clearAgentStates,
   DONE_SETTLE_MS,
   hookState,
+  HOOK_LAG_MS,
   ENTER_OPEN_MS,
   needsYou,
   QUIET_CLOSE_MS,
@@ -205,10 +206,30 @@ describe("Claude Code's own hooks (rule 66)", () => {
     expect(run({ hook: hook("permission", 5_000), list: { status: "waiting" }, listAt: NOW - 1_000 })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
   });
 
+  it("a wait ends as soon as anything shows the dialog was met, measured against the relay's late stamp (review M3)", () => {
+    // P1 from the review: the person answered at once, before the relay (started by `sh`, then omher) stamped the event
+    const p1: Partial<StateInput> = { hook: hook("permission", 800), keyAt: NOW - 950, list: { status: "busy" }, listAt: NOW - 3_000, tail: tail({ turn: "open" }, 1_000) };
+    expect(hookState({ now: NOW, working: true, ...p1 })).toBeNull();
+    expect(run({ ...p1, working: true })).toEqual({ state: "working", by: "list" });
+    // a key well before the dialog (typing ahead) is not an answer
+    expect(run({ hook: hook("permission", 800), keyAt: NOW - 800 - HOOK_LAG_MS - 1 })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    // P1b: answered from the card (no key): output that means work after the wait ends it, the spinner of the tool run
+    expect(hookState({ now: NOW, working: true, beating: true, hook: hook("permission", 5_000) })).toBeNull();
+    expect(hookState({ now: NOW, working: false, beating: true, hook: hook("question", 5_000) })).toBeNull();
+    // a progress report alone (OSC 9;4 may hold through a dialog) does not end it
+    expect(run({ hook: hook("permission", 5_000), working: true, beating: false })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+  });
+
+  it("a finished turn is done only while nothing shows work after it (review S2: the person's own Stop hook can block it)", () => {
+    expect(hookState({ now: NOW, working: true, hook: hook("stop", 2_000) })).toBeNull();
+    expect(run({ hook: hook("stop", 2_000), working: true, tail: tail({ turn: "done" }, 60_000) })).toEqual({ state: "working", by: "work" });
+    expect(run({ hook: hook("stop", 2_000), working: false })).toEqual({ state: "done", by: "hook" });
+  });
+
   it("the person's key, an Enter, the screen, background work and an earlier run end the hook's say", () => {
     // a key after the approval opened: they met it; the other sources decide
     expect(hookState({ now: NOW, working: false, hook: hook("permission", 5_000), keyAt: NOW - 1_000 })).toBeNull();
-    expect(run({ hook: hook("permission", 5_000), keyAt: NOW - 6_000 })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    expect(run({ hook: hook("permission", 5_000), keyAt: NOW - 5_000 - HOOK_LAG_MS - 1 })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
     // an Enter after a finished turn is a new prompt
     expect(run({ hook: hook("stop", 5_000), enterAt: NOW - 1_000, tail: tail({ turn: "done" }, 30_000) })).toEqual({ state: "working", by: "enter" });
     // keys while it works do not stop a turn

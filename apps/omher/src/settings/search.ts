@@ -129,6 +129,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "term.osc52", alias: "term.osc52Alias" },
     { title: "term.history", alias: "term.historyAlias" },
     { title: "term.keepHistory", alias: "term.keepHistoryAlias" },
+    { title: "term.keepOnUpdate", alias: "term.keepOnUpdateAlias", when: "mac" },
     { title: "term.undoClose", alias: "term.undoCloseAlias" },
   ],
   agents: [

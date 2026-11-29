@@ -258,7 +258,14 @@ pub fn running_again() {
 /// is a boolean, a number or a checked version string, so the JSON is a safe script literal.
 pub fn page_script() -> String {
     let last = LAST.get().cloned().unwrap_or_default();
-    format!("window.__OMHER_LAST_END__ = {};", serde_json::to_string(&last).unwrap_or_else(|_| "null".into()))
+    // and the TERMINALS rows whose programs kept running across Restart to update (keep.rs, rule 69)
+    format!("window.__OMHER_LAST_END__ = {}; {}", serde_json::to_string(&last).unwrap_or_else(|_| "null".into()), crate::keep::page_script())
+}
+
+/// Whether this omher holds the run lock (the one omher that reads and writes the run mark).
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn holds_lock() -> bool {
+    RUN.lock().unwrap_or_else(|e| e.into_inner()).is_some()
 }
 
 #[cfg(test)]

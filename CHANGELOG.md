@@ -18,6 +18,19 @@ All notable changes will be documented here.
   computers turns it off (on by default). (`docs/OMHER-BOUNDARY.md` rule 70; `apps/omher/src-tauri/src/conv_move.rs`,
   `apps/omher/src/sessions/convMove.ts`)
 
+- **omher: terminals keep running across Restart to update (macOS).** A build, a dev server or an agent mid-turn in a
+  TERMINALS row is still there, with what it printed meanwhile, when the new omher opens: omher hands each row's
+  terminal (its pseudo-terminal descriptor) to a small keeper, its own binary started before the install, which holds
+  it while omher restarts, buffering at most 1 MiB per row and never typing anything, and the new omher takes them
+  back at start-up and attaches each row to its program; nothing is started, continued or asked about for it. The
+  keeper talks only to this user's omher (a folder only you can enter under `~/.omher/keep/`, a one-time token, the
+  peer's user checked, a version number) and ends every program it holds and exits when the new omher does not take
+  them within 90 seconds, when the hand-back fails or is refused, when you log out or shut down, or when it is told to
+  stop. A kept program's exit code is not known afterwards. A quit, a crash, a failed install, Windows and Linux stop
+  terminals as before. Settings › Terminal › Keep running across updates (on by default) turns it off.
+  Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 69;
+  `apps/omher/src-tauri/src/keep.rs`)
+
 - **omher: a link to another computer never shares an ssh connection.** When your own ssh config shares
   connections (`ControlMaster auto`), omher's link to another computer rode or started that shared connection. With
   `ControlPersist` it kept running in the background after omher stopped the link or quit, one more forwarded port
@@ -29,28 +42,31 @@ All notable changes will be documented here.
   rule 31; `apps/omher/src-tauri/src/peers.rs`)
 
 - **omher: a TERMINALS Claude Code says at once when a turn starts, ends or waits for you.** With Settings › Terminal
-  › Claude Code hooks on (the default), on macOS and on Linux outside an AppImage, a Claude Code omher starts gets
-  hooks for five of its own events (a prompt submitted, the turn finished, an approval opened, a sandbox network
-  approval or an MCP question, the session ended) beside your own hooks, which keep running unchanged. Each runs
-  omher's own binary as a relay that reads only the event's name, the conversation id, a permission request's tool
-  name and a notification's type, keeps the latest event per conversation in `~/.omher/hooks/claude/` (owner-only,
-  1 KB a file, 256 files, 24 hours), prints nothing, exits 0 and never approves, blocks or changes anything. The row
-  and Needs you then follow the event within one poll instead of waiting for Claude Code's list or transcript to
-  catch up (a finished turn no longer waits 5 seconds to read as done); a newer reading of either that disagrees wins, and with no event (the switch off, an older Claude Code, hooks off
-  by policy, Windows) everything works as before. Codex gets nothing of this. Ideas from 2rami/kasaterm (MIT), code
-  written fresh. (`docs/OMHER-BOUNDARY.md` rule 66; `apps/omher/src-tauri/src/claude_hooks.rs`)
+  › Claude Code hooks turned on (off by default), on macOS and on Linux outside an AppImage, a Claude Code omher
+  starts gets hooks for five of its own events (a prompt submitted, the turn finished, an approval opened, a sandbox
+  network approval or an MCP question, the session ended) beside your own hooks, which Claude Code's documentation
+  says keep running; `/hooks` in that session shows both. Each runs omher's own binary as a relay that reads only the
+  event's name, the conversation id, a permission request's tool name and a notification's type, keeps the latest
+  event per conversation in `~/.omher/hooks/claude/` (owner-only, 1 KB a file, 256 files, 24 hours), prints nothing,
+  exits 0 and never approves, blocks or changes anything. The row and Needs you then follow the event within one poll
+  instead of waiting for Claude Code's list or transcript to catch up (a finished turn no longer waits 5 seconds to
+  read as done); a newer reading of either that disagrees wins, and with no event (the switch off, an older Claude
+  Code, hooks off by policy, Windows) everything works as before. Codex gets nothing of this. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 66;
+  `apps/omher/src-tauri/src/claude_hooks.rs`)
 
 - **omher: shell integration for zsh, bash and PowerShell.** The zsh, bash or PowerShell omher starts for a
   TERMINALS Shell row or a bottom-panel shell now marks each prompt and each command's exit code (OSC 133) and reports
   its folder (OSC 7), so prompt marks, Cmd+Up / Cmd+Down between prompts, the red mark of a failed command, the row's
   folder and the "shell is ready" check after a restart work without any setup of your own. omher loads a small script
   of its own after your startup files, which load as before and are never written to: for zsh through `ZDOTDIR`, for
-  bash 5 or later through `--posix` and `ENV`, each put back before your own files run, so programs you start see none
-  of it; for PowerShell as `-NoExit -EncodedCommand`, wrapping your own prompt. It sends no command text, and adds no
-  marks when your shell or prompt theme already sends its own. Settings › Terminal › Shell integration turns it off
-  (on by default) for shells started after the change. fish 4.0 and later send their own marks; other shells and
-  macOS's own `/bin/bash` 3.2 start as before. (`docs/OMHER-BOUNDARY.md` rule 67;
-  `apps/omher/src-tauri/src/shell_init.rs`)
+  bash 5.1 or later through `--posix` and `ENV`, each put back before your own files run (the bash is then the same as
+  a plain login bash, history included), so programs you start see none of it; for PowerShell as `-NoExit -Command`
+  with the script in plain text, wrapping your own prompt. It sends no command text, and adds no marks when your shell
+  or prompt theme already sends its own. Settings › Terminal › Shell integration turns it off (on by default on macOS
+  and Linux, off on Windows until it has been shown to work there) for shells started after the change. fish 4.0 and
+  later send their own marks; other shells and macOS's own `/bin/bash` 3.2 start as before. (`docs/OMHER-BOUNDARY.md`
+  rule 67; `apps/omher/src-tauri/src/shell_init.rs`)
 
 - **omher: a terminal on another computer.** The TERMINALS `+` menu offers "On <computer>" for each connected Remote
   machine (and, when omher runs on a server, for that server). The row is your own `ssh` there, with your key, inside a

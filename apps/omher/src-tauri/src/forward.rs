@@ -681,6 +681,9 @@ impl Forwards {
     #[cfg(test)]
     fn set_program(&self, p: &std::path::Path) {
         *self.program.lock().unwrap() = p.as_os_str().to_owned();
+        // a stand-in that answers gets a wait a loaded machine meets; the one test about the look timing out shortens
+        // it again for a stand-in that blocks for certain
+        self.config_wait.store(60_000, Ordering::SeqCst);
     }
 
     #[cfg(test)]

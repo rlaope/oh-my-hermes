@@ -39,7 +39,7 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::peers::{sh_quote, valid_host, valid_port};
-use crate::rterm::{config_refusal, look_args, NO_TMUX, SESSION_PREFIX, TMUX_DIRS};
+use crate::rterm::{NO_TMUX, SESSION_PREFIX, TMUX_DIRS};
 
 /// The largest conversation file that is moved (kasaterm's own cap for one transcript, 512 MiB).
 pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
@@ -183,7 +183,7 @@ pub fn resume_inner(cwd: &str, id: &str) -> Option<String> {
 /// `-A`, a session that is still there (a dropped connection, an omher restart) is attached to and nothing runs again.
 pub fn start_command(link: &str, cwd: &str, id: &str) -> Option<String> {
     let inner = resume_inner(cwd, id)?;
-    let tmux = format!("tmux new-session -A -s {SESSION_PREFIX}{link} {}", sh_quote(&format!("sh -c {}", sh_quote(&inner))));
+    let tmux = format!("exec tmux new-session -A -s {SESSION_PREFIX}{link} {}", sh_quote(&format!("sh -c {}", sh_quote(&inner))));
     crate::rterm::script(link, &tmux).map(|s| format!("sh -c {}", sh_quote(&s)))
 }
 
@@ -369,14 +369,12 @@ pub struct Checked {
     pub there: String,
 }
 
-/// The look, then `ssh` with `script`'s argv: its exit code, what it printed (at most [`OUT_MAX`]) and its last error
-/// line. `stdin`: the file streamed to it, else nothing.
+/// rule 68's look (`rterm::looked`: refused for what it names; the later options added when this `ssh` knows them and
+/// the very words looked at again), then `ssh` with `script`'s argv: its exit code, what it printed (at most
+/// [`OUT_MAX`]) and its last error line. `stdin`: the file streamed to it, else nothing.
 fn run(program: &OsStr, host: &str, port: Option<u16>, script: &str, stdin: Option<File>, wait: Duration) -> Result<(Option<i32>, String, String), String> {
     let args = ssh_args(host, port, script).ok_or("not a host omher can use")?;
-    let config = crate::forward::read_config(program, &look_args(&args), crate::rterm::LOOK_WAIT.min(wait))?;
-    if let Some(why) = config_refusal(&config) {
-        return Err(why);
-    }
+    let args = crate::rterm::looked(program, args, crate::rterm::LOOK_WAIT.min(wait))?;
     run_ssh(program, &args, stdin, wait)
 }
 
@@ -528,11 +526,7 @@ pub fn prepare(program: &OsStr, home: &Path, remote_active: bool, on: &str, link
     }
     let (host, port) = crate::rterm::target(home, remote_active, on)?;
     let args = start_args(&host, port, link, cwd, id).ok_or("not a conversation omher can continue there")?;
-    let config = crate::forward::read_config(program, &look_args(&args), wait)?;
-    if let Some(why) = config_refusal(&config) {
-        return Err(why);
-    }
-    Ok(args)
+    crate::rterm::looked(program, args, wait)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -629,7 +623,7 @@ ln -- \"$t\" \"$f\" 2>/dev/null || { rm -f -- \"$t\"; if [ -e \"$f\" ]; then exi
 cd -- '/srv/a'\"'\"'b c' || exit 1; claude --resume 0c649483-6cfb-4dc5-8299-a8c1a9ef4be0; exec \"${SHELL:-/bin/sh}\" -l"
         );
         let cmd = start_command(LINK, "/Users/demo/web-app", ID).unwrap();
-        let want_tmux = format!("tmux new-session -A -s omher-{LINK} {}", sh_quote(&format!("sh -c {}", sh_quote(&resume_inner("/Users/demo/web-app", ID).unwrap()))));
+        let want_tmux = format!("exec tmux new-session -A -s omher-{LINK} {}", sh_quote(&format!("sh -c {}", sh_quote(&resume_inner("/Users/demo/web-app", ID).unwrap()))));
         assert_eq!(cmd, format!("sh -c {}", sh_quote(&crate::rterm::script(LINK, &want_tmux).unwrap())));
         assert!(cmd.starts_with("sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux >/dev/null 2>&1 || exit 97; exec tmux new-session -A -s omher-abcd2345wx "));
         assert_eq!(start_command("nope", "/Users/demo", ID), None);
@@ -898,8 +892,9 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         let c = check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap();
         assert_eq!(c, Checked { cwd: r.cwd(), bytes: std::fs::metadata(r.here()).unwrap().len(), here: "2.1.332".into(), there: "2.1.400".into() });
         assert!(r.files_there().is_empty(), "{:?}", r.files_there());
-        // the look ran with every word of the ssh that followed
-        assert_eq!(r.runs("g"), 1);
+        // the look ran with every word of the ssh that followed: this stand-in knows the later options, so a second
+        // look runs with them added, as rule 68's start does
+        assert_eq!(r.runs("g"), 2);
         assert_eq!(r.runs("run"), 1);
         let _ = std::fs::remove_dir_all(&r.dir);
     }
@@ -1021,8 +1016,8 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
     fn the_rows_start_runs_the_look_with_every_word_and_its_tmux_command_resumes_here() {
         let r = rig("start", "2.1.332");
         let args = prepare(r.prog.as_os_str(), &r.home, false, "mini", LINK, &r.cwd(), ID, crate::rterm::LOOK_WAIT).unwrap();
-        assert_eq!(args, start_args("demo@mini", None, LINK, &r.cwd(), ID).unwrap());
-        assert_eq!(r.runs("g"), 1);
+        assert_eq!(args, crate::rterm::with_later(&start_args("demo@mini", None, LINK, &r.cwd(), ID).unwrap()));
+        assert_eq!(r.runs("g"), 2);
         assert_eq!(r.runs("run"), 0);
         assert!(prepare(r.prog.as_os_str(), &r.home, false, "lf", LINK, &r.cwd(), ID, crate::rterm::LOOK_WAIT).unwrap_err().contains("LocalForward"));
         assert!(prepare(r.prog.as_os_str(), &r.home, false, "mini", LINK, "relative", ID, crate::rterm::LOOK_WAIT).is_err());

@@ -838,6 +838,7 @@ mod tests {
         ("forward.rs", "read_config", Site::Gated),
         ("forward.rs", "spawn_forward", Site::Gated),
         ("hermes_auth.rs", "open", Site::Gated),
+        ("keep.rs", "start", Site::Gated),
         ("lib.rs", "open_media", Site::Gated),
         ("lib.rs", "system_open_url", Site::Gated),
         ("peers.rs", "spawn_ssh", Site::Gated),

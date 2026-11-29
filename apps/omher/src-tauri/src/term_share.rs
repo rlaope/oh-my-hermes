@@ -45,11 +45,12 @@ pub const STATES: [&str; 5] = ["working", "news", "waiting", "done", "ended"];
 /// What may have come of a request (termShare.ts `RequestNote`).
 pub const OUTCOMES: [&str; 5] = ["waiting", "typed", "pasted", "denied", "refused"];
 /// The reason codes a request's outcome may carry (termDeliver.ts Hold, Refusal and Withheld; `person`: its card waits
-/// for an answer; `too_many`, `duplicate`: no card was shown). The person typing, a draft and an open composition are
-/// one code, `in_use`: what the person does in the terminal is not told apart.
-pub const REASONS: [&str; 22] = [
+/// for an answer; `too_many`, `duplicate`, `ssh`: no card was shown, `ssh` for a row on another computer, rule 68). The
+/// person typing, a draft and an open composition are one code, `in_use`: what the person does in the terminal is not
+/// told apart.
+pub const REASONS: [&str; 23] = [
     "", "person", "closed", "in_use", "dialog", "working", "taking", "nobox", "queued", "limited", "signedout", "changed", "multiline", "gone", "too_many", "duplicate",
-    "no_echo", "input", "hold_cap", "write_failed", "front", "other",
+    "no_echo", "input", "hold_cap", "write_failed", "front", "other", "ssh",
 ];
 /// Characters a request id may have (the tool names its files `<ms>-<hex>`).
 pub const REQUEST_ID_MAX: usize = 64;
@@ -507,6 +508,9 @@ mod tests {
         let mut keys: Vec<&str> = got["last_request"].as_object().unwrap().keys().map(String::as_str).collect();
         keys.sort();
         assert_eq!(keys, ["at", "id", "outcome", "reason"]);
+        // a request for a TERMINALS row on another computer is refused with `ssh` (rule 68): the bot learns it
+        s.request = Some(note("r2", "refused", "ssh"));
+        assert_eq!(status_file("abcdefgh23", &s, h, 1).unwrap().last_request.map(|r| r.reason), Some("ssh".into()));
         // every outcome and reason the page sends is kept
         for o in OUTCOMES {
             for r in REASONS {

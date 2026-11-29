@@ -77,6 +77,9 @@ describe("Continue on another computer (rule 70)", () => {
     // Move asks the row's state again, holds one move at a time, and hands the shell the row's terminal to stop
     expect(ss).toContain("const busy = busyState(agentStateOf(id));");
     expect(ss).toContain("if (moving) return tr(\"cmove.oneAtATime\");");
+    // none starts while omher quits or restarts to update (rules 36 and 69), and a row being moved is not kept
+    expect(ss).toContain('if (sessionEnding()) return tr("cmove.ending");');
+    expect(ss).toContain("if (!t || t.hostId === null || t.closed || t.held || r.status !== \"running\" || !isLinkId(r.linkId)) continue;");
     expect(ss).toContain("sent = await host.moveSend(on, r.agentSession, accountOf(r), pty);");
     // a failure leaves the row here ended (Restart continues it here); success closes it and opens the row there
     expect(ss).toContain('if (rec(id)) patchRec(id, { status: "exited", exitCode: null, error: tr("cmove.failedHere", { why }) });');

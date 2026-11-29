@@ -521,8 +521,8 @@ export function termEnd(o: {
 }
 
 /** The mark a TERMINALS row shows: the foreground CLI when one is known, else the session's own agent, else null
- *  (the shell icon). */
-export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent">): string | null => rec.fgAgent ?? (isShell(rec.agent) ? null : rec.agent);
+ *  (the shell icon). A row on another computer is a plain terminal: no CLI's mark or keys (rule 68). */
+export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent">): string | null => rec.fgAgent ?? (isShell(rec.agent) || rec.agent === RTERM ? null : rec.agent);
 
 /** A terminal's name when nothing named it (the person, the agent's own title): the foreground CLI's label (a Shell
  *  running grok reads "Grok"), else its agent's, else "Shell". */
