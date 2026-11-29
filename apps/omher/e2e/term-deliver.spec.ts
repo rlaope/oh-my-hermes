@@ -159,3 +159,90 @@ test("a prompt longer than its card must be read to its end before Allow", async
   await expect(second.getByRole("button", { name: "Allow once" })).toBeEnabled();
   await expect(second.getByTestId("term-share-prompt")).toContainText("other 40");
 });
+
+/** A Shell row with its prompt drawn, its pty and its link id, once its status file is written. */
+async function shellRow(page: Page): Promise<{ id: string; pty: number; link: string }> {
+  const id = (await page.evaluate(() => (window as unknown as W).__omherSessions.startTerminal("shell", "/home/you/code/web-app")))!;
+  await expect(term(page, id).locator(".xterm-rows")).toContainText("login shell in");
+  await expect.poll(() => page.evaluate((i) => (window as unknown as W).__omherSessions.ptyOf(i), id)).not.toBeNull();
+  const pty = (await page.evaluate((i) => (window as unknown as W).__omherSessions.ptyOf(i), id))!;
+  const link = (await page.evaluate((i) => (window as unknown as W).__omherSessions.linkOf(i), id))!.slice(-10);
+  await expect.poll(() => page.evaluate(() => Object.keys((window as unknown as W).__omherShareFiles ?? {}))).toContain(link);
+  return { id, pty, link };
+}
+const shellBusy = (page: Page, on: boolean) => page.evaluate((v) => ((window as unknown as { __omherMockShellBusy?: boolean }).__omherMockShellBusy = v), on);
+
+test("a Shell row's prompt goes only to the shell's own prompt: with ssh, psql or python in front it is refused (M1)", async ({ page }) => {
+  await openApp(page);
+  const s = await shellRow(page);
+  const before = (await writes(page, s.pty)).length;
+  await ask(page, s.link, "git pull && make deploy", "r-ssh");
+  const card = page.getByTestId("term-share-card");
+  await expect(card).toHaveCount(1);
+  // the person runs `ssh prod` there before Allow: the shell is no longer what is in front
+  await shellBusy(page, true);
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card.getByTestId("term-share-outcome")).toHaveAttribute("data-why", "other");
+  await page.waitForTimeout(800);
+  expect((await writes(page, s.pty)).slice(before)).toEqual([]);
+  await expect.poll(() => note(page, s.link)).toMatchObject({ id: "r-ssh", outcome: "refused", reason: "other" });
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  // a request raised while the watcher saw another program in front is refused even once the shell is alone again
+  await page.evaluate((p) => (window as unknown as { __omherEmitSessionFg(e: object): void }).__omherEmitSessionFg({ id: p, agent: null, other: true }), s.pty);
+  await ask(page, s.link, "make deploy", "r-psql");
+  await expect(card).toHaveCount(1);
+  await page.evaluate((p) => (window as unknown as { __omherEmitSessionFg(e: object): void }).__omherEmitSessionFg({ id: p, agent: null, other: false }), s.pty);
+  await shellBusy(page, false);
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card.getByTestId("term-share-outcome")).toHaveAttribute("data-why", "other");
+  expect((await writes(page, s.pty)).slice(before)).toEqual([]);
+  await card.getByRole("button", { name: "Dismiss" }).click();
+  // the shell alone in front, then and now: typed, its Enter its own write
+  await ask(page, s.link, "git status", "r-ok");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect.poll(async () => (await writes(page, s.pty)).slice(before)).toEqual(["git status", "\r"]);
+  await expect.poll(() => note(page, s.link)).toMatchObject({ id: "r-ok", outcome: "typed" });
+});
+
+test("a dialog that comes up before the echo: no Enter, and the keys the person typed meanwhile are dropped, never sent into it (M4)", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await out(page, a.pty, `\x1b[2J\x1b[H${IDLE}`);
+  const before = (await writes(page, a.pty)).length;
+  await page.evaluate(() => ((window as unknown as { __omherMockNoEcho?: boolean }).__omherMockNoEcho = true));
+  await ask(page, a.link, "explain the failing test", "r-4");
+  const card = page.getByTestId("term-share-card");
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[200~explain the failing test\x1b[201~"]);
+  // the person adds to it and presses Enter: held
+  await term(page, a.id).locator(".xterm-helper-textarea").focus();
+  await page.keyboard.type(" too");
+  await page.keyboard.press("Enter");
+  // a permission dialog comes up before the paste was seen
+  await out(page, a.pty, `\x1b[2J\x1b[H${DIALOG}`);
+  await expect(card.getByTestId("term-share-outcome")).toHaveAttribute("data-why", "dialog");
+  await expect(card.getByTestId("term-share-outcome")).toContainText("Your keys typed meanwhile were not sent.");
+  await page.waitForTimeout(800);
+  // not " too\r": its Enter would have picked the dialog's option under the cursor
+  expect((await writes(page, a.pty)).slice(before)).toEqual(["\x1b[200~explain the failing test\x1b[201~"]);
+  await expect.poll(() => note(page, a.link)).toMatchObject({ id: "r-4", outcome: "pasted", reason: "dialog" });
+});
+
+test("a Claude Code row whose conversation changed in place (/clear) since the request came: refused (S3)", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await out(page, a.pty, `\x1b[2J\x1b[H${IDLE}`);
+  const before = (await writes(page, a.pty)).length;
+  await ask(page, a.link, "continue with the plan", "r-5");
+  const card = page.getByTestId("term-share-card");
+  await expect(card).toHaveCount(1);
+  // `/clear`: the same program and run, another conversation, as its own record of itself says
+  await page.evaluate((p) => {
+    const w = window as unknown as { __omherMockFgOwn?: Record<number, string> };
+    (w.__omherMockFgOwn ??= {})[p] = "0b7c3e5e-1d2f-4a6b-9c8d-7e6f5a4b3c2d";
+  }, a.pty);
+  await card.getByRole("button", { name: "Allow once" }).click();
+  await expect(card.getByTestId("term-share-outcome")).toHaveAttribute("data-why", "changed");
+  await page.waitForTimeout(500);
+  expect((await writes(page, a.pty)).slice(before)).toEqual([]);
+});

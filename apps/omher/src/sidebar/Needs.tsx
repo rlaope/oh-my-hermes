@@ -87,6 +87,11 @@ function TermAskActs({ x }: { x: TermAsk }) {
           {x.context.slice(-3).join("\n")}
         </span>
       )}
+      {x.unsent && (
+        <span className="needs-ctx" role="status" data-testid="needs-term-unsent">
+          {t("needs.termNotSent")}
+        </span>
+      )}
       {m.options.map((o, i) => (
         <button
           key={o.n}

@@ -63,6 +63,7 @@ function ShareCard({ r, title, live, first }: { r: PendingRequest; title: string
       {d?.phase === "done" && d.outcome !== "typed" && (
         <span className="card-err" role="status" data-testid="term-share-outcome" data-outcome={d.outcome} data-why={d.why}>
           {t(`tshare.${d.outcome}.${d.why}` as Key)}
+          {d.outcome === "pasted" && d.dropped && ` ${t("tshare.keysDropped")}`}
         </span>
       )}
       <div className="card-acts">

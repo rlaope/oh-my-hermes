@@ -211,9 +211,10 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     {
       // no delivery while the session ends: the program is about to be stopped (sessionEnd.ts)
       look: (id) => lookWhileEnding(sessions().deliverLook(id), sessionEnding()),
-      paste: (id, prompt) => sessions().typeAllowed(id, "paste", cleanPrompt(prompt)),
-      enter: async (id) => (await sessions().typeAllowed(id, "enter")) !== null,
-      release: (id) => void sessions().typeAllowed(id, "release"),
+      front: (id) => sessions().deliverFront(id),
+      paste: async (id, prompt) => (await sessions().typeAllowed(id, "paste", cleanPrompt(prompt))).rev,
+      enter: async (id) => sessions().typeAllowed(id, "enter").then((r) => ({ ok: r.rev !== null, dropped: r.dropped })),
+      release: async (id, how) => (await sessions().typeAllowed(id, how)).dropped,
       ...clock,
     },
     (key, st) => {
@@ -277,11 +278,25 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
         continue;
       }
       const bound = sessions().deliverLook(rec.id)?.front ?? { agent: rec.agent, run: -1 };
-      pending = [...pending, { ...r, prompt, key: `rq${++seq}`, sessionId: rec.id, bound }];
+      const key = `rq${++seq}`;
+      pending = [...pending, { ...r, prompt, key, sessionId: rec.id, bound }];
       note(r.link, r.id, "waiting", "person");
       added = true;
+      // a conversation omher did not know yet (a CLI that came to the front in the last seconds): asked now, so the
+      // request is bound to the one in front when it came
+      if (!bound.conv && bound.agent !== "shell") void fillConv(key, rec.id, bound);
     }
     if (added) emit();
+  };
+
+  /** Request `key`'s binding gets the conversation its CLI holds now, if it is still that program and the request
+   *  was not answered yet. */
+  const fillConv = async (key: string, id: string, bound: Front) => {
+    const f = await sessions().deliverFront(id).catch(() => null);
+    const p = pending.find((x) => x.key === key);
+    const now = sessions().deliverLook(id)?.front;
+    if (!p || p.deliver || !f?.conv || !now || now.agent !== bound.agent || now.run !== bound.run) return;
+    pending = pending.map((x) => (x.key === key ? { ...x, bound: { ...x.bound, conv: f.conv! } } : x));
   };
 
   const poll = async () => {

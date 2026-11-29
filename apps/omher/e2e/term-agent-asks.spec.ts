@@ -154,13 +154,18 @@ const cardKey = (page: Page, id: string) =>
     const m = (await import("/src/sessions/termAsks.ts" as string)) as { termAsks(): { session: string; menu?: { key: string } | null }[] };
     return m.termAsks().find((a) => a.session === i)?.menu?.key ?? null;
   }, id);
+/** The recorded dialog's menu as the mock program moves it: options on rows 21, 22, 24 and 25 (the second wraps), the mark in column 2, on option
+ *  `at`; arrow keys in the normal cursor mode (Claude Code's recording does not set application cursor keys). */
+const menuAt = (page: Page, pty: number, at: number) =>
+  page.evaluate(([p, a]) => (window as unknown as { __omherMockMenu(p: number, m: { rows: number[]; col: number; at: number; app: boolean } | null): void }).__omherMockMenu(p as number, { rows: [21, 22, 24, 25], col: 2, at: a as number, app: false }), [pty, at] as const);
 const answer = (page: Page, id: string, key: string, pick: number | "dismiss") =>
   page.evaluate(([i, k, p, n]) => (window as unknown as Record<string, Answer>)[n as string].answerTermAsk(i as string, k as string, p as number | "dismiss"), [id, key, pick, sessions] as const);
 
-test("the card answers a recorded dialog: its options, the arrow keys to the one clicked, then Enter", async ({ page }) => {
+test("the card answers a recorded dialog: its options, the arrow keys to the one clicked, each seen to move the cursor, then Enter", async ({ page }) => {
   await openApp(page);
   const a = await claudeRow(page);
   await showDialog(page, a.pty);
+  await menuAt(page, a.pty, 0);
   await page.getByTestId("needs-strip").click();
   const acts = page.getByTestId("needs-term-acts");
   await expect(acts.getByTestId("needs-term-context")).toContainText("touch probe.txt");
@@ -174,8 +179,35 @@ test("the card answers a recorded dialog: its options, the arrow keys to the one
   await expect(acts.getByTestId("needs-term-dismiss")).toBeVisible();
   const before = (await writes(page, a.pty)).length;
   await opts.nth(3).click();
-  // from "1. Yes" (the cursor) down three rows to "4. No", then Enter as its own write: never a digit
-  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B\x1b[B\x1b[B", "\r"]);
+  // from "1. Yes" (the cursor) down three rows to "4. No", one arrow key per write, each seen to move the mark, then
+  // Enter as its own write: never a digit
+  await expect.poll(async () => (await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B", "\x1b[B", "\x1b[B", "\r"]);
+  await expect(term(page, a.id).locator(".xterm-rows")).toContainText("❯ 4. No");
+});
+
+test("arrow keys the program did not take (dropped, merged, or another cursor mode): no Enter, and the card says the answer was not sent", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page);
+  await showDialog(page, a.pty);
+  // the program reads application cursor keys only: the normal-mode arrow the card sends does not move its mark
+  await page.evaluate((p) => (window as unknown as { __omherMockMenu(p: number, m: { rows: number[]; col: number; at: number; app: boolean }): void }).__omherMockMenu(p, { rows: [21, 22, 24, 25], col: 2, at: 0, app: true }), a.pty);
+  await page.getByTestId("needs-strip").click();
+  await expect(page.getByTestId("needs-term-opt")).toHaveCount(4);
+  const before = (await writes(page, a.pty)).length;
+  await page.getByTestId("needs-term-opt").nth(3).click();
+  await expect(page.getByTestId("needs-term-unsent")).toBeVisible();
+  await expect(page.getByTestId("needs-term-unsent")).toContainText("Not sent");
+  await page.waitForTimeout(800);
+  // the first arrow key, then nothing: never Enter while the cursor is on "1. Yes"
+  expect((await writes(page, a.pty)).slice(before)).toEqual(["\x1b[B"]);
+  // the same with a program that never moves its mark (no menu the mock follows)
+  await page.evaluate((p) => (window as unknown as { __omherMockMenu(p: number, m: null): void }).__omherMockMenu(p, null), a.pty);
+  await page.waitForTimeout(1300);
+  const n = (await writes(page, a.pty)).length;
+  await page.getByTestId("needs-term-opt").nth(3).click();
+  await page.waitForTimeout(800);
+  expect((await writes(page, a.pty)).slice(n)).toEqual(["\x1b[B"]);
+  expect((await writes(page, a.pty)).slice(before)).not.toContain("\r");
 });
 
 test("1, 2, 3 on the entry answer as a click does; Dismiss sends Esc", async ({ page }) => {
@@ -211,6 +243,7 @@ test("a menu that changed since the card read it is not answered, and the card r
   const before = (await writes(page, a.pty)).length;
   // the person moved the cursor in the terminal: "❯" is now on row 2
   await out(page, a.pty, "\x1b[21;2H \x1b[22;2H❯");
+  await menuAt(page, a.pty, 1);
   expect(await answer(page, a.id, key, 3)).toBe(false);
   expect((await writes(page, a.pty)).slice(before)).toEqual([]);
   await expect(page.getByTestId("needs-term-opt").nth(1)).toHaveClass(/\bcur\b/);

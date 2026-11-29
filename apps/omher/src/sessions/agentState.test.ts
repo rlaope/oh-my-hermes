@@ -9,6 +9,8 @@ import {
   QUIET_CLOSE_MS,
   resolveAgentState,
   startAgentStatePoll,
+  ASK_STALE_MS,
+  ASK_TIMEOUT_MS,
   stateLine,
   waitOf,
   type AgentState,
@@ -243,6 +245,75 @@ describe("the poll", () => {
       ["a", null],
     ]);
     expect(agentStateOf("a")).toBeUndefined();
+    stop();
+  });
+
+  it("a reply that never comes does not stop the poll, and no second ask goes out while one is out (S1)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    let asks = 0;
+    const changes: [string, string | null][] = [];
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [{ id: "a", pty: 7, agent: "codex" }],
+        // the shell never answers the first ask
+        ask: () => (++asks === 1 ? new Promise<ShellFacts[]>(() => undefined) : Promise.resolve([{ pty: 7, tail: { turn: "open", changedAt: Date.now() } }])),
+        listOk: () => false,
+        local: () => ({ working: false, screen: "approve" }),
+        changed: (id, s) => changes.push([id, s ? `${s.state}:${s.by}` : null]),
+        model: () => undefined,
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(1_000 + ASK_TIMEOUT_MS);
+    // the poll went on without the answer: the screen's dialog is the row's state
+    expect(changes).toEqual([["a", "waiting:screen"]]);
+    expect(asks).toBe(1);
+    await vi.advanceTimersByTimeAsync(5_000);
+    // still out: not asked again yet
+    expect(asks).toBe(1);
+    // an ask out longer than ASK_STALE_MS is given up: the next tick asks again
+    await vi.advanceTimersByTimeAsync(ASK_STALE_MS);
+    expect(asks).toBeGreaterThan(1);
+    stop();
+  });
+
+  it("Claude Code's list is asked less often while its answer stays the same and the row is quiet, at once again on activity, and not while the screen shows a dialog (S5)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const listed: number[] = [];
+    let stirred = 0;
+    let screen: "approve" | null = null;
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [{ id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555" }],
+        ask: async (a) => {
+          if (a[0]!.list) listed.push(Date.now() - NOW);
+          return [{ pty: 7, ...(a[0]!.list ? { status: "idle" as const } : {}) }];
+        },
+        listOk: () => true,
+        local: () => ({ working: false, screen }),
+        activity: () => stirred,
+        changed: () => undefined,
+        model: () => undefined,
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(62_000);
+    // 4 s, then twice as long each time the answer was the same with nothing happening in the row
+    expect(listed).toEqual([1_000, 5_000, 13_000, 29_000, 61_000]);
+    // the row prints or the person types: asked again once 4 s passed since the last
+    stirred = NOW + 62_500;
+    await vi.advanceTimersByTimeAsync(4_000);
+    expect(listed.at(-1)).toBe(65_000);
+    // the idle state was kept from the list between asks (not lost on the ticks that did not ask)
+    expect(agentStateOf("a")?.by).toBe("list");
+    // a dialog on screen decides: the list is not run for it
+    screen = "approve";
+    stirred = NOW + 70_000;
+    const n = listed.length;
+    await vi.advanceTimersByTimeAsync(10_000);
+    expect(listed.length).toBe(n);
     stop();
   });
 });

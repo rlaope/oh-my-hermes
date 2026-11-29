@@ -8,8 +8,9 @@ All notable changes will be documented here.
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow
   the CLI's own words: Claude Code's list of its sessions (`claude agents --json`, read-only, at most once per Claude
-  home every 4 s, only while such a row runs) and the end of the conversation file the row holds (read only when it
-  changed). The row is working (the spinner), waiting for an approval or an answer (the amber needs-you mark, and the
+  home every 4 s and less often while a row stays quiet, only while such a row runs; one that hangs is stopped with
+  everything it started after 3 s and never holds up the other rows) and the end of the conversation file the row
+  holds (read only when it changed). The row is working (the spinner), waiting for an approval or an answer (the amber needs-you mark, and the
   wait joins Needs you even when the dialog cannot be read off the screen), done (the quiet green check), limited
   ("Limited until Nov 30 at 5pm" on its second line, the reset time kept), signed out ("Signed out: sign in again")
   or stopped on an error (the CLI's own words). The screen's dialogs still decide where the CLI says nothing, and
@@ -46,11 +47,14 @@ All notable changes will be documented here.
 - **omher: answer a terminal agent's dialog from Needs you.** When Claude Code or Codex in a TERMINALS row stops on
   a permission dialog or a numbered question, its Needs-you entry now shows the dialog's title, what it is about (the
   command or file) and its options. Click an option, or press 1, 2 or 3 with the entry focused, and omher moves the
-  agent's cursor to it with the arrow keys and presses Enter a moment later, only if the dialog on screen is still the
-  one the entry showed with its cursor where it was; otherwise nothing is sent and the entry shows what is there now.
-  Dismiss presses Esc where the dialog offers it. Options that would change the agent's own rules ("always allow",
-  "don't ask again", switching to auto mode) or that need you to type are shown but answered in the terminal. A second
-  click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md`
+  agent's cursor to it with the arrow keys, one at a time and each only once the screen shows the cursor move, and
+  presses Enter only while the dialog on screen is still the one the entry showed with its cursor on your choice; if
+  the dialog changed first nothing is sent and the entry shows what is there now, and if a key did not land the entry
+  says the answer was not sent. Dismiss presses Esc where the dialog offers it. Only a plain yes, no, proceed or cancel
+  (or a question's plain choices) is answered from the entry: options that would change the agent's own rules or mode
+  ("always allow", "don't ask again", auto-accepting edits, "for this conversation", switching to auto mode) or that
+  need you to type are shown but answered in the terminal, and a dialog with any of them, such as Claude Code's
+  plan-mode exit, counts as an approval. A second click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md`
   rule 11; `apps/omher/src/sessions/term/screenAsk.ts`, `apps/omher/src/sidebar/Needs.tsx`)
 
 - **omher: a bot's allowed prompt lands where it was meant to, or does not land and says why.** Allow once on a
@@ -59,11 +63,14 @@ All notable changes will be documented here.
   your own sentence, a shell after the agent quit, or a turn still running. Now the prompt waits until the terminal is
   ready, and the card says why it waits: a dialog or menu is on screen, the agent is working or still taking the last
   prompt, you typed in the last 3 seconds, you are composing text, or the input box is not empty. It goes only into the
-  program the request was raised for; if that program has gone (the agent quit to its shell, another one started) the
-  card says so and nothing is typed. The prompt is pasted alone, and Enter follows as its own keystroke only once the
-  paste shows in the input box; if it never shows, or the terminal changed in between, Enter is not pressed and the
-  card says the prompt was pasted but not submitted. Keys you type between the paste and the Enter wait and follow it,
-  in order. A prompt of several lines is refused where the program has bracketed paste off rather than run line by
+  program the request was raised for; if that program has gone (the agent quit to its shell, another one started, it
+  moved to another conversation) the card says so and nothing is typed. In a Shell row it goes only to the shell's own
+  prompt: while `ssh`, `psql`, `python` or any other command runs in front it is refused. The prompt is pasted alone,
+  and Enter follows as its own keystroke only once the paste shows in the input box (text that was on screen before
+  does not count); if it never shows, or the terminal changed in between, Enter is not pressed and the card says the
+  prompt was pasted but not submitted. Keys you type between the paste and the Enter wait and follow it, in order;
+  when the prompt is not submitted they are never sent into a dialog or another program that came up meanwhile, and
+  the card says so. A prompt of several lines is refused where the program has bracketed paste off rather than run line by
   line. Send now types it without waiting for the agent's turn or your typing to end, never past a dialog. A long prompt
   must be read to its end before Allow can be pressed, a terminal holds at most three waiting requests, and one the
   same as a waiting one is not shown twice. The bot's status file now says what came of its last request (waiting,

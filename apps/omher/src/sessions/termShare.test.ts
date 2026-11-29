@@ -54,12 +54,12 @@ function world(list: SessionRec[], o: { canType?: boolean } = {}) {
   let shown = "";
   const c = clock();
   const typeAllowed = vi.fn(async (id: string, part: string, text = "") => {
-    if (!io.canType) return null;
+    if (!io.canType) return { rev: null, dropped: false };
     if (part === "paste") {
       typed.push({ id, text });
       shown = text;
     }
-    return 0;
+    return { rev: 0, dropped: false };
   });
   const sessions = {
     getState: () => st,
@@ -80,6 +80,8 @@ function world(list: SessionRec[], o: { canType?: boolean } = {}) {
             screen: () => ({ dialog: io.dialog, box: null, shown }),
           }
         : null,
+    // a fresh look at the front: the shell alone in front
+    deliverFront: async () => (io.canType ? { other: false } : null),
     canType: () => io.canType,
   } as unknown as ReturnType<typeof getSessions>;
   const share = createTermShare(host, () => sessions, c);
