@@ -331,3 +331,41 @@ test("the End card keeps the keyboard: Esc after an error closes it and the row 
   // the row stays
   await expect(row).toHaveCount(1);
 });
+
+test("the countdown of an 8-second wait is smaller 3 seconds later (review probe E3)", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermExit = { mini: 255 }));
+  await typeLine(page, "after 10 exit 255");
+  await expect(row.getByTestId("term-line")).toContainText("try 4", { timeout: 15_000 });
+  const n = async () => Number(/Reconnecting in (\d+) s · try 4/.exec((await row.getByTestId("term-line").textContent()) ?? "")?.[1]);
+  const first = await n();
+  await page.waitForTimeout(3000);
+  expect(await n()).toBeLessThan(first);
+});
+
+test("a click outside the End card closes it without pulling the keyboard back to the row", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  await row.click({ button: "right" });
+  await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
+  await expect(page.getByTestId("rterm-end-cancel")).toBeFocused();
+  // a modal above it that keeps the focus where it is on a press (no focus trap of its own): its press closes the card,
+  // and the keyboard is not pulled to the row behind that modal
+  await page.evaluate(() => {
+    const d = document.createElement("div");
+    d.setAttribute("role", "dialog");
+    d.setAttribute("aria-modal", "true");
+    d.dataset.testid = "probe-modal";
+    d.style.cssText = "position:fixed;left:40%;top:40%;width:200px;height:120px;z-index:99999;background:#888";
+    d.addEventListener("mousedown", (e) => e.preventDefault());
+    document.body.appendChild(d);
+  });
+  await page.getByTestId("probe-modal").click();
+  await expect(page.getByTestId("rterm-end-confirm")).toHaveCount(0);
+  await expect(row.locator(".ss-open")).not.toBeFocused();
+});

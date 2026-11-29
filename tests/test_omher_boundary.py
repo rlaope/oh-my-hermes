@@ -3739,12 +3739,16 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # (`typeAllowed`: its paste, and its Enter and the person's held keys through the key hold it makes), and a
         # Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY (the agent host, or the
         # Shell row's login-shell host); each through `writePty`, which records it for the input trace (rule 65)
-        self.assertEqual(len(re.findall(r"writePty\(t{1,2}\.io, ", self.ui)), 6)
+        # the person's own keys write through `writePty`; everything omher itself types goes through `omherTypes`,
+        # which refuses a row on another computer (rule 68) and then calls `writePty`
+        self.assertEqual(len(re.findall(r"writePty\(t{1,2}\.io, ", self.ui)), 1)
+        self.assertEqual(self.ui.count("return writePty(io, pty, data, traceOf(id, by));"), 1)
+        self.assertEqual(len(re.findall(r"omherTypes\(id, t\.io, ", self.ui)), 5)
         self.assertNotIn("io.write(", self.ui)
         # (rule 11) the keys that answer a terminal agent's dialog on the person's click on its Needs-you card: one
         # writer, arrow keys (menuKeys), Enter or Esc, after the screen is read again and only for the same menu
         answer = self.ui.split("const answerTermAsk = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(answer.count('writePty(t.io, pty, d, traceOf(id, "answer"))'), 1)
+        self.assertEqual(answer.count('omherTypes(id, t.io, pty, d, "answer")'), 1)
         for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) return reread(false);",
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
                        "!onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])",
@@ -3778,11 +3782,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                           if not p.name.endswith((".test.ts", ".test.tsx")) and "answerTermAsk(" in p.read_text(encoding="utf-8")})
         self.assertEqual(callers, ["sidebar/Needs.tsx"])
         allowed = self.ui.split("const typeAllowed = async", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(allowed.count("writePty(t.io, "), 2)
-        self.assertIn('t.keyHold = createKeyHold((d, part) => writePty(t.io, pty, d, traceOf(id, part === "enter" ? "prompt" : "held")),', allowed)
+        self.assertEqual(allowed.count("omherTypes(id, t.io, "), 2)
+        self.assertIn('t.keyHold = createKeyHold((d, part) => omherTypes(id, t.io, pty, d, part === "enter" ? "prompt" : "held"),', allowed)
         # the paste is written alone; Enter is its own write, made only by the key hold's end, in this order before the
         # held keys
-        self.assertIn('return writePty(t.io, pty, bracketed ? `\\x1b[200~${text}\\x1b[201~` : text, traceOf(id, "prompt"))', allowed)
+        self.assertIn('return omherTypes(id, t.io, pty, bracketed ? `\\x1b[200~${text}\\x1b[201~` : text, "prompt")', allowed)
         self.assertNotIn("\\r`", allowed)
         self.assertIn("if (!bracketed && text.includes(\"\\n\")) return none;", allowed)
         # a terminal that no longer takes input gets nothing, whatever the part: no Enter, no held key
@@ -3859,13 +3863,13 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # person and never into a CLI in front (a fresh look at the foreground first): called only from startTerm's
         # readiness wait
         restore = self.ui.split("const typeRestore = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(restore.count("writePty(t.io, "), 1)
-        self.assertIn('void writePty(t.io, pty, `${line}\\r`, traceOf(id, "restore"))', restore)
+        self.assertEqual(restore.count("omherTypes(id, t.io, "), 1)
+        self.assertIn('void omherTypes(id, t.io, pty, `${line}\\r`, "restore")', restore)
         self.assertIn("t.restore = undefined;", restore)
         self.assertIn("!rec(id)?.fgAgent;", restore)
         self.assertIn("const front = await getShellHost().shellInFront(pty).catch(() => false);", restore)
         self.assertIn("if (!front || !still()) return dropRestore(id, t);", restore)
-        self.assertLess(restore.index("shellInFront("), restore.index("writePty(t.io, "))
+        self.assertLess(restore.index("shellInFront("), restore.index("omherTypes(id, t.io, "))
         self.assertEqual(self.ui.count("typeRestore("), 1)
         self.assertIn("      void typeRestore(id, t, run);\n", self.ui.split("const whenReady = () => {", 1)[1].split("\n    };\n", 1)[0] + "\n")
         # (never for a row whose program kept running across Restart to update, rule 69)

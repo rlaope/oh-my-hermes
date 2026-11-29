@@ -2387,6 +2387,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return { row: r && isShell(r.agent) ? "shell" : "agent", program: r && isRemote(r) ? "ssh" : ((r && termMarkAgent(r)) ?? "shell"), by: typeof by === "function" ? by() : by };
   };
 
+  /** The one way omher itself types into a TERMINALS row's program: a dropped file's path, a bot's prompt the person
+   *  allowed and the keys held around it, a dialog's answer, a restore line. A row on another computer takes none of
+   *  it (rule 68): this refuses before anything is written. Only the person's own keys and pastes (`mount`'s
+   *  `term.onData`) reach `writePty` past it; rterm.test.ts checks there is no third. */
+  const omherTypes = (id: string, io: TermIo, pty: number, data: string, by: Writer): Promise<void> => {
+    if (isRemote(rec(id))) return Promise.reject(new Error("a terminal on another computer takes nothing omher types"));
+    return writePty(io, pty, data, traceOf(id, by));
+  };
+
   /** Type text at session `id`'s terminal prompt, as if the person had (a dropped file's path). */
   const typeAt = async (id: string, text: string) => {
     const t = terms.get(id);
@@ -2397,7 +2406,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (t.keyHold?.take(text)) return t.term.focus();
     t.rev++;
     t.draftKey = true;
-    await writePty(t.io, t.hostId, text, traceOf(id, "drop"));
+    await omherTypes(id, t.io, t.hostId, text, "drop");
     t.term.focus();
   };
 
@@ -2437,9 +2446,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the hold writes only while this terminal may still be typed into: not once it closed into its undo window, its
     // program was replaced or the computer's session started ending
     const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();
-    t.keyHold = createKeyHold((d, part) => writePty(t.io, pty, d, traceOf(id, part === "enter" ? "prompt" : "held")), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
+    t.keyHold = createKeyHold((d, part) => omherTypes(id, t.io, pty, d, part === "enter" ? "prompt" : "held"), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
     const rev = t.rev;
-    return writePty(t.io, pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text, traceOf(id, "prompt")).then(() => ({ rev, dropped: false }), () => none);
+    return omherTypes(id, t.io, pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text, "prompt").then(() => ({ rev, dropped: false }), () => none);
   };
 
   /** A fresh look at the program in front of session `id`'s terminal, right before a bot's prompt is pasted or
@@ -2519,7 +2528,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const run = t.run;
     const send = (d: string) => {
       t.rev++;
-      return writePty(t.io, pty, d, traceOf(id, "answer"));
+      return omherTypes(id, t.io, pty, d, "answer");
     };
     // still this terminal, the same program, taking input, and no bot prompt's keys held
     const same = () => terms.get(id) === t && t.run === run && !t.closed && !t.held && t.hostId === pty && !t.keyHold?.holding();
@@ -2638,7 +2647,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!front || !still()) return dropRestore(id, t);
     t.restore = undefined;
     t.rev++;
-    void writePty(t.io, pty, `${line}\r`, traceOf(id, "restore")).catch(() => undefined);
+    void omherTypes(id, t.io, pty, `${line}\r`, "restore").catch(() => undefined);
     const kept = rec(id)?.fgBack;
     if (kept) patchRec(id, { fgBack: { ...kept, typed: true } });
     // the CLI it typed reports in (setSessionFg ends what was kept for the line), or what was kept goes

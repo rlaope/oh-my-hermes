@@ -1,6 +1,6 @@
 // A TERMINALS row on another computer (BOUNDARY rule 68): the reconnect schedule, where a row may run, what comes
 // back after a restart, and that nothing of a local row's extras applies to it.
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { afterRemoteExit, FIRST_WAIT_MS, HEALTHY_MS, isOn, isRemote, MAX_TRIES, MAX_WAIT_MS, NO_TMUX, retryWait, RTERM, SERVER, SSH_FAILED } from "./rterm";
 import { check, type Front, type Look } from "./termDeliver";
@@ -120,16 +120,22 @@ describe("after a restart", () => {
   });
 });
 
-describe("nothing omher makes is typed into a row on another computer (review M1)", () => {
-  /** Each `writePty(` in sessions.ts, by the `const <name> =` it is in. */
-  const writers = () => {
-    const ss = src("./sessions.ts");
-    const out = new Set<string>();
-    for (const m of ss.matchAll(/writePty\(/g)) {
-      const before = ss.slice(0, m.index);
-      const fn = [...before.matchAll(/\n {2}const (\w+) = /g)].pop()?.[1];
-      out.add(fn ?? "?");
-    }
+describe("nothing omher makes is typed into a row on another computer (review M1, W1)", () => {
+  const SRC = new URL("../", import.meta.url);
+  /** Every `writePty(` in a code file under src/ (tests left out), by file. */
+  const writePtyCalls = () => {
+    const out: Record<string, number> = {};
+    const walk = (dir: URL) => {
+      for (const name of readdirSync(dir)) {
+        const u = new URL(name, dir);
+        if (statSync(u).isDirectory()) walk(new URL(`${name}/`, dir));
+        else if (/\.(ts|tsx|mjs|js)$/.test(name) && !/\.test\./.test(name)) {
+          const n = (readFileSync(u, "utf8").match(/\bwritePty\(/g) ?? []).length;
+          if (n) out[u.pathname.slice(SRC.pathname.length)] = n;
+        }
+      }
+    };
+    walk(SRC);
     return out;
   };
   const body = (name: string) => {
@@ -138,10 +144,23 @@ describe("nothing omher makes is typed into a row on another computer (review M1
     return ss.slice(at, ss.indexOf("\n  };\n", at));
   };
 
-  it("lists every writer: the person's own keys, and the four that type what omher made, each refusing such a row", () => {
-    // `mount` wires the person's own keys and pastes (term.onData): those are the person's, and go there
-    expect([...writers()].sort()).toEqual(["answerTermAsk", "mount", "typeAllowed", "typeAt", "typeRestore"]);
-    for (const name of ["answerTermAsk", "typeAllowed", "typeAt", "typeRestore"]) expect(body(name), name).toMatch(/isRemote\(/);
+  it("writePty has exactly two callers for TERMINALS rows: the person's own keys, and omherTypes, which refuses such a row first", () => {
+    // (its definition in inputTrace.ts is `writePty<I>(`, not a call)
+    expect(writePtyCalls()).toEqual({
+      // the person's own keys and pastes (`mount`'s term.onData), and `omherTypes`
+      "sessions/sessions.ts": 2,
+      // the bottom panel's shells: this computer's own, never a row on another computer
+      "terminal/terms.ts": 3,
+    });
+    const ss = src("./sessions.ts");
+    const keys = ss.indexOf("void writePty(tt.io, tt.hostId, d, traceOf(id, () => (passiveReport(d) ? \"report\" : keyOrPaste())))");
+    expect(keys).toBeGreaterThan(ss.indexOf("        term.onData((d) => {"));
+    expect(keys).toBeLessThan(ss.indexOf("        term.onTitleChange("));
+    const types = body("omherTypes");
+    expect(types.indexOf("if (isRemote(rec(id))) return Promise.reject(")).toBeGreaterThan(0);
+    expect(types.indexOf("if (isRemote(rec(id))) return Promise.reject(")).toBeLessThan(types.indexOf("return writePty(io, pty, data, traceOf(id, by));"));
+    // the five things omher types, each through it
+    for (const name of ["typeAt", "typeAllowed", "answerTermAsk", "typeRestore"]) expect(body(name), name).toContain("omherTypes(id, t.io, ");
   });
 
   it("a file dropped or pasted on such a row is not saved and no path is typed", () => {
