@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a bot's message to another bot reads as that, in both chats.** When a bot messages a teammate by itself
+  (Hermes' `message_agent`), the sender's chat shows a card under the step, "Hermes asked OMH TUI", with the message, the
+  reply it needs and how it stands (sent, working while the teammate's turn runs, answered with the reply, or no answer
+  with Hermes' outcome); the reply's wake is one quiet line, not a bubble of yours holding the raw notification. The
+  teammate's chat shows the message as from the sending bot, with its face and name. Any other background process that
+  finished is one quiet line too. Live and when a chat is reopened; boundary rule 57. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/chat/cards/BotMessages.tsx`, `apps/omher/src/state/store.ts`)
+
 - **omher: a login expiry on a day that does not exist shows nothing.** Settings › Accounts no longer turns a malformed
   expiry such as 30 November + 1 (`11-31`) into "3 days left": the date is checked against the calendar in the shell and on
   the page. (`apps/omher/src-tauri/src/accounts.rs`, `apps/omher/src/settings/accounts/loginLeft.ts`)

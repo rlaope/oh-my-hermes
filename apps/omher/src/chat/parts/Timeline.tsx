@@ -20,6 +20,7 @@ import { liveFaceRow } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
+import { BotAskCard, BotInBubble, BotReplyLine, ProcessDoneLine } from "../cards/BotMessages";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { Avatar } from "../../ui";
@@ -211,6 +212,14 @@ export function Timeline({
             <span className="line-t">{it.text}</span>
           </div>
         );
+      case "botAsk":
+        return <BotAskCard bot={bot} item={it} />;
+      case "botReply":
+        return <BotReplyLine bot={bot} item={it} />;
+      case "botIn":
+        return <BotInBubble bot={bot} item={it} />;
+      case "processDone":
+        return <ProcessDoneLine item={it} />;
     }
   };
 

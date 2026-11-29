@@ -51,6 +51,16 @@ RULES = (
     " cwd is gone.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
+    # rule 57: a bot's message to another bot, shown in both chats; omher starts and sends nothing
+    "omher shows that as what it is, in both chats; omher starts nothing and sends nothing here, it only shows what the"
+    " bots did.",
+    "one `Command:` line whose second word is a file named `bot_mode_dm.py` followed by `--run-delivery`, matched by the"
+    " script's name and flag and never by a path prefix",
+    "The command line, any path, the author JSON, the notification's prose, the process id and any other tool's arguments"
+    " never leave the bridge,",
+    "Who sent a message is read from the bridge's own list of bots: no Hermes file is read for it (not the delivery's"
+    " receipt), and no op is added.",
+    "a person's own message that starts the same way stays the person's.",
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
     "omher reads, never writes, three files of that bot's own profile: its persona `SOUL.md` and Hermes' built-in memory"
     " `memories/MEMORY.md` and `memories/USER.md`,",
@@ -905,10 +915,13 @@ class DocPins(unittest.TestCase):
         # 55: rule 55 (Program Resume: a Shell row's or bottom-panel shell's program asks with an OSC 7577 report
         # signed over a per-start token; records under ~/.omher/resume, 0700/0600; Resume runs it once through `omher --resume-exec`, each
         # element one argument, no shell); 56: rule 56 (CPU warning: the CPU time of the person's own processes every
-        # 5 s while the switch is on, no program run, nothing killed or sent).
+        # 5 s while the switch is on, no program run, nothing killed or sent); 57: rule 57 (a bot's message to another bot:
+        # a `message_agent` step's target, message and expectation, its delivery's id and status, the strictly recognized
+        # wake's id, status, reply and outcome, a teammate's message by Hermes' envelope and `bot:` id; never the command,
+        # a path, the author JSON or the notice prose; no op, no file read, nothing sent).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 56, len(rules))
+        self.assertTrue(6 <= len(rules) <= 57, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -5216,3 +5229,95 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         conf = json.loads((self.SHELL_ROOT / "tauri.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(conf["bundle"]["macOS"]["entitlements"], "Entitlements.plist")
         self.assertEqual(conf["bundle"]["macOS"]["signingIdentity"], "-")
+
+
+class BotMessagesShowWhatTheBotsDid(unittest.TestCase):
+    """Rule 57: a bot's `message_agent` step, the wake of its delivery and a teammate's message reach the page as the
+    fields the rule names and nothing else; the delivery's wake is recognized strictly (Hermes' completion line, the
+    runner by its script name and flag, its JSON with a delivery id); no op is added and no Hermes file is read for it."""
+
+    PROTOCOL = ROOT / "apps" / "omher" / "src" / "lib" / "protocol.ts"
+    REMOTE_OPS = ROOT / "apps" / "omher" / "src" / "lib" / "remoteOps.ts"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def _const(self, name: str):
+        return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == name for t in n.targets))
+
+    def _keys(self, name: str) -> set[str]:
+        """Every key a function's dict literals and item assignments name: what its answer can carry."""
+        out: set[str] = set()
+        for node in ast.walk(self.fns[name]):
+            if isinstance(node, ast.Dict):
+                out |= {k.value for k in node.keys if isinstance(k, ast.Constant) and isinstance(k.value, str)}
+            elif isinstance(node, ast.Assign):
+                for t in node.targets:
+                    if isinstance(t, ast.Subscript) and isinstance(t.slice, ast.Constant):
+                        out.add(t.slice.value)
+        return out
+
+    def test_the_wake_is_recognized_strictly(self) -> None:
+        body = self._body("delivery_notice")
+        self.assertTrue(body.startswith("if display_kind != 'process_complete' or not isinstance(text, str):\n    return None\n"
+                                        "m = PROCESS_HEAD.match(text)\nif not m or not text.startswith('Command: ', m.end()):\n"
+                                        "    return None"), body)
+        # one Command line; the runner by its script's name (either separator) and flag, never by a path prefix
+        self.assertIn("if not sep or '\\n' in line:\n    return None", body)
+        self.assertIn("if len(words) < 3 or re.split('[\\\\\\\\/]', words[1])[-1] != 'bot_mode_dm.py' or words[2] != "
+                      "'--run-delivery':\n    return None", body)
+        self.assertIn("not isinstance(did, str) or not DELIVERY_ID.fullmatch(did)", body)
+        self.assertEqual(self._const("DELIVERY_ID").args[0].value, "[0-9a-f]{32,64}")
+        self.assertTrue(self._const("PROCESS_HEAD").args[0].value.startswith(r"\[IMPORTANT: Background process "))
+        # a teammate's message: Hermes' `bot:` platform id and its envelope, on an internal_notification row only
+        inc = self._body("bot_incoming")
+        self.assertTrue(inc.startswith("if display_kind != 'internal_notification' or not isinstance(message_id, str) or "
+                                       "(not message_id.startswith('bot:')):\n    return None"), inc)
+        self.assertIn("BOT_ENVELOPE.fullmatch(text.strip()) if DELIVERY_ID.fullmatch(did)", inc)
+        self.assertTrue(self._const("BOT_ENVELOPE").args[0].left.left.value.startswith("Message from 🤖 "))
+
+    def test_only_the_named_fields_leave(self) -> None:
+        self.assertEqual(self._keys("bot_ask"), {"target", "message", "expects_reply", "target_bot", "expecting"})
+        self.assertEqual(self._keys("delivery_ack"), {"id", "status"})
+        self.assertEqual(self._keys("delivery_notice"), {"delivery_id", "status", "reply", "outcome"})
+        self.assertEqual(self._keys("process_notice"), {"state", "exit"})
+        self.assertEqual(self._keys("bot_incoming"), {"delivery_id", "from_name", "from_handle", "text", "expects_reply",
+                                                      "from_bot", "expecting"})
+        # the outcome line loses anything shaped like a path
+        self.assertIn("outcome = _PATHISH.sub('…', _platform_text(data.get('outcome'), BOT_OUTCOME_MAX))",
+                      self._body("delivery_notice"))
+        # the live events: each from its one function, nothing else of the notification's text
+        wake = self._body("_wake_notice")
+        self.assertIn("await self._chat_emit(conn, chat, 'bot.reply', **notice)", wake)
+        self.assertIn("await self._chat_emit(conn, chat, 'process.done', **process_notice(p.get('text')))", wake)
+        self.assertIn("await self._chat_emit(conn, chat, 'bot.incoming', **found)", wake)
+        main = self._body("_main_event")
+        self.assertIn("ask = bot_ask(args, await asyncio.to_thread(self._bot_names))", main)
+        self.assertIn("ack = delivery_ack(p.get('result')) if tool == BOT_TOOL else None\n    if ack:\n"
+                      "        await out('bot.sent', tool_id=tool_id, **ack)", main)
+        # Hermes' own pending inputs are not the person's queued message
+        self.assertIn("not _machine_input(row.get('input_id'))", self._body("pending_turns"))
+
+    def test_no_op_no_file_read_nothing_sent(self) -> None:
+        self.assertFalse([n for n in self.fns if n.startswith("op_") and ("bot_message" in n or "delivery" in n)])
+        # the receipt (`<profile>/runtime/bot_live_delivery/<id>.json`) is never read: no string of the bridge names it
+        strings = [n.value for n in ast.walk(self.tree) if isinstance(n, ast.Constant) and isinstance(n.value, str)]
+        self.assertFalse([v for v in strings if "bot_live_delivery" in v])
+        for name in ("bot_ask", "delivery_ack", "delivery_notice", "process_notice", "bot_incoming", "bot_ref", "_bot_asks",
+                     "_wake_notice", "_note_incoming"):
+            body = self._body(name)
+            for call in ("open(", "read_text", "read_bytes", "self._call(", "prompt.submit", "subprocess", "_run_hermes_argv"):
+                self.assertNotIn(call, body, (name, call))
+        self.assertEqual(self._body("_bot_names"), "return {b['name']: b['display_name'] for b in discover_bots(self.home)}")
+        protocol = self.PROTOCOL.read_text(encoding="utf-8")
+        for event in ('event: "bot.reply"', 'event: "bot.incoming"', 'event: "process.done"'):
+            self.assertIn(event, protocol)
+        self.assertNotIn("bot.reply", self.REMOTE_OPS.read_text(encoding="utf-8"))

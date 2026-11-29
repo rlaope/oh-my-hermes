@@ -36,6 +36,7 @@ const VERBS: Record<string, Key> = {
   skill_use: "act.usedSkill",
   browser_navigate: "act.opened",
   browser_cdp: "act.br.cdp",
+  message_agent: "act.messaged",
 };
 const stepVerb = (name: string) => (VERBS[name] ? tr(VERBS[name]) : name.replace(/_/g, " "));
 const DAG_STATUS: Record<string, Key> = { failed: "act.dag.failed", working: "act.dag.working", stopped: "act.dag.stopped", returned: "act.dag.returned" };

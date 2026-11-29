@@ -1,0 +1,147 @@
+// A bot's message to another bot (BOUNDARY rule 57), in the page's reducer: the sender's card goes sent -> working (the
+// teammate's own chat shows its turn) -> answered on the wake, which leaves one reply line and no person's message;
+// the teammate's chat shows the message as from the sender; a reopened chat shows the same from the history rows.
+import { describe, expect, it } from "vitest";
+import { botAskState, initialState, reduce, teammateKey, type Action, type AppState, type BotAskItem } from "./store";
+import type { Bot, BridgeEvent, ChatOpenResult, Msg } from "../lib/protocol";
+
+const T0 = 1_800_000_000_000;
+const DID = "5e".repeat(32);
+const bot = (name: string, display_name: string, host?: Bot["host"]): Bot => ({
+  name, display_name, is_default: name === "default", model: "m", provider: "p", description: "", status: "online", running: false, ...(host ? { host } : {}),
+});
+const BOTS = [bot("default", "Hermes"), bot("scout", "Scout")];
+
+function base(): AppState {
+  return reduce(initialState(), { type: "bots", bots: BOTS } as Action);
+}
+function run(state: AppState, evs: BridgeEvent[], t = T0, step = 500): AppState {
+  let s = state;
+  evs.forEach((ev, i) => {
+    s = reduce(s, { type: "event", ev, now: t + i * step } as Action);
+  });
+  return s;
+}
+const ASK = { target: "scout", target_bot: "scout", message: "ping: reply with pong", expects_reply: true, expecting: "The word pong" };
+const sendTurn = (b = "default"): BridgeEvent[] => [
+  { event: "turn.start", bot: b },
+  { event: "tool.start", bot: b, tool_id: "toolu_1", name: "message_agent", detail: "scout", bot_ask: ASK },
+  { event: "tool.end", bot: b, tool_id: "toolu_1", name: "message_agent", ok: true, ms: 230 },
+  { event: "bot.sent", bot: b, tool_id: "toolu_1", id: DID, status: "queued" },
+  { event: "message", bot: b, id: "a1", text: "I sent Scout the message." },
+  { event: "turn.end", bot: b, outcome: "done" },
+];
+const card = (s: AppState, b = "default") => s.chats[b].items.find((i): i is BotAskItem => i.kind === "botAsk")!;
+
+describe("the sender's card", () => {
+  it("is sent, then working once the teammate's turn runs, then answered on the wake", () => {
+    let s = run(base(), sendTurn());
+    const c = card(s);
+    expect(c).toMatchObject({ id: "botask-toolu_1", target: "scout", targetBot: "scout", message: ASK.message, expecting: "The word pong", delivery: DID, ack: "queued" });
+    expect(s.chats.default.items.map((i) => i.kind)).toEqual(["activity", "botAsk", "assistant"]);
+    expect(botAskState(c, s.chats.scout)).toBe("sent");
+    // the teammate's own main chat: the message arrives and its turn runs
+    s = run(s, [
+      { event: "bot.incoming", bot: "scout", delivery_id: DID, from_name: "Hermes", from_handle: "hermes", from_bot: "default", text: ASK.message, expects_reply: true, expecting: "The word pong" },
+      { event: "turn.start", bot: "scout" },
+    ], T0 + 5_000);
+    expect(botAskState(card(s), s.chats.scout)).toBe("working");
+    s = run(s, [{ event: "message", bot: "scout", id: "s1", text: "pong" }, { event: "turn.end", bot: "scout", outcome: "done" }], T0 + 6_000);
+    // the wake: the outcome, then the follow-up turn
+    s = run(s, [
+      { event: "bot.reply", bot: "default", delivery_id: DID, status: "settled", reply: "pong" },
+      { event: "turn.start", bot: "default" },
+      { event: "message", bot: "default", id: "a2", text: "Scout answered pong." },
+      { event: "turn.end", bot: "default", outcome: "done" },
+    ], T0 + 8_000);
+    expect(botAskState(card(s), s.chats.scout)).toBe("answered");
+    expect(card(s).result).toEqual({ status: "settled", reply: "pong" });
+    expect(s.chats.default.items.map((i) => i.kind)).toEqual(["activity", "botAsk", "assistant", "botReply", "activity", "assistant"]);
+    expect(s.chats.default.items.some((i) => i.kind === "user")).toBe(false);
+    expect(s.chats.default.messages.map((m) => m.text)).toEqual(["I sent Scout the message.", "Scout answered pong."]);
+  });
+
+  it("reads failed for a refused call or an unanswered delivery, and expired for one still pending", () => {
+    const at = { kind: "botAsk", id: "x", ts: T0 / 1000, target: "scout", message: "m", expectsReply: true } as BotAskItem;
+    expect(botAskState({ ...at, ack: "error" })).toBe("failed");
+    expect(botAskState({ ...at, failed: true })).toBe("failed");
+    expect(botAskState({ ...at, result: { status: "ambiguous", outcome: "@scout never answered" } })).toBe("failed");
+    expect(botAskState({ ...at, result: { status: "cancelled" } })).toBe("failed");
+    expect(botAskState({ ...at, result: { status: "queued" } })).toBe("expired");
+    expect(botAskState({ ...at, result: { status: "settled" } })).toBe("answered");
+  });
+
+  it("is not working for a teammate turn that started well before it", () => {
+    let s = run(base(), [{ event: "turn.start", bot: "scout" }], T0 - 60_000);
+    s = run(s, sendTurn(), T0);
+    expect(botAskState(card(s), s.chats.scout)).toBe("sent");
+  });
+
+  it("names a bot of another computer under that computer's peer, and none omher does not have", () => {
+    const peer = { kind: "ssh" as const, peer: "lab", label: "Lab", host: "lab" };
+    const bots = [...BOTS, bot("lab:scout", "Scout", peer), bot("lab:main", "Main", peer)];
+    expect(teammateKey(bots, "lab:main", "scout")).toBe("lab:scout");
+    expect(teammateKey(bots, "default", "scout")).toBe("scout");
+    expect(teammateKey(bots, "default", "mira")).toBeNull();
+    expect(teammateKey(bots, "default", undefined)).toBeNull();
+  });
+});
+
+describe("a background process", () => {
+  it("is one quiet line before the turn it wakes", () => {
+    const s = run(base(), [
+      { event: "process.done", bot: "default", state: "failed", exit: 2 },
+      { event: "turn.start", bot: "default" },
+      { event: "message", bot: "default", id: "a1", text: "The build failed." },
+      { event: "turn.end", bot: "default", outcome: "done" },
+    ]);
+    expect(s.chats.default.items.map((i) => i.kind)).toEqual(["processDone", "activity", "assistant"]);
+    expect(s.chats.default.items[0]).toMatchObject({ state: "failed", exit: 2 });
+  });
+});
+
+const history = (rows: Msg[]): ChatOpenResult => ({ session_id: "s", messages: rows, running: false, model: "m", provider: "p", reasoning: "" });
+const open = (s: AppState, b: string, rows: Msg[], now = T0 + 20_000) => reduce(s, { type: "chat.opened", bot: b, res: history(rows), now } as Action);
+const TS = T0 / 1000;
+const SENDER_ROWS: Msg[] = [
+  { id: "1", role: "user", text: "Ask Scout for a pong", ts: TS },
+  { id: "botask-toolu_1", role: "assistant", text: "", ts: TS + 1, kind: "bot_ask", bot_ask: { ...ASK, delivery_id: DID, status: "settled", reply: "pong", final: true } },
+  { id: "4", role: "assistant", text: "I sent Scout the message.", ts: TS + 2 },
+  { id: `botreply-${DID}`, role: "assistant", text: "", ts: TS + 5, kind: "bot_reply", bot_reply: { delivery_id: DID, status: "settled", target: "scout", target_bot: "scout" } },
+  { id: "6", role: "assistant", text: "Scout answered pong.", ts: TS + 7 },
+];
+
+describe("a chat read back from Hermes", () => {
+  it("shows the sender's card answered, the reply line and the answers, and no person's message for the wake", () => {
+    const s = open(base(), "default", SENDER_ROWS);
+    const items = s.chats.default.items;
+    expect(items.map((i) => i.kind)).toEqual(["user", "botAsk", "assistant", "botReply", "assistant"]);
+    expect(botAskState(card(s))).toBe("answered");
+    expect(card(s).result).toEqual({ status: "settled", reply: "pong" });
+    expect(s.chats.default.messages.map((m) => m.role)).toEqual(["user", "assistant", "assistant"]);
+    // the person's own row is read (the bot's answer came after it)
+    expect(items[0]).toMatchObject({ kind: "user", readAt: (TS + 2) * 1000 });
+  });
+
+  it("replaces what the live events drew with the history's copy, once", () => {
+    let s = run(base(), sendTurn(), (TS + 1) * 1000);
+    s = run(s, [{ event: "bot.reply", bot: "default", delivery_id: DID, status: "settled", reply: "pong" }, { event: "process.done", bot: "default", state: "ok", exit: 0 }], (TS + 5) * 1000);
+    s = open(s, "default", SENDER_ROWS);
+    const kinds = s.chats.default.items.map((i) => i.kind);
+    expect(kinds.filter((k) => k === "botAsk")).toHaveLength(1);
+    expect(kinds.filter((k) => k === "botReply")).toHaveLength(1);
+    expect(kinds.filter((k) => k === "processDone")).toHaveLength(0);
+  });
+
+  it("shows the teammate's incoming message as from the sender bot, and a background process as a line", () => {
+    const s = open(base(), "scout", [
+      { id: `botin-${DID}`, role: "assistant", text: "", ts: TS + 3, kind: "bot_in", bot_in: { delivery_id: DID, from_name: "Hermes", from_handle: "hermes", from_bot: "default", text: ASK.message, expects_reply: true, expecting: "The word pong" } },
+      { id: "10", role: "assistant", text: "pong", ts: TS + 4 },
+      { id: "procdone-11", role: "assistant", text: "", ts: TS + 9, kind: "process_done", process_done: { state: "ok", exit: 0 } },
+    ]);
+    const items = s.chats.scout.items;
+    expect(items.map((i) => i.kind)).toEqual(["botIn", "assistant", "processDone"]);
+    expect(items[0]).toMatchObject({ fromBot: "default", fromName: "Hermes", text: ASK.message, expecting: "The word pong" });
+    expect(s.chats.scout.messages.map((m) => m.text)).toEqual(["pong"]);
+  });
+});

@@ -37,6 +37,7 @@ import logging
 import ntpath
 import os
 import re
+import shlex
 import signal
 import stat
 import subprocess
@@ -6280,6 +6281,7 @@ _DETAIL_ARG = {
     "patch": ("path", "file_path"), "search_files": ("pattern", "query"), "web_search": ("query",),
     "web_extract": ("urls", "url"), "delegate_task": ("goal",), "skill_view": ("name",), "skill_use": ("name",),
     "browser_navigate": ("url",),    # an older Hermes' browser tool; current Hermes has the four of BROWSER_TOOLS
+    "message_agent": ("target",),    # rule 57: whom it is to; what it says goes in the step's own `bot_ask`
 }
 
 
@@ -7157,6 +7159,228 @@ def _steer_ack(rows, at: int) -> dict:
     return {}
 
 
+# ---------------------------------------------------------------- one bot's message to another (BOUNDARY rule 57)
+# Hermes' `message_agent` tool (tools/bot_mode_dm.py), offered in a bot's Bot Chat, hands a message to another
+# profile's Bot Chat. The sender's call is acked at once with a delivery id; a background runner (`bot_mode_dm.py
+# --run-delivery …`) waits for the teammate's turn, and its completion wakes the sender as a `process_complete`
+# notification whose output is the delivery's JSON. The teammate's Bot Chat gets an internal admission `bot:<delivery
+# id>` whose text is Hermes' envelope `Message from 🤖 <name> (@<handle>): <body>`, stored as an `internal_notification`
+# row with that platform id. omher shows the three as what they are and passes the page only the fields below: never
+# the command line, a path, the author JSON, the notice prose or the process id. omher starts and sends nothing here.
+BOT_TOOL = "message_agent"
+DELIVERY_ID = re.compile(r"[0-9a-f]{32,64}")  # tools/bot_live_delivery.py `_delivery_id`
+DELIVERY_STATUS = re.compile(r"[a-z_]{1,24}")
+BOT_HANDLE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,63}")
+BOT_TARGET_MAX, BOT_NAME_MAX, BOT_MESSAGE_MAX, BOT_EXPECT_MAX, BOT_REPLY_MAX, BOT_OUTCOME_MAX = 200, 80, 4000, 500, 4000, 300
+BOT_NO_REPLY = "[no reply needed]"  # tools/bot_mode_probe.py NO_REPLY_MARKER
+BOT_ENVELOPE = re.compile(r"Message from 🤖 ([^\n]{1,200}?) \(@(" + BOT_HANDLE.pattern + r")\): (.*)", re.S)
+BOT_TYPED = ("Constraints: ", "Reply needed: ")  # tools/bot_mode_dm.py `_envelope`: the typed lines, last
+# tools/process_registry_notifications.py `format_process_notification`: a completion's first line
+PROCESS_HEAD = re.compile(r"\[IMPORTANT: Background process \S{1,80} (completed normally|exited|terminated by [^\n()]{0,80}"
+                          r"|marked lost[^\n()]{0,80}) \(exit code (-?\d{1,6}|\?)(?:, SIGTERM)?\)\.\n")
+_PATHISH = re.compile(r"(?:[A-Za-z]:)?(?:[\\/][^\s'\"\\/]+){2,}[\\/]?")
+
+
+def _bot_text(value, n: int) -> str:
+    """A teammate message's text as the page shows it: its lines kept, escape and control characters dropped, trimmed
+    and clipped."""
+    if not isinstance(value, str):
+        return ""
+    import unicodedata
+    text = PLATFORM_ESCAPES.sub("", value).replace("\r\n", "\n")
+    text = "".join(ch for ch in text if ch in "\n\t" or unicodedata.category(ch) not in ("Cc", "Cf")).strip()
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def bot_ref(name, bots: dict[str, str], handle: bool = False) -> str | None:
+    """The bot of this computer (``bots``: profile name -> display name) a Hermes target or @handle names, as
+    tools/bot_mode_dm.py `_resolve_local_name` resolves one: `hermes` is the default profile unless a profile holds that
+    name, a profile name matches without case, and (not for a ``handle``) else a display name that names exactly one
+    bot. None for a list of targets, a peer's or another machine's name, or no match."""
+    if not isinstance(name, str):
+        return None
+    want = name.strip().lstrip("@").lower()
+    if not want or any(c in want for c in ",/@"):
+        return None
+    names = {n.lower(): n for n in bots}
+    if want == "hermes" and "hermes" not in names:
+        want = "default"
+    if want in names:
+        return names[want]
+    if handle:
+        return None
+    hits = [n for n, d in bots.items() if isinstance(d, str) and d.strip().lower() == want]
+    return hits[0] if len(hits) == 1 else None
+
+
+def bot_ask(args, bots: dict[str, str]) -> dict | None:
+    """What a `message_agent` step shows: whom it is to (``target`` as the bot wrote it, ``target_bot`` when that is one
+    of this computer's bots), the message, whether a reply is expected (Hermes' `_wants_reply`) and what is expected.
+    None for a call that sends no message (a ``cancel``). No other argument leaves."""
+    if not isinstance(args, dict):
+        return None
+    target, message = _platform_text(args.get("target"), BOT_TARGET_MAX), _bot_text(args.get("message"), BOT_MESSAGE_MAX)
+    if not target or not message:
+        return None
+    out: dict = {"target": target, "message": message,
+                 "expects_reply": str(args.get("expects_reply", True)).strip().lower() not in ("false", "0", "no")}
+    ref = bot_ref(target, bots)
+    if ref:
+        out["target_bot"] = ref
+    expecting = _bot_text(args.get("expecting"), BOT_EXPECT_MAX)
+    if expecting:
+        out["expecting"] = expecting
+    return out
+
+
+def delivery_ack(result) -> dict | None:
+    """The delivery a `message_agent` call's result names: ``{id, status}`` from the JSON the tool returns, or
+    ``{status: "error"}`` for an error answer; nothing else of it (not its `detail`, `to`, process id or error text)."""
+    try:
+        data = json.loads(result) if isinstance(result, str) else result
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    did, status = data.get("delivery_id"), data.get("status")
+    if isinstance(did, str) and DELIVERY_ID.fullmatch(did):
+        return {"id": did, "status": status if isinstance(status, str) and DELIVERY_STATUS.fullmatch(status) else ""}
+    return {"status": "error"} if isinstance(data.get("error"), str) and data["error"].strip() else None
+
+
+def delivery_notice(display_kind, text) -> dict | None:
+    """The bot delivery a wake notification reports, recognized strictly: a `process_complete` turn or row whose text
+    is Hermes' completion of its own delivery runner, which is its first line, then one `Command:` line whose second
+    word is a file named `bot_mode_dm.py` (by name, not by path, so any install on any system matches) followed by
+    `--run-delivery`, then an `Output:` that is the runner's JSON with a delivery id. Only the id, the status, the reply
+    and, when the teammate did not answer, Hermes' outcome line leave; None for anything else."""
+    if display_kind != "process_complete" or not isinstance(text, str):
+        return None
+    m = PROCESS_HEAD.match(text)
+    if not m or not text.startswith("Command: ", m.end()):
+        return None
+    line, sep, out = text[m.end() + len("Command: "):].partition("\nOutput:\n")
+    if not sep or "\n" in line:
+        return None
+    try:
+        words = shlex.split(line)
+    except ValueError:
+        return None
+    if len(words) < 3 or re.split(r"[\\/]", words[1])[-1] != "bot_mode_dm.py" or words[2] != "--run-delivery":
+        return None
+    first, _, after = out.partition("\n")
+    if first.endswith("}]") and not after.startswith("]"):
+        first = first[:-1]
+    elif not after.startswith("]"):
+        return None
+    try:
+        data = json.loads(first)
+    except ValueError:
+        return None
+    if not isinstance(data, dict):
+        return None
+    did, status = data.get("delivery_id"), data.get("status")
+    if not isinstance(did, str) or not DELIVERY_ID.fullmatch(did) or not isinstance(status, str) or not DELIVERY_STATUS.fullmatch(status):
+        return None
+    notice: dict = {"delivery_id": did, "status": status}
+    reply = _bot_text(data.get("reply"), BOT_REPLY_MAX)
+    if reply:
+        notice["reply"] = reply
+    outcome = _PATHISH.sub("…", _platform_text(data.get("outcome"), BOT_OUTCOME_MAX))
+    if status != "settled" and outcome:
+        notice["outcome"] = outcome
+    return notice
+
+
+def process_notice(text) -> dict:
+    """Any other background process completion as one quiet line: ``state`` (ok, failed, stopped, lost; "" when its
+    first line is not Hermes' wording) and its exit code; never the command, a path or the output."""
+    m = PROCESS_HEAD.match(text) if isinstance(text, str) else None
+    if not m:
+        return {"state": ""}
+    words = m.group(1)
+    state = ("ok" if words == "completed normally" else "stopped" if words.startswith("terminated")
+             else "lost" if words.startswith("marked lost") else "failed")
+    return {"state": state, **({"exit": int(m.group(2))} if m.group(2) != "?" else {})}
+
+
+def bot_incoming(display_kind, message_id, text, bots: dict[str, str]) -> dict | None:
+    """A teammate's message in this bot's Bot Chat, recognized strictly: an `internal_notification` row (or Hermes'
+    pending admission of one) whose platform id is `bot:<delivery id>` and whose text is Hermes' envelope; None for
+    anything else (a person's own words that start the same way included). The sender's name and handle as Hermes
+    wrote them, its profile when the handle is one of this computer's bots, the text and what it expects back."""
+    if display_kind != "internal_notification" or not isinstance(message_id, str) or not message_id.startswith("bot:"):
+        return None
+    did = message_id[4:]
+    m = BOT_ENVELOPE.fullmatch(text.strip()) if DELIVERY_ID.fullmatch(did) and isinstance(text, str) else None
+    if not m:
+        return None
+    body, expects = m.group(3), True
+    if body.startswith(BOT_NO_REPLY):
+        body, expects = body[len(BOT_NO_REPLY):].lstrip(), False
+    head, sep, typed = body.rpartition("\n\n")
+    lines = typed.split("\n") if sep else []
+    expecting = ""
+    if lines and all(ln.startswith(BOT_TYPED) for ln in lines):
+        kept = [ln for ln in lines if ln.startswith(BOT_TYPED[0])]
+        body = head + ("\n\n" + "\n".join(kept) if kept else "")
+        expecting = next((ln[len(BOT_TYPED[1]):] for ln in lines if ln.startswith(BOT_TYPED[1])), "")
+    out: dict = {"delivery_id": did, "from_name": _platform_text(m.group(1), BOT_NAME_MAX), "from_handle": m.group(2),
+                 "text": _bot_text(body, BOT_MESSAGE_MAX), "expects_reply": expects}
+    ref = bot_ref(m.group(2), bots, handle=True)
+    if ref:
+        out["from_bot"] = ref
+    expecting = _bot_text(expecting, BOT_EXPECT_MAX)
+    if expecting:
+        out["expecting"] = expecting
+    return out
+
+
+def _bot_asks(rows, bots: dict[str, str]) -> tuple[dict[int, list[dict]], dict[str, dict]]:
+    """The `message_agent` calls of a transcript as cards (row index -> its cards), each with its delivery's id and
+    state from its tool row and its wake notification row, and the cards by delivery id."""
+    results: dict[str, object] = {}
+    notices: dict[str, dict] = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("role") == "tool" and isinstance(row.get("tool_call_id"), str):
+            results[row["tool_call_id"]] = row.get("content", row.get("text"))
+        elif row.get("role") == "user" and row.get("display_kind") == "process_complete":
+            n = delivery_notice("process_complete", _row_text(row))
+            if n:
+                notices[n["delivery_id"]] = n
+    at: dict[int, list[dict]] = {}
+    by_delivery: dict[str, dict] = {}
+    for i, row in enumerate(rows):
+        if not isinstance(row, dict) or row.get("role") != "assistant" or not isinstance(row.get("tool_calls"), list):
+            continue
+        for call in row["tool_calls"]:
+            fn = call.get("function") if isinstance(call, dict) and isinstance(call.get("function"), dict) else {}
+            cid = call.get("id") if isinstance(call, dict) else None
+            if fn.get("name") != BOT_TOOL or not isinstance(cid, str) or not cid:
+                continue
+            try:
+                args = json.loads(fn["arguments"]) if isinstance(fn.get("arguments"), str) else fn.get("arguments")
+            except ValueError:
+                continue
+            ask = bot_ask(args, bots)
+            if ask is None:
+                continue
+            ack = delivery_ack(results.get(cid))
+            if ack:
+                ask.update({"delivery_id": ack["id"]} if "id" in ack else {}, status=ack["status"])
+            notice = notices.get(ask.get("delivery_id", ""))
+            if notice:
+                ask.update({k: v for k, v in notice.items() if k != "delivery_id"}, final=True)
+            card = {"id": f"botask-{_one_line(cid, 80)}", "role": "assistant", "text": "",
+                    "ts": float(row.get("timestamp") or 0.0), "kind": "bot_ask", "bot_ask": ask}
+            at.setdefault(i, []).append(card)
+            if "delivery_id" in ask:
+                by_delivery[ask["delivery_id"]] = ask
+    return at, by_delivery
+
+
 def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset()
                    ) -> tuple[str, dict | None, bool, str | None]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
@@ -7176,24 +7400,51 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
 
 
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
-                  main: bool = False) -> list[dict]:
+                  main: bool = False, bots: dict[str, str] | None = None) -> list[dict]:
     """`watch_names`: the channel watches delivering into this chat; their delivered row is hidden and the answer
     after it tagged `watch`. Any other automation's row stays a normal row. `running`: see `_turn_answers`. ``main``:
-    the bot's main chat, whose answers may hold ```omher-thread``` blocks (shown without them)."""
+    the bot's main chat, whose answers may hold ```omher-thread``` blocks (shown without them). ``bots``: this
+    computer's bots (profile -> display name), which a teammate's message names (rule 57): a `message_agent` call is a
+    `bot_ask` card, the wake notification of its delivery a `bot_reply` line, any other background process completion
+    a `process_done` line and a teammate's message a `bot_in` row, none of them a person's message."""
     out = []
+    rows = list(rows or [])
     answers = _turn_answers(rows, running) | _ask_notes(rows)
+    cards, asks = _bot_asks(rows, bots or {})
     watch = None  # an automation's delivered result: its inbound row is not shown, the answer after it carries `watch`
-    for i, row in enumerate(rows or []):
+    for i, row in enumerate(rows):
         if not isinstance(row, dict) or row.get("role") not in ("user", "assistant"):
             continue
         if row.get("display_kind") == "hidden":
             continue
+        out.extend(cards.get(i, ()))
         if row["role"] == "assistant" and i not in answers:
             continue
         text = _row_text(row)
         if not text:
             continue
         rid = row.get("row_id")
+        ts = float(row.get("timestamp") or 0.0)
+        if row["role"] == "user" and row.get("display_kind") == "process_complete":
+            watch = None
+            notice = delivery_notice("process_complete", text)
+            if notice:
+                ask = asks.get(notice["delivery_id"], {})
+                line = {"delivery_id": notice["delivery_id"], "status": notice["status"],
+                        **{k: ask[k] for k in ("target", "target_bot") if k in ask}}
+                out.append({"id": f"botreply-{notice['delivery_id']}", "role": "assistant", "text": "", "ts": ts,
+                            "kind": "bot_reply", "bot_reply": line})
+            else:
+                out.append({"id": f"procdone-{rid if rid is not None else i}", "role": "assistant", "text": "", "ts": ts,
+                            "kind": "process_done", "process_done": process_notice(text)})
+            continue
+        incoming = bot_incoming(row.get("display_kind"), row.get("message_id") or row.get("platform_message_id"), text,
+                                bots or {}) if row["role"] == "user" else None
+        if incoming:
+            watch = None
+            out.append({"id": f"botin-{incoming['delivery_id']}", "role": "assistant", "text": "", "ts": ts,
+                        "kind": "bot_in", "bot_in": incoming})
+            continue
         reply = None
         steered = False
         if row["role"] == "user":
@@ -7216,6 +7467,13 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             m["watch"], watch = watch, None
         out.append(m)
     return out[-MAX_OPEN_MESSAGES:]
+
+
+def _machine_input(input_id) -> bool:
+    """Whether a pending admission is Hermes' own input, not the person's (rule 57): a teammate's message
+    (`bot:<delivery id>`) or a background process completion (its identity `["completion", …]`). Neither is shown as
+    the person's queued message; it shows once it runs, as its own row."""
+    return isinstance(input_id, str) and (input_id.startswith("bot:") or input_id.startswith('["completion"'))
 
 
 def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset(),
@@ -7246,7 +7504,7 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         if status == "unknown" and type(row.get("execution_generation")) is int:
             lost[aid] = row["execution_generation"]
             shown_lost.append({"id": aid, "text": text})
-        elif status == "queued" and not row.get("steering") and text and not name:
+        elif status == "queued" and not row.get("steering") and text and not name and not _machine_input(row.get("input_id")):
             keep.add(aid)
             m = {"id": f"q-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), "queued": True}
             if reply:
@@ -7955,6 +8213,7 @@ class Conn:
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
         self.staged_attachments: dict[str, tuple[str, dict[str, str]]] = {}  # opaque attachment_id -> (session_id, {path, mime})
         self.watch_names: set[str] = set()  # names of the channel watches (collector jobs) that deliver into this Bot Chat
+        self.bot_in: dict[str, dict] = {}  # pending admission id -> the teammate's message it is (rule 57), until it starts
 
     @property
     def connected(self) -> bool:
@@ -8427,6 +8686,7 @@ class Bridge:
         if params.get("execution_generation") is not None:
             t.generation = params["execution_generation"]
         if typ == "message.start":
+            await self._wake_notice(conn, chat, params, p)
             await self._begin_turn(conn, chat)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
@@ -8435,6 +8695,8 @@ class Bridge:
             if lost != t.lost_turns:
                 t.lost_turns = lost
                 await out("chat.lost", lost=shown)
+            if chat is None:
+                await self._note_incoming(conn, p["pending"])
         elif typ == "status.update":
             text = p.get("text")
             if isinstance(text, str) and text.strip():
@@ -8459,6 +8721,10 @@ class Bridge:
                 extra["action"] = computer_step(args)[0]
             elif tool in BROWSER_TOOLS and browser_step(tool, args)[0]:
                 extra["action"] = browser_step(tool, args)[0]
+            elif tool == BOT_TOOL:  # rule 57: whom it is to and what it says, no other argument
+                ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
+                if ask:
+                    extra["bot_ask"] = ask
             await out("tool.start", tool_id=tool_id, name=tool, detail=tool_detail(tool, args, context), **extra)
             if tool in ("skill_view", "skill_use"):
                 args = p.get("args") if isinstance(p.get("args"), dict) else {}
@@ -8472,6 +8738,10 @@ class Bridge:
             # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it
             await out("tool.end", tool_id=tool_id, name=tool,
                       ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0)
+            # rule 57: a message_agent step's delivery, its id and Hermes' status only, in an event of its own
+            ack = delivery_ack(p.get("result")) if tool == BOT_TOOL else None
+            if ack:
+                await out("bot.sent", tool_id=tool_id, **ack)
             # rule 53: the capture Hermes names is read now, within this event, so before the next frame (and before the
             # turn's end) and before a later capture is likely to overwrite it; the path comes only from this event
             if tool in SHOT_TOOLS and isinstance(p.get("image_path"), str) and not p.get("is_error"):
@@ -8548,6 +8818,38 @@ class Bridge:
                 t.batches.pop(rid, None)
                 reason = str(p.get("reason") or "")
                 await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat)
+
+    def _bot_names(self) -> dict[str, str]:
+        """This computer's bots, profile name -> display name, as the sidebar names them (rule 57)."""
+        return {b["name"]: b["display_name"] for b in discover_bots(self.home)}
+
+    async def _note_incoming(self, conn: Conn, pending: list) -> None:
+        """The teammates' messages among the Bot Chat's pending admissions (rule 57: `bot:<delivery id>` with Hermes'
+        envelope), kept until their turn starts: Hermes' `message.start` for such a turn carries nothing of it."""
+        keep: dict[str, dict] = {}
+        rows = [r for r in pending if isinstance(r, dict) and isinstance(r.get("admission_id"), str)
+                and isinstance(r.get("input_id"), str) and r["input_id"].startswith("bot:")][:32]
+        bots = await asyncio.to_thread(self._bot_names) if any(r["admission_id"] not in conn.bot_in for r in rows) else {}
+        for r in rows:
+            found = conn.bot_in.get(r["admission_id"]) or bot_incoming("internal_notification", r["input_id"], r.get("text"), bots)
+            if found:
+                keep[r["admission_id"]] = found
+        conn.bot_in = keep
+
+    async def _wake_notice(self, conn: Conn, chat: FolderChat | None, params: dict, p: dict) -> None:
+        """What a turn Hermes starts by itself is, said before it (rule 57): a bot delivery's outcome (`bot.reply`), any
+        other background process that finished (`process.done`), or a teammate's message (`bot.incoming`). Nothing else
+        of the notification's text leaves."""
+        if p.get("display_kind") == "process_complete" and p.get("notification_category") != "diagnostic":
+            notice = delivery_notice("process_complete", p.get("text"))
+            if notice:
+                await self._chat_emit(conn, chat, "bot.reply", **notice)
+            else:
+                await self._chat_emit(conn, chat, "process.done", **process_notice(p.get("text")))
+        elif chat is None and isinstance(params.get("admission_id"), str):
+            found = conn.bot_in.pop(params["admission_id"], None)
+            if found:
+                await self._chat_emit(conn, chat, "bot.incoming", **found)
 
     def _timeout(self, conn: Conn, pid: str, p: dict, chat: FolderChat | None = None) -> dict:
         t = p.get("timeout_s")
@@ -8717,8 +9019,9 @@ class Bridge:
         conn.in_turn = running
         conn.watch_names = self._watch_names(conn.name)
         conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen)
+        bots = await asyncio.to_thread(self._bot_names)
         result = {"session_id": conn.main_id, "messages": chat_messages(snap.get("messages"), conn.watch_names, running,
-                                                                        main=True) + waiting,
+                                                                        main=True, bots=bots) + waiting,
                   "running": running, "lost": lost,
                   "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
                   "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),

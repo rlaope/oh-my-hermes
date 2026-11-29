@@ -201,6 +201,42 @@ export interface Msg {
   /** user rows: still in Hermes' queue, not started and not in the transcript yet (behind a turn it lost). Its id is
    *  `q-<admission id>`; once it runs, the transcript has it under its own row id. */
   queued?: boolean;
+  /** A row that is no message of the person's or answer of the bot (BOUNDARY rule 57): a bot's `message_agent` call
+   *  (`bot_ask`), its delivery's wake (`bot_reply`), a teammate's message to this bot (`bot_in`) or another background
+   *  process that finished (`process_done`). Its `text` is empty; the field of the same name holds what it shows. */
+  kind?: "bot_ask" | "bot_reply" | "bot_in" | "process_done";
+  bot_ask?: BotAsk & { delivery_id?: string; status?: string; reply?: string; outcome?: string; final?: boolean };
+  bot_reply?: { delivery_id: string; status: string; target?: string; target_bot?: string };
+  bot_in?: BotIncoming;
+  process_done?: ProcessDone;
+}
+
+/** A bot's `message_agent` call (rule 57): whom it is to as the bot wrote it, the bot of this computer that is when it
+ *  is one (its profile name, as the bridge knows it), the message, and what reply it expects. */
+export interface BotAsk {
+  target: string;
+  target_bot?: string;
+  message: string;
+  expects_reply: boolean;
+  expecting?: string;
+}
+
+/** A teammate's message to this bot (rule 57): who sent it as Hermes names it, that bot's profile when it is one of
+ *  this computer's, the delivery it is and the reply it asks for. */
+export interface BotIncoming {
+  delivery_id: string;
+  from_name: string;
+  from_handle: string;
+  from_bot?: string;
+  text: string;
+  expects_reply: boolean;
+  expecting?: string;
+}
+
+/** A background process the bot ran finished (rule 57): how it ended ("" when Hermes did not say) and its exit code. */
+export interface ProcessDone {
+  state: "ok" | "failed" | "stopped" | "lost" | "";
+  exit?: number;
 }
 
 /** A turn Hermes lost when its gateway stopped mid-turn (a crash or a kill): `id` is its admission, `text` what the
@@ -938,8 +974,20 @@ export type BridgeEvent =
       dag?: { run: string; node: string }[];
       /** computer_use only: Hermes' action (click, capture, type…); `detail` is then the app, never what is typed. */
       action?: string;
+      /** message_agent only (rule 57): whom the bot messages and what it says. */
+      bot_ask?: BotAsk;
     })
   | (EventBase & { event: "tool.end"; tool_id: string; name: string; ok: boolean; ms: number })
+  /** A message_agent step's delivery, right after its end (rule 57): its id and Hermes' status (`error` for a refused
+   *  call, with no id). */
+  | (EventBase & { event: "bot.sent"; tool_id: string; id?: string; status: string })
+  /** A bot's message to a teammate came back (rule 57: its delivery runner's wake): Hermes' status, the reply, and
+   *  Hermes' outcome line when there is no answer. The turn it wakes starts right after. */
+  | (EventBase & { event: "bot.reply"; delivery_id: string; status: string; reply?: string; outcome?: string })
+  /** A teammate's message reached this bot (rule 57); the turn that answers it starts right after. */
+  | (EventBase & { event: "bot.incoming" } & BotIncoming)
+  /** Another background process of the bot finished (rule 57); the turn it wakes starts right after. */
+  | (EventBase & { event: "process.done" } & ProcessDone)
   /** The screenshot a browser_exec or computer_use step captured (BOUNDARY rule 53): read by the bridge from the file
    *  Hermes named, when the step ended. `mime` is what its first bytes say. Kept in memory only (SHOTS_KEPT a chat). */
   | (EventBase & { event: "tool.shot"; tool_id: string; mime: string; data_base64: string })
