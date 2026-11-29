@@ -4143,9 +4143,10 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn('let mut cmd = Command::new("ssh");', self.peers)
         self.assertEqual(self.peers.count("spawn_ssh("), 2)  # the fn and its one call in connect_once
         self.assertIn("no_console_window(&mut cmd);", self.peers)
-        opts = re.search(r"pub const SSH_OPTIONS: \[&str; 5\] = \[(.*?)\];", self.peers, re.S).group(1)
+        opts = re.search(r"pub const SSH_OPTIONS: \[&str; 7\] = \[(.*?)\];", self.peers, re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', opts),
-                         ["BatchMode=yes", "ConnectTimeout=10", "ExitOnForwardFailure=yes", "ServerAliveInterval=5", "ServerAliveCountMax=3"])
+                         ["BatchMode=yes", "ConnectTimeout=10", "ExitOnForwardFailure=yes", "ServerAliveInterval=5", "ServerAliveCountMax=3",
+                          "ControlMaster=no", "ControlPath=none"])
         args = self.peers.split("pub fn ssh_args(", 1)[1].split("\n}\n", 1)[0]
         # only fixed words, numbers made here, the checked host and port, and the script as one quoted word
         self.assertEqual(re.findall(r'a\.push\("([^"]*)"', args), ["-o", "-T", "-L", "-p", "--"])
@@ -4154,7 +4155,13 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("a.push(host.into());", args)
         # the doc names the same argv
         self.assertIn("`-o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 "
-                      "-o ServerAliveCountMax=3 -T -L 127.0.0.1:<local>:127.0.0.1:<remote> [-p <port>] -- <host>`", self.doc)
+                      "-o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -T -L 127.0.0.1:<local>:127.0.0.1:<remote> "
+                      "[-p <port>] -- <host>`", self.doc)
+        # the link never shares a connection, whatever the person's config says (measured with bench/ssh)
+        self.assertIn("Only connection sharing is turned off for it (`ControlMaster=no`, `ControlPath=none`): the link neither"
+                      " rides a master connection of the person's, whose `ControlPersist` would keep that connection and the"
+                      " link's forward running after omher stopped the link, nor becomes one that their own `ssh` rides, whose"
+                      " sessions would end with the link.", self.doc)
 
     def test_the_host_is_checked_and_no_command_comes_from_the_page(self) -> None:
         host = self.peers.split("pub fn valid_host(", 1)[1].split("\n}\n", 1)[0]
@@ -6519,9 +6526,9 @@ class PeerLocalhostForward(unittest.TestCase):
         self.assertIn("cmd.process_group(0);", spawn)
         self.assertEqual(self.fwd.count("spawn_forward("), 2)  # the fn and its one call in open
         self.assertIn('("forward.rs", "spawn_forward", Site::Gated),', self.end)
-        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 5\] = \[(.*?)\];", self.fwd, re.S).group(1)
-        self.assertEqual(re.findall(r'"([^"]+)"', extra),
-                         ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"])
+        # the link's own options end with ControlMaster=no ControlPath=none, so the forward's argv is the one rule 63 names
+        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 3\] = \[(.*?)\];", self.fwd, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', extra), ["ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"])
         args = self._fn(self.fwd, "pub fn forward_args(")
         self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", args)
         self.assertEqual(re.findall(r'a\.push\("([^"]*)"', args), ["-o", "-N", "-T", "-x", "-L", "-L", "-p", "--"])

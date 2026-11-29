@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a link to another computer never shares an ssh connection.** When your own ssh config shares
+  connections (`ControlMaster auto`), omher's link to another computer rode or started that shared connection. With
+  `ControlPersist` it kept running in the background after omher stopped the link or quit, one more forwarded port
+  left listening each time the link came back; without it, your own later `ssh` to that computer ran over omher's
+  link and ended when omher reconnected or quit. omher's `ssh` now turns sharing off for itself (`-o
+  ControlMaster=no -o ControlPath=none`) and logs in on its own each time; the rest of your config applies as before.
+  Measured with a new development bench (`apps/omher/bench/ssh/`) against a throwaway OpenSSH server on this
+  computer's loopback, which also found nothing else worth changing in the link's options. (`docs/OMHER-BOUNDARY.md`
+  rule 31; `apps/omher/src-tauri/src/peers.rs`)
+
 - **omher: Report a problem.** Settings › General, the macOS app menu's Help and the tray menu have Report a
   problem, which opens a new issue on the oh-my-hermes repository in your browser with a few facts filled in: omher's
   version, the system's name, version and CPU, the display language, whether omher runs on this computer or on a

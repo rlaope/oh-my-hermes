@@ -31,12 +31,21 @@ use crate::bridge::{bridge_ws_url, hex, new_token, no_console_window, parse_read
 /// half-open tunnel) when the forward cannot be set up or the link goes quiet. A keepalive every 5 s, three missed,
 /// ends a dead link in about 15 s: at 15 s x 3 a link whose far end was gone still read as connected for most of a
 /// minute.
-pub const SSH_OPTIONS: [&str; 5] = [
+///
+/// The link never shares a connection, whatever the person's config says: `ssh_config(5)`, ControlPath: "the string
+/// none to disable connection sharing". Measured with `bench/ssh`: under a person's `ControlMaster auto` with
+/// `ControlPersist yes` the link rode (or started) a background master that kept running after the link was stopped,
+/// its `-L` port still listening, one more per reconnect; under `ControlMaster auto` alone the link became the master
+/// that the person's own later `ssh` rode, and stopping the link ended their session too. Each `ssh` here logs in on its
+/// own (about 8 round trips, where riding a master would take 2).
+pub const SSH_OPTIONS: [&str; 7] = [
     "BatchMode=yes",
     "ConnectTimeout=10",
     "ExitOnForwardFailure=yes",
     "ServerAliveInterval=5",
     "ServerAliveCountMax=3",
+    "ControlMaster=no",
+    "ControlPath=none",
 ];
 /// How long a link may take from `ssh` start to the remote bridge's ready line (a first copy of the script included).
 pub const READY_TIMEOUT: Duration = Duration::from_secs(45);
@@ -1386,12 +1395,12 @@ mod tests {
             a,
             [
                 "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes", "-o",
-                "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-T", "-L", "127.0.0.1:50001:127.0.0.1:40002",
-                "--", "demo@host.example", "sh -c 'echo hi'",
+                "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+                "-T", "-L", "127.0.0.1:50001:127.0.0.1:40002", "--", "demo@host.example", "sh -c 'echo hi'",
             ]
         );
         let p = ssh_args("box", Some(2222), 1, 2, "x");
-        assert_eq!(&p[13..17], ["-p", "2222", "--", "box"]);
+        assert_eq!(&p[17..21], ["-p", "2222", "--", "box"]);
         assert_eq!(shown_command(&a).split(' ').next(), Some("ssh"));
         assert!(shown_command(&a).ends_with("-- demo@host.example sh -c '<remote script>'"));
     }
