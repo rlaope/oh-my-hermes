@@ -1053,7 +1053,8 @@ RULES = (
     "it has no execute bit, it is not inside a `.app` bundle, on Windows its extension is not in `PATHEXT` (only Windows"
     " drops trailing dots and spaces from a name; elsewhere a name ending in one has no such extension), on macOS and"
     " Linux it and its folder belong to this user or root and that folder is not writable by others, nor by its group"
-    " unless that group is this user's own primary group and lists no other member, and on Linux a desktop environment"
+    " unless that group is this user's own primary group, named after the user and listing no other member, and on"
+    " Linux a desktop environment"
     " is running (`XDG_CURRENT_DESKTOP` is set), since without one `xdg-open` picks a program by the file's content;"
     " anything else (a folder, a file with no extension or an unknown one, a script, a web page or an `.svg`, an Office"
     " document, an archive) is only shown selected in the file manager (`reveal_item_in_dir`), never opened.",
@@ -6286,6 +6287,9 @@ class TerminalFileLinks(unittest.TestCase):
         # group unless that is this user's own private group
         self.assertIn("if !ours(owner) || !ours(folder.uid) || folder.mode & 0o002 != 0 {", code)
         self.assertIn("folder.mode & 0o020 == 0 || (folder.gid == my_gid && private())", code)
+        # this user's own group: named after the user and listing no one else (a shared primary group lists no one)
+        self.assertIn("!me.is_empty() && group == me && members.iter().all(|m| m == me)", code)
+        self.assertIn("own_group(&group, &members, &name)", code)
         away = code[code.index("pub const ELSEWHERE"):]
         away = away[: away.index("];")]
         for name in ('"ssh"', '"mosh"', '"et"', '"telnet"', '"docker"', '"kubectl"', '"wsl"', '"tmux"', '"screen"'):
