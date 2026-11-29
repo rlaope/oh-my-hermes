@@ -936,6 +936,7 @@ export const en = {
   "cmove.r.arrived_wrong": "The copy there did not match this file; nothing of it was kept there.",
   "cmove.r.ssh": "ssh could not reach that computer: {line}",
   "cmove.r.ssh0": "ssh could not reach that computer.",
+  "cmove.r.signal": "The copy on that computer was ended by a signal.",
   "cmove.r.older": "Claude Code there is {there}, older than the {here} that wrote this conversation. Update it there first.",
   "cmove.r.older0": "Claude Code there is older than the one that wrote this conversation. Update it there first.",
   "cmove.r.no_check": "That computer did not answer the check.",

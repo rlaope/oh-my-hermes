@@ -318,6 +318,9 @@ pub fn remote_refusal(code: Option<i32>, cwd: &str, last: &str) -> Option<Refusa
         Some(NO_HASH) => Refusal::new("no_hash", "that computer has neither sha256sum nor shasum, so the copy could not be checked there"),
         Some(WRITE_FAILED) => Refusal::new("write_failed", "the conversation could not be written on that computer; nothing of it was kept there"),
         Some(ARRIVED_WRONG) => Refusal::new("arrived_wrong", "the copy on that computer did not match this file (its size or hash); nothing of it was kept there"),
+        // 128 + a signal's number: the script there was ended by a signal, reported by a login shell that ran it in a
+        // child and waited (dash: "Terminated", exit 143); one that execs it ends by the signal itself (`ssh`: 255)
+        Some(c) if is_signal_exit(c) => Refusal::new("signal", format!("the copy on that computer was ended by a signal (exit {c})")),
         _ => {
             let line = crate::forward::failure_line(&[last.to_string()], "ssh could not reach that computer");
             let mut r = Refusal::new("ssh", line.clone());
@@ -325,6 +328,12 @@ pub fn remote_refusal(code: Option<i32>, cwd: &str, last: &str) -> Option<Refusa
             r
         }
     })
+}
+
+/// An exit status a shell gives a child that a signal ended: 128 and the signal's number. The scripts' own codes are
+/// below 128, and `ssh`'s own failure is 255.
+pub fn is_signal_exit(code: i32) -> bool {
+    (129..=192).contains(&code)
 }
 
 /// The version line the check printed, checked against the version that wrote the conversation (`here`): Claude Code
@@ -708,7 +717,9 @@ pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &
         Err(e) if e == TIMED_OUT => return Err(may_be_there(Refusal::new("timeout", e))),
         Err(e) => return Err(e.into()),
     };
-    if matches!(code, Some(255) | None) {
+    // `ssh` failed or was ended, or the script there was ended by a signal (before `ln` its trap turns one into 98; after
+    // `ln` the trap is cleared, so a signal there means the file may be in place)
+    if matches!(code, Some(255) | None) || code.is_some_and(is_signal_exit) {
         return Err(may_be_there(remote_refusal(code, &here.cwd, &last).unwrap_or_else(|| Refusal::new("ssh", "ssh could not reach that computer"))));
     }
     if let Some(why) = remote_refusal(code, &here.cwd, &last) {
@@ -1018,12 +1029,14 @@ lost=""; case "$host" in *@lost) case "$last" in *omher-move-done*) lost=1;; esa
 # this computer's own tools in the fixed folders (a Homebrew tmux) must not stand in for the "remote" ones
 last=$(printf '%s' "$last" | sed 's#:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin##')
 cd "$dir/home" || exit 250
+# the login shell there (`$dir/login` names one; else /bin/sh), as sshd runs the remote command through it
+login=/bin/sh; [ -f "$dir/login" ] && login=$(cat "$dir/login")
 if [ -n "$lost" ]; then
   # the copy runs there, but its answer never comes back (a cut connection after `ln`)
   HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" /bin/sh -c "$last" >/dev/null 2>&1
   echo "client_loop: send disconnect: Broken pipe" >&2; exit 255
 fi
-HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
+HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
 "#;
 
     /// The tests that move hold this, since a move holds [`MOVING`] for the whole process.
@@ -1444,6 +1457,11 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
             assert!(!r.stopped && !r.maybe_there);
         }
         assert_eq!(remote_refusal(Some(93), "/Users/demo/web-app", "").unwrap().folder.as_deref(), Some("/Users/demo/web-app"));
+        // a login shell that reports the script's signal (dash: exit 143 and "Terminated")
+        for code in [129, 130, 141, 143] {
+            assert_eq!(remote_refusal(Some(code), "/w", "Terminated").unwrap().code, "signal", "{code}");
+        }
+        assert!(!is_signal_exit(128) && !is_signal_exit(255) && !is_signal_exit(99));
         assert_eq!(remote_refusal(Some(255), "/w", "demo@mini: Permission denied (publickey).").unwrap().line.as_deref(), Some("demo@mini: Permission denied (publickey)."));
         let older = check_outcome("omher-move-check 2.1.40 (Claude Code)\n", (2, 1, 332)).unwrap_err();
         assert_eq!((older.code, older.here.as_deref(), older.there.as_deref()), ("older", Some("2.1.332"), Some("2.1.40")));
@@ -1466,16 +1484,44 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
     fn a_signal_after_the_file_is_in_place_says_it_may_be_there() {
         let _serial = serial();
         // review N-1: a stand-in `rm` signals the copy's own shell when it removes the temporary name after `ln` (the
-        // window between `ln` and the done line); the file is in place, so the move must say it may be there
+        // window between `ln` and the done line); the file is in place, so the move must say it may be there. Under
+        // every shell this computer has, as the login shell there and as its `sh` (CI on Linux: dash): a login shell
+        // that runs the command in a child (dash) reports the script's TERM as exit 143 and "Terminated", one that
+        // execs it (bash, zsh) is ended by the signal itself
         use std::os::unix::fs::PermissionsExt;
-        let r = rig("trapwindow", "2.1.332");
-        let rm = r.dir.join("bin/rm");
-        std::fs::write(&rm, "#!/bin/sh\n/bin/rm \"$@\"\nfor a in \"$@\"; do t=\"$a\"; done\nb=$(basename \"$t\"); n=${b#.}; n=${n%.omher-part}\nif [ -e \"$(dirname \"$t\")/$n\" ]; then kill -TERM $PPID; fi\n").unwrap();
-        std::fs::set_permissions(&rm, std::fs::Permissions::from_mode(0o755)).unwrap();
-        let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err();
-        assert!(r.arrived().exists());
-        assert!(why.maybe_there, "{why:?}");
-        let _ = std::fs::remove_dir_all(&r.dir);
+        let shells: Vec<&str> = ["/bin/sh", "/bin/bash", "/bin/dash", "/bin/zsh"].into_iter().filter(|p| Path::new(p).exists()).collect();
+        assert!(!shells.is_empty());
+        // each shell as the login shell that execs the command (as bash and zsh do for one command), and as one that
+        // runs it in a child and waits (dash on CI's Ubuntu: then the login shell reports "Terminated", exit 143)
+        for (sh, forks) in shells.iter().flat_map(|s| [(*s, false), (*s, true)]) {
+            let r = rig(&format!("trapwindow-{}-{forks}", sh.rsplit('/').next().unwrap()), "2.1.332");
+            let login = if forks {
+                let w = r.dir.join("forking-login");
+                std::fs::write(&w, format!("#!/bin/sh\nexec {sh} -c \"$2\"'; exit $?'\n")).unwrap();
+                std::fs::set_permissions(&w, std::fs::Permissions::from_mode(0o755)).unwrap();
+                w.to_string_lossy().into_owned()
+            } else {
+                sh.to_string()
+            };
+            std::fs::write(r.dir.join("login"), &login).unwrap();
+            std::os::unix::fs::symlink(sh, r.dir.join("bin/sh")).unwrap();
+            let rm = r.dir.join("bin/rm");
+            std::fs::write(&rm, "#!/bin/sh\n/bin/rm \"$@\"\nfor a in \"$@\"; do t=\"$a\"; done\nb=$(basename \"$t\"); n=${b#.}; n=${n%.omher-part}\nif [ -e \"$(dirname \"$t\")/$n\" ]; then kill -TERM $PPID; fi\n").unwrap();
+            std::fs::set_permissions(&rm, std::fs::Permissions::from_mode(0o755)).unwrap();
+            // what the copy itself ends with there, for the record
+            let (sz, sha) = sha256_of(open_plain(&r.here()).unwrap()).unwrap();
+            let script = copy_script(&r.cwd(), ID, sz, &sha).unwrap();
+            let (code, out, last) = run(r.prog.as_os_str(), "demo@mini", None, &script, Some(open_plain(&r.here()).unwrap()), COPY_WAIT).unwrap();
+            eprintln!("{sh} (login shell forks: {forks}): exit {code:?}, stderr {last:?}, done line {}", out.contains(DONE_MARK));
+            assert!(r.arrived().exists(), "{sh}");
+            assert!(!out.contains(DONE_MARK), "{sh}");
+            std::fs::remove_file(r.arrived()).unwrap();
+            // and what the move says of it
+            let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err();
+            assert!(r.arrived().exists(), "{sh}");
+            assert!(why.maybe_there, "{sh} (forks: {forks}): {why:?}");
+            let _ = std::fs::remove_dir_all(&r.dir);
+        }
     }
 
     #[test]

@@ -7474,6 +7474,8 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         "a refusal before the shell stopped the row's terminal leaves the row running with nothing changed (ended, with its"
         " Restart, when its program ended by itself meanwhile);",
         "never resumes the conversation twice while that tmux session lives;",
+        "an exit of 129 to 192, which is how a login shell there that ran the script in a child and waited reports a signal"
+        " that ended it,",
         "and then clears its trap and removes the temporary name; before `ln` a dropped connection or a signal removes the"
         " temporary name too, and after it a signal ends the copy as one that may have landed;",
         "it runs it again right before it reads the file (the check there can take its 30 seconds: a refusal then sends"
@@ -7558,7 +7560,7 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         # the hash first, then rule 68's look, then the one stream; a failure once it streamed says it may be there now
         order = ["sha256_of(open_plain(&here.file)?)?", "crate::rterm::looked(program, args, crate::rterm::LOOK_WAIT.min(wait))?",
                  "match run_ssh(program, &args, Some(file), wait) {", "Err(e) if e == TIMED_OUT => return Err(may_be_there(Refusal::new(\"timeout\", e))),",
-                 "if matches!(code, Some(255) | None) {", 'return Err(may_be_there(Refusal::new("unconfirmed", "that computer did not confirm the copy")));']
+                 "if matches!(code, Some(255) | None) || code.is_some_and(is_signal_exit) {", 'return Err(may_be_there(Refusal::new("unconfirmed", "that computer did not confirm the copy")));']
         self.assertEqual([send.index(x) for x in order], sorted(send.index(x) for x in order))
         # nothing on this computer is written or removed
         for word in ("fs::write", "remove_file", "remove_dir", "rename(", "create_dir", "File::create", "set_len"):

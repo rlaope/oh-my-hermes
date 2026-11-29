@@ -934,6 +934,7 @@ export const ja: Record<Key, string> = {
   "cmove.r.arrived_wrong": "そちらのコピーがこのファイルと一致しませんでした。そちらには何も残っていません。",
   "cmove.r.ssh": "ssh でそのコンピューターに届きませんでした: {line}",
   "cmove.r.ssh0": "ssh でそのコンピューターに届きませんでした。",
+  "cmove.r.signal": "そちらのコピーがシグナルで中断されました。",
   "cmove.r.older": "そちらの Claude Code は {there} で、この会話を書いた {here} より古いです。先にそちらを更新してください。",
   "cmove.r.older0": "そちらの Claude Code は、この会話を書いたものより古いです。先にそちらを更新してください。",
   "cmove.r.no_check": "そのコンピューターが確認に答えませんでした。",

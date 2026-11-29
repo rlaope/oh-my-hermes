@@ -934,6 +934,7 @@ export const ko: Record<Key, string> = {
   "cmove.r.arrived_wrong": "그쪽 복사본이 이 파일과 맞지 않았어요. 그쪽에는 아무것도 남지 않았어요.",
   "cmove.r.ssh": "ssh로 그 컴퓨터에 닿지 못했어요: {line}",
   "cmove.r.ssh0": "ssh로 그 컴퓨터에 닿지 못했어요.",
+  "cmove.r.signal": "그쪽 복사가 시그널로 중단됐어요.",
   "cmove.r.older": "그쪽 Claude Code 버전이 더 낮아요 (그쪽: {there}, 이 대화를 쓴 버전: {here}). 먼저 그쪽을 업데이트해 주세요.",
   "cmove.r.older0": "그쪽 Claude Code가 이 대화를 쓴 버전보다 오래됐어요. 먼저 그쪽을 업데이트해 주세요.",
   "cmove.r.no_check": "그 컴퓨터가 확인에 답하지 않았어요.",
