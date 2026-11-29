@@ -75,6 +75,16 @@
 // with Hermes' text once (mock.createNext {line}), or answers that the create could not be confirmed
 // (mock.createNext {line, unconfirmed: true}), or finishes with a failed setup step (mock.createNext {line, incomplete:
 // true}: `ok` with that `⚠` line and `incomplete`).
+// A bot's message to another bot (BOUNDARY rule 59), in the events and history rows the bridge makes of it:
+// mock.botAsk {bot, to, message, expecting?, refused?, noWake?} (`bot`'s turn calls message_agent: tool.start with
+// `bot_ask`, tool.end and `bot.sent` with the delivery, its answer; answers {delivery_id}; `refused` is Hermes' reason
+// for a send that sent nothing: `bot.sent` {status: "failed", reason}, no delivery; `noWake`: sent, and no completion
+// will wake the sender: `wake: false`), mock.botDeliver {delivery_id} (the message reaches `to`'s Bot Chat:
+// `bot.incoming`, then `to`'s turn starts and runs until mock.botAnswer), mock.botAnswer {delivery_id, reply?, status?,
+// reason?} (`to` answers and its turn ends; `from` wakes: `bot.reply`, then its follow-up turn), mock.processDone {bot,
+// state?, exit?, count?, failed?} (background processes of `bot` finished, one or a batch: `process.done` with the
+// line's id, then the turn it wakes). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
+// bot_in / process_done), as the bridge's chat_messages makes them.
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -664,6 +674,7 @@ let threadHistory = new Map(); // thread id -> its messages (as thread.open retu
 let prStates = new Map(); // "<owner>/<repo>#<n>" -> {state, checks, head?} (what `gh` would say; mock.prs)
 let threadsShown = new Set(); // bots whose threads the app read (thread.list): their main-chat turns carry the note
 let answers = {}; // bot -> recorded answers for its next main-chat turns (mock.answer)
+let botDeliveries = new Map(); // rule 59: delivery id -> { from, to, message, expecting, card (its history row) }
 // Bots that have no Bot Chat yet (mock.noBotChat): chat.open with existing_only answers not_found for them.
 let noBotChat = new Set();
 /** Timers of subagents still reporting after their turn ended (cleared by mock.reset). */
@@ -985,6 +996,7 @@ function reset() {
   prStates = new Map();
   threadsShown = new Set();
   answers = {};
+  botDeliveries = new Map();
   folders = new Map(); // folder chat id -> { bot, cwd, open }; a thread also has thread, title, started, archived
   runs = runsSeed();
   cliRuns = cliSeed();
@@ -2683,6 +2695,100 @@ const OPS = {
     for (let i = 0; i < n; i++)
       history[b.name].push({ id: nextId("w"), role: "assistant", text: `${name}: match ${i + 1}\nA post matched.`, ts: at + i / 1000, watch: { name, ts: at + i / 1000 } });
     return { count: n };
+  },
+  // rule 59: one bot messages another by itself (message_agent), as the bridge shows it
+  "mock.botAsk": (p) => {
+    const from = needBot(p).name;
+    const to = needStr(p, "to");
+    if (!bots[to]) throw new OpError("unknown_bot", `no bot named ${to}`);
+    const message = needStr(p, "message");
+    const expecting = typeof p.expecting === "string" ? p.expecting : "";
+    const refused = typeof p.refused === "string" ? p.refused : "";
+    const delivery = [...Array(64)].map(() => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+    const tool_id = nextId("toolu");
+    const ask = { target: to, target_bot: to, message, expects_reply: true, ...(expecting ? { expecting } : {}) };
+    // what the bridge's delivery_ack makes of Hermes' result
+    const sent = refused ? { status: "failed", reason: refused } : { id: delivery, status: "queued", ...(p.noWake ? { wake: false } : {}) };
+    const { id: _id, ...ackRow } = sent;
+    const card = { id: `botask-${tool_id}`, role: "assistant", text: "", ts: now(), kind: "bot_ask", bot_ask: { ...ask, ...(refused ? {} : { delivery_id: delivery }), ...ackRow } };
+    history[from].push(card);
+    if (!refused) botDeliveries.set(delivery, { from, to, message, expecting, card });
+    turns[from] = { timers: [], text: message };
+    bots[from].running = true;
+    ev(from, "bot.status", { status: bots[from].status, running: true });
+    ev(from, "turn.start");
+    schedule(from, [
+      [200, () => ev(from, "tool.start", { tool_id, name: "message_agent", detail: to, bot_ask: ask })],
+      [450, () => {
+        ev(from, "tool.end", { tool_id, name: "message_agent", ok: true, ms: 250 });
+        ev(from, "bot.sent", { tool_id, ...sent });
+      }],
+      [650, () => say(from, refused ? `I could not reach ${bots[to].display_name}.` : `I sent ${bots[to].display_name} the message. Their answer will come here.`)],
+      [750, () => endTurn(from, "done")],
+    ]);
+    return { delivery_id: delivery };
+  },
+  "mock.botDeliver": (p) => {
+    const d = botDeliveries.get(needStr(p, "delivery_id"));
+    if (!d) throw new OpError("not_found", "no such delivery");
+    const fromBot = bots[d.from];
+    const incoming = { delivery_id: p.delivery_id, from_name: fromBot.display_name, from_handle: d.from === "default" ? "hermes" : d.from, from_bot: d.from,
+      text: d.message, expects_reply: true, ...(d.expecting ? { expecting: d.expecting } : {}) };
+    history[d.to].push({ id: `botin-${p.delivery_id}`, role: "assistant", text: "", ts: now(), kind: "bot_in", bot_in: incoming });
+    ev(d.to, "bot.incoming", incoming);
+    turns[d.to] = { timers: [], text: d.message };
+    bots[d.to].running = true;
+    ev(d.to, "bot.status", { status: bots[d.to].status, running: true });
+    ev(d.to, "turn.start");
+    return {};
+  },
+  "mock.botAnswer": (p) => {
+    const id = needStr(p, "delivery_id");
+    const d = botDeliveries.get(id);
+    if (!d) throw new OpError("not_found", "no such delivery");
+    const status = typeof p.status === "string" ? p.status : "settled";
+    const reply = typeof p.reply === "string" ? p.reply : "";
+    const reason = typeof p.reason === "string" ? p.reason : "";
+    // the wake comes after the sender's own turn (Hermes runs one turn of a chat at a time)
+    if (turns[d.from]) endTurn(d.from, "done");
+    if (turns[d.to]) {
+      if (reply && status === "settled") say(d.to, reply);
+      endTurn(d.to, "done");
+    }
+    Object.assign(d.card.bot_ask, { status, final: true, ...(reply ? { reply } : {}), ...(reason ? { reason } : {}) });
+    history[d.from].push({ id: `botreply-${id}`, role: "assistant", text: "", ts: now(), kind: "bot_reply", bot_reply: { delivery_id: id, status, target: d.to, target_bot: d.to } });
+    ev(d.from, "bot.reply", { delivery_id: id, status, ...(reply ? { reply } : {}), ...(reason ? { reason } : {}) });
+    turns[d.from] = { timers: [], text: "" };
+    bots[d.from].running = true;
+    ev(d.from, "bot.status", { status: bots[d.from].status, running: true });
+    ev(d.from, "turn.start");
+    const name = bots[d.to].display_name;
+    schedule(d.from, [
+      [300, () => say(d.from, status === "settled" ? `${name} answered: ${reply || "(no reply)"}` : `${name} did not answer.`)],
+      [400, () => endTurn(d.from, "done")],
+    ]);
+    return {};
+  },
+  "mock.processDone": (p) => {
+    const b = needBot(p).name;
+    const state = typeof p.state === "string" ? p.state : "ok";
+    const many = typeof p.count === "number" && p.count > 1;
+    const done = many
+      ? { state, count: p.count, failed: typeof p.failed === "number" ? p.failed : 0 }
+      : { state, ...(typeof p.exit === "number" ? { exit: p.exit } : state === "ok" ? { exit: 0 } : {}) };
+    // the bridge gives the live line the id the chat read back has (a digest of Hermes' identity of the completion)
+    const id = nextId("procdone");
+    history[b].push({ id, role: "assistant", text: "", ts: now(), kind: "process_done", process_done: done });
+    ev(b, "process.done", { id, ...done });
+    turns[b] = { timers: [], text: "" };
+    bots[b].running = true;
+    ev(b, "bot.status", { status: bots[b].status, running: true });
+    ev(b, "turn.start");
+    schedule(b, [
+      [300, () => say(b, state === "ok" ? "The build finished." : "The build did not finish.")],
+      [400, () => endTurn(b, "done")],
+    ]);
+    return {};
   },
   "mock.ask": (p) => {
     const b = needBot(p);
