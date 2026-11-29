@@ -6945,3 +6945,24 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertNotIn("watch_foreground", body)
         end = re.search(r"async fn rterm_end\((.*?)\) -> ", self.lib, re.S).group(1)
         self.assertEqual({p.split(":")[0].strip() for p in end.split(",") if ":" in p}, {"shell", "on", "link"})
+
+    def test_the_page_offers_it_behind_a_switch_and_types_no_bot_prompt_into_it(self) -> None:
+        ui = self.APP / "src"
+        read = lambda p: (ui / p).read_text(encoding="utf-8").replace("\r\n", "\n")  # noqa: E731
+        settings = read("sessions/term/settings.ts")
+        self.assertIn("  remoteTerms: true,\n", settings)
+        self.assertIn("    remoteTerms: bool(o.remoteTerms, d.remoteTerms),\n", settings)
+        host = read("sessions/host.ts")
+        self.assertIn('return invoke<number>("rterm_start", { on, link, cols, rows, onData: data, onExit: exit });', host)
+        self.assertIn('await invoke("rterm_end", { on, link });', host)
+        share = read("sessions/termShare.ts")
+        self.assertIn('if (isRemote(rec)) {\n        note(r.link, r.id, "refused", "ssh");\n        continue;\n      }', share)
+        deliver = read("sessions/termDeliver.ts")
+        self.assertIn('if (bound.agent === RTERM || look.front.agent === RTERM) return { refuse: "other" };', deliver)
+        sessions = read("sessions/sessions.ts")
+        self.assertIn("if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;", sessions)
+        self.assertIn("if (terms.get(id) !== t || t.run !== run || t.held || sessionEnding() || !rec(id)) return;", sessions)
+        rterm = read("sessions/rterm.ts")
+        for line in ("export const HEALTHY_MS = 30_000;", "export const MAX_TRIES = 10;", "export const FIRST_WAIT_MS = 1_000;",
+                     "export const MAX_WAIT_MS = 60_000;", "export const NO_TMUX = 97;", "export const SSH_FAILED = 255;"):
+            self.assertIn(line, rterm)

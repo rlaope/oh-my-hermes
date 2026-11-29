@@ -333,6 +333,9 @@ export function TerminalPage() {
         <Row title={t("term.fileLinks")} hints={[t("term.fileLinksHint")]} testId="term-file-links-row">
           <Seg small label={t("term.fileLinks")} value={term.fileLinks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ fileLinks: v === "on" })} testId="term-file-links" />
         </Row>
+        <Row title={t("term.remoteTerms")} hints={[t("term.remoteTermsHint")]} testId="term-remote-terms-row">
+          <Seg small label={t("term.remoteTerms")} value={term.remoteTerms ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ remoteTerms: v === "on" })} testId="term-remote-terms" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.clipboard")}</div>

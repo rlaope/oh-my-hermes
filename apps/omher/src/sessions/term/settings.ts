@@ -59,6 +59,10 @@ export interface TermSettings {
   /** A file path printed in a terminal opens on Cmd/Ctrl+click once the shell finds it on this computer (rule 60): a
    *  regular file with its default program, a folder or anything that could run only shown in the file manager. */
   fileLinks: boolean;
+  /** The TERMINALS + menu offers a terminal on each connected Remote machine (or on the server, in remote-only mode):
+   *  the person's own `ssh` attached to a tmux session there (rterm.ts, rule 68). Off: none is offered, and a saved
+   *  one comes back paused and is not started. On by default. */
+  remoteTerms: boolean;
   /** A paste with more than one line asks first, unless the program turned on bracketed paste (it then takes the
    *  text as one paste and runs none of it by itself). On by default, as in Otty. */
   confirmPaste: boolean;
@@ -178,6 +182,7 @@ export const TERM_DEFAULTS: TermSettings = {
   confirmPaste: true,
   osc52: true,
   fileLinks: true,
+  remoteTerms: true,
   keepHistory: true,
   dimUnfocused: 0.72,
   undoClose: 10,
@@ -249,6 +254,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     confirmPaste: bool(o.confirmPaste, d.confirmPaste),
     osc52: bool(o.osc52, d.osc52),
     fileLinks: bool(o.fileLinks, d.fileLinks),
+    remoteTerms: bool(o.remoteTerms, d.remoteTerms),
     keepHistory: bool(o.keepHistory, d.keepHistory),
     dimUnfocused: Math.round(num(o.dimUnfocused, TERM_DIM.min, TERM_DIM.max, d.dimUnfocused) * 100) / 100,
     undoClose: TERM_UNDO_CLOSE.includes(o.undoClose as number) ? (o.undoClose as number) : d.undoClose,

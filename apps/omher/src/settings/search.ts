@@ -117,6 +117,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "term.folderGit", alias: "term.folderGitAlias" },
     { title: "term.overlapWarn", alias: "term.overlapWarnAlias" },
     { title: "term.fileLinks", alias: "term.fileLinksAlias" },
+    { title: "term.remoteTerms", alias: "term.remoteTermsAlias" },
     { title: "term.clipboard", alias: "term.clipboardAlias" },
     { title: "term.copyOnSelect", alias: "term.copyOnSelectAlias" },
     { title: "term.rightClickPaste", alias: "term.rightClickPasteAlias" },
