@@ -69,6 +69,10 @@ export interface TermSettings {
   /** What each terminal showed comes back, dimmed, after omher restarts (kept in `~/.omher/term-history`). Off removes
    *  every kept file at once. */
   keepHistory: boolean;
+  /** macOS: Restart to update leaves the TERMINALS rows' programs running; a keeper of omher's own holds their
+   *  terminals while omher restarts and the new omher takes them back (keep.rs, rule 69). Off: the restart stops them as
+   *  a quit does. On by default. */
+  keepOnUpdate: boolean;
   /** How bright a split pane without the keyboard stays, TERMINALS and the bottom panel alike (1: not dimmed). */
   dimUnfocused: number;
   /** Seconds a closed TERMINALS row's program keeps running so the close can be undone (closeGrace.ts); 0 = Off. */
@@ -199,6 +203,7 @@ export const TERM_DEFAULTS: TermSettings = {
   fileLinks: true,
   remoteTerms: true,
   keepHistory: true,
+  keepOnUpdate: true,
   dimUnfocused: 0.72,
   undoClose: 10,
   programResume: true,
@@ -273,6 +278,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     fileLinks: bool(o.fileLinks, d.fileLinks),
     remoteTerms: bool(o.remoteTerms, d.remoteTerms),
     keepHistory: bool(o.keepHistory, d.keepHistory),
+    keepOnUpdate: bool(o.keepOnUpdate, d.keepOnUpdate),
     dimUnfocused: Math.round(num(o.dimUnfocused, TERM_DIM.min, TERM_DIM.max, d.dimUnfocused) * 100) / 100,
     undoClose: TERM_UNDO_CLOSE.includes(o.undoClose as number) ? (o.undoClose as number) : d.undoClose,
     programResume: bool(o.programResume, d.programResume),

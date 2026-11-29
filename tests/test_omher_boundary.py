@@ -428,7 +428,7 @@ RULES = (
     "the page sends only a folder and a size (`shell_start`; for a TERMINALS Shell row also its shell id and its link id,"
     " below; and rule 67's `integrate`), omher types nothing into it but a TERMINALS Shell row's one restore line, a bot's prompt the person allowed"
     " and the keys that answer a dialog from its Needs-you card (below), and the shell is stopped"
-    " when its tab closes and when the app exits.",
+    " when its tab closes and when the app exits, except as rule 69 says.",
     "omher also reads the messages of the subagent sessions of the bot's own runs from its `state.db` (read-only),",
     "A child named by an earlier read (`hermes:<id>`) is read only when it is a subagent session whose parent chain reaches"
     " one of the bot's own sessions;",
@@ -631,7 +631,7 @@ RULES = (
     "and continues with `--session-id session-<uuid>`, an id the harness reported (when the harness no longer has that session, the same message is sent once more without it, as a new session, and the chat says so); it has no terminal view.",
     "omher never reads a key and never changes `~/.dsh`.",
     "The UI sends an agent id, never a command line or arguments; the shell refuses any other id.",
-    "The process is stopped when its session is closed and when the app exits.",
+    "The process is stopped when its session is closed and when the app exits, except as rule 69 says.",
     "omher runs one installer, and only when the person presses Install on the first-run screen that appears because Hermes is missing,",
     "or, for a person who has Hermes but not oh-my-hermes (no `omh` found), when they press Install in the popover of the sidebar's \"!\""
     " (oh-my-hermes is not installed; the SESSIONS `+` menu's \"Add oh-my-hermes\" line only opens that popover):",
@@ -653,7 +653,7 @@ RULES = (
     "omher's own `active.json`; \"This computer\" adds nothing, and no login file or token is read for it.",
     "A chat session of the same agent gets the same single variable from the same lookup, and nothing else.",
     "a Claude Code, Codex, OmO or DSH chat that was running starts again by itself in the same folder, continuing its own conversation,",
-    "and any other session that was running comes back paused until the person presses Resume; nothing starts twice.",
+    "and any other session that was running comes back paused until the person presses Resume, except as rule 69 says; nothing starts twice.",
     "A session started again this way may name the account it ran with, which the shell uses only while that account's folder still exists,",
     "For the composer's `$` skill picker omher reads, never writes, the bot's own skill files",
     "then the folders the profile's `config.yaml` names in `skills.external_dirs`, where oh-my-hermes registers its skills",
@@ -777,7 +777,7 @@ RULES = (
     "the shell reads one filesystem statistic of the volume that holds the home folder once a minute",
     "It opens and reads no file, runs no program and deletes nothing. The page hears `disk-level`",
     "Quitting is always explicit: tray Quit, ⌘Q / the app menu Quit, or the updater's restart, and each goes through the"
-    " one exit path that stops every pty and the bridge. If no tray icon can be made, the close quits.",
+    " one exit path that stops every pty and the bridge, except as rule 69 says. If no tray icon can be made, the close quits.",
     # the session end (session_end.rs): no new program and no automatic save from the start of a quit
     "From the moment a quit begins (the tray Quit, ⌘Q, Restart to update), and from Windows' question whether the"
     " session may end (logoff, restart, shutdown), omher starts no new program (every process the shell starts asks one"
@@ -949,7 +949,7 @@ RULES = (
     "omher never stops a bot, never restarts every gateway at once, never restarts anything by itself",
     # oh-my-hermes comes back after a restart (2026-11-20): the omh terminal's one variable, folder.resume's title check
     "A TERMINALS oh-my-hermes (`omh`) session that was running when omher closed also starts again by itself after the"
-    " restart, and on Restart, with no arguments; it and a TERMINALS Shell row are the sessions that get one more"
+    " restart (except as rule 69 says), and on Restart, with no arguments; it and a TERMINALS Shell row are the sessions that get one more"
     " environment variable, `OMHER_TERMINAL_LINK=<link id>`",
     "The page sends only that id (a bottom-panel shell gets none); the shell (`sessions::terminal_env`) checks its shape"
     " and refuses it for every other agent, and omher types nothing into the terminal for it but a Shell row's restore"
@@ -1488,7 +1488,12 @@ class DocPins(unittest.TestCase):
         # remote command that attaches to or makes the tmux session `omher-<link id>`, after an `ssh -G` look of that
         # start; Close detaches, End session runs one fixed `tmux kill-session`; reconnect with backoff; Settings ›
         # Terminal turns it off).
-        self.assertTrue(6 <= len(rules) <= 68, len(rules))
+        # 69: rule 69 (Restart to update keeps the TERMINALS programs on macOS: a keeper, `omher --terminal-keeper`
+        # started before the install from this app, takes each row's pty master by SCM_RIGHTS and buffers 1 MiB each;
+        # ~/.omher/keep 0700, a socket and a one-time token 0600, the peer's user checked, a version number; the new
+        # omher takes them back at start-up and the page attaches them by link id; 90 s at most, then everything ends;
+        # Windows and Linux as before; Settings › Terminal turns it off).
+        self.assertTrue(6 <= len(rules) <= 69, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1701,9 +1706,10 @@ class TheOneInstaller(unittest.TestCase):
         # `ss` / `netstat` by an absolute path, read-only, for a TERMINALS row's listening ports (rule 61); forward.rs starts the
         # person's own `ssh -G` (the host's config, contacting nothing), then `ssh -N` with loopback `-L`s for a peer
         # bot's localhost link (rule 63); rterm.rs runs End session's one fixed `ssh ... tmux kill-session` for a
-        # TERMINALS row on another computer (rule 68; the row's own `ssh` starts through the PTY).
+        # TERMINALS row on another computer (rule 68; the row's own `ssh` starts through the PTY); keep.rs starts the
+        # keeper, omher's own binary as `omher --terminal-keeper` with only `HOME`, for Restart to update (rule 69).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2713,7 +2719,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 61); forward.rs runs the person's
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -3092,11 +3098,12 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
         55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
         (rule 58's read-only `claude agents --json`), in ports.rs (rule 61's read-only `lsof` / `ss` / `netstat`) and
-        in forward.rs (rule 63's `ssh -G` and one-port `ssh -N -L`); `spawn_command` only in sessions.rs."""
+        in forward.rs (rule 63's `ssh -G` and one-port `ssh -N -L`), in rterm.rs (rule 68's End session) and in keep.rs
+        (rule 69's keeper, omher's own binary); `spawn_command` only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -3850,10 +3857,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertLess(restore.index("shellInFront("), restore.index("writePty(t.io, "))
         self.assertEqual(self.ui.count("typeRestore("), 1)
         self.assertIn("      void typeRestore(id, t, run);\n", self.ui.split("const whenReady = () => {", 1)[1].split("\n    };\n", 1)[0] + "\n")
-        self.assertEqual(self.ui.count("t.restore = shell ? fgBack.get(id) : undefined;"), 1)
+        # (never for a row whose program kept running across Restart to update, rule 69)
+        self.assertEqual(self.ui.count("t.restore = shell && !kept ? fgBack.get(id) : undefined;"), 1)
         self.assertEqual(self.ui.count("fgBack.set("), 1)
         self.assertIn("if (termAuto && line) fgBack.set(s.id, line);", self.ui)
-        self.assertIn("const line = !terminalOnly && mode === \"terminal\" ? restoreLine(s) : null;", self.ui)
+        self.assertIn("const line = !terminalOnly && mode === \"terminal\" && !keptRow ? restoreLine(s) : null;", self.ui)
         fg = (UI_SRC / "sessions" / "fgResume.ts").read_text(encoding="utf-8")
         line = fg.split("export function fgLine(", 1)[1].split("\n}\n", 1)[0]
         for needle in ('if (cli === "omh") return "omh";', "if (!isUuid(id)) return null;",
@@ -4136,7 +4144,8 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         self.assertLess(setup.index("run_mark::launched(user_home().ok());"), setup.index("window_state::make_main("))
         state = (SHELL / "window_state.rs").read_text(encoding="utf-8")
         self.assertEqual(state.count(".initialization_script(crate::run_mark::page_script())"), 2)
-        self.assertIn('format!("window.__OMHER_LAST_END__ = {};"', self.mark)
+        # (and, after it, rule 69's link ids of the TERMINALS rows that kept running across Restart to update)
+        self.assertIn('format!("window.__OMHER_LAST_END__ = {}; {}", serde_json::to_string(&last).unwrap_or_else(|_| "null".into()), crate::keep::page_script())', self.mark)
         # the page script carries only booleans, numbers and a checked version
         last = self.mark.split("pub struct LastEnd {", 1)[1].split("\n}\n", 1)[0]
         self.assertEqual(re.findall(r"pub (\w+):", last), ["unclean", "looped", "from", "launch"])
@@ -7188,3 +7197,143 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         for line in ("export const HEALTHY_MS = 30_000;", "export const MAX_TRIES = 10;", "export const FIRST_WAIT_MS = 1_000;",
                      "export const MAX_WAIT_MS = 60_000;", "export const NO_TMUX = 97;", "export const SSH_FAILED = 255;"):
             self.assertIn(line, rterm)
+
+
+class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
+    """Rule 69: on macOS, Restart to update hands the TERMINALS programs' pty masters to a keeper of omher's own and the
+    new omher takes them back; everything else, and every other system, ends terminals as before."""
+
+    APP = ROOT / "apps" / "omher"
+    RULE = (
+        "69. With Settings › Terminal \"Keep running across updates\" on (it is on by default; the row is shown"
+        " on macOS only), Restart to update leaves the programs of the TERMINALS rows running:",
+        "Only on macOS. Windows keeps the behaviour of rules 11 and 36,",
+        "Only Restart to update keeps terminals; a quit (the tray's Quit, ⌘Q), a crash, a logout or shutdown, and a Restart"
+        " to update whose install fails stop every terminal exactly as rule 36 says.",
+        "With the switch off, or with no running row, omher does exactly what it did before:",
+        "its own binary with one fixed argument, `omher --terminal-keeper`, and nothing in its environment but `HOME`,",
+        "its link id, its size, its program's pid, the variables it was started with (its account's home variable,"
+        " `OMHER_TERMINAL_LINK`), the shell it started, its Program Resume token and record (rule 11), and the output held"
+        " for it;",
+        "it reads each one into a buffer of at most 1 MiB, and past that stops reading it,",
+        "It listens on a socket in `~/.omher/keep/`, a folder only this user can enter (0700,",
+        "Nothing about a terminal is written to disk beyond what rule 11 already keeps;",
+        "Any other version, a wrong token, a stop, a frame it cannot read or anything unexpected is a refusal on either"
+        " side:",
+        "The keeper never outlives 90 s after the hand-over:",
+        "before the hand-over it waits at most 15 minutes",
+        "Rows nobody attaches within 60 s of the take-back are ended.",
+        "its end is seen when its pid goes away (checked every 200 ms) and shows without an exit code.",
+        "A process of the same user can do nothing here it could not already do:",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        read = lambda p: p.read_text(encoding="utf-8").replace("\r\n", "\n")  # noqa: E731
+        cls.doc = _flat(read(DOC))
+        keep = read(SHELL / "keep.rs")
+        cls.keep = keep.split("\n#[cfg(test)]\nmod tests {", 1)[0]
+        cls.lib = read(SHELL / "lib.rs")
+        cls.main = read(SHELL / "main.rs")
+        cls.end = read(SHELL / "session_end.rs")
+        cls.updates = read(SHELL / "updates.rs")
+        cls.sessions = read(SHELL / "sessions.rs")
+        cls.src = cls.APP / "src"
+
+    def _fn(self, src: str, sig: str) -> str:
+        return src.split(sig, 1)[1].split("\n    }\n", 1)[0]
+
+    def _ui(self, p: str) -> str:
+        return (self.src / p).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def test_the_rule_says_it(self) -> None:
+        for sentence in self.RULE:
+            self.assertIn(_flat(sentence), self.doc)
+
+    def test_the_keeper_is_omhers_own_binary_with_one_fixed_argument(self) -> None:
+        self.assertIn('pub const KEEPER_FLAG: &str = "--terminal-keeper";', self.keep)
+        self.assertEqual(self.keep.count("Command::new("), 1)
+        start = self._fn(self.keep, "pub fn start(exe: &Path, home: &Path)")
+        self.assertIn("crate::session_end::may_start()?;", start)
+        self.assertIn('cmd.arg(KEEPER_FLAG).env_clear().env("HOME", home);', start)
+        self.assertIn('("keep.rs", "start", Site::Gated),', self.end)
+        # the binary turns into the keeper before anything of the app starts, and only on exactly that argument
+        self.assertLess(self.main.index("omher_lib::terminal_keeper(&args)"), self.main.index("omher_lib::run()"))
+        self.assertIn("if args.len() != 2 || args[1] != KEEPER_FLAG {", self.keep)
+        # macOS only
+        self.assertIn('pub fn supported() -> bool {\n    cfg!(target_os = "macos")\n}', self.keep)
+        self.assertIn('#[cfg(target_os = "macos")]\nmod imp {', self.keep)
+
+    def test_the_numbers_the_rule_states(self) -> None:
+        for line in ("pub const VERSION: u32 = 1;", "pub const HOLD_FOR: Duration = Duration::from_secs(90);",
+                     "pub const WAIT_FOR_GIVE: Duration = Duration::from_secs(15 * 60);",
+                     "pub const GIVE_WAIT: Duration = Duration::from_secs(2);", "pub const CLAIM_WAIT: Duration = Duration::from_secs(60);",
+                     "pub const OUT_CAP: usize = 1024 * 1024;", "pub const ROWS_MAX: usize = 64;", 'pub const DIR: &str = ".omher/keep";'):
+            self.assertIn(line, self.keep)
+        self.assertIn("libc::poll(p.as_mut_ptr(), p.len() as _, left.as_millis().min(200) as i32);", self.keep)
+        self.assertIn("thread::sleep(Duration::from_millis(200));", self.sessions.split("pub fn adopt<F>", 1)[1])
+        self.assertIn("f(Output::Exit(None));", self.sessions.split("pub fn adopt<F>", 1)[1])
+
+    def test_only_this_user_reaches_the_keeper(self) -> None:
+        # the folder: made 0700, an existing one only when it is this user's own folder; the socket and token 0600
+        self.assertIn("std::fs::DirBuilder::new().mode(0o700).create(&d)", self.keep)
+        self.assertIn('Ok(_) => return Err("the keeper\'s folder is not this user\'s own folder".into()),', self.keep)
+        self.assertIn("std::fs::set_permissions(d.join(SOCKET), std::fs::Permissions::from_mode(0o600))", self.keep)
+        self.assertIn(".create_new(true).mode(0o600).custom_flags(libc::O_NOFOLLOW)", self.keep)
+        # both sides check the peer's user; the token is read once, never through a link, then compared whole
+        self.assertIn("libc::getpeereid(s.as_raw_fd(), &mut uid, &mut gid)", self.keep)
+        self.assertEqual(self.keep.count("peer_uid(&conn) != Some(euid())"), 2)
+        token = self._fn(self.keep, "fn read_token(d: &Path)")
+        self.assertIn("custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)", token)
+        self.assertLess(token.index("std::fs::remove_file(&p)"), token.index("f.read_to_string(&mut s)"))
+        self.assertIn("same_token(&t, token)", self.keep)
+        # nothing goes anywhere else: no network, no file about a terminal
+        for word in ("TcpStream", "TcpListener", "reqwest", "http://", "https://", "fs::write("):
+            self.assertNotIn(word, self.keep, word)
+
+    def test_only_the_relaunch_hands_over_and_the_new_omher_takes_back_before_its_window(self) -> None:
+        cleanup = self.lib.split("pub(crate) fn quit_cleanup", 1)[1].split("\n}\n", 1)[0]
+        self.assertLess(cleanup.index("keep::take_armed()"), cleanup.index("shell.sessions.close_all();"))
+        self.assertIn("if *code == Some(tauri::RESTART_EXIT_CODE) {\n                keep::restart_requested();", self.lib)
+        armed = self._fn(self.keep, "pub fn take_armed()")
+        self.assertIn("RESTARTING.load(Ordering::SeqCst) && !crate::session_end::ended_by_os()", armed)
+        setup = self.lib.split(".setup(|app| {", 1)[1]
+        self.assertLess(setup.index("run_mark::launched(user_home().ok());"), setup.index("keep::take_back(&home);"))
+        self.assertLess(setup.index("if run_mark::holds_lock() {"), setup.index("keep::take_back(&home);"))
+        self.assertLess(setup.index("keep::take_back(&home);"), setup.index("window_state::make_main("))
+        # Restart to update: the keeper before the page's save, armed only after a good install, called off otherwise
+        install = self.updates.split("pub async fn update_install(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("keep: Option<Vec<(u32, String)>>", install)
+        self.assertLess(install.index("keep_prepare(&app, rows)"), install.index("crate::session_end::quit_and_save(&ask)"))
+        self.assertIn("keep_arm(keeping);", install)
+        self.assertIn("keep_call_off(&app, keeping);", install)
+        self.assertIn("rows.len() > crate::keep::ROWS_MAX || rows.iter().any(|(_, l)| !crate::term_link::is_link_id(l))", self.updates)
+        # the old omher lets go only on the keeper's answer, and never drops a kept writer (it would type Ctrl+D)
+        hand = self.sessions.split("pub fn hand_over(", 1)[1].split("\n    }\n", 1)[0]
+        self.assertLess(hand.index("if !keeper.give(rows, &out, &fds) {"), hand.index("std::mem::forget(l);"))
+
+    def test_the_page_sends_only_pty_and_link_ids_and_attaches_by_link_id(self) -> None:
+        sig = re.search(r"async fn kept_attach\((.*?)\) -> ", self.lib, re.S).group(1)
+        self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"app", "shell", "link", "remote", "on_data", "on_exit"})
+        self.assertIn('let taken = keep::claim(&link).ok_or("no terminal was kept for that row")?;', self.lib)
+        host = self._ui("sessions/host.ts")
+        self.assertIn('return invoke<{ id: number; cols: number; rows: number }>("kept_attach", { link, remote, onData: data, onExit: exit });', host)
+        updater = self._ui("sidebar/updater.ts")
+        self.assertIn('install: async () => invoke<void>("update_install", { keep: await keepForUpdate() }),', updater)
+        sessions = self._ui("sessions/sessions.ts")
+        keep_rows = sessions.split("    keepRows(): KeepRow[] {", 1)[1].split("\n    },\n", 1)[0]
+        self.assertIn("if (!readTermSettings().keepOnUpdate) return [];", keep_rows)
+        self.assertIn("rows.push([t.hostId, r.linkId]);", keep_rows)
+        kept = self._ui("sessions/kept.ts")
+        self.assertIn("return [...new Set(v.filter((x): x is string => typeof x === \"string\" && isLinkId(x)))].slice(0, 64);", kept)
+        self.assertIn('format!("window.__OMHER_KEPT__ = {};"', self.keep)
+        # a kept row is never asked about by rule 36's question
+        self.assertIn("startAsk(ask, previous.sessions.filter((s) => !isKept(s.linkId)))", self._ui("app/resumeBoot.ts"))
+
+    def test_the_switch_is_on_by_default_on_macos_only(self) -> None:
+        settings = self._ui("sessions/term/settings.ts")
+        self.assertIn("  keepOnUpdate: true,\n", settings)
+        self.assertIn("    keepOnUpdate: bool(o.keepOnUpdate, d.keepOnUpdate),\n", settings)
+        page = self._ui("settings/terminal/TerminalPage.tsx")
+        self.assertIn('{isMac() && (\n          <Row title={t("term.keepOnUpdate")}', page)
+        self.assertIn('{ title: "term.keepOnUpdate", alias: "term.keepOnUpdateAlias", when: "mac" },', self._ui("settings/search.ts"))

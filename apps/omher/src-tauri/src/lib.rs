@@ -20,6 +20,7 @@ mod gh_dash;
 mod gh_me;
 mod git_branch;
 mod hermes_auth;
+mod keep;
 mod past_chats;
 mod peers;
 mod ports;
@@ -553,6 +554,54 @@ struct ShellStarted {
     /// that program's name, escaped, for the row
     #[serde(skip_serializing_if = "Option::is_none")]
     resume_program: Option<String>,
+}
+
+/// A TERMINALS row whose program kept running across Restart to update (rule 69): its session id and the size its
+/// terminal had.
+#[derive(serde::Serialize)]
+struct KeptStarted {
+    id: u32,
+    cols: u16,
+    rows: u16,
+}
+
+/// Attach the TERMINALS row with link id `link` to the program the keeper held for it across the update (rule 69,
+/// keep.rs): only that id goes out, and only a row this omher took back answers, once; nothing is started. The session
+/// is then written, acknowledged, resized and closed with the `session_*` commands like any other. `remote`: a row on
+/// another computer (rule 68), whose `ssh` gets no foreground look, as at its start.
+#[tauri::command]
+async fn kept_attach(app: AppHandle, shell: State<'_, Shell>, link: String, remote: Option<bool>, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<KeptStarted, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let taken = keep::claim(&link).ok_or("no terminal was kept for that row")?;
+        let (cols, rows) = (taken.row.cols, taken.row.rows);
+        let store = taken.row.resume.as_ref().and_then(|_| user_home().ok()).map(|h| resume_store(&h));
+        let sessions = shell.sessions.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            sessions
+                .adopt(taken, store, move |ev| match ev {
+                    Output::Data(b) => {
+                        let _ = on_data.send(InvokeResponseBody::Raw(b));
+                    }
+                    Output::Exit(code) => {
+                        let _ = on_exit.send(code);
+                    }
+                })
+                .inspect(|id| {
+                    if remote != Some(true) {
+                        watch_foreground(&sessions, &app, *id)
+                    }
+                })
+                .map(|id| KeptStarted { id, cols, rows })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, shell, link, remote, on_data, on_exit);
+        Err("no terminal was kept for that row".into())
+    }
 }
 
 /// Program Resume's record store (`~/.omher/resume`), opened on first use: with Settings › Terminal's toggle off
@@ -1342,6 +1391,12 @@ pub fn resume_exec(args: &[std::ffi::OsString]) -> Option<i32> {
     program_resume::resume_exec(args, user_home().ok())
 }
 
+/// `omher --terminal-keeper` (rule 69, keep.rs): the keeper Restart to update starts to hold the TERMINALS programs
+/// while omher restarts. No app start-up happens.
+pub fn terminal_keeper(args: &[std::ffi::OsString]) -> Option<i32> {
+    keep::keeper_main(args)
+}
+
 /// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
 /// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
 pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
@@ -1499,6 +1554,7 @@ pub fn run() {
             power_busy,
             window_prefs,
             term_link::term_link_take,
+            kept_attach,
             disk::disk_watch,
             cpu::cpu_watch,
             updates::update_download,
@@ -1515,6 +1571,14 @@ pub fn run() {
         .setup(|app| {
             // whether the last run ended cleanly, before the window whose page is told (run_mark.rs)
             run_mark::launched(user_home().ok());
+            // the TERMINALS programs a keeper held across Restart to update, taken back before the window whose page
+            // attaches them (keep.rs, rule 69); only by the omher that holds the run lock
+            #[cfg(target_os = "macos")]
+            if run_mark::holds_lock() {
+                if let Ok(home) = user_home() {
+                    keep::take_back(&home);
+                }
+            }
             // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
             window_state::make_main(app.handle(), user_home().ok())?;
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
@@ -1607,6 +1671,11 @@ pub fn run() {
         }
         // a quit: the page saves first (tray Quit) and nothing new starts from here on (session_end.rs)
         if let RunEvent::ExitRequested { code, api, .. } = &event {
+            // the relaunch after Restart to update: kept terminals go to their keeper at the exit (keep.rs, rule 69)
+            #[cfg(target_os = "macos")]
+            if *code == Some(tauri::RESTART_EXIT_CODE) {
+                keep::restart_requested();
+            }
             if session_end::exit_requested(handle, *code) {
                 api.prevent_exit();
             }
@@ -1631,6 +1700,12 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
         power.quit();
     }
     if let Some(shell) = handle.try_state::<Shell>() {
+        // Restart to update with terminals kept (rule 69): the rows the keeper takes are not stopped; everything else
+        // stops below as at every quit
+        #[cfg(target_os = "macos")]
+        if let Some((mut keeper, rows)) = keep::take_armed() {
+            shell.sessions.hand_over(&mut keeper, &rows);
+        }
         shell.sessions.close_all();
         shell.chats.close_all();
         shell.logins.cancel_all();
