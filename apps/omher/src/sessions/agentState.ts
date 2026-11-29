@@ -56,9 +56,10 @@ export const LIST_MAX_MS = 60_000;
 
 /** A key or a card answer at most this long before a hook's recorded time still answers its wait: the relay stamps
  *  an event only once `sh` and the omher binary have started, so its time trails the dialog on screen (rule 66).
- *  Measured (claude_hooks.rs `the_relay_s_stamp_trails_...`, macOS, 14 CPUs, debug binary): median 8 ms, at most 37
- *  ms with every CPU busy; 250 ms is over six times that. The first start of a binary macOS has not checked yet (a
- *  fresh copy, as after an update) took 1.5 to 2.2 s: an answer in that window is missed and the wait lasts until the
+ *  Measured by claude_hooks.rs `relay_lag_bench` (run: `OMHER_HOOK_LAG_BENCH=1 cargo test --lib relay_lag_bench --
+ *  --ignored --nocapture`; macOS, 14 CPUs, debug build): median 8 to 18 ms, at most 37 to 44 ms with every CPU
+ *  busy; 250 ms is over five times that. The first start of a binary macOS has not checked yet (a
+ *  fresh copy, as after an update) took 1.3 to 2.2 s: an answer in that window is missed and the wait lasts until the
  *  next work output, a newer list or transcript reading, or the next key. */
 export const HOOK_LAG_MS = 250;
 
