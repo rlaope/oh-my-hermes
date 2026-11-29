@@ -341,6 +341,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let localSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
+  /** Saved sessions the restore question holds back (app/restoreAsk.ts) until `restore` takes its answer: their ids
+   *  are kept from new rows, and splits and files keep them meanwhile. */
+  let heldIds = new Set<string>();
   /** The account a session starts with and its conversation is looked for in: the one it was made with or ran with
    *  (none = unknown: the shell uses the one picked for new sessions), so switching the account for new sessions
    *  does not start a kept conversation id in another account's home. */
@@ -2540,14 +2543,18 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * other running one comes back paused; ended ones stay ended (with Restart).
    */
   const restore = (saved: SavedSession[]) => {
-    if (restored || state.list.length > 0) return;
+    if (restored || (state.list.length > 0 && !heldIds.size)) return;
     restored = true;
+    heldIds = new Set();
+    // rows made while the restore question waited (none at a plain start) keep their files, history and records
+    const others = state.list.map((r) => r.id);
+    const otherLinks = state.list.filter((r) => isShell(r.agent) && r.linkId).map((r) => r.linkId!);
     if (!saved.length) {
-      void ready().then(() => host.pruneFiles([]).catch(() => undefined));
-      void ready().then(() => pruneHistory(host, savedPanelKeys()));
+      void ready().then(() => host.pruneFiles(others).catch(() => undefined));
+      void ready().then(() => pruneHistory(host, [...others, ...savedPanelKeys()]));
       // Program Resume: only the panel panes put back keep their records
-      if (readTermSettings().programResume) void getShellHost().resumeRecords(savedPanelKeys()).catch(() => undefined);
-      saveSentFiles({});
+      if (readTermSettings().programResume) void getShellHost().resumeRecords([...otherLinks, ...savedPanelKeys()]).catch(() => undefined);
+      saveSentFiles(Object.fromEntries(Object.entries(sentFiles).filter(([sid]) => others.includes(sid))));
       return;
     }
     const list: SessionRec[] = [];
@@ -2670,7 +2677,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (readTermSettings().programResume) {
       const paused = list.filter((r) => r.paused && isShell(r.agent) && r.linkId);
       void getShellHost()
-        .resumeRecords([...paused.map((r) => r.linkId!), ...savedPanelKeys()])
+        .resumeRecords([...paused.map((r) => r.linkId!), ...otherLinks, ...savedPanelKeys()])
         .then((kept) => {
           for (const [link, program] of kept) {
             const r = state.list.find((x) => x.linkId === link);
@@ -2680,7 +2687,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         .catch(() => undefined);
     }
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
-    const ids = list.map((r) => r.id);
+    const ids = [...list.map((r) => r.id), ...others];
     void ready().then(() => host.pruneFiles(ids).catch(() => undefined));
     // the kept history of terminals that are gone goes (the bottom panel's tabs keep theirs)
     void ready().then(() => pruneHistory(host, [...ids, ...savedPanelKeys()]));
@@ -3050,6 +3057,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     startFresh,
     resume,
     restore,
+    /** The restore question holds `saved` back (app/restoreAsk.ts): new rows take ids after theirs until `restore`
+     *  takes the answer. Nothing happens once the list was restored. */
+    hold: (saved: SavedSession[]) => {
+      if (restored) return;
+      heldIds = new Set(saved.map((s) => s.id));
+      for (const s of saved) seq = Math.max(seq, Number(s.id.slice(1)) || 0);
+    },
+    /** The saved sessions' ids the restore question holds back, until its answer. */
+    held: (): ReadonlySet<string> => heldIds,
     send,
     sendFiles,
     dropOnTerminal,

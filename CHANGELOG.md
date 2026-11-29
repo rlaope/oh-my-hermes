@@ -4,6 +4,21 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: after a crash, you choose which terminals come back.** omher used to restore every saved TERMINALS row at
+  launch, so after a crash it could bring back the very row that caused it and resume agents unattended. Now omher
+  notes that it is running in one small file (`~/.omher/running.json`, owner-only, the version and start time only)
+  and removes it on every orderly end: the tray's Quit, ⌘Q, the window close that quits, Restart to update, a macOS
+  logout and Windows' session end once the page has saved. A launch that still finds it (a crash, a kill, a power
+  loss; on Linux also a logout that ends omher by `SIGTERM`) opens with nothing restored and one card listing the saved
+  rows by folder, each with its program, name, whether it continues a conversation, starts again or comes back paused,
+  and when its terminal last printed. Restore selected and Restore all bring rows back exactly as a clean start does;
+  Start fresh brings none back and keeps their history for the close undo window, with Undo; Decide later (Esc) leaves
+  the card in Needs you and asks again at the next start, restoring and removing nothing meanwhile. The keyboard
+  drives it (arrows, Space, Enter, Esc). Two unclean ends within ten minutes tick nothing by default and the card says
+  so; an update in between is named. A damaged or unreadable mark counts as a clean end, so a doubt never puts up the
+  card, and a clean quit restores as before. Idea from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/run_mark.rs`, `apps/omher/src/app/restoreAsk.ts`)
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow

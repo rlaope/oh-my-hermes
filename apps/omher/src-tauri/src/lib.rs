@@ -24,6 +24,7 @@ mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
+mod run_mark;
 mod session_end;
 mod session_files;
 mod sessions;
@@ -1361,6 +1362,8 @@ pub fn run() {
             session_end::session_end_saved
         ])
         .setup(|app| {
+            // whether the last run ended cleanly, before the window whose page is told (run_mark.rs)
+            run_mark::launched(user_home().ok());
             // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
             window_state::make_main(app.handle(), user_home().ok())?;
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
@@ -1488,6 +1491,8 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
     if let Ok(home) = user_home() {
         let _ = term_share::prune(&home, &[]);
     }
+    // an orderly end: the next launch restores as before, with no question (run_mark.rs)
+    run_mark::ended_cleanly();
 }
 
 #[cfg(test)]

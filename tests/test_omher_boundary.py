@@ -633,6 +633,22 @@ RULES = (
     "The saved corner is used only when the window's centre lies on a display connected now;",
     "On Windows, where each display has its own scale, a window that the window library would place on another display"
     " from the saved corner is made hidden on the saved display, moved to the saved corner and then shown.",
+    # rule 36: after an unclean end the person chooses what comes back (run_mark.rs, src/app/restoreAsk.ts)
+    "omher also keeps one file that says it is running, `~/.omher/running.json`, which only the desktop shell writes: at"
+    " start-up, owner-only (0600 on macOS and Linux) through a new temporary file renamed into place, holding only the"
+    " version that wrote it, when that run started and when the earlier runs that also ended uncleanly started (at most"
+    " four, each within ten minutes).",
+    "Every orderly end removes it: the one exit path every quit takes, and on Windows the session end's question once the"
+    " page has saved for it (it is written again if that end is called off).",
+    "a missing file, a symlink, a file over 1024 bytes, bad JSON, another version, a wrong type or an unknown key reads"
+    " as a clean end, and omher restores as before.",
+    "The page learns how the last run ended only through the main window's initialization script, before its first"
+    " script runs, and nothing about it leaves the computer.",
+    "every row is ticked, or none after two such ends within ten minutes, which the card says; Restore selected and"
+    " Restore all bring the chosen rows back through the same restore a clean start runs, and the others go as a closed"
+    " row's history and files go; Start fresh brings none back and keeps their history and files for the undo window"
+    " closing a row has (rule 11), during which Undo asks again; Decide later (Esc) restores and removes nothing, and the"
+    " question waits in Needs you and at the next start until it is answered.",
     "omher holds one OS assertion against idle system sleep: `PreventUserIdleSystemSleep` on macOS, `ES_SYSTEM_REQUIRED`"
     " on Windows, nothing on Linux.",
     "It never prevents lid-close sleep or display sleep, needs no privilege, and the page sends edges only.",
@@ -3019,7 +3035,9 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn("host.removeFiles(id)", close)
         restore = self.ui.split("const restore = (saved: SavedSession[]) => {", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("host.pruneFiles(ids)", restore)
-        self.assertIn("host.pruneFiles([])", restore)
+        # a start with nothing saved prunes them all, but for rows made while the restore question waited (rule 36)
+        self.assertIn("host.pruneFiles(others)", restore)
+        self.assertIn("const others = state.list.map((r) => r.id);", restore)
 
     def test_a_terminal_gets_only_a_saved_quoted_path_and_hermes_sessions_take_no_files(self) -> None:
         drop = self.ui.split("const dropOnTerminal = async", 1)[1].split("\n  };\n", 1)[0]
@@ -3370,6 +3388,73 @@ class RestartOneBotOnAPress(unittest.TestCase):
         owners = {n for n, f in self.fns.items() if any(isinstance(c, ast.Name) and c.id == "reload_plugins" for c in ast.walk(f))}
         self.assertEqual(owners, {"op_plugins_reload"})
         self.assertNotIn("restart", self._body("op_plugins_reload").replace("restart_bot", "").replace("'restart' if", ""))
+
+
+class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
+    """Rule 36: one shell-written running mark, removed on every orderly end, read once at start-up and handed to the
+    page only through the main window's initialization script; the page then asks which saved TERMINALS rows come back
+    and restores the chosen ones through the one restore path."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.mark = (SHELL / "run_mark.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        cls.end = (SHELL / "session_end.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        cls.ui = ROOT / "apps" / "omher" / "src" / "app"
+
+    def test_the_mark_is_one_checked_owner_only_file_only_the_shell_writes(self) -> None:
+        self.assertIn('home.join(".omher").join("running.json")', self.mark)
+        self.assertIn("pub const MAX_FILE: u64 = 1024;", self.mark)
+        self.assertIn("pub const LOOP_WINDOW_MS: u64 = 10 * 60 * 1000;", self.mark)
+        self.assertIn("pub const LOOP_ENDS: usize = 2;", self.mark)
+        self.assertIn("const KEEP_ENDS: usize = 4;", self.mark)
+        self.assertIn("#[serde(deny_unknown_fields)]", self.mark)
+        self.assertIn("self.v == 1 && is_version(&self.version) && self.unclean.len() <= KEEP_ENDS", self.mark)
+        self.assertIn("symlink_metadata(&path)", self.mark)
+        self.assertIn(".take(MAX_FILE + 1)", self.mark)
+        self.assertIn("open.mode(0o600);", self.mark)
+        self.assertIn("open.write(true).create_new(true);", self.mark)
+        self.assertIn("std::fs::rename(&tmp, &path)", self.mark)
+        # its fields are the version, the start and the earlier unclean starts; nothing else
+        fields = self.mark.split("pub struct Mark {", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(re.findall(r"pub (\w+):", fields), ["v", "version", "started", "unclean"])
+        for bad in ("Command::new(", "remove_dir", "fs::write(", "TcpStream", "reqwest"):
+            self.assertNotIn(bad, self.mark, bad)
+        # removals: its temp file, and the mark itself on an orderly end
+        self.assertEqual(self.mark.count("std::fs::remove_file("), self.mark.count("std::fs::remove_file(&tmp)") + 1)
+        self.assertIn("let _ = std::fs::remove_file(path(&run.home));", self.mark.split("pub fn ended_cleanly()", 1)[1].split("\n}\n", 1)[0])
+        others = [p.name for p in SHELL.glob("*.rs") if p.name != "run_mark.rs" and '"running.json"' in p.read_text(encoding="utf-8")]
+        self.assertEqual(others, [])
+
+    def test_every_orderly_end_removes_it_and_a_called_off_one_writes_it_again(self) -> None:
+        cleanup = self.lib.split("pub(crate) fn quit_cleanup<", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("run_mark::ended_cleanly();", cleanup)
+        self.assertIn("quit_cleanup(handle);", self.lib.split("if let RunEvent::Exit = event {", 1)[1].split("\n        }\n", 1)[0])
+        save_then_end = self.end.split("Action::SaveThenEnd => {", 1)[1].split("Action::SaveOnly", 1)[0]
+        self.assertIn("if save_now(app) {\n                crate::run_mark::ended_cleanly();", save_then_end)
+        self.assertIn("crate::run_mark::running_again();", self.end.split("fn resumed<R: Runtime>", 1)[1].split("\n}\n", 1)[0])
+        # written before the window whose page is told, and told only through its initialization script
+        setup = self.lib.split(".setup(|app| {", 1)[1]
+        self.assertLess(setup.index("run_mark::launched(user_home().ok());"), setup.index("window_state::make_main("))
+        state = (SHELL / "window_state.rs").read_text(encoding="utf-8")
+        self.assertEqual(state.count(".initialization_script(crate::run_mark::page_script())"), 2)
+        self.assertIn('format!("window.__OMHER_LAST_END__ = {};"', self.mark)
+        # the page script carries only booleans, numbers and a checked version
+        last = self.mark.split("pub struct LastEnd {", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(re.findall(r"pub (\w+):", last), ["unclean", "looped", "from", "launch"])
+
+    def test_the_page_asks_and_restores_the_answer_through_the_one_restore_path(self) -> None:
+        ask = (self.ui / "restoreAsk.ts").read_text(encoding="utf-8")
+        boot = (self.ui / "resumeBoot.ts").read_text(encoding="utf-8")
+        last = (self.ui / "lastEnd.ts").read_text(encoding="utf-8")
+        # the answer: the chosen rows through sessions.ts `restore`, and the held rows kept in the snapshot meanwhile
+        self.assertEqual(ask.count("getSessions().restore("), 2)
+        self.assertIn("getSessions().hold(all);", ask)
+        self.assertIn("const ms = Math.max(0, readTermSettings().undoClose) * 1000;", ask)
+        self.assertIn("if (!ask || !startAsk(ask, previous.sessions)) getSessions().restore(previous.sessions);", boot)
+        self.assertIn("const held = heldSaved().filter(", boot)
+        self.assertIn("return new Set(loop ? [] : rows.map((r) => r.id));", last)
+        self.assertIn("(window as unknown as { __OMHER_LAST_END__?: unknown }).__OMHER_LAST_END__", last)
 
 
 class PastConversationsAreOnlyRead(unittest.TestCase):
