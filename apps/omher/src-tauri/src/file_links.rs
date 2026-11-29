@@ -113,8 +113,8 @@ pub struct Folder {
 
 /// macOS and Linux: whether `me` (primary group `my_gid`) may open a file owned by `owner` in `folder`. The file and
 /// the folder belong to `me` or root; nobody else may write the folder: never others (sticky or not), and its group
-/// only when that group is `my_gid` and `private` says it has no member other than `me` (Ubuntu's and Fedora's own
-/// group per user, whose folders are 0775). `private` is asked only then. The folders above are not looked at.
+/// only when that group is `my_gid` and `private` says it is `me`'s own ([`own_group`]: Ubuntu's and Fedora's group per
+/// user, whose folders are 0775). `private` is asked only then. The folders above are not looked at.
 pub fn trusted(owner: u32, folder: Folder, me: u32, my_gid: u32, private: impl FnOnce() -> bool) -> bool {
     let ours = |uid: u32| uid == me || uid == 0;
     if !ours(owner) || !ours(folder.uid) || folder.mode & 0o002 != 0 {
@@ -123,12 +123,16 @@ pub fn trusted(owner: u32, folder: Folder, me: u32, my_gid: u32, private: impl F
     folder.mode & 0o020 == 0 || (folder.gid == my_gid && private())
 }
 
-/// Whether a group whose member list is `members` has no member but `me` (an empty list, or only that name).
-pub fn only_me(members: &[String], me: &str) -> bool {
-    !me.is_empty() && members.iter().all(|m| m == me)
+/// Whether group `group` (its name and member list `members`) is user `me`'s own: named after the user, as Ubuntu and
+/// Fedora name each user's private group, and listing no member but `me`. The member list holds only supplementary
+/// members, never the accounts whose primary group it is, so a shared primary group (openSUSE's `users`, one group for
+/// a whole site) also lists no one: its name is what tells it apart.
+pub fn own_group(group: &str, members: &[String], me: &str) -> bool {
+    !me.is_empty() && group == me && members.iter().all(|m| m == me)
 }
 
-/// Group `gid`'s member list and this user's name (`getgrgid_r`, `getpwuid_r`): whether the group is this user's own.
+/// Group `gid`'s name and member list and this user's name (`getgrgid_r`, `getpwuid_r`): whether the group is this
+/// user's own ([`own_group`]).
 /// A lookup that fails is no.
 #[cfg(unix)]
 fn private_group(gid: u32, me: u32) -> bool {
@@ -139,6 +143,7 @@ fn private_group(gid: u32, me: u32) -> bool {
     if unsafe { libc::getgrgid_r(gid as libc::gid_t, &mut grp, buf.as_mut_ptr(), buf.len(), &mut found) } != 0 || found.is_null() {
         return false;
     }
+    let group = unsafe { CStr::from_ptr(grp.gr_name) }.to_string_lossy().into_owned();
     let mut members = Vec::new();
     let mut at = grp.gr_mem;
     while !at.is_null() && !unsafe { *at }.is_null() {
@@ -152,7 +157,7 @@ fn private_group(gid: u32, me: u32) -> bool {
         return false;
     }
     let name = unsafe { CStr::from_ptr(pw.pw_name) }.to_string_lossy().into_owned();
-    only_me(&members, &name)
+    own_group(&group, &members, &name)
 }
 
 /// A Windows device name (`CON`, `NUL`, `COM1`, `LPT1`, `CONIN$`, ...), with or without an extension: opening one
@@ -453,13 +458,19 @@ mod tests {
     }
 
     #[test]
-    fn a_group_is_private_when_it_lists_no_one_but_this_user() {
+    fn a_group_is_this_users_own_only_when_named_after_them_and_listing_no_one_else() {
         let v = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
-        assert!(only_me(&v(&[]), "you"));
-        assert!(only_me(&v(&["you"]), "you"));
-        assert!(!only_me(&v(&["you", "alex"]), "you"));
-        assert!(!only_me(&v(&["alex"]), "you"));
-        assert!(!only_me(&v(&[]), ""), "no name: no");
+        // Ubuntu's and Fedora's group per user
+        assert!(own_group("you", &v(&[]), "you"));
+        assert!(own_group("you", &v(&["you"]), "you"));
+        // a shared primary group lists none of the accounts whose primary group it is: its name tells it apart
+        assert!(!own_group("users", &v(&[]), "you"), "openSUSE's users");
+        assert!(!own_group("staff", &v(&[]), "you"), "a site's one group");
+        assert!(!own_group("team", &v(&["you"]), "you"));
+        // named after the user, but someone else is in it
+        assert!(!own_group("you", &v(&["you", "alex"]), "you"));
+        assert!(!own_group("you", &v(&["alex"]), "you"));
+        assert!(!own_group("", &v(&[]), ""), "no name: no");
     }
 
     #[test]
