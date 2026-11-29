@@ -142,8 +142,8 @@ RULES = (
     " ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o PermitLocalCommand=no -o"
     " GatewayPorts=no -N -T -x -L 127.0.0.1:<local>:127.0.0.1:<port> [-L [::1]:<local>:127.0.0.1:<port>] [-p <port>] --"
     " <host>`, nothing on stdin, the second `-L` only when this computer has `::1`.",
-    "omher never starts a remote (`-R`) or dynamic (`-D`) forward, a remote command, or a forward for a link that does"
-    " not apply, and a config that would add one is refused as above.",
+    "For a forward, omher never starts a remote (`-R`) or dynamic (`-D`) forward, a remote command, or a forward for a"
+    " link that does not apply, and a config that would add one is refused as above.",
     "omher waits at most 12 seconds for `<local>` to take a connection, then opens one connection to it, writes nothing"
     " on it, waits at most 0.7 seconds, and checks 0.3 seconds later that `ssh` still runs:",
     "the last line `ssh` wrote with secret-shaped text masked, clipped to 300 characters.",
@@ -1115,8 +1115,11 @@ RULES = (
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
     # rule 60: file paths in terminal output: one hovered path stat'ed, opened or only revealed on a modified click
-    "A file path printed in a terminal (a TERMINALS row or a bottom-panel terminal) can be opened by the person, and"
-    " nothing in it is ever run.",
+    "A file path printed in a terminal (a TERMINALS row, except one on another computer (rule 68), or a bottom-panel"
+    " terminal) can be opened by the person, and nothing in it is ever run.",
+    # rule 61, and rule 68's row is not one whose ports are read
+    "A TERMINALS row (except one on another computer, rule 68) shows the TCP ports that the processes started in its"
+    " terminal listen on,",
     "Only for the one path under the pointer, and only while the person hovers it, the page sends the shell that"
     " terminal's pty id, the path's text and that folder (`term_path_probe`), waits at most 2 seconds, sends that"
     " terminal no second ask while one is out (once it is answered, it asks about the path hovered meanwhile, if any),"
