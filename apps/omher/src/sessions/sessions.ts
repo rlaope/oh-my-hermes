@@ -42,7 +42,7 @@ import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
 import { GIVES_ID, learns, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
 import { flowing, nextBusySince, termActs, type TermAct } from "./termActivity";
-import { addBeat, BEAT_GAP_MS, drawsText, outputWorking, printsLines } from "./workSignal";
+import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
 import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
@@ -3523,7 +3523,7 @@ function watchAgentStates(s: SessionsStore): void {
     listOk: () => !document.hidden || notifyEnabled(),
     local: (id, now) => {
       const a = termActs.get(id);
-      return { screen: screenAskOf(id), working: flowing(a, now), beating: outputWorking(a.beats, a.keyAt, now), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), ...(a.keyAt !== undefined ? { keyAt: a.keyAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
+      return { screen: screenAskOf(id), working: flowing(a, now), ...(a.beats ? { beats: a.beats } : {}), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), ...(a.keyAt !== undefined ? { keyAt: a.keyAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
     },
     // its last output or key: Claude Code's list is asked less often while there is none (agentState.ts LIST_MAX_MS)
     activity: (id) => {

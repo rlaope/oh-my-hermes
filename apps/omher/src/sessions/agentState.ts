@@ -33,6 +33,7 @@ import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import type { ScreenAskKind } from "./term/screenAsk";
 import { sessionEnding } from "../app/sessionEnd";
+import { outputWorking, type Beat } from "./workSignal";
 
 /** How long after Enter the turn counts as open with no source saying so yet. */
 export const ENTER_OPEN_MS = 4_000;
@@ -54,8 +55,12 @@ export const LIST_BASE_MS = 4_000;
 export const LIST_MAX_MS = 60_000;
 
 /** A key or a card answer at most this long before a hook's recorded time still answers its wait: the relay stamps
- *  an event only once `sh` and the omher binary have started, so its time trails the dialog on screen (rule 66). */
-export const HOOK_LAG_MS = 1_000;
+ *  an event only once `sh` and the omher binary have started, so its time trails the dialog on screen (rule 66).
+ *  Measured (claude_hooks.rs `the_relay_s_stamp_trails_...`, macOS, 14 CPUs, debug binary): median 8 ms, at most 37
+ *  ms with every CPU busy; 250 ms is over six times that. The first start of a binary macOS has not checked yet (a
+ *  fresh copy, as after an update) took 1.5 to 2.2 s: an answer in that window is missed and the wait lasts until the
+ *  next work output, a newer list or transcript reading, or the next key. */
+export const HOOK_LAG_MS = 250;
 
 /** The CLIs this reads. */
 export const STATE_AGENTS: readonly string[] = ["claude", "codex"];
@@ -129,9 +134,9 @@ export interface StateInput {
   listAt?: number | null;
   /** ms since the epoch of the person's last key in this terminal, or of an answer the Needs-you card sent there */
   keyAt?: number;
-  /** its output means work by itself (workSignal.ts `outputWorking`: beats, not a progress report, which a program
-   *  may hold through a dialog) */
-  beating?: boolean;
+  /** its output's beats (workSignal.ts): for a hook's wait only those after the event count, as work by themselves
+   *  (`outputWorking`: not a progress report, which a program may hold through a dialog) */
+  beats?: readonly Beat[];
   /** when this run of the row's program started (ms since the epoch; a Restart or a restore starts a new one): a hook
    *  event from before it is of an earlier run */
   since?: number;
@@ -153,8 +158,8 @@ export function waitOf(waitingFor: string | null | undefined): WaitKind | null {
  *  - a newer list (read after the event) agrees with a prompt when busy, with a finished turn when idle, and with an
  *    approval or a question when waiting; a list whose time is unknown counts as newer;
  *  - the person's own key or a card answer from HOOK_LAG_MS before an approval or a question was recorded on (they
- *    answered it, or at least met it; the relay's stamp trails the dialog), and output that means work while it is
- *    held (a dialog does not animate), end a wait's say; an Enter or any work signal after a finished turn (the
+ *    answered it, or at least met it; the relay's stamp trails the dialog), and output after the event that means
+ *    work (a dialog does not animate; the spinner that ran up to it does not count), end a wait's say; an Enter or any work signal after a finished turn (the
  *    person's own Stop hook can make Claude Code go on) end a stop's; an event from before this run of the program,
  *    and a prompt with no work signal and nothing written for QUIET_CLOSE_MS (an interrupt sends no Stop), end any.
  *  Then a prompt is working unless the screen shows a dialog; a finished turn is done unless the screen shows a dialog or
@@ -165,7 +170,7 @@ export function hookState(i: StateInput): AgentState | null {
   if (!h || !Number.isFinite(h.at)) return null;
   if (i.since !== undefined && h.at < i.since) return null;
   const wait = h.event === "permission" || h.event === "question";
-  if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || i.beating)) return null;
+  if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || outputWorking(i.beats?.filter((b) => b.at > h.at), i.keyAt, i.now))) return null;
   // a prompt that never became a turn (Esc while hooks still checked it: no Stop comes and the transcript may not move)
   // expires as rule 58's open turn does: no work signal and nothing written for QUIET_CLOSE_MS
   if (h.event === "prompt" && !i.working && i.now - Math.max(h.at, i.tail?.changedAt ?? 0) >= QUIET_CLOSE_MS) return null;
