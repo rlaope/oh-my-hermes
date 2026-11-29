@@ -1,0 +1,1050 @@
+//! Continue a TERMINALS Claude Code conversation on another computer (BOUNDARY rule 70): the conversation's own file
+//! goes, over the person's own `ssh`, to a computer of Remote machines (rule 31), into the one folder Claude Code there
+//! resumes it from, and a terminal row on that computer (rule 68) runs Claude Code's own `--resume` with its id.
+//!
+//! What Claude Code itself documents, and this module relies on (read, not run: no real CLI turn is started here):
+//! - "By default, Claude Code stores transcripts as JSONL at `~/.claude/projects/<project>/<session-id>.jsonl`, where
+//!   `<project>` is your working directory path with non-alphanumeric characters replaced by `-`. For a working
+//!   directory whose converted name exceeds 200 characters, Claude Code truncates the name to 200 characters and appends
+//!   a hash of the full path" (code.claude.com/docs/en/sessions, Where transcripts are stored). So the folder there is
+//!   `past_chats::claude_slug` of the same working folder, and a name over 200 characters (whose hash omher does not
+//!   make) is refused.
+//! - "`--resume`, `-r`: Resume a specific session by ID or name" and "Claude Code looks for the ID in this order: 1. The
+//!   current project directory and its git worktrees 2. Every other project on this machine" (cli-reference,
+//!   sessions). The row there starts in that folder, so the copy in its project folder is the one found first.
+//! - "If you resume the same session in two terminals ... both write to one transcript" (sessions): the row here is
+//!   stopped before its file is read, and a file of that id already there is never overwritten.
+//! - "To keep the home-directory files somewhere else, set `CLAUDE_CONFIG_DIR`; Claude Code then stores your settings,
+//!   session history, and plugins there instead" (settings): a computer whose `ssh` login sets it is refused, and the
+//!   row there starts Claude Code with it unset, so the folder written is the folder read.
+//! - "Claude Code saves checkpoints with the conversation ... Rewinding to a checkpoint whose snapshots are gone can fail
+//!   with `No files were restored`" (checkpointing): only the conversation goes; file snapshots, saved tool output and
+//!   the to-do list stay here, and the dialog says so.
+//!
+//! Every remote command is one constant POSIX `sh` script with only checked values put in: the conversation id (a
+//! lowercase UUID), its project folder's name (`claude_slug`: letters, digits and `-`), the size and hash made here, and
+//! the working folder, quoted by `peers::sh_quote` after [`valid_folder`] checked it. Before each `ssh`, rule 68's
+//! `ssh -G` look runs with every word of it.
+use std::ffi::OsStr;
+use std::fs::File;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use serde::Serialize;
+use serde_json::Value;
+
+use crate::peers::{sh_quote, valid_host, valid_port};
+use crate::rterm::{config_refusal, look_args, NO_TMUX, SESSION_PREFIX, TMUX_DIRS};
+
+/// The largest conversation file that is moved (kasaterm's own cap for one transcript, 512 MiB).
+pub const MAX_BYTES: u64 = 512 * 1024 * 1024;
+/// Claude Code keeps a project folder's name whole up to this many characters (sessions docs).
+pub const SLUG_MAX: usize = 200;
+/// The longest working folder taken.
+pub const FOLDER_MAX: usize = 1024;
+/// How long the check there may take, connect included.
+pub const CHECK_WAIT: Duration = Duration::from_secs(30);
+/// How long the copy may take, connect included (512 MiB at about 600 KB/s).
+pub const COPY_WAIT: Duration = Duration::from_secs(15 * 60);
+/// What the remote commands add to the `PATH` an `ssh` command gets (no profile runs for it): Claude Code's own
+/// installer's folder, then rule 68's folders for tmux.
+pub const CLI_DIRS: &str = "$HOME/.local/bin";
+/// Bytes of the remote command's output kept (the check prints one line).
+const OUT_MAX: usize = 4096;
+/// How long the local program may take to end once stopped, after `sessions.rs`'s own grace.
+pub const STOP_WAIT: Duration = Duration::from_secs(3);
+
+/// The remote commands' own exit codes. 97 is rule 68's: tmux is not there.
+pub const NO_CLAUDE: i32 = 90;
+pub const CONFIG_DIR_SET: i32 = 91;
+pub const NO_PROJECTS: i32 = 92;
+pub const NOT_SAME_FOLDER: i32 = 93;
+pub const ALREADY_THERE: i32 = 94;
+pub const NO_VERSION: i32 = 95;
+pub const NO_HASH: i32 = 96;
+pub const WRITE_FAILED: i32 = 98;
+pub const ARRIVED_WRONG: i32 = 99;
+
+/// The line the check prints before Claude Code's own version line.
+const CHECK_MARK: &str = "omher-move-check ";
+/// The line the copy prints once the file is in place.
+const DONE_MARK: &str = "omher-move-done";
+
+/// One move at a time, from the dialog's Move to its end.
+static MOVING: AtomicBool = AtomicBool::new(false);
+
+// ---------------------------------------------------------------------------------------------
+// Pure parts
+// ---------------------------------------------------------------------------------------------
+
+/// A Claude Code conversation id: a UUID in lower case, as Claude Code writes it. The only id put into a command.
+pub fn valid_conv_id(id: &str) -> bool {
+    crate::sessions::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase())
+}
+
+/// A working folder a Mac or Linux computer can have and the commands can carry: absolute, at most [`FOLDER_MAX`]
+/// bytes, not `/` itself, no empty, `.` or `..` part, no trailing `/`, no control character and no `\` (which a shell
+/// other than `sh` reads differently inside quotes). A Windows folder (`C:\...`) is never one.
+pub fn valid_folder(cwd: &str) -> bool {
+    cwd.len() <= FOLDER_MAX
+        && cwd.len() > 1
+        && cwd.starts_with('/')
+        && !cwd.ends_with('/')
+        && !cwd.chars().any(|c| c.is_control() || c == '\\')
+        && cwd[1..].split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// The project folder Claude Code keeps `cwd`'s conversations in, under `projects/`: [`crate::past_chats::claude_slug`],
+/// when `cwd` is a [`valid_folder`] and that name is whole (at most [`SLUG_MAX`] characters).
+pub fn project_dir(cwd: &str) -> Option<String> {
+    if !valid_folder(cwd) {
+        return None;
+    }
+    let slug = crate::past_chats::claude_slug(cwd);
+    (slug.len() <= SLUG_MAX && slug.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-')).then_some(slug)
+}
+
+/// The `PATH` line every remote command starts with.
+fn path_line() -> String {
+    format!("PATH=\"$PATH:{CLI_DIRS}:{TMUX_DIRS}\"")
+}
+
+/// A sha256 in lower-case hex.
+fn valid_sha(h: &str) -> bool {
+    h.len() == 64 && h.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+/// The check, read-only, on the other computer: tmux and Claude Code are there, `CLAUDE_CONFIG_DIR` is not set for an
+/// `ssh` login, `~/.claude/projects` is a folder (Claude Code ran there), the same working folder exists at the same
+/// path (`pwd -P`: not through a link, since Claude Code keys by the resolved folder), no file of this conversation is
+/// in its project folder there, a sha256 tool is there, and Claude Code's version. Writes nothing.
+pub fn check_script(cwd: &str, id: &str) -> Option<String> {
+    let slug = project_dir(cwd)?;
+    if !valid_conv_id(id) {
+        return None;
+    }
+    Some(format!(
+        "{path}; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; command -v claude >/dev/null 2>&1 || exit {NO_CLAUDE}; \
+[ -z \"${{CLAUDE_CONFIG_DIR-}}\" ] || exit {CONFIG_DIR_SET}; [ -d \"$HOME/.claude/projects\" ] || exit {NO_PROJECTS}; \
+d={dir}; [ -d \"$d\" ] && [ \"$(cd -- \"$d\" 2>/dev/null && pwd -P)\" = \"$d\" ] || exit {NOT_SAME_FOLDER}; \
+f=\"$HOME/.claude/projects/{slug}/{id}.jsonl\"; if [ -e \"$f\" ] || [ -L \"$f\" ]; then exit {ALREADY_THERE}; fi; \
+{{ command -v sha256sum || command -v shasum; }} >/dev/null 2>&1 || exit {NO_HASH}; \
+v=$(claude --version 2>/dev/null) || exit {NO_VERSION}; printf '{CHECK_MARK}%s\\n' \"$v\"",
+        path = path_line(),
+        dir = sh_quote(cwd),
+    ))
+}
+
+/// The copy on the other computer: the file comes on stdin into a temporary name beside its place (owner-only, umask
+/// 077; the project folder made, owner-only, only when it is missing), its size and sha256 there must be `bytes` and
+/// `sha` or it is removed, and it is linked into place with `ln`, which refuses a name that exists (so a conversation
+/// file there is never overwritten, even one that came after the check), then the temporary name goes. A dropped
+/// connection or a signal removes the temporary file. Nothing else is written.
+pub fn copy_script(cwd: &str, id: &str, bytes: u64, sha: &str) -> Option<String> {
+    let slug = project_dir(cwd)?;
+    if !valid_conv_id(id) || !valid_sha(sha) || bytes == 0 || bytes > MAX_BYTES {
+        return None;
+    }
+    Some(format!(
+        "{path}; umask 077; [ -z \"${{CLAUDE_CONFIG_DIR-}}\" ] || exit {CONFIG_DIR_SET}; p=\"$HOME/.claude/projects\"; \
+[ -d \"$p\" ] || exit {NO_PROJECTS}; s=\"$p/{slug}\"; f=\"$s/{id}.jsonl\"; t=\"$s/.{id}.jsonl.omher-part\"; \
+if [ -e \"$f\" ] || [ -L \"$f\" ]; then exit {ALREADY_THERE}; fi; [ -d \"$s\" ] || mkdir -- \"$s\" || exit {WRITE_FAILED}; \
+trap 'rm -f -- \"$t\"; exit {WRITE_FAILED}' HUP INT TERM PIPE; rm -f -- \"$t\"; \
+( set -C; cat > \"$t\" ) || {{ rm -f -- \"$t\"; exit {WRITE_FAILED}; }}; \
+n=$(wc -c < \"$t\" | tr -d ' '); h=$( {{ sha256sum < \"$t\" 2>/dev/null || shasum -a 256 < \"$t\" 2>/dev/null; }} | cut -c1-64); \
+if [ \"$n\" != {bytes} ] || [ \"$h\" != {sha} ]; then rm -f -- \"$t\"; exit {ARRIVED_WRONG}; fi; \
+ln -- \"$t\" \"$f\" 2>/dev/null || {{ rm -f -- \"$t\"; if [ -e \"$f\" ]; then exit {ALREADY_THERE}; fi; exit {WRITE_FAILED}; }}; \
+rm -f -- \"$t\"; echo {DONE_MARK}",
+        path = path_line(),
+    ))
+}
+
+/// What tmux runs in the new session there: Claude Code with `CLAUDE_CONFIG_DIR` unset (the folder the copy wrote), in
+/// the working folder, continuing conversation `id`; once it ends, the person's login shell in that folder. Run by `sh`
+/// whatever tmux's own shell is.
+pub fn resume_inner(cwd: &str, id: &str) -> Option<String> {
+    if !valid_folder(cwd) || !valid_conv_id(id) {
+        return None;
+    }
+    Some(format!(
+        "{path}; unset CLAUDE_CONFIG_DIR; cd -- {dir} || exit 1; claude --resume {id}; exec \"${{SHELL:-/bin/sh}}\" -l",
+        path = path_line(),
+        dir = sh_quote(cwd),
+    ))
+}
+
+/// The remote command of a moved conversation's terminal row: rule 68's script (tmux on the `PATH` or in its folders,
+/// else exit 97), whose tmux attaches to `omher-<link>` or makes it running [`resume_inner`] through `sh -c`. With
+/// `-A`, a session that is still there (a dropped connection, an omher restart) is attached to and nothing runs again.
+pub fn start_command(link: &str, cwd: &str, id: &str) -> Option<String> {
+    let inner = resume_inner(cwd, id)?;
+    let tmux = format!("tmux new-session -A -s {SESSION_PREFIX}{link} {}", sh_quote(&format!("sh -c {}", sh_quote(&inner))));
+    crate::rterm::script(link, &tmux).map(|s| format!("sh -c {}", sh_quote(&s)))
+}
+
+/// rule 68's start argv with [`start_command`] in place of the plain attach.
+pub fn start_args(host: &str, port: Option<u16>, link: &str, cwd: &str, id: &str) -> Option<Vec<String>> {
+    if !valid_host(host) || !valid_port(port) {
+        return None;
+    }
+    let cmd = start_command(link, cwd, id)?;
+    let mut a = Vec::new();
+    crate::rterm::options(&mut a);
+    a.extend(["-t", "-x", "-a"].map(String::from));
+    crate::rterm::target_words(&mut a, host, port);
+    a.push(cmd);
+    Some(a)
+}
+
+/// The argv after `ssh` for the check or the copy: rule 68's options, no terminal (`-T`), no X11 or agent forwarding,
+/// the checked host and port, and `sh -c '<script>'`.
+pub fn ssh_args(host: &str, port: Option<u16>, script: &str) -> Option<Vec<String>> {
+    if !valid_host(host) || !valid_port(port) {
+        return None;
+    }
+    let mut a = Vec::new();
+    crate::rterm::options(&mut a);
+    a.extend(["-T", "-x", "-a"].map(String::from));
+    crate::rterm::target_words(&mut a, host, port);
+    a.push(format!("sh -c {}", sh_quote(script)));
+    Some(a)
+}
+
+/// `major.minor.patch` at the start of `text` (`2.1.332 (Claude Code)`), as numbers.
+pub fn parse_version(text: &str) -> Option<(u64, u64, u64)> {
+    let word = text.split_whitespace().next()?;
+    let mut parts = word.splitn(3, '.');
+    let n = |p: Option<&str>| p.and_then(|x| x.split(|c: char| !c.is_ascii_digit()).next()).filter(|x| !x.is_empty()).and_then(|x| x.parse::<u64>().ok());
+    Some((n(parts.next())?, n(parts.next())?, n(parts.next())?))
+}
+
+fn shown((a, b, c): (u64, u64, u64)) -> String {
+    format!("{a}.{b}.{c}")
+}
+
+/// Why the remote command's exit code `code` (`None`: a signal) stops the move, in the person's words, or `None` for 0.
+pub fn remote_refusal(code: Option<i32>, cwd: &str, last: &str) -> Option<String> {
+    Some(match code {
+        Some(0) => return None,
+        Some(c) if c == NO_TMUX as i32 => "tmux is not on that computer".into(),
+        Some(NO_CLAUDE) => "Claude Code is not on that computer (looked for on the PATH an ssh command gets and in ~/.local/bin)".into(),
+        Some(CONFIG_DIR_SET) => "CLAUDE_CONFIG_DIR is set for ssh logins on that computer; omher writes a conversation only into ~/.claude/projects there".into(),
+        Some(NO_PROJECTS) => "Claude Code has not run on that computer yet (no ~/.claude/projects there); run it there once first".into(),
+        Some(NOT_SAME_FOLDER) => format!("{cwd} is not a folder on that computer at that same path; Claude Code there finds the conversation only in the same folder, so clone or move the project to that path there first"),
+        Some(ALREADY_THERE) => "that computer already has a file of this conversation; omher never overwrites it".into(),
+        Some(NO_VERSION) => "Claude Code on that computer did not say its version".into(),
+        Some(NO_HASH) => "that computer has neither sha256sum nor shasum, so the copy could not be checked there".into(),
+        Some(WRITE_FAILED) => "the conversation could not be written on that computer; nothing of it was kept there".into(),
+        Some(ARRIVED_WRONG) => "the copy on that computer did not match this file (its size or hash); nothing of it was kept there".into(),
+        _ => crate::forward::failure_line(&[last.to_string()], "ssh could not reach that computer"),
+    })
+}
+
+/// The version line the check printed, checked against the version that wrote the conversation (`here`): Claude Code
+/// there must be the same or newer, since an older one may not read what a newer one wrote.
+pub fn check_outcome(out: &str, here: (u64, u64, u64)) -> Result<(u64, u64, u64), String> {
+    let line = out.lines().rev().find_map(|l| l.strip_prefix(CHECK_MARK)).ok_or("that computer did not answer the check")?;
+    let there = parse_version(line).ok_or("Claude Code on that computer did not say its version")?;
+    if there < here {
+        return Err(format!("Claude Code on that computer is {}, older than the {} that wrote this conversation; update it there first", shown(there), shown(here)));
+    }
+    Ok(there)
+}
+
+// ---------------------------------------------------------------------------------------------
+// This computer's side
+// ---------------------------------------------------------------------------------------------
+
+/// The conversation file here, as it will be moved.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Local {
+    pub file: PathBuf,
+    /// The folder it ran in, from its own first lines; its project folder's name is that folder's [`project_dir`].
+    pub cwd: String,
+    pub bytes: u64,
+    /// The newest Claude Code version in its last lines.
+    pub version: (u64, u64, u64),
+}
+
+/// Open `path` read-only as the agent state reader does: without blocking (a FIFO put there is not waited on) and
+/// without following a link; only a regular file is kept.
+fn open_plain(path: &Path) -> Result<File, String> {
+    let mut open = File::options();
+    open.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);
+    }
+    let f = open.open(path).map_err(|e| format!("could not read the conversation: {e}"))?;
+    f.metadata().ok().filter(|m| m.is_file()).ok_or("the conversation is not a plain file")?;
+    Ok(f)
+}
+
+/// Conversation `id` in Claude home `root` (the row's account's): its one file `projects/<folder>/<id>.jsonl`, a plain
+/// file inside `root` (no link), at most [`MAX_BYTES`], whose own first lines name the folder it ran in, whose project
+/// folder is exactly that folder's [`project_dir`] (else the name there would differ), and whose last lines name the
+/// Claude Code version that wrote them.
+pub fn local(root: &Path, id: &str) -> Result<Local, String> {
+    if !valid_conv_id(id) {
+        return Err("not a Claude Code conversation id".into());
+    }
+    let name = format!("{id}.jsonl");
+    let mut found = Vec::new();
+    for e in std::fs::read_dir(root.join("projects")).map_err(|_| "Claude Code's conversations folder could not be read")?.flatten() {
+        let p = e.path().join(&name);
+        if std::fs::symlink_metadata(&p).is_ok() {
+            found.push(p);
+        }
+    }
+    let file = match found.as_slice() {
+        [one] => one.clone(),
+        [] => return Err("this conversation's file is not on this computer".into()),
+        _ => return Err("this conversation has more than one file on this computer".into()),
+    };
+    let real = crate::past_chats::inside(root, &file).ok_or("this conversation's file is a link or outside Claude Code's folder")?;
+    let bytes = std::fs::metadata(&real).map_err(|e| e.to_string())?.len();
+    if bytes == 0 {
+        return Err("this conversation's file is empty".into());
+    }
+    if bytes > MAX_BYTES {
+        return Err(format!("this conversation's file is {} MB; omher moves one of at most {} MB", bytes / (1024 * 1024), MAX_BYTES / (1024 * 1024)));
+    }
+    let head = crate::past_chats::head(&real);
+    let cwd = crate::past_chats::claude_cwd(&head).ok_or("this conversation does not name the folder it ran in")?.to_string();
+    let Some(slug) = project_dir(&cwd) else {
+        return Err(if cwd.starts_with('/') {
+            format!("{cwd} is a folder whose Claude Code project name another computer would not make the same way (too long, or unusual characters)")
+        } else {
+            format!("{cwd} is not a folder path a Mac or Linux computer can have; Claude Code there finds a conversation only by its folder's path")
+        });
+    };
+    let dir = file.parent().and_then(Path::file_name).and_then(OsStr::to_str).unwrap_or("");
+    if dir != slug {
+        return Err("this conversation is kept under a project name Claude Code would not give its folder on another computer".into());
+    }
+    let version = crate::past_chats::last_part(&real)
+        .iter()
+        .rev()
+        .find_map(|o| o.get("version").and_then(Value::as_str).and_then(parse_version))
+        .ok_or("this conversation does not say which Claude Code version wrote it")?;
+    Ok(Local { file: real, cwd, bytes, version })
+}
+
+/// sha256 of `f` from its start and how many bytes it had.
+fn sha256_of(mut f: File) -> Result<(u64, String), String> {
+    use sha2::{Digest, Sha256};
+    let mut h = Sha256::new();
+    let mut buf = vec![0u8; 256 * 1024];
+    let mut n = 0u64;
+    loop {
+        let got = f.read(&mut buf).map_err(|e| format!("could not read the conversation: {e}"))?;
+        if got == 0 {
+            break;
+        }
+        n += got as u64;
+        if n > MAX_BYTES {
+            return Err("this conversation's file grew past the size omher moves".into());
+        }
+        h.update(&buf[..got]);
+    }
+    Ok((n, crate::bridge::hex(&h.finalize())))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The other computer's side
+// ---------------------------------------------------------------------------------------------
+
+/// What the dialog shows once the check passed.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Checked {
+    pub cwd: String,
+    pub bytes: u64,
+    pub here: String,
+    pub there: String,
+}
+
+/// The look, then `ssh` with `script`'s argv: its exit code, what it printed (at most [`OUT_MAX`]) and its last error
+/// line. `stdin`: the file streamed to it, else nothing.
+fn run(program: &OsStr, host: &str, port: Option<u16>, script: &str, stdin: Option<File>, wait: Duration) -> Result<(Option<i32>, String, String), String> {
+    let args = ssh_args(host, port, script).ok_or("not a host omher can use")?;
+    let config = crate::forward::read_config(program, &look_args(&args), crate::rterm::LOOK_WAIT.min(wait))?;
+    if let Some(why) = config_refusal(&config) {
+        return Err(why);
+    }
+    run_ssh(program, &args, stdin, wait)
+}
+
+/// The ONE place the check's and the copy's `ssh` is started: fixed argv, no shell here, its own process group, the
+/// file (or nothing) on stdin, at most `wait`, at most [`OUT_MAX`] of its output and its last error line kept.
+fn run_ssh(program: &OsStr, args: &[String], stdin: Option<File>, wait: Duration) -> Result<(Option<i32>, String, String), String> {
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() }).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    crate::bridge::no_console_window(&mut cmd);
+    crate::appimage::host_env(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == std::io::ErrorKind::NotFound {
+            "ssh is not on this computer".to_string()
+        } else {
+            format!("could not start ssh: {e}")
+        }
+    })?;
+    if let (Some(mut file), Some(mut pipe)) = (stdin, child.stdin.take()) {
+        // a write that fails (the other side ended) only ends the copy: the other side's check then says what happened
+        thread::spawn(move || {
+            let _ = std::io::copy(&mut file, &mut pipe);
+        });
+    }
+    let (tx, rx) = mpsc::channel::<String>();
+    if let Some(mut out) = child.stdout.take() {
+        thread::spawn(move || {
+            let (mut kept, mut buf) = (Vec::new(), [0u8; 4096]);
+            while let Ok(n) = out.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let room = OUT_MAX.saturating_sub(kept.len());
+                kept.extend_from_slice(&buf[..n.min(room)]);
+            }
+            let _ = tx.send(String::from_utf8_lossy(&kept).into_owned());
+        });
+    }
+    let last: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
+    if let Some(err) = child.stderr.take() {
+        let l = Arc::clone(&last);
+        thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                if !line.trim().is_empty() {
+                    *l.lock().unwrap() = line;
+                }
+            }
+        });
+    }
+    let deadline = Instant::now() + wait;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                stop(child);
+                return Err("that computer did not answer in time".into());
+            }
+        }
+    };
+    let out = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    thread::sleep(Duration::from_millis(50)); // the reader's last line
+    let line = last.lock().unwrap().clone();
+    Ok((status.code(), out, line))
+}
+
+/// Stop a hung `ssh` and its group, and wait for it.
+fn stop(mut child: Child) {
+    #[cfg(unix)]
+    {
+        let group = child.id() as libc::pid_t;
+        // SAFETY: kill(2) on the group this module made for the child; no memory is touched
+        unsafe { libc::kill(-group, libc::SIGKILL) };
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+/// The check before the dialog offers Move: the file here ([`local`]), then the look and one read-only `ssh` with
+/// [`check_script`] on computer `on` (a Remote machines id; not in remote-only mode). Writes nothing anywhere.
+pub fn check(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration) -> Result<Checked, String> {
+    if on == "server" || remote_active {
+        return Err("a conversation moves only to a computer under Remote machines".into());
+    }
+    let here = local(root, id)?;
+    let (host, port) = crate::rterm::target(home, remote_active, on)?;
+    let script = check_script(&here.cwd, id).ok_or("not a conversation omher can move")?;
+    let (code, out, last) = run(program, &host, port, &script, None, wait)?;
+    if let Some(why) = remote_refusal(code, &here.cwd, &last) {
+        return Err(why);
+    }
+    let there = check_outcome(&out, here.version)?;
+    Ok(Checked { cwd: here.cwd, bytes: here.bytes, here: shown(here.version), there: shown(there) })
+}
+
+/// What [`send`] did.
+#[derive(Serialize, Debug, Clone, PartialEq)]
+pub struct Sent {
+    pub cwd: String,
+    pub bytes: u64,
+}
+
+/// Holds [`MOVING`] for one move.
+struct Moving;
+impl Moving {
+    fn take() -> Result<Self, String> {
+        MOVING.compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst).map(|_| Moving).map_err(|_| "another conversation is being moved; wait for it to finish".to_string())
+    }
+}
+impl Drop for Moving {
+    fn drop(&mut self) {
+        MOVING.store(false, Ordering::SeqCst);
+    }
+}
+
+/// The move itself, after the person pressed Move and the row's program ended (`lib.rs` stops it first): the check
+/// again (nothing changed there since the dialog), the file here hashed, then the look and one `ssh` with
+/// [`copy_script`], the file on its stdin. One at a time. Nothing here is changed or deleted, whatever happens.
+pub fn send(program: &OsStr, home: &Path, remote_active: bool, on: &str, root: &Path, id: &str, wait: Duration) -> Result<Sent, String> {
+    let _one = Moving::take()?;
+    check(program, home, remote_active, on, root, id, CHECK_WAIT.min(wait))?;
+    let here = local(root, id)?;
+    let (host, port) = crate::rterm::target(home, remote_active, on)?;
+    let (bytes, sha) = sha256_of(open_plain(&here.file)?)?;
+    let script = copy_script(&here.cwd, id, bytes, &sha).ok_or("not a conversation omher can move")?;
+    let file = open_plain(&here.file)?;
+    let (code, out, last) = run(program, &host, port, &script, Some(file), wait)?;
+    if let Some(why) = remote_refusal(code, &here.cwd, &last) {
+        return Err(why);
+    }
+    if !out.lines().any(|l| l.trim() == DONE_MARK) {
+        return Err("that computer did not confirm the copy".into());
+    }
+    Ok(Sent { cwd: here.cwd, bytes })
+}
+
+/// rule 68's start for a moved conversation's row: the look with every word of [`start_args`], then that argv.
+pub fn prepare(program: &OsStr, home: &Path, remote_active: bool, on: &str, link: &str, cwd: &str, id: &str, wait: Duration) -> Result<Vec<String>, String> {
+    if !crate::rterm::valid_id(link) {
+        return Err("not a session id omher made".into());
+    }
+    if on == "server" || remote_active {
+        return Err("a conversation moves only to a computer under Remote machines".into());
+    }
+    let (host, port) = crate::rterm::target(home, remote_active, on)?;
+    let args = start_args(&host, port, link, cwd, id).ok_or("not a conversation omher can continue there")?;
+    let config = crate::forward::read_config(program, &look_args(&args), wait)?;
+    if let Some(why) = config_refusal(&config) {
+        return Err(why);
+    }
+    Ok(args)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Tests
+// ---------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ID: &str = "0c649483-6cfb-4dc5-8299-a8c1a9ef4be0";
+    const LINK: &str = "abcd2345wx";
+    const SHA: &str = "9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+
+    #[test]
+    fn only_a_lowercase_uuid_is_a_conversation_id() {
+        assert!(valid_conv_id(ID));
+        for bad in ["", "0C649483-6CFB-4DC5-8299-A8C1A9EF4BE0", "0c649483-6cfb-4dc5-8299", "x'; rm -rf ~; '", "../../etc/passwd", "0c649483-6cfb-4dc5-8299-a8c1a9ef4be0\n"] {
+            assert!(!valid_conv_id(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_plain_absolute_posix_folder_is_taken() {
+        for ok in ["/Users/demo/web-app", "/home/demo/my project", "/srv/a'b/c", "/Users/demo/프로젝트", "/opt/x$y"] {
+            assert!(valid_folder(ok), "{ok}");
+        }
+        for bad in ["", "/", "relative/x", "C:\\Users\\demo\\web", "/Users/demo/", "/Users//demo", "/Users/./demo", "/Users/../etc", "/a\nb", "/a\\b", &format!("/{}", "a".repeat(FOLDER_MAX))] {
+            assert!(!valid_folder(bad), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn the_project_folder_is_claude_codes_own_name_and_a_shortened_one_is_refused() {
+        assert_eq!(project_dir("/Users/demo/web-app").as_deref(), Some("-Users-demo-web-app"));
+        assert_eq!(project_dir("/home/demo/my.project").as_deref(), Some("-home-demo-my-project"));
+        // over 200 characters Claude Code shortens it with a hash omher does not make
+        let long = format!("/{}", "a".repeat(SLUG_MAX));
+        assert_eq!(project_dir(&long), None);
+        assert!(project_dir(&format!("/{}", "a".repeat(SLUG_MAX - 1))).is_some());
+        assert_eq!(project_dir("C:\\Users\\demo"), None);
+    }
+
+    #[test]
+    fn the_check_is_one_constant_script_with_only_the_folder_and_id_put_in() {
+        let s = check_script("/Users/demo/web-app", ID).unwrap();
+        assert_eq!(
+            s,
+            "PATH=\"$PATH:$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; \
+command -v tmux >/dev/null 2>&1 || exit 97; command -v claude >/dev/null 2>&1 || exit 90; [ -z \"${CLAUDE_CONFIG_DIR-}\" ] || exit 91; \
+[ -d \"$HOME/.claude/projects\" ] || exit 92; d='/Users/demo/web-app'; [ -d \"$d\" ] && [ \"$(cd -- \"$d\" 2>/dev/null && pwd -P)\" = \"$d\" ] || exit 93; \
+f=\"$HOME/.claude/projects/-Users-demo-web-app/0c649483-6cfb-4dc5-8299-a8c1a9ef4be0.jsonl\"; if [ -e \"$f\" ] || [ -L \"$f\" ]; then exit 94; fi; \
+{ command -v sha256sum || command -v shasum; } >/dev/null 2>&1 || exit 96; v=$(claude --version 2>/dev/null) || exit 95; printf 'omher-move-check %s\\n' \"$v\""
+        );
+        // a folder with a quote is quoted, never spliced
+        assert!(check_script("/srv/a'b", ID).unwrap().contains("d='/srv/a'\"'\"'b';"));
+        assert_eq!(check_script("/Users/demo", "nope"), None);
+        assert_eq!(check_script("C:\\x", ID), None);
+        // it writes nothing: no redirection into a file, no mkdir, cat, ln, rm or mv
+        for w in ["mkdir", " cat ", "ln ", "rm ", "mv ", "> \"", ">\""] {
+            assert!(!s.contains(w), "{w}");
+        }
+    }
+
+    #[test]
+    fn the_copy_writes_one_file_through_a_temporary_name_and_never_overwrites() {
+        let s = copy_script("/Users/demo/web-app", ID, 1234, SHA).unwrap();
+        assert_eq!(
+            s,
+            "PATH=\"$PATH:$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; umask 077; \
+[ -z \"${CLAUDE_CONFIG_DIR-}\" ] || exit 91; p=\"$HOME/.claude/projects\"; [ -d \"$p\" ] || exit 92; s=\"$p/-Users-demo-web-app\"; \
+f=\"$s/0c649483-6cfb-4dc5-8299-a8c1a9ef4be0.jsonl\"; t=\"$s/.0c649483-6cfb-4dc5-8299-a8c1a9ef4be0.jsonl.omher-part\"; \
+if [ -e \"$f\" ] || [ -L \"$f\" ]; then exit 94; fi; [ -d \"$s\" ] || mkdir -- \"$s\" || exit 98; trap 'rm -f -- \"$t\"; exit 98' HUP INT TERM PIPE; \
+rm -f -- \"$t\"; ( set -C; cat > \"$t\" ) || { rm -f -- \"$t\"; exit 98; }; n=$(wc -c < \"$t\" | tr -d ' '); \
+h=$( { sha256sum < \"$t\" 2>/dev/null || shasum -a 256 < \"$t\" 2>/dev/null; } | cut -c1-64); \
+if [ \"$n\" != 1234 ] || [ \"$h\" != 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 ]; then rm -f -- \"$t\"; exit 99; fi; \
+ln -- \"$t\" \"$f\" 2>/dev/null || { rm -f -- \"$t\"; if [ -e \"$f\" ]; then exit 94; fi; exit 98; }; rm -f -- \"$t\"; echo omher-move-done"
+        );
+        // the folder is not in it at all (only its project name); bad inputs give no script
+        assert!(!s.contains("/Users/demo/web-app"));
+        assert_eq!(copy_script("/Users/demo/web-app", ID, 0, SHA), None);
+        assert_eq!(copy_script("/Users/demo/web-app", ID, MAX_BYTES + 1, SHA), None);
+        assert_eq!(copy_script("/Users/demo/web-app", ID, 10, "abc"), None);
+        assert_eq!(copy_script("/Users/demo/web-app", ID, 10, &SHA.to_uppercase()), None);
+        assert_eq!(copy_script("/Users/demo/web-app", "nope", 10, SHA), None);
+    }
+
+    #[test]
+    fn the_start_is_rule_68s_script_whose_tmux_runs_claudes_own_resume() {
+        let inner = resume_inner("/srv/a'b c", ID).unwrap();
+        assert_eq!(
+            inner,
+            "PATH=\"$PATH:$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; unset CLAUDE_CONFIG_DIR; \
+cd -- '/srv/a'\"'\"'b c' || exit 1; claude --resume 0c649483-6cfb-4dc5-8299-a8c1a9ef4be0; exec \"${SHELL:-/bin/sh}\" -l"
+        );
+        let cmd = start_command(LINK, "/Users/demo/web-app", ID).unwrap();
+        let want_tmux = format!("tmux new-session -A -s omher-{LINK} {}", sh_quote(&format!("sh -c {}", sh_quote(&resume_inner("/Users/demo/web-app", ID).unwrap()))));
+        assert_eq!(cmd, format!("sh -c {}", sh_quote(&crate::rterm::script(LINK, &want_tmux).unwrap())));
+        assert!(cmd.starts_with("sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux >/dev/null 2>&1 || exit 97; exec tmux new-session -A -s omher-abcd2345wx "));
+        assert_eq!(start_command("nope", "/Users/demo", ID), None);
+        assert_eq!(start_command(LINK, "/Users/demo", "nope"), None);
+        assert_eq!(start_command(LINK, "relative", ID), None);
+        let a = start_args("demo@mini", Some(2222), LINK, "/Users/demo/web-app", ID).unwrap();
+        let plain = crate::rterm::start_args("demo@mini", Some(2222), LINK).unwrap();
+        // the same argv as rule 68's row, the remote command aside
+        assert_eq!(a[..a.len() - 1], plain[..plain.len() - 1]);
+        assert_eq!(a.last().unwrap(), &cmd);
+        assert_eq!(start_args("-oProxyCommand=x", None, LINK, "/Users/demo", ID), None);
+    }
+
+    #[test]
+    fn the_check_and_copy_argv_is_fixed_apart_from_host_port_and_script() {
+        let a = ssh_args("demo@mini", None, "true").unwrap();
+        let plain = crate::rterm::end_args("demo@mini", None, LINK).unwrap();
+        // rule 68's end argv: the same options, -T -x -a, the host, then one remote command word
+        assert_eq!(a[..a.len() - 1], plain[..plain.len() - 1]);
+        assert_eq!(a.last().unwrap(), "sh -c 'true'");
+        for w in ["-L", "-R", "-D", "-f", "-N", "-n", "-W", "-A", "-X", "-Y", "-M", "-t"] {
+            assert!(!a.iter().any(|x| x == w), "{w}");
+        }
+        assert_eq!(ssh_args("mini;reboot", None, "true"), None);
+        assert_eq!(ssh_args("mini", Some(0), "true"), None);
+    }
+
+    #[test]
+    fn versions_compare_as_numbers_and_an_older_cli_there_refuses() {
+        assert_eq!(parse_version("2.1.332 (Claude Code)"), Some((2, 1, 332)));
+        assert_eq!(parse_version("2.1.9"), Some((2, 1, 9)));
+        assert_eq!(parse_version("2.1.9-beta.1"), Some((2, 1, 9)));
+        assert_eq!(parse_version("Claude Code"), None);
+        assert_eq!(parse_version(""), None);
+        assert_eq!(check_outcome("omher-move-check 2.1.332 (Claude Code)\n", (2, 1, 332)), Ok((2, 1, 332)));
+        assert_eq!(check_outcome("motd line\nomher-move-check 2.2.0 (Claude Code)\n", (2, 1, 332)), Ok((2, 2, 0)));
+        assert_eq!(check_outcome("omher-move-check 2.1.40 (Claude Code)\n", (2, 1, 332)).unwrap_err(), "Claude Code on that computer is 2.1.40, older than the 2.1.332 that wrote this conversation; update it there first");
+        assert!(check_outcome("", (2, 1, 0)).is_err());
+        assert!(check_outcome("omher-move-check nonsense\n", (2, 1, 0)).is_err());
+    }
+
+    #[test]
+    fn every_remote_exit_says_why_in_one_line() {
+        assert_eq!(remote_refusal(Some(0), "/w", ""), None);
+        for (code, starts) in [
+            (97, "tmux is not on that computer"),
+            (90, "Claude Code is not on that computer"),
+            (91, "CLAUDE_CONFIG_DIR is set"),
+            (92, "Claude Code has not run on that computer yet"),
+            (93, "/w is not a folder on that computer at that same path"),
+            (94, "that computer already has a file of this conversation"),
+            (95, "Claude Code on that computer did not say its version"),
+            (96, "that computer has neither sha256sum nor shasum"),
+            (98, "the conversation could not be written on that computer"),
+            (99, "the copy on that computer did not match this file"),
+        ] {
+            assert!(remote_refusal(Some(code), "/w", "").unwrap().starts_with(starts), "{code}");
+        }
+        assert_eq!(remote_refusal(Some(255), "/w", "demo@mini: Permission denied (publickey).").as_deref(), Some("demo@mini: Permission denied (publickey)."));
+        assert_eq!(remote_refusal(None, "/w", "").as_deref(), Some("ssh could not reach that computer"));
+    }
+
+    // ---- this computer's file -----------------------------------------------------------------
+
+    fn temp(name: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("omher-cmove-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    fn transcript(cwd: &str, version: &str, lines: usize) -> String {
+        let mut t = String::new();
+        for i in 0..lines {
+            t.push_str(&serde_json::json!({"type": "user", "cwd": cwd, "version": version, "sessionId": ID, "n": i}).to_string());
+            t.push('\n');
+        }
+        t
+    }
+
+    fn put(root: &Path, dir: &str, id: &str, text: &str) -> PathBuf {
+        let d = root.join("projects").join(dir);
+        std::fs::create_dir_all(&d).unwrap();
+        let p = d.join(format!("{id}.jsonl"));
+        std::fs::write(&p, text).unwrap();
+        p
+    }
+
+    #[test]
+    fn the_file_here_is_found_and_read_only_as_claude_code_keeps_it() {
+        let root = temp("local");
+        let t = transcript("/Users/demo/web-app", "2.1.332", 3);
+        put(&root, "-Users-demo-web-app", ID, &t);
+        let l = local(&root, ID).unwrap();
+        assert_eq!(l.cwd, "/Users/demo/web-app");
+        assert_eq!(l.bytes, t.len() as u64);
+        assert_eq!(l.version, (2, 1, 332));
+        assert_eq!(local(&root, "nope").unwrap_err(), "not a Claude Code conversation id");
+        assert_eq!(local(&root, "11111111-2222-3333-4444-555555555555").unwrap_err(), "this conversation's file is not on this computer");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_file_here_that_could_not_arrive_the_same_way_is_refused() {
+        // a Windows folder
+        let root = temp("win");
+        put(&root, "C--Users-demo-web", ID, &transcript("C:\\Users\\demo\\web", "2.1.332", 1));
+        assert!(local(&root, ID).unwrap_err().contains("is not a folder path a Mac or Linux computer can have"));
+        let _ = std::fs::remove_dir_all(&root);
+        // kept under another name than the folder's own (CLAUDE_CODE_PROJECT_DIR_NAME, or a shortened name)
+        let root = temp("named");
+        put(&root, "work", ID, &transcript("/Users/demo/web-app", "2.1.332", 1));
+        assert!(local(&root, ID).unwrap_err().contains("under a project name"));
+        let _ = std::fs::remove_dir_all(&root);
+        // no version
+        let root = temp("nover");
+        put(&root, "-Users-demo-web-app", ID, &format!("{}\n", serde_json::json!({"cwd": "/Users/demo/web-app"})));
+        assert_eq!(local(&root, ID).unwrap_err(), "this conversation does not say which Claude Code version wrote it");
+        let _ = std::fs::remove_dir_all(&root);
+        // no folder
+        let root = temp("nocwd");
+        put(&root, "-Users-demo-web-app", ID, &format!("{}\n", serde_json::json!({"version": "2.1.332"})));
+        assert_eq!(local(&root, ID).unwrap_err(), "this conversation does not name the folder it ran in");
+        let _ = std::fs::remove_dir_all(&root);
+        // empty, and two copies
+        let root = temp("two");
+        put(&root, "-Users-demo-web-app", ID, "");
+        assert_eq!(local(&root, ID).unwrap_err(), "this conversation's file is empty");
+        put(&root, "-Users-demo-other", ID, &transcript("/Users/demo/other", "2.1.332", 1));
+        assert_eq!(local(&root, ID).unwrap_err(), "this conversation has more than one file on this computer");
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_over_the_cap_is_refused_before_anything_is_read() {
+        let root = temp("big");
+        let p = put(&root, "-Users-demo-web-app", ID, &transcript("/Users/demo/web-app", "2.1.332", 1));
+        // a sparse file past the cap: nothing of it is read
+        File::options().write(true).open(&p).unwrap().set_len(MAX_BYTES + 1).unwrap();
+        assert_eq!(local(&root, ID).unwrap_err(), "this conversation's file is 512 MB; omher moves one of at most 512 MB");
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_file_is_refused() {
+        let root = temp("link");
+        let away = temp("link-away");
+        let real = away.join(format!("{ID}.jsonl"));
+        std::fs::write(&real, transcript("/Users/demo/web-app", "2.1.332", 1)).unwrap();
+        std::fs::create_dir_all(root.join("projects/-Users-demo-web-app")).unwrap();
+        std::os::unix::fs::symlink(&real, root.join("projects/-Users-demo-web-app").join(format!("{ID}.jsonl"))).unwrap();
+        assert!(local(&root, ID).unwrap_err().contains("is a link or outside"));
+        let _ = std::fs::remove_dir_all(root);
+        let _ = std::fs::remove_dir_all(away);
+    }
+
+    // ---- against a stand-in `ssh` that runs the remote script here ----------------------------
+
+    /// A stand-in for `ssh`. As `ssh -G` it writes its argv and prints a clean config (or a forward for host `*@lf`).
+    /// Otherwise it writes its argv, then runs the remote command word with `/bin/sh -c`, in a home of the test's own
+    /// (`$0`'s folder `/home`), with a `PATH` holding stand-ins for `claude` and `tmux` and this computer's tools, so the
+    /// scripts above really run, file and all; host `*@down` fails as `ssh` does instead.
+    #[cfg(unix)]
+    const FAKE: &str = r#"#!/bin/sh
+host=""; prev=""; for a in "$@"; do [ "$prev" = "--" ] && host="$a"; prev="$a"; done
+dir=$(dirname "$0")
+if [ "$1" = "-G" ]; then
+  { for a in "$@"; do echo "$a"; done; } > "$0.$$.g"
+  echo "host $host"; echo "sessiontype default"; echo "stdinnull no"; echo "forkafterauthentication no"
+  case "$host" in *@lf) echo "localforward 9001 [10.0.0.5]:22";; esac
+  exit 0
+fi
+{ for a in "$@"; do echo "$a"; done; } > "$0.$$.run"
+case "$host" in *@down) echo "ssh: connect to host down port 22: Connection refused" >&2; exit 255;; esac
+for a in "$@"; do last="$a"; done
+# this computer's own tools in the fixed folders (a Homebrew tmux) must not stand in for the "remote" ones
+last=$(printf '%s' "$last" | sed 's#:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin##')
+cd "$dir/home" || exit 250
+HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
+"#;
+
+    /// The tests that move hold this, since a move holds [`MOVING`] for the whole process.
+    #[cfg(unix)]
+    static SERIAL: Mutex<()> = Mutex::new(());
+    #[cfg(unix)]
+    fn serial() -> std::sync::MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    #[cfg(unix)]
+    struct Rig {
+        dir: PathBuf,
+        prog: PathBuf,
+        home: PathBuf,
+        there: PathBuf,
+        root: PathBuf,
+    }
+
+    /// A stand-in `ssh`, a "remote" home with `.claude/projects` and a working folder at the same path as the
+    /// conversation's, stand-in `claude` (printing `version`) and `tmux`, and a Claude home here holding the
+    /// conversation, whose folder is the working folder's real path (so `pwd -P` agrees on macOS's `/private/var`).
+    #[cfg(unix)]
+    fn rig(name: &str, version: &str) -> Rig {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = temp(name).canonicalize().unwrap();
+        let prog = dir.join("ssh");
+        std::fs::write(&prog, FAKE).unwrap();
+        std::fs::set_permissions(&prog, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let bin = dir.join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        for (n, body) in [("claude", format!("#!/bin/sh\necho '{version} (Claude Code)'\n")), ("tmux", "#!/bin/sh\nexit 0\n".to_string())] {
+            std::fs::write(bin.join(n), body).unwrap();
+            std::fs::set_permissions(bin.join(n), std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let there = dir.join("home");
+        std::fs::create_dir_all(there.join(".claude/projects")).unwrap();
+        let work = dir.join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let home = dir.join("omher-home");
+        std::fs::create_dir_all(&home).unwrap();
+        crate::peers::write_peers(&home, &[crate::peers::Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@mini".into(), port: None }, crate::peers::Peer { id: "down".into(), label: "down".into(), host: "demo@down".into(), port: None }, crate::peers::Peer { id: "lf".into(), label: "lf".into(), host: "demo@lf".into(), port: None }]).unwrap();
+        let root = dir.join("claude-here");
+        let cwd = work.to_string_lossy().into_owned();
+        put(&root, &crate::past_chats::claude_slug(&cwd), ID, &transcript(&cwd, "2.1.332", 50));
+        Rig { dir, prog, home, there, root }
+    }
+
+    #[cfg(unix)]
+    impl Rig {
+        fn cwd(&self) -> String {
+            self.dir.join("work").to_string_lossy().into_owned()
+        }
+        fn arrived(&self) -> PathBuf {
+            self.there.join(".claude/projects").join(crate::past_chats::claude_slug(&self.cwd())).join(format!("{ID}.jsonl"))
+        }
+        fn here(&self) -> PathBuf {
+            self.root.join("projects").join(crate::past_chats::claude_slug(&self.cwd())).join(format!("{ID}.jsonl"))
+        }
+        fn runs(&self, ext: &str) -> usize {
+            std::fs::read_dir(&self.dir).unwrap().flatten().filter(|e| e.path().extension().is_some_and(|x| x == ext)).count()
+        }
+        /// Every file under the "remote" home, relative.
+        fn files_there(&self) -> Vec<String> {
+            fn walk(base: &Path, d: &Path, out: &mut Vec<String>) {
+                for e in std::fs::read_dir(d).unwrap().flatten() {
+                    let p = e.path();
+                    if p.is_dir() {
+                        walk(base, &p, out);
+                    } else {
+                        out.push(p.strip_prefix(base).unwrap().to_string_lossy().into_owned());
+                    }
+                }
+            }
+            let mut out = Vec::new();
+            walk(&self.there, &self.there, &mut out);
+            out.sort();
+            out
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_check_passes_and_writes_nothing_there() {
+        let r = rig("check", "2.1.400");
+        let c = check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap();
+        assert_eq!(c, Checked { cwd: r.cwd(), bytes: std::fs::metadata(r.here()).unwrap().len(), here: "2.1.332".into(), there: "2.1.400".into() });
+        assert!(r.files_there().is_empty(), "{:?}", r.files_there());
+        // the look ran with every word of the ssh that followed
+        assert_eq!(r.runs("g"), 1);
+        assert_eq!(r.runs("run"), 1);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_checks_that_refuse() {
+        // an older Claude Code there
+        let r = rig("older", "2.1.40");
+        assert!(check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap_err().contains("older than the 2.1.332"));
+        let _ = std::fs::remove_dir_all(&r.dir);
+        // a file of this conversation already there
+        let r = rig("exists", "2.1.332");
+        std::fs::create_dir_all(r.arrived().parent().unwrap()).unwrap();
+        std::fs::write(r.arrived(), "theirs\n").unwrap();
+        assert!(check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap_err().starts_with("that computer already has a file of this conversation"));
+        assert_eq!(std::fs::read_to_string(r.arrived()).unwrap(), "theirs\n");
+        let _ = std::fs::remove_dir_all(&r.dir);
+        // the folder is not there at that path
+        let r = rig("nofolder", "2.1.332");
+        std::fs::remove_dir_all(r.dir.join("work")).unwrap();
+        assert!(check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap_err().contains("is not a folder on that computer at that same path"));
+        let _ = std::fs::remove_dir_all(&r.dir);
+        // the folder there is reached through a link (Claude Code would key it by the real one)
+        let r = rig("linkfolder", "2.1.332");
+        std::fs::rename(r.dir.join("work"), r.dir.join("real-work")).unwrap();
+        std::os::unix::fs::symlink(r.dir.join("real-work"), r.dir.join("work")).unwrap();
+        assert!(check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap_err().contains("same path"));
+        let _ = std::fs::remove_dir_all(&r.dir);
+        // Claude Code never ran there, or no claude, or no tmux
+        let r = rig("noprojects", "2.1.332");
+        std::fs::remove_dir_all(r.there.join(".claude")).unwrap();
+        assert!(check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap_err().starts_with("Claude Code has not run on that computer yet"));
+        std::fs::remove_file(r.dir.join("bin/claude")).unwrap();
+        assert!(check(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, CHECK_WAIT).unwrap_err().starts_with("Claude Code is not on that computer"));
+        let _ = std::fs::remove_dir_all(&r.dir);
+        // ssh fails, a config forward refuses before any ssh, and remote-only mode or the server is refused
+        let r = rig("refusals", "2.1.332");
+        assert_eq!(check(r.prog.as_os_str(), &r.home, false, "down", &r.root, ID, CHECK_WAIT).unwrap_err(), "ssh: connect to host down port 22: Connection refused");
+        let before = r.runs("run");
+        assert!(check(r.prog.as_os_str(), &r.home, false, "lf", &r.root, ID, CHECK_WAIT).unwrap_err().contains("LocalForward"));
+        assert_eq!(r.runs("run"), before);
+        assert!(check(r.prog.as_os_str(), &r.home, true, "mini", &r.root, ID, CHECK_WAIT).is_err());
+        assert!(check(r.prog.as_os_str(), &r.home, false, "server", &r.root, ID, CHECK_WAIT).is_err());
+        assert!(check(r.prog.as_os_str(), &r.home, false, "nobody", &r.root, ID, CHECK_WAIT).is_err());
+        assert_eq!(r.runs("run"), before);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_copy_arrives_whole_owner_only_and_checked_and_nothing_else_is_written() {
+        let _serial = serial();
+        use std::os::unix::fs::PermissionsExt;
+        let r = rig("copy", "2.1.332");
+        let before = std::fs::read(r.here()).unwrap();
+        let sent = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).unwrap();
+        assert_eq!(sent, Sent { cwd: r.cwd(), bytes: before.len() as u64 });
+        assert_eq!(std::fs::read(r.arrived()).unwrap(), before);
+        assert_eq!(std::fs::metadata(r.arrived()).unwrap().permissions().mode() & 0o777, 0o600);
+        assert_eq!(std::fs::metadata(r.arrived().parent().unwrap()).unwrap().permissions().mode() & 0o777, 0o700);
+        // exactly one file there, no temporary left; the file here unchanged
+        let slug = crate::past_chats::claude_slug(&r.cwd());
+        assert_eq!(r.files_there(), vec![format!(".claude/projects/{slug}/{ID}.jsonl")]);
+        assert_eq!(std::fs::read(r.here()).unwrap(), before);
+        // a second move finds it there and overwrites nothing
+        assert!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).unwrap_err().starts_with("that computer already has a file of this conversation"));
+        assert_eq!(std::fs::read(r.arrived()).unwrap(), before);
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_copy_that_arrives_wrong_is_removed_there_and_nothing_here_changes() {
+        let _serial = serial();
+        // the hash checked there is the one made here: a script given another hash keeps nothing
+        let r = rig("wrong", "2.1.332");
+        let script = copy_script(&r.cwd(), ID, std::fs::metadata(r.here()).unwrap().len(), SHA).unwrap();
+        let (code, _, _) = run(r.prog.as_os_str(), "demo@mini", None, &script, Some(open_plain(&r.here()).unwrap()), COPY_WAIT).unwrap();
+        assert_eq!(code, Some(ARRIVED_WRONG));
+        assert!(r.files_there().is_empty(), "{:?}", r.files_there());
+        // a size that does not match keeps nothing either
+        let (sz, sha) = sha256_of(open_plain(&r.here()).unwrap()).unwrap();
+        let script = copy_script(&r.cwd(), ID, sz + 1, &sha).unwrap();
+        let (code, _, _) = run(r.prog.as_os_str(), "demo@mini", None, &script, Some(open_plain(&r.here()).unwrap()), COPY_WAIT).unwrap();
+        assert_eq!(code, Some(ARRIVED_WRONG));
+        assert!(r.files_there().is_empty(), "{:?}", r.files_there());
+        // a file that appeared there after the check (a race) is not overwritten: ln refuses it
+        let script = copy_script(&r.cwd(), ID, sz, &sha).unwrap();
+        let racy = script.replacen("if [ -e \"$f\" ] || [ -L \"$f\" ]; then exit 94; fi;", "", 1).replacen("( set -C;", "echo theirs > \"$f\"; ( set -C;", 1);
+        let (code, _, _) = run(r.prog.as_os_str(), "demo@mini", None, &racy, Some(open_plain(&r.here()).unwrap()), COPY_WAIT).unwrap();
+        assert_eq!(code, Some(ALREADY_THERE));
+        assert_eq!(std::fs::read_to_string(r.arrived()).unwrap(), "theirs\n");
+        assert_eq!(r.files_there().len(), 1, "{:?}", r.files_there());
+        // a failed ssh: nothing here changed
+        let before = std::fs::read(r.here()).unwrap();
+        std::fs::remove_file(r.arrived()).unwrap();
+        assert!(send(r.prog.as_os_str(), &r.home, false, "down", &r.root, ID, COPY_WAIT).is_err());
+        assert_eq!(std::fs::read(r.here()).unwrap(), before);
+        assert!(!r.arrived().exists());
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn one_move_at_a_time() {
+        let _serial = serial();
+        let r = rig("one", "2.1.332");
+        let held = Moving::take().unwrap();
+        assert_eq!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).unwrap_err(), "another conversation is being moved; wait for it to finish");
+        assert!(r.files_there().is_empty());
+        drop(held);
+        assert!(send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT).is_ok());
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_rows_start_runs_the_look_with_every_word_and_its_tmux_command_resumes_here() {
+        let r = rig("start", "2.1.332");
+        let args = prepare(r.prog.as_os_str(), &r.home, false, "mini", LINK, &r.cwd(), ID, crate::rterm::LOOK_WAIT).unwrap();
+        assert_eq!(args, start_args("demo@mini", None, LINK, &r.cwd(), ID).unwrap());
+        assert_eq!(r.runs("g"), 1);
+        assert_eq!(r.runs("run"), 0);
+        assert!(prepare(r.prog.as_os_str(), &r.home, false, "lf", LINK, &r.cwd(), ID, crate::rterm::LOOK_WAIT).unwrap_err().contains("LocalForward"));
+        assert!(prepare(r.prog.as_os_str(), &r.home, false, "mini", LINK, "relative", ID, crate::rterm::LOOK_WAIT).is_err());
+        assert!(prepare(r.prog.as_os_str(), &r.home, false, "mini", "nope", &r.cwd(), ID, crate::rterm::LOOK_WAIT).is_err());
+        assert!(prepare(r.prog.as_os_str(), &r.home, true, "server", LINK, &r.cwd(), ID, crate::rterm::LOOK_WAIT).is_err());
+        // what tmux would run there, run here with a stand-in claude that writes its argv and folder: it starts in the
+        // folder with --resume and the id, without CLAUDE_CONFIG_DIR, then the login shell (a stand-in that exits)
+        use std::os::unix::fs::PermissionsExt;
+        let log = r.dir.join("claude.log");
+        std::fs::write(r.dir.join("bin/claude"), format!("#!/bin/sh\n{{ pwd -P; echo \"$@\"; echo \"cfg=${{CLAUDE_CONFIG_DIR-unset}}\"; }} > '{}'\n", log.display())).unwrap();
+        std::fs::set_permissions(r.dir.join("bin/claude"), std::fs::Permissions::from_mode(0o755)).unwrap();
+        let st = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(resume_inner(&r.cwd(), ID).unwrap())
+            .env("HOME", &r.there)
+            .env("PATH", format!("{}:/usr/bin:/bin", r.dir.join("bin").display()))
+            .env("CLAUDE_CONFIG_DIR", "/elsewhere")
+            .env("SHELL", "/usr/bin/true")
+            .status()
+            .unwrap();
+        assert!(st.success());
+        assert_eq!(std::fs::read_to_string(&log).unwrap(), format!("{}\n--resume {ID}\ncfg=unset\n", r.cwd()));
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+}

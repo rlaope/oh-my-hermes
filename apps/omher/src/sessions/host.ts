@@ -7,6 +7,7 @@ import { AGENTS, acpRow, agentDef, HERMES_LABEL, type AcpRow, type AgentId, type
 import { mockPtyOut, nextMockPty } from "./fg";
 import { GIVES_ID } from "./termConv";
 import { RTERM } from "./rterm";
+import type { MoveChecked, MovedConv, MoveSent } from "./convMove";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
 import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
@@ -102,9 +103,15 @@ export interface SessionHost extends HistoryHost {
    *  the row's link id. Only where it runs (`on`: a Remote machines id, or `server`), the link id and a size go to the
    *  shell, which takes the host from its own files and refuses with a reason; then it is written, acknowledged,
    *  resized and closed as any terminal. */
-  rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<number>;
+  rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void, moved?: MovedConv): Promise<number>;
   /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed. */
   rtermEnd?(on: string, link: string): Promise<void>;
+  /** Continue on <computer> (rule 70): the shell checks the conversation's file here and, read-only, computer `on`;
+   *  only the computer's id, the conversation id and the row's account go. */
+  moveCheck?(on: string, conv: string, account?: string): Promise<MoveChecked>;
+  /** Move, after the person confirmed: the shell stops terminal `pty` (when it still runs) and waits for it, then copies
+   *  the conversation's file to computer `on` and checks it there. Nothing here is deleted. */
+  moveSend?(on: string, conv: string, account: string | undefined, pty: number | null): Promise<MoveSent>;
   /** The terminal has drawn `bytes` more of session `id`'s output. The shell stops reading the program while the
    *  page is behind and reads again as these come back, so every message handed to `onData` is acknowledged once,
    *  in order. Never waited for; a session that is gone takes none. */
@@ -229,17 +236,25 @@ export class TauriHost implements SessionHost {
     exit.onmessage = (c) => onExit(c);
     return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, hooks: hooks === true, cols, rows, onData: data, onExit: exit });
   }
-  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
+  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, moved?: MovedConv) {
     const { invoke, Channel } = await this.core();
     const data = new Channel<ArrayBuffer>();
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
-    return invoke<number>("rterm_start", { on, link, cols, rows, onData: data, onExit: exit });
+    return invoke<number>("rterm_start", { on, link, cols, rows, moved: moved ?? null, onData: data, onExit: exit });
   }
   async rtermEnd(on: string, link: string) {
     const { invoke } = await this.core();
     await invoke("rterm_end", { on, link });
+  }
+  async moveCheck(on: string, conv: string, account?: string) {
+    const { invoke } = await this.core();
+    return invoke<MoveChecked>("move_check", { on, conv, account: account ?? null });
+  }
+  async moveSend(on: string, conv: string, account: string | undefined, pty: number | null) {
+    const { invoke } = await this.core();
+    return invoke<MoveSent>("move_send", { on, conv, account: account ?? null, pty: pty ?? null });
   }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string) {
     const { invoke, Channel } = await this.core();
@@ -481,11 +496,18 @@ export interface MockCall {
     | "custom.remove"
     | "power.busy"
     | "rterm.start"
-    | "rterm.end";
+    | "rterm.end"
+    | "move.check"
+    | "move.send";
   id?: number;
   /** rterm.start / rterm.end: where the row runs and its link id */
   on?: string;
   link?: string;
+  /** rterm.start: a moved conversation's id and folder (rule 70); move.check / move.send: the conversation id and the
+   *  terminal stopped */
+  moved?: MovedConv;
+  conv?: string;
+  pty?: number | null;
   /** power.busy: the edge, and whether the shell lets go at once (the setting went off) */
   busy?: boolean;
   now?: boolean;
@@ -612,6 +634,10 @@ type MockGlobals = {
   __omherMockRtermRefuse?: Record<string, string>;
   __omherMockRtermExit?: Record<string, number>;
   __omherMockRtermEndFail?: Record<string, string>;
+  /** e2e (rule 70): a computer's check refusal, a copy failure, and the folder the mock conversation ran in */
+  __omherMockMoveRefuse?: Record<string, string>;
+  __omherMockMoveFail?: Record<string, string>;
+  __omherMockMoveCwd?: string;
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
   __omherMockMissing?: AgentId[];
   /** e2e: folders that no longer exist: a terminal started in one is refused, as the shell refuses it (`not a folder`) */
@@ -962,9 +988,9 @@ export class MockHost implements SessionHost {
   }
   /** As the shell's `rterm_start`: the refusal a test set, else a mock `ssh` in the mock tmux session, which ends at once
    *  with the code a test set (`__omherMockRtermExit`) or runs as a mock shell does (`after <ms> exit 255` drops it). */
-  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void) {
+  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, moved?: MovedConv) {
     const id = nextMockPty();
-    this.log({ op: "rterm.start", id, on, link, cols, rows });
+    this.log({ op: "rterm.start", id, on, link, cols, rows, ...(moved ? { moved } : {}) });
     const refusal = this.g.__omherMockRtermRefuse?.[on];
     if (refusal) throw new Error(refusal);
     const out = (d: string) => {
@@ -988,6 +1014,24 @@ export class MockHost implements SessionHost {
     this.log({ op: "rterm.end", on, link });
     const refusal = this.g.__omherMockRtermEndFail?.[on];
     if (refusal) throw new Error(refusal);
+  }
+  /** As the shell's `move_check`: the refusal a test set, else a conversation of 48 KB in the folder a test set. */
+  async moveCheck(on: string, conv: string, account?: string) {
+    this.log({ op: "move.check", on, conv, ...(account ? { account } : {}) });
+    await new Promise((r) => setTimeout(r, 30));
+    const refusal = this.g.__omherMockMoveRefuse?.[on];
+    if (refusal) throw new Error(refusal);
+    return { cwd: this.g.__omherMockMoveCwd ?? "/Users/demo/web-app", bytes: 48 * 1024, here: "2.1.332", there: "2.1.340" };
+  }
+  /** As the shell's `move_send`: the terminal it names stops (its program ends as a closed one does), then the failure
+   *  a test set, else the copy is done. */
+  async moveSend(on: string, conv: string, account: string | undefined, pty: number | null) {
+    this.log({ op: "move.send", on, conv, pty, ...(account ? { account } : {}) });
+    if (pty !== null) this.live.delete(pty);
+    await new Promise((r) => setTimeout(r, 30));
+    const failure = this.g.__omherMockMoveFail?.[on];
+    if (failure) throw new Error(failure);
+    return { cwd: this.g.__omherMockMoveCwd ?? "/Users/demo/web-app", bytes: 48 * 1024 };
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------

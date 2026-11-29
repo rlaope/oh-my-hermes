@@ -100,7 +100,7 @@ pub fn parse_on(on: &str) -> Option<On> {
 
 /// The one script the other computer's `sh` runs, with only the checked id put in: `tmux` on the `PATH` or in
 /// [`TMUX_DIRS`], else exit [`NO_TMUX`]; then `exec` the tmux command `tmux` names, with the id in it.
-fn script(id: &str, tmux: &str) -> Option<String> {
+pub(crate) fn script(id: &str, tmux: &str) -> Option<String> {
     valid_id(id).then(|| format!("PATH=\"$PATH:{TMUX_DIRS}\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; exec {tmux}"))
 }
 
@@ -116,14 +116,14 @@ pub fn end_command(id: &str) -> Option<String> {
     script(id, &format!("tmux kill-session -t ={SESSION_PREFIX}{id}")).map(|s| format!("sh -c {}", sh_quote(&s)))
 }
 
-fn options(a: &mut Vec<String>) {
+pub(crate) fn options(a: &mut Vec<String>) {
     for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter()) {
         a.push("-o".into());
         a.push((*o).into());
     }
 }
 
-fn target_words(a: &mut Vec<String>, host: &str, port: Option<u16>) {
+pub(crate) fn target_words(a: &mut Vec<String>, host: &str, port: Option<u16>) {
     if let Some(p) = port {
         a.push("-p".into());
         a.push(p.to_string());

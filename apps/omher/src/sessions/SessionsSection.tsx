@@ -53,6 +53,7 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { accountForNewSessions } from "../settings/accounts/rules";
 import { CloseToasts } from "./CloseToasts";
 import { askEndRemote, RemoteEndAsk, RemoteTermItems, remoteStateLine } from "./RemoteTerm";
+import { askMoveConv, canMoveNow, MoveConvAsk } from "./MoveConv";
 import { isRemote } from "./rterm";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 
@@ -1081,6 +1082,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
         );
       })}
       <RemoteEndAsk />
+      <MoveConvAsk />
     </nav>
   );
 }
@@ -1392,13 +1394,14 @@ export function rowMenuItems(rec: Pick<SessionRec, "cwd" | "agentSession">): Row
 }
 /** A TERMINALS row's menu: Rename, Reveal, Open in the system terminal, Copy link (its `omher://terminal/…`),
  *  Hand to <bot> (its folder, when a bot of this computer is online: `canHand`), New terminal here, Close. */
-export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId"> & Partial<Pick<SessionRec, "agent" | "on">>, canHand = false): RowAction[] {
+export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId"> & Partial<Pick<SessionRec, "agent" | "on">>, canHand = false, canMove = false): RowAction[] {
   // a row on another computer (rule 68): its folder is this computer's home, so no Reveal, system terminal, Hand or New
   // terminal here; End session ends its tmux session there
   if (isRemote({ agent: rec.agent ?? "", on: rec.on })) return ["rename", ...(rec.linkId ? (["link"] as const) : []), "end", "close"];
-  return ["rename", ...(rec.cwd ? (["reveal", "terminal"] as const) : []), ...(rec.linkId ? (["link"] as const) : []), ...(rec.cwd && canHand ? (["hand"] as const) : []), "here", "close"];
+  // Continue on another computer (rule 70): a Claude Code row's conversation, when convMove.ts `canMove` says so
+  return ["rename", ...(rec.cwd ? (["reveal", "terminal"] as const) : []), ...(rec.linkId ? (["link"] as const) : []), ...(rec.cwd && canHand ? (["hand"] as const) : []), ...(canMove ? (["move"] as const) : []), "here", "close"];
 }
-export type RowAction = "rename" | "reveal" | "terminal" | "copy" | "link" | "hand" | "here" | "end" | "close";
+export type RowAction = "rename" | "reveal" | "terminal" | "copy" | "link" | "hand" | "move" | "here" | "end" | "close";
 
 /** \"Show in Finder\" on macOS, \"Show in Explorer\" on Windows, \"Show in file manager\" elsewhere. */
 const revealWord = () => {
@@ -1413,6 +1416,7 @@ const ROW_ACTION_LABEL: Record<RowAction, () => string> = {
   copy: () => t("ss.menu.copyId"),
   link: () => t("tlink.copy"),
   hand: handLabel,
+  move: () => t("cmove.menu"),
   here: () => t("term.here"),
   end: () => t("rterm.end"),
   close: () => t("ss.close"),
@@ -1424,6 +1428,7 @@ const ROW_ACTION_ID: Record<RowAction, string> = {
   copy: "session-copy-id",
   link: "session-copy-link",
   hand: "session-hand",
+  move: "session-move",
   here: "session-new-here",
   end: "session-remote-end",
   close: "session-menu-close",
@@ -1507,6 +1512,7 @@ function termRowAct(rec: SessionRec, a: RowAction, rename: () => void, close: (r
   else if (a === "link") void sx.copyLink(rec.id);
   else if (a === "here") sx.startTerminal(rec.agent, rec.cwd, rec.shell);
   else if (a === "end") askEndRemote(rec);
+  else if (a === "move") askMoveConv(rec);
   else if (a === "close") close(rec);
 }
 
@@ -1554,7 +1560,7 @@ function NameInput({ initial, auto, onDone }: { initial: string; auto: boolean; 
 /** A TERMINALS session's menu items, a row's and a split card cell's alike: Hand to <bot> while a bot of this computer
  *  is online. Read, not subscribed: the row or cell re-renders when its menu opens, which is when the bots are looked
  *  at. */
-export const termItems = (rec: SessionRec) => termMenuItems(rec, handBots(getStore().getSnapshot().bots).length > 0);
+export const termItems = (rec: SessionRec) => termMenuItems(rec, handBots(getStore().getSnapshot().bots).length > 0, canMoveNow(rec));
 
 /** Hand to <bot> of TERMINALS session `rec`, from a row or a split card cell: the folder the session started in
  *  (never one its shell reported later through OSC 7, which stays in the page). */
@@ -1668,7 +1674,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const actions = termItems(rec);
   // Hand to <bot> opens its card at the menu's place (a split card's cells do the same); every other item is the
   // shared row action
-  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu) : termRowAct(rec, a, () => setEditing(true), onClose));
+  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu) : a === "move" ? askMoveConv(rec, menu) : termRowAct(rec, a, () => setEditing(true), onClose));
   // the row's face: the keyboard goes back to it when its menu or Hand card closes
   const opener = () => wrap.current?.querySelector<HTMLElement>(".ss-open") ?? null;
   const endEdit = (name: string | null | undefined) => {
