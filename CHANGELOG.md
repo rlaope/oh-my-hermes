@@ -15,16 +15,18 @@ All notable changes will be documented here.
   rule 31; `apps/omher/src-tauri/src/peers.rs`)
 
 - **omher: a TERMINALS Claude Code says at once when a turn starts, ends or waits for you.** With Settings › Terminal
-  › Claude Code hooks on (the default), on macOS and on Linux outside an AppImage, a Claude Code omher starts gets
-  hooks for five of its own events (a prompt submitted, the turn finished, an approval opened, a sandbox network
-  approval or an MCP question, the session ended) beside your own hooks, which keep running unchanged. Each runs
-  omher's own binary as a relay that reads only the event's name, the conversation id, a permission request's tool
-  name and a notification's type, keeps the latest event per conversation in `~/.omher/hooks/claude/` (owner-only,
-  1 KB a file, 256 files, 24 hours), prints nothing, exits 0 and never approves, blocks or changes anything. The row
-  and Needs you then follow the event within one poll instead of waiting for Claude Code's list or transcript to
-  catch up (a finished turn no longer waits 5 seconds to read as done); a newer reading of either that disagrees wins, and with no event (the switch off, an older Claude Code, hooks off
-  by policy, Windows) everything works as before. Codex gets nothing of this. Ideas from 2rami/kasaterm (MIT), code
-  written fresh. (`docs/OMHER-BOUNDARY.md` rule 66; `apps/omher/src-tauri/src/claude_hooks.rs`)
+  › Claude Code hooks turned on (off by default), on macOS and on Linux outside an AppImage, a Claude Code omher
+  starts gets hooks for five of its own events (a prompt submitted, the turn finished, an approval opened, a sandbox
+  network approval or an MCP question, the session ended) beside your own hooks, which Claude Code's documentation
+  says keep running; `/hooks` in that session shows both. Each runs omher's own binary as a relay that reads only the
+  event's name, the conversation id, a permission request's tool name and a notification's type, keeps the latest
+  event per conversation in `~/.omher/hooks/claude/` (owner-only, 1 KB a file, 256 files, 24 hours), prints nothing,
+  exits 0 and never approves, blocks or changes anything. The row and Needs you then follow the event within one poll
+  instead of waiting for Claude Code's list or transcript to catch up (a finished turn no longer waits 5 seconds to
+  read as done); a newer reading of either that disagrees wins, and with no event (the switch off, an older Claude
+  Code, hooks off by policy, Windows) everything works as before. Codex gets nothing of this. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 66;
+  `apps/omher/src-tauri/src/claude_hooks.rs`)
 
 - **omher: shell integration for zsh, bash and PowerShell.** The zsh, bash or PowerShell omher starts for a
   TERMINALS Shell row or a bottom-panel shell now marks each prompt and each command's exit code (OSC 133) and reports

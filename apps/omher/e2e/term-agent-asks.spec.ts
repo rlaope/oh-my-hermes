@@ -355,3 +355,30 @@ for (const theme of ["dark", "light"] as const) {
     await page.screenshot({ path: join(SHOTS, `dask-needs-${theme}.png`) });
   });
 }
+
+test("an approval the card answered no longer waits by Claude Code's hook record (rule 66, review M3)", async ({ page }) => {
+  await openApp(page);
+  await page.evaluate(async () => {
+    const m = (await import("/src/sessions/term/settings.ts" as string)) as { writeTermSettings(p: object): void };
+    m.writeTermSettings({ claudeHooks: true });
+  });
+  const a = await claudeRow(page);
+  await showDialog(page, a.pty);
+  await menuAt(page, a.pty, 0);
+  // the relay recorded the approval (its stamp a little after the dialog showed)
+  const at = await page.evaluate(() => Date.now());
+  await page.evaluate(([p, t]) => {
+    const w = window as unknown as { __omherMockAgentFacts?: Record<number, unknown> };
+    (w.__omherMockAgentFacts ??= {})[p as number] = { hook: { event: "permission", at: t, tool: "Bash" } };
+  }, [a.pty, at] as const);
+  const rowEl = page.getByTestId(`session-${a.id}`);
+  await expect(rowEl).toHaveAttribute("data-wait", "permission", { timeout: 6_000 });
+  await page.getByTestId("needs-strip").click();
+  await page.getByTestId("needs-term-opt").nth(0).click();
+  await expect.poll(async () => (await writes(page, a.pty)).at(-1)).toBe("\r");
+  // Claude Code draws the screen after the answer; the hook record still says "permission", the row does not
+  await out(page, a.pty, ANSWERED);
+  await expect(rowEl).not.toHaveAttribute("data-wait", "permission", { timeout: 6_000 });
+  await page.waitForTimeout(2_500);
+  await expect(rowEl).not.toHaveAttribute("data-wait", "permission");
+});

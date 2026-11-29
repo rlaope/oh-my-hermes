@@ -42,7 +42,7 @@ import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
 import { GIVES_ID, learns, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
 import { flowing, nextBusySince, termActs, type TermAct } from "./termActivity";
-import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
+import { addBeat, BEAT_GAP_MS, drawsText, outputWorking, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
 import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
@@ -1793,6 +1793,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     };
     // when this program was asked for: a CLI continuing its conversation that ends soon after could not continue it
     const began = Date.now();
+    termActs.patch(id, { runAt: began }, true);
     try {
       const onExit = (code: number | null) => {
         // a program omher stopped (the row closed, Restart) or one already replaced says nothing more
@@ -2373,6 +2374,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])) return false;
     answeredAt.set(id, at);
     markTermAskUnsent(id, false);
+    // the card's keys reach the program as the person's own would: a hook's wait is met (agentState.ts, rule 66), and
+    // what the program draws next is their echo (workSignal.ts)
+    termActs.patch(id, { keyAt: at });
     const pty = t.hostId;
     const run = t.run;
     const send = (d: string) => {
@@ -3346,13 +3350,13 @@ function watchAgentStates(s: SessionsStore): void {
         if (r.status !== "running" || pty === null || !agent || !STATE_AGENTS.includes(agent) || !isTerminalRec(s.getState().agents, r)) return [];
         const conversation = isShell(r.agent) ? r.fgSession : r.agent === agent ? r.agentSession : undefined;
         // only a Claude Code omher started itself carries omher's hooks (rule 66); one typed into a Shell row does not
-        return [{ id: r.id, pty, agent, ...(conversation ? { conversation } : {}), ...(r.agent === "claude" && agent === "claude" ? { hooks: true, since: r.startedAt } : {}) }];
+        return [{ id: r.id, pty, agent, ...(conversation ? { conversation } : {}), ...(r.agent === "claude" && agent === "claude" ? { hooks: true, since: termActs.get(r.id).runAt ?? r.startedAt } : {}) }];
       }),
     ask: (asks) => host.agentState!(asks),
     listOk: () => !document.hidden || notifyEnabled(),
     local: (id, now) => {
       const a = termActs.get(id);
-      return { screen: screenAskOf(id), working: flowing(a, now), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), ...(a.keyAt !== undefined ? { keyAt: a.keyAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
+      return { screen: screenAskOf(id), working: flowing(a, now), beating: outputWorking(a.beats, a.keyAt, now), ...(a.enterAt !== undefined ? { enterAt: a.enterAt } : {}), ...(a.keyAt !== undefined ? { keyAt: a.keyAt } : {}), background: s.getState().list.find((r) => r.id === id)?.background ?? 0 };
     },
     // its last output or key: Claude Code's list is asked less often while there is none (agentState.ts LIST_MAX_MS)
     activity: (id) => {

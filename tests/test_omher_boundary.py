@@ -736,6 +736,7 @@ RULES = (
     " whether it is turned on, so a server is Linear by its name alone; it never sends, logs, stores or displays any"
     " other value of the file,",
     "Besides the TERMINALS agents, the status line command a TERMINALS Claude Code runs through omher's relay (rule 17),"
+    " omher's hook relay that such a Claude Code runs from omher's `--settings` (rule 66),"
     " the GitHub and GitLab CLIs' read-only lists of rule 33 and gh's own sign-in of rule 18 (in a panel tab, below) and"
     " the `ssh` of a TERMINALS row on another computer (rule 68),",
     "A panel tab runs one other program: gh's own sign-in (`gh auth login`, or `gh auth login --hostname <host>`) when"
@@ -1204,12 +1205,17 @@ RULES = (
     "The mark and the entry leave when the 10 minutes pass, either row's CLI ends or the pair is dismissed.",
     "The hover's \"how long ago\" is read again every 5 seconds while the mark shows.",
     "the page then asks the shell for no paths and forgets those it held.",
+    # rule 58: everything the page's ask carries, the edits flag (rule 64) and the hooks flag (rule 66) too (review M3)
+    "the page sends the shell only that row's pty id, the CLI's name, the conversation id the row holds (rule 11), whether"
+    " Claude Code's list may be run, which it may while omher is in view or may notify, whether the files the CLI edited"
+    " are wanted (rule 64) and whether the row's hook record is wanted (rule 66).",
     # rule 58 and rule 66: Claude Code's own hooks, a supplement to rule 58, through the relay of rule 17 (2026-11-29)
     "and puts no hook, script or variable into the shell or the CLI for it (rule 11 holds), except the Claude Code hooks of"
     " rule 66.",
     "the model name of the latest answer and the file's modification time, and, as rule 66 says, when the list answered"
     " and the row's latest hook event.",
-    "With Settings › Terminal \"Claude Code hooks\" on (it is on by default), a TERMINALS Claude Code that omher starts"
+    "With Settings › Terminal \"Claude Code hooks\" on (it is off by default: that Claude Code adds these hooks beside"
+    " the person's own rests on its documentation, not on an observed session), a TERMINALS Claude Code that omher starts"
     " reports its own turn and approval boundaries through Claude Code's hooks, as a supplement to rule 58, never in its"
     " place.",
     "Only on macOS and on Linux outside an AppImage, where the status line relay of rule 17 runs (Windows and an AppImage"
@@ -1221,20 +1227,29 @@ RULES = (
     " replacing them",
     "omher writes nothing into any settings file of theirs.",
     "Every one of these hooks but `SessionEnd` is `async`, so nothing it could print decides anything",
-    "The relay always exits 0 and prints nothing, on stdout or stderr, so it never approves, denies, blocks, continues or"
-    " adds context to anything Claude Code does.",
+    "The relay always exits 0 and prints nothing, on stdout or stderr (its panic hook is silenced before anything else),"
+    " so it never approves, denies, blocks, continues or adds context to anything Claude Code does.",
     "It reads only four fields of the hook's input: the conversation id (a UUID), the event's name, a permission"
     " request's tool name and a notification's type; the prompt, the tool's input and command, every path, the"
     " transcript and every message are skipped by the parser and never kept.",
     "It keeps, for each conversation, only its latest event in `~/.omher/hooks/claude/<conversation id>.json` (both"
-    " folders 0700, the file 0600, written through a temporary file and a rename, never replacing a later event with an"
-    " earlier one):",
+    " folders 0700, each looked at before anything is made in it, the file 0600, written through a temporary file and a"
+    " rename under a lock on that folder, never replacing a later event with an earlier one; a relay that cannot take"
+    " the lock within 0.3 seconds drops its event):",
+    "It reads at most 8 MB of the input, stops after its first JSON value and waits at most half a second for it; past"
+    " either bound the event is dropped.",
     "A record is at most 1 KB, there are at most 256 (the oldest removed first) and none older than 24 hours:",
     "reads it only when it is a regular file (not a link or FIFO) of this user that no other user may write, at most 1"
     " KB, holding a known event;",
     "only while every reading newer than it agrees:",
     "a list whose time is unknown counts as newer.",
     "rule 58 decides exactly as without this rule.",
+    # rule 66: what ends a hook's say (review M3, S1, S2 of the page review, 2026-11-30)
+    "or an answer its Needs-you card sent there, from 1 second before an approval or a question was recorded on (the"
+    " relay stamps an event only once it has started, so its time trails the dialog on screen; the time compared is the"
+    " relay's, with that allowance),",
+    "an Enter or any work signal after a finished turn (the person's own `Stop` hook can make Claude Code go on),",
+    "an event from before the current run of the row's program started (a Restart or a restore starts a new run)",
     "With the switch off, a Claude Code started after that gets no `hooks` key at all",
     "Codex gets nothing of this:",
 )
@@ -2632,12 +2647,30 @@ class AccountsNeverCarryAToken(unittest.TestCase):
             self.assertNotIn(banned, code, banned)
         main = code.split("pub fn relay_main() -> i32 {", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("catch_unwind", main)
+        # review S2: the panic hook is silenced first, so a panic prints nothing on stderr
+        self.assertEqual(main.strip().splitlines()[0].strip(), "std::panic::set_hook(Box::new(|_| {}));")
+        # review S1 and S3: the record is written under the folder's lock; the input is bounded by size and time
+        self.assertIn("let Some(_held) = lock(&d) else { return Ok(false) };", code)
+        self.assertIn("pub const INPUT_MAX: u64 = 8 * 1024 * 1024;", code)
+        self.assertIn("pub const INPUT_WAIT: Duration = Duration::from_millis(500);", code)
+        self.assertIn("pub const LOCK_WAIT: Duration = Duration::from_millis(300);", code)
         self.assertTrue(main.rstrip().endswith("0"), main)
         self.assertIn('home.join(".omher").join("hooks").join("claude")', code)
         self.assertIn('"async": true', code)
         self.assertIn('json!({"type": "command", "command": command, "timeout": 1})', code)
         self.assertIn('"SessionEnd": all(false)', code)
         self.assertIn('pub const NOTIFY_MATCHER: &str = "permission_prompt|elicitation_dialog|elicitation_url_dialog";', code)
+        # the page (review M3, S1, S2): a wait is met by a key or card answer from HOOK_LAG_MS before its stamp, or by
+        # output that works; a stop holds only without work; "before the row started" means this run of its program
+        ui = (ROOT / "apps" / "omher" / "src" / "sessions")
+        state = (ui / "agentState.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("export const HOOK_LAG_MS = 1_000;", state)
+        self.assertIn("if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || i.beating)) return null;", state)
+        self.assertIn('if (h.event === "stop" && ((i.enterAt !== undefined && i.enterAt > h.at) || i.working)) return null;', state)
+        sess = (ui / "sessions.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("termActs.patch(id, { runAt: began }, true);", sess)
+        self.assertIn("since: termActs.get(r.id).runAt ?? r.startedAt", sess)
+        self.assertIn("termActs.patch(id, { keyAt: at });", sess.split("const answerTermAsk = async", 1)[1].split("\n  };\n", 1)[0])
         main_rs = (src / "main.rs").read_text(encoding="utf-8")
         self.assertIn("omher_lib::claude_hook_relay(&args)", main_rs)
 

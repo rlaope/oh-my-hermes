@@ -67,6 +67,13 @@ pub const KEEP: Duration = Duration::from_secs(24 * 60 * 60);
 const STALE_TMP: Duration = Duration::from_secs(60);
 /// The longest tool name kept.
 const TOOL_MAX: usize = 64;
+/// The most of a hook's input the relay reads (a pasted prompt can be large; past this the event is dropped).
+pub const INPUT_MAX: u64 = 8 * 1024 * 1024;
+/// How long the relay waits for a whole hook input (Claude Code writes it at once and closes stdin; SessionEnd's
+/// timeout is 1 s).
+pub const INPUT_WAIT: Duration = Duration::from_millis(500);
+/// How long the relay waits for the folder's lock before it drops its event.
+pub const LOCK_WAIT: Duration = Duration::from_millis(300);
 /// The events a record may hold.
 pub const EVENTS: [&str; 4] = ["prompt", "stop", "permission", "question"];
 /// The `Notification` types the relay is run for (a wait for the person with no `PermissionRequest`).
@@ -156,12 +163,32 @@ fn own_dir(d: &Path) -> bool {
     true
 }
 
-/// Make `<home>/.omher/hooks/claude` owner-only (each of `hooks` and `claude` 0700), or `None` when one of them is a
-/// link, someone else's, or cannot be made.
+/// Make `<home>/.omher/hooks/claude` owner-only, one level at a time, each looked at before anything is made in it:
+/// `~/.omher` must be a folder of this user (made 0700 when missing), `hooks` and `claude` real folders (not links) of
+/// this user, made 0700 when missing and set to 0700 otherwise. `None`, with nothing made past the level that failed,
+/// when one is a link, someone else's, or cannot be made.
 fn make_dir(home: &Path) -> Option<PathBuf> {
+    let omher = home.join(".omher");
+    if std::fs::symlink_metadata(&omher).is_err() {
+        new_dir(&omher)?;
+    }
+    let m = std::fs::metadata(&omher).ok()?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        // SAFETY: geteuid has no preconditions and cannot fail
+        if m.uid() != unsafe { libc::geteuid() } {
+            return None;
+        }
+    }
+    if !m.is_dir() {
+        return None;
+    }
     let d = dir(home);
-    std::fs::create_dir_all(&d).ok()?;
-    for p in [home.join(".omher").join("hooks"), d.clone()] {
+    for p in [omher.join("hooks"), d.clone()] {
+        if std::fs::symlink_metadata(&p).is_err() {
+            new_dir(&p)?;
+        }
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
@@ -174,6 +201,52 @@ fn make_dir(home: &Path) -> Option<PathBuf> {
         }
     }
     Some(d)
+}
+
+/// One folder, not its parents, 0700 on unix.
+fn new_dir(p: &Path) -> Option<()> {
+    let mut b = std::fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        b.mode(0o700);
+    }
+    b.create(p).ok()
+}
+
+/// The folder's lock (`.lock`, 0600, taken with `flock`), held until dropped; `None` when it is not free within
+/// [`LOCK_WAIT`] or cannot be opened, and then the caller drops its event rather than write without it. Elsewhere than
+/// unix (where no hooks are added) there is nothing to lock.
+struct Held(#[allow(dead_code)] Option<File>);
+
+fn lock(d: &Path) -> Option<Held> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+        use std::os::unix::io::AsRawFd;
+        let f = File::options().read(true).write(true).create(true).mode(0o600).custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK).open(d.join(".lock")).ok()?;
+        let m = f.metadata().ok()?;
+        // SAFETY: geteuid has no preconditions and cannot fail
+        if !m.is_file() || m.uid() != unsafe { libc::geteuid() } {
+            return None;
+        }
+        let until = std::time::Instant::now() + LOCK_WAIT;
+        loop {
+            // SAFETY: flock on the descriptor of a file this function opened and keeps open
+            if unsafe { libc::flock(f.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } == 0 {
+                return Some(Held(Some(f)));
+            }
+            if std::time::Instant::now() >= until {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = d;
+        Some(Held(None))
+    }
 }
 
 /// Open `path` for reading only when it is a regular file of this user that no one else may write, at most
@@ -264,12 +337,14 @@ pub fn sweep(d: &Path) {
     }
 }
 
-/// Carry out `step` under `home`: replace the conversation's record through a temporary file (0600) and a rename,
-/// unless the record already holds a later event (async hooks can finish out of order), or remove it. `Ok(false)`
-/// when nothing changed.
+/// Carry out `step` under `home`, holding the folder's lock ([`lock`]) from the read to the rename: replace the
+/// conversation's record through a temporary file (0600) and a rename, unless the record already holds a later event
+/// (async hooks can finish out of order, and run at once), or remove it. `Ok(false)` when nothing changed, the lock
+/// not taken within [`LOCK_WAIT`] included.
 pub fn apply(home: &Path, step: &Step) -> Result<bool, String> {
     static SEQ: AtomicU32 = AtomicU32::new(0);
     let d = make_dir(home).ok_or("no owner-only folder")?;
+    let Some(_held) = lock(&d) else { return Ok(false) };
     sweep(&d);
     match step {
         Step::Forget(session) => {
@@ -300,26 +375,36 @@ pub fn apply(home: &Path, step: &Step) -> Result<bool, String> {
     }
 }
 
-/// The relay on `input` (Claude Code's hook JSON) at `at` under `home`: parse only [`Input`]'s fields, then
+/// The first JSON value of `input` as an [`Input`], read on its own thread: at most [`INPUT_MAX`] bytes, and given up
+/// after `wait` (an input that stays open, or never ends, cannot hold the relay). The parser stops after that one
+/// value, so it never waits for the end of the input.
+pub fn read_input<R: Read + Send + 'static>(input: R, wait: Duration) -> Option<Input> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let r = std::io::BufReader::new(input.take(INPUT_MAX));
+        let first = serde_json::Deserializer::from_reader(r).into_iter::<Input>().next().and_then(Result::ok);
+        let _ = tx.send(first);
+    });
+    rx.recv_timeout(wait).ok().flatten()
+}
+
+/// The relay on `input` (Claude Code's hook JSON) at `at` under `home`: [`read_input`] (only [`Input`]'s fields), then
 /// [`apply`]. Every failure is dropped: a missed event only leaves rule 58 to decide.
-pub fn relay(input: impl Read, home: Option<&Path>, at: f64) {
-    let parsed: Option<Input> = serde_json::from_reader(std::io::BufReader::new(input)).ok();
-    if let (Some(input), Some(home)) = (parsed, home) {
+pub fn relay<R: Read + Send + 'static>(input: R, home: Option<&Path>, at: f64) {
+    if let (Some(input), Some(home)) = (read_input(input, INPUT_WAIT), home) {
         if let Some(s) = step(&input, at) {
             let _ = apply(home, &s);
         }
     }
 }
 
-/// `omher --claude-hook-relay`: [`relay`] on stdin, then exit 0 having printed nothing, whatever happened (a panic
-/// included). Runs before any app start-up.
+/// `omher --claude-hook-relay`: [`relay`] on stdin, then exit 0 having printed nothing, whatever happened: the panic
+/// hook is silenced first, so even a panic writes nothing on stderr. Runs before any app start-up; the process ends
+/// here, a reader thread still waiting on stdin with it.
 pub fn relay_main() -> i32 {
-    let _ = std::panic::catch_unwind(|| {
-        let mut stdin = std::io::stdin().lock();
-        relay(&mut stdin, home_dir().as_deref(), now_ms());
-        // whatever the parser left unread (input that is not JSON), so the writer never meets a closed pipe
-        let _ = std::io::copy(&mut stdin, &mut std::io::sink());
-    });
+    std::panic::set_hook(Box::new(|_| {}));
+    let at = now_ms();
+    let _ = std::panic::catch_unwind(|| relay(std::io::stdin(), home_dir().as_deref(), at));
     0
 }
 
@@ -421,7 +506,7 @@ mod tests {
         let home = tmp("filter");
         for (i, v) in fixtures().into_iter().enumerate() {
             let at = 1_795_000_000_000.0 + i as f64;
-            relay(v.to_string().as_bytes(), Some(&home), at);
+            relay(std::io::Cursor::new(v.to_string().into_bytes()), Some(&home), at);
             // what lands on disk, and what the shell reads back
             let file = dir(&home).join(format!("{SID}.json"));
             let disk = std::fs::read_to_string(&file).unwrap_or_default();
@@ -472,9 +557,9 @@ mod tests {
         // input that is not JSON, or a field of another type: nothing, and nothing written
         let home = tmp("junk");
         for junk in ["not json", "{\"session_id\": 5, \"hook_event_name\": \"Stop\"}", "", "[]"] {
-            relay(junk.as_bytes(), Some(&home), at);
+            relay(std::io::Cursor::new(junk.as_bytes().to_vec()), Some(&home), at);
         }
-        relay(json!({"session_id": SID, "hook_event_name": "Stop"}).to_string().as_bytes(), None, at);
+        relay(std::io::Cursor::new(json!({"session_id": SID, "hook_event_name": "Stop"}).to_string().into_bytes()), None, at);
         assert!(!dir(&home).join(format!("{SID}.json")).exists());
     }
 
@@ -541,6 +626,90 @@ mod tests {
         std::fs::create_dir_all(home2.join(".omher")).unwrap();
         std::os::unix::fs::symlink(&home, home2.join(".omher/hooks")).unwrap();
         assert!(apply(&home2, &Step::Keep(SID.into(), Hook { event: "stop".into(), at: 9.0, tool: None })).is_err());
+        // review S5: nothing was made through the link before it was refused
+        assert!(!home.join("claude").exists(), "a folder was created inside the link's target");
+    }
+
+    /// Review S1: the read, compare and rename happen under a lock on the folder; a relay that cannot take it within
+    /// LOCK_WAIT drops its event (rule 58 decides) instead of writing unlocked or failing.
+    #[cfg(unix)]
+    #[test]
+    fn a_held_lock_drops_the_event_within_a_short_wait_and_never_writes_past_it() {
+        use std::os::unix::io::AsRawFd;
+        let home = tmp("lock");
+        apply(&home, &Step::Keep(SID.into(), Hook { event: "prompt".into(), at: 1.0, tool: None })).unwrap();
+        let held = File::options().read(true).write(true).create(true).open(dir(&home).join(".lock")).unwrap();
+        // SAFETY: flock on a descriptor this test holds open
+        assert_eq!(unsafe { libc::flock(held.as_raw_fd(), libc::LOCK_EX) }, 0);
+        let t0 = std::time::Instant::now();
+        let r = apply(&home, &Step::Keep(SID.into(), Hook { event: "stop".into(), at: 2.0, tool: None }));
+        assert!(t0.elapsed() < Duration::from_secs(1), "{:?}", t0.elapsed());
+        assert_eq!(r, Ok(false));
+        assert_eq!(read(&home, SID).unwrap().event, "prompt");
+        drop(held);
+        assert_eq!(apply(&home, &Step::Keep(SID.into(), Hook { event: "stop".into(), at: 2.0, tool: None })), Ok(true));
+        // many relays at once, events in any order: the latest always stays
+        let threads: Vec<_> = (0..16)
+            .map(|n| {
+                let home = home.clone();
+                std::thread::spawn(move || {
+                    for k in 0..20 {
+                        let at = 10.0 + ((n * 37 + k * 11) % 320) as f64;
+                        let _ = apply(&home, &Step::Keep(SID.into(), Hook { event: "prompt".into(), at, tool: None }));
+                    }
+                })
+            })
+            .collect();
+        for t in threads {
+            t.join().unwrap();
+        }
+        let last = (0..16).flat_map(|n| (0..20).map(move |k| 10.0 + ((n * 37 + k * 11) % 320) as f64)).fold(0.0, f64::max);
+        assert_eq!(read(&home, SID).unwrap().at, last);
+    }
+
+    /// Review S3: an input that never ends, or one larger than INPUT_MAX, is given up within INPUT_WAIT; the relay
+    /// records nothing and returns.
+    #[test]
+    fn an_open_or_huge_stdin_never_holds_the_relay() {
+        struct Never;
+        impl Read for Never {
+            fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+                std::thread::sleep(Duration::from_secs(3));
+                Ok(0)
+            }
+        }
+        let home = tmp("stdin");
+        let t0 = std::time::Instant::now();
+        relay(Never, Some(&home), 1.0);
+        assert!(t0.elapsed() < Duration::from_millis(1500), "{:?}", t0.elapsed());
+        // a complete event followed by an input that stays open is still taken: the parser stops after one value
+        struct ThenNever(std::io::Cursor<Vec<u8>>);
+        impl Read for ThenNever {
+            fn read(&mut self, b: &mut [u8]) -> std::io::Result<usize> {
+                match self.0.read(b)? {
+                    0 => Never.read(b),
+                    n => Ok(n),
+                }
+            }
+        }
+        let ev = json!({"session_id": SID, "hook_event_name": "Stop"}).to_string() + "\n";
+        let t0 = std::time::Instant::now();
+        relay(ThenNever(std::io::Cursor::new(ev.into_bytes())), Some(&home), 5.0);
+        assert!(t0.elapsed() < Duration::from_millis(1500), "{:?}", t0.elapsed());
+        assert_eq!(read(&home, SID).map(|h| h.event), Some("stop".into()));
+        // a prompt past the size cap is not read to its end: nothing recorded
+        let huge = format!("{{\"session_id\":\"{SID}\",\"prompt\":\"{}\",\"hook_event_name\":\"UserPromptSubmit\"}}", "x".repeat(INPUT_MAX as usize + 10));
+        relay(std::io::Cursor::new(huge.into_bytes()), Some(&home), 9.0);
+        assert_eq!(read(&home, SID).map(|h| h.event), Some("stop".into()));
+    }
+
+    /// Review S2: the relay silences the panic hook before anything else, so even a panic prints nothing on stderr.
+    #[test]
+    fn the_relay_silences_panics_first() {
+        let src = include_str!("claude_hooks.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn relay_main() -> i32 {").unwrap()..];
+        let first = body.lines().nth(1).unwrap().trim();
+        assert_eq!(first, "std::panic::set_hook(Box::new(|_| {}));");
     }
 
     #[test]

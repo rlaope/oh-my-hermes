@@ -832,7 +832,7 @@ export const zh: Record<Key, string> = {
   "term.overlapWarnHint": "两个终端里的 Claude Code 或 Codex 在 10 分钟内编辑同一个文件时，两行都会显示琥珀色标记，并出现在 Needs you 中。不会停止或输入任何内容。",
   "term.claudeHooks": "Claude Code 钩子",
   "term.claudeHooksAlias": "claude code hooks turn approval state boundary relay 钩子 轮次 批准 状态 边界",
-  "term.claudeHooksHint": "Claude Code 终端通过自己的钩子报告轮次开始、结束或等待你批准，行会立即更新。仅对新会话生效，仅限 macOS 和 Linux。不会阻止或批准任何操作。",
+  "term.claudeHooksHint": "默认关闭。开启后，之后启动的 Claude Code 终端会通过 omher 为该会话添加的钩子报告轮次开始、结束或等待你批准，行会立即更新。根据 Claude Code 文档，你自己的钩子会照常一起运行；在会话中输入 /hooks 可同时看到两者。仅限 macOS 和 Linux。不会阻止或批准任何操作。",
   "term.undoClose": "关闭后可撤销的时间",
   "term.undoCloseAlias": "undo close reopen closed terminal 撤销 关闭 恢复",
   "term.undoCloseHint": "关闭的终端会让程序继续运行这么久，以便撤销关闭",

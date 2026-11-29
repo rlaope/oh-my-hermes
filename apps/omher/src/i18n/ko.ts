@@ -832,7 +832,7 @@ export const ko: Record<Key, string> = {
   "term.overlapWarnHint": "두 터미널의 Claude Code나 Codex가 10분 안에 한 파일을 고치면 두 행에 주황 표시가 붙고 Needs you에 나타나요. 멈추거나 입력하는 건 없어요.",
   "term.claudeHooks": "Claude Code 훅",
   "term.claudeHooksAlias": "claude code hooks turn approval state boundary relay 훅 턴 승인 상태 경계",
-  "term.claudeHooksHint": "Claude Code 터미널이 자기 훅으로 턴의 시작과 끝, 승인 대기를 바로 알려 행이 즉시 바뀌어요. 새 세션부터 적용되고 macOS와 Linux에서만 돼요. 막거나 승인하는 건 없어요.",
+  "term.claudeHooksHint": "기본은 꺼짐이에요. 켜면 이후 시작하는 Claude Code 터미널이 omher가 그 세션에 더하는 훅으로 턴의 시작과 끝, 승인 대기를 바로 알려 행이 즉시 바뀌어요. Claude Code 문서에 따르면 내 훅도 그대로 함께 실행되며, 세션에서 /hooks를 입력하면 둘 다 보여요. macOS와 Linux에서만 돼요. 막거나 승인하는 건 없어요.",
   "term.undoClose": "닫은 뒤 되돌릴 시간",
   "term.undoCloseAlias": "undo close reopen closed terminal 닫기 취소 되돌리기",
   "term.undoCloseHint": "닫은 터미널의 프로그램을 이 시간 동안 계속 실행해 두어서 닫기를 되돌릴 수 있어요",

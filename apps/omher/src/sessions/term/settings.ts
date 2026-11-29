@@ -105,7 +105,8 @@ export interface TermSettings {
   overlapWarn: boolean;
   /** A TERMINALS Claude Code omher starts carries hooks that report its turn and approval boundaries to omher's relay
    *  (src-tauri/src/claude_hooks.rs, rule 66; macOS and Linux outside an AppImage). Off: its `--settings` holds no
-   *  hooks key and no hook record is read. On by default. */
+   *  hooks key and no hook record is read. Off by default: that Claude Code adds these hooks beside the person's own is
+   *  from its documentation, not observed in a session (review S4). */
   claudeHooks: boolean;
 }
 
@@ -204,7 +205,7 @@ export const TERM_DEFAULTS: TermSettings = {
   ports: true,
   folderGit: true,
   overlapWarn: true,
-  claudeHooks: true,
+  claudeHooks: false,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */

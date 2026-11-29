@@ -834,7 +834,7 @@ export const en = {
   "term.overlapWarnHint": "Two Claude Code or Codex terminals that edit one file within 10 minutes get an amber mark and an entry in Needs you. Nothing is stopped or typed.",
   "term.claudeHooks": "Claude Code hooks",
   "term.claudeHooksAlias": "claude code hooks turn approval state boundary relay",
-  "term.claudeHooksHint": "A Claude Code terminal reports when a turn starts, ends or waits for you through its own hooks, so its row changes at once. New sessions only; on macOS and Linux. Nothing is blocked or approved.",
+  "term.claudeHooksHint": "Off by default. On: a Claude Code terminal started after this reports when a turn starts, ends or waits for you through hooks omher adds to that session, so its row changes at once. By Claude Code's documentation your own hooks keep running beside them; type /hooks in the session to see both. macOS and Linux only. Nothing is blocked or approved.",
   "term.undoClose": "Undo window after closing",
   "term.undoCloseAlias": "undo close reopen closed terminal",
   "term.undoCloseHint": "A closed terminal keeps its program running this long so you can undo the close",
