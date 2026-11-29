@@ -3,6 +3,7 @@ import { App } from "./app/App";
 import { BridgeGate } from "./app/BridgeGate";
 import { getSessions } from "./sessions/sessions";
 import { bootResume } from "./app/resumeBoot";
+import { listenSessionEnd } from "./app/sessionEnd";
 import { startTermLinks } from "./sessions/termLinkOpen";
 import { startTermShare } from "./sessions/termShare";
 import { resolveTheme } from "./app/theme";
@@ -17,6 +18,8 @@ document.documentElement.dataset.theme = resolveTheme(readTheme());
 void getSessions().reset();
 // This computer's name, once, before any terminal starts: OSC 7 from it counts as local in every terminal.
 void learnThisHost();
+// Quitting or a Windows logoff: save once while the terminals still run, then no automatic save (app/sessionEnd.ts)
+listenSessionEnd();
 // Then put back what was open before omher last closed (an update restart, a quit, a crash); the sessions that
 // continue by themselves start once that reset is done.
 bootResume();

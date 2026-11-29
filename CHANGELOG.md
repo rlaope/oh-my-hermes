@@ -30,6 +30,19 @@ All notable changes will be documented here.
   or this computer's own name). Remote-only mode's link backs off the same way. Ideas from 2rami/kasaterm (MIT), code
   written fresh. (`docs/OMHER-BOUNDARY.md` rule 31; `apps/omher/src-tauri/src/peers.rs`)
 
+- **omher: terminals come back after a Windows logoff, restart or shutdown.** Windows kills the programs in omher's
+  terminals before omher itself, so the next automatic save recorded them as ended, and after the reboot they came
+  back ended instead of resuming. Now, when Windows asks whether the session may end, omher saves what comes back
+  (the open rows and each terminal's history) at once, while the programs still run, waiting at most 3 seconds, and
+  then writes no automatic save until it exits; a cancelled logoff turns saving back on with one save, and nothing
+  stays stopped longer than two minutes. The tray's Quit saves the same way first. While omher quits it starts no new
+  program (Tasks and account reads, peer reconnects, the bridge's restart), so Windows no longer shows "The
+  application was unable to start correctly (0xc0000142)" boxes during a logoff, and such a box is suppressed for any
+  program that fails to start (a crash in a terminal still shows its own dialog). On a logoff the bridge is stopped
+  after the save and started again only if the logoff is cancelled. The Windows paths have not yet been run on
+  Windows. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rules 7 and 36;
+  `apps/omher/src-tauri/src/session_end.rs`, `apps/omher/src/app/sessionEnd.ts`)
+
 - **omher: the account auto-switch moves before the limit, and only to an account with room.** Settings › Accounts has
   a "Switch at" level under Auto-switch, 90% unless changed (80 to 100 in steps of 5; 100 waits for the limit as
   before). When the account new sessions use reaches it before any limit, they move to the next account in the list
