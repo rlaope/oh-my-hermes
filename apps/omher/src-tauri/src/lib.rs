@@ -19,6 +19,7 @@ mod git_branch;
 mod hermes_auth;
 mod past_chats;
 mod peers;
+mod ports;
 mod power;
 mod program_resume;
 #[cfg(all(test, unix))]
@@ -1017,6 +1018,29 @@ async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Re
     .map_err(|e| e.to_string())?
 }
 
+/// The TCP ports the processes of each asked TERMINALS row's terminal listen on (rule 60): the page sends only the pty
+/// ids of the rows it draws, and gets back per row only each port, whether other computers can reach it and the
+/// program's base name. The system's own `lsof` / `ss` / `netstat` runs only when those terminals' processes changed
+/// (ports.rs); each socket is kept only when its process is in that row's tree.
+#[tauri::command]
+async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports::RowPorts>, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || Ok(ports::rows(&ptys, &|p| sessions.program_pid(p).map(fg::session_tree))))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Stop the program of TERMINALS row `pty` that holds `port` under the name `name`, after the person confirmed it
+/// (rule 60): the shell reads the row's tree and the listening sockets again and signals only the one process that
+/// is in that tree, holds that port now and has that name; `gone` when none does, and nothing is sent then.
+#[tauri::command]
+async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::session_tree)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
 /// session continues it (rule 30): `exists`, `absent`, or `unknown`, in the home of the account it runs with
 /// (`account`). Only names are looked at. An account whose folder is gone, or a home that cannot be read, is
@@ -1322,6 +1346,8 @@ pub fn run() {
             past_chats_list,
             conversation_state,
             agent_state,
+            term_ports,
+            term_port_stop,
             codex_conversation,
             claude_conversation,
             agy_conversation,

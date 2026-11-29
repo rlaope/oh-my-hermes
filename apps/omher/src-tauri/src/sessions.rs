@@ -1184,6 +1184,13 @@ impl Sessions {
         Some(crate::agent_state::RowSeen { home, account_env: env, tree: fg.map(crate::fg::tree).unwrap_or_default() })
     }
 
+    /// The pid of session `id`'s own program while it runs, the root of the process tree whose listening ports its row
+    /// shows (ports.rs); `None` once it ended or when the system gave none.
+    pub fn program_pid(&self, id: u32) -> Option<u32> {
+        let g = self.live.lock().unwrap();
+        g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?.pid.filter(|p| *p > 1)
+    }
+
     /// The conversation the Claude Code in the foreground of session `id` (a Shell row where the person typed `claude`)
     /// runs ([`crate::fg::claude_conversation`]), in the Claude Code home the session started with (its account's,
     /// else the CLI's own: rule 30's [`crate::past_chats::cli_home`]); `None` while none is known, or once the session
