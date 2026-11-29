@@ -945,8 +945,9 @@ RULES = (
     " from a line start, on the text without its colour codes, and sends no colour codes when anything was masked), and"
     " sends at most the last 400 lines and 16 KB.",
     "A step that succeeded, a result with no text, a browser or computer step (rule 53) and a `message_agent` step that"
-    " drew a card (the card says how the send went, rule 59) carry none; a `message_agent` step with no card (a"
-    " withdrawal, a call with no message) keeps its reason.",
+    " drew a card (the card says how the send went, rule 59; the bridge keeps those steps' ids per chat, since a"
+    " `tool.complete` may come without its arguments) carry none; a `message_agent` step with no card (a withdrawal, a"
+    " call with no message, a step whose start this bridge did not see) keeps its reason.",
     "and never rule 57's error text (a send that may not have been delivered is still a failed step, since Hermes counts"
     " any result with an error as one, while its card reads that it may not have been delivered);",
     "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
@@ -4492,7 +4493,7 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
                 and c.args and isinstance(c.args[0], ast.Constant) and c.args[0].value == "tool.end"]
         self.assertEqual(len(ends), 1)
         self.assertEqual({k.arg for k in ends[0].keywords}, {"tool_id", "name", "ok", "ms", None})
-        self.assertEqual([ast.unparse(k.value) for k in ends[0].keywords if k.arg is None], ["step_error(tool, p)"])
+        self.assertEqual([ast.unparse(k.value) for k in ends[0].keywords if k.arg is None], ["step_error(tool, p, carded)"])
         self.assertIn("browser_quiet(tool) or tool == COMPUTER_TOOL", ast.unparse(self.fns["step_error"]))
         # a read-only session view drops what was typed and the whole result (a screenshot, the screen's field text)
         self.assertIn("shown, res = (computer_args(shown), '')", ast.unparse(self.fns["hermes_read"]))
@@ -4533,7 +4534,7 @@ class FailedStepErrors(unittest.TestCase):
     def test_only_a_failed_step_that_is_no_browser_or_computer_step_carries_its_result(self) -> None:
         body = self._body("step_error")
         self.assertTrue(body.startswith("if not p.get('is_error') or browser_quiet(tool) or tool == COMPUTER_TOOL or "
-                                        "(tool == BOT_TOOL and bot_ask(p.get('args'), {}) is not None):\n    return {}"), body)
+                                        "(tool == BOT_TOOL and carded):\n    return {}"), body)
         # the text comes from the event's own `result`, nothing else is read for it
         self.assertIn("raw = _step_error_text(p.get('result'))", body)
         self.assertNotIn("await", body)
@@ -4551,7 +4552,11 @@ class FailedStepErrors(unittest.TestCase):
         callers = sorted(n for n, f in self.fns.items() if n != "step_error"
                          and any(isinstance(c, ast.Name) and c.id == "step_error" for c in ast.walk(f)))
         self.assertEqual(callers, ["_main_event"])
-        self.assertIn("**step_error(tool, p))", self._body("_main_event"))
+        main = self._body("_main_event")
+        self.assertIn("**step_error(tool, p, carded))", main)
+        # carded: only a message_agent step whose own start drew a card, kept by its tool id in that chat
+        self.assertIn("if ask:\n            extra['bot_ask'] = ask\n            t.carded[tool_id] = None", main)
+        self.assertIn("carded = tool_id in t.carded", main)
         self.assertIn("fields = peer_step_end(fields)", self.src)
         peer = self._body("peer_step_end")
         self.assertIn("(not browser_quiet(tool)) and (tool != COMPUTER_TOOL)", peer)

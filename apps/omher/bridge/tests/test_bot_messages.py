@@ -718,13 +718,22 @@ class Live(unittest.TestCase):
                               "error": "canonical Bot Chat target is unavailable — the message was NOT sent; it is safe to resend"})
         amb = json.dumps({"status": "ambiguous", "delivery_id": DID, "error": "Live delivery admission could not be "
                           "confirmed: x. Do not resend.", "evidence_file": "/tmp/hermes-dm-1/dm-x1.txt"})
-        for result in (refused, amb):
+        # Hermes may leave a `tool.complete`'s arguments out (a mirrored row, a room relay): the step's own start decides
+        for result, args in ((refused, ARGS), (amb, ARGS), (refused, None)):
+            self.run_frames(bridge, conn, [("tool.start", {"tool_id": "toolu_01", "name": "message_agent", "context": "",
+                                                           "args": ARGS}, None)])
             del sent[:]
-            self.run_frames(bridge, conn, [("tool.complete", {"tool_id": "toolu_01", "name": "message_agent", "args": ARGS,
-                                                              "is_error": True, "result": result}, None)])
+            end = {"tool_id": "toolu_01", "name": "message_agent", "is_error": True, "result": result}
+            self.run_frames(bridge, conn, [("tool.complete", {**end, **({"args": args} if args else {})}, None)])
             self.assertEqual(sent[0], ("tool.end", {"tool_id": "toolu_01", "name": "message_agent", "ok": False, "ms": 0}))
             self.assertEqual(sent[1][0], "bot.sent")
             self.assertNotIn("NOT sent", json.dumps(sent))
+        self.assertEqual(conn.carded, {})
+        # a step whose start this bridge missed (a reconnect mid-step) drew no card: its reason stays on the step
+        del sent[:]
+        self.run_frames(bridge, conn, [("tool.complete", {"tool_id": "toolu_02", "name": "message_agent", "args": ARGS,
+                                                          "is_error": True, "result": refused}, None)])
+        self.assertIn("NOT sent", sent[0][1]["error"])
 
     def test_a_failed_message_agent_step_with_no_card_keeps_its_reason(self):
         # tools/bot_mode_dm_coordination.py `cancel_own_delivery` and bot_mode_dm.py's empty-message refusal: no card is

@@ -6751,13 +6751,13 @@ def step_error_clip(text: str) -> tuple[str, bool]:
     return "\n".join(reversed(kept)).strip("\n"), cut
 
 
-def step_error(tool: str, p: dict) -> dict:
+def step_error(tool: str, p: dict, carded: bool = False) -> dict:
     """The `error` (and `error_cut`) fields of a failed step's `tool.end`, from its `tool.complete` payload `p`; empty
-    for a step that succeeded, a browser or computer step, a `message_agent` step that drew a card (the card says how
-    the send went, rule 59, and its result's prose never leaves), or a result with no text. A `message_agent` step with
-    no card (a withdrawal, a call with no message) keeps its reason here."""
-    if (not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL
-            or (tool == BOT_TOOL and bot_ask(p.get("args"), {}) is not None)):
+    for a step that succeeded, a browser or computer step, a `message_agent` step whose `tool.start` drew a card
+    (``carded``: the card says how the send went, rule 59, and its result's prose never leaves), or a result with no
+    text. A `message_agent` step with no card (a withdrawal, a call with no message, a start this bridge missed) keeps
+    its reason here."""
+    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL or (tool == BOT_TOOL and carded):
         return {}
     raw = _step_error_text(p.get("result"))
     if not isinstance(raw, str) or not raw.strip():
@@ -8697,6 +8697,7 @@ class FolderChat:
         self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
         self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
         self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
+        self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
         self.last = ""  # a thread's latest answer, its last line (the threads note on main-chat turns quotes it)
         self.last_at = 0.0
 
@@ -8749,6 +8750,7 @@ class Conn:
         self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
         self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
         self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
+        self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
         # rule 59: delivery id -> whom it was to (`to`), for each delivery this bot's own message_agent results acked, as
         # seen live on this connection or read back from its Bot Chat: what proves a teammate's message came from it
         self.sent: dict[str, str] = {}
@@ -9275,6 +9277,9 @@ class Bridge:
                 ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
                 if ask:
                     extra["bot_ask"] = ask
+                    t.carded[tool_id] = None
+                    while len(t.carded) > BOT_ACKED_MAX:
+                        t.carded.pop(next(iter(t.carded)))
             await out("tool.start", tool_id=tool_id, name=tool, detail=tool_detail(tool, args, context), **extra)
             if tool in ("skill_view", "skill_use"):
                 args = p.get("args") if isinstance(p.get("args"), dict) else {}
@@ -9287,9 +9292,11 @@ class Bridge:
             tool = str(p.get("name") or p.get("tool_name") or "tool")
             # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it; a failed
             # step's end carries the clipped, masked end of its result (rule 57)
+            carded = tool_id in t.carded  # rule 59: its card says how the send went
+            t.carded.pop(tool_id, None)
             await out("tool.end", tool_id=tool_id, name=tool,
                       ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0,
-                      **step_error(tool, p))
+                      **step_error(tool, p, carded))
             # rule 59: a message_agent step's delivery, in an event of its own: its id, Hermes' status, its short reason and
             # whether a wake can come; the process that will wake it is kept here, in this chat, and never sent
             args = p.get("args")
