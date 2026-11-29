@@ -28,9 +28,9 @@ use serde::{Deserialize, Serialize};
 use crate::bridge::{bridge_ws_url, hex, new_token, no_console_window, parse_ready_line};
 
 /// The fixed `-o` options every link runs with: key or agent login only, a bounded connect, and an exit (not a
-/// half-open tunnel) when the forward cannot be set up or the link goes quiet. A keepalive every 5 s, three missed,
-/// ends a dead link in about 15 s: at 15 s x 3 a link whose far end was gone still read as connected for most of a
-/// minute.
+/// half-open tunnel) when the forward cannot be set up or the link goes quiet. A keepalive every 5 s ends a dead link
+/// when the fourth goes unanswered: 19.9 s measured against a frozen far end (`bench/ssh`), where 15 s x 3 left a link
+/// whose far end was gone reading as connected for about a minute.
 ///
 /// The link never shares a connection, whatever the person's config says: `ssh_config(5)`, ControlPath: "the string
 /// none to disable connection sharing". Measured with `bench/ssh`: under a person's `ControlMaster auto` with
