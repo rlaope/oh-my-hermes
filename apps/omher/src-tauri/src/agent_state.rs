@@ -20,7 +20,7 @@
 //! kind of source 1, and of source 2 the turn's state, an error's kind and its text (at most [`REASON_MAX`]
 //! characters, so a limit's reset time survives), whether a question waits, the model name and the file's mtime.
 //!
-//! When the page asks for them (`Ask::edits`, Settings › Terminal "Warn when agents edit the same file", rule 63), the
+//! When the page asks for them (`Ask::edits`, Settings › Terminal "Same-file edit warning", rule 63), the
 //! same lines of the same window also give the files the CLI edited, as paths and times only ([`claude_edits`],
 //! [`codex_edits`]): the page compares them across rows (`src/sessions/editOverlap.ts`). Nothing more is read for
 //! them, and with the setting off none is taken.

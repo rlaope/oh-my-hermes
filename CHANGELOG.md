@@ -114,7 +114,7 @@ All notable changes will be documented here.
   and how long ago, and Needs you lists the pair once with up to three files ("+N" for more), a Focus button for each
   row and Dismiss; a dismissed pair comes back only for a new file. The same relative file in two worktrees is two
   files and no warning. Nothing is typed, paused or blocked, no sound plays, and the paths stay in memory (32 per row,
-  10 minutes). Settings › Terminal "Warn when agents edit the same file" turns it off. Idea from 2rami/kasaterm (MIT),
+  10 minutes). Settings › Terminal "Same-file edit warning" turns it off. Idea from 2rami/kasaterm (MIT),
   code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 63; `apps/omher/src-tauri/src/agent_state.rs`,
   `apps/omher/src/sessions/editOverlap.ts`)
 

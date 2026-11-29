@@ -827,7 +827,7 @@ export const ja: Record<Key, string> = {
   "term.folderGit": "フォルダの Git 状態",
   "term.folderGitAlias": "git state folders branch changes ahead behind upstream status ブランチ 変更 状態 フォルダ",
   "term.folderGitHint": "TERMINALS の各フォルダに、ブランチ、変更されたファイル数、upstream より進んでいる・遅れているコミット数を表示します。このコンピュータの git で fetch せずに読みます。オフ: 何も読みません。",
-  "term.overlapWarn": "同じファイルを編集するエージェントを警告",
+  "term.overlapWarn": "同一ファイル編集の警告",
   "term.overlapWarnAlias": "warn agents edit same file overlap conflict 同じ ファイル エージェント 編集 重複 競合 警告",
   "term.overlapWarnHint": "2 つのターミナルの Claude Code や Codex が 10 分以内に同じファイルを編集すると、両方の行にオレンジの印が付き、Needs you に表示します。止めたり入力したりはしません。",
   "term.undoClose": "閉じた後に元に戻せる時間",

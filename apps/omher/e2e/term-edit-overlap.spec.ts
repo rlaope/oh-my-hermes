@@ -123,7 +123,7 @@ test("Settings › Terminal turns it off: no paths asked, marks and entries gone
   await setTerm(page, { overlapWarn: true });
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-overlap-row")).toContainText("Warn when agents edit the same file");
+  await expect(page.getByTestId("term-overlap-row")).toContainText("Same-file edit warning");
   await expect(page.getByTestId("term-overlap").getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
   await page.getByTestId("term-overlap").getByRole("radio", { name: "Off" }).click();
   await expect(page.getByTestId("term-overlap").getByRole("radio", { name: "Off" })).toHaveAttribute("aria-checked", "true");
