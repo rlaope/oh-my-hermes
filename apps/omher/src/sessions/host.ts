@@ -1101,7 +1101,11 @@ export class MockHost implements SessionHost {
     this.log({ op: "move.send", on, conv, pty });
     const failure = this.g.__omherMockMoveFail?.[on];
     const refusal = failure ? mockRefusal(failure, true) : null;
-    if (refusal && !refusal.stopped) throw refusal;
+    if (refusal && !refusal.stopped) {
+      // a refusal before the stop takes the move's time too (the tie and the list run first)
+      await new Promise((r) => setTimeout(r, this.g.__omherMockMoveMs ?? 30));
+      throw refusal;
+    }
     const s = this.live.get(pty);
     this.live.delete(pty);
     s?.exit(null);

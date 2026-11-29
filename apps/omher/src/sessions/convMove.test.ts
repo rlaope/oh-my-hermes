@@ -92,6 +92,11 @@ describe("Continue on another computer (rule 70)", () => {
     expect(ss).toContain("        if (rec(id)?.moving) return;\n");
     // a refusal before the stop leaves the row running; one after ends it, worded by whether the copy may be there
     expect(ss).toContain("if (!no.stopped) {");
+    // a program that ended by itself while it moved, then a refusal before the stop: the row is ended (review N-b)
+    expect(ss).toContain("const ended = !!terms.get(id)?.closed;");
+    expect(ss).toContain('patchRec(id, { moving: undefined, ...(ended ? { status: "exited" as const, exitCode: null } : {}) });');
+    // Undo of a row closed while its move ran: not moving once that move has ended (review X1)
+    expect(ss).toContain("const back = g.data.rec.moving && movingId !== g.id ? { ...g.data.rec, moving: undefined } : g.data.rec;");
     expect(ss).toContain('error: tr(no.maybeThere ? "cmove.maybeThereHere" : "cmove.failedHere", { computer: label, why })');
     // the row there first; when it cannot be made, the row here stays (review N7)
     expect(ss).toContain("const there = startRemote(on, label, { conv: r.agentSession, cwd: sent.cwd }, title);");
@@ -117,6 +122,12 @@ describe("Continue on another computer (rule 70)", () => {
       "Claude Code there is 2.1.40, older than the 2.1.332 that wrote this conversation. Update it there first.",
     );
     expect(refusalText(asRefusal({ code: "something_new", why: "a line from a newer shell", stopped: true, maybeThere: false }))).toBe("a line from a newer shell");
+    // a code whose value did not come is worded without it: no empty slot (review N-c)
+    for (const code of ["not_same_folder", "ssh", "older", "too_big", "bang", "not_posix", "odd_name"]) {
+      const text = refusalText(asRefusal({ code, why: "x", stopped: false, maybeThere: false }));
+      expect(text, code).not.toMatch(/: ?$|\{|\}|  |\( ?\)/);
+      expect(text, code).toMatch(/[.)]$/);
+    }
     // anything else thrown: `other`, nothing stopped
     expect(asRefusal(new Error("boom"))).toEqual({ code: "other", why: "boom", stopped: false, maybeThere: false });
     expect(asRefusal({ code: "ssh", why: "x", stopped: true, maybeThere: true, line: "denied" })).toMatchObject({ stopped: true, maybeThere: true, line: "denied" });

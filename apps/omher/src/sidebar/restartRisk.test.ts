@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRec } from "../sessions/agents";
 import type { TermAct } from "../sessions/termActivity";
-import { keepLine, restartRisks, riskLine, type RiskInput } from "./restartRisk";
+import { keepLine, moveLine, restartRisks, riskLine, type RiskInput } from "./restartRisk";
 
 const T = 1_800_000_000_000;
 const now = T + 60_000;
@@ -79,5 +79,13 @@ describe("what a restart would break", () => {
     const none = restartRisks(input(list, { act: (id) => acts[id] ?? {}, chatTurn: (id) => id === "chat" }));
     expect(none.filter((r) => !r.kept).map((r) => r.rec.id)).toEqual(["c", "chat", "build"]);
     expect(keepLine(none.filter((r) => r.kept))).toBe("");
+  });
+
+  it("names a conversation being moved to another computer on its own line, not among the sessions at risk (rule 70)", () => {
+    const list = [rec("m", "claude", "/w/api", { moving: "Mac mini" }), rec("c", "claude", "/w/web")];
+    // the moving row works as far as its terminal shows: it is still not counted as a session at risk
+    expect(who(input(list, { act: (id) => (id === "m" ? working : {}) }))).toEqual([]);
+    expect(moveLine(list)).toBe("A conversation is being moved to Mac mini: the restart cuts it short.");
+    expect(moveLine([rec("c", "claude", "/w/web")])).toBe("");
   });
 });

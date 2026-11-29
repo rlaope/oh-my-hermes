@@ -7471,7 +7471,8 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         "and the page words the code in the person's language, the shell's English line standing only for a code the page"
         " does not know.",
         "While the move runs the row here says it is moving to that computer, and its Restart and Resume start nothing;",
-        "a refusal before the shell stopped the row's terminal leaves the row running with nothing changed;",
+        "a refusal before the shell stopped the row's terminal leaves the row running with nothing changed (ended, with its"
+        " Restart, when its program ended by itself meanwhile);",
         "never resumes the conversation twice while that tmux session lives;",
         "and then clears its trap and removes the temporary name; before `ln` a dropped connection or a signal removes the"
         " temporary name too, and after it a signal ends the copy as one that may have landed;",
