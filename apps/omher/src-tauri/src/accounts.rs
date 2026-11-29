@@ -826,6 +826,13 @@ mod tests {
         assert_eq!(with(r#""2026-12-07T05:24:39Z""#).as_deref(), Some("2026-12-07T05:24:39Z"));
         assert_eq!(with(r#""2026-12-07T14:24:39+09:00""#).as_deref(), Some("2026-12-07T14:24:39+09:00"));
         assert_eq!(with(r#""2028-02-29T00:00:00Z""#).as_deref(), Some("2028-02-29T00:00:00Z"));
+        for leap in ["0000", "0004", "2000", "2024"] {
+            let v = format!("{leap}-02-29T00:00:00Z");
+            assert_eq!(with(&format!("\"{v}\"")).as_deref(), Some(v.as_str()), "{v}");
+        }
+        for not_leap in ["0001", "0099", "1900", "2100"] {
+            assert_eq!(with(&format!("\"{not_leap}-02-29T00:00:00Z\"")), None, "{not_leap}");
+        }
         // a secret, a wrong type, a nested token, a bad date or trailing text is dropped, never echoed
         for bad in [
             format!(r#""{SECRET}""#),
