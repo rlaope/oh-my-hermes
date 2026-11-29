@@ -20,6 +20,16 @@ import omher_bridge as ob  # noqa: E402
 
 BOT = "demo-bot"
 PRIMARY = "model:\n  default: gpt-6.1-sol\n  provider: openai\n"
+# values some YAML 1.1 or 1.2 loader reads as a bool, a null, a number or a date: refused by form on any loader
+NOT_TEXT = (
+    "y", "N", "yes", "No", "on", "OFF", "true", "False", "null", "NULL",
+    "0", "1", "42", "007", "1_000", "1e3", "1E3", "1e-3", "1.5e3", "1.e3", "1.0", "3.14_15", "1.", "0x10", "0xFF_FF",
+    "0o17", "0b101", "12:30", "1:20:30", "1:20.5",
+    "2024-01-01", "2024-1-1", "2001-12-14t21:59:43", "2001-12-14T21:59:43.10-05:00", "2001-12-14t21:59:43z",
+)
+# real model and provider ids: text on every loader
+TEXT = ("gpt-6.1-terra", "4o-mini", "x-ai/grok-4.7", "claude-opus-5-5", "3.5-turbo", "o3", "8b", "inf", "nan", "e3",
+        "0b", "qwen3:8b", "2024-01-01-preview", "gpt-4o-2024-08-06", "yes-model", "on-prem", "1x")
 
 
 def ids(*providers: str) -> dict:
@@ -55,16 +65,38 @@ class Argv(unittest.TestCase):
         # shell, cmd.exe and YAML metacharacters, an option, a space, and values YAML reads as something else than text
         for value in ("-p", "--force", "a b", "x;y", "$(id)", "`id`", "a|b", "a&b", "a%b", "a^b", "a!b", "a\"b", "a'b",
                       "a,b", "a}b", "a]b", "a#b", "a: b", "@x", ":x", "x:", "x/", "*x", "&x", "!x", "a\nb", "",
-                      "1.0", "true", "null", "yes", "on", "off", "12:30", "0x10", "1_000", "1e3", "2024-01-01", "n", "~",
-                      "é", "x" * 129):
+                      *NOT_TEXT, "~", "é", "x" * 129):
             for key in ("provider", "model"):
                 with self.assertRaises(ValueError, msg=f"{key}={value!r}"):
                     ob.fallback_check([{**ok, key: value}])
-        for value in ("gpt-6.1-sol", "qwen3:8b", "claude-opus-4-5@20251101", "a.b:c/d-e_f@g", "8b", "inf"):
+        for value in ("gpt-6.1-sol", "qwen3:8b", "claude-opus-4-5@20251101", "a.b:c/d-e_f@g", "8b", "inf", *TEXT):
             self.assertEqual(ob.fallback_check([{**ok, "model": value}]), [{**ok, "model": value}])
         for bad in ("-h", "a b", "x;y", "Bad.Name", "", None):
             with self.assertRaises(ValueError):
                 ob.fallback_argv("/h", bad, [ok])
+
+    def test_a_value_some_yaml_loader_reads_as_no_text_is_refused_by_its_form(self):
+        """Whatever loader this interpreter has: ruamel in YAML 1.1 mode (Hermes' own) reads `1e3` as a float and
+        PyYAML as text, and the bridge may not import the one `hermes` parses the value with."""
+        for value in NOT_TEXT:
+            self.assertFalse(ob.fallback_text(value), value)
+        for value in TEXT:
+            self.assertTrue(ob.fallback_text(value), value)
+
+    def test_the_read_back_still_runs_after_the_form_check(self):
+        """The loader the bridge has reads the literal back as a second check: a value the form check let through
+        that this loader reads as no text is refused too."""
+        ok = {"provider": "openai", "model": "gpt-6.1-terra"}
+        with mock.patch.object(ob, "fallback_text", lambda value: True):
+            for value in ("1.0", "true", "null", "12:30", "0x10"):  # no text in any loader
+                with self.assertRaises(ValueError, msg=value):
+                    ob.fallback_check([{**ok, "model": value}])
+            try:
+                import hermes_yaml  # noqa: F401
+            except ImportError:
+                return
+            with self.assertRaises(ValueError):  # Hermes' own loader: YAML 1.1 reads it as a float
+                ob.fallback_check([{**ok, "provider": "1e3"}])
 
     def test_it_runs_through_the_shared_runner(self):
         seen = []
@@ -290,6 +322,27 @@ class Ops(unittest.TestCase):
             e = self.refused("bad_request", chain=[{"provider": "OpenAI", "model": "gpt-6.1-sol"}],
                              base=[{"provider": "openrouter", "model": "x-ai/grok-4.7"}])
             self.assertIn("own model", e.message)
+
+    def test_a_providers_module_that_breaks_as_it_loads_reads_as_lowercase(self):
+        """Any error raised while `hermes_cli.providers` loads, not only a missing module: the read, the set and the
+        model picker's ids compare in lowercase instead of failing."""
+        import importlib
+        with tempfile.TemporaryDirectory() as d, mock.patch.dict(sys.modules):
+            pkg = Path(d) / "hermes_cli"
+            pkg.mkdir()
+            (pkg / "__init__.py").write_text("", encoding="utf-8")
+            (pkg / "providers.py").write_text("raise RuntimeError('provider table broke')\n", encoding="utf-8")
+            for name in [n for n in sys.modules if n == "hermes_cli" or n.startswith("hermes_cli.")]:
+                del sys.modules[name]
+            sys.path.insert(0, d)
+            importlib.invalidate_caches()
+            try:
+                self.assertEqual(ob.fallback_provider_id(" OpenAI "), "openai")
+                self.assertEqual(self.op("get"), {"chain": [], "editable": True, "ids": {"openai": "openai"}})
+                chain = [{"provider": "openrouter", "model": "x-ai/grok-4.7"}]
+                self.assertEqual(self.op("set", chain=chain)["outcome"], "ok")
+            finally:
+                sys.path.remove(d)
 
     def test_get_gives_each_provider_as_the_checks_compare_it(self):
         """`ids`: the page offers no alias of a listed model or of the bot's own (Hermes maps `openai` to

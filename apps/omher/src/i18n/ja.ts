@@ -1979,6 +1979,8 @@ export const ja: Record<Key, string> = {
   "handoff.given": "返しました",
   "handoff.more": "もっと見る",
   "handoff.less": "閉じる",
+  "handoff.dropped": "ここで送信を待っていた {bot} の回答は、omher の再読み込みで送られませんでした。回答は {bot} のスレッドに残っています。",
+  "handoff.droppedAny": "ここで送信を待っていたほかのボットの回答は、omher の再読み込みで送られませんでした。回答はそのボットのスレッドに残っています。",
   "tshare.wants": "{bot} が {title} に入力しようとしています",
   "tshare.resumeSend": "再開して送信",
   "tshare.notTyped": "入力できませんでした: ターミナルが入力を受け付けていません。再開するか、拒否してください。",

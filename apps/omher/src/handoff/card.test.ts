@@ -142,18 +142,65 @@ describe("handoff card", () => {
     expect(card(s)).toMatchObject({ phase: "done", answer: "Done there." });
   });
 
-  it("the bot's gateway drops before the turn starts: the card stops, and the thread's next read settles it", () => {
+  it("the bot's gateway drops before the turn starts: the bridge says only that the bot is offline, the card stops, and a later read settles it", () => {
     let s = reduce(handed(), { type: "local.user", bot: "fold:friren:th1", id: "local-1", text: "Handoff from omher: …", now: T0 + 10 });
-    s = ev(s, { event: "folder.closed", reason: "gateway disconnected" }, T0 + 20);
-    expect(card(s)).toMatchObject({ phase: "stopped", outcome: "interrupted", lost: true, error: "gateway disconnected" });
-    s = reduce(s, {
-      type: "chat.opened",
-      bot: "fold:friren:th1",
-      res: { ...opened([{ id: "u1", role: "user", text: "Handoff from omher: …", ts: T0 / 1000 }]), running: true },
-      now: T0 + 5000,
-      since: T0 + 4000,
-    });
+    s = reduce(s, { type: "send.ok", bot: "fold:friren:th1", id: "local-1", now: T0 + 15 });
+    // the bridge's _drop for a thread with no turn running: no event of the thread, then bot.status (no session)
+    const offline = (x: AppState, bot = "friren") => reduce(x, { type: "event", ev: { event: "bot.status", bot, status: "offline", running: false }, now: T0 + 20 });
+    // another bot going offline does not touch it
+    expect(card(offline(s, "kami"))).toEqual(card(s));
+    s = offline(s);
+    expect(card(s)).toMatchObject({ phase: "stopped", outcome: "interrupted", lost: true });
+    const read = (msgs: ChatOpenResult["messages"], running = false) =>
+      reduce(s, { type: "chat.opened", bot: "fold:friren:th1", res: { ...opened(msgs), running }, now: T0 + 5000, since: T0 + 4000 });
+    const handedText = { id: "u1", role: "user" as const, text: "Handoff from omher: …", ts: T0 / 1000 };
+    expect(card(read([handedText], true))).toEqual({ ...card(handed()), phase: "working" });
+    expect(card(read([handedText, { id: "f1", role: "assistant", text: "Five seconds.", ts: T0 / 1000 + 3 }]))).toEqual({ ...card(handed()), phase: "done", answer: "Five seconds." });
+    expect(card(read([handedText]))).toMatchObject({ phase: "stopped", outcome: "ended" });
+    // a card the turn already settled stays as it is
+    const settled = ev(ev(handed(), { event: "turn.start" }), { event: "turn.end", outcome: "error", error: "gateway disconnected" });
+    expect(card(offline(settled))).toEqual(card(settled));
+  });
+
+  it("no turn starts within the pending time after the handed text went out: the card stops, and a turn starting later puts it back to work", () => {
+    let s = reduce(handed(), { type: "local.user", bot: "fold:friren:th1", id: "local-1", text: "Handoff from omher: …", now: T0 + 10 });
+    s = reduce(s, { type: "send.ok", bot: "fold:friren:th1", id: "local-1", now: T0 + 15 });
+    // a turn running, or the text still waiting to go there, keeps it working
+    const running = ev(s, { event: "turn.start" });
+    expect(card(reduce(running, { type: "handoff.idle", chat: "fold:friren:th1" }))).toEqual(card(running));
+    const held = reduce(s, { type: "local.user", bot: "fold:friren:th1", id: "local-2", text: "more", now: T0 + 20, held: true });
+    expect(card(reduce(held, { type: "handoff.idle", chat: "fold:friren:th1" })).phase).toBe("working");
+    // nothing came
+    s = reduce(s, { type: "handoff.idle", chat: "fold:friren:th1" });
+    expect(card(s)).toMatchObject({ phase: "stopped", outcome: "interrupted", lost: true });
+    expect(card(s).error).toBeFalsy();
+    // Hermes started it after all: working, and its end settles it
+    s = ev(s, { event: "turn.start" }, T0 + 20_000);
     expect(card(s)).toEqual({ ...card(handed()), phase: "working" });
+    s = ev(s, { event: "message", id: "f1", text: "Late, but here." }, T0 + 21_000);
+    s = ev(s, { event: "turn.end", outcome: "done" }, T0 + 22_000);
+    expect(card(s)).toMatchObject({ phase: "done", answer: "Late, but here." });
+    // a held handed text: its pending turn expiring without a turn.start stops it the same way
+    let h = reduce(handed(), { type: "local.user", bot: "fold:friren:th1", id: "local-1", text: "Handoff from omher: …", now: T0 + 10, held: true });
+    h = reduce(h, { type: "queue.take", bot: "fold:friren:th1", id: "local-1", now: T0 + 20 });
+    h = reduce(h, { type: "send.ok", bot: "fold:friren:th1", id: "local-1", now: T0 + 30 });
+    expect(card(h).phase).toBe("working");
+    h = reduce(h, { type: "queue.idle", bot: "fold:friren:th1", id: "local-1" });
+    expect(card(h)).toMatchObject({ phase: "stopped", lost: true });
+  });
+
+  it("a Give whose steer got no answer stays given when its row is deleted: Hermes may have it, a second Give would send it twice", () => {
+    const done = ev(ev(handed(), { event: "turn.start" }), { event: "turn.end", outcome: "done" });
+    const id = card(done).id;
+    let s = reduce(done, { type: "event", ev: { event: "turn.start", bot: "kami" }, now: T0 + 5 });
+    s = reduce(s, { type: "handoff.given", chat: "kami", id, row: "local-7" });
+    s = reduce(s, { type: "local.user", bot: "kami", id: "local-7", text: "Answer from Friren: …", now: T0 + 10, held: true, steer: true });
+    s = reduce(s, { type: "queue.steering", bot: "kami", id: "local-7" });
+    s = reduce(s, { type: "queue.steered", bot: "kami", id: "local-7", ok: false, unknown: true, now: T0 + 20 });
+    expect(s.chats.kami.items.find((i) => i.id === "local-7")).toMatchObject({ steerUnknown: true });
+    const dropped = reduce(s, { type: "queue.drop", bot: "kami", id: "local-7" });
+    expect(dropped.chats.kami.items.some((i) => i.id === "local-7")).toBe(false);
+    expect(card(dropped).given).toBe("local-7");
   });
 
   it("the first send into the thread is refused: no turn starts, and the card stops with the error", () => {

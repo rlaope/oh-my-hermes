@@ -3,7 +3,7 @@
 // save a fresh snapshot a moment after anything it holds changes, when the page goes away, and right before an
 // update restarts omher. Nothing is saved until the boot has put the old snapshot back, so a slow start never
 // overwrites it with an empty one.
-import { getStore, heldDrafts, type AppState } from "../state/store";
+import { getStore, heldDrafts, heldGiven, type AppState } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
@@ -41,6 +41,8 @@ function snapshot(): ResumeSnap {
       runId: st.ui.runId,
       // a held message (steer queue) lives only in memory: it comes back in its chat's box, never lost
       drafts: heldDrafts(st, allDrafts()),
+      // an answer Give sent back is not put back in the box: its chat says once after the reload that it was dropped
+      given: heldGiven(st),
       sessions: list.map((r) => ({
         id: r.id,
         ...(r.linkId ? { linkId: r.linkId } : {}),
@@ -86,7 +88,8 @@ function snapshot(): ResumeSnap {
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
     const { bot, panelOpen, panelTab, runsFull, runId } = previous;
-    return { ...snap, bot, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts } };
+    const given = { ...previous.given, ...snap.given };
+    return { ...snap, bot, panelOpen, panelTab, runsFull, runId, drafts: { ...previous.drafts, ...snap.drafts }, ...(Object.keys(given).length ? { given } : {}) };
   }
   return snap;
 }
@@ -127,6 +130,9 @@ export function bootResume(): void {
     getSessions().restore([]);
   }
   void getStore().resumed.then(() => {
+    // the chats were read: one line in each where a given answer was dropped (a bot no longer listed says nothing;
+    // with no bot list at all, the next snapshot keeps them for the next start)
+    if (previous?.given && getStore().getState().bots.length) getStore().dispatch({ type: "given.dropped", given: previous.given, now: Date.now() });
     live = true;
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);

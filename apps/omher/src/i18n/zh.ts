@@ -1979,6 +1979,8 @@ export const zh: Record<Key, string> = {
   "handoff.given": "已交回",
   "handoff.more": "展开",
   "handoff.less": "收起",
+  "handoff.dropped": "在这里等待发送的 {bot} 的回答，在 omher 重新加载时没有发出。回答仍在 {bot} 的线程里。",
+  "handoff.droppedAny": "在这里等待发送的另一个机器人的回答，在 omher 重新加载时没有发出。回答仍在那个机器人的线程里。",
   "tshare.wants": "{bot} 想在 {title} 中输入",
   "tshare.resumeSend": "继续并发送",
   "tshare.notTyped": "未能输入：终端当前不接受输入。请继续该会话，或拒绝。",

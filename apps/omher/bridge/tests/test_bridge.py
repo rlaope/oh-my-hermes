@@ -578,6 +578,23 @@ class BotsAndChat(BridgeCase):
                 self.assertEqual(r["reasoning_levels"], list(self.COMPAT))
                 self.assertEqual(calls, [("claude-proxy", "claude-opus-5-5", None, None)])
 
+    async def test_models_options_works_each_provider_id_out_once_and_clips_it(self):
+        """Hermes' normalize_provider scans the profiles' overlays: models.options asks it once per provider for the
+        bridge's life, not each time the model picker opens, and the id is cleaned and clipped as fallback.get's are."""
+        asked: list = []
+
+        def provider_id(slug):
+            asked.append(slug)
+            return "proxy\x1b[31m-" + "x" * 300
+        with self.hermes_route(), mock.patch.object(ob, "fallback_provider_id", provider_id):
+            async with Env() as env:
+                s = await self.open(env)
+                for _ in range(3):
+                    r = (await s.req("models.options", bot="kami"))["result"]
+                    self.assertEqual(r["providers"][0]["id"], ob._platform_text("proxy\x1b[31m-" + "x" * 300, 128))
+                self.assertEqual(len(r["providers"][0]["id"]), 128)
+                self.assertEqual(asked, ["claude-proxy"])
+
     async def test_the_levels_follow_the_sessions_live_route(self):
         """The session's live model and provider decide, else the profile default; `ultra` is offered only on the
         codex app-server runtime with a model whose ladder reaches max, and a legacy codex model offers no max."""

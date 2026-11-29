@@ -44,6 +44,15 @@ describe("resume snapshot", () => {
     expect(back.sessions[0].messages).toEqual([{ id: "m1", role: "user", text: "fix the 502s", ts: 1 }]);
   });
 
+  it("round-trips the chats where a given answer was dropped, a bot's main chat or thread of a listed bot only", () => {
+    const snap = buildResume(input({ given: { kami: "Friren", "fold:friren:th1": "", nobody: "Kami", "agent:s1": "Kami" } }), T);
+    expect(snap.given).toEqual({ kami: "Friren", "fold:friren:th1": "" });
+    expect(parseResume(JSON.stringify(snap))).toEqual(snap);
+    // none: no field, as before
+    expect(buildResume(input(), T).given).toBeUndefined();
+    expect(parseResume(JSON.stringify({ ...buildResume(input(), T), given: { kami: 7 } }))!.given).toBeUndefined();
+  });
+
   it("keeps every session, however many; only the newest 20 keep their chat's messages", () => {
     const many = Array.from({ length: 25 }, (_, n) => ({ id: `s${n + 1}`, agent: "claude" as const, cwd: "/w", startedAt: T, view: "terminal" as const, running: true, agentSession: `1111111${n % 10}-2222-4333-8444-555555555555` }));
     const msgs = (id: string) => [{ id: `m-${id}`, role: "user" as const, text: `hi ${id}`, ts: 1 }];

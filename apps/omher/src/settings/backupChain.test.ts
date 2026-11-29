@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { modelRows } from "../chat/model/modelSearch";
 import { fallbackDetail, initialState, reduce, type Action, type SystemItem } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
-import { BACKUP_VALUE, backupOptions, withBackup, withoutBackup } from "./backupChain";
+import { BACKUP_VALUE, backupId, backupOptions, withBackup, withoutBackup } from "./backupChain";
 
 const PROVIDERS = [
   { slug: "openai", name: "OpenAI", models: ["gpt-6.1-sol", "gpt-6.1-terra"] },
@@ -44,6 +44,18 @@ describe("backup options", () => {
   it("match the bridge's charset", () => {
     for (const ok of ["gpt-6.1-sol", "qwen3:8b", "claude-opus-4-5@20251101", "x-ai/grok-4.7"]) expect(BACKUP_VALUE.test(ok), ok).toBe(true);
     for (const bad of ["Opus 5.5", "-p", "a;b", "x:", "@x", "a,b", "a}b", "", "x".repeat(129)]) expect(BACKUP_VALUE.test(bad), bad).toBe(false);
+  });
+
+  it("offer no id some YAML loader reads as a bool, a null, a number or a date (the bridge refuses it by form)", () => {
+    const notText = ["yes", "Off", "NULL", "1", "1_000", "1e3", "1E3", "1e-3", "1.0", "0x10", "0o17", "0b101", "12:30", "2024-01-01", "2001-12-14t21:59:43"];
+    const text = ["gpt-6.1-terra", "4o-mini", "x-ai/grok-4.7", "claude-opus-5-5", "3.5-turbo", "o3", "8b", "inf", "qwen3:8b", "2024-01-01-preview"];
+    for (const v of notText) expect(backupId(v), v).toBe(false);
+    for (const v of text) expect(backupId(v), v).toBe(true);
+    const rows = modelRows([
+      { slug: "local", name: "Local", models: ["1e3", "o3", "2024-01-01"] },
+      { slug: "1e3", name: "Odd", models: ["gpt-6.1-terra"] },
+    ]);
+    expect(ids(backupOptions(rows, [], { provider: "openai", model: "gpt-6.1-sol" }))).toEqual(["local/o3"]);
   });
 
   it("send the whole list as provider and model only", () => {

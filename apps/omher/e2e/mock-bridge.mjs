@@ -1264,6 +1264,11 @@ function computerSwitch(b) {
 }
 // rule 57: the bridge's FALLBACK_VALUE and FALLBACK_MAX, and its refusal for a bot on another computer
 const FALLBACK_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9._:/@-]{0,126}[A-Za-z0-9])?$/;
+// and its FALLBACK_WORDS / FALLBACK_NOT_TEXT: a value some YAML loader reads as a bool, a null, a number or a date
+const FALLBACK_WORDS = new Set(["y", "n", "yes", "no", "on", "off", "true", "false", "null"]);
+const FALLBACK_NOT_TEXT =
+  /^(?:[-+]?(?:[0-9][0-9_]*(?::[0-9_]+)*(?:\.[0-9_]*)?(?:e[-+]?[0-9_]+)?|\.[0-9][0-9_]*(?:e[-+]?[0-9_]+)?|0x[0-9a-f_]+|0o[0-7_]+|0b[01_]+|\.(?:inf|nan))|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:t[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:z|[-+][0-9]{1,2}(?::[0-9]{2})?)?)?)$/i;
+const fallbackText = (v) => !FALLBACK_WORDS.has(v.toLowerCase()) && !FALLBACK_NOT_TEXT.test(v);
 const FALLBACK_MAX = 4;
 // a provider as the bridge's checks compare it (Hermes' normalize_provider): lowercase, and one alias of Hermes' own
 // table, so the picker's alias handling has something to meet
@@ -1938,7 +1943,10 @@ const OPS = {
     const seen = new Set();
     for (const e of chain) {
       if (!e || typeof e !== "object" || Object.keys(e).sort().join() !== "model,provider") throw new OpError("bad_request", "each backup model is a provider and a model, nothing else");
-      for (const k of ["provider", "model"]) if (typeof e[k] !== "string" || !FALLBACK_VALUE.test(e[k])) throw new OpError("bad_request", `not a ${k} id omher sets: '${e[k]}'`);
+      for (const k of ["provider", "model"]) {
+        if (typeof e[k] !== "string" || !FALLBACK_VALUE.test(e[k])) throw new OpError("bad_request", `not a ${k} id omher sets: '${e[k]}'`);
+        if (!fallbackText(e[k])) throw new OpError("bad_request", `${e[k]} would not read as text in Hermes' config`);
+      }
       const key = `${providerId(e.provider)} ${e.model.toLowerCase()}`;
       if (seen.has(key)) throw new OpError("bad_request", `${e.provider} · ${e.model} is listed twice`);
       seen.add(key);

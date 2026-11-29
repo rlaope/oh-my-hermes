@@ -14,7 +14,7 @@ import { getDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
-import { handoffFailed, handoffLost, handoffOpened, handoffStep } from "../handoff/card";
+import { handoffFailed, handoffIdle, handoffLost, handoffOpened, handoffStep } from "../handoff/card";
 import { givenMessage } from "../handoff/message";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
@@ -1176,7 +1176,12 @@ export type Action =
   /** The answer `message` of chat `chat` was handed to `bot`'s new `thread` (rule 58): its card goes under the answer. */
   | { type: "handoff.add"; chat: string; message: string; bot: string; thread: string; now: number }
   /** The person gave that thread's answer back (one press, one message): `row`, the user row of `chat` carrying it. */
-  | { type: "handoff.given"; chat: string; id: string; row: string };
+  | { type: "handoff.given"; chat: string; id: string; row: string }
+  /** PENDING_TURN_MS after the handed text went into thread chat `chat`: no turn started there, so the card stops. */
+  | { type: "handoff.idle"; chat: string }
+  /** After a reload (resumeBoot.ts): the chats where an answer Give sent back still waited (heldGiven) say once that
+   *  the reload dropped it. */
+  | { type: "given.dropped"; given: Record<string, string>; now: number };
 
 // ---- chats that are not a bot's main chat ------------------------------------------------------
 //
@@ -1672,6 +1677,17 @@ export function reduce(state: AppState, a: Action): AppState {
     }
     case "handoff.given":
       return withHandoff(state, { chat: a.chat, id: a.id }, (h) => (h.phase === "done" ? { ...h, given: a.row } : h));
+    case "handoff.idle": {
+      const link = state.handoffs[a.chat];
+      return link ? withHandoff(state, link, (h) => handoffIdle(h, state.chats[a.chat])) : state;
+    }
+    case "given.dropped":
+      // in each chat of a bot still listed, one quiet line; the bot's name when it was known
+      return Object.entries(a.given).reduce((s, [key, name]) => {
+        if (!s.bots.some((b) => b.name === chatTarget(key, botNames(s)).bot)) return s;
+        const text = name ? tr("handoff.dropped", { bot: name }) : tr("handoff.droppedAny");
+        return reduce(s, { type: "system.note", bot: key, text, now: a.now });
+      }, state);
     case "thread.gone": {
       const list = state.threads[a.bot];
       const key = threadKey(a.bot, a.thread);
@@ -1753,21 +1769,36 @@ export function reduce(state: AppState, a: Action): AppState {
       if (!state.chats[a.bot]) return state;
       const next = touchChat(state, a.bot, (c) => reduceQueue(c, a));
       // a Give whose own row this deleted before it went out is not given (rule 58); any other card's row is not
-      // looked at: a sent one is replaced by Hermes' copy when the chat is read again, and stays given
+      // looked at: a sent one is replaced by Hermes' copy when the chat is read again, and stays given. A row whose
+      // steer got no answer stays given when deleted too: Hermes may have it already, and a second Give would send it
+      // twice
       const asked = a.type === "queue.drop" ? [a.id] : a.ids;
       const had = (c: Chat, row: string) => c.items.some((i) => i.kind === "user" && i.id === row);
-      return ungive(next, a.bot, (row) => asked.includes(row) && had(state.chats[a.bot], row) && !had(next.chats[a.bot], row));
+      const unknown = (c: Chat, row: string) => c.items.some((i) => i.kind === "user" && i.id === row && i.steerUnknown);
+      const before = state.chats[a.bot];
+      return ungive(next, a.bot, (row) => asked.includes(row) && had(before, row) && !unknown(before, row) && !had(next.chats[a.bot], row));
+    }
+    case "queue.idle": {
+      const next = state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
+      // a held handed text went out and its turn never started: as handoff.idle (rule 58)
+      const link = next.handoffs[a.bot];
+      return link ? withHandoff(next, link, (h) => handoffIdle(h, next.chats[a.bot])) : next;
     }
     case "queue.take":
     case "queue.front":
     case "queue.steering":
     case "queue.steered":
     case "queue.resend":
-    case "queue.idle":
     case "queue.pause":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
     case "event": {
       const next = reduceEvent(state, a.ev, a.now);
+      // the bot an answer was handed to went offline: its gateway dropped, and for a thread whose turn had not started
+      // the bridge sends nothing else, so its cards stop as a dropped connection stops them (rule 58)
+      if (a.ev.event === "bot.status" && a.ev.status === "offline") {
+        const bot = a.ev.bot;
+        return Object.values(next.handoffs).reduce((s, link) => withHandoff(s, link, (h) => (h.bot === bot ? handoffLost(h, "") : h)), next);
+      }
       // an event of a thread an answer was handed to moves that answer's card (rule 58)
       const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
       const link = next.handoffs[key];
@@ -2143,6 +2174,18 @@ export function heldDrafts(state: AppState, drafts: Record<string, string>): Rec
     if (!texts.length) continue;
     const typed = out[key]?.trim();
     out[key] = [...texts, ...(typed ? [typed] : [])].join("\n");
+  }
+  return out;
+}
+
+/** The chats where an answer Give sent back still waits in the queue (rule 58), each with the name of the bot that
+ *  answered ("" when the bot list no longer has it): a reload drops that row (heldDrafts), and the chat says so once
+ *  after it (resumeBoot.ts). */
+export function heldGiven(state: AppState): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [key, c] of Object.entries(state.chats)) {
+    const card = c.items.find((i): i is HandoffItem => i.kind === "handoff" && !!i.given && !!c.queue?.includes(i.given));
+    if (card) out[key] = state.bots.find((b) => b.name === card.bot)?.display_name ?? "";
   }
   return out;
 }
@@ -3359,7 +3402,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const thread = await createThread(bot, title, from?.chat);
       // the card first, so the thread's first events already move it
       if (thread && from) dispatch({ type: "handoff.add", chat: from.chat, message: from.message, bot, thread, now: now() });
-      if (thread) await actions.threadSend(bot, thread, text);
+      if (thread) {
+        await actions.threadSend(bot, thread, text);
+        // still no turn there by then (Hermes took the text and nothing came of it): the card stops (handoff.idle)
+        if (from) setTimeout(() => dispatch({ type: "handoff.idle", chat: threadKey(bot, thread) }), PENDING_TURN_MS);
+      }
       return thread;
     },
     async handoffGive(chat, id) {

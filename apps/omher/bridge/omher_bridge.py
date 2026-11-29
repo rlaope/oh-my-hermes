@@ -3648,18 +3648,40 @@ FALLBACK_KEY = "fallback_providers"
 FALLBACK_MAX = 4            # backup models a bot gets from omher
 FALLBACK_SHOWN = 16         # entries of a chain written elsewhere that the page lists
 FALLBACK_TIMEOUT = 60.0     # seconds `hermes config set` may take
+PROVIDER_IDS_MAX = 256      # providers whose id models.options keeps (emptied when full)
 # a provider or a model id: letters, digits and `. _ : / @ -`, a letter or digit at both ends, so it never reads as an
 # option, a YAML indicator or a cmd.exe metacharacter
 FALLBACK_VALUE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._:/@-]{0,126}[A-Za-z0-9])?")
+# A FALLBACK_VALUE that some YAML 1.1 or 1.2 loader reads as a plain scalar other than text, whichever loader it is:
+# the interpreter running the bridge can import another one than the `hermes` that parses the value (ruamel in YAML
+# 1.1 mode reads `1e3` as a float, PyYAML as text). Bool and null words in any case; an integer or float in any
+# notation (underscores, a dot, an exponent with or without one, hex, octal, binary, sexagesimal, `.inf`, `.nan`);
+# a date or a timestamp. Checked by form, before the read-back through the loader the bridge has.
+FALLBACK_WORDS = frozenset({"y", "n", "yes", "no", "on", "off", "true", "false", "null"})
+FALLBACK_NOT_TEXT = re.compile(
+    r"[-+]?(?:"
+    r"[0-9][0-9_]*(?::[0-9_]+)*(?:\.[0-9_]*)?(?:e[-+]?[0-9_]+)?"  # decimal, leading-zero octal, sexagesimal, floats
+    r"|\.[0-9][0-9_]*(?:e[-+]?[0-9_]+)?"                          # a float without its integer part
+    r"|0x[0-9a-f_]+|0o[0-7_]+|0b[01_]+"                           # hex, octal, binary
+    r"|\.(?:inf|nan)"                                             # infinity and not-a-number
+    r")"
+    r"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:t[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:z|[-+][0-9]{1,2}(?::[0-9]{2})?)?)?",
+    re.IGNORECASE)
+
+
+def fallback_text(value: str) -> bool:
+    """Whether *value*, a FALLBACK_VALUE, reads as that text in every YAML loader (FALLBACK_WORDS, FALLBACK_NOT_TEXT)."""
+    return value.lower() not in FALLBACK_WORDS and not FALLBACK_NOT_TEXT.fullmatch(value)
 
 
 def fallback_provider_id(provider: str) -> str:
     """*provider* as Hermes' fallback chain compares it (`_entry_identity`): through Hermes' own `normalize_provider`,
     so an alias is its canonical id (`opencode-zen` is `opencode`); lowercased, as Hermes' own guard falls back, where
-    that is not importable or the call fails (it scans the profiles' provider overlays, which can raise anything)."""
+    that module does not import (absent, or broken while it loads) or the call fails (it scans the profiles' provider
+    overlays, which can raise anything)."""
     try:
         from hermes_cli.providers import normalize_provider
-    except ImportError:  # Hermes' checkout is not on this interpreter's path
+    except Exception:  # noqa: BLE001 - absent from this interpreter's path, or raising its own error as it loads
         return provider.strip().lower()
     try:
         return normalize_provider(provider)
@@ -3674,8 +3696,9 @@ def fallback_literal(chain: list[dict]) -> str:
 
 def fallback_check(chain) -> list[dict]:
     """*chain* as the page sent it, checked: a list of at most FALLBACK_MAX entries of exactly a provider and a model,
-    each a FALLBACK_VALUE that Hermes' YAML loader reads back as that same text (never `1.0`, `true`, `null`, `12:30`),
-    no entry twice. Returns fresh two-key dicts; raises ValueError."""
+    each a FALLBACK_VALUE that no YAML loader reads as anything but text (fallback_text: never `1.0`, `1e3`, `true`,
+    `null`, `12:30`, `2024-01-01`) and that the loader the bridge has reads back as that same text, no entry twice.
+    Returns fresh two-key dicts; raises ValueError."""
     import warnings
     if not isinstance(chain, list) or len(chain) > FALLBACK_MAX:
         raise ValueError(f"a backup chain is a list of at most {FALLBACK_MAX} models")
@@ -3686,6 +3709,8 @@ def fallback_check(chain) -> list[dict]:
         for k in ("provider", "model"):
             if not isinstance(e[k], str) or not FALLBACK_VALUE.fullmatch(e[k]):
                 raise ValueError(f"not a {k} id omher sets: {str(e[k])[:80]!r}")
+            if not fallback_text(e[k]):
+                raise ValueError(f"{e[k]} would not read as text in Hermes' config")
         route = (fallback_provider_id(e["provider"]), e["model"].lower())
         if route in seen:
             raise ValueError(f"{e['provider']} · {e['model']} is listed twice")
@@ -8141,6 +8166,7 @@ class Bridge:
         self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
         self._computer_busy = False             # a computer-use command (rule 52) runs now
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 57) runs now
+        self._provider_ids: dict[str, str] = {}  # models.options: provider slug -> fallback_provider_id, clipped
         self._creating = False                  # a `hermes profile create` (rule 44) runs now
         self._refused: dict[str, float] = {}     # bot -> when Hermes last refused its restart (live work)
         self._reattaching: set[str] = set()     # bots that omher's own restart attaches again (`_reattach`)
@@ -9646,10 +9672,18 @@ class Bridge:
             providers.append({"slug": str(pr.get("slug") or ""), "name": str(pr.get("name") or pr.get("slug") or ""),
                               "models": [m for m in models if m]})
         # each provider as a bot's backup chain compares it (rule 57), so the backup picker offers no alias of a model
-        # already listed or of the bot's own
-        ids = await asyncio.to_thread(lambda: [fallback_provider_id(pr["slug"]) for pr in providers])
-        for pr, pid in zip(providers, ids):
-            pr["id"] = pid
+        # already listed or of the bot's own; worked out once per provider for the bridge's life (Hermes'
+        # normalize_provider scans the profiles' overlays), not each time the chat's model picker opens
+        ids = {pr["slug"]: self._provider_ids[pr["slug"]] for pr in providers if pr["slug"] in self._provider_ids}
+        missing = [s for s in dict.fromkeys(pr["slug"] for pr in providers) if s not in ids]
+        if missing:
+            fresh = await asyncio.to_thread(lambda: {s: _platform_text(fallback_provider_id(s), 128) for s in missing})
+            ids.update(fresh)
+            if len(self._provider_ids) + len(fresh) > PROVIDER_IDS_MAX:
+                self._provider_ids.clear()
+            self._provider_ids.update(fresh)
+        for pr in providers:
+            pr["id"] = ids[pr["slug"]]
         reasoning = conn.bot["reasoning"]
         sess_model = sess_provider = wire = ""
         if conn.main_id:

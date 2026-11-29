@@ -716,7 +716,9 @@ RULES = (
     " `fallback.set` refuses it (`changed`) before anything runs,",
     "a YAML flow list of plain scalars (`[{provider: <id>, model: <id>}]`) with no quote in it, because on Windows"
     " `hermes` can be the `hermes.cmd` launcher, whose cmd.exe does not take the escaped quote a JSON list would need.",
-    "and refuses it unless every value reads back as the same text (never `1.0`, `true`, `null` or `12:30`).",
+    "the bridge refuses by its form, whatever loader it has, a bool or null word in any case and a number, date or"
+    " timestamp in any notation (never `1.0`, `1e3`, `0x10`, `true`, `null`, `12:30` or `2024-01-01`), then parses that"
+    " literal with the YAML loader it has and refuses it unless every value reads back as the same text.",
     "the bridge passes that line on marked (`status` with `fallback`), and the page adds a row to that chat where it"
     " happened for each such line (a walk down the list adds several), a title of its own over Hermes' sentence, kept"
     " in the page's memory only and gone after a reload.",
@@ -735,9 +737,11 @@ RULES = (
     " code fence the cut leaves open) with a line saying so;",
     "An `@name` of another bot in an answer only shows a chip that opens the same picker with that bot chosen; the chip"
     " and the mention send nothing.",
-    "the bridge connection or the bot's gateway dropping stops it, a read of the thread after that drop settles it from"
-    " what the thread holds (a read with no drop before it settles nothing), and a refused first send stops it with the"
-    " error.",
+    "the bridge connection dropping stops it, so does the bot going offline (`bot.status`, which is all the bridge sends"
+    " when the gateway of a thread whose turn has not started drops), and so does no turn starting there within 15"
+    " seconds of the handed text going out; after such a stop the thread's turn starting, or a read of the thread,"
+    " settles it from what the thread holds (a read with no such stop before it settles nothing), and a refused first"
+    " send stops it with the error.",
     "the picked bot (a mention chip's, else the first one when the picker opens) is never replaced by another: one that"
     " goes offline while the picker is open is no longer picked, the picker says so, and Hand over waits for the person"
     " to pick again.",
@@ -748,10 +752,13 @@ RULES = (
     "While a turn runs there it goes as a typed message does: steered into that turn, or held in the steer queue when"
     " the queue is paused, other messages wait there, or the chat waits to be read again after a reconnect.",
     "Give reads Given once pressed, and only the message that carries it undoes that: its send refused, or that"
-    " message deleted from the queue while it waits, offers Give again; deleting or clearing other messages, or reading"
-    " the chat again after it went out, does not.",
+    " message deleted from the queue while it waits, offers Give again; deleting or clearing other messages, deleting it"
+    " after its steer got no answer (Hermes may have it already), or reading the chat again after it went out, does"
+    " not.",
     "That waiting message has no Edit (Delete and Send now stay) and is not put back in the message box at a reload, so"
-    " the other bot's text only ever goes as the plain text Give made.",
+    " the other bot's text only ever goes as the plain text Give made; after the reload that chat says once, in a quiet"
+    " line of omher's, that the answer was not sent and is still in the other bot's thread (the snapshot omher keeps"
+    " for a restart holds only that chat and that bot's name for it, never the text).",
     "Nothing returns by itself and nothing chains: an answer never goes on to a third bot, or back, without a press.",
     "A bot on another computer is offered, because its bridge already takes `thread.create` and a thread's `chat.send`"
     " (rule 31); in remote-only mode (rule 47) both bots run on the server, and the text goes only to that server's"
@@ -3808,7 +3815,9 @@ class HandAnAnswerToAnotherBot(unittest.TestCase):
     def test_the_store_sends_through_thread_create_and_chat_send_only(self) -> None:
         start = self._action("startTaskThread")
         self.assertIn("const thread = await createThread(bot, title, from?.chat);", start)
-        self.assertIn("if (thread) await actions.threadSend(bot, thread, text);", start)
+        self.assertIn("if (thread) {\n        await actions.threadSend(bot, thread, text);", start)
+        # the timer after the send only stops a card that saw no turn start (handoff.idle): it sends nothing
+        self.assertIn('setTimeout(() => dispatch({ type: "handoff.idle", chat: threadKey(bot, thread) }), PENDING_TURN_MS);', start)
         self.assertNotIn("bridge.request", start)
         give = self._action("handoffGive")
         # once: marked given (with the row that carries it) before anything goes, only a done card with an answer
@@ -4150,6 +4159,10 @@ class BackupModelThroughHermesOwnConfigSet(unittest.TestCase):
                       [{"provider": "a", "model": "b"}] * 2, {"provider": "a", "model": "b"}, None):
             with self.assertRaises(ValueError, msg=repr(chain)):
                 ob.fallback_check(chain)
+        # a value some YAML 1.1 or 1.2 loader reads as no text is refused by its form, whatever loader the bridge has
+        for bad in ("1e3", "1.0", "0x10", "12:30", "2024-01-01", "yes", "Off", "null"):
+            with self.assertRaises(ValueError, msg=bad):
+                ob.fallback_check([{"provider": bad, "model": "gpt-6.1-sol"}])
         # every value must read back as the same text through Hermes' YAML loader: a loader that reads it otherwise refuses
         ob._yaml_safe_load = lambda text: [{"provider": "a", "model": 1.0}]
         with self.assertRaises(ValueError):

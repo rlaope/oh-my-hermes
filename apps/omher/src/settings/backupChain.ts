@@ -6,6 +6,13 @@ import { isCurrent, type ModelRow } from "../chat/model/modelSearch";
 export const BACKUP_MAX = 4;
 /** The bridge's FALLBACK_VALUE: a provider or model id omher can set (letters, digits, `. _ : / @ -`). */
 export const BACKUP_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9._:/@-]{0,126}[A-Za-z0-9])?$/;
+/** The bridge's FALLBACK_WORDS and FALLBACK_NOT_TEXT: a value some YAML loader reads as a bool, a null, a number or a
+ *  date, which the bridge refuses whatever loader it has. */
+const BACKUP_WORDS = new Set(["y", "n", "yes", "no", "on", "off", "true", "false", "null"]);
+const BACKUP_NOT_TEXT =
+  /^(?:[-+]?(?:[0-9][0-9_]*(?::[0-9_]+)*(?:\.[0-9_]*)?(?:e[-+]?[0-9_]+)?|\.[0-9][0-9_]*(?:e[-+]?[0-9_]+)?|0x[0-9a-f_]+|0o[0-7_]+|0b[01_]+|\.(?:inf|nan))|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:t[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:z|[-+][0-9]{1,2}(?::[0-9]{2})?)?)?)$/i;
+/** A provider or model id `fallback.set` takes: BACKUP_VALUE, and text on every YAML loader. */
+export const backupId = (v: string): boolean => BACKUP_VALUE.test(v) && !BACKUP_WORDS.has(v.toLowerCase()) && !BACKUP_NOT_TEXT.test(v);
 
 export type BackupPair = { provider: string; model: string };
 
@@ -26,8 +33,8 @@ export function backupOptions(
   const taken = new Set([key(main.provider, main.model), ...chain.map((e) => key(e.provider, e.model))]);
   return rows.filter(
     (r) =>
-      BACKUP_VALUE.test(r.provider.slug) &&
-      BACKUP_VALUE.test(r.model) &&
+      backupId(r.provider.slug) &&
+      backupId(r.model) &&
       !isCurrent(r, main.model, main.provider) &&
       !taken.has(key(r.provider.slug, r.model, r.provider.id)),
   );

@@ -1984,6 +1984,8 @@ export const en = {
   "handoff.given": "Given",
   "handoff.more": "Show more",
   "handoff.less": "Show less",
+  "handoff.dropped": "An answer from {bot} was waiting to go out here and was not sent when omher reloaded. It is still in {bot}'s thread.",
+  "handoff.droppedAny": "Another bot's answer was waiting to go out here and was not sent when omher reloaded. It is still in that bot's thread.",
   "tshare.wants": "{bot} wants to type into {title}",
   "tshare.resumeSend": "Resume and send",
   "tshare.notTyped": "Not typed: the terminal is not taking input. Resume it, or Deny.",

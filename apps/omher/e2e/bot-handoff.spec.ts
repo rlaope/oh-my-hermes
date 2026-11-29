@@ -236,6 +236,43 @@ test("the picked bot goes offline while the popover is open: nothing is picked i
   await mock("mock.botStatus", { bot: "friren", status: "online" });
 });
 
+test("with no bot picked, ArrowDown goes to the first bot and ArrowUp to the last", async ({ page }) => {
+  const answer = await kami(page);
+  await answer.hover();
+  await answer.getByTestId("handoff-action").click();
+  const pop = page.getByTestId("handoff-popover");
+  const friren = pop.locator('[data-testid=handoff-bot][data-bot="friren"]');
+  const unpick = async () => {
+    await friren.click();
+    await mock("mock.botStatus", { bot: "friren", status: "offline" });
+    await expect(friren).toHaveCount(0);
+    await expect(pop.locator('[data-testid=handoff-bot][aria-selected="true"]')).toHaveCount(0);
+    await pop.getByTestId("handoff-bot").first().focus();
+  };
+  await unpick();
+  const options = pop.getByTestId("handoff-bot");
+  expect(await options.count()).toBeGreaterThan(1);
+  await page.keyboard.press("ArrowUp");
+  await expect(options.last()).toHaveAttribute("aria-selected", "true");
+  await expect(options.last()).toBeFocused();
+  await mock("mock.botStatus", { bot: "friren", status: "online" });
+  await unpick();
+  await page.keyboard.press("ArrowDown");
+  await expect(options.first()).toHaveAttribute("aria-selected", "true");
+  await mock("mock.botStatus", { bot: "friren", status: "online" });
+});
+
+test("the bot an answer was handed to goes offline before its turn starts: the card stops instead of working on", async ({ page }) => {
+  const { card } = await handToFriren(page, "");
+  await expect(card).toHaveAttribute("data-state", "working");
+  // what the bridge sends when a thread's gateway drops with no turn running there: bot.status only
+  await mock("mock.botStatus", { bot: "friren", status: "offline" });
+  await expect(card).toHaveAttribute("data-state", "stopped");
+  await expect(card.getByTestId("handoff-state")).toHaveText("Friren stopped before answering");
+  await expect(card.getByTestId("handoff-open")).toBeVisible();
+  await mock("mock.botStatus", { bot: "friren", status: "online" });
+});
+
 test("Hand to bot waits for the answer to finish: not on a row of the turn still running", async ({ page }) => {
   await kami(page);
   await mock("mock.emit", { events: [{ event: "turn.start", bot: "kami" }, { event: "message", bot: "kami", id: "hf-live", text: "Looking at the logs first." }] });

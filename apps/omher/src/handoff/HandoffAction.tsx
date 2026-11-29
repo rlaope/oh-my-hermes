@@ -168,8 +168,9 @@ function HandoffPopover({ chat, id, from, text, open, onClose }: { chat: string;
       setPick(b.name);
       ref.current?.querySelector<HTMLElement>(`[role="option"][data-bot="${CSS.escape(b.name)}"]`)?.focus();
     };
+    // from no pick (the picked bot went offline): ArrowDown goes to the first bot, ArrowUp to the last
     if (e.key === "ArrowDown") go(i + 1);
-    else if (e.key === "ArrowUp") go(i - 1);
+    else if (e.key === "ArrowUp") go(i < 0 ? bots.length - 1 : i - 1);
     else if (e.key === "Home") go(0);
     else if (e.key === "End") go(bots.length - 1);
     else if (e.key === "Enter") {

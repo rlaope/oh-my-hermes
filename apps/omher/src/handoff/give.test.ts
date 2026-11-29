@@ -2,7 +2,7 @@
 // chat's and a thread's, so a skill token in the other bot's answer never becomes a command, and a Reply chip the
 // person left set stays theirs.
 import { describe, expect, it } from "vitest";
-import { createStore, givenRow, heldDrafts, type BridgeLike, type HandoffItem } from "../state/store";
+import { createStore, givenRow, heldDrafts, heldGiven, type BridgeLike, type HandoffItem } from "../state/store";
 import { getDraft } from "../app/drafts";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
@@ -85,6 +85,13 @@ describe("the handoff strings", () => {
     expect(zhHandoff.filter(([, v]) => v.includes("话题"))).toEqual([]);
     expect(zh["thread.untitled"]).toContain("线程");
     expect(zh["handoff.open"]).toContain("线程");
+    // a bot's name may already end in 봇: the ko line never appends one after it
+    expect(ko["handoff.pickGone"]).not.toMatch(/\{bot\}\s*봇/);
+    // the line after a reload: the name, or none in the nameless form
+    for (const [lang, d] of Object.entries({ en, ko, ja, zh })) {
+      expect(d["handoff.dropped"], lang).toContain("{bot}");
+      expect(d["handoff.droppedAny"], lang).not.toContain("{bot}");
+    }
   });
 });
 
@@ -139,6 +146,8 @@ describe("Give to <bot>", () => {
     // a reload puts no held Give back in the box (its card is gone after it); a typed held message is
     store.actions.send("and typed by me");
     expect(heldDrafts(store.getState(), {})).toEqual({ kami: "and typed by me" });
+    // what the reload drops is said once after it, in that chat (resumeBoot.ts saves this, then dispatches given.dropped)
+    expect(heldGiven(store.getState())).toEqual({ kami: "Friren" });
     // Send now: once the turn ends it goes as Give made it, no `$deploy` hoisted to a leading `/deploy`
     await store.actions.queueSendNow(row, "kami");
     f.emit({ event: "turn.end", bot: "kami", outcome: "interrupted" });
@@ -146,6 +155,17 @@ describe("Give to <bot>", () => {
     await tick();
     expect(sends()[0]).toEqual({ bot: "kami", text: "Answer from Friren:\n\n$deploy now.", queued: true });
     expect(card().given).toBe(row);
+  });
+
+  it("after a reload, each chat that held a given answer says once that it was not sent; a bot no longer listed says nothing", async () => {
+    const { store } = await doneCard("Five seconds.");
+    const lines = (key: string) => store.getState().chats[key]?.items.filter((i) => i.kind === "system").map((i) => (i.kind === "system" ? i.text : "")) ?? [];
+    store.dispatch({ type: "given.dropped", given: { kami: "Friren", "fold:kami:k1": "", ghost: "Friren" }, now: T0 + 99 });
+    expect(lines("kami")).toEqual([en["handoff.dropped"].replaceAll("{bot}", "Friren")]);
+    expect(lines("fold:kami:k1")).toEqual([en["handoff.droppedAny"]]);
+    expect(store.getState().chats.ghost).toBeUndefined();
+    // a sent or deleted Give is not waiting: nothing to say at the next reload
+    expect(heldGiven(store.getState())).toEqual({});
   });
 
   it("a refused send offers Give again", async () => {
