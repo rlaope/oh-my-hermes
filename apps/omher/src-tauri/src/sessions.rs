@@ -1408,6 +1408,7 @@ impl Sessions {
     /// print is held for the keeper instead of handed to the page, and this waits up to `limit` for the page to draw
     /// what it was already sent, so the terminal history it saves next ends exactly where the keeper begins. Sessions
     /// that ended, or whose input is gone, are left out. The ids held.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn hold(&self, ids: &[u32], limit: Duration) -> Vec<u32> {
         let outs: Vec<(u32, Arc<Out>)> = {
             let g = self.live.lock().unwrap();
@@ -1427,6 +1428,7 @@ impl Sessions {
 
     /// The install failed and omher runs on: the held sessions go back to the page, what they held first (their
     /// readers hand it on before anything newer; a reader blocked in a read is woken for it).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     pub fn unhold(&self, ids: &[u32]) {
         let outs: Vec<Arc<Out>> = {
             let g = self.live.lock().unwrap();
@@ -1837,6 +1839,7 @@ impl Out {
     }
 
     /// Everything handed on so far is drawn: nothing waits to go to the page and the page acknowledged it all.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn drawn(&self) -> bool {
         self.pipe.state.lock().unwrap().buf.is_empty() && self.flow.state.lock().unwrap().unacked == 0
     }
@@ -2101,6 +2104,7 @@ impl Flow {
     }
 
     /// A hold for the keeper begins or is called off.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn hold(&self, on: bool) {
         self.state.lock().unwrap().held = on;
         self.changed.notify_all();

@@ -58,6 +58,10 @@
 //! from it would lose its executable under it (and the other Linux packages are updated by hand, so they never take
 //! this path).
 
+// off macOS only the page script and `supported` are used: the protocol below is compiled (and its pure tests run) on
+// every system, the keeper and the hand-over only on macOS
+#![cfg_attr(not(target_os = "macos"), allow(dead_code))]
+
 use serde::{Deserialize, Serialize};
 use std::io::Read;
 use std::time::Duration;
