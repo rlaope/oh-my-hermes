@@ -731,7 +731,9 @@ fn front_tree(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(Stri
         i += 1;
     }
     Some(out)
+}
 
+// ---------------------------------------------------------------------------------------------
 // A terminal's whole process tree, and a process's name (rule 60: the ports its processes listen on)
 // ---------------------------------------------------------------------------------------------
 
