@@ -312,3 +312,53 @@ test("over the restore card only the topmost dialog takes Esc, and each keeps it
   await expect(card).toHaveCount(0);
   await expect(page.getByTestId("needs-strip")).toContainText("Restore terminals");
 });
+
+test("over the update confirm the report dialog keeps the keyboard, and Enter there never starts the update", async ({ page }) => {
+  // a stand-in for the updater: one update found, downloaded at once; an install is only recorded
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    const calls: string[] = [];
+    w.__updCalls = calls;
+    w.__omherUpdateHost = {
+      check: async () => ({
+        version: "0.1.2",
+        download: async (on: (p: { done: number; total: number | null }) => void) => on({ done: 1, total: 1 }),
+        cancel: async () => {},
+        install: async () => void calls.push("install"),
+        later: async () => {},
+      }),
+      relaunch: async () => void calls.push("relaunch"),
+      held: async () => null,
+      version: async () => "0.1.1",
+      mode: async () => "full",
+      failed: async () => null,
+    };
+  });
+  await open(page);
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  await page.getByTestId("update-btn").click();
+  await expect(page.getByTestId("update-confirm")).toBeVisible();
+  // Help › Report a Problem… while the confirm is open: the report opens over it with the keyboard on Cancel
+  await page.evaluate(() => (window as unknown as { __omherMenuReport: () => void }).__omherMenuReport());
+  await expect(page.getByTestId("report-dialog")).toBeVisible();
+  await expect(page.getByTestId("report-cancel")).toBeFocused();
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId("report-cancel")).toBeFocused();
+  // Tab and Shift+Tab stay in the report
+  await page.keyboard.press("Tab");
+  expect(await page.evaluate(() => !!document.activeElement?.closest('[data-testid="report-dialog"]'))).toBe(true);
+  await page.keyboard.press("Shift+Tab");
+  await expect(page.getByTestId("report-cancel")).toBeFocused();
+  // Enter presses Cancel, which closes only the report; nothing installs
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("report-dialog")).toHaveCount(0);
+  await page.waitForTimeout(300);
+  expect(await page.evaluate(() => (window as unknown as { __updCalls: string[] }).__updCalls)).toEqual([]);
+  // the confirm, topmost again, takes the keys back: Esc closes it, still without an install
+  await expect(page.getByTestId("update-confirm")).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("update-confirm")).toHaveCount(0);
+  expect(await page.evaluate(() => (window as unknown as { __updCalls: string[] }).__updCalls)).toEqual([]);
+});

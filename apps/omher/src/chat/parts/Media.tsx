@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode, type WheelEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type WheelEvent } from "react";
 import { createPortal } from "react-dom";
 import type { MediaFile } from "../../lib/protocol";
 import { canOpenFiles, openMedia, revealLabel } from "../../lib/openMedia";
@@ -7,6 +7,7 @@ import { fileName, fileSize, mediaKind, type MediaKind } from "./mediaLines";
 import "./media.css";
 import { t } from "../../i18n";
 import { remoteOnly } from "../../app/remote";
+import { isTopDialog } from "../../lib/topDialog";
 
 type Loaded =
   | { state: "loading" }
@@ -89,10 +90,12 @@ export function ImageTile({ url, name }: { url: string; name: string }) {
  *  it too. */
 export function Lightbox({ url, name, onClose }: { url: string; name: string; onClose: () => void }) {
   const [zoom, setZoom] = useState(1);
+  const box = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
-        e.stopPropagation();
+      // a dialog opened over the image (Report a problem from the menu) takes its own Esc
+      if (e.key === "Escape" && isTopDialog(box.current)) {
+        e.stopImmediatePropagation();
         onClose();
       }
     };
@@ -102,7 +105,7 @@ export function Lightbox({ url, name, onClose }: { url: string; name: string; on
   const onWheel = (e: WheelEvent) => setZoom((z) => Math.min(4, Math.max(1, z * (e.deltaY < 0 ? 1.1 : 1 / 1.1))));
   // On <body>: the thread is masked and scrolls, which would clip a fixed overlay inside it.
   return createPortal(
-    <div className="media-lightbox" data-testid="lightbox" role="dialog" aria-label={name} onClick={onClose} onWheel={onWheel}>
+    <div ref={box} className="media-lightbox" data-testid="lightbox" role="dialog" aria-modal="true" aria-label={name} onClick={onClose} onWheel={onWheel}>
       <img src={url} alt={name} style={{ transform: `scale(${zoom})` }} draggable={false} />
     </div>,
     document.body,
