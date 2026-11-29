@@ -26,6 +26,7 @@ import { agentStateOf, needsYou, type WaitKind } from "./agentState";
 import { t } from "../i18n";
 import { cleanPrompt, createDeliverer, lookWhileEnding, type DeliverIo, type DeliverState, type Front } from "./termDeliver";
 import { sessionEnding } from "../app/sessionEnd";
+import { isRemote } from "./rterm";
 
 /** What the shell writes for one session (term_share.rs `Status`). */
 export interface ShareStatus {
@@ -285,6 +286,11 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
       if (!isLinkId(r.link)) continue;
       const rec = sessions().byLink(r.link);
       if (!rec || !isTerminalRec(sessions().getState().agents, rec)) continue;
+      // a row on another computer takes no bot prompt: `ssh` is in front of whatever runs there (rule 68)
+      if (isRemote(rec)) {
+        note(r.link, r.id, "refused", "ssh");
+        continue;
+      }
       const prompt = cleanPrompt(r.prompt);
       if (!prompt.trim()) continue;
       const mine = pending.filter((p) => p.sessionId === rec.id && (!p.deliver || p.deliver.phase === "waiting"));

@@ -307,8 +307,8 @@ fn spawn_forward(program: &OsStr, args: &[String]) -> std::io::Result<Child> {
 
 /// The ONE place `ssh -G` is started: what the person's ssh config holds for the host, before a forward. Its own
 /// process group, stdin null, at most `wait`, at most [`CONFIG_MAX`] of its output kept. A failure, a timeout or a
-/// non-zero exit is an `Err` with one line: the forward is refused.
-fn read_config(program: &OsStr, args: &[String], wait: Duration) -> Result<String, String> {
+/// non-zero exit is an `Err` with one line: the forward is refused. rterm.rs's look (rule 68) runs through it too.
+pub(crate) fn read_config(program: &OsStr, args: &[String], wait: Duration) -> Result<String, String> {
     crate::session_end::may_start()?; // nothing new starts while omher is quitting
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());

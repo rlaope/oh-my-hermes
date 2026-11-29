@@ -71,6 +71,7 @@ import { windowWatched, type SessionNote } from "../lib/notify";
 import { createCloseGrace, graceMs, restoreSplitIn, type SplitWas } from "./closeGrace";
 import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
+import { afterRemoteExit, isOn, isRemote, RTERM } from "./rterm";
 
 /** The Accounts CLI a session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
 const ACCOUNT_CLI: Partial<Record<AgentId, AccountCli>> = { claude: "claude", codex: "codex", grok: "grok" };
@@ -365,6 +366,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
+  /** Rows on another computer (rule 68): how many starts in a row failed, and the timer of the next try while one
+   *  waits (rterm.ts `afterRemoteExit`). */
+  const remoteTries = new Map<string, number>();
+  const remoteTimer = new Map<string, ReturnType<typeof setTimeout>>();
   /** Each TERMINALS session's history keeping (term/history.ts). */
   const histOf = new Map<string, { touch: () => void; stop: () => void; flush: () => void }>();
   watchHistorySetting(host);
@@ -1203,6 +1208,74 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return id;
   };
 
+  /**
+   * TERMINALS + › On <computer>: a terminal on another computer (rule 68), `on` a Remote machines id or `server`, named
+   * `label`. It is listed under the home folder's group; the view mounts it and starts the person's own `ssh` there.
+   * Nothing while Settings › Terminal › Terminals on other computers is off.
+   */
+  const startRemote = (on: string, label: string): string | null => {
+    const home = state.home;
+    if (!isOn(on) || !home || !readTermSettings().remoteTerms) return null;
+    const id = `s${++seq}`;
+    const r: SessionRec = { id, linkId: freshLinkId(), agent: RTERM, open: "terminal", cwd: home, startedAt: Date.now(), status: "starting", view: "terminal", on, onLabel: label.slice(0, 40), remote: { state: "connecting" }, fgAgent: null };
+    set({ list: [r, ...state.list] });
+    store().actions.openSession(id);
+    return id;
+  };
+
+  /** A row on another computer's `ssh` ended with `code` after running `ranMs` (rterm.ts `afterRemoteExit`): it is
+   *  started again after a wait that grows (no try once the row closed, waits to be undone, was replaced, or the
+   *  computer's session ends), or it ends, saying why. */
+  const remoteEnded = (id: string, t: Term, code: number | null, ranMs: number) => {
+    const r = rec(id);
+    if (!r) return;
+    const computer = r.onLabel || r.on || "";
+    const next = afterRemoteExit(code, ranMs, remoteTries.get(id) ?? 0);
+    if (next.kind === "retry") {
+      remoteTries.set(id, next.attempt);
+      const secs = Math.round(next.waitMs / 1000);
+      feed(t.term, `\r\n\x1b[2m[${tr("rterm.dropped", { computer, n: secs })}]\x1b[0m\r\n`);
+      patchRec(id, { status: "starting", exitCode: null, error: undefined, remote: { state: "waiting", attempt: next.attempt, retryAt: Date.now() + next.waitMs } });
+      const run = t.run;
+      clearTimeout(remoteTimer.get(id));
+      remoteTimer.set(
+        id,
+        setTimeout(() => {
+          remoteTimer.delete(id);
+          if (terms.get(id) !== t || t.run !== run || t.held || sessionEnding() || !rec(id)) return;
+          patchRec(id, { remote: { state: "connecting", attempt: next.attempt } });
+          void startTerm(id, t);
+        }, next.waitMs),
+      );
+      return;
+    }
+    remoteTries.delete(id);
+    if (next.kind === "ended") {
+      feed(t.term, `\r\n\x1b[2m[${tr("rterm.ended", { computer })}]\x1b[0m\r\n`);
+      patchRec(id, { status: "exited", exitCode: code, remote: { state: "ended" } });
+      tellEnd(id, "ended", { code });
+      return;
+    }
+    const error = next.kind === "notmux" ? tr("rterm.noTmux", { computer }) : tr("rterm.stopped", { computer });
+    feed(t.term, `\r\n\x1b[33m${error}\x1b[0m\r\n`);
+    patchRec(id, { status: "failed", exitCode: code, error, remote: { state: next.kind } });
+    tellEnd(id, "failed", { error });
+  };
+
+  /** End session on <computer> (rule 68), after the person confirmed: the shell ends row `id`'s tmux session there
+   *  with one fixed `ssh`, then the row closes. Null when done; else why, and the row stays. */
+  const endRemote = async (id: string): Promise<string | null> => {
+    const r = rec(id);
+    if (!r || !isRemote(r) || !isLinkId(r.linkId) || !host.rtermEnd) return tr("rterm.endNot");
+    try {
+      await host.rtermEnd(r.on!, r.linkId);
+    } catch (e) {
+      return errText(e);
+    }
+    close(id);
+    return null;
+  };
+
   /** Folder `cwd` was found gone: it leaves the recent folders (the + menu's list and the folder a new terminal
    *  starts in by default), in whatever spelling it was kept. */
   const forgetFolder = (cwd: string) => {
@@ -1488,6 +1561,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!r) return;
     const run = ++t.run;
     const shell = isShell(r.agent);
+    // a row on another computer (rule 68): the person's own `ssh` there, through the agent pty host
+    const remote = isRemote(r);
     const io: TermIo = shell ? getShellHost() : host;
     t.io = io;
     t.hostId = null;
@@ -1509,6 +1584,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchRec(id, { status: "exited", exitCode: null, paused: true, error: tr("remote.noLocalHermes") });
         return;
       }
+    }
+    // a row on another computer with Settings › Terminal's switch off is not started: it stays paused and says why
+    if (remote && !readTermSettings().remoteTerms) {
+      termAgain.delete(id);
+      t.closed = true;
+      patchRec(id, { status: "exited", exitCode: null, paused: true, error: tr("rterm.off"), remote: undefined });
+      return;
     }
     // a TERMINALS Claude Code or Codex session that has its own conversation continues it: put back after a restart
     // (by itself, once) and on Restart; Claude Code's terminal view of a chat continues the chat's conversation
@@ -1664,6 +1746,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // no further ahead of the page than its credit allows (to this program only: a replaced one is gone)
       const bytes = typeof d === "string" ? utf8.encode(d).length : d.byteLength;
       if (t.run === run) t.heard = true;
+      // a row on another computer: its `ssh` printed, so it is through (a refusal prints and ends within moments)
+      if (remote && t.run === run && rec(id)?.remote?.state !== "connected") patchRec(id, { remote: { state: "connected" } });
       if (t.restore && t.run === run) readyIn(RESTORE_QUIET_MS);
       if (again) {
         // only the end of a large message can be the end of the output
@@ -1731,6 +1815,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           grace.finish(id);
           return;
         }
+        // a row on another computer: tried again with a growing wait, or ended with why (rule 68)
+        if (remote) return remoteEnded(id, t, code, Date.now() - began);
         const label = agentDef(r.agent).label;
         // the look missed a conversation Claude Code has (it refused the id as a new one): continue it, once
         if (again && sessionId && !t.keyedHeard && idInUse(said, sessionId)) {
@@ -1806,6 +1892,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           // a collapsed group would hide its notice
           if (at) openFolderGroup(r.cwd);
         }
+      } else if (remote) {
+        // only where it runs, its link id and a size go to the shell (rule 68)
+        if (!host.rtermStart || !isLinkId(r.linkId)) throw new Error(tr("rterm.endNot"));
+        hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit);
       } else hostId = await host.start(r.agent, r.cwd, cols, rows, onData, onExit, resume, accountOf(r), sessionId, link, r.agent === "claude" && readTermSettings().claudeHooks);
       if (t.run !== run) {
         // replaced while starting
@@ -1814,14 +1904,16 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       t.hostId = hostId;
       pty = hostId;
-      // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`)
+      // the TERMINALS row's mark follows the CLI the shell sees in the foreground (`session-fg`); the shell watches no
+      // foreground of a row on another computer
       fgOff.get(id)?.();
-      fgOff.set(id, onSessionFg(hostId, (agent, other, unsure) => {
-        setSessionFg(id, agent);
-        // a command its shell runs (the update prompt names it); only that one is, not what it is; and whether the
-        // shell could not tell (a bot's prompt waits then, termDeliver.ts)
-        if (rec(id)) termActs.patch(id, { fgOther: other || undefined, fgUnsure: (other && unsure) || undefined });
-      }));
+      if (!remote)
+        fgOff.set(id, onSessionFg(hostId, (agent, other, unsure) => {
+          setSessionFg(id, agent);
+          // a command its shell runs (the update prompt names it); only that one is, not what it is; and whether the
+          // shell could not tell (a bot's prompt waits then, termDeliver.ts)
+          if (rec(id)) termActs.patch(id, { fgOther: other || undefined, fgUnsure: (other && unsure) || undefined });
+        }));
       if (t.closed) {
         // closed while starting
         void io.close(hostId);
@@ -1834,7 +1926,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       t.told = { cols, rows };
       t.reflowed = false; // nothing was drawn by the program yet: no screen of its to redraw
       if (t.settle === null) tellSize(t);
-      if (!ofChat) patchRec(id, { status: "running" });
+      if (!ofChat) patchRec(id, { status: "running", ...(remote && rec(id)?.remote?.state !== "connected" ? { remote: { state: "connecting" as const } } : {}) });
       if (!ofChat && learns(r.agent) && !rec(id)?.agentSession) findTermId(id, t, run, hostId, ID_ASK_FIRST_MS);
     } catch (e) {
       if (t.run !== run) return;
@@ -1849,9 +1941,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
       const error = gone ? tr("term.folderGoneNothing", { folder: r.cwd }) : errText(e);
       if (!ofChat) {
-        patchRec(id, { status: "failed", error });
+        patchRec(id, { status: "failed", error, ...(remote ? { remote: { state: "stopped" as const } } : {}) });
         tellEnd(id, "failed", { error });
       }
+      if (remote) remoteTries.delete(id);
       feed(t.term, `\x1b[31m${error}\x1b[0m\r\n`);
     }
   };
@@ -1903,6 +1996,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     termIdTimer.delete(id);
     clearTimeout(fgIdTimer.get(id));
     fgIdTimer.delete(id);
+    clearTimeout(remoteTimer.get(id));
+    remoteTimer.delete(id);
+    remoteTries.delete(id);
     fgOff.get(id)?.();
     fgOff.delete(id);
     clearTermAsk(id);
@@ -1978,7 +2074,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // file paths in its output (rule 60): its pty, and the folder its shell last reported, else the one it started in
       setTermPlace(el, () => {
         const r = rec(id);
-        return r && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;
+        // a row on another computer prints that computer's paths: none is a link here (rule 68)
+        return r && !isRemote(r) && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;
       });
       // the person's own keys or paste reached the program (engine-input.ts, paste-guard.ts); the terminal's replies to
       // a program's queries also go out through onData and are not input
@@ -2190,7 +2287,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       if (t.keyHold === hold) t.keyHold = undefined;
       return { rev: how === "enter" && r.ok ? t.rev : null, dropped: r.dropped };
     }
-    if (!live() || t.keyHold?.holding()) return none;
+    // a row on another computer takes no bot prompt: `ssh` is in front, and what runs behind it cannot be seen (rule 68)
+    if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;
     const text = cleanPrompt(prompt);
     if (!text.trim()) return none;
     const bracketed = bracketedPaste(t.raw);
@@ -2485,6 +2583,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     lostTerminal(id);
     const r = rec(id);
     if (!r || (r.status !== "exited" && r.status !== "failed") || isGone(r.agent)) return;
+    // a row on another computer: Reconnect starts the count of failed tries over; not with the switch off (rule 68)
+    if (isRemote(r)) {
+      if (!readTermSettings().remoteTerms) return patchRec(id, { error: tr("rterm.off") });
+      remoteTries.delete(id);
+      patchRec(id, { remote: { state: "connecting" } });
+    }
     if (sessionMode(state.agents, r) === "terminal") {
       // a fresh terminal: the view mounts it and starts the program (continuing the conversation, as startTerm says)
       const t = terms.get(id);
@@ -2525,6 +2629,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // oh-my-hermes on a server: this computer's `omh` is not started (rule 47); the row stays paused with why
       if (r.agent === "omh" && remoteOnly()) {
         patchRec(id, { error: tr("remote.noLocalHermes") });
+        return;
+      }
+      // a row on another computer stays paused while Settings › Terminal's switch is off (rule 68)
+      if (isRemote(r) && !readTermSettings().remoteTerms) {
+        patchRec(id, { error: tr("rterm.off") });
         return;
       }
       // a Shell row whose program asked to be started again: this start brings it back (once)
@@ -2690,6 +2799,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.mode ? { mode: s.mode } : {}),
         ...(s.effort ? { effort: s.effort } : {}),
         ...(s.shell && isShell(s.agent) ? { shell: s.shell } : {}),
+        // a row on another computer keeps where it runs (rule 68)
+        ...(s.on && s.agent === RTERM ? { on: s.on, ...(s.onLabel ? { onLabel: s.onLabel } : {}), ...(termAuto ? { remote: { state: "connecting" as const } } : {}) } : {}),
         // what its restore line puts back is kept (and saved) until that CLI is in front or the line is dropped
         ...(termAuto && line && isFgCli(s.fgCli) ? { fgBack: { cli: s.fgCli, ...(s.fgSession ? { session: s.fgSession } : {}) } } : {}),
         ...(s.running && !auto && !termAuto && !folderAuto ? { paused: true } : {}),
@@ -3064,6 +3175,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     draft,
     draftHere,
     startTerminal,
+    startRemote,
+    endRemote,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,

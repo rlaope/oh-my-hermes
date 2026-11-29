@@ -413,7 +413,8 @@ RULES = (
     " and lists terminal sessions only:",
     "Chat mode is not offered (chat-mode CLI sessions are replaced by bot threads): no Chat/Terminal choice,",
     "The Shell row runs the same login shell, by the same rule and command (`shell_start`), as the bottom panel.",
-    "the only program omher starts for the person is their login shell for the bottom terminal panel (Ctrl+`) and the"
+    "and gh's own sign-in of rule 18 (in a panel tab, below) and the `ssh` of a TERMINALS row on another computer (rule"
+    " 68), the only program omher starts for the person is their login shell for the bottom terminal panel (Ctrl+`) and the"
     " TERMINALS Shell row:"
     " `[$SHELL, -l]` when `$SHELL` is an absolute path to an executable file that `/etc/shells` lists,",
     "the page sends only a folder and a size (`shell_start`; for a TERMINALS Shell row also its shell id and its link id,"
@@ -582,8 +583,8 @@ RULES = (
     "An OmO session chat reads the same records for one more thing: when OmO's `task` result names a subagent's"
     " task id but not its answer, it reads that one record (`st_<task id>.json`, from the same folders and under the"
     " same rules, read-only, and only a record of that session)",
-    "omher starts a terminal program only when the person asks for a session (TERMINALS `+`), and only one of a"
-    " fixed allow-list: `claude`, `codex`, `omo`, `dsh`, `omh`, `pi`, `omp`, `grok`, `opencode`, `gemini`, `qwen`, `kimi`, `copilot`, `cline`, `agy`, with no arguments,",
+    "omher starts a terminal program only when the person asks for a session (TERMINALS `+`), and, besides rule 68's"
+    " `ssh`, only one of a fixed allow-list: `claude`, `codex`, `omo`, `dsh`, `omh`, `pi`, `omp`, `grok`, `opencode`, `gemini`, `qwen`, `kimi`, `copilot`, `cline`, `agy`, with no arguments,",
     "A chat session starts the same program with its fixed structured-mode arguments from the allow-list",
     "(`claude -p --input-format stream-json --output-format stream-json --verbose --include-partial-messages"
     " --permission-prompt-tool stdio --replay-user-messages`, `codex app-server`, `omo --mode rpc`, `pi --mode rpc`, `omp --mode rpc`, `opencode acp`, `gemini --acp`, `qwen --acp`, `kimi acp`, `copilot --acp`, `cline --acp`, `agy acp`) on pipes;",
@@ -735,7 +736,8 @@ RULES = (
     " whether it is turned on, so a server is Linear by its name alone; it never sends, logs, stores or displays any"
     " other value of the file,",
     "Besides the TERMINALS agents, the status line command a TERMINALS Claude Code runs through omher's relay (rule 17),"
-    " the GitHub and GitLab CLIs' read-only lists of rule 33 and gh's own sign-in of rule 18 (in a panel tab, below),",
+    " the GitHub and GitLab CLIs' read-only lists of rule 33 and gh's own sign-in of rule 18 (in a panel tab, below) and"
+    " the `ssh` of a TERMINALS row on another computer (rule 68),",
     "A panel tab runs one other program: gh's own sign-in (`gh auth login`, or `gh auth login --hostname <host>`) when"
     " the person asks for another GitHub account in Settings › Accounts (rule 18);",
     "the page sends only that host, checked as a lowercase DNS name, and a size (`gh_login_start`), the program is the"
@@ -1457,7 +1459,11 @@ class DocPins(unittest.TestCase):
         # under ~/.omher/shell checked before every start; Settings › Terminal turns it off).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 67, len(rules))
+        # 68: rule 68 (a TERMINALS row on another computer: the person's own `ssh` with a fixed argv and one constant
+        # remote command that attaches to or makes the tmux session `omher-<link id>`, after an `ssh -G` look of that
+        # start; Close detaches, End session runs one fixed `tmux kill-session`; reconnect with backoff; Settings ›
+        # Terminal turns it off).
+        self.assertTrue(6 <= len(rules) <= 68, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1669,9 +1675,10 @@ class TheOneInstaller(unittest.TestCase):
         # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58); ports.rs runs the system's own `lsof` /
         # `ss` / `netstat` by an absolute path, read-only, for a TERMINALS row's listening ports (rule 61); forward.rs starts the
         # person's own `ssh -G` (the host's config, contacting nothing), then `ssh -N` with loopback `-L`s for a peer
-        # bot's localhost link (rule 63).
+        # bot's localhost link (rule 63); rterm.rs runs End session's one fixed `ssh ... tmux kill-session` for a
+        # TERMINALS row on another computer (rule 68; the row's own `ssh` starts through the PTY).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2651,8 +2658,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55);
         # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58); ports.rs runs `lsof` /
         # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 61); forward.rs runs the person's
-        # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
+        # session's fixed `ssh` for a TERMINALS row on another computer (rule 68).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -3035,7 +3043,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -4384,7 +4392,8 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
                       " never writes, only `~/.ssh/config`, and only when it resolves to a regular file of at most 1 MB"
                       " (a pipe or device there is never opened for reading, so the read never blocks): it does not"
                       " follow `Include` or evaluate `Match`, it runs nothing for this (no `ssh -G` for the suggestions or"
-                      " the duplicate check; rule 63 runs `ssh -G` only to check one host's config before a forward),"
+                      " the duplicate check; rule 63 runs `ssh -G` only to check one host's config before a forward, and"
+                      " rule 68 before a terminal row's `ssh`),"
                       " and the default user is `USER` (`USERNAME` on Windows).", rule)
         # the link takes the person's config for that host as any `ssh` does, its forwards included (said, not changed)
         self.assertIn("The person's own ssh config for that host applies to this `ssh` as to any, its `LocalForward`,"
@@ -5942,9 +5951,12 @@ class RemoteOnlyMode(unittest.TestCase):
         "While the file is valid the shell starts no local bridge and no Python (no Hermes discovery, no install screen)"
         " and runs no rule 31 peer links: `peers_check`, `peers_add` and `peers_retry` refuse,",
         "It keeps one link to the server, made by rule 31's `peers::connect` with rule 31's fixed `ssh` argv,",
-        "the shell starts no other process for this mode.",
+        "the shell starts no other process for this mode, except rule 68's terminal rows on that server.",
         "The page talks only to that server's omher bridge, through the forwarded loopback port and its token,",
-        "Nothing about this computer is sent to the server beyond what rule 31 already sends:",
+        "Nothing about this computer is sent to the server beyond what rule 31 already sends and what a terminal row on the"
+        " server sends (rule 68):",
+        "TERMINALS and the bottom terminal panel stay this computer's own shells, except a TERMINALS row the person opens on"
+        " the server itself (rule 68).",
         "a saved folder chat from local mode is never resumed there (not by the restart, not by Resume;",
         "no file of this computer is attached (the chat has no +, drop or paste, and the store refuses `chat.attach`);",
         "the oh-my-hermes offer is hidden, `install_engine` refuses, and an install already running when Connect is pressed"
@@ -7001,3 +7013,123 @@ class BotMessagesShowWhatTheBotsDid(unittest.TestCase):
             self.assertIn(event, protocol)
         self.assertNotIn("process_id", protocol)
         self.assertNotIn("bot.reply", self.REMOTE_OPS.read_text(encoding="utf-8"))
+
+
+class TerminalRowOnAnotherComputer(unittest.TestCase):
+    """Rule 68: a TERMINALS row on another computer is the person's own `ssh` with a fixed argv and one constant remote
+    command holding only a checked id, after an `ssh -G` look of that very start; End session is one more fixed argv."""
+
+    APP = ROOT / "apps" / "omher"
+    RULE = (
+        "68. A TERMINALS row can be a terminal on another computer: one the person added under Remote machines (rule 31),"
+        " while omher runs on this computer, or the server of remote-only mode (rule 47), while it runs on that server.",
+        "Settings › Terminal \"Terminals on other computers\" (on by default) turns this off, and then the menu offers none,"
+        " a saved such row comes back paused and is not started (Resume and Restart say why), and nothing else changes.",
+        "with a fixed argv: `ssh -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=5"
+        " -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o ForwardX11=no -o"
+        " PermitLocalCommand=no -o ClearAllForwardings=yes -o Tunnel=no -o RemoteCommand=none -t -x -a [-p <port>] --"
+        " <host> \"sh -c '<script>'\"`,",
+        "`PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux"
+        " >/dev/null 2>&1 || exit 97; exec tmux new-session -A -s omher-<link id>`",
+        "Nothing typed by anyone and nothing a bot says reaches that argv, and the program gets the terminal variables every"
+        " TERMINALS row gets and no other: no account variable, no `OMHER_TERMINAL_LINK`, no `OSC7577_TOKEN`.",
+        "and refuses, naming the setting in one line, when what it prints still has any `LocalForward`, `RemoteForward` or"
+        " `DynamicForward`, a `Tunnel` other than `false`, a `RemoteCommand` other than `none`, `ForwardAgent`, `ForwardX11`"
+        " or `PermitLocalCommand` other than `no`, a `ControlMaster` other than `false`, `ForkAfterAuthentication` other"
+        " than `no`, `SessionType` other than `default` or `StdinNull` other than `no`,",
+        "What remains the person's config's to decide is how `ssh` reaches and logs in to that host (`HostName`, `User`,"
+        " `Port`, `ProxyCommand`, `ProxyJump`, `KnownHostsCommand`, `UserKnownHostsFile`, `IdentityFile`, `Include`,"
+        " `Match exec` and the like,",
+        "When tmux is not on that computer, the script exits with 97 and runs nothing else: the row ends saying tmux is"
+        " needed there and is not started again",
+        "after 1, 2, 4, 8, 16, 32 and then 60 seconds",
+        "and after 10 starts in a row that each ran less than 30 seconds it stops trying and offers Reconnect;",
+        "Closing such a row detaches:",
+        "exec tmux kill-session -t =omher-<link id>`",
+        "a bot's request to type into it (rule 11) gets no card and is refused with the reason `ssh`,",
+        "its paths are not file links (rule 60), its ports are not read (rule 61), the shell runs no foreground look for it,",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.doc = _flat(DOC.read_text(encoding="utf-8"))
+        cls.rs = (SHELL / "rterm.rs").read_text(encoding="utf-8").replace("\r\n", "\n").split("#[cfg(test)]\nmod tests", 1)[0]
+        cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        cls.end = (SHELL / "session_end.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def _fn(self, src: str, sig: str) -> str:
+        return src.split(sig, 1)[1].split("\n}\n", 1)[0]
+
+    def test_the_rule_says_it(self) -> None:
+        for sentence in self.RULE:
+            self.assertIn(_flat(sentence), self.doc)
+
+    def test_the_argv_is_fixed_and_the_id_is_checked_before_use(self) -> None:
+        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 8\] = \[(.*?)\];", self.rs, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', extra), ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "ForwardX11=no",
+                                                          "PermitLocalCommand=no", "ClearAllForwardings=yes", "Tunnel=no", "RemoteCommand=none"])
+        self.assertIn('pub const TMUX_DIRS: &str = "/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin";', self.rs)
+        self.assertIn("pub const NO_TMUX: u32 = 97;", self.rs)
+        self.assertIn('valid_id(id).then(|| format!("PATH=\\"$PATH:{TMUX_DIRS}\\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; exec {tmux}"))',
+                      self._fn(self.rs, "fn script("))
+        self.assertIn('script(id, &format!("tmux new-session -A -s {SESSION_PREFIX}{id}"))', self._fn(self.rs, "pub fn attach_command("))
+        self.assertIn('script(id, &format!("tmux kill-session -t ={SESSION_PREFIX}{id}"))', self._fn(self.rs, "pub fn end_command("))
+        self.assertIn("id.len() == ID_LEN && id.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))", self._fn(self.rs, "pub fn valid_id("))
+        start = self._fn(self.rs, "pub fn start_args(")
+        self.assertIn("if !valid_host(host) || !valid_port(port) {", start)
+        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', start), ["-t", "-x", "-a"])
+        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', self._fn(self.rs, "pub fn end_args(")), ["-T", "-x", "-a"])
+        self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", self._fn(self.rs, "fn options("))
+        for word in ('"-L"', '"-R"', '"-D"', '"-f"', '"-N"', "fs::write", "create_dir", "reqwest"):
+            self.assertNotIn(word, self.rs, word)
+
+    def test_the_look_comes_first_and_refuses_what_would_do_something_else(self) -> None:
+        keys = re.search(r"pub const LOOKED_AT: \[&str; 12\] = \[(.*?)\];", self.rs, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', keys), ["localforward", "remoteforward", "dynamicforward", "tunnel", "forkafterauthentication",
+                                                         "remotecommand", "sessiontype", "stdinnull", "forwardagent", "forwardx11",
+                                                         "permitlocalcommand", "controlmaster"])
+        self.assertIn('std::iter::once("-G".to_string()).chain(start.iter().cloned()).collect()', self._fn(self.rs, "pub fn look_args("))
+        for fn in ("pub fn prepare(", "pub fn end("):
+            body = self._fn(self.rs, fn)
+            self.assertLess(body.index("if !valid_id(id) {"), body.index("target(home, remote_active, on)?"))
+            self.assertLess(body.index("crate::forward::read_config(program, &look_args(&args)"), body.index("config_refusal(&config)"))
+        end = self._fn(self.rs, "pub fn end(")
+        self.assertLess(end.index("config_refusal(&config)"), end.index("run_end(program, &args, wait)"))
+        run = self._fn(self.rs, "fn run_end(")
+        self.assertIn("crate::session_end::may_start()?;", run)
+        self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());", run)
+        self.assertIn("cmd.process_group(0);", run)
+        self.assertEqual(self.rs.count("Command::new("), 1)
+        self.assertIn('("rterm.rs", "run_end", Site::Gated),', self.end)
+        self.assertIn("pub const END_WAIT: Duration = Duration::from_secs(20);", self.rs)
+
+    def test_the_page_sends_only_where_the_link_id_and_a_size(self) -> None:
+        sig = re.search(r"async fn rterm_start\((.*?)\) -> ", self.lib, re.S).group(1)
+        self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"shell", "on", "link", "cols", "rows", "on_data", "on_exit"})
+        body = self._fn(self.lib, "async fn rterm_start(")
+        self.assertIn("rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?", body)
+        self.assertIn("sessions.spawn(argv, &home, None, &[], cols, rows,", body)
+        self.assertNotIn("watch_foreground", body)
+        end = re.search(r"async fn rterm_end\((.*?)\) -> ", self.lib, re.S).group(1)
+        self.assertEqual({p.split(":")[0].strip() for p in end.split(",") if ":" in p}, {"shell", "on", "link"})
+
+    def test_the_page_offers_it_behind_a_switch_and_types_no_bot_prompt_into_it(self) -> None:
+        ui = self.APP / "src"
+        read = lambda p: (ui / p).read_text(encoding="utf-8").replace("\r\n", "\n")  # noqa: E731
+        settings = read("sessions/term/settings.ts")
+        self.assertIn("  remoteTerms: true,\n", settings)
+        self.assertIn("    remoteTerms: bool(o.remoteTerms, d.remoteTerms),\n", settings)
+        host = read("sessions/host.ts")
+        self.assertIn('return invoke<number>("rterm_start", { on, link, cols, rows, onData: data, onExit: exit });', host)
+        self.assertIn('await invoke("rterm_end", { on, link });', host)
+        share = read("sessions/termShare.ts")
+        self.assertIn('if (isRemote(rec)) {\n        note(r.link, r.id, "refused", "ssh");\n        continue;\n      }', share)
+        deliver = read("sessions/termDeliver.ts")
+        self.assertIn('if (bound.agent === RTERM || look.front.agent === RTERM) return { refuse: "other" };', deliver)
+        sessions = read("sessions/sessions.ts")
+        self.assertIn("if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;", sessions)
+        self.assertIn("if (terms.get(id) !== t || t.run !== run || t.held || sessionEnding() || !rec(id)) return;", sessions)
+        rterm = read("sessions/rterm.ts")
+        for line in ("export const HEALTHY_MS = 30_000;", "export const MAX_TRIES = 10;", "export const FIRST_WAIT_MS = 1_000;",
+                     "export const MAX_WAIT_MS = 60_000;", "export const NO_TMUX = 97;", "export const SSH_FAILED = 255;"):
+            self.assertIn(line, rterm)

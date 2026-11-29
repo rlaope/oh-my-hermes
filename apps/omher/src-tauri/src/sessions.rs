@@ -1025,7 +1025,8 @@ impl Sessions {
     }
 
     /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it only through
-    /// [`Sessions::start_agent`], so argv always comes from the allow-list (tests use it directly).
+    /// [`Sessions::start_agent`], so argv always comes from the allow-list, and for a row on another computer through
+    /// rterm.rs's fixed `ssh` argv (`rterm_start`, rule 68); tests use it directly.
     pub(crate) fn spawn<F>(
         &self,
         argv: Vec<OsString>,

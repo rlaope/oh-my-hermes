@@ -52,6 +52,8 @@ import type { Account, AccountCli, AccountGroup } from "../lib/protocol";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { accountForNewSessions } from "../settings/accounts/rules";
 import { CloseToasts } from "./CloseToasts";
+import { askEndRemote, RemoteEndAsk, RemoteTermItems, remoteStateLine } from "./RemoteTerm";
+import { isRemote } from "./rterm";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 
 /** The Accounts CLI a new session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
@@ -510,6 +512,8 @@ function NewSessionMenu({ onClose, trigger, initialFolder }: { onClose: () => vo
             })}
           </div>
         )}
+        {/* a terminal on each connected Remote machine, or on the server (rule 68) */}
+        {ready && <RemoteTermItems onPick={() => close("pick")} />}
         {(parts?.shown ?? []).map(row)}
         {parts && parts.more.length > 0 && (
           <button
@@ -1051,7 +1055,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             index={gi}
             all={all.map((x) => x.cwd)}
             added={isAddedFolder(folders, g.cwd)}
-            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
+            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null && !isRemote(r)).length }}
             flowIds={shut ? members.filter((r) => (r.status === "running" || r.status === "starting") && !isNews(ss.unseen[r.id])).map((r) => r.id) : NO_IDS}
             agentWork={agentWorking(members.filter((r) => r.status === "running" || r.status === "starting").map((r) => agentStateOf(r.id)))}
           />
@@ -1076,6 +1080,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
         </div>
         );
       })}
+      <RemoteEndAsk />
     </nav>
   );
 }
@@ -1387,10 +1392,13 @@ export function rowMenuItems(rec: Pick<SessionRec, "cwd" | "agentSession">): Row
 }
 /** A TERMINALS row's menu: Rename, Reveal, Open in the system terminal, Copy link (its `omher://terminal/…`),
  *  Hand to <bot> (its folder, when a bot of this computer is online: `canHand`), New terminal here, Close. */
-export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId">, canHand = false): RowAction[] {
+export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId"> & Partial<Pick<SessionRec, "agent" | "on">>, canHand = false): RowAction[] {
+  // a row on another computer (rule 68): its folder is this computer's home, so no Reveal, system terminal, Hand or New
+  // terminal here; End session ends its tmux session there
+  if (isRemote({ agent: rec.agent ?? "", on: rec.on })) return ["rename", ...(rec.linkId ? (["link"] as const) : []), "end", "close"];
   return ["rename", ...(rec.cwd ? (["reveal", "terminal"] as const) : []), ...(rec.linkId ? (["link"] as const) : []), ...(rec.cwd && canHand ? (["hand"] as const) : []), "here", "close"];
 }
-export type RowAction = "rename" | "reveal" | "terminal" | "copy" | "link" | "hand" | "here" | "close";
+export type RowAction = "rename" | "reveal" | "terminal" | "copy" | "link" | "hand" | "here" | "end" | "close";
 
 /** \"Show in Finder\" on macOS, \"Show in Explorer\" on Windows, \"Show in file manager\" elsewhere. */
 const revealWord = () => {
@@ -1406,6 +1414,7 @@ const ROW_ACTION_LABEL: Record<RowAction, () => string> = {
   link: () => t("tlink.copy"),
   hand: handLabel,
   here: () => t("term.here"),
+  end: () => t("rterm.end"),
   close: () => t("ss.close"),
 };
 const ROW_ACTION_ID: Record<RowAction, string> = {
@@ -1416,6 +1425,7 @@ const ROW_ACTION_ID: Record<RowAction, string> = {
   link: "session-copy-link",
   hand: "session-hand",
   here: "session-new-here",
+  end: "session-remote-end",
   close: "session-menu-close",
 };
 
@@ -1496,6 +1506,7 @@ function termRowAct(rec: SessionRec, a: RowAction, rename: () => void, close: (r
   else if (a === "terminal") void sx.openTerminal(rec.id);
   else if (a === "link") void sx.copyLink(rec.id);
   else if (a === "here") sx.startTerminal(rec.agent, rec.cwd, rec.shell);
+  else if (a === "end") askEndRemote(rec);
   else if (a === "close") close(rec);
 }
 
@@ -1639,21 +1650,25 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const why = live ? stateLine(agentSt) : "";
   // the folder its shell reports now (OSC 7), when that is not the folder it started in (its group's header)
   const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;
-  const markAgent = termMarkAgent(rec);
+  // a row on another computer (rule 68): the shell mark, no CLI of its own, its connection on line 2
+  const remoteRow = isRemote(rec);
+  const markAgent = remoteRow ? null : termMarkAgent(rec);
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
   // its state's reason ("Limited until 9pm", "Signed out: sign in again", an error) takes the last line's place
   if (why) activity.line = why;
+  const link = remoteRow ? remoteStateLine(rec, now) : "";
+  if (link) activity.line = link;
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
   const [hand, setHand] = useState<{ x: number; y: number } | null>(null);
   // the TCP ports its programs listen on (PortChips.tsx, rule 61): chips on line 2, all of them in its menu
-  const ports = useRowPorts(rec.id, rec.status === "running");
+  const ports = useRowPorts(rec.id, rec.status === "running" && !remoteRow);
   const [stopAsk, setStopAsk] = useState<{ p: TermPort; at: { x: number; y: number } } | null>(null);
   const actions = termItems(rec);
   // Hand to <bot> opens its card at the menu's place (a split card's cells do the same); every other item is the
   // shared row action
-  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : termRowAct(rec, a, () => setEditing(true), onClose));
+  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu) : termRowAct(rec, a, () => setEditing(true), onClose));
   // the row's face: the keyboard goes back to it when its menu or Hand card closes
   const opener = () => wrap.current?.querySelector<HTMLElement>(".ss-open") ?? null;
   const endEdit = (name: string | null | undefined) => {
@@ -1694,7 +1709,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       {/* line 2, muted: the CLI, then what it last printed (else the title it set) */}
       <span className="tr-sub" data-testid="term-meta" title={activity.line || undefined}>
         {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 64) */}
-        {live && <TermOverlapMark id={rec.id} agents={agents} />}
+        {live && !remoteRow && <TermOverlapMark id={rec.id} agents={agents} />}
         <span className="tr-cli">{activity.cli}</span>
         {movedTo && (
           <>
@@ -1731,6 +1746,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       data-agent-state={live && agentSt ? agentSt.state : undefined}
       data-wait={live && agentSt?.wait ? agentSt.wait : undefined}
       data-fg={rec.fgAgent ?? undefined}
+      data-remote={remoteRow ? (rec.remote?.state ?? "idle") : undefined}
+      data-on={remoteRow ? rec.on : undefined}
       onPointerDown={(e) => {
         // a drag onto the open terminal puts this session in a pane there (a press that stays put is a click)
         if (editing || (e.target as Element).closest(".ss-x, [role=menu]")) return;
