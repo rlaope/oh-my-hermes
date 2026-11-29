@@ -109,7 +109,7 @@ export interface SessionHost extends HistoryHost {
    *  Only its link id goes to the shell, which answers once, for a row it took back from its keeper, with the session
    *  id and the size the terminal had; nothing is started. Then it is written, acknowledged, resized and closed as any
    *  terminal; its end comes with no exit code. */
-  keptAttach?(link: string, remote: boolean, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<{ id: number; cols: number; rows: number }>;
+  keptAttach?(link: string, remote: boolean, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<{ id: number; cols: number; rows: number; started?: number }>;
   /** The terminal has drawn `bytes` more of session `id`'s output. The shell stops reading the program while the
    *  page is behind and reads again as these come back, so every message handed to `onData` is acknowledged once,
    *  in order. Never waited for; a session that is gone takes none. */
@@ -252,7 +252,7 @@ export class TauriHost implements SessionHost {
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
-    return invoke<{ id: number; cols: number; rows: number }>("kept_attach", { link, remote, onData: data, onExit: exit });
+    return invoke<{ id: number; cols: number; rows: number; started?: number }>("kept_attach", { link, remote, onData: data, onExit: exit });
   }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string) {
     const { invoke, Channel } = await this.core();
@@ -629,6 +629,8 @@ type MockGlobals = {
   /** e2e: what the program of each kept row printed while omher restarted (rule 69), by link id: the mock shell takes it
    *  back for `window.__OMHER_KEPT__`'s rows only, once, and hands this on first */
   __omherMockKept?: Record<string, string>;
+  /** e2e: when each kept row's program started (ms since the epoch), as the shell reads it from the process table */
+  __omherMockKeptStarted?: Record<string, number>;
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
   __omherMockMissing?: AgentId[];
   /** e2e: folders that no longer exist: a terminal started in one is refused, as the shell refuses it (`not a folder`) */
@@ -1020,7 +1022,7 @@ export class MockHost implements SessionHost {
     setTimeout(() => {
       if (this.live.get(id)?.out === out && meanwhile) out(meanwhile);
     }, 10);
-    return { id, cols: 80, rows: 24 };
+    return { id, cols: 80, rows: 24, ...(this.g.__omherMockKeptStarted?.[link] ? { started: this.g.__omherMockKeptStarted[link] } : {}) };
   }
   async rtermEnd(on: string, link: string) {
     this.log({ op: "rterm.end", on, link });

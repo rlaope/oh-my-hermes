@@ -67,8 +67,8 @@ use std::io::Read;
 use std::time::Duration;
 
 /// The protocol's version: any other on either side is a refusal (the keeper ends what it holds; rows restore as
-/// before). Raised whenever a message or a [`Row`] changes shape.
-pub const VERSION: u32 = 1;
+/// before). Raised whenever a message or a [`Row`] changes shape (2: a row's shell no longer carries its arguments).
+pub const VERSION: u32 = 2;
 /// The one argument that turns the omher binary into the keeper (checked in `main` before Tauri starts).
 pub const KEEPER_FLAG: &str = "--terminal-keeper";
 /// How long the keeper holds the terminals after the hand-over. The new omher takes them at its start-up, a few
@@ -149,7 +149,6 @@ pub struct Row {
 pub struct ShellOf {
     pub path: String,
     pub name: String,
-    pub args: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
@@ -236,7 +235,7 @@ pub fn check_rows(rows: &[Row], out: usize, fds: usize) -> Result<(), String> {
             return Err("a row's variables".into());
         }
         if let Some(s) = &r.shell {
-            if !text_ok(&s.path, 4096) || !text_ok(&s.name, 255) || s.args.len() > 32 || !s.args.iter().all(|a| text_ok(a, 4096)) {
+            if !text_ok(&s.path, 4096) || !text_ok(&s.name, 255) {
                 return Err("a row's shell".into());
             }
         }
@@ -1085,7 +1084,7 @@ mod tests {
         }
         // the wire names are part of the protocol: a rename is a version change
         assert_eq!(serde_json::to_string(&Msg::Got { v: 1 }).unwrap(), r#"{"m":"got","v":1}"#);
-        assert_eq!(VERSION, 1);
+        assert_eq!(VERSION, 2);
     }
 
     #[test]

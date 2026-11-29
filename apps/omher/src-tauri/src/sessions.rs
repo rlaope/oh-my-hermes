@@ -1472,7 +1472,7 @@ impl Sessions {
             let Some(l) = g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst)) else { continue };
             let (Some(pid), Some(fd), Ok(size)) = (l.pid, l.master.as_raw_fd(), l.master.get_size()) else { continue };
             let held = std::mem::take(&mut *l.out.hold.bytes.lock().unwrap());
-            let shell = l.shell.as_ref().map(|s| ShellOf { path: s.path.to_string_lossy().into_owned(), name: s.name.clone(), args: s.args.clone() });
+            let shell = l.shell.as_ref().map(|s| ShellOf { path: s.path.to_string_lossy().into_owned(), name: s.name.clone() });
             let resume = match (&l.resume, &l.resume_token) {
                 (Some(st), Some(token)) => st.key.clone().map(|key| ResumeOf { token: token.clone(), key, run: st.run }),
                 _ => None,
@@ -1552,7 +1552,7 @@ impl Sessions {
             });
         }
         let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(crate::keep::PidKiller(pid));
-        let shell = row.shell.map(|s| Arc::new(crate::fg::ShellProgram { path: PathBuf::from(s.path), name: s.name, args: s.args }));
+        let shell = row.shell.map(|s| Arc::new(crate::fg::ShellProgram { path: PathBuf::from(s.path), name: s.name }));
         self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, shell });
         Ok(id)
     }
