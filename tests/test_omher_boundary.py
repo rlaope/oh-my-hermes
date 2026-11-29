@@ -1188,7 +1188,8 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         self.assertEqual(updates.count(".download("), 1)
         self.assertEqual(updates.count(".install(&"), 2)
         for p in SHELL.glob("*.rs"):
-            if p.name != "updates.rs":
+            # updates_rig.rs is the test rig, compiled into test builds only (test_the_update_rig_is_in_test_builds_only)
+            if p.name not in ("updates.rs", "updates_rig.rs"):
                 src = p.read_text(encoding="utf-8")
                 self.assertNotIn("tauri_plugin_updater::Update", src, p.name)
                 self.assertNotIn(".install_inner", src, p.name)
@@ -1196,6 +1197,33 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         exit_arm = lib[lib.index("if let RunEvent::Exit = event {"):]
         self.assertLess(exit_arm.index("quit_cleanup(handle);"),
                         exit_arm.index("updates.install_at_quit(session_end::ended_by_os());"))
+
+    def test_the_update_rig_is_in_test_builds_only(self) -> None:
+        """Rule 20: the rig that points the updater at a feed and key made in the test exists only in test builds; no
+        production source can change the updater's address or key (no builder override, no variable, no file)."""
+        updates = (SHELL / "updates.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn('#[cfg(all(test, not(windows)))]\n#[path = "updates_rig.rs"]\nmod rig;\n', updates)
+        self.assertEqual(updates.count("updates_rig.rs\""), 1)
+        self.assertGreater(updates.index('#[path = "updates_rig.rs"]'), updates.index("#[cfg(test)]"))
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertNotIn("updates_rig", lib)
+        self.assertIn(".plugin(tauri_plugin_updater::Builder::new().build())", lib)
+        for p in SHELL.glob("*.rs"):
+            if p.name == "updates_rig.rs":
+                continue
+            prod = p.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+            for seam in ("updater_builder", "UpdaterExt", ".endpoints(", ".pubkey(", "dangerous_insecure", "dangerousInsecure",
+                         "tauri::test", "MockRuntime"):
+                self.assertNotIn(seam, prod, f"{p.name}: {seam}")
+        # the one variable updates.rs reads is the AppImage's own path (where the plugin installs), never an address
+        prod = updates.split("#[cfg(test)]", 1)[0]
+        self.assertEqual(re.findall(r'env::var(?:_os)?\("([A-Z_]+)"\)', prod), ["APPIMAGE"])
+        # the mock app and the signing key are dev-dependencies: a production build never has them
+        cargo = (ROOT / "apps" / "omher" / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
+        deps, dev = cargo.split("[dev-dependencies]", 1)
+        self.assertIn('tauri = { version = "2", features = ["tray-icon"] }', deps)
+        self.assertNotIn('"test"', deps)
+        self.assertIn('tauri = { version = "2", features = ["test"] }', dev.split("\n[", 1)[0])
 
 
 class ReportAProblemAndTheInputTrace(unittest.TestCase):
