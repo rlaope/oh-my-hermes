@@ -68,7 +68,8 @@ All notable changes will be documented here.
   program the request was raised for; if that program has gone (the agent quit to its shell, another one started, it
   moved to another conversation) the card says so and nothing is typed. In a Shell row it goes only to the shell's own
   prompt: while `ssh`, `psql`, `python` or any other command runs in front, or has taken the shell's place (`exec ssh
-  host`, `exec tmux`), it is refused, and while omher cannot tell what is there it waits. The prompt is pasted alone,
+  host`, `exec tmux`, `exec sh -c '…'`), it is refused, and while omher cannot tell what is there it waits. A shell with
+  job control turned off runs commands where its prompt is, so omher cannot tell them apart. The prompt is pasted alone,
   and Enter follows as its own keystroke only once the paste shows in the input box (text that was on screen before
   does not count); if it never shows, or the terminal changed in between, Enter is not pressed and the card says the
   prompt was pasted but not submitted. Keys you type between the paste and the Enter wait and follow it, in order;
