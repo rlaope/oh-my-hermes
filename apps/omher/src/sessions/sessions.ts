@@ -1315,6 +1315,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         sent = await host.moveSend(on, r.agentSession, accountOf(r), pty);
       } catch (e) {
         const why = errText(e);
+        // a refusal before the shell stopped it: its program is stopped here as Close stops it (a stopped one is gone)
+        if (t && pty !== null) void t.io.close(pty).catch(() => undefined);
         disposeTerm(id);
         if (rec(id)) patchRec(id, { status: "exited", exitCode: null, error: tr("cmove.failedHere", { why }) });
         return why;
