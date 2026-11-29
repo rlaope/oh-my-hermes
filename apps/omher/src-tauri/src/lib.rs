@@ -34,6 +34,7 @@ mod session_end;
 mod session_files;
 mod sessions;
 mod setup;
+mod shell_init;
 #[cfg(all(test, unix))]
 mod ssh_bench;
 mod tasks;
@@ -421,8 +422,9 @@ async fn session_start(
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
 /// never by the page) in `cwd` when that is an existing folder, else home. The page sends a folder and a size only,
 /// and for a TERMINALS Shell row its shell id and its link id (`OMHER_TERMINAL_LINK`, `sessions::terminal_env`), or
-/// for a bottom-panel pane its record key (`panel` and digits: Program Resume only, no variable); the session is then
-/// written, acknowledged, resized and closed with the `session_*` commands like any other.
+/// for a bottom-panel pane its record key (`panel` and digits: Program Resume only, no variable), and `integrate`, true
+/// while Settings › Terminal › Shell integration is on (`shell_init.rs`, rule 67); the session is then written,
+/// acknowledged, resized and closed with the `session_*` commands like any other.
 #[tauri::command]
 async fn shell_start(
     app: AppHandle,
@@ -432,6 +434,7 @@ async fn shell_start(
     link: Option<String>,
     panel: Option<String>,
     resume: Option<bool>,
+    integrate: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -446,7 +449,7 @@ async fn shell_start(
             (Some(take), Some(key)) if program_resume::supported() => Some(sessions::ShellResume { key: key.to_string(), store: resume_store(&home), take }),
             _ => None,
         };
-        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, &home, cols, rows, move |ev| match ev {
+        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, integrate == Some(true), &home, cols, rows, move |ev| match ev {
             Output::Data(b) => {
                 let _ = on_data.send(InvokeResponseBody::Raw(b));
             }

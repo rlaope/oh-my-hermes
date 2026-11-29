@@ -189,6 +189,37 @@ RULES = (
     "a pending input is kept from the person's queued messages only when it is positively Hermes' own",
     "a person's own message that starts the same way, or any other row with such an id (a cron job's report), stays as"
     " main shows it.",
+    # rule 67: omher's own shell integration for the zsh or bash it starts
+    "Settings › Terminal › Shell integration turns this off (it is on by default); while it is off, and for any shell or"
+    " start named below as getting nothing, the shell starts exactly as rule 11 says.",
+    "The page sends one more value with `shell_start`, `integrate` (true or false), read from that setting each time a"
+    " shell starts, so a change applies to shells started after it.",
+    "It applies only to rule 11's own start of these: on macOS and Linux `[<path>, -l]` of a program whose file is named"
+    " `zsh` or `pwsh`, or `bash` whose program file holds bash's own version string (`@(#)Bash version N.`, read from"
+    " the file, no program run) with N at least 5 while `POSIXLY_CORRECT` is not set; on Windows `[<path>, -NoLogo]` of"
+    " Windows PowerShell (`powershell.exe`) and PowerShell 7 (`pwsh.exe`); fish, cmd, Git Bash, WSL, sh and every"
+    " other shell, macOS's own `/bin/bash` 3.2 included, get nothing.",
+    "fish 4.0 and later send their own OSC 133 marks and OSC 7 by themselves (fish's release notes) and work as rule 11"
+    " says; an older fish sends none and omher adds none, a known gap.",
+    "For PowerShell the argv gets three more arguments at its end, `-NoExit -EncodedCommand <omher's script>` (the"
+    " script's text without its comment lines, as UTF-16LE in base64, so no file is written and no execution policy"
+    " applies), and no variable is set;",
+    "PowerShell counts as the shell at its prompt only while its process's program (`argv[0]` by its real path, as"
+    " pwsh's own login start runs it again) and every argument after it are exactly those omher started it with,"
+    " `-NoExit` among them (`fg.rs` `started_as_omher_did`); the person's own `pwsh -NoExit -Command …`, `-c`, `-File`"
+    " or any other argument still counts as a shell running a command.",
+    "For zsh the argv stays `[<zsh>, -l]`, and the shell gets `ZDOTDIR=~/.omher/shell/zsh` and, when omher's own"
+    " environment holds a `ZDOTDIR`, that value as `OMHER_SHELL_ZDOTDIR`",
+    "For bash the argv becomes `[<bash>, --posix, -l]`, and the shell gets `ENV=~/.omher/shell/bash/bash.bash` and,"
+    " likewise, the person's own `ENV` as `OMHER_SHELL_ENV`;",
+    "So no program started from that shell sees any of these variables, the person's own startup files load as before,"
+    " the same files in the same order, and nothing is written into them or into their folders.",
+    "`C` before a command runs (zsh's `preexec`, bash's `PS0`, PowerShell's `PSConsoleHostReadLine`) with no command"
+    " text,",
+    "the script sends no marks of its own and still reports the folder.",
+    "The scripts read no history, send nothing anywhere, run no program and start nothing.",
+    "and before every shell start compared byte for byte with the built-in text, with owner, mode and type checked and no"
+    " link followed (a compiled `.zshenv.zwc` beside it, which zsh would read instead, is removed);",
     # rule 65: Report a problem and the input trace
     "with `title`, `body` and `labels=omher` in its address, in the system browser through the same opener as a link"
     " (rule 22), only when the person presses Open in browser; omher itself sends nothing.",
@@ -249,7 +280,8 @@ RULES = (
     " omher started it with while its first argument still names that program or a shell (busybox runs whichever"
     " program that argument names), for an interpreter the script it runs, and was told to run no command (`-c`, `-lc`,"
     " `-Cc`, `--command`, `--command=…`) and given no script (an argument after it that is no option: `fish x.fish`,"
-    " `tcsh x.csh`), all read from that process's executable and command line, starting nothing, so a shell that `exec`"
+    " `tcsh x.csh`), rule 67's exact PowerShell start excepted, all read from that process's executable and command"
+    " line, starting nothing, so a shell that `exec`"
     " replaced with `ssh`, `tmux`, `psql` or `sh -c '…; …'` counts as a program other than the shell and one replaced"
     " with `zsh` or `bash` as the shell;",
     # rule 11: the limit of telling a prompt by the foreground group (2026-11-29, second pass A1)
@@ -875,7 +907,12 @@ RULES = (
     "The page sends only the id; the shell (`sessions::terminal_args`) checks it is a UUID, gives `--session-id` to"
     " those six agents only, never sends both, and refuses every other agent or shape.",
     "omher also listens for three escapes a shell or CLI sends by itself, and puts no hook, script or variable into the"
-    " shell for them:",
+    " shell for them except as rule 67 says:",
+    "(Windows: `powershell.exe -NoLogo`, else `%COMSPEC%`; rule 67 adds its own arguments for bash and PowerShell), in a"
+    " pseudo-terminal,",
+    "that is an executable file (`-l`); each only when its file exists, and rule 67 adds its own arguments for bash and"
+    " PowerShell.",
+    "(an argument after it that is no option: `fish x.fish`, `tcsh x.csh`), rule 67's exact PowerShell start excepted,",
     "None of these is kept beyond the open terminal or sent anywhere, and nothing is run, opened or read from the"
     " reported folder.",
     "none of it is sent anywhere, and it is kept only as the terminal history of rule 26.",
@@ -1414,9 +1451,13 @@ class DocPins(unittest.TestCase):
         # the latest event per conversation in ~/.omher/hooks/claude, 0700/0600, 1 KB, 256 files, 24 hours; a supplement
         # to rule 58 that decides only while no newer reading disagrees; macOS and Linux outside an AppImage; Settings ›
         # Terminal turns it off).
+        # 67: rule 67 (shell integration: omher's own fixed script for the zsh or bash it starts, by `ZDOTDIR` or
+        # `--posix` and `ENV`, the person's own value carried in `OMHER_SHELL_*` and put back first; their startup files
+        # as before, the marks after them; OSC 133 and OSC 7 only, none when another integration sends marks; files
+        # under ~/.omher/shell checked before every start; Settings › Terminal turns it off).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 66, len(rules))
+        self.assertTrue(6 <= len(rules) <= 67, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1725,10 +1766,13 @@ class LinkChipsFetchNothing(unittest.TestCase):
             self.assertNotIn(bad, code)
         engine = (UI_SRC / "sessions" / "term" / "engine.ts").read_text(encoding="utf-8")
         self.assertEqual(engine.count("attachMarks(term, el)"), 1)
-        # no hook into the shell: the login shell's argv and env are unchanged
+        # no hook into the shell from sessions.rs: rule 67's integration lives only in shell_init.rs and its two
+        # scripts, and the shell start takes it only while the page's `integrate` (Settings › Terminal) is on
         rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
         for hook in ("133;", "OSC 7", "PROMPT_COMMAND", "precmd", "ZDOTDIR"):
             self.assertNotIn(hook, rs)
+        self.assertEqual(rs.count("crate::shell_init::for_shell(&argv, home)"), 1)
+        self.assertIn("let init = if integrate { crate::shell_init::for_shell(&argv, home) } else { None };", rs)
         # this computer's name comes from the system, never from a program, and the page hands it only to OSC 7
         host = (SHELL / "this_host.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
         self.assertIn("libc::gethostname(", host)
@@ -1739,6 +1783,45 @@ class LinkChipsFetchNothing(unittest.TestCase):
         self.assertIn("fn host_name() -> String {\n    this_host::name()\n}", lib)
         page = (UI_SRC / "terminal" / "host.ts").read_text(encoding="utf-8")
         self.assertEqual(page.count("setThisHost("), 1)
+
+    def test_shell_integration_is_omhers_own_fixed_script_behind_the_switch(self) -> None:
+        # rule 67: the two scripts are built in, written owner-only through a rename and checked before each start;
+        # only zsh and bash, only on unix, only omher's own `[<path>, -l]`; the page reads the switch at each start
+        init = (SHELL / "shell_init.rs").read_text(encoding="utf-8")
+        prod = init.split("#[cfg(test)]", 1)[0]
+        self.assertIn('pub const ZSHENV: &str = include_str!("shell_init/zshenv.zsh");', prod)
+        self.assertIn('pub const BASH: &str = include_str!("shell_init/bash.bash");', prod)
+        self.assertIn('pub const ZDOTDIR_SAVED: &str = "OMHER_SHELL_ZDOTDIR";', prod)
+        self.assertIn('pub const ENV_SAVED: &str = "OMHER_SHELL_ENV";', prod)
+        self.assertIn("pub const BASH_MIN_MAJOR: u32 = 5;", prod)
+        self.assertIn('if argv[1] != "-l" || !p.starts_with(\'/\') {', prod)
+        self.assertIn('if argv[1] != "-NoLogo" || !absolute {', prod)
+        self.assertIn('"powershell.exe" | "pwsh.exe" => Some(Shell::Pwsh),', prod)
+        self.assertIn('argv.extend([OsString::from("-NoExit"), OsString::from("-EncodedCommand"), OsString::from(pwsh_command())]);', prod)
+        self.assertIn('pub const PWSH: &str = include_str!("shell_init/pwsh.ps1");', prod)
+        # fg.rs: PowerShell's command reads as its prompt only by the exact start omher recorded, with -NoExit
+        fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
+        self.assertIn('shell.args.iter().any(|a| a == "-NoExit") && Path::new(exe) == shell.path && named && rest.len() == shell.args.len() && rest.iter().zip(&shell.args).all(|(a, b)| a == b)', fg)
+        self.assertIn('vec![argv[0].clone(), OsString::from("--posix"), argv[1].clone()]', prod)
+        self.assertIn('if env("POSIXLY_CORRECT").is_some() {', prod)
+        self.assertIn(".mode(0o600).custom_flags(libc::O_NOFOLLOW)", prod)
+        self.assertIn("std::fs::rename(&tmp, path)", prod)
+        self.assertIn("got == text.as_bytes()", prod)
+        for bad in ("Command::new", "spawn_command", "TcpStream", "reqwest"):
+            self.assertNotIn(bad, prod)
+        for name in ("zshenv.zsh", "bash.bash"):
+            script = (SHELL / "shell_init" / name).read_text(encoding="utf-8")
+            code = "\n".join(l for l in script.splitlines() if not l.lstrip().startswith("#"))
+            self.assertIn("builtin unset OMHER_SHELL_", code)
+            self.assertIn("']133;'", code)
+            for bad in ("history", "HISTFILE", "curl", "/dev/tcp", "eval", "exec ", "BASH_COMMAND"):
+                self.assertNotIn(bad, code, f"{name}: {bad}")
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("pr, integrate == Some(true), &home,", lib)
+        page = (UI_SRC / "terminal" / "host.ts").read_text(encoding="utf-8")
+        self.assertIn("const integrate = readTermSettings().shellIntegration;", page)
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("  shellIntegration: true,\n", settings)
 
     def test_terminal_pictures_stay_in_the_terminals_memory(self) -> None:
         # rule 11: decoded pictures only in memory, 32 MB per terminal; no Kitty file or shared-memory transfer
@@ -3672,7 +3755,8 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # (A2) the watcher's "cannot tell" goes out apart from `other`, and the delivery waits on it
         self.assertIn("let (other, unsure) = (seen.unwrap_or(true), seen.is_none());", rs)
         self.assertIn('if (unsureNow(bound, look.front)) return { hold: "front" };', deliver)
-        self.assertEqual(rs.count("self.mark_shell(id, argv0.as_ref());"), 2)
+        # the argv each shell was started with is recorded (rule 67: PowerShell's exact start is its prompt)
+        self.assertEqual(rs.count("self.mark_shell(id, &started);"), 2)
         # a shell session's probe reads the command line of whatever is in front, in the watcher and the fresh look
         self.assertIn("w.probe.argv_always = shell.is_some();", rs)
         self.assertIn("probe.argv_always = true;", rs)
@@ -4467,8 +4551,9 @@ class BotThreads(unittest.TestCase):
         self.assertIn("await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link, prog)", sessions)
         lib = (self.APP / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
         self.assertIn("shell_id: Option<String>,", lib)
-        # rule 55: the Shell row starts through the resumable start, which adds the Program Resume key (`pr`) only
-        self.assertIn("sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, &home, cols, rows,", lib)
+        # rule 55: the Shell row starts through the resumable start, which adds the Program Resume key (`pr`) and rule
+        # 67's shell integration switch only
+        self.assertIn("sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, integrate == Some(true), &home, cols, rows,", lib)
         # rule 55: the record key is a checked link id or a checked bottom-panel `panel-<n>`, never other text; the
         # panel key gives the shell no variable (only `link` reaches `terminal_env`)
         self.assertIn("program_resume::resume_key(link.as_deref(), panel.as_deref())", lib)
