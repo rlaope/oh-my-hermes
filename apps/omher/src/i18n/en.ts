@@ -889,7 +889,7 @@ export const en = {
   "term.programResumeHint": "A program in a TERMINALS shell (an editor, an agent) may ask omher to start it again after omher restarts (OSC 7577). It proves it runs in that terminal with a secret only its shell is given; omher keeps its command in ~/.omher/resume, readable only by you, and runs it once, when you press Resume. Not on Windows.",
   "term.shellIntegration": "Shell integration",
   "term.shellIntegrationAlias": "shell integration prompt marks osc 133 osc 7 folder zsh bash powershell exit code",
-  "term.shellIntegrationHint": "omher loads a small script of its own into the zsh, bash or PowerShell it starts, after your own startup files (which it does not change), so the shell marks each prompt, each command's exit code and its folder (OSC 133 and OSC 7). It sends no command text, and adds no marks when your shell already sends its own. Applies to shells started after the change; other shells, and bash older than 5, start as before.",
+  "term.shellIntegrationHint": "omher loads a small script of its own into the zsh, bash or PowerShell it starts, after your own startup files (which it does not change), so the shell marks each prompt, each command's exit code and its folder (OSC 133 and OSC 7). It sends no command text, and adds no marks when your shell already sends its own. Applies to shells started after the change; other shells, and bash older than 5, start as before. It is on by default on macOS and Linux and off on Windows, where it has not yet been shown to work; you can turn it on there.",
   "paste.label": "Confirm paste",
   "paste.title": "Paste {n} lines?",
   "paste.titleOne": "Paste text that ends with a line break?",

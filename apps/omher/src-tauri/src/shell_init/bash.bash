@@ -16,6 +16,18 @@
 # and only reports the folder.
 
 builtin set +o posix
+# What starting in POSIX mode leaves behind that `set +o posix` does not put back, measured against a plain `bash -l`
+# (the real-pty test compares the whole state): the history file and the mail check interval bash picks when the
+# environment gives none (`~/.sh_history` and 600 s instead of `~/.bash_history` and 60 s; one from the environment is
+# exported and stays), and `inherit_errexit`, which POSIX mode turned on (omher starts no bash whose environment sets
+# shell options, so off is the plain value). The history file is read after the startup files, so this one is.
+if [[ ${HISTFILE@a} != *x* ]]; then
+  HISTFILE=~/.bash_history
+fi
+if [[ ${MAILCHECK@a} != *x* ]]; then
+  MAILCHECK=60
+fi
+builtin shopt -u inherit_errexit
 if [ -n "${OMHER_SHELL_ENV+x}" ]; then
   builtin export ENV="$OMHER_SHELL_ENV"
   builtin unset OMHER_SHELL_ENV
