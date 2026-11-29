@@ -487,8 +487,8 @@ RULES = (
     "A chat (`claude -p`) session has no status line and gets no relay. The relay starts none of the app, sends nothing"
     " anywhere and reads no token.",
     "On macOS and on Linux outside an AppImage, a TERMINALS Claude Code whose person has a status line of their own also"
-    " gets `--settings <json>` holding one key, a `statusLine` that runs omher's status line relay (rule 17), and a"
-    " `hooks` key as rule 66 says;",
+    " gets `--settings <json>` holding one key, a `statusLine` that runs omher's status line relay (rule 17), and with"
+    " rule 66's switch on a second one, `hooks`;",
     "Without a status line of their own, and on Windows and inside an AppImage, it gets no `--settings`, except as rule 66"
     " says.",
     "Accounts (Settings › Accounts) are the one exception to rules 4, 10 and 17.",
