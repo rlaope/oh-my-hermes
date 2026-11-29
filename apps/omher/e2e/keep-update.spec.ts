@@ -95,7 +95,7 @@ test("Restart to update names the running TERMINALS rows to keep, and none with 
   }
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("settings-nav-terminal").click();
-  await expect(page.getByTestId("term-keep-update-row")).toContainText("Keep running across updates");
+  await expect(page.getByTestId("term-keep-update-row")).toContainText("Keep running on update");
   const sw = page.getByTestId("term-keep-update");
   await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
   await sw.getByRole("radio", { name: "Off" }).click();

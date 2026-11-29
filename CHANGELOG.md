@@ -19,7 +19,7 @@ All notable changes will be documented here.
   must already be there, and file checkpoints, saved large tool outputs and the to-do list stay here. Nothing on this
   computer is deleted. While it moves, the row says so and Restart starts nothing here; a refusal before the row was
   stopped changes nothing, a failure after it leaves the row here with Restart, and a failure after the copy began says
-  the copy may already have reached that computer. Every reason is worded in your language. Codex is not offered. Settings › Terminal › Continue on other computers
+  the copy may already have reached that computer. Every reason is worded in your language. Codex is not offered. Settings › Terminal › Move to another computer
   turns it off (on by default). (`docs/OMHER-BOUNDARY.md` rule 70; `apps/omher/src-tauri/src/conv_move.rs`,
   `apps/omher/src/sessions/convMove.ts`)
 
@@ -32,7 +32,7 @@ All notable changes will be documented here.
   peer's user checked, a version number) and ends every program it holds and exits when the new omher does not take
   them within 90 seconds, when the hand-back fails or is refused, when you log out or shut down, or when it is told to
   stop. A kept program's exit code is not known afterwards. A quit, a crash, a failed install, Windows and Linux stop
-  terminals as before. Settings › Terminal › Keep running across updates (on by default) turns it off.
+  terminals as before. Settings › Terminal › Keep running on update (on by default) turns it off.
   Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 69;
   `apps/omher/src-tauri/src/keep.rs`)
 
@@ -81,7 +81,7 @@ All notable changes will be documented here.
   it, after asking. Before each start omher checks your ssh config with `ssh -G` and refuses, naming the setting, a
   host whose config would add a forward, a tunnel, a fork or a remote command of its own. tmux must be on that
   computer: without it the row says so and opens nothing. Bots cannot type into such a row, and file links, port
-  chips and agent marks do not apply to it. Settings › Terminal › Terminals on other computers turns it off (on by
+  chips and agent marks do not apply to it. Settings › Terminal › Remote terminals turns it off (on by
   default). (`docs/OMHER-BOUNDARY.md` rule 68; `apps/omher/src-tauri/src/rterm.rs`, `apps/omher/src/sessions/rterm.ts`)
 
 - **omher: Report a problem.** Settings › General, the macOS app menu's Help and the tray menu have Report a

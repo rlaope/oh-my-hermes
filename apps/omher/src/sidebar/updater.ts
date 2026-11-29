@@ -108,7 +108,7 @@ function tauriHost(): UpdateHost {
   };
 }
 
-/** The rows Restart to update keeps running (Settings › Terminal "Keep running across updates", rule 69):
+/** The rows Restart to update keeps running (Settings › Terminal "Keep running on update", rule 69):
  *  each running TERMINALS row's pty id and link id, or none with the switch off. The shell keeps them only on macOS. */
 export async function keepForUpdate(): Promise<[number, string][]> {
   const { getSessions } = await import("../sessions/sessions");

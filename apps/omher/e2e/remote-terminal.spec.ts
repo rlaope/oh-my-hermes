@@ -173,7 +173,7 @@ test("with Settings › Terminal's switch off the menu offers none, and a saved 
   await page.getByTestId(`session-${id}`).locator(".ss-open").click();
   await page.waitForTimeout(500);
   expect(await rterm(page, "rterm.start")).toHaveLength(0);
-  expect((await list(page)).find((r) => r.id === id)?.error).toBe("Terminals on other computers are off in Settings › Terminal.");
+  expect((await list(page)).find((r) => r.id === id)?.error).toBe("Remote terminals are off in Settings › Terminal.");
   await plusMenu(page);
   await expect(page.getByTestId("session-remote")).toHaveCount(0);
 });
@@ -182,11 +182,11 @@ test("the switch is a row of Settings › Terminal, on by default, and search fi
   await open(page);
   await page.keyboard.press(`${(await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control"}+,`);
   await page.getByTestId("settings-search").fill("tmux");
-  await page.getByTestId("settings-result").filter({ hasText: "Terminals on other computers" }).click();
+  await page.getByTestId("settings-result").filter({ hasText: "Remote terminals" }).click();
   await expect(page.getByTestId("settings-page-terminal")).toBeVisible();
   const row = page.getByTestId("term-remote-terms-row");
   await expect(row).toBeInViewport();
-  await expect(row).toContainText("Terminals on other computers");
+  await expect(row).toContainText("Remote terminals");
   await expect(row.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-file-links-row");
   await expect(page.getByTestId("term-remote-terms").locator('[aria-checked="true"], [aria-pressed="true"], .on').first()).toContainText("On");
 });

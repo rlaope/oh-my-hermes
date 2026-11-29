@@ -145,23 +145,58 @@ pub fn with_later(args: &[String]) -> Vec<String> {
     a
 }
 
-/// The `ssh` this computer runs for these rows: the first `ssh` (`ssh.exe` on Windows) in an absolute folder of
-/// `path`, as an absolute path, so the look, the start and End session all run that one file (Rust's own search puts
-/// the application folder and System32 first on Windows, the pseudo-terminal's search `PATH`).
-pub fn find_ssh<X: Fn(&Path) -> bool>(path: Option<&str>, os: crate::bridge::Os, is_program: X) -> Option<std::path::PathBuf> {
-    let (sep, name) = if os == crate::bridge::Os::Windows { (';', "ssh.exe") } else { (':', "ssh") };
+/// The `ssh` this computer runs for these rows, so the look, the start and End session all run that one file (Rust's
+/// own search puts the application folder and System32 first on Windows, the pseudo-terminal's search `PATH`): the
+/// first folder of `path` that is absolute *for `os`* (read from the text, never from the computer the code runs on)
+/// holding a program [`ssh_names`] names, as that full path. Pure apart from `is_program`, so both shapes of input are
+/// tested on every platform.
+pub fn find_ssh<X: Fn(&str) -> bool>(path: Option<&str>, pathext: Option<&str>, os: crate::bridge::Os, is_program: X) -> Option<String> {
+    let windows = os == crate::bridge::Os::Windows;
+    let names = ssh_names(pathext, os);
     path?
-        .split(sep)
-        .map(|d| Path::new(d.trim()))
-        .filter(|d| d.is_absolute())
-        .map(|d| d.join(name))
+        .split(if windows { ';' } else { ':' })
+        .map(str::trim)
+        .filter(|d| absolute_for(d, os))
+        .flat_map(|d| {
+            let d = d.trim_end_matches(if windows { &['\\', '/'][..] } else { &['/'][..] }).to_string();
+            names.iter().map(move |n| if windows { format!("{d}\\{n}") } else { format!("{d}/{n}") }).collect::<Vec<_>>()
+        })
         .find(|p| is_program(p))
+}
+
+/// The file names that start `ssh`: `ssh` on macOS and Linux; on Windows `ssh` with each extension of `PATHEXT` in its
+/// order (`.COM;.EXE` when it is unset), keeping only `.com` and `.exe`: a `.bat` or `.cmd` shim would run through
+/// `cmd.exe`, which reads the remote command's quotes its own way.
+pub fn ssh_names(pathext: Option<&str>, os: crate::bridge::Os) -> Vec<String> {
+    if os != crate::bridge::Os::Windows {
+        return vec!["ssh".into()];
+    }
+    pathext
+        .filter(|v| !v.trim().is_empty())
+        .unwrap_or(".COM;.EXE")
+        .split(';')
+        .map(|e| e.trim().to_ascii_lowercase())
+        .filter(|e| e == ".exe" || e == ".com")
+        .map(|e| format!("ssh{e}"))
+        .collect()
+}
+
+/// A folder written as an absolute one for `os`: `/…` on macOS and Linux; on Windows a drive (`C:\…`, `C:/…`) or a share
+/// (`\\server\share`), never a drive-relative `C:x` or a rooted `\x`.
+fn absolute_for(d: &str, os: crate::bridge::Os) -> bool {
+    if os != crate::bridge::Os::Windows {
+        return d.starts_with('/');
+    }
+    let b = d.as_bytes();
+    (b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')) || d.starts_with("\\\\")
 }
 
 /// [`find_ssh`] on this computer's `PATH`, or why not.
 pub fn ssh_here() -> Result<std::path::PathBuf, String> {
-    let path = std::env::var("PATH").ok();
-    find_ssh(path.as_deref(), crate::bridge::Os::current(), crate::sessions::is_program_file).ok_or_else(|| "ssh is not on this computer".to_string())
+    let (path, pathext) = (std::env::var("PATH").ok(), std::env::var("PATHEXT").ok());
+    find_ssh(path.as_deref(), pathext.as_deref(), crate::bridge::Os::current(), |p| crate::sessions::is_program_file(Path::new(p)))
+        .map(std::path::PathBuf::from)
+        .ok_or_else(|| "ssh is not on this computer".to_string())
 }
 
 pub(crate) fn options(a: &mut Vec<String>) {
@@ -703,22 +738,60 @@ exit 0
 
     #[test]
     fn ssh_is_found_once_on_the_path_as_an_absolute_file() {
+        // the same tests on every platform: absolute is read for the `os` given, never for the computer running them
         use crate::bridge::Os;
-        let has = |set: &'static [&'static str]| move |p: &Path| set.iter().any(|x| Path::new(x) == p);
-        assert_eq!(find_ssh(Some("/opt/x/bin:/usr/bin:/bin"), Os::Unix, has(&["/usr/bin/ssh", "/bin/ssh"])), Some("/usr/bin/ssh".into()));
-        // relative and empty folders are never searched
-        assert_eq!(find_ssh(Some("bin::./x:/usr/bin"), Os::Unix, has(&["bin/ssh", "./x/ssh", "/usr/bin/ssh"])), Some("/usr/bin/ssh".into()));
-        assert_eq!(find_ssh(Some("bin"), Os::Unix, has(&["bin/ssh"])), None);
-        assert_eq!(find_ssh(None, Os::Unix, has(&["/usr/bin/ssh"])), None);
-        // Windows: the PATH order decides, not System32 first; only `ssh.exe`
-        #[cfg(windows)]
-        {
-            let p = "C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\System32\\OpenSSH";
-            assert_eq!(find_ssh(Some(p), Os::Windows, has(&["C:\\Program Files\\Git\\usr\\bin\\ssh.exe", "C:\\Windows\\System32\\OpenSSH\\ssh.exe"])), Some("C:\\Program Files\\Git\\usr\\bin\\ssh.exe".into()));
-        }
-        #[cfg(not(windows))]
-        assert_eq!(find_ssh(Some("/a;/b"), Os::Windows, has(&["/a/ssh", "/b/ssh.exe"])), Some("/b/ssh.exe".into()));
+        let has = |set: &'static [&'static str]| move |p: &str| set.contains(&p);
+        // macOS and Linux: `:` between folders, `ssh`, the first absolute folder that has it
+        assert_eq!(find_ssh(Some("/opt/x/bin:/usr/bin:/bin"), None, Os::Unix, has(&["/usr/bin/ssh", "/bin/ssh"])), Some("/usr/bin/ssh".into()));
+        assert_eq!(find_ssh(Some("bin::./x:/usr/bin/"), None, Os::Unix, has(&["bin/ssh", "./x/ssh", "/usr/bin/ssh"])), Some("/usr/bin/ssh".into()));
+        assert_eq!(find_ssh(Some("bin"), None, Os::Unix, has(&["bin/ssh"])), None);
+        assert_eq!(find_ssh(None, None, Os::Unix, has(&["/usr/bin/ssh"])), None);
+        // a Windows-shaped folder is not absolute on macOS and Linux
+        assert_eq!(find_ssh(Some("C:\\Windows\\System32\\OpenSSH"), None, Os::Unix, has(&["C:\\Windows\\System32\\OpenSSH/ssh"])), None);
+        // Windows: `;` between folders, the PATH order decides (Git's before System32's), `ssh.exe`
+        let path = "C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\System32\\OpenSSH";
+        let both = has(&["C:\\Program Files\\Git\\usr\\bin\\ssh.exe", "C:\\Windows\\System32\\OpenSSH\\ssh.exe"]);
+        assert_eq!(find_ssh(Some(path), None, Os::Windows, both), Some("C:\\Program Files\\Git\\usr\\bin\\ssh.exe".into()));
+        assert_eq!(find_ssh(Some(path), None, Os::Windows, has(&["C:\\Windows\\System32\\OpenSSH\\ssh.exe"])), Some("C:\\Windows\\System32\\OpenSSH\\ssh.exe".into()));
+        // a trailing separator, `/` written in a drive path, and a share are absolute; `C:x`, `\\x` and `x\\y` are not
+        assert_eq!(find_ssh(Some("C:/Tools/;D:\\ssh\\"), None, Os::Windows, has(&["C:/Tools\\ssh.exe"])), Some("C:/Tools\\ssh.exe".into()));
+        assert_eq!(find_ssh(Some("\\\\srv\\tools"), None, Os::Windows, has(&["\\\\srv\\tools\\ssh.exe"])), Some("\\\\srv\\tools\\ssh.exe".into()));
+        assert_eq!(find_ssh(Some("C:x;\\x;x\\y"), None, Os::Windows, has(&["C:x\\ssh.exe", "\\x\\ssh.exe", "x\\y\\ssh.exe"])), None);
+        // a Unix-shaped folder is not absolute on Windows
+        assert_eq!(find_ssh(Some("/usr/bin"), None, Os::Windows, has(&["/usr/bin\\ssh.exe"])), None);
+        // PATHEXT: its order, `.com` and `.exe` only (a `.cmd` or `.bat` shim is never run); `.COM;.EXE` when unset
+        assert_eq!(ssh_names(Some(".CMD;.EXE;.BAT;.COM"), Os::Windows), vec!["ssh.exe", "ssh.com"]);
+        assert_eq!(ssh_names(None, Os::Windows), vec!["ssh.com", "ssh.exe"]);
+        assert_eq!(ssh_names(Some(" "), Os::Windows), vec!["ssh.com", "ssh.exe"]);
+        assert_eq!(ssh_names(Some(".EXE"), Os::Unix), vec!["ssh"]);
+        assert_eq!(find_ssh(Some("C:\\bin"), Some(".BAT;.CMD"), Os::Windows, has(&["C:\\bin\\ssh.cmd", "C:\\bin\\ssh.bat"])), None);
+        assert_eq!(find_ssh(Some("C:\\bin"), Some(".CMD;.EXE"), Os::Windows, has(&["C:\\bin\\ssh.cmd", "C:\\bin\\ssh.exe"])), Some("C:\\bin\\ssh.exe".into()));
     }
+
+    /// On the computer the tests run on: the lookup finds a real program by its absolute path, through this computer's
+    /// own separators (and on Windows `PATHEXT`), as `ssh_here` does.
+    #[test]
+    fn the_lookup_finds_a_real_file_here_by_its_absolute_path() {
+        let os = crate::bridge::Os::current();
+        let dir = std::env::temp_dir().join(format!("omher-rterm-find-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let name = if os == crate::bridge::Os::Windows { "ssh.exe" } else { "ssh" };
+        let file = dir.join(name);
+        std::fs::write(&file, b"").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let sep = if os == crate::bridge::Os::Windows { ";" } else { ":" };
+        let path = format!("relative{sep}{}", dir.display());
+        let got = find_ssh(Some(&path), Some(".COM;.EXE;.BAT;.CMD"), os, |p| crate::sessions::is_program_file(Path::new(p))).unwrap();
+        assert!(Path::new(&got).is_absolute(), "{got}");
+        assert_eq!(std::fs::canonicalize(&got).unwrap(), std::fs::canonicalize(&file).unwrap());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
 
     #[cfg(unix)]
     #[test]
