@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { SessionRec } from "../sessions/agents";
 import type { TermAct } from "../sessions/termActivity";
-import { restartRisks, riskLine, type RiskInput } from "./restartRisk";
+import { keepLine, moveLine, restartRisks, riskLine, type RiskInput } from "./restartRisk";
 
 const T = 1_800_000_000_000;
 const now = T + 60_000;
@@ -64,5 +64,28 @@ describe("what a restart would break", () => {
     expect(riskLine(r.slice(1, 2), i.modeOf)).toBe("Working: a command in web-app/. It comes back with a Resume button.");
     expect(riskLine(r.slice(2), i.modeOf)).toBe("Waiting for you: pi in p/. It comes back with a Resume button.");
     expect(riskLine(r.slice(0, 1), i.modeOf)).toBe("Working: claude in api/. It resumes after the restart.");
+  });
+
+  it("rows the restart keeps running (rule 69) are named apart, as going on, never as at risk", () => {
+    const list = [rec("build", "shell", "/w/api"), rec("c", "claude", "/w/web"), rec("chat", "pi", "/w/p", { view: "chat" })];
+    const acts: Record<string, TermAct> = { build: { fgOther: true }, c: working };
+    const i = input(list, { act: (id) => acts[id] ?? {}, chatTurn: (id) => id === "chat", kept: new Set(["build", "c"]) });
+    const all = restartRisks(i);
+    const atRisk = all.filter((r) => !r.kept);
+    expect(atRisk.map((r) => r.rec.id)).toEqual(["chat"]);
+    expect(riskLine(atRisk, i.modeOf)).toBe("Working: pi in p/. It comes back with a Resume button.");
+    expect(keepLine(all.filter((r) => r.kept))).toBe("Keeps running through the restart: claude in web/ and 1 more.");
+    // nothing kept (the switch off, or not macOS): every one is at risk, and nothing is said to go on
+    const none = restartRisks(input(list, { act: (id) => acts[id] ?? {}, chatTurn: (id) => id === "chat" }));
+    expect(none.filter((r) => !r.kept).map((r) => r.rec.id)).toEqual(["c", "chat", "build"]);
+    expect(keepLine(none.filter((r) => r.kept))).toBe("");
+  });
+
+  it("names a conversation being moved to another computer on its own line, not among the sessions at risk (rule 70)", () => {
+    const list = [rec("m", "claude", "/w/api", { moving: "Mac mini" }), rec("c", "claude", "/w/web")];
+    // the moving row works as far as its terminal shows: it is still not counted as a session at risk
+    expect(who(input(list, { act: (id) => (id === "m" ? working : {}) }))).toEqual([]);
+    expect(moveLine(list)).toBe("A conversation is being moved to Mac mini: the restart cuts it short.");
+    expect(moveLine([rec("c", "claude", "/w/web")])).toBe("");
   });
 });

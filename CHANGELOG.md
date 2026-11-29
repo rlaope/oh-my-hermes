@@ -4,6 +4,86 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: continue a Claude Code conversation on another computer.** A running TERMINALS Claude Code row's menu
+  offers "Continue on another computer…" while a Remote machine is connected. omher first makes sure the row really
+  holds that conversation (the one it started it with, and Claude Code's own list of its sessions), then checks that
+  computer over your own `ssh`, writing nothing (tmux and Claude Code are there, Claude Code has run there, its folders
+  there are your own, the same folder exists at the same path, no copy of the conversation is there yet, and its
+  Claude Code is not older than yours). The dialog says which conversation moves, how large it is, where it goes, that
+  everything in it will be on that computer (what you typed or pasted, and every file, command output, web or MCP
+  result Claude Code read in it, keys or passwords included), and that the row here stops while its file stays here, so
+  continuing it here as well makes two separate conversations. Move waits while Claude Code works or waits for your
+  answer. It stops the row here as Close does, copies the conversation file into that computer's Claude Code folder
+  for the same project (checked there by size and sha256, never overwriting a file there, at most 512 MiB), and opens a
+  terminal row on that computer that runs `claude --resume` in that folder. Only the conversation moves: the project
+  must already be there, and file checkpoints, saved large tool outputs and the to-do list stay here. Nothing on this
+  computer is deleted. While it moves, the row says so and Restart starts nothing here; a refusal before the row was
+  stopped changes nothing, a failure after it leaves the row here with Restart, and a failure after the copy began says
+  the copy may already have reached that computer. Every reason is worded in your language. Codex is not offered. Settings › Terminal › Move to another computer
+  turns it off (on by default). (`docs/OMHER-BOUNDARY.md` rule 70; `apps/omher/src-tauri/src/conv_move.rs`,
+  `apps/omher/src/sessions/convMove.ts`)
+
+- **omher: terminals keep running across Restart to update (macOS).** A build, a dev server or an agent mid-turn in a
+  TERMINALS row is still there, with what it printed meanwhile, when the new omher opens: omher hands each row's
+  terminal (its pseudo-terminal descriptor) to a small keeper, its own binary started before the install, which holds
+  it while omher restarts, buffering at most 1 MiB per row and never typing anything, and the new omher takes them
+  back at start-up and attaches each row to its program; nothing is started, continued or asked about for it. The
+  keeper talks only to this user's omher (a folder only you can enter under `~/.omher/keep/`, a one-time token, the
+  peer's user checked, a version number) and ends every program it holds and exits when the new omher does not take
+  them within 90 seconds, when the hand-back fails or is refused, when you log out or shut down, or when it is told to
+  stop. A kept program's exit code is not known afterwards. A quit, a crash, a failed install, Windows and Linux stop
+  terminals as before. Settings › Terminal › Keep running on update (on by default) turns it off.
+  Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 69;
+  `apps/omher/src-tauri/src/keep.rs`)
+
+- **omher: a link to another computer never shares an ssh connection.** When your own ssh config shares
+  connections (`ControlMaster auto`), omher's link to another computer rode or started that shared connection. With
+  `ControlPersist` it kept running in the background after omher stopped the link or quit, one more forwarded port
+  left listening each time the link came back; without it, your own later `ssh` to that computer ran over omher's
+  link and ended when omher reconnected or quit. omher's `ssh` now turns sharing off for itself (`-o
+  ControlMaster=no -o ControlPath=none`) and logs in on its own each time; the rest of your config applies as before.
+  Measured with a new development bench (`apps/omher/bench/ssh/`) against a throwaway OpenSSH server on this
+  computer's loopback, which also found nothing else worth changing in the link's options. (`docs/OMHER-BOUNDARY.md`
+  rule 31; `apps/omher/src-tauri/src/peers.rs`)
+
+- **omher: a TERMINALS Claude Code says at once when a turn starts, ends or waits for you.** With Settings › Terminal
+  › Claude Code hooks turned on (off by default), on macOS and on Linux outside an AppImage, a Claude Code omher
+  starts gets hooks for five of its own events (a prompt submitted, the turn finished, an approval opened, a sandbox
+  network approval or an MCP question, the session ended) beside your own hooks, which Claude Code's documentation
+  says keep running; `/hooks` in that session shows both. Each runs omher's own binary as a relay that reads only the
+  event's name, the conversation id, a permission request's tool name and a notification's type, keeps the latest
+  event per conversation in `~/.omher/hooks/claude/` (owner-only, 1 KB a file, 256 files, 24 hours), prints nothing,
+  exits 0 and never approves, blocks or changes anything. The row and Needs you then follow the event within one poll
+  instead of waiting for Claude Code's list or transcript to catch up (a finished turn no longer waits 5 seconds to
+  read as done); a newer reading of either that disagrees wins, and with no event (the switch off, an older Claude
+  Code, hooks off by policy, Windows) everything works as before. Codex gets nothing of this. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 66;
+  `apps/omher/src-tauri/src/claude_hooks.rs`)
+
+- **omher: shell integration for zsh, bash and PowerShell.** The zsh, bash or PowerShell omher starts for a
+  TERMINALS Shell row or a bottom-panel shell now marks each prompt and each command's exit code (OSC 133) and reports
+  its folder (OSC 7), so prompt marks, Cmd+Up / Cmd+Down between prompts, the red mark of a failed command, the row's
+  folder and the "shell is ready" check after a restart work without any setup of your own. omher loads a small script
+  of its own after your startup files, which load as before and are never written to: for zsh through `ZDOTDIR`, for
+  bash 5.1 or later through `--posix` and `ENV`, each put back before your own files run (the bash is then the same as
+  a plain login bash, history included), so programs you start see none of it; for PowerShell as `-NoExit -Command`
+  with the script in plain text, wrapping your own prompt. It sends no command text, and adds no marks when your shell
+  or prompt theme already sends its own. Settings › Terminal › Shell integration turns it off (on by default on macOS
+  and Linux, off on Windows until it has been shown to work there) for shells started after the change. fish 4.0 and
+  later send their own marks; other shells and macOS's own `/bin/bash` 3.2 start as before. (`docs/OMHER-BOUNDARY.md`
+  rule 67; `apps/omher/src-tauri/src/shell_init.rs`)
+
+- **omher: a terminal on another computer.** The TERMINALS `+` menu offers "On <computer>" for each connected Remote
+  machine (and, when omher runs on a server, for that server). The row is your own `ssh` there, with your key, inside a
+  tmux session named after the row, so it comes back after a dropped connection, a laptop that slept or an omher
+  restart: a dropped row tries again after 1, 2, 4, 8, 16, 32, then 60 seconds, shows the wait and its count, and stops
+  after 10 short tries with Restart. Close leaves the tmux session running there; End session in the row's menu ends
+  it, after asking. Before each start omher checks your ssh config with `ssh -G` and refuses, naming the setting, a
+  host whose config would add a forward, a tunnel, a fork or a remote command of its own. tmux must be on that
+  computer: without it the row says so and opens nothing. Bots cannot type into such a row, and file links, port
+  chips and agent marks do not apply to it. Settings › Terminal › Remote terminals turns it off (on by
+  default). (`docs/OMHER-BOUNDARY.md` rule 68; `apps/omher/src-tauri/src/rterm.rs`, `apps/omher/src/sessions/rterm.ts`)
+
 - **omher: Report a problem.** Settings › General, the macOS app menu's Help and the tray menu have Report a
   problem, which opens a new issue on the oh-my-hermes repository in your browser with a few facts filled in: omher's
   version, the system's name, version and CPU, the display language, whether omher runs on this computer or on a
@@ -319,8 +399,8 @@ All notable changes will be documented here.
   printed its ready line and died right after was retried every 2 seconds forever, running the remote script each
   time, because any connect started the count again. Now only a link that stayed up 30 seconds does: a link that
   dies sooner waits 8, 16, 32, then 60 seconds, while a healthy link that drops (a wifi blip) is still tried again
-  after 2 seconds. A dead link is noticed in about 15 seconds instead of 45 (`ssh` keepalive every 5 s, three
-  missed). Settings › Remote machines shows how long each link has been up or when it last was (from its drop), the
+  after 2 seconds. A dead link is noticed in about 20 seconds instead of a minute (`ssh` keepalive every 5 s; the
+  fourth that goes unanswered ends the link). Settings › Remote machines shows how long each link has been up or when it last was (from its drop), the
   next try while it waits, and a History of its last eight events (connected, dropped with the reason, retrying in N
   s, stopped), kept in memory only. Connect refuses a computer already in the list under another spelling (any case,
   port 22 written or not, the default user written or not, or an alias whose `~/.ssh/config` `HostName`, `User` and

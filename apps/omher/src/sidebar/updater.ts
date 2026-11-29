@@ -78,7 +78,8 @@ function tauriHost(): UpdateHost {
           await invoke("update_download", { rid: u.rid, onEvent: ch });
         },
         cancel: () => invoke<void>("update_cancel"),
-        install: () => invoke<void>("update_install"),
+        // the TERMINALS rows whose programs go on across the restart (rule 69), named only by pty and link id
+        install: async () => invoke<void>("update_install", { keep: await keepForUpdate() }),
         later: async () => {
           await invoke<boolean>("update_at_quit");
         },
@@ -105,6 +106,13 @@ function tauriHost(): UpdateHost {
       return (await invoke<FailedInstall | null>("update_failed")) ?? null;
     },
   };
+}
+
+/** The rows Restart to update keeps running (Settings › Terminal "Keep running on update", rule 69):
+ *  each running TERMINALS row's pty id and link id, or none with the switch off. The shell keeps them only on macOS. */
+export async function keepForUpdate(): Promise<[number, string][]> {
+  const { getSessions } = await import("../sessions/sessions");
+  return getSessions().keepRows();
 }
 
 /** After asking for the restart, the page waits this long; still here means the restart did not happen. */

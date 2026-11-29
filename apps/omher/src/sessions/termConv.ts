@@ -11,6 +11,7 @@
 // - none: OpenCode, Kimi Code, Cline, oh-my-pi and OmO make their ids themselves and keep them where omher cannot tell
 //   one terminal's from another's, so they come back paused and Resume starts a new conversation.
 import type { AgentId } from "./agents";
+import { RTERM } from "./rterm";
 
 /** TERMINALS agents omher starts under a conversation id it makes (`--session-id`, the shell's `TERM_GIVES_ID`). */
 export const GIVES_ID: readonly AgentId[] = ["claude", "gemini", "qwen", "grok", "copilot", "pi"];
@@ -42,6 +43,7 @@ export function termStart(
  *  (`omh`) is told its row's link (`OMHER_TERMINAL_LINK`, rule 11) and reopens the session it dropped under that
  *  terminal by itself (OMH's auto-resume), so it needs no conversation id. */
 export const TERM_REOPENS: readonly AgentId[] = ["omh"];
-/** Whether a TERMINALS session that was running when omher closed starts again by itself after the restart. */
-export const termComesBack = (s: { agent: AgentId; agentSession?: string }): boolean =>
-  TERM_REOPENS.includes(s.agent) || (!!s.agentSession && TERM_CONTINUES.includes(s.agent));
+/** Whether a TERMINALS session that was running when omher closed starts again by itself after the restart (a row on
+ *  another computer does: the same `ssh` attaches to its tmux session there, rule 68). */
+export const termComesBack = (s: { agent: AgentId; agentSession?: string; on?: string }): boolean =>
+  TERM_REOPENS.includes(s.agent) || (!!s.agentSession && TERM_CONTINUES.includes(s.agent)) || (s.agent === RTERM && !!s.on);

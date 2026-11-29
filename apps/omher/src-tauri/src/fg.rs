@@ -126,7 +126,14 @@ fn real_path(p: &str) -> Option<String> {
 /// Shells by program name: a process that runs one of these is a shell, from whatever folder (`exec zsh` after a
 /// Homebrew install, `exec bash`). Each gives a command it runs its own foreground process group (job control), which
 /// is how its prompt is told from what it runs; elvish has none, so it counts only as the program a session started.
-pub const SHELL_NAMES: [&str; 11] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh", "xonsh"];
+pub const SHELL_NAMES: [&str; 10] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "xonsh"];
+
+/// PowerShell by program name. On macOS and Linux it has no job control: a native program it runs (`vim`, `ssh`,
+/// `sudo`) stays in its foreground process group, and its own in-process work (`Read-Host`) is no process at all, so
+/// its prompt cannot be told from what it runs and it is never "the shell itself" (rule 11, review M2 of wave 4).
+/// Windows tells a shell's front by its child processes, not by this name check, so it is unused there by design.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const NO_JOB_CONTROL: [&str; 2] = ["pwsh", "powershell"];
 
 /// The shell a session started: its real path, and the name it was started by (`argv[0]`'s file name as spawned, which
 /// a multi-call program such as busybox goes by).
@@ -162,7 +169,8 @@ pub fn shell_by_name(name: &str) -> bool {
 /// program `argv[0]` names: `vi` is no shell). A shell told to run a command (`-c`, `-lc`: [`runs_a_command`]) or
 /// given a script is not at its prompt: any argument after the program (after the script, for an interpreter that runs
 /// one) that is no option is taken for a script, whichever shell it is (`fish x.fish`, `tcsh x.csh`, `nu x.nu`), so an
-/// option's value (`zsh -o vi`) reads as one too and fails closed.
+/// option's value (`zsh -o vi`) reads as one too and fails closed. PowerShell ([`NO_JOB_CONTROL`]) never is, whether
+/// the session started it or it took a shell's place.
 pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str], shell: &ShellProgram, real: R) -> bool {
     if argv.iter().skip(1).any(|a| runs_a_command(a)) {
         return false;
@@ -175,7 +183,7 @@ pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str],
         }
         None => (exe.to_string(), argv.get(1..).unwrap_or(&[])),
     };
-    if rest.iter().any(|a| !a.starts_with('-')) {
+    if rest.iter().any(|a| !a.starts_with('-')) || NO_JOB_CONTROL.iter().any(|s| s.eq_ignore_ascii_case(stem(file_name(&program)))) {
         return false;
     }
     if shell_by_name(file_name(&program)) {
@@ -1279,7 +1287,7 @@ mod tests {
             assert!(shell_by_name(name), "{name}");
             assert!(shell_by_name(&format!("-{name}")), "{name}");
         }
-        assert!(shell_by_name("pwsh.exe") && shell_by_name("BASH"));
+        assert!(shell_by_name("BASH") && !shell_by_name("pwsh.exe") && !shell_by_name("-pwsh"));
         assert!(!shell_by_name("shasum") && !shell_by_name("bashful") && !shell_by_name("-") && !shell_by_name(""));
         // Linux: a shell whose file an update replaced
         assert!(is_shell_process("/usr/bin/zsh (deleted)", &["-zsh"], &sp("/usr/bin/zsh", "zsh"), none));

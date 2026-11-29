@@ -6,6 +6,7 @@ mod agent_chat;
 mod app_menu;
 mod appimage;
 mod bridge;
+mod claude_hooks;
 mod claude_usage;
 mod cpu;
 mod custom_agents;
@@ -19,6 +20,7 @@ mod gh_dash;
 mod gh_me;
 mod git_branch;
 mod hermes_auth;
+mod keep;
 mod past_chats;
 mod peers;
 mod ports;
@@ -29,10 +31,15 @@ mod pty_bench;
 mod remote;
 mod report;
 mod run_mark;
+mod rterm;
+mod conv_move;
 mod session_end;
 mod session_files;
 mod sessions;
 mod setup;
+mod shell_init;
+#[cfg(all(test, unix))]
+mod ssh_bench;
 mod tasks;
 mod term_history;
 mod term_import;
@@ -373,7 +380,8 @@ async fn custom_agent_remove(id: String) -> Result<(), String> {
 /// conversation id the page made, `resume` a Claude Code or Codex conversation id to continue, each checked to be a
 /// UUID (`sessions::terminal_args`); `link` is an oh-my-hermes row's link id, which that terminal gets as
 /// `OMHER_TERMINAL_LINK` (`sessions::terminal_env`: `omh` only, 10 lowercase base32 characters); `account` is the
-/// account a session restarted after an app restart ran with (checked by `accounts::session_env_for`). Terminal output
+/// account a session restarted after an app restart ran with (checked by `accounts::session_env_for`); `hooks` is
+/// Settings › Terminal "Claude Code hooks" (rule 66: only a true adds them, `claude_hooks::with_hooks`). Terminal output
 /// goes to `on_data` as raw bytes, the exit code (null after a signal) once to `on_exit`.
 #[tauri::command]
 async fn session_start(
@@ -385,6 +393,7 @@ async fn session_start(
     resume: Option<String>,
     link: Option<String>,
     account: Option<String>,
+    hooks: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -399,7 +408,7 @@ async fn session_start(
         // again after a restart, the one it ran with): its home variable, or nothing ("This computer").
         // chat_start passes the same.
         let account_env = user_home().map(|h| accounts::session_env_for(&h, &agent, account.as_deref())).unwrap_or_default();
-        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, cols, rows, move |ev| match ev {
+        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, hooks == Some(true), cols, rows, move |ev| match ev {
             Output::Data(b) => {
                 let _ = on_data.send(InvokeResponseBody::Raw(b));
             }
@@ -416,8 +425,9 @@ async fn session_start(
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
 /// never by the page) in `cwd` when that is an existing folder, else home. The page sends a folder and a size only,
 /// and for a TERMINALS Shell row its shell id and its link id (`OMHER_TERMINAL_LINK`, `sessions::terminal_env`), or
-/// for a bottom-panel pane its record key (`panel` and digits: Program Resume only, no variable); the session is then
-/// written, acknowledged, resized and closed with the `session_*` commands like any other.
+/// for a bottom-panel pane its record key (`panel` and digits: Program Resume only, no variable), and `integrate`, true
+/// while Settings › Terminal › Shell integration is on (`shell_init.rs`, rule 67); the session is then written,
+/// acknowledged, resized and closed with the `session_*` commands like any other.
 #[tauri::command]
 async fn shell_start(
     app: AppHandle,
@@ -427,6 +437,7 @@ async fn shell_start(
     link: Option<String>,
     panel: Option<String>,
     resume: Option<bool>,
+    integrate: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -441,7 +452,7 @@ async fn shell_start(
             (Some(take), Some(key)) if program_resume::supported() => Some(sessions::ShellResume { key: key.to_string(), store: resume_store(&home), take }),
             _ => None,
         };
-        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, &home, cols, rows, move |ev| match ev {
+        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, integrate == Some(true), &home, cols, rows, move |ev| match ev {
             Output::Data(b) => {
                 let _ = on_data.send(InvokeResponseBody::Raw(b));
             }
@@ -455,6 +466,121 @@ async fn shell_start(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// A TERMINALS row on another computer (rule 68): the person's own `ssh` in a pseudo-terminal, with rterm.rs's fixed
+/// argv after its `ssh -G` look, attaching to or creating the tmux session `omher-<link>` there. The page sends only
+/// where it runs (`on`: a Remote machines id, or `server` in remote-only mode), the row's link id and a size; the host
+/// and port come from omher's own checked files. No foreground watch: nothing omher reads from a local terminal's
+/// program applies to it. Written, acknowledged, resized and closed with the `session_*` commands like any other.
+#[tauri::command]
+async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u16, rows: u16, moved: Option<MovedConv>, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, String> {
+    let sessions = shell.sessions.clone();
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        // one `ssh`, by its absolute path, for the look and the start (rterm::ssh_here)
+        let ssh = rterm::ssh_here()?.into_os_string();
+        // a conversation moved there (rule 70): the same argv, whose tmux runs Claude Code's own resume in its folder
+        let args = match moved {
+            Some(m) => conv_move::prepare(&ssh, &home, remote_active, &on, &link, &m.cwd, &m.conv, rterm::LOOK_WAIT)?,
+            None => rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?,
+        };
+        let argv: Vec<std::ffi::OsString> = std::iter::once(ssh).chain(args.into_iter().map(Into::into)).collect();
+        sessions.spawn(argv, &home, None, &[], cols, rows, move |ev| match ev {
+            Output::Data(b) => {
+                let _ = on_data.send(InvokeResponseBody::Raw(b));
+            }
+            Output::Exit(code) => {
+                let _ = on_exit.send(code);
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// A row's moved conversation (rule 70): its Claude Code id and the folder it runs in there, both checked again by
+/// conv_move.rs before they are put into the remote command.
+#[derive(serde::Deserialize)]
+struct MovedConv {
+    conv: String,
+    cwd: String,
+}
+
+/// Continue on <computer> (rule 70), before the dialog offers Move. The page names the row's running terminal (`pty`)
+/// and the conversation; the shell refuses unless that terminal's Claude Code holds that conversation, by its own
+/// record of how it started it and by Claude Code's own list run now (conv_move.rs `bound`), and reads the file in that
+/// session's own Claude home (its account's, rule 30). Then one read-only `ssh` checks that computer (conv_move.rs
+/// `check`). Writes nothing anywhere and stops nothing.
+#[tauri::command]
+async fn move_check(shell: State<'_, Shell>, on: String, conv: String, pty: u32) -> Result<conv_move::Checked, conv_move::Refusal> {
+    let sessions = shell.sessions.clone();
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        conv_move::started_with(sessions.claude_conv(pty).as_deref(), &conv)?;
+        let seen = sessions.agent_seen(pty, "claude", &home).ok_or_else(|| conv_move::Refusal::new("not_running", "this row's Claude Code is not running here; start it, then move it"))?;
+        let listed = agent_state::list_now(&seen.home, &seen.account_env);
+        conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;
+        // the same `ssh` file, by its absolute path, as a terminal row there (rterm::ssh_here)
+        let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;
+        conv_move::check(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::CHECK_WAIT)
+    })
+    .await
+    .map_err(|e| conv_move::Refusal::from(e.to_string()))?
+}
+
+/// Move, after the person confirmed the dialog (rule 70). The shell decides, failing closed on every "cannot tell":
+/// the row's running terminal (`pty`) must hold the conversation asked for, by this shell's own record of how it
+/// started it and by Claude Code's own list run now (conv_move.rs `bound`); the terminal is then stopped as Close stops
+/// it and waited for, so its file is complete; Claude Code's list, run again, must not show that conversation open
+/// anywhere (`not_open`); then the file is copied and checked there (`send`) from that session's own Claude home.
+/// Nothing here is deleted. A refusal says whether the terminal had been stopped (`stopped`): one before the stop
+/// leaves the row's Claude Code running, and the page says nothing changed.
+#[tauri::command]
+async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) -> Result<conv_move::Sent, conv_move::Refusal> {
+    let sessions = shell.sessions.clone();
+    let remote_active = shell.remote.active();
+    // the stop, recorded as it begins: a task that panics after it still reports the row stopped (conv_move::joined)
+    let stop_begun = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let stop_seen = std::sync::Arc::clone(&stop_begun);
+    let got = tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        let ssh = rterm::ssh_here().map_err(|e| conv_move::Refusal::new("no_ssh", e))?;
+        let seen = sessions.agent_seen(pty, "claude", &home).ok_or_else(|| conv_move::Refusal::new("not_running", "this row's Claude Code is not running here; start it, then move it"))?;
+        let listed = agent_state::list_now(&seen.home, &seen.account_env);
+        conv_move::bound(sessions.claude_conv(pty).as_deref(), &conv, listed.as_deref(), &seen.tree)?;
+        // from here the row's terminal is stopped: every refusal says so
+        let stopped = |mut r: conv_move::Refusal| {
+            r.stopped = true;
+            r
+        };
+        stop_seen.store(true, std::sync::atomic::Ordering::SeqCst);
+        if !sessions.close_wait(pty, conv_move::STOP_WAIT) {
+            return Err(stopped(conv_move::Refusal::new("did_not_stop", "Claude Code here did not stop, so its conversation was not moved")));
+        }
+        let after = agent_state::list_now(&seen.home, &seen.account_env);
+        conv_move::not_open(after.as_deref(), &conv, conv_move::pid_alive).map_err(stopped)?;
+        // and again right before the file is read and once its copy landed: a `claude --resume` of it started in
+        // another terminal meanwhile refuses (before) or is named (after)
+        let not_open_here = || conv_move::not_open(agent_state::list_now(&seen.home, &seen.account_env).as_deref(), &conv, conv_move::pid_alive);
+        conv_move::send(ssh.as_os_str(), &home, remote_active, &on, &seen.home, &conv, conv_move::COPY_WAIT, &not_open_here).map_err(stopped)
+    })
+    .await
+    .map_err(|e| e.to_string());
+    conv_move::joined(got, &stop_begun)
+}
+
+/// "End the session" of a row on another computer, after the person confirmed it: `tmux kill-session` on that row's
+/// session there, through rterm.rs's fixed argv (rule 68). Only `on` and the link id cross from the page. `true`: it
+/// ended; `false`: there was no such session there.
+#[tauri::command]
+async fn rterm_end(shell: State<'_, Shell>, on: String, link: String) -> Result<bool, String> {
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || rterm::end(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &link, rterm::LOOK_WAIT, rterm::END_WAIT))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The shells a TERMINALS Shell row may run (`sessions::shells_available`: fixed candidates whose files exist, the
@@ -507,6 +633,59 @@ struct ShellStarted {
     /// that program's name, escaped, for the row
     #[serde(skip_serializing_if = "Option::is_none")]
     resume_program: Option<String>,
+}
+
+/// A TERMINALS row whose program kept running across Restart to update (rule 69): its session id, the size its
+/// terminal had, and when its program started (ms since the epoch, from the system's process table; none when it could
+/// not be read), so the row's run, which a Claude Code hook record must be newer than (rule 66), is that program's.
+#[derive(serde::Serialize)]
+struct KeptStarted {
+    id: u32,
+    cols: u16,
+    rows: u16,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    started: Option<u64>,
+}
+
+/// Attach the TERMINALS row with link id `link` to the program the keeper held for it across the update (rule 69,
+/// keep.rs): only that id goes out, and only a row this omher took back answers, once; nothing is started. The session
+/// is then written, acknowledged, resized and closed with the `session_*` commands like any other. `remote`: a row on
+/// another computer (rule 68), whose `ssh` gets no foreground look, as at its start.
+#[tauri::command]
+async fn kept_attach(app: AppHandle, shell: State<'_, Shell>, link: String, remote: Option<bool>, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<KeptStarted, String> {
+    #[cfg(target_os = "macos")]
+    {
+        let taken = keep::claim(&link).ok_or("no terminal was kept for that row")?;
+        let (cols, rows) = (taken.row.cols, taken.row.rows);
+        // the row carries it (microseconds since the epoch, read from the process table at the hand-over)
+        let started = u64::try_from(taken.row.start / 1000).ok().filter(|ms| *ms > 0);
+        let store = taken.row.resume.as_ref().and_then(|_| user_home().ok()).map(|h| resume_store(&h));
+        let sessions = shell.sessions.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            sessions
+                .adopt(taken, store, move |ev| match ev {
+                    Output::Data(b) => {
+                        let _ = on_data.send(InvokeResponseBody::Raw(b));
+                    }
+                    Output::Exit(code) => {
+                        let _ = on_exit.send(code);
+                    }
+                })
+                .inspect(|id| {
+                    if remote != Some(true) {
+                        watch_foreground(&sessions, &app, *id)
+                    }
+                })
+                .map(|id| KeptStarted { id, cols, rows, started })
+        })
+        .await
+        .map_err(|e| e.to_string())?
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (app, shell, link, remote, on_data, on_exit);
+        Err("no terminal was kept for that row".into())
+    }
 }
 
 /// Program Resume's record store (`~/.omher/resume`), opened on first use: with Settings › Terminal's toggle off
@@ -1296,6 +1475,12 @@ pub fn resume_exec(args: &[std::ffi::OsString]) -> Option<i32> {
     program_resume::resume_exec(args, user_home().ok())
 }
 
+/// `omher --terminal-keeper` (rule 69, keep.rs): the keeper Restart to update starts to hold the TERMINALS programs
+/// while omher restarts. No app start-up happens.
+pub fn terminal_keeper(args: &[std::ffi::OsString]) -> Option<i32> {
+    keep::keeper_main(args)
+}
+
 /// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
 /// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
 pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
@@ -1303,6 +1488,16 @@ pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
         return None;
     }
     Some(claude_usage::relay_main(args))
+}
+
+/// `omher --claude-hook-relay` (a TERMINALS Claude Code's hooks, `claude_hooks.rs`, rule 66): keeps the event's name,
+/// the conversation id, a permission request's tool name and the time, prints nothing and exits 0. No app start-up
+/// happens.
+pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
+    if args.get(1)?.to_str()? != claude_hooks::HOOK_FLAG {
+        return None;
+    }
+    Some(claude_hooks::relay_main())
 }
 
 pub fn run() {
@@ -1374,6 +1569,10 @@ pub fn run() {
             session_start,
             shell_start,
             shells_available,
+            rterm_start,
+            rterm_end,
+            move_check,
+            move_send,
             session_write,
             session_ack,
             session_resize,
@@ -1441,6 +1640,7 @@ pub fn run() {
             power_busy,
             window_prefs,
             term_link::term_link_take,
+            kept_attach,
             disk::disk_watch,
             cpu::cpu_watch,
             updates::update_download,
@@ -1455,8 +1655,24 @@ pub fn run() {
             session_end::session_end_saved
         ])
         .setup(|app| {
+            // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
+            // which can come after this start, so the lock is waited for (at most keep::LOCK_WAIT) before it is taken
+            #[cfg(target_os = "macos")]
+            if let Ok(home) = user_home() {
+                if keep::token_waiting(&home) {
+                    run_mark::wait_free(&home, keep::LOCK_WAIT);
+                }
+            }
             // whether the last run ended cleanly, before the window whose page is told (run_mark.rs)
             run_mark::launched(user_home().ok());
+            // the TERMINALS programs a keeper held across Restart to update, taken back before the window whose page
+            // attaches them (keep.rs, rule 69); only by the omher that holds the run lock
+            #[cfg(target_os = "macos")]
+            if run_mark::holds_lock() {
+                if let Ok(home) = user_home() {
+                    keep::take_back(&home);
+                }
+            }
             // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
             window_state::make_main(app.handle(), user_home().ok())?;
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
@@ -1549,6 +1765,11 @@ pub fn run() {
         }
         // a quit: the page saves first (tray Quit) and nothing new starts from here on (session_end.rs)
         if let RunEvent::ExitRequested { code, api, .. } = &event {
+            // the relaunch after Restart to update: kept terminals go to their keeper at the exit (keep.rs, rule 69)
+            #[cfg(target_os = "macos")]
+            if *code == Some(tauri::RESTART_EXIT_CODE) {
+                keep::restart_requested();
+            }
             if session_end::exit_requested(handle, *code) {
                 api.prevent_exit();
             }
@@ -1573,6 +1794,12 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
         power.quit();
     }
     if let Some(shell) = handle.try_state::<Shell>() {
+        // Restart to update with terminals kept (rule 69): the rows the keeper takes are not stopped; everything else
+        // stops below as at every quit
+        #[cfg(target_os = "macos")]
+        if let Some((mut keeper, rows)) = keep::take_armed() {
+            shell.sessions.hand_over(&mut keeper, &rows);
+        }
         shell.sessions.close_all();
         shell.chats.close_all();
         shell.logins.cancel_all();

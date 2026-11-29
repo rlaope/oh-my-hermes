@@ -16,6 +16,10 @@ describe("parse133", () => {
     expect(parse133("A;k=i;cl=m")).toEqual({ kind: "A", exit: null });
     expect(parse133("D;x")).toEqual({ kind: "D", exit: null });
     expect(parse133("D;99999999999")).toEqual({ kind: "D", exit: null });
+    // fish 4.0.1 and later send the command line with `C` (its own integration; omher's sends none): only the
+    // letter is read, and the text is not kept or passed on
+    expect(parse133("C;cmdline_url=ssh%20host")).toEqual({ kind: "C", exit: null });
+    expect(parse133("C;ssh host; echo")).toEqual({ kind: "C", exit: null });
   });
   it("reads nothing from another letter or an empty mark", () => {
     expect(parse133("")).toBeNull();

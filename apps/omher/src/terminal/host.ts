@@ -5,6 +5,7 @@
 
 import { mockPtyOut, nextMockPty } from "../sessions/fg";
 import { setThisHost } from "../sessions/term/engine-marks";
+import { readTermSettings } from "../sessions/term/settings";
 
 export interface ShellStarted {
   id: number;
@@ -93,7 +94,9 @@ class TauriShellHost implements ShellHost {
     exit.onmessage = (c) => onExit(c);
     await learnThisHost();
     const key = link || panel;
-    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, link: link || null, panel: (!link && panel) || null, resume: key && resume !== undefined ? resume : null, cols, rows, onData: data, onExit: exit });
+    // shell integration (rule 67): read as the shell starts, so a change applies to shells started after it
+    const integrate = readTermSettings().shellIntegration;
+    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, link: link || null, panel: (!link && panel) || null, resume: key && resume !== undefined ? resume : null, integrate, cols, rows, onData: data, onExit: exit });
   }
   async resumeRecords(keep: string[]) {
     const { invoke } = await this.core();

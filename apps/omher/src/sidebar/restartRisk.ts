@@ -14,7 +14,11 @@
 //   agent CLI (an agent CLI stays in front even while idle, so it counts only by the cases above), or it prints as
 //   work does. This is how a `cargo build` in a plain shell is named.
 //
-// Bot chats are not named: their turns run in the bot's own Hermes, which an omher restart does not stop.
+// Bot chats are not named: their turns run in the bot's own Hermes, which an omher restart does not stop. Nor, as at
+// risk, are the TERMINALS rows Restart to update keeps running (rule 69: Settings › Terminal "Keep running across
+// updates", macOS): the prompt names them apart, as going on through the restart (`keepLine`), so what it warns about
+// is only what the restart will interrupt. A conversation being moved to another computer (rule 70) is named on a line
+// of its own (`moveLine`): the restart cuts the move short, and its row is not counted among the sessions at risk.
 import { t, type Key } from "../i18n";
 import { folderName, isShell, termCli, type AgentMode, type SessionRec } from "../sessions/agents";
 import { flowing, type TermAct } from "../sessions/termActivity";
@@ -29,6 +33,8 @@ const ORDER: RiskWhy[] = ["working", "command", "waiting", "background"];
 export interface Risk {
   rec: SessionRec;
   why: RiskWhy;
+  /** its program keeps running across the restart (rule 69): named apart, never as at risk */
+  kept?: true;
 }
 
 export interface RiskInput {
@@ -43,6 +49,8 @@ export interface RiskInput {
   waiting: ReadonlySet<string>;
   /** a terminal's Claude Code or Codex says it works (agentState.ts), output or not */
   agentWorking?: (id: string) => boolean;
+  /** the rows whose programs the restart keeps running (sessions.ts `keepIds`, rule 69) */
+  kept?: ReadonlySet<string>;
   now: number;
 }
 
@@ -51,6 +59,7 @@ export function restartRisks(i: RiskInput): Risk[] {
   const out: Risk[] = [];
   for (const rec of i.list) {
     if (rec.status !== "running" && rec.status !== "starting") continue;
+    if (rec.moving) continue; // named by `moveLine`
     const mode = i.modeOf(rec);
     if (mode !== "terminal" && mode !== "chat") continue;
     const a = i.act(rec.id);
@@ -61,7 +70,7 @@ export function restartRisks(i: RiskInput): Risk[] {
     else if (mode === "terminal" ? flowing(a, i.now) || !!i.agentWorking?.(rec.id) : i.chatTurn(rec.id)) why = "working";
     if (!why && i.waiting.has(rec.id)) why = "waiting";
     if (!why && (rec.background ?? 0) > 0) why = "background";
-    if (why) out.push({ rec, why });
+    if (why) out.push(i.kept?.has(rec.id) ? { rec, why, kept: true } : { rec, why });
   }
   return out.sort((x, y) => ORDER.indexOf(x.why) - ORDER.indexOf(y.why));
 }
@@ -70,6 +79,20 @@ export function restartRisks(i: RiskInput): Risk[] {
 export function riskName(r: Risk): string {
   const what = r.why === "command" ? t("update.riskCommand") : termCli(r.rec);
   return t("update.riskIn", { what, folder: folderName(r.rec.cwd) });
+}
+
+/** The prompt's line for what goes on through the restart (rows rule 69 keeps): "" when none. */
+export function keepLine(kept: readonly Risk[]): string {
+  if (!kept.length) return "";
+  const what = riskName(kept[0]!);
+  return kept.length === 1 ? t("update.keeps", { what }) : t("update.keepsN", { what, n: kept.length - 1 });
+}
+
+/** The prompt's line for a conversation being moved to another computer (rule 70: one at a time): the restart cuts it
+ *  short. "" when none moves. */
+export function moveLine(list: readonly SessionRec[]): string {
+  const m = list.find((r) => r.moving);
+  return m ? t("update.moving", { computer: m.moving! }) : "";
 }
 
 /** The line's start for one named session, and for one and more. */

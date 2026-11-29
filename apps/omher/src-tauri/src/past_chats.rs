@@ -232,12 +232,12 @@ fn head_lines(path: &Path, max: usize, done: &dyn Fn(&[Value]) -> bool) -> Vec<V
 }
 
 /// The head of a file: [`head_lines`] read to its line cap.
-fn head(path: &Path) -> Vec<Value> {
+pub(crate) fn head(path: &Path) -> Vec<Value> {
     head_lines(path, HEAD_LINES, &|_| false)
 }
 
 /// The folder a Claude Code transcript ran in, from its own first [`CWD_LINES`] lines.
-fn claude_cwd(lines: &[Value]) -> Option<&str> {
+pub(crate) fn claude_cwd(lines: &[Value]) -> Option<&str> {
     lines.iter().take(CWD_LINES).map(|o| s(o, "cwd")).find(|c| !c.is_empty())
 }
 
@@ -262,7 +262,7 @@ fn last_said(path: &Path, agent: &str) -> Option<PastMsg> {
 }
 
 /// All of a file when small, else its last [`TAIL`] bytes: where its latest title is.
-fn last_part(path: &Path) -> Vec<Value> {
+pub(crate) fn last_part(path: &Path) -> Vec<Value> {
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
     lines_in(path, size.saturating_sub(TAIL), TAIL)
 }

@@ -606,9 +606,22 @@ pub fn plain_check(proxy: bool, headers: usize, target: &str, os: &str) -> bool 
 /// and says why; on Windows every pty and the bridge are already stopped by then, so the shell leaves the failure
 /// record and starts omher again on the version it has (`after_failed_install`), also when the install's own task
 /// failed.
+///
+/// `keep` (Settings › Terminal "Keep running across updates", rule 69): the TERMINALS rows whose programs
+/// go on across the restart, each a session id and its row's link id. On macOS a keeper is started first, from this
+/// app before the install swaps it, and those rows' output is held for it before the page saves (keep.rs); the exit
+/// that relaunches omher hands them over. A failed install calls that off: their output goes back to the page and the
+/// keeper exits holding nothing. Elsewhere, or with none named, nothing of this happens.
 #[tauri::command]
-pub async fn update_install(app: AppHandle, updates: State<'_, Updates>) -> Result<(), String> {
+pub async fn update_install(app: AppHandle, updates: State<'_, Updates>, keep: Option<Vec<(u32, String)>>) -> Result<(), String> {
     let held = updates.stash.take().ok_or("no downloaded update")?;
+    let keeping = match keep.filter(|k| !k.is_empty() && crate::keep::supported()) {
+        Some(rows) => {
+            let app = app.clone();
+            tauri::async_runtime::spawn_blocking(move || keep_prepare(&app, rows)).await.unwrap_or(None)
+        }
+        None => None,
+    };
     let ask = app.clone();
     if !tauri::async_runtime::spawn_blocking(move || crate::session_end::quit_and_save(&ask)).await.unwrap_or(false) {
         eprintln!("omher: the page did not save within the wait before the update");
@@ -626,10 +639,14 @@ pub async fn update_install(app: AppHandle, updates: State<'_, Updates>) -> Resu
     .await;
     // what failed, and the bytes back when the install gave them back (a task that panicked lost them)
     let (back, code, message) = match joined {
-        Ok(Ok(())) => return Ok(()),
+        Ok(Ok(())) => {
+            keep_arm(keeping);
+            return Ok(());
+        }
         Ok(Err((held, e))) => (Some(held), code_of(&e), e.to_string()),
         Err(e) => (None, "other", e.to_string()),
     };
+    keep_call_off(&app, keeping);
     match after_failed_install(stopped) {
         AfterFail::Retry => {
             crate::session_end::quit_called_off(&app);
@@ -645,6 +662,61 @@ pub async fn update_install(app: AppHandle, updates: State<'_, Updates>) -> Resu
             app.restart()
         }
     }
+}
+
+/// A keeper started for this Restart to update and the rows held for it (rule 69).
+#[cfg(target_os = "macos")]
+type Keeping = (crate::keep::Keeper, Vec<(u32, String)>, Vec<u32>);
+#[cfg(not(target_os = "macos"))]
+type Keeping = ();
+
+/// Start the keeper from this binary and hold the named rows' output for it (keep.rs). `None` when the rows are out
+/// of shape, no keeper can start (another one holds terminals, the home folder is unknown) or no row could be held:
+/// then the restart stops every terminal as before.
+#[cfg(target_os = "macos")]
+fn keep_prepare(app: &AppHandle, rows: Vec<(u32, String)>) -> Option<Keeping> {
+    if rows.len() > crate::keep::ROWS_MAX || rows.iter().any(|(_, l)| !crate::term_link::is_link_id(l)) {
+        return None;
+    }
+    let home = crate::user_home().ok()?;
+    let exe = crate::keep::this_exe()?;
+    let keeper = crate::keep::Keeper::start(&exe, &home).map_err(|e| eprintln!("omher: no keeper for the terminals: {e}")).ok()?;
+    let sessions = app.try_state::<crate::Shell>()?.sessions.clone();
+    let ids: Vec<u32> = rows.iter().map(|(id, _)| *id).collect();
+    let held = sessions.hold(&ids, std::time::Duration::from_millis(500));
+    if held.is_empty() {
+        return None;
+    }
+    let rows = rows.into_iter().filter(|(id, _)| held.contains(id)).collect();
+    Some((keeper, rows, held))
+}
+
+#[cfg(not(target_os = "macos"))]
+fn keep_prepare(_app: &AppHandle, _rows: Vec<(u32, String)>) -> Option<Keeping> {
+    None
+}
+
+/// The install went through: the relaunch's exit hands the held rows to the keeper.
+fn keep_arm(keeping: Option<Keeping>) {
+    #[cfg(target_os = "macos")]
+    if let Some((keeper, rows, _)) = keeping {
+        crate::keep::arm(keeper, rows);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = keeping;
+}
+
+/// The install failed: the held rows go back to the page and the keeper exits holding nothing.
+fn keep_call_off(app: &AppHandle, keeping: Option<Keeping>) {
+    #[cfg(target_os = "macos")]
+    if let Some((keeper, _, held)) = keeping {
+        if let Some(shell) = app.try_state::<crate::Shell>() {
+            shell.sessions.unhold(&held);
+        }
+        drop(keeper);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = (app, keeping);
 }
 
 #[derive(Debug, PartialEq, Eq)]

@@ -145,5 +145,7 @@ test("Settings search finds \"Open file paths\" under Terminal › More, with th
   // the heading of the group the row is in: the group's own heading is the nearest one before it
   const heading = row.locator("xpath=ancestor::div[contains(concat(' ', @class, ' '), ' st-grp ')][1]/preceding-sibling::div[contains(concat(' ', @class, ' '), ' st-gh ')][1]");
   await expect(heading).toHaveText("More");
-  await expect(row.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-overlap-row");
+  // the rows about agents stand together before it: the same-file warning, then Claude Code hooks (rule 66)
+  await expect(row.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-claude-hooks-row");
+  await expect(row.locator("xpath=preceding-sibling::*[2]")).toHaveAttribute("data-testid", "term-overlap-row");
 });

@@ -15,6 +15,7 @@ import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } 
 import { onEndSave, sessionEnding } from "./sessionEnd";
 import { ASK_KEY, askAtBoot, parseAsk, readLastEnd } from "./lastEnd";
 import { heldSaved, onAskChange, startAsk } from "./restoreAsk";
+import { isKept } from "../sessions/kept";
 
 const DEBOUNCE_MS = 400;
 
@@ -81,6 +82,8 @@ function snapshot(): ResumeSnap {
         ...(r.mode ? { mode: r.mode } : {}),
         ...(r.effort ? { effort: r.effort } : {}),
         ...(r.shell ? { shell: r.shell } : {}),
+        // a row on another computer: where it runs (rule 68)
+        ...(r.on ? { on: r.on, ...(r.onLabel ? { onLabel: r.onLabel } : {}), ...(r.moved ? { moved: r.moved } : {}) } : {}),
         // a Shell row's foreground Claude Code, Codex or oh-my-hermes, and its conversation, come back with it (one put
         // back by the last restart keeps what it was put back with until that CLI is in front again)
         ...(isShell(r.agent) && isFgCli(r.fgAgent)
@@ -147,7 +150,8 @@ export function bootResume(): void {
     // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)
     const ask = askAtBoot(readLastEnd(), readAsk());
     // only the TERMINALS rows it lists wait for the answer; everything else comes back now, as at a clean start
-    const held = ask ? startAsk(ask, previous.sessions) : null;
+    // a row whose program kept running across Restart to update (rule 69) is attached, never asked about
+    const held = ask ? startAsk(ask, previous.sessions.filter((s) => !isKept(s.linkId))) : null;
     getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);
   } else {
     getSessions().restore([]);

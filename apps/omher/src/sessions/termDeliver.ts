@@ -60,6 +60,8 @@ export type Withheld = "no_echo" | "input" | "dialog" | "changed" | "closed" | "
 
 /** A Shell row's own program (agents.ts `SHELL`). */
 const SHELL = "shell";
+/** A row on another computer (rterm.ts `RTERM`, rule 68). */
+const RTERM = "@ssh";
 
 /** The program in front of a terminal: what a request is bound to. */
 export interface Front {
@@ -154,6 +156,8 @@ export const multiLine = (prompt: string) => prompt.includes("\n");
 /** The ready check: why the prompt cannot be typed now, or null. `taking`: the previous delivery is still being taken;
  *  `force`: Send now. */
 export function check(look: Look, bound: Front, prompt: string, o: { now: number; taking: boolean; force: boolean }): { hold?: Hold; refuse?: Refusal } | null {
+  // a row on another computer: `ssh` is in front, and what runs behind it cannot be seen (rule 68)
+  if (bound.agent === RTERM || look.front.agent === RTERM) return { refuse: "other" };
   if (!look.running) return { hold: "closed" };
   if (changed(bound, look.front)) return { refuse: "changed" };
   if (otherInFront(bound, look.front)) return { refuse: "other" };

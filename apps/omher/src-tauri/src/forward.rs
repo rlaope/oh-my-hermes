@@ -3,7 +3,7 @@
 //! A bot on another computer (rule 31) answers with `http://localhost:5173/` for a server it started there; clicked
 //! here, that address is this computer's. After the person's Open on the page's confirmation, the shell starts one
 //! `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<port>` to that computer ([`forward_args`]: the peer link's fixed options,
-//! a few more that keep the forward its own connection, fixed argv, no shell), waits until `<local>` takes a
+//! which keep the forward its own connection, a few more, fixed argv, no shell), waits until `<local>` takes a
 //! connection, checks once that something answers there, and opens the same link with `localhost:<local>` through the
 //! system opener. omher itself sends nothing through the forward; the browser does.
 //!
@@ -38,10 +38,11 @@ use crate::peers::{Peer, SSH_OPTIONS};
 
 /// The lowest port a link may name: below it are the system's own services, never a bot's dev server.
 pub const MIN_PORT: u16 = 1024;
-/// Options added to the peer link's own ([`SSH_OPTIONS`]): never ride on (or become) a shared master connection, whose
-/// forward would outlive this `ssh`; no agent forwarding; no `LocalCommand` from the person's config.
-/// `GatewayPorts=no`: a forward's local end never listens beyond the address it names.
-pub const EXTRA_OPTIONS: [&str; 5] = ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"];
+/// Options added to the peer link's own ([`SSH_OPTIONS`], which already turn connection sharing off, so a forward never
+/// rides on or becomes a shared master connection whose forward would outlive this `ssh`): no agent forwarding; no
+/// `LocalCommand` from the person's config. `GatewayPorts=no`: a forward's local end never listens beyond the address
+/// it names.
+pub const EXTRA_OPTIONS: [&str; 3] = ["ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"];
 /// How long the local end may take to accept a connection (ssh's own `ConnectTimeout=10` reports first).
 pub const READY_WAIT: Duration = Duration::from_secs(12);
 /// How long the one check connection waits to see the other end close it.
@@ -265,14 +266,21 @@ fn v6_usable() -> bool {
 /// The link's own port when it is free here on both loopbacks, else one the system hands out that is. Never a port
 /// something here already listens on: that could be another service of this computer's.
 pub fn pick_local(want: u16) -> Result<u16, String> {
+    let handed_out = || {
+        TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).and_then(|l| l.local_addr()).map(|a| a.port()).map_err(|e| format!("no free port on this computer: {e}"))
+    };
+    choose_local(want, free_v4, free_v6, handed_out)
+}
+
+/// [`pick_local`]'s choice, with how a port is looked at passed in (the tests give it ports they hold or name): `want`
+/// when it is free on both loopbacks, else the first of at most 8 ports `handed_out` gives (a port the system hands out
+/// on `127.0.0.1`) that is free on `::1` too.
+fn choose_local(want: u16, free_v4: impl Fn(u16) -> bool, free_v6: impl Fn(u16) -> bool, mut handed_out: impl FnMut() -> Result<u16, String>) -> Result<u16, String> {
     if free_v4(want) && free_v6(want) {
         return Ok(want);
     }
     for _ in 0..8 {
-        let p = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
-            .and_then(|l| l.local_addr())
-            .map(|a| a.port())
-            .map_err(|e| format!("no free port on this computer: {e}"))?;
+        let p = handed_out()?;
         if free_v6(p) {
             return Ok(p);
         }
@@ -306,8 +314,8 @@ fn spawn_forward(program: &OsStr, args: &[String]) -> std::io::Result<Child> {
 
 /// The ONE place `ssh -G` is started: what the person's ssh config holds for the host, before a forward. Its own
 /// process group, stdin null, at most `wait`, at most [`CONFIG_MAX`] of its output kept. A failure, a timeout or a
-/// non-zero exit is an `Err` with one line: the forward is refused.
-fn read_config(program: &OsStr, args: &[String], wait: Duration) -> Result<String, String> {
+/// non-zero exit is an `Err` with one line: the forward is refused. rterm.rs's look (rule 68) runs through it too.
+pub(crate) fn read_config(program: &OsStr, args: &[String], wait: Duration) -> Result<String, String> {
     crate::session_end::may_start()?; // nothing new starts while omher is quitting
     let mut cmd = Command::new(program);
     cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -680,6 +688,9 @@ impl Forwards {
     #[cfg(test)]
     fn set_program(&self, p: &std::path::Path) {
         *self.program.lock().unwrap() = p.as_os_str().to_owned();
+        // a stand-in that answers gets a wait a loaded machine meets; the one test about the look timing out shortens
+        // it again for a stand-in that blocks for certain
+        self.config_wait.store(60_000, Ordering::SeqCst);
     }
 
     #[cfg(test)]
@@ -883,21 +894,39 @@ forkafterauthentication no\ntunnel false\nforwardagent no\nproxycommand ssh -W %
 
     #[test]
     fn a_port_something_here_listens_on_is_never_used() {
+        // ports this test holds for its whole length: no other process can take them meanwhile, so nothing here
+        // depends on a port staying free after it was let go (tests run in parallel, and other programs bind too)
         let held = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let p = held.local_addr().unwrap().port();
-        let got = pick_local(p).unwrap();
-        assert_ne!(got, p);
-        assert!(free_v4(got));
-        drop(held);
-        // the same number when it is free
-        assert_eq!(pick_local(p).unwrap(), p);
+        for _ in 0..20 {
+            assert_ne!(pick_local(p).unwrap(), p);
+        }
         // a server of this computer's own on [::1] only holds the number too
         if let Ok(v6) = TcpListener::bind((Ipv6Addr::LOCALHOST, 0)) {
             let q = v6.local_addr().unwrap().port();
-            if free_v4(q) {
+            for _ in 0..20 {
                 assert_ne!(pick_local(q).unwrap(), q);
             }
         }
+        drop(held);
+    }
+
+    #[test]
+    fn the_wanted_port_when_free_on_both_else_a_handed_out_one_free_on_v6() {
+        let free = |taken: &'static [u16]| move |p: u16| !taken.contains(&p);
+        let hands = |ports: Vec<u16>| {
+            let mut it = ports.into_iter();
+            move || it.next().ok_or_else(|| "no free port on this computer".to_string())
+        };
+        // the same number when it is free on both
+        assert_eq!(choose_local(5173, free(&[]), free(&[]), hands(vec![49152])), Ok(5173));
+        // taken on 127.0.0.1, or on ::1 only: a handed-out port instead, the first one free on ::1 too
+        assert_eq!(choose_local(5173, free(&[5173]), free(&[]), hands(vec![49152])), Ok(49152));
+        assert_eq!(choose_local(5173, free(&[]), free(&[5173, 49152]), hands(vec![49152, 49153])), Ok(49153));
+        // eight handed-out ports taken on ::1: refused, never the wanted one
+        let all: Vec<u16> = (50000..50008).collect();
+        let v6_taken: &'static [u16] = Box::leak([vec![5173], all.clone()].concat().into_boxed_slice());
+        assert_eq!(choose_local(5173, free(&[]), free(v6_taken), hands(all)), Err("no free port on this computer".into()));
     }
 
     // ---- a forward against a stand-in `ssh` --------------------------------------------------------------------

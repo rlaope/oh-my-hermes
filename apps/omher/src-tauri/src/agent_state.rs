@@ -652,6 +652,10 @@ pub struct Ask {
     /// Whether the tail also gives the files edited (Settings › Terminal, rule 64; off: none is taken).
     #[serde(default)]
     pub edits: bool,
+    /// Whether the row's Claude Code hook record is read (Settings › Terminal "Claude Code hooks", rule 66; off: none
+    /// is read).
+    #[serde(default)]
+    pub hooks: bool,
 }
 
 /// What the shell found for one row.
@@ -664,6 +668,13 @@ pub struct Facts {
     pub waiting_for: Option<String>,
     /// The conversation file's tail, when the row's conversation and its file are known.
     pub tail: Option<Tail>,
+    /// When the list that gave `status` ran (ms since the epoch), only when the hook record is asked for too: it may
+    /// be up to [`LIST_KEEP`] older than the ask, and the page weighs a hook reading against it (rule 66).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub list_at: Option<f64>,
+    /// The latest hook event of the row's conversation (claude_hooks.rs, rule 66), only when asked (`Ask::hooks`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub hook: Option<crate::claude_hooks::Hook>,
 }
 
 /// A row's live terminal as sessions.rs knows it: the CLI home its account uses, its foreground process tree.
@@ -697,6 +708,16 @@ fn memo() -> &'static Mutex<Memo> {
 /// home at a time: an ask while it runs takes the last answer.
 fn list_for(home: &Path, env: &[(String, String)]) -> Option<Arc<Vec<Listed>>> {
     list_with(home, || crate::sessions::launch_for("claude").ok().and_then(|(argv, path)| run_list(&argv, &path, env)))
+}
+
+/// Claude Code's own list for Claude home `home`, run now, not from the memo (rule 70: the row being moved and the
+/// conversation it names are checked against what Claude Code says at that moment); None when it could not be run or
+/// did not answer within [`LIST_TIMEOUT`]. Its answer is kept in the memo for the poll too.
+pub fn list_now(home: &Path, env: &[(String, String)]) -> Option<Vec<Listed>> {
+    let got = crate::sessions::launch_for("claude").ok().and_then(|(argv, path)| run_list(&argv, &path, env));
+    let mut m = memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    m.lists.insert(home.to_path_buf(), (Instant::now(), got.clone().map(Arc::new)));
+    got
 }
 
 /// Marks a Claude home's list as running until dropped: a run that panics still leaves the home free, so its list is
@@ -747,6 +768,14 @@ pub fn listed_now() -> Option<std::collections::HashSet<String>> {
     Some(fresh.iter().flat_map(|l| l.iter().map(|x| x.session_id.clone())).collect())
 }
 
+/// When Claude home `home`'s list held in the memo was read, in ms since the epoch.
+fn listed_at(home: &Path) -> Option<f64> {
+    let m = memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let (at, _) = m.lists.get(home)?;
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs_f64() * 1000.0;
+    Some(now - at.elapsed().as_secs_f64() * 1000.0)
+}
+
 /// The tail of `agent`'s conversation `id` in `home`, read again only when the file's size or mtime changed (or the
 /// edits are asked for where they were not, and the other way).
 fn tail_for(home: &Path, agent: &str, id: &str, edits: bool) -> Option<Tail> {
@@ -784,6 +813,11 @@ fn tail_for(home: &Path, agent: &str, id: &str, edits: bool) -> Option<Tail> {
 /// What the shell knows for each asked row; `seen` gives a row's live terminal (none: ended or unknown, so nothing is
 /// read for it).
 pub fn facts(asks: &[Ask], seen: &dyn Fn(&Ask) -> Option<RowSeen>) -> Vec<Facts> {
+    facts_with(asks, seen, &crate::claude_hooks::read_for)
+}
+
+/// [`facts`] with the hook record reader passed in (a test's stands in for `~/.omher/hooks/claude`).
+fn facts_with(asks: &[Ask], seen: &dyn Fn(&Ask) -> Option<RowSeen>, hook: &dyn Fn(&str) -> Option<crate::claude_hooks::Hook>) -> Vec<Facts> {
     asks.iter()
         .take(ASKS_MAX)
         .filter(|a| a.agent == "claude" || a.agent == "codex")
@@ -796,11 +830,17 @@ pub fn facts(asks: &[Ask], seen: &dyn Fn(&Ask) -> Option<RowSeen>) -> Vec<Facts>
                     if let Some(l) = pick(&list, conv, &row.tree) {
                         out.status = Some(l.status);
                         out.waiting_for = l.waiting_for.clone();
+                        if a.hooks {
+                            out.list_at = listed_at(&row.home);
+                        }
                     }
                 }
             }
             if let Some(id) = conv {
                 out.tail = tail_for(&row.home, &a.agent, id, a.edits);
+                if a.agent == "claude" && a.hooks {
+                    out.hook = hook(id);
+                }
             }
             out
         })
@@ -1038,12 +1078,40 @@ mod tests {
     #[test]
     fn rows_without_a_live_terminal_or_of_another_cli_read_nothing() {
         let asks = vec![
-            Ask { pty: 1, agent: "claude".into(), conversation: None, list: false, edits: true },
-            Ask { pty: 2, agent: "grok".into(), conversation: None, list: true, edits: true },
+            Ask { pty: 1, agent: "claude".into(), conversation: None, list: false, edits: true, hooks: true },
+            Ask { pty: 2, agent: "grok".into(), conversation: None, list: true, edits: true, hooks: true },
         ];
         let got = facts(&asks, &|_| None);
         assert_eq!(got.len(), 1);
         assert_eq!((got[0].pty, got[0].status, got[0].tail.is_none()), (1, None, true));
+    }
+
+    #[test]
+    fn the_hook_record_is_read_only_when_asked_for_a_live_claude_row_with_its_conversation() {
+        let home = std::env::temp_dir().join(format!("omher-agent-state-hooks-{}", std::process::id()));
+        let id = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
+        let read = std::sync::Mutex::new(Vec::<String>::new());
+        let hook = |s: &str| {
+            read.lock().unwrap().push(s.to_string());
+            Some(crate::claude_hooks::Hook { event: "stop".into(), at: 1.0, tool: None })
+        };
+        let seen = |_: &Ask| Some(RowSeen { home: home.clone(), account_env: Vec::new(), tree: Vec::new() });
+        let ask = |agent: &str, conversation: Option<&str>, hooks: bool| Ask { pty: 1, agent: agent.into(), conversation: conversation.map(str::to_string), list: false, edits: false, hooks };
+        // asked, a Claude Code row with its conversation: read, by that id only
+        let got = facts_with(&[ask("claude", Some(id), true)], &seen, &hook);
+        assert_eq!(got[0].hook.as_ref().map(|h| h.event.as_str()), Some("stop"));
+        assert_eq!(*read.lock().unwrap(), [id]);
+        // the switch off, Codex, no conversation or one that is not a UUID, an ended row: nothing is read
+        for a in [ask("claude", Some(id), false), ask("codex", Some(id), true), ask("claude", None, true), ask("claude", Some("../x"), true)] {
+            assert!(facts_with(std::slice::from_ref(&a), &seen, &hook)[0].hook.is_none(), "{a:?}");
+        }
+        assert!(facts_with(&[ask("claude", Some(id), true)], &|_| None, &hook)[0].hook.is_none());
+        assert_eq!(read.lock().unwrap().len(), 1);
+        // with the switch off the answer is what it was before rule 66: no hook and no list time on the wire
+        let off = serde_json::to_value(&facts_with(&[ask("claude", Some(id), false)], &seen, &hook)[0]).unwrap();
+        assert!(off.get("hook").is_none() && off.get("listAt").is_none(), "{off}");
+        let on = serde_json::to_value(&got[0]).unwrap();
+        assert_eq!(on["hook"], json!({"event": "stop", "at": 1.0}));
     }
 
     /// A `claude` that never exits, and one that exits at once but leaves a process holding its output open (a shim's
@@ -1115,8 +1183,13 @@ mod tests {
     fn the_last_answer_names_what_is_open_now_and_asking_runs_nothing() {
         let home = scratch("listed-now");
         let id = "0f0f0f0f-1111-4222-8333-444444444444";
+        let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0;
         list_with(&home, || Some(vec![Listed { session_id: id.into(), pid: Some(7), status: "idle", waiting_for: None }]));
         assert!(listed_now().is_some_and(|ids| ids.contains(id)));
+        // when that answer was read (rule 66 weighs a hook reading against it), on the wall clock
+        let at = listed_at(&home).unwrap();
+        assert!(at >= before - 5.0 && at <= before + 5_000.0, "{at} {before}");
+        assert_eq!(listed_at(&home.join("never-asked")), None);
         let src = include_str!("agent_state.rs").replace("\r\n", "\n");
         let body = &src[src.find("pub fn listed_now()").unwrap()..];
         let body = &body[..body.find("\n}\n").unwrap()];

@@ -4,6 +4,8 @@ import { t } from "../i18n";
 import { harness, harnessByName } from "../harness/registry";
 import { pathKey } from "./folders";
 import { needsYou, stoppedWrong, type AgentState } from "./agentState";
+import { RTERM, type RemoteLink } from "./rterm";
+import type { MovedConv } from "./convMove";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
 // Two kinds, both decided by the shell (it refuses anything else):
@@ -154,7 +156,7 @@ export const isBuiltin = (v: string): v is BuiltinId => AGENTS.some((a) => a.id 
 /** A built-in id, a generic ACP agent the shell described, or (for a saved session or a recent) the id of a generic
  *  agent or one omher no longer offers ([`GONE`]): the shape of an id, never a path or a command line. Whether it
  *  may RUN is the shell's decision alone. */
-export const isAgentId = (v: unknown): v is AgentId => typeof v === "string" && (isBuiltin(v) || acpRows.has(v) || ID.test(v));
+export const isAgentId = (v: unknown): v is AgentId => typeof v === "string" && (isBuiltin(v) || acpRows.has(v) || ID.test(v) || v === RTERM);
 
 /** Built-ins whose Restart (and Resume) continues the conversation, all of them chats: Claude Code `--resume`, Codex
  *  `thread/resume`, OmO `--session`, DSH `--session-id` (DeepSeek Harness's own session), OpenCode
@@ -176,6 +178,8 @@ export const agentDef = (id: AgentId): AgentDef => {
   const b = AGENTS.find((a) => a.id === id);
   if (b) return b;
   if (id === SHELL) return { id, program: "shell", label: "Shell", mode: "terminal" };
+  // a TERMINALS row on another computer (rterm.ts, rule 68): the person's own `ssh`, never an agent
+  if (id === RTERM) return { id, program: "ssh", label: "SSH", mode: "terminal" };
   const row = acpRow(id);
   if (row) return { id, program: row.program, label: row.label, mode: "chat" };
   return { id, program: id, label: GONE[id] ?? id, mode: "chat" };
@@ -370,6 +374,18 @@ export interface SessionRec {
   /** A Shell row: the shell it runs, an id from the shell's `shells_available` list (none: the login shell). Kept
    *  across restarts, so it comes back as the same shell. */
   shell?: string;
+  /** A TERMINALS row on another computer (agent RTERM, rule 68): where it runs, a Remote machines id or `server`
+   *  (rterm.ts `isOn`), and that computer's name as it was when the row was made. Kept across restarts. */
+  on?: string;
+  onLabel?: string;
+  /** Such a row opened for a conversation moved from this computer (rule 70): its Claude Code id and the folder it
+   *  continues in there; its tmux runs `claude --resume` with them. Kept across restarts. */
+  moved?: MovedConv;
+  /** A conversation of this row moves to another computer now (rule 70): that computer's name. Its line says so, and
+   *  Restart, Resume and a new conversation wait for the move to end. Not saved. */
+  moving?: string;
+  /** Such a row's connection as it shows it (rterm.ts); not saved. */
+  remote?: RemoteLink;
 }
 
 /** How long a TERMINALS card's second line may be (the card truncates it further with an ellipsis). */
@@ -508,12 +524,14 @@ export function termEnd(o: {
 }
 
 /** The mark a TERMINALS row shows: the foreground CLI when one is known, else the session's own agent, else null
- *  (the shell icon). */
-export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent">): string | null => rec.fgAgent ?? (isShell(rec.agent) ? null : rec.agent);
+ *  (the shell icon). A row on another computer is a plain terminal: no CLI's mark or keys (rule 68). */
+export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent">): string | null => rec.fgAgent ?? (isShell(rec.agent) || rec.agent === RTERM ? null : rec.agent);
 
 /** A terminal's name when nothing named it (the person, the agent's own title): the foreground CLI's label (a Shell
  *  running grok reads "Grok"), else its agent's, else "Shell". */
-export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent">, agents: AgentInfo[] | null | undefined): string {
+export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Partial<Pick<SessionRec, "on" | "onLabel">>, agents: AgentInfo[] | null | undefined): string {
+  // a row on another computer is named by that computer (rule 68)
+  if (rec.agent === RTERM && rec.on) return t("rterm.name", { computer: rec.onLabel || rec.on });
   if (rec.fgAgent) {
     const h = harness(harnessByName(rec.fgAgent));
     return h.id === "generic" ? rec.fgAgent : h.label;

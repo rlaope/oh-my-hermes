@@ -15,6 +15,12 @@
 // 4. The work signal (workSignal.ts, OSC 9;4 progress: termActivity.ts `flowing`): it can raise a row to working,
 //    never lower what a higher source said.
 //
+// On top of these, with Settings › Terminal "Claude Code hooks" on (rule 66), a Claude Code row omher started reports
+// its own turn and approval boundaries through its hooks (src-tauri/src/claude_hooks.rs): the latest of a prompt
+// submitted, a finished turn, an approval or a question opened, kept by omher's relay with its time. `hookState`
+// lets it decide at the moment it happened only while nothing newer says otherwise; with no hook reading (the switch
+// off, an older Claude Code, hooks disabled by a policy, Windows) the four sources above decide exactly as before.
+//
 // And three timing rules: for ENTER_OPEN_MS after the person presses Enter the turn counts as open before any source
 // says so; an open turn with no work signal, no dialog and no growth of its file for QUIET_CLOSE_MS is closed (an API
 // error can end a turn without a closing line); a completed turn is "done" only once its file stayed unchanged for
@@ -27,6 +33,7 @@ import { useSyncExternalStore } from "react";
 import { t } from "../i18n";
 import type { ScreenAskKind } from "./term/screenAsk";
 import { sessionEnding } from "../app/sessionEnd";
+import { outputWorking, type Beat } from "./workSignal";
 
 /** How long after Enter the turn counts as open with no source saying so yet. */
 export const ENTER_OPEN_MS = 4_000;
@@ -47,6 +54,15 @@ export const ASK_STALE_MS = 30_000;
 export const LIST_BASE_MS = 4_000;
 export const LIST_MAX_MS = 60_000;
 
+/** A key or a card answer at most this long before a hook's recorded time still answers its wait: the relay stamps
+ *  an event only once `sh` and the omher binary have started, so its time trails the dialog on screen (rule 66).
+ *  Measured by claude_hooks.rs `relay_lag_bench` (run: `OMHER_HOOK_LAG_BENCH=1 cargo test --lib relay_lag_bench --
+ *  --ignored --nocapture`; macOS, 14 CPUs, debug build): median 8 to 18 ms, at most 37 to 44 ms with every CPU
+ *  busy; 250 ms is over five times that. The first start of a binary macOS has not checked yet (a
+ *  fresh copy, as after an update) took 1.3 to 2.2 s: an answer in that window is missed and the wait lasts until the
+ *  next work output, a newer list or transcript reading, or the next key. */
+export const HOOK_LAG_MS = 250;
+
 /** The CLIs this reads. */
 export const STATE_AGENTS: readonly string[] = ["claude", "codex"];
 
@@ -63,7 +79,7 @@ export interface AgentState {
    *  rings */
   transient?: boolean;
   /** which source decided (tests and the e2e read it) */
-  by: "list" | "transcript" | "screen" | "enter" | "work";
+  by: "list" | "transcript" | "screen" | "enter" | "work" | "hook";
 }
 
 /** What the shell reads of a conversation file's end (agent_state.rs `Tail`). */
@@ -80,12 +96,24 @@ export interface TailFacts {
   edits?: { path: string; at: number }[] | null;
 }
 
+/** A Claude Code hook event as omher's relay kept it (claude_hooks.rs `Hook`, rule 66): a prompt submitted, the turn
+ *  finished, an approval or a question opened; when (ms since the epoch); a permission request's tool name. */
+export interface HookFacts {
+  event: "prompt" | "stop" | "permission" | "question";
+  at: number;
+  tool?: string | null;
+}
+
 /** What the shell found for one row (agent_state.rs `Facts`). */
 export interface ShellFacts {
   pty: number;
   status?: "busy" | "waiting" | "idle" | null;
   waitingFor?: string | null;
+  /** when the list that gave `status` ran, ms since the epoch (it may be older than the ask: the shell keeps it 4 s) */
+  listAt?: number | null;
   tail?: TailFacts | null;
+  /** the row's conversation's latest hook event, only when asked (`hooks`, rule 66) */
+  hook?: HookFacts | null;
 }
 
 export interface StateInput {
@@ -102,6 +130,17 @@ export interface StateInput {
   enterAt?: number;
   /** work the agent says still runs in the background */
   background?: number;
+  /** rule 66: the latest hook event of the row's conversation, and when the list in `list` was read */
+  hook?: HookFacts | null;
+  listAt?: number | null;
+  /** ms since the epoch of the person's last key in this terminal, or of an answer the Needs-you card sent there */
+  keyAt?: number;
+  /** its output's beats (workSignal.ts): for a hook's wait only those after the event count, as work by themselves
+   *  (`outputWorking`: not a progress report, which a program may hold through a dialog) */
+  beats?: readonly Beat[];
+  /** when this run of the row's program started (ms since the epoch; a Restart or a restore starts a new one): a hook
+   *  event from before it is of an earlier run */
+  since?: number;
 }
 
 /** Claude Code's `waitingFor` as a wait the person must answer, else null (an idle prompt, a word omher does not know). */
@@ -112,11 +151,52 @@ export function waitOf(waitingFor: string | null | undefined): WaitKind | null {
   return null;
 }
 
+/** What the row's hook reading says, when it may decide (rule 66), else null and the other sources decide as without
+ *  hooks. It may decide only while every reading newer than it agrees with it:
+ *  - a newer transcript (its file changed after the event) agrees with a prompt when its turn is open with no error, with
+ *    a finished turn when its turn is done with no error, and never with an approval or a question (the conversation
+ *    moved on after the dialog opened);
+ *  - a newer list (read after the event) agrees with a prompt when busy, with a finished turn when idle, and with an
+ *    approval or a question when waiting; a list whose time is unknown counts as newer;
+ *  - the person's own key or a card answer from HOOK_LAG_MS before an approval or a question was recorded on (they
+ *    answered it, or at least met it; the relay's stamp trails the dialog), and output after the event that means
+ *    work (a dialog does not animate; the spinner that ran up to it does not count), end a wait's say; an Enter or any work signal after a finished turn (the
+ *    person's own Stop hook can make Claude Code go on) end a stop's; an event from before this run of the program,
+ *    and a prompt with no work signal and nothing written for QUIET_CLOSE_MS (an interrupt sends no Stop), end any.
+ *  Then a prompt is working unless the screen shows a dialog; a finished turn is done unless the screen shows a dialog or
+ *  background work still runs; an approval is a wait for permission (an `AskUserQuestion` request, or a question
+ *  event, a wait for an answer). Pure. */
+export function hookState(i: StateInput): AgentState | null {
+  const h = i.hook;
+  if (!h || !Number.isFinite(h.at)) return null;
+  if (i.since !== undefined && h.at < i.since) return null;
+  const wait = h.event === "permission" || h.event === "question";
+  if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || outputWorking(i.beats?.filter((b) => b.at > h.at), i.keyAt, i.now))) return null;
+  // a prompt that never became a turn (Esc while hooks still checked it: no Stop comes and the transcript may not move)
+  // expires as rule 58's open turn does: no work signal and nothing written for QUIET_CLOSE_MS
+  if (h.event === "prompt" && !i.working && i.now - Math.max(h.at, i.tail?.changedAt ?? 0) >= QUIET_CLOSE_MS) return null;
+  if (h.event === "stop" && ((i.enterAt !== undefined && i.enterAt > h.at) || i.working)) return null;
+  const { tail, list } = i;
+  if (tail && tail.changedAt > h.at) {
+    const agrees = !tail.error && ((h.event === "prompt" && tail.turn === "open") || (h.event === "stop" && tail.turn === "done"));
+    if (!agrees) return null;
+  }
+  if (list && (i.listAt == null || i.listAt > h.at)) {
+    const agrees = h.event === "prompt" ? list.status === "busy" : h.event === "stop" ? list.status === "idle" : list.status === "waiting";
+    if (!agrees) return null;
+  }
+  if (h.event === "prompt") return i.screen ? null : { state: "working", by: "hook" };
+  if (h.event === "stop") return i.screen || (i.background ?? 0) > 0 ? null : { state: "done", by: "hook" };
+  return { state: "waiting", wait: h.event === "question" || h.tool === "AskUserQuestion" ? "question" : "permission", by: "hook" };
+}
+
 const ERROR_STATE: Record<NonNullable<TailFacts["error"]>["kind"], AgentStateKind> = { limit: "limited", auth: "signedOut", transient: "error", other: "error" };
 
 /** The row's state from its four sources at `now`; null when the CLI's own sources (1 and 2) know nothing and its
  *  screen shows no dialog (the row keeps what it showed before this, from its output alone). Pure. */
 export function resolveAgentState(i: StateInput): AgentState | null {
+  const hooked = hookState(i);
+  if (hooked) return hooked;
   const { list, tail } = i;
   // a wait for the person: the list naming it, the transcript's open question, else the screen's dialog
   const listWait = list?.status === "waiting" ? waitOf(list.waitingFor) : null;
@@ -225,17 +305,21 @@ export interface PollRow {
   /** the CLI in front: `claude` or `codex` */
   agent: string;
   conversation?: string;
+  /** omher started this row's Claude Code itself, so its hooks may report (rule 66) */
+  hooks?: boolean;
+  /** when the row started, ms since the epoch */
+  since?: number;
 }
 
 export interface PollDeps {
   /** the rows with Claude Code or Codex in front, running */
   rows(): PollRow[];
   /** the shell's read (absent in an older shell or the mock without it) */
-  ask?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]): Promise<ShellFacts[]>;
+  ask?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean; hooks?: boolean }[]): Promise<ShellFacts[]>;
   /** whether Claude Code's list may be run now (not while omher is hidden with nothing to show) */
   listOk(): boolean;
-  /** the rest of a row's input: its screen's dialog, its work signal, its last Enter, its background work */
-  local(id: string, now: number): Omit<StateInput, "now" | "list" | "tail">;
+  /** the rest of a row's input: its screen's dialog, its work signal, its last Enter and key, its background work */
+  local(id: string, now: number): Omit<StateInput, "now" | "list" | "tail" | "hook" | "listAt" | "since">;
   /** when the row last printed or took a key (ms since the epoch); absent: always counts as active (no back-off) */
   activity?(id: string): number;
   /** a row's state changed (`prev` what it was) */
@@ -244,6 +328,8 @@ export interface PollDeps {
   model(id: string, model: string): void;
   /** whether the tails should also give the files edited (Settings › Terminal, rule 64); absent: never */
   editsOk?(): boolean;
+  /** whether Claude Code rows' hook records are read (Settings › Terminal "Claude Code hooks", rule 66); absent: never */
+  hooksOk?(): boolean;
   /** every row looked at this tick with the edits the shell sent for it (none when it sent none or did not answer);
    *  an empty list when no row is left (editOverlap.ts `noteEdits`) */
   edits?(seen: { row: PollRow; edits: { path: string; at: number }[] }[], now: number): void;
@@ -263,7 +349,7 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
   /** the ask out now, and since when */
   let out: { at: number; p: Promise<ShellFacts[] | null> } | null = null;
   /** per row: when its list was last asked, the back-off now, what it said */
-  const lists = new Map<string, { at: number; every: number; got: StateInput["list"] }>();
+  const lists = new Map<string, { at: number; every: number; got: StateInput["list"]; listAt: number | null }>();
   const listKey = (l: StateInput["list"]) => (l ? `${l.status}|${l.waitingFor ?? ""}` : "");
   const tick = async () => {
     timer = null;
@@ -287,7 +373,8 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
           return t0 - m.at >= (d.activity(r.id) > m.at ? LIST_BASE_MS : m.every);
         };
         const edits = !!d.editsOk?.();
-        const asks = rows.map((r) => ({ pty: r.pty, agent: r.agent, ...(r.conversation ? { conversation: r.conversation } : {}), list: due(r), ...(edits ? { edits } : {}) }));
+        const hooks = !!d.hooksOk?.();
+        const asks = rows.map((r) => ({ pty: r.pty, agent: r.agent, ...(r.conversation ? { conversation: r.conversation } : {}), list: due(r), ...(hooks && r.hooks && r.agent === "claude" ? { hooks: true } : {}), ...(edits ? { edits } : {}) }));
         if (out && t0 - out.at >= ASK_STALE_MS) out = null;
         let got: ShellFacts[] | null = null;
         if (!out) {
@@ -304,12 +391,17 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
           const f = got?.find((x) => x.pty === r.pty) ?? null;
           const asked = asks.find((a) => a.pty === r.pty)?.list;
           let listed: StateInput["list"] = f?.status ? { status: f.status, waitingFor: f.waitingFor ?? null } : null;
+          let listAt = listed ? (f?.listAt ?? null) : null;
           const m = lists.get(r.id);
           if (asked && got) {
             const quiet = !!m && !!d.activity && listKey(m.got) === listKey(listed) && d.activity(r.id) <= m.at;
-            lists.set(r.id, { at: t0, every: quiet ? Math.min(m!.every * 2, LIST_MAX_MS) : LIST_BASE_MS, got: listed });
-          } else if (!asked && got && m) listed = m.got;
-          const s = resolveAgentState({ now, list: listed, tail: f?.tail ?? null, ...(local.get(r.id) ?? d.local(r.id, now)) });
+            lists.set(r.id, { at: t0, every: quiet ? Math.min(m!.every * 2, LIST_MAX_MS) : LIST_BASE_MS, got: listed, listAt });
+          } else if (!asked && got && m) {
+            listed = m.got;
+            listAt = m.listAt;
+          }
+          const hook = hooks && r.hooks ? (f?.hook ?? null) : null;
+          const s = resolveAgentState({ now, list: listed, listAt, tail: f?.tail ?? null, hook, ...(r.since !== undefined ? { since: r.since } : {}), ...(local.get(r.id) ?? d.local(r.id, now)) });
           change(r.id, s, f);
           const model = f?.tail?.model;
           if (model) d.model(r.id, model);

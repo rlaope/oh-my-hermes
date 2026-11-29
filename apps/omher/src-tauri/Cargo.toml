@@ -20,6 +20,9 @@ sha2 = "0.10"
 tauri-plugin-opener = "2"
 tauri-plugin-notification = "2"
 portable-pty = "0.9"
+# rule 69: a pty master taken over from the keeper implements portable-pty's `MasterPty`, whose methods return
+# `anyhow::Error` (keep.rs); already in the tree via portable-pty
+anyhow = "1"
 tauri-plugin-dialog = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"

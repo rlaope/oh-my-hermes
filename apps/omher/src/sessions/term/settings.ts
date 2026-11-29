@@ -59,12 +59,24 @@ export interface TermSettings {
   /** A file path printed in a terminal opens on Cmd/Ctrl+click once the shell finds it on this computer (rule 60): a
    *  regular file with its default program, a folder or anything that could run only shown in the file manager. */
   fileLinks: boolean;
+  /** The TERMINALS + menu offers a terminal on each connected Remote machine (or on the server, in remote-only mode):
+   *  the person's own `ssh` attached to a tmux session there (rterm.ts, rule 68). Off: none is offered, and a saved
+   *  one comes back paused and is not started. On by default. */
+  remoteTerms: boolean;
+  /** A TERMINALS Claude Code row's menu offers "Continue on another computer…": on the person's click and a dialog,
+   *  its conversation's file is copied to a connected Remote machine and continued there in a row of rule 68
+   *  (convMove.ts, rule 70). Off: not offered, nothing of it runs. On by default: nothing moves without the click. */
+  moveConv: boolean;
   /** A paste with more than one line asks first, unless the program turned on bracketed paste (it then takes the
    *  text as one paste and runs none of it by itself). On by default, as in Otty. */
   confirmPaste: boolean;
   /** What each terminal showed comes back, dimmed, after omher restarts (kept in `~/.omher/term-history`). Off removes
    *  every kept file at once. */
   keepHistory: boolean;
+  /** macOS: Restart to update leaves the TERMINALS rows' programs running; a keeper of omher's own holds their
+   *  terminals while omher restarts and the new omher takes them back (keep.rs, rule 69). Off: the restart stops them as
+   *  a quit does. On by default. */
+  keepOnUpdate: boolean;
   /** How bright a split pane without the keyboard stays, TERMINALS and the bottom panel alike (1: not dimmed). */
   dimUnfocused: number;
   /** Seconds a closed TERMINALS row's program keeps running so the close can be undone (closeGrace.ts); 0 = Off. */
@@ -73,6 +85,12 @@ export interface TermSettings {
    *  (its shell gets an `OSC7577_TOKEN`; Resume on its paused row runs it again in its folder, once). Off: no token,
    *  no record read. On by default; not on Windows. */
   programResume: boolean;
+  /** Shell integration (rule 67): omher's own script loaded into the zsh, bash or PowerShell it starts for a TERMINALS
+   *  Shell row or a bottom-panel shell, after the person's own startup files, so it sends OSC 133 prompt marks and
+   *  OSC 7. Off: the shell starts exactly as before. On by default on macOS and Linux, off on Windows
+   *  (`shellIntegrationDefault`); zsh, bash 5.1 or later and PowerShell only. Read when a shell starts, so a change
+   *  applies to shells started after it. */
+  shellIntegration: boolean;
   /** The shell a new TERMINALS Shell row runs: an id from the shell's `shells_available` list. "" = the login shell
    *  (Windows PowerShell on Windows), as before. An id no longer on the list opens the default. */
   defaultShell: string;
@@ -94,6 +112,11 @@ export interface TermSettings {
   /** Two TERMINALS rows' Claude Code or Codex editing the same file within 10 minutes mark both rows and list the pair
    *  in Needs you (editOverlap.ts, rule 64). Off: the shell takes no edited path from the tails at all. On by default. */
   overlapWarn: boolean;
+  /** A TERMINALS Claude Code omher starts carries hooks that report its turn and approval boundaries to omher's relay
+   *  (src-tauri/src/claude_hooks.rs, rule 66; macOS and Linux outside an AppImage). Off: its `--settings` holds no
+   *  hooks key and no hook record is read. Off by default: that Claude Code adds these hooks beside the person's own is
+   *  from its documentation, not observed in a session (review S4). */
+  claudeHooks: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -158,6 +181,10 @@ export function parseTermEdit(v: unknown): TermEdit | null {
 
 export const TERM_KEY = "omher.term";
 
+/** Shell integration's default (rule 67): on for macOS and Linux, off on Windows (`navigator.platform` starts with
+ *  `Win`) until a run there has shown PowerShell's marks reaching omher through Windows' pseudo-console. */
+export const shellIntegrationDefault = (platform: string): boolean => !/^Win/.test(platform);
+
 export const TERM_DEFAULTS: TermSettings = {
   themeDark: "omher-dark",
   themeLight: "omher-light",
@@ -178,10 +205,14 @@ export const TERM_DEFAULTS: TermSettings = {
   confirmPaste: true,
   osc52: true,
   fileLinks: true,
+  remoteTerms: true,
+  moveConv: true,
   keepHistory: true,
+  keepOnUpdate: true,
   dimUnfocused: 0.72,
   undoClose: 10,
   programResume: true,
+  shellIntegration: shellIntegrationDefault(typeof navigator !== "undefined" ? navigator.platform : ""),
   defaultShell: "",
   custom: null,
   edits: { dark: null, light: null },
@@ -189,6 +220,7 @@ export const TERM_DEFAULTS: TermSettings = {
   ports: true,
   folderGit: true,
   overlapWarn: true,
+  claudeHooks: false,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -249,10 +281,14 @@ export function parseTermSettings(raw: unknown): TermSettings {
     confirmPaste: bool(o.confirmPaste, d.confirmPaste),
     osc52: bool(o.osc52, d.osc52),
     fileLinks: bool(o.fileLinks, d.fileLinks),
+    remoteTerms: bool(o.remoteTerms, d.remoteTerms),
+    moveConv: bool(o.moveConv, d.moveConv),
     keepHistory: bool(o.keepHistory, d.keepHistory),
+    keepOnUpdate: bool(o.keepOnUpdate, d.keepOnUpdate),
     dimUnfocused: Math.round(num(o.dimUnfocused, TERM_DIM.min, TERM_DIM.max, d.dimUnfocused) * 100) / 100,
     undoClose: TERM_UNDO_CLOSE.includes(o.undoClose as number) ? (o.undoClose as number) : d.undoClose,
     programResume: bool(o.programResume, d.programResume),
+    shellIntegration: bool(o.shellIntegration, d.shellIntegration),
     defaultShell: cleanShellId(o.defaultShell),
     custom: parseCustomTheme(o.custom),
     edits: (() => {
@@ -263,6 +299,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     ports: bool(o.ports, d.ports),
     folderGit: bool(o.folderGit, d.folderGit),
     overlapWarn: bool(o.overlapWarn, d.overlapWarn),
+    claudeHooks: bool(o.claudeHooks, d.claudeHooks),
   };
 }
 
