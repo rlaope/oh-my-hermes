@@ -842,6 +842,7 @@ mod tests {
         ("peers.rs", "spawn_ssh", Site::Gated),
         ("ports.rs", "run", Site::Gated),
         ("program_resume.rs", "exec_command", Site::Allowed("`omher --resume-exec`: a separate omher process a restored Shell row's own shell runs when the person presses Resume, replacing itself with the program; the app never runs it, and that shell's pty was started through spawn_cmd_with, which asks the gate")),
+        ("rterm.rs", "run_end", Site::Gated),
         ("sessions.rs", "command_for", Site::Builder(&["spawn_cmd_with"])),
         ("sessions.rs", "spawn_cmd_with", Site::Gated),
         ("setup.rs", "run_install", Site::Gated),

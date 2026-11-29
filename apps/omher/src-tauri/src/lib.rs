@@ -29,6 +29,7 @@ mod pty_bench;
 mod remote;
 mod report;
 mod run_mark;
+mod rterm;
 mod session_end;
 mod session_files;
 mod sessions;
@@ -455,6 +456,43 @@ async fn shell_start(
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// A TERMINALS row on another computer (rule 68): the person's own `ssh` in a pseudo-terminal, with rterm.rs's fixed
+/// argv after its `ssh -G` look, attaching to or creating the tmux session `omher-<link>` there. The page sends only
+/// where it runs (`on`: a Remote machines id, or `server` in remote-only mode), the row's link id and a size; the host
+/// and port come from omher's own checked files. No foreground watch: nothing omher reads from a local terminal's
+/// program applies to it. Written, acknowledged, resized and closed with the `session_*` commands like any other.
+#[tauri::command]
+async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u16, rows: u16, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, String> {
+    let sessions = shell.sessions.clone();
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        let ssh = std::ffi::OsString::from("ssh");
+        let args = rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?;
+        let argv: Vec<std::ffi::OsString> = std::iter::once(ssh).chain(args.into_iter().map(Into::into)).collect();
+        sessions.spawn(argv, &home, None, &[], cols, rows, move |ev| match ev {
+            Output::Data(b) => {
+                let _ = on_data.send(InvokeResponseBody::Raw(b));
+            }
+            Output::Exit(code) => {
+                let _ = on_exit.send(code);
+            }
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// "End the session" of a row on another computer, after the person confirmed it: `tmux kill-session` on that row's
+/// session there, through rterm.rs's fixed argv (rule 68). Only `on` and the link id cross from the page.
+#[tauri::command]
+async fn rterm_end(shell: State<'_, Shell>, on: String, link: String) -> Result<(), String> {
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || rterm::end(std::ffi::OsStr::new("ssh"), &user_home()?, remote_active, &on, &link, rterm::END_WAIT))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The shells a TERMINALS Shell row may run (`sessions::shells_available`: fixed candidates whose files exist, the
@@ -1374,6 +1412,8 @@ pub fn run() {
             session_start,
             shell_start,
             shells_available,
+            rterm_start,
+            rterm_end,
             session_write,
             session_ack,
             session_resize,
