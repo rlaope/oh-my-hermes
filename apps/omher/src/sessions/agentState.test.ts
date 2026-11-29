@@ -1,0 +1,215 @@
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { setLang } from "../i18n";
+import {
+  agentStateOf,
+  clearAgentStates,
+  DONE_SETTLE_MS,
+  ENTER_OPEN_MS,
+  needsYou,
+  QUIET_CLOSE_MS,
+  resolveAgentState,
+  startAgentStatePoll,
+  stateLine,
+  waitOf,
+  type AgentState,
+  type ShellFacts,
+  type StateInput,
+  type TailFacts,
+} from "./agentState";
+import { termStatus } from "./agents";
+
+const NOW = 1_800_000_000_000;
+const tail = (p: Partial<TailFacts> & Pick<TailFacts, "turn">, ago = 60_000): TailFacts => ({ changedAt: NOW - ago, ...p });
+const run = (p: Partial<StateInput>): Pick<AgentState, "state" | "wait" | "by"> | null => {
+  const s = resolveAgentState({ now: NOW, working: false, ...p });
+  return s && { state: s.state, ...(s.wait ? { wait: s.wait } : {}), by: s.by };
+};
+
+describe("each source alone", () => {
+  const cases: [string, Partial<StateInput>, ReturnType<typeof run>][] = [
+    ["nothing known: no state (the row keeps its output's)", {}, null],
+    ["the list: busy", { list: { status: "busy" } }, { state: "working", by: "list" }],
+    ["the list: waiting for a permission", { list: { status: "waiting", waitingFor: "permission" } }, { state: "waiting", wait: "permission", by: "list" }],
+    ["the list: a bare waiting is not an approval", { list: { status: "waiting" } }, { state: "idle", by: "list" }],
+    ["the list: idle", { list: { status: "idle" } }, { state: "idle", by: "list" }],
+    ["the transcript: a turn that runs and moves", { tail: tail({ turn: "open" }, 1_000) }, { state: "working", by: "transcript" }],
+    ["the transcript: a completed turn, settled", { tail: tail({ turn: "done" }) }, { state: "done", by: "transcript" }],
+    ["the transcript: an interrupted turn", { tail: tail({ turn: "stopped" }) }, { state: "idle", by: "transcript" }],
+    ["the transcript: an open question", { tail: tail({ turn: "open", question: true }) }, { state: "waiting", wait: "question", by: "transcript" }],
+    ["the screen: a permission dialog", { screen: "approve" }, { state: "waiting", wait: "permission", by: "screen" }],
+    ["the screen: a choice menu", { screen: "question" }, { state: "waiting", wait: "question", by: "screen" }],
+    ["the work signal alone: the row's output decides, as before", { working: true }, null],
+    ["an Enter alone: nothing to say of a turn", { enterAt: NOW - 100 }, null],
+  ];
+  for (const [name, input, want] of cases) it(name, () => expect(run(input)).toEqual(want));
+});
+
+describe("two sources that disagree", () => {
+  const cases: [string, Partial<StateInput>, ReturnType<typeof run>][] = [
+    ["the list's named wait beats the transcript's open turn", { list: { status: "waiting", waitingFor: "permission" }, tail: tail({ turn: "open" }, 500) }, { state: "waiting", wait: "permission", by: "list" }],
+    ["busy in the list beats a completed transcript", { list: { status: "busy" }, tail: tail({ turn: "done" }) }, { state: "working", by: "list" }],
+    ["idle in the list closes a transcript turn that looks open", { list: { status: "idle" }, tail: tail({ turn: "open" }, 500) }, { state: "idle", by: "list" }],
+    ["the screen's dialog decides when the list says busy", { list: { status: "busy" }, screen: "approve" }, { state: "waiting", wait: "permission", by: "screen" }],
+    ["the screen's dialog decides over a bare waiting", { list: { status: "waiting" }, screen: "question" }, { state: "waiting", wait: "question", by: "screen" }],
+    ["the screen's dialog decides when the transcript says done", { tail: tail({ turn: "done" }), screen: "approve" }, { state: "waiting", wait: "permission", by: "screen" }],
+    ["the work signal raises a done turn to working", { tail: tail({ turn: "done" }), working: true }, { state: "working", by: "work" }],
+    ["the work signal raises an idle list to working", { list: { status: "idle" }, working: true }, { state: "working", by: "work" }],
+    ["the work signal never lowers a wait", { list: { status: "waiting", waitingFor: "permission" }, working: true }, { state: "waiting", wait: "permission", by: "list" }],
+    ["the work signal never hides a limit", { tail: tail({ turn: "stopped", error: { kind: "limit", text: "You've hit your limit · resets 9pm" } }), working: true }, { state: "limited", by: "transcript" }],
+    ["the work signal keeps a quiet open turn open", { tail: tail({ turn: "open" }, QUIET_CLOSE_MS + 10_000), working: true }, { state: "working", by: "transcript" }],
+  ];
+  for (const [name, input, want] of cases) it(name, () => expect(run(input)).toEqual(want));
+});
+
+describe("the timing rules", () => {
+  it("for 4 s after Enter the turn counts as open before any source says so", () => {
+    const idle = { list: { status: "idle" as const }, tail: tail({ turn: "done" }) };
+    expect(run({ ...idle, enterAt: NOW - 100 })).toEqual({ state: "working", by: "enter" });
+    expect(run({ ...idle, enterAt: NOW - ENTER_OPEN_MS + 1 })?.by).toBe("enter");
+    expect(run({ ...idle, enterAt: NOW - ENTER_OPEN_MS })).toEqual({ state: "done", by: "transcript" });
+    // Enter on a dialog answers it: the dialog still decides while it shows
+    expect(run({ screen: "approve", enterAt: NOW - 100 })?.state).toBe("waiting");
+  });
+
+  it("an open turn with no work, no dialog and no growth for 6 s is closed", () => {
+    expect(run({ tail: tail({ turn: "open" }, QUIET_CLOSE_MS - 1) })?.state).toBe("working");
+    expect(run({ tail: tail({ turn: "open" }, QUIET_CLOSE_MS) })).toEqual({ state: "idle", by: "transcript" });
+    // an API error that ended the turn without a closing line shows once it is closed
+    expect(run({ tail: tail({ turn: "open", error: { kind: "auth", text: "Login expired" } }, QUIET_CLOSE_MS) })?.state).toBe("signedOut");
+  });
+
+  it("done only after the completed turn stayed unchanged for 5 s and nothing runs in the background", () => {
+    expect(run({ tail: tail({ turn: "done" }, DONE_SETTLE_MS - 1) })).toEqual({ state: "idle", by: "transcript" });
+    expect(run({ tail: tail({ turn: "done" }, DONE_SETTLE_MS) })).toEqual({ state: "done", by: "transcript" });
+    expect(run({ tail: tail({ turn: "done" }), background: 2 })).toEqual({ state: "idle", by: "transcript" });
+  });
+});
+
+describe("errors and limits", () => {
+  it("a limit keeps its reset time, a lost login says sign in again, others say the CLI's words", () => {
+    setLang("en");
+    const limit = resolveAgentState({ now: NOW, working: false, tail: tail({ turn: "stopped", error: { kind: "limit", text: "You've hit your weekly limit · resets Nov 18, 9pm (Asia/Seoul)" } }) });
+    expect(limit?.state).toBe("limited");
+    expect(stateLine(limit)).toBe("Limited until Nov 18, 9pm (Asia/Seoul)");
+    const codex = resolveAgentState({ now: NOW, working: false, tail: tail({ turn: "done", error: { kind: "limit", text: "You've hit your usage limit." } }) });
+    expect(stateLine(codex)).toBe("Usage limit reached");
+    const auth = resolveAgentState({ now: NOW, working: false, tail: tail({ turn: "stopped", error: { kind: "auth", text: "Login expired · Please run /login" } }) });
+    expect([auth?.state, stateLine(auth)]).toEqual(["signedOut", "Signed out: sign in again"]);
+    const other = resolveAgentState({ now: NOW, working: false, tail: tail({ turn: "stopped", error: { kind: "other", text: "API Error: 400 invalid request" } }) });
+    expect([other?.state, stateLine(other), other?.transient]).toEqual(["error", "API Error: 400 invalid request", undefined]);
+  });
+
+  it("a transient error or a retry is marked so it never rings", () => {
+    const overloaded = resolveAgentState({ now: NOW, working: false, tail: tail({ turn: "stopped", error: { kind: "transient", text: "API Error: Repeated 529 Overloaded errors." } }) });
+    expect([overloaded?.state, overloaded?.transient]).toEqual(["error", true]);
+    const retry = resolveAgentState({ now: NOW, working: false, tail: tail({ turn: "open", retrying: true }, 500) });
+    expect([retry?.state, retry?.transient]).toEqual(["working", true]);
+    setLang("en");
+    expect(stateLine(retry)).toBe("Retrying the request");
+    expect(needsYou(overloaded)).toBe(false);
+  });
+
+  it("a later message the person typed clears it (the shell sends no error then): working again", () => {
+    expect(run({ tail: tail({ turn: "open" }, 200) })?.state).toBe("working");
+  });
+});
+
+describe("what a wait is for", () => {
+  it("only a permission or a question is a wait for the person", () => {
+    expect(waitOf("permission")).toBe("permission");
+    expect(waitOf("question")).toBe("question");
+    expect(waitOf("elicitation")).toBe("question");
+    expect(waitOf("idle")).toBeNull();
+    expect(waitOf(undefined)).toBeNull();
+  });
+});
+
+describe("the row's glyph from the resolved state", () => {
+  const running = { status: "running" as const, exitCode: null };
+  const st = (s: AgentState["state"], more: Partial<AgentState> = {}): AgentState => ({ state: s, by: "transcript", ...more });
+  it("needs you, done, stopped wrong, working; and an ended row keeps its end", () => {
+    expect(termStatus(running, undefined, st("waiting", { wait: "permission" }))).toBe("bell");
+    expect(termStatus(running, undefined, st("waiting"))).toBeNull();
+    expect(termStatus(running, undefined, st("done"))).toBe("ok");
+    expect(termStatus(running, undefined, st("limited"))).toBe("err");
+    expect(termStatus(running, undefined, st("signedOut"))).toBe("err");
+    expect(termStatus(running, undefined, st("working"))).toBe("busy");
+    expect(termStatus(running, undefined, st("idle"))).toBeNull();
+    // a ring nobody saw is still news over a finished turn, never over a wait
+    expect(termStatus(running, "bell", st("done"))).toBe("news");
+    expect(termStatus(running, "bell", st("waiting", { wait: "question" }))).toBe("bell");
+    expect(termStatus({ status: "exited", exitCode: 1 }, undefined, st("working"))).toBe("err");
+  });
+});
+
+describe("the poll", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    clearAgentStates();
+  });
+
+  it("asks the shell for the rows with Claude Code or Codex in front, and tells of a change once", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    const asked: unknown[] = [];
+    const changes: [string, string | null][] = [];
+    const models: string[] = [];
+    let facts: ShellFacts[] = [{ pty: 7, status: "waiting", waitingFor: "permission", tail: { turn: "open", model: "claude-opus-5-5", changedAt: NOW } }];
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [
+          { id: "a", pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555" },
+          { id: "g", pty: 8, agent: "grok" },
+        ],
+        ask: async (a) => {
+          asked.push(a);
+          return facts;
+        },
+        listOk: () => true,
+        local: () => ({ working: false }),
+        changed: (id, s) => changes.push([id, s ? `${s.state}:${s.wait ?? ""}` : null]),
+        model: (_, m) => models.push(m),
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked).toEqual([[{ pty: 7, agent: "claude", conversation: "11111111-2222-4333-8444-555555555555", list: true }]]);
+    expect(changes).toEqual([["a", "waiting:permission"]]);
+    expect(agentStateOf("a")?.wait).toBe("permission");
+    expect(models).toEqual(["claude-opus-5-5"]);
+    // the same answer again: no change
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes.length).toBe(1);
+    facts = [{ pty: 7, status: "busy", tail: { turn: "open", changedAt: NOW } }];
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes.at(-1)).toEqual(["a", "working:"]);
+    stop();
+  });
+
+  it("a row that is gone forgets its state", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    let rows = [{ id: "a", pty: 7, agent: "codex" }];
+    const changes: [string, string | null][] = [];
+    const stop = startAgentStatePoll(
+      {
+        rows: () => rows,
+        ask: async () => [{ pty: 7, tail: { turn: "open", changedAt: NOW } }],
+        listOk: () => false,
+        local: () => ({ working: false }),
+        changed: (id, s) => changes.push([id, s?.state ?? null]),
+        model: () => undefined,
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    rows = [];
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes).toEqual([
+      ["a", "working"],
+      ["a", null],
+    ]);
+    expect(agentStateOf("a")).toBeUndefined();
+    stop();
+  });
+});

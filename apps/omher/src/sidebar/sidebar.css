@@ -510,6 +510,8 @@
   align-items: center;
   gap: 10px;
   width: 100%;
+  /* the update's second line never widens the row past the sidebar */
+  min-width: 0;
   padding: 5px var(--side-x);
   margin-top: 2px;
   border-radius: var(--r);
@@ -684,6 +686,54 @@ button.upd:hover {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A second line under the update pill: the MB of a download with Cancel, "ready" with Later, a failure with the release
+   page link. It wraps onto its own line in the user row, under the name. */
+.upd-line {
+  flex-basis: 100%;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin: 0;
+  padding-left: 30px;
+  font-size: 11px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.upd-line .upd-err {
+  flex: 1 1 auto;
+  flex-basis: auto;
+  min-width: 0;
+  padding-left: 0;
+}
+.upd-mb {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.upd-again {
+  overflow-wrap: anywhere;
+}
+.upd-link {
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: var(--body);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.upd-link:hover {
+  color: var(--ink);
+}
+.upd-link:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: 2px;
+  border-radius: 2px;
 }
 .me-i {
   width: 20px;

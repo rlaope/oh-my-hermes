@@ -122,6 +122,13 @@ class StatusTests(_Home):
             self.assertNotIn("last_request", self.call(action="status", link=LID)["status"], bad)
 
     @UNIX_ONLY
+    def test_a_waiting_terminal_says_what_it_waits_for(self) -> None:
+        # omher writes `wait` when the terminal's Claude Code or Codex waits for an approval or an answer
+        self.session(extra={"wait": "permission"})
+        got = self.call(action="status", link=LID)["status"]
+        self.assertEqual((got["state"], got["wait"]), ("waiting", "permission"))
+
+    @UNIX_ONLY
     def test_a_ring_nobody_has_seen_reads_news(self) -> None:
         # omher writes `news` for a session that rang or reported done while the person was not looking
         self.session(extra={"state": "news"})

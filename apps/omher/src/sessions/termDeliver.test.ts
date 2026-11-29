@@ -72,6 +72,20 @@ describe("the ready check", () => {
     expect(check(look({ front: shell, keyAt: NOW - 60_000, draftKey: false }, { box: null }), shell, "x", ready)).toBeNull();
   });
 
+  it("adds the holds its CLI reports of itself, and never clears one the screen gives", () => {
+    expect(check(look({ agent: { state: "waiting", wait: "permission" } }), CLAUDE, "x", ready)).toEqual({ hold: "dialog" });
+    expect(check(look({ agent: { state: "waiting", wait: "question" } }), CLAUDE, "x", { ...ready, force: true })).toEqual({ hold: "dialog" });
+    // a bare "waiting" that names nothing is not a wait on the person
+    expect(check(look({ agent: { state: "waiting" } }), CLAUDE, "x", ready)).toBeNull();
+    expect(check(look({ agent: { state: "working" } }), CLAUDE, "x", ready)).toEqual({ hold: "working" });
+    expect(check(look({ agent: { state: "working" } }), CLAUDE, "x", { ...ready, force: true })).toBeNull();
+    expect(check(look({ agent: { state: "limited" } }), CLAUDE, "x", { ...ready, force: true })).toEqual({ hold: "limited" });
+    expect(check(look({ agent: { state: "signedOut" } }), CLAUDE, "x", { ...ready, force: true })).toEqual({ hold: "signedout" });
+    // the CLI says idle or done: the screen's dialog still holds
+    expect(check(look({ agent: { state: "done" } }, { dialog: true }), CLAUDE, "x", ready)).toEqual({ hold: "dialog" });
+    expect(check(look({ agent: { state: "idle" } }, { box: { found: true, empty: false } }), CLAUDE, "x", ready)).toEqual({ hold: "draft" });
+  });
+
   it("refuses a changed program and, with bracketed paste off, a prompt of several lines", () => {
     expect(check(look({ front: { agent: "shell", run: 1 } }), CLAUDE, "x", ready)).toEqual({ refuse: "changed" });
     expect(check(look({ front: { ...CLAUDE, run: 2 } }), CLAUDE, "x", ready)).toEqual({ refuse: "changed" });

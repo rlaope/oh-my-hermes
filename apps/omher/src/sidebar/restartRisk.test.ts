@@ -39,6 +39,12 @@ describe("what a restart would break", () => {
     expect(who(input(list, { waiting: new Set(["c", "t"]) }))).toEqual(["c:waiting", "t:waiting", "b:background"]);
   });
 
+  it("a terminal agent on a dialog is waiting even while its screen redraws, and one its CLI says works is working", () => {
+    const list = [rec("d", "claude", "/w/d"), rec("q", "codex", "/w/q"), rec("x", "shell", "/w/x", { fgAgent: "claude" })];
+    const i = input(list, { act: (id) => (id === "d" ? working : {}), waiting: new Set(["d"]), agentWorking: (id) => id === "q" || id === "x" });
+    expect(who(i)).toEqual(["q:working", "x:working", "d:waiting"]);
+  });
+
   it("a Shell row running a command is named; an agent CLI idle in its front is not", () => {
     const list = [rec("build", "shell", "/w/api"), rec("idle", "shell", "/w/web", { fgAgent: "claude" }), rec("busy", "shell", "/w/x", { fgAgent: "codex" }), rec("log", "shell", "/w/l")];
     const acts: Record<string, TermAct> = { build: { fgOther: true }, idle: { fgOther: true }, busy: { fgOther: true, ...working }, log: working };

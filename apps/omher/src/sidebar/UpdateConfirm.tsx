@@ -11,6 +11,8 @@ import { sessionMode } from "../sessions/agents";
 import { getSessions } from "../sessions/sessions";
 import { termActs } from "../sessions/termActivity";
 import { getTermShare } from "../sessions/termShare";
+import { termAsks } from "../sessions/termAsks";
+import { agentStateOf } from "../sessions/agentState";
 import { getStore, selectAsks } from "../state/store";
 import { restartRisks, riskLine, riskName, type Risk } from "./restartRisk";
 
@@ -24,7 +26,9 @@ function measure(): { risks: Risk[]; line: string } {
   const modeOf = (r: (typeof ss.list)[number]) => sessionMode(ss.agents, r);
   const waiting = new Set<string>(getTermShare().pending().map((p) => p.sessionId));
   for (const a of selectAsks(app)) if (a.bot.startsWith("agent:")) waiting.add(a.bot.slice("agent:".length));
-  const risks = restartRisks({ list: ss.list, modeOf, act: (id) => termActs.get(id), chatTurn: (id) => !!app.chats[`agent:${id}`]?.turn, waiting, now: Date.now() });
+  for (const a of termAsks()) waiting.add(a.session);
+  const agentWorking = (id: string) => agentStateOf(id)?.state === "working";
+  const risks = restartRisks({ list: ss.list, modeOf, act: (id) => termActs.get(id), chatTurn: (id) => !!app.chats[`agent:${id}`]?.turn, waiting, agentWorking, now: Date.now() });
   return { risks, line: riskLine(risks, modeOf) };
 }
 

@@ -4,7 +4,9 @@
 //
 // 1. Ready check, every LOOK_MS until it passes. Held while the terminal is closed, held or in its undo window; an IME
 //    composition is open in it; a permission dialog, a numbered menu or the trust dialog is on screen; the agent works
-//    or is still taking the previous delivery; the person pressed a key in it in the last TYPING_QUIET_MS; or its input
+//    or is still taking the previous delivery, or its CLI reports itself waiting on an approval or a question, stopped by
+//    a usage limit or signed out (agentState.ts; this only adds holds to what the screen says, never clears one); the
+//    person pressed a key in it in the last TYPING_QUIET_MS; or its input
 //    box is not visibly empty (term/inputBox.ts for Claude Code and Codex; any other program: the person's last key
 //    left a line unfinished). Refused outright when the program in front is not the one the request was raised for
 //    (another CLI, a shell after the agent exited, a new run, another conversation), and when the program has
@@ -35,7 +37,7 @@ export const PROBE_CHARS = 24;
 export const COLLAPSED = ["[Pastedtext#", "[...Truncatedtext#", "[PastedContent"];
 
 /** Why a delivery waits. */
-export type Hold = "closed" | "composing" | "dialog" | "working" | "taking" | "typing" | "draft" | "nobox" | "queued";
+export type Hold = "closed" | "composing" | "dialog" | "working" | "taking" | "typing" | "draft" | "nobox" | "queued" | "limited" | "signedout";
 /** Why a delivery will not be typed. */
 export type Refusal = "changed" | "multiline" | "gone";
 /** Why a pasted prompt was not submitted. */
@@ -74,6 +76,8 @@ export interface Look {
   draftKey: boolean;
   /** writes to it other than a delivery's, counted */
   rev: number;
+  /** what its Claude Code or Codex reports of itself (agentState.ts), when known */
+  agent?: { state: string; wait?: string } | null;
   /** the terminal holds the person's keys for a delivery now */
   holding: boolean;
   screen(): ScreenLook;
@@ -94,7 +98,13 @@ export function check(look: Look, bound: Front, prompt: string, o: { now: number
   if (!look.running) return { hold: "closed" };
   if (changed(bound, look.front)) return { refuse: "changed" };
   if (look.composing) return { hold: "composing" };
-  if (!o.force && look.working) return { hold: "working" };
+  // the CLI's own report: waiting on the person is a dialog even when the screen shows none omher can read; a limit
+  // or a lost sign-in holds whatever Send now says; working is the same wait as the screen's work signal
+  const st = look.agent?.state;
+  if (st === "waiting" && look.agent?.wait) return { hold: "dialog" };
+  if (st === "limited") return { hold: "limited" };
+  if (st === "signedOut") return { hold: "signedout" };
+  if (!o.force && (look.working || st === "working")) return { hold: "working" };
   if (!o.force && o.taking) return { hold: "taking" };
   const recent = look.keyAt > 0 && o.now - look.keyAt < TYPING_QUIET_MS;
   if (!o.force && recent) return { hold: "typing" };

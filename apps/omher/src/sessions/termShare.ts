@@ -22,6 +22,7 @@ import { termActs } from "./termActivity";
 import { findTermLinks, isLinkId } from "./termLink";
 import { pickTitle } from "./titles";
 import { termLinkState } from "../chat/parts/TermLinkChip";
+import { agentStateOf, needsYou, type WaitKind } from "./agentState";
 import { t } from "../i18n";
 import { cleanPrompt, createDeliverer, type DeliverIo, type DeliverState, type Front } from "./termDeliver";
 
@@ -34,6 +35,9 @@ export interface ShareStatus {
   /** ms since the epoch */
   started: number;
   lastLine: string;
+  /** `waiting` on what, when its Claude Code or Codex says (agentState.ts): an approval or an answer. Never the
+   *  command or the dialog's text. */
+  wait?: WaitKind;
   /** what came of the bot's last request for this session (term_share.rs `RequestNote`) */
   request?: RequestNote;
 }
@@ -148,13 +152,17 @@ export { cleanPrompt };
 export function statusOf(rec: SessionRec, agents: Parameters<typeof termFallbackName>[1], unseen: Parameters<typeof termLinkState>[2], now: number): ShareStatus | null {
   if (!rec.linkId || !isTerminalRec(agents, rec)) return null;
   const act = termActs.get(rec.id);
+  // what its Claude Code or Codex says it does, while it runs: waiting for the person (and on what), or working
+  const st = rec.status === "running" ? agentStateOf(rec.id) : undefined;
+  const state = needsYou(st) ? "waiting" : st?.state === "working" ? "working" : termLinkState(rec, act, unseen, now);
   return {
     title: pickTitle(rec, termFallbackName(rec, agents)).title,
     agent: rec.fgAgent ?? rec.agent,
     cwd: act.cwd ?? rec.cwd,
-    state: termLinkState(rec, act, unseen, now),
+    state,
     started: rec.startedAt,
     lastLine: act.lastLine || act.oscTitle || "",
+    ...(state === "waiting" && needsYou(st) ? { wait: st!.wait } : {}),
   };
 }
 

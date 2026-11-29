@@ -14,6 +14,9 @@ export interface TermAct {
   beats?: readonly Beat[];
   /** ms since epoch of the person's last key or paste in this terminal: output just after it is its echo. */
   keyAt?: number;
+  /** ms since epoch of the person's last Enter there: a Claude Code or Codex turn counts as open for a moment after it
+   *  (agentState.ts). */
+  enterAt?: number;
   /** The last line the terminal shows with text on it (read from its own screen, throttled): the card's second line. */
   lastLine?: string;
   /** The window title the program set (OSC 0/2), when it set one: the second line while nothing is printed yet. */

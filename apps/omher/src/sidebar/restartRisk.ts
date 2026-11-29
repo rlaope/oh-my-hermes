@@ -3,10 +3,12 @@
 // (app/resume.ts), but work under way is lost. So the prompt names only what is mid-work, not every session that is
 // open (ideas from 2rami/kasaterm's update notice, code written fresh):
 //
-// - an agent that works: its terminal's output means work or it reports progress (termActivity.ts `flowing`), or its
-//   chat runs a turn;
-// - an agent waiting on the person: its chat holds an open approval or question, or a bot asks to type into its
-//   terminal (termShare.ts);
+// - an agent that works: its terminal's output means work or it reports progress (termActivity.ts `flowing`), its
+//   Claude Code or Codex says it works (agentState.ts), or its chat runs a turn;
+// - an agent waiting on the person: its chat holds an open approval or question, a bot asks to type into its
+//   terminal (termShare.ts), or its terminal's Claude Code or Codex waits on a permission dialog or a question (on its
+//   screen or in its own words: termAsks.ts). A terminal waiting on a dialog is named as waiting even while its
+//   screen redraws;
 // - a session reporting background work (Claude Code's own count: subagents and commands it runs in the background);
 // - a Shell row that runs a command: a program other than the shell is in its foreground (fg.ts `other`) and it is no
 //   agent CLI (an agent CLI stays in front even while idle, so it counts only by the cases above), or it prints as
@@ -36,8 +38,11 @@ export interface RiskInput {
   act: (id: string) => TermAct;
   /** its chat (`agent:<id>`) runs a turn */
   chatTurn: (id: string) => boolean;
-  /** sessions that wait on the person: an open approval or question in its chat, a bot's request to type */
+  /** sessions that wait on the person: an open approval or question in its chat, a bot's request to type, a terminal
+   *  agent's dialog or question */
   waiting: ReadonlySet<string>;
+  /** a terminal's Claude Code or Codex says it works (agentState.ts), output or not */
+  agentWorking?: (id: string) => boolean;
   now: number;
 }
 
@@ -52,7 +57,8 @@ export function restartRisks(i: RiskInput): Risk[] {
     let why: RiskWhy | null = null;
     if (mode === "terminal" && isShell(rec.agent) && !rec.fgAgent) {
       if (a.fgOther || flowing(a, i.now)) why = "command";
-    } else if (mode === "terminal" ? flowing(a, i.now) : i.chatTurn(rec.id)) why = "working";
+    } else if (mode === "terminal" && i.waiting.has(rec.id)) why = "waiting";
+    else if (mode === "terminal" ? flowing(a, i.now) || !!i.agentWorking?.(rec.id) : i.chatTurn(rec.id)) why = "working";
     if (!why && i.waiting.has(rec.id)) why = "waiting";
     if (!why && (rec.background ?? 0) > 0) why = "background";
     if (why) out.push({ rec, why });

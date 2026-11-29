@@ -46,12 +46,16 @@ pub const STATES: [&str; 5] = ["working", "news", "waiting", "done", "ended"];
 pub const OUTCOMES: [&str; 5] = ["waiting", "typed", "pasted", "denied", "refused"];
 /// The reason codes a request's outcome may carry (termDeliver.ts Hold, Refusal and Withheld; `person`: its card waits
 /// for an answer; `too_many`, `duplicate`: no card was shown).
-pub const REASONS: [&str; 20] = [
-    "", "person", "closed", "composing", "dialog", "working", "taking", "typing", "draft", "nobox", "queued", "changed", "multiline", "gone", "too_many", "duplicate",
+pub const REASONS: [&str; 22] = [
+    "", "person", "closed", "composing", "dialog", "working", "taking", "typing", "draft", "nobox", "queued", "limited", "signedout", "changed", "multiline", "gone", "too_many", "duplicate",
     "no_echo", "input", "hold_cap", "write_failed",
 ];
 /// Characters a request id may have (the tool names its files `<ms>-<hex>`).
 pub const REQUEST_ID_MAX: usize = 64;
+
+/// What a `waiting` terminal waits for, when its Claude Code or Codex says (agent_state.rs): an approval or an answer.
+/// No command text and no dialog text goes with it.
+pub const WAITS: [&str; 2] = ["permission", "question"];
 
 /// Whether status files and inboxes are kept on this system (off on Windows, where the owner-only checks cannot hold).
 pub const ENABLED: bool = cfg!(not(windows));
@@ -78,6 +82,9 @@ pub struct Status {
     pub started: f64,
     #[serde(default)]
     pub last_line: String,
+    /// `waiting` only: what for ([`WAITS`]).
+    #[serde(default)]
+    pub wait: Option<String>,
     /// what came of the bot's last request for this session
     #[serde(default)]
     pub request: Option<RequestNote>,
@@ -129,6 +136,9 @@ pub struct StatusFile {
     pub updated_at: u64,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub last_request: Option<LastRequest>,
+    /// `waiting` only, when known: `permission` or `question`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wait: Option<String>,
 }
 
 /// A bot's request, as the page gets it.
@@ -228,6 +238,9 @@ pub fn status_file(id: &str, s: &Status, home: &Path, now: u64) -> Result<Status
     if !STATES.contains(&s.state.as_str()) {
         return Err("bad state".into());
     }
+    if s.wait.as_deref().is_some_and(|w| s.state != "waiting" || !WAITS.contains(&w)) {
+        return Err("bad wait".into());
+    }
     let started = if s.started.is_finite() && s.started > 0.0 { (s.started / 1000.0) as u64 } else { 0 };
     Ok(StatusFile {
         link: format!("omher://terminal/{id}"),
@@ -239,6 +252,7 @@ pub fn status_file(id: &str, s: &Status, home: &Path, now: u64) -> Result<Status
         last_line: one_line(&s.last_line, LINE_MAX),
         updated_at: now,
         last_request: s.request.as_ref().and_then(last_request),
+        wait: s.wait.clone(),
     })
 }
 
@@ -473,6 +487,7 @@ mod tests {
             started: 1_700_000_000_000.0,
             last_line: format!("Running tests\x1b[0m {}", "x".repeat(400)),
             request: None,
+            wait: None,
         }
     }
 
@@ -517,9 +532,10 @@ mod tests {
             title: wide.clone(),
             agent: wide.clone(),
             cwd: wide.clone(),
-            state: "working".into(),
+            state: "waiting".into(),
             started: 1e15,
             last_line: wide.clone(),
+            wait: Some("permission".into()),
             request: Some(note(&"a".repeat(REQUEST_ID_MAX), "refused", "write_failed")),
         };
         let body = serde_json::to_vec_pretty(&status_file("abcdefgh23", &s, h, u64::MAX).unwrap()).unwrap();
@@ -590,6 +606,19 @@ mod tests {
             s.state = ok.into();
             assert!(status_file("abcdefgh23", &s, &h, 1).is_ok(), "{ok}");
         }
+        // a wait kind only with `waiting`, and only one of the two
+        s.state = "waiting".into();
+        for w in WAITS {
+            s.wait = Some(w.into());
+            let f = status_file("abcdefgh23", &s, &h, 1).unwrap();
+            assert_eq!(serde_json::to_value(&f).unwrap()["wait"], w);
+        }
+        s.wait = Some("Bash command: rm -rf /".into());
+        assert!(status_file("abcdefgh23", &s, &h, 1).is_err());
+        s.wait = Some("permission".into());
+        s.state = "working".into();
+        assert!(status_file("abcdefgh23", &s, &h, 1).is_err());
+        s.wait = None;
         #[cfg(unix)]
         {
             let elsewhere = h.join("elsewhere");

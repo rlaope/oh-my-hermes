@@ -32,7 +32,8 @@ REQUEST_MAX = 16 * 1024
 STATUS_MAX = 16 * 1024
 _LINK = re.compile(r"^(?:omher://terminal/)?([a-z2-7]{10})/?$")
 _CONTROL = re.compile(r"[\x00-\x09\x0b-\x1f\x7f-\x9f]")
-_FIELDS = ("link", "title", "agent", "folder", "state", "started", "last_line", "updated_at")
+# `wait`: what a `waiting` terminal waits for (`permission` or `question`), when its CLI says
+_FIELDS = ("link", "title", "agent", "folder", "state", "wait", "started", "last_line", "updated_at")
 # What came of the bot's last request (omher writes its id, an outcome, a reason code and a time; never the prompt).
 _REQUEST_KEYS = ("id", "outcome", "reason", "at")
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9._-]{1,64}$")
@@ -42,10 +43,11 @@ OMH_OMHER_TERMINAL_SCHEMA = {
     "name": "omh_omher_terminal",
     "description": (
         "An omher terminal link (omher://terminal/<id>): `status` reads that session's title, CLI, folder, state "
-        "and last printed line, and what came of your last request (`last_request`: its id, then waiting, typed, "
-        "pasted (not submitted), denied or refused, with a reason code); `send` asks omher to type `prompt` into "
-        "it. omher shows the person a card and types only if they allow it and the terminal is ready, so a sent "
-        "prompt is a request, not a typed one: read `status` before asking again."
+        "(with what a waiting one waits for: permission or question) and last printed line, and what came of your "
+        "last request (`last_request`: its id, then waiting, typed, pasted (not submitted), denied or refused, with "
+        "a reason code); `send` asks omher to type `prompt` into it. omher shows the person a card and types only "
+        "if they allow it and the terminal is ready, so a sent prompt is a request, not a typed one: read `status` "
+        "before asking again."
     ),
     "parameters": {
         "type": "object",
