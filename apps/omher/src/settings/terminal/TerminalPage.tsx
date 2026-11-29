@@ -330,6 +330,9 @@ export function TerminalPage() {
         <Row title={t("term.overlapWarn")} hints={[t("term.overlapWarnHint")]} testId="term-overlap-row">
           <Seg small label={t("term.overlapWarn")} value={term.overlapWarn ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ overlapWarn: v === "on" })} testId="term-overlap" />
         </Row>
+        <Row title={t("term.fileLinks")} hints={[t("term.fileLinksHint")]} testId="term-file-links-row">
+          <Seg small label={t("term.fileLinks")} value={term.fileLinks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ fileLinks: v === "on" })} testId="term-file-links" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.clipboard")}</div>
@@ -345,9 +348,6 @@ export function TerminalPage() {
         </Row>
         <Row title={t("term.osc52")} hints={[t("term.osc52Hint")]} testId="term-osc52-row">
           <Seg small label={t("term.osc52")} value={term.osc52 ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ osc52: v === "on" })} testId="term-osc52" />
-        </Row>
-        <Row title={t("term.fileLinks")} hints={[t("term.fileLinksHint")]} testId="term-file-links-row">
-          <Seg small label={t("term.fileLinks")} value={term.fileLinks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ fileLinks: v === "on" })} testId="term-file-links" />
         </Row>
         <Row title={t("term.programResume")} hints={[t("term.programResumeHint")]} testId="term-program-resume-row">
           <Seg small label={t("term.programResume")} value={term.programResume ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ programResume: v === "on" })} testId="term-program-resume" />

@@ -146,8 +146,10 @@ export function wrappedLine(rowAt: (y: number) => CellRow | undefined, y: number
 /** The paths on row `y` (0-based) as cell ranges, inclusive and 0-based, a path that wraps onto other rows whole. */
 export function fileLinksAt(rowAt: (y: number) => CellRow | undefined, y: number): { start: { x: number; y: number }; end: { x: number; y: number }; found: FoundPath }[] {
   const { text, at } = wrappedLine(rowAt, y);
+  // a path that ends in a wide character ends on that character's right half, so the underline covers all of it
+  const wide = (c: { x: number; y: number } | undefined) => (c && rowAt(c.y)?.cols[c.x + 1] === "" ? { x: c.x + 1, y: c.y } : c);
   return findFilePaths(text)
-    .map((found) => ({ start: at[found.start]!, end: at[found.end - 1]!, found }))
+    .map((found) => ({ start: at[found.start]!, end: wide(at[found.end - 1])!, found }))
     .filter((l) => l.start && l.end && l.start.y <= y && l.end.y >= y);
 }
 
@@ -166,23 +168,24 @@ export function setTermPlace(host: HTMLElement, find: () => TermPlace | null): v
 /** The shell's answers, by terminal, folder and path, each for FILE_PROBE_KEEP_MS. */
 const answers = new Map<string, { act: FileLinkAct | null; at: number }>();
 const ANSWERS_MAX = 64;
-export const keyOf = (place: TermPlace, path: string) => `${place.pty}\u0000${place.cwd ?? ""}\u0000${path}`;
+const keyOf = (place: TermPlace, path: string) => `${place.pty}\u0000${place.cwd ?? ""}\u0000${path}`;
 function known(key: string): { act: FileLinkAct | null } | undefined {
   const a = answers.get(key);
   return a && Date.now() - a.at < FILE_PROBE_KEEP_MS ? a : undefined;
 }
-export function keep(key: string, act: FileLinkAct | null): void {
+function keep(key: string, act: FileLinkAct | null): void {
   answers.delete(key);
   answers.set(key, { act, at: Date.now() });
   if (answers.size > ANSWERS_MAX) answers.delete(answers.keys().next().value as string);
 }
 
-/** The click on a path: open it when the modifier is held, the setting is on and the shell said it is a link (its
- *  answer still stands), else nothing. The shell checks everything again before it opens anything. */
-export function activateFileLink(event: MouseEvent, key: string, place: TermPlace, path: string, open: typeof openFileLink = openFileLink, mac = isMacPlatform()): boolean {
+/** The click on a path: open it when the modifier is held, the setting is on and the shell said yes to it while the
+ *  pointer has been on it (`confirmed`: the link stays live for as long as it stays hovered, however long that is),
+ *  else nothing. The shell checks everything again before it opens anything. */
+export function activateFileLink(event: MouseEvent, confirmed: boolean, place: TermPlace, path: string, open: typeof openFileLink = openFileLink, mac = isMacPlatform()): boolean {
   if (!linkModifier(event, mac)) return false;
   if (!readTermSettings().fileLinks) return false;
-  if (!known(key)?.act) return false;
+  if (!confirmed) return false;
   void open(place.pty, path, place.cwd).catch(() => undefined);
   return true;
 }
@@ -200,6 +203,7 @@ export function fileLinkHint(act: FileLinkAct, found: Pick<FoundPath, "line" | "
 export function attachFileLinks(term: Terminal, host: HTMLElement): () => void {
   let gone = false;
   let out = false; // one ask to the shell at a time, until it answers
+  let next: (() => void) | null = null; // the path hovered while an ask was out: asked once that ask settles
   let hovered: ILink | null = null;
   let tip: HTMLElement | null = null;
   const hide = () => {
@@ -220,11 +224,15 @@ export function attachFileLinks(term: Terminal, host: HTMLElement): () => void {
     el.style.top = `${tipTop(e.clientY, box, term.rows, el.offsetHeight) - r.top}px`;
     tip = el;
   };
-  /** The shell's answer for `path` in `place`, kept for a moment; null while another ask is out or none came. */
-  const ask = async (key: string, place: TermPlace, path: string): Promise<FileLinkAct | null> => {
+  /** The shell's answer for `path` in `place`, kept for a moment; null while another ask is out (then `again` runs
+   *  once it settles, for the latest such path only) or when none came. */
+  const ask = async (key: string, place: TermPlace, path: string, again: () => void): Promise<FileLinkAct | null> => {
     const k = known(key);
     if (k) return k.act;
-    if (out) return null;
+    if (out) {
+      next = again;
+      return null;
+    }
     out = true;
     const asked = probeFileLink(place.pty, path, place.cwd).then(
       (act) => {
@@ -235,6 +243,9 @@ export function attachFileLinks(term: Terminal, host: HTMLElement): () => void {
     );
     void asked.finally(() => {
       out = false;
+      const n = next;
+      next = null;
+      if (!gone) n?.();
     });
     let timer: ReturnType<typeof setTimeout> | undefined;
     const late = new Promise<null>((res) => (timer = setTimeout(() => res(null), FILE_PROBE_WAIT_MS)));
@@ -265,22 +276,30 @@ export function attachFileLinks(term: Terminal, host: HTMLElement): () => void {
               text: l.found.path,
               // nothing shows until the shell says the path is there
               decorations: { underline: false, pointerCursor: false },
-              activate: (e: MouseEvent) => void activateFileLink(e, key, place, l.found.path),
+              activate: (e: MouseEvent) => void activateFileLink(e, confirmed, place, l.found.path),
               hover: (e: MouseEvent) => {
                 hovered = link;
-                void ask(key, place, l.found.path).then((act) => {
-                  // xterm watches these once the link is hovered: the underline and the hand appear now
-                  if (gone || hovered !== link || !act || !link.decorations) return;
-                  link.decorations.underline = true;
-                  link.decorations.pointerCursor = true;
-                  show(e, fileLinkHint(act, l.found, isMacPlatform()));
-                });
+                check(e);
               },
               leave: () => {
                 if (hovered === link) hovered = null;
+                confirmed = false;
                 hide();
               },
             };
+            // the shell's yes, for as long as the pointer stays on this link (xterm calls `hover` once)
+            let confirmed = false;
+            const check = (e: MouseEvent) =>
+              void ask(key, place, l.found.path, () => {
+                if (hovered === link) check(e);
+              }).then((act) => {
+                // xterm watches these once the link is hovered: the underline and the hand appear now
+                if (gone || hovered !== link || !act || !link.decorations) return;
+                confirmed = true;
+                link.decorations.underline = true;
+                link.decorations.pointerCursor = true;
+                show(e, fileLinkHint(act, l.found, isMacPlatform()));
+              });
             return link;
           }),
         );
@@ -292,6 +311,7 @@ export function attachFileLinks(term: Terminal, host: HTMLElement): () => void {
   return () => {
     gone = true;
     hovered = null;
+    next = null;
     hide();
     try {
       provider?.dispose();

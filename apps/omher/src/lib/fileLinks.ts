@@ -3,7 +3,8 @@
 // `reveal`: only show it in the file manager); `term_path_open` checks all of it again and does it. Only the terminal's
 // pty id, the path's text and the folder its shell reported go out. In a plain browser (dev, e2e) a mock computer
 // answers from `window.__omherMockFiles` (an absolute path → its kind) and records every call in
-// `window.__omherFileLinkCalls`; `window.__omherMockElsewhere` makes every terminal one that reaches another computer.
+// `window.__omherFileLinkCalls`; `window.__omherMockElsewhere` makes every terminal one that reaches another computer,
+// and `window.__omherMockProbeMs` makes each answer about a path take that long.
 
 export type FileLinkAct = "open" | "folder" | "reveal";
 
@@ -13,6 +14,7 @@ type MockGlobals = {
   __omherMockFiles?: Record<string, "file" | "exec" | "dir">;
   __omherMockElsewhere?: boolean;
   __omherMockHome?: string;
+  __omherMockProbeMs?: number;
   __omherFileLinkCalls?: MockFileLinkCall[];
 };
 
@@ -43,6 +45,8 @@ export async function probeFileLink(id: number, path: string, cwd: string | null
   if (!inTauri()) {
     const act = mockAct(path, cwd);
     record({ op: "probe", id, path, cwd, act });
+    const ms = (globalThis as MockGlobals).__omherMockProbeMs;
+    if (ms) await new Promise((res) => setTimeout(res, ms));
     return act;
   }
   const { invoke } = await import("@tauri-apps/api/core");

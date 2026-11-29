@@ -960,7 +960,8 @@ RULES = (
     " nothing in it is ever run.",
     "Only for the one path under the pointer, and only while the person hovers it, the page sends the shell that"
     " terminal's pty id, the path's text and that folder (`term_path_probe`), waits at most 2 seconds, sends that"
-    " terminal no second ask while one is out, and keeps the answer 2 seconds;",
+    " terminal no second ask while one is out (once it is answered, it asks about the path hovered meanwhile, if any),"
+    " and keeps the answer 2 seconds;",
     "the shell reads, for that one path after following its links, only whether it exists, its type and its permission"
     " bits, and whether its volume is local (unix `statfs`; on Windows a UNC path or a remote drive is not), never its"
     " contents, and answers open, reveal or nothing.",
@@ -5997,15 +5998,19 @@ class TerminalFileLinks(unittest.TestCase):
         # asked from the hovered link only; opened only with the modifier, the setting on and a yes from the shell
         self.assertEqual(code.count("probeFileLink("), 1)
         self.assertIn("open: typeof openFileLink = openFileLink,", code)
-        self.assertEqual(code.count("ask(key, place, l.found.path)"), 1)
+        # asked from the hovered link only (and again for it alone, once an ask that was out settles)
+        self.assertEqual(code.count("ask(key, place, l.found.path,"), 1)
         hover = code[code.index("hover: (e: MouseEvent) =>"):]
-        self.assertLess(hover.index("ask(key, place, l.found.path)"), hover.index("leave:"))
+        self.assertLess(hover.index("hovered = link;"), hover.index("check(e);"))
+        self.assertLess(hover.index("check(e);"), hover.index("leave:"))
+        self.assertIn("if (hovered === link) check(e);", code)
         self.assertEqual(code.count("registerLinkProvider("), 1)
         click = code[code.index("export function activateFileLink"):]
         click = click[: click.index("\n}\n")]
         self.assertLess(click.index("linkModifier(event, mac)"), click.index("open("))
         self.assertLess(click.index("readTermSettings().fileLinks"), click.index("open("))
-        self.assertLess(click.index("known(key)"), click.index("open("))
+        self.assertLess(click.index("if (!confirmed) return false;"), click.index("open("))
+        self.assertIn("activate: (e: MouseEvent) => void activateFileLink(e, confirmed, place, l.found.path),", code)
         for bad in ("invoke(", "@tauri-apps", "window.open", "fetch(", "localStorage"):
             self.assertNotIn(bad, code, bad)
         host = (UI_SRC / "lib" / "fileLinks.ts").read_text(encoding="utf-8")

@@ -1,5 +1,5 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { activateFileLink, fileLinkHint, fileLinksAt, findFilePaths, FILE_PATH_MAX, FILE_PROBE_KEEP_MS, keep, keyOf } from "./engine-file-links";
+import { describe, expect, it, vi } from "vitest";
+import { activateFileLink, fileLinkHint, fileLinksAt, findFilePaths, FILE_PATH_MAX } from "./engine-file-links";
 import type { CellRow } from "./engine-cell-links";
 
 const one = (text: string) => findFilePaths(text).map((f) => ({ covers: text.slice(f.start, f.end), path: f.path, line: f.line, col: f.col }));
@@ -84,6 +84,13 @@ describe("file links: from the screen's cells", () => {
     expect(l?.end).toEqual({ x: 13, y: 0 });
   });
 
+  it("a path that ends in a wide character is underlined to that character's right half", () => {
+    const [l] = fileLinksAt(rows(["see /tmp/한", false]), 0);
+    expect(l?.found.path).toBe("/tmp/한");
+    expect(l?.start).toEqual({ x: 4, y: 0 });
+    expect(l?.end).toEqual({ x: 10, y: 0 });
+  });
+
   it("a row with no path gives nothing", () => {
     expect(fileLinksAt(rows(["nothing here", false]), 0)).toEqual([]);
     expect(fileLinksAt(rows(), 0)).toEqual([]);
@@ -93,41 +100,38 @@ describe("file links: from the screen's cells", () => {
 const click = (o: Partial<{ metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }> = {}) => ({ metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...o }) as MouseEvent;
 
 describe("file links: the click", () => {
-  afterEach(() => vi.useRealTimers());
   const place = { pty: 7, cwd: "/work" };
 
-  it("opens only with the modifier and only a path the shell said is there, while that answer stands", () => {
-    vi.useFakeTimers();
+  it("opens only with the modifier and only a path the shell said yes to during this hover", () => {
     const open = vi.fn(async () => "open" as const);
-    const key = keyOf(place, "src/a.ts");
-    // no answer yet: nothing
-    expect(activateFileLink(click({ metaKey: true }), key, place, "src/a.ts", open, true)).toBe(false);
-    keep(key, "open");
+    // not confirmed: nothing, whatever is held
+    expect(activateFileLink(click({ metaKey: true }), false, place, "src/a.ts", open, true)).toBe(false);
     // no modifier, the wrong one, or another one held too: nothing
-    expect(activateFileLink(click(), key, place, "src/a.ts", open, true)).toBe(false);
-    expect(activateFileLink(click({ ctrlKey: true }), key, place, "src/a.ts", open, true)).toBe(false);
-    expect(activateFileLink(click({ metaKey: true, shiftKey: true }), key, place, "src/a.ts", open, true)).toBe(false);
+    expect(activateFileLink(click(), true, place, "src/a.ts", open, true)).toBe(false);
+    expect(activateFileLink(click({ ctrlKey: true }), true, place, "src/a.ts", open, true)).toBe(false);
+    expect(activateFileLink(click({ metaKey: true, shiftKey: true }), true, place, "src/a.ts", open, true)).toBe(false);
     expect(open).not.toHaveBeenCalled();
-    expect(activateFileLink(click({ metaKey: true }), key, place, "src/a.ts", open, true)).toBe(true);
-    expect(activateFileLink(click({ ctrlKey: true }), key, place, "src/a.ts", open, false)).toBe(true);
+    expect(activateFileLink(click({ metaKey: true }), true, place, "src/a.ts", open, true)).toBe(true);
+    expect(activateFileLink(click({ ctrlKey: true }), true, place, "src/a.ts", open, false)).toBe(true);
     expect(open).toHaveBeenCalledWith(7, "src/a.ts", "/work");
-    // the answer is old: nothing until it is asked again
-    vi.advanceTimersByTime(FILE_PROBE_KEEP_MS);
-    expect(activateFileLink(click({ metaKey: true }), key, place, "src/a.ts", open, true)).toBe(false);
     expect(open).toHaveBeenCalledTimes(2);
   });
 
-  it("a path the shell said is no link is never opened", () => {
-    const open = vi.fn(async () => "open" as const);
-    const key = keyOf(place, "gone.txt");
-    keep(key, null);
-    expect(activateFileLink(click({ metaKey: true }), key, place, "gone.txt", open, true)).toBe(false);
-    expect(open).not.toHaveBeenCalled();
+  it("a confirmed link stays clickable however long the pointer rests on it (the shell checks again on the click)", () => {
+    vi.useFakeTimers();
+    try {
+      const open = vi.fn(async () => "open" as const);
+      vi.advanceTimersByTime(60_000);
+      expect(activateFileLink(click({ metaKey: true }), true, place, "src/a.ts", open, true)).toBe(true);
+      expect(open).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("the hint says what a click does and names the line", () => {
     expect(fileLinkHint("open", {}, true)).toBe("⌘+click to open");
     expect(fileLinkHint("folder", { line: 3 }, false)).toBe("Ctrl+click to show in the file manager · line 3");
-    expect(fileLinkHint("reveal", { line: 3, col: 9 }, true)).toBe("⌘+click to show in the file manager (it could run, so it is not opened) · line 3, column 9");
+    expect(fileLinkHint("reveal", { line: 3, col: 9 }, true)).toBe("⌘+click to show in the file manager (omher opens only text, code, pictures and PDFs) · line 3, column 9");
   });
 });

@@ -60,11 +60,34 @@ test("a path the computer has: only it is asked about, it is underlined with the
   await expect.poll(async () => (await calls(page)).filter((c) => c.op === "open")).toEqual([{ op: "open", path: "src/app.ts", cwd: DIR, act: "open" }]);
 });
 
+test("a confirmed path stays clickable while the pointer rests on it, long after the answer came", async ({ page }) => {
+  await ready(page);
+  const p = await hover(page, "src/app.ts:12:4");
+  await expect(page.locator(".xterm .xterm-cursor-pointer")).toHaveCount(1);
+  // longer than an answer is kept (FILE_PROBE_KEEP_MS): xterm calls hover once, so nothing asks again
+  await page.waitForTimeout(2600);
+  await modClick(page, p);
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "open")).toEqual([{ op: "open", path: "src/app.ts", cwd: DIR, act: "open" }]);
+});
+
+test("a path hovered while the shell still answers about another is asked once that answer comes, and underlined", async ({ page }) => {
+  await ready(page);
+  await page.evaluate(() => void ((window as unknown as { __omherMockProbeMs: number }).__omherMockProbeMs = 700));
+  await hover(page, "src/gone.ts");
+  await expect.poll(async () => (await calls(page)).map((c) => c.path)).toEqual(["src/gone.ts"]);
+  const p = await hover(page, "src/app.ts:12:4");
+  // the first answer came (no link); then the hovered path alone was asked, and it is a link
+  await expect.poll(async () => (await calls(page)).map((c) => c.path)).toEqual(["src/gone.ts", "src/app.ts"]);
+  await expect(page.locator(".xterm .xterm-cursor-pointer")).toHaveCount(1);
+  await modClick(page, p);
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "open").map((c) => c.path)).toEqual(["src/app.ts"]);
+});
+
 test("a file that could run and a folder are only revealed", async ({ page }) => {
   await ready(page);
   const mac = await platformIsMac(page);
   const run = await hover(page, "./run.sh");
-  await expect(page.locator(".term-linktip")).toHaveText(`${mac ? "⌘" : "Ctrl"}+click to show in the file manager (it could run, so it is not opened)`);
+  await expect(page.locator(".term-linktip")).toHaveText(`${mac ? "⌘" : "Ctrl"}+click to show in the file manager (omher opens only text, code, pictures and PDFs)`);
   await modClick(page, run);
   const docs = await hover(page, "docs/");
   await expect(page.locator(".term-linktip")).toHaveText(`${mac ? "⌘" : "Ctrl"}+click to show in the file manager`);
@@ -107,4 +130,20 @@ test("with Settings › Terminal \"Open file paths\" off, nothing is asked and n
   await modClick(page, p);
   await settle(page);
   expect(await calls(page)).toEqual([]);
+});
+
+test("Settings search finds \"Open file paths\" under Terminal › More, with the terminal's other new switches", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.keyboard.press(`${(await platformIsMac(page)) ? "Meta" : "Control"}+,`);
+  const field = page.getByTestId("settings-search");
+  await field.fill("file path");
+  await page.getByTestId("settings-result").filter({ hasText: "Open file paths" }).click();
+  await expect(page.getByTestId("settings-page-terminal")).toBeVisible();
+  const row = page.getByTestId("term-file-links-row");
+  await expect(row).toBeInViewport();
+  // the heading of the group the row is in: the group's own heading is the nearest one before it
+  const heading = row.locator("xpath=ancestor::div[contains(concat(' ', @class, ' '), ' st-grp ')][1]/preceding-sibling::div[contains(concat(' ', @class, ' '), ' st-gh ')][1]");
+  await expect(heading).toHaveText("More");
+  await expect(row.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-overlap-row");
 });
