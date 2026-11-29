@@ -1259,9 +1259,14 @@ RULES = (
     "a list whose time is unknown counts as newer.",
     "rule 58 decides exactly as without this rule.",
     # rule 66: what ends a hook's say (review M3, S1, S2 of the page review, 2026-11-30)
-    "or an answer its Needs-you card sent there, from 1 second before an approval or a question was recorded on (the"
-    " relay stamps an event only once it has started, so its time trails the dialog on screen; the time compared is the"
-    " relay's, with that allowance),",
+    "or an answer its Needs-you card sent there, from 0.25 seconds before an approval or a question was recorded on (the"
+    " relay stamps an event only once it has started, so its time trails the dialog on screen, measured at a median of"
+    " 8 ms and at most 37 ms with every CPU busy;",
+    "the first start of an omher binary that macOS has not checked yet, as after an update, took 1.5 to 2.2 seconds, and"
+    " an answer given inside such a delay is missed, so the wait lasts until the next work output, a newer list or transcript reading, or the"
+    " next key),",
+    "output after the event that means work by itself (a dialog does not animate; the spinner that ran up to it and a"
+    " progress report alone do not count),",
     "an Enter or any work signal after a finished turn (the person's own `Stop` hook can make Claude Code go on),",
     "an event from before the current run of the row's program started (a Restart or a restore starts a new run)",
     "With the switch off, a Claude Code started after that gets no `hooks` key at all",
@@ -2700,8 +2705,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # output that works; a stop holds only without work; "before the row started" means this run of its program
         ui = (ROOT / "apps" / "omher" / "src" / "sessions")
         state = (ui / "agentState.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
-        self.assertIn("export const HOOK_LAG_MS = 1_000;", state)
-        self.assertIn("if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || i.beating)) return null;", state)
+        self.assertIn("export const HOOK_LAG_MS = 250;", state)
+        # review R5: for a wait only the beats after the event count
+        self.assertIn("if (wait && ((i.keyAt !== undefined && i.keyAt >= h.at - HOOK_LAG_MS) || outputWorking(i.beats?.filter((b) => b.at > h.at), i.keyAt, i.now))) return null;", state)
         self.assertIn('if (h.event === "stop" && ((i.enterAt !== undefined && i.enterAt > h.at) || i.working)) return null;', state)
         sess = (ui / "sessions.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
         self.assertIn("termActs.patch(id, { runAt: began }, true);", sess)

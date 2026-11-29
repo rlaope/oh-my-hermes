@@ -214,10 +214,15 @@ describe("Claude Code's own hooks (rule 66)", () => {
     // a key well before the dialog (typing ahead) is not an answer
     expect(run({ hook: hook("permission", 800), keyAt: NOW - 800 - HOOK_LAG_MS - 1 })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
     // P1b: answered from the card (no key): output that means work after the wait ends it, the spinner of the tool run
-    expect(hookState({ now: NOW, working: true, beating: true, hook: hook("permission", 5_000) })).toBeNull();
-    expect(hookState({ now: NOW, working: false, beating: true, hook: hook("question", 5_000) })).toBeNull();
+    const spin = (from: number, to: number) => Array.from({ length: Math.floor((to - from) / 300) + 1 }, (_, k) => ({ at: from + k * 300, line: false }));
+    expect(hookState({ now: NOW, working: true, beats: spin(NOW - 2_400, NOW - 100), hook: hook("permission", 5_000) })).toBeNull();
+    expect(hookState({ now: NOW, working: false, beats: spin(NOW - 2_400, NOW - 100), hook: hook("question", 5_000) })).toBeNull();
     // a progress report alone (OSC 9;4 may hold through a dialog) does not end it
-    expect(run({ hook: hook("permission", 5_000), working: true, beating: false })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    expect(run({ hook: hook("permission", 5_000), working: true })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    // review R5: the spinner that ran up to the dialog is not evidence the turn moved on after it; only beats after the
+    // event count, so the wait shows at once
+    expect(run({ hook: hook("permission", 300), working: true, beats: spin(NOW - 3_000, NOW - 400) })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
+    expect(run({ hook: hook("permission", 300), working: true, beats: [...spin(NOW - 3_000, NOW - 400), { at: NOW - 200, line: false }] })).toEqual({ state: "waiting", wait: "permission", by: "hook" });
   });
 
   it("a finished turn is done only while nothing shows work after it (review S2: the person's own Stop hook can block it)", () => {

@@ -703,6 +703,87 @@ mod tests {
         assert_eq!(read(&home, SID).map(|h| h.event), Some("stop".into()));
     }
 
+    /// The child side of [`the_relay_s_stamp_trails_its_start_by_less_than_the_page_s_allowance`]: run as this test
+    /// binary re-started through `sh -c`, it is the relay (stdin in, the record under `$HOME`), stamping as
+    /// `relay_main` does. A no-op in an ordinary run.
+    #[test]
+    fn lag_child() {
+        if std::env::var_os("OMHER_HOOK_LAG_CHILD").is_none() {
+            return;
+        }
+        let at = now_ms();
+        relay(std::io::stdin(), home_dir().as_deref(), at);
+    }
+
+    /// Review N1: how late the relay's stamp is. The parent takes the time right before it starts the relay through
+    /// `sh -c`, as Claude Code does, and reads the stamp the relay wrote. The relay is the omher binary named by
+    /// `OMHER_RELAY_EXE` (`omher --claude-hook-relay`), else this test binary standing in for it (a test harness
+    /// starts more slowly than omher's `main`, so this overstates the lag). 20 runs idle, 20 beside 4 busy processes
+    /// and 20 beside one busy process per CPU, after one start that is not counted (macOS checks a binary it has not
+    /// seen on its first start: 1.5 to 2.2 s for a fresh copy, rule 66's known limit); the numbers go to stderr. The
+    /// page's allowance (agentState.ts `HOOK_LAG_MS`, 250 ms, pinned here) must cover the worst run of the first two.
+    /// Measured on macOS, 14 CPUs, debug omher: median 8 ms; worst 11 ms idle, 9 ms with 4 busy, 37 ms with 14 busy.
+    #[cfg(unix)]
+    #[test]
+    fn the_relay_s_stamp_trails_its_start_by_less_than_the_page_s_allowance() {
+        const PAGE_ALLOWANCE_MS: f64 = 250.0;
+        let page = include_str!("../../src/sessions/agentState.ts").replace("\r\n", "\n");
+        assert!(page.contains("export const HOOK_LAG_MS = 250;"), "the page's allowance is the one measured here");
+        let home = tmp("lag");
+        let real = std::env::var_os("OMHER_RELAY_EXE");
+        let command = match &real {
+            Some(exe) => format!("{} {HOOK_FLAG}", crate::claude_usage::sh_quote(&exe.to_string_lossy())),
+            None => format!("{} claude_hooks::tests::lag_child --exact --test-threads=1 -q", crate::claude_usage::sh_quote(&std::env::current_exe().unwrap().to_string_lossy())),
+        };
+        let measure = |n: usize| -> Vec<f64> {
+            (0..n)
+                .map(|_| {
+                    let _ = std::fs::remove_file(dir(&home).join(format!("{SID}.json")));
+                    let body = json!({"session_id": SID, "hook_event_name": "Stop", "last_assistant_message": "x"}).to_string();
+                    let t0 = now_ms();
+                    let mut child = std::process::Command::new("/bin/sh")
+                        .arg("-c")
+                        .arg(&command)
+                        .env("HOME", &home)
+                        .env("OMHER_HOOK_LAG_CHILD", "1")
+                        .stdin(std::process::Stdio::piped())
+                        .stdout(std::process::Stdio::null())
+                        .stderr(std::process::Stdio::null())
+                        .spawn()
+                        .unwrap();
+                    child.stdin.take().unwrap().write_all(body.as_bytes()).unwrap();
+                    assert!(child.wait().unwrap().success());
+                    read(&home, SID).expect("the relay wrote its record").at - t0
+                })
+                .collect()
+        };
+        let busy = |k: usize| -> Vec<std::process::Child> { (0..k).map(|_| std::process::Command::new("/bin/sh").arg("-c").arg("while :; do :; done").spawn().unwrap()).collect() };
+        let stop = |mut cs: Vec<std::process::Child>| {
+            for c in cs.iter_mut() {
+                let _ = c.kill();
+                let _ = c.wait();
+            }
+        };
+        let stats = |v: &mut Vec<f64>| {
+            v.sort_by(|a, b| a.total_cmp(b));
+            (v[v.len() / 2], v[v.len() * 95 / 100], v[v.len() - 1])
+        };
+        let cpus = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4);
+        let first = measure(1)[0];
+        let mut idle = measure(20);
+        let load = busy(4);
+        let mut four = measure(20);
+        stop(load);
+        let load = busy(cpus);
+        let mut full = measure(20);
+        stop(load);
+        let who = if real.is_some() { "omher binary" } else { "test binary standing in" };
+        let (a, b, c) = (stats(&mut idle), stats(&mut four), stats(&mut full));
+        eprintln!("relay stamp lag ms ({who}; median, p95, max): first start {first:.0}, idle {a:.0?}, 4 busy {b:.0?}, {cpus} busy {c:.0?}");
+        assert!(a.2 < PAGE_ALLOWANCE_MS && b.2 < PAGE_ALLOWANCE_MS, "idle {a:?} / 4 busy {b:?} exceed the page's allowance");
+        assert!(idle.iter().chain(&four).chain(&full).all(|l| *l >= 0.0), "a stamp before its start");
+    }
+
     /// Review S2: the relay silences the panic hook before anything else, so even a panic prints nothing on stderr.
     #[test]
     fn the_relay_silences_panics_first() {
