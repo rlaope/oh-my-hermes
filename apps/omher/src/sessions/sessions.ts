@@ -39,7 +39,7 @@ import { termTheme } from "./term/themes";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
-import { GIVES_ID, learns, ONE_PER_FOLDER, otherInFolder, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
+import { GIVES_ID, learns, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
 import { nextBusySince, termActs } from "./termActivity";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
@@ -1375,13 +1375,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   const fgOff = new Map<string, () => void>();
 
   /** TERMINALS Codex and Antigravity sessions that do not know their conversation id yet: the next ask. A running
-   *  Codex holds its own rollout open once its first prompt is answered, and Antigravity writes the conversation it is on
-   *  into its workspace cache for the row's folder, so while the row's CLI runs the shell is asked which conversation
-   *  the CLI in that terminal's foreground is on (rule 11: only the pty id goes out, only a UUID comes back), 5 s after it
-   *  started and every 15 s after, until it names one; that is kept as the row's `agentSession` so a restart continues
-   *  it (`codex resume <id>`, `agy --conversation <id>`) and the asking stops. A Codex row only ever hears of the file
-   *  its own process holds, so another row's conversation can never come to it; Antigravity's cache has one id per
-   *  folder, so an Antigravity row is not asked about while another Antigravity row runs in its folder. A CLI that ends
+   *  Codex holds its own rollout open once its first prompt is answered, and Antigravity its own conversation file while
+   *  a turn runs and for about half a minute after, so while the row's CLI runs the shell is asked which conversation
+   *  the CLI in that terminal's foreground holds open (rule 11: only the pty id goes out, only a UUID comes back), 5 s
+   *  after it started and every 15 s after, until it names one; that is kept as the row's `agentSession` so a restart
+   *  continues it (`codex resume <id>`, `agy --conversation <id>`) and the asking stops. A row only ever hears of the
+   *  file its own process holds, so another row's conversation can never come to it, even in the same folder. A CLI that ends
    *  stops the asking and hands its id to no row (its row goes on as its shell and is not resumed); one that never
    *  learned it comes back paused. */
   const termIdTimer = new Map<string, ReturnType<typeof setTimeout>>();
@@ -1398,12 +1397,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         termIdTimer.delete(id);
         const live = () => terms.get(id) === t && t.run === run && !t.closed && t.hostId === pty && rec(id)?.agent === agent && !rec(id)?.agentSession;
         if (!live()) return;
-        const r = rec(id)!;
-        // another TERMINALS row running Antigravity in this folder (its own, or a Shell row's in front, in the folder the
-        // shell reports) writes the same cache entry: not asked
-        const rows = state.list.map((o) => ({ id: o.id, agent: o.agent, fgAgent: o.fgAgent, cwd: (isShell(o.agent) && termActs.get(o.id).cwd) || o.cwd, terminal: isTerminalRec(state.agents, o), live: o.status === "running" || o.status === "starting" }));
-        const shared = ONE_PER_FOLDER.includes(agent) && otherInFolder(agent, r, rows);
-        const got = shared ? null : await askOf(agent)!.call(host, pty).catch(() => null);
+        const got = await askOf(agent)!.call(host, pty).catch(() => null);
         if (!live()) return;
         if (isUuid(got)) patchRec(id, { agentSession: got.toLowerCase() });
         else findTermId(id, t, run, pty, ID_ASK_EVERY_MS);
