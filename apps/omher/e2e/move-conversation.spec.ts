@@ -216,7 +216,7 @@ test("with Settings › Terminal's switch off the menu offers none; the switch i
   await page.keyboard.press("Escape");
   await page.keyboard.press(`${(await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control"}+,`);
   await page.getByTestId("settings-search").fill("continue conversation");
-  await page.getByTestId("settings-result").filter({ hasText: "Continue on other computers" }).click();
+  await page.getByTestId("settings-result").filter({ hasText: "Move to another computer" }).click();
   const r = page.getByTestId("term-move-conv-row");
   await expect(r).toBeInViewport();
   await expect(r.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-remote-terms-row");

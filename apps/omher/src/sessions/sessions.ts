@@ -1230,7 +1230,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /**
    * TERMINALS + › On <computer>: a terminal on another computer (rule 68), `on` a Remote machines id or `server`, named
    * `label`. It is listed under the home folder's group; the view mounts it and starts the person's own `ssh` there.
-   * Nothing while Settings › Terminal › Terminals on other computers is off.
+   * Nothing while Settings › Terminal › Remote terminals is off.
    */
   const startRemote = (on: string, label: string, moved?: MovedConv, title?: string): string | null => {
     const home = state.home;
@@ -3411,7 +3411,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
-    /** Restart to update with Settings › Terminal "Keep running across updates" on (rule 69): the TERMINALS
+    /** Restart to update with Settings › Terminal "Keep running on update" on (rule 69): the TERMINALS
      *  rows whose programs run now in this computer's terminals, each its pty id and link id. A chat's terminal view, a
      *  row closed into its undo window and a bottom-panel shell are not among them; with the switch off, none is. */
     keepRows(): KeepRow[] {

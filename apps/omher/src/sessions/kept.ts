@@ -3,7 +3,7 @@
 // initialization script (`window.__OMHER_KEPT__`). The restore attaches such a row to its running program
 // (`kept_attach`) instead of starting, continuing or asking anything for it; the shell ends the ones nobody attaches.
 // On the way out, Restart to update names the rows to keep: running TERMINALS rows of this computer's own terminals,
-// with Settings › Terminal "Keep running across updates" on.
+// with Settings › Terminal "Keep running on update" on.
 import { isLinkId } from "./termLink";
 
 /** The link ids the shell said came back, read once per page load; each is attached once. */

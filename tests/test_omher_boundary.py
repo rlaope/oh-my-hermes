@@ -7111,7 +7111,7 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
     RULE = (
         "68. A TERMINALS row can be a terminal on another computer: one the person added under Remote machines (rule 31),"
         " while omher runs on this computer, or the server of remote-only mode (rule 47), while it runs on that server.",
-        "Settings › Terminal \"Terminals on other computers\" (on by default) turns this off, and then the menu offers none,"
+        "Settings › Terminal \"Remote terminals\" (on by default) turns this off, and then the menu offers none,"
         " a saved such row comes back paused and is not started (Resume and Restart say why), and nothing else changes.",
         "with a fixed argv, its `ssh` the first `ssh` (`ssh.exe` on Windows) in an absolute folder of `PATH`, found once and"
         " run by that absolute path for the look, the start and End session alike: `ssh -o BatchMode=yes -o ConnectTimeout=10"
@@ -7272,7 +7272,7 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
 
     APP = ROOT / "apps" / "omher"
     RULE = (
-        "69. With Settings › Terminal \"Keep running across updates\" on (it is on by default; the row is shown"
+        "69. With Settings › Terminal \"Keep running on update\" on (it is on by default; the row is shown"
         " on macOS only), Restart to update leaves the programs of the TERMINALS rows running:",
         "Only on macOS. Windows keeps the behaviour of rules 11 and 36,",
         "Only Restart to update keeps terminals; a quit (the tray's Quit, ⌘Q), a crash, a logout or shutdown, and a Restart"
@@ -7446,7 +7446,7 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
     RULE = (
         "This is the one place omher sends a coding CLI's conversation anywhere, and the one file it writes on another"
         " computer outside `~/.omher/`.",
-        "Settings › Terminal \"Continue on other computers\" (on by default, since nothing moves without the person's click"
+        "Settings › Terminal \"Move to another computer\" (on by default, since nothing moves without the person's click"
         " and the dialog) turns it off;",
         "Only the person's own click starts it; no bot, setting or timer can, and one move runs at a time.",
         "that everything in the conversation will be on that computer (what the person typed or pasted, and everything Claude"
