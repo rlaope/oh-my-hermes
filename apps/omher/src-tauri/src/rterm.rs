@@ -106,7 +106,7 @@ pub fn parse_on(on: &str) -> Option<On> {
 
 /// The one script the other computer's `sh` runs, with only the checked id put in: `tmux` on the `PATH` or in
 /// [`TMUX_DIRS`], else exit [`NO_TMUX`]; then `then`, fixed words with the id in them.
-fn script(id: &str, then: &str) -> Option<String> {
+pub(crate) fn script(id: &str, then: &str) -> Option<String> {
     valid_id(id).then(|| format!("PATH=\"$PATH:{TMUX_DIRS}\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; {then}"))
 }
 
@@ -164,14 +164,14 @@ pub fn ssh_here() -> Result<std::path::PathBuf, String> {
     find_ssh(path.as_deref(), crate::bridge::Os::current(), crate::sessions::is_program_file).ok_or_else(|| "ssh is not on this computer".to_string())
 }
 
-fn options(a: &mut Vec<String>) {
+pub(crate) fn options(a: &mut Vec<String>) {
     for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter()) {
         a.push("-o".into());
         a.push((*o).into());
     }
 }
 
-fn target_words(a: &mut Vec<String>, host: &str, port: Option<u16>) {
+pub(crate) fn target_words(a: &mut Vec<String>, host: &str, port: Option<u16>) {
     if let Some(p) = port {
         a.push("-p".into());
         a.push(p.to_string());
@@ -310,7 +310,7 @@ pub fn end_outcome(code: Option<i32>, last: &str) -> Result<bool, String> {
 
 /// The look for `args`, and the args the start then takes: refused for what [`config_refusal`] names; when this `ssh`
 /// knows [`LATER_OPTIONS`]' keys they are added and the very words of the start are looked at once more.
-fn looked(program: &OsStr, args: Vec<String>, wait: Duration) -> Result<Vec<String>, String> {
+pub(crate) fn looked(program: &OsStr, args: Vec<String>, wait: Duration) -> Result<Vec<String>, String> {
     let config = crate::forward::read_config(program, &look_args(&args), wait)?;
     if let Some(why) = config_refusal(&config) {
         return Err(why);

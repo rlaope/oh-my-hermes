@@ -5,6 +5,7 @@ import { harness, harnessByName } from "../harness/registry";
 import { pathKey } from "./folders";
 import { needsYou, stoppedWrong, type AgentState } from "./agentState";
 import { RTERM, type RemoteLink } from "./rterm";
+import type { MovedConv } from "./convMove";
 
 // The agent programs a session can run, and the pure helpers the sidebar and the session views share.
 // Two kinds, both decided by the shell (it refuses anything else):
@@ -377,6 +378,9 @@ export interface SessionRec {
    *  (rterm.ts `isOn`), and that computer's name as it was when the row was made. Kept across restarts. */
   on?: string;
   onLabel?: string;
+  /** Such a row opened for a conversation moved from this computer (rule 70): its Claude Code id and the folder it
+   *  continues in there; its tmux runs `claude --resume` with them. Kept across restarts. */
+  moved?: MovedConv;
   /** Such a row's connection as it shows it (rterm.ts); not saved. */
   remote?: RemoteLink;
 }

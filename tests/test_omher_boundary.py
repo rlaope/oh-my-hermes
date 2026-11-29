@@ -497,7 +497,7 @@ RULES = (
     "The Python `omh` package never imports omher, and nothing under `src/` refers to `apps/omher`.",
     "omher writes to a Hermes profile only its display name (`profile.yaml` `display_name`) and its picture",
     "Outside Hermes, omher reads only the usage records coding CLIs write about themselves",
-    "it never reads their auth files or tokens, writes nothing there and sends nothing anywhere.",
+    "it never reads their auth files or tokens, writes nothing there and sends nothing anywhere, except as rule 70 says.",
     # Claude Code's own usage report, kept by omher (2026-11-22, the Claude meter; relay on macOS and Linux only)
     "from the end of their newest session files, and, for the status line relay below, the `statusLine` key of Claude"
     " Code's settings files;",
@@ -1496,7 +1496,12 @@ class DocPins(unittest.TestCase):
         # ~/.omher/keep 0700, a socket and a one-time token 0600, the peer's user checked, a version number; the new
         # omher takes them back at start-up and the page attaches them by link id; 90 s at most, then everything ends;
         # Windows and Linux as before; Settings › Terminal turns it off).
-        self.assertTrue(6 <= len(rules) <= 69, len(rules))
+        # 70: rule 70 (continue a TERMINALS Claude Code conversation on a Remote machine: on the person's click and a
+        # dialog, a read-only check `ssh`, the row stopped as Close stops it, the file copied by one `ssh` on stdin into
+        # that computer's Claude Code project folder of the same path, through a temporary name, size and sha256 checked
+        # there, `ln` so nothing is overwritten, 512 MiB cap; then a rule 68 row whose tmux runs `claude --resume <id>`;
+        # nothing here deleted; Settings › Terminal turns it off).
+        self.assertTrue(6 <= len(rules) <= 70, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1710,9 +1715,10 @@ class TheOneInstaller(unittest.TestCase):
         # person's own `ssh -G` (the host's config, contacting nothing), then `ssh -N` with loopback `-L`s for a peer
         # bot's localhost link (rule 63); rterm.rs runs End session's one fixed `ssh ... tmux kill-session` for a
         # TERMINALS row on another computer (rule 68; the row's own `ssh` starts through the PTY); keep.rs starts the
-        # keeper, omher's own binary as `omher --terminal-keeper` with only `HOME`, for Restart to update (rule 69).
+        # keeper, omher's own binary as `omher --terminal-keeper` with only `HOME`, for Restart to update (rule 69);
+        # conv_move.rs runs the check's and the copy's fixed `ssh` when a conversation moves to another computer (rule 70).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2721,8 +2727,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58); ports.rs runs `lsof` /
         # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 61); forward.rs runs the person's
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
-        # session's fixed `ssh` for a TERMINALS row on another computer (rule 68).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
+        # conversation's check and copy `ssh` (rule 70).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -3106,7 +3113,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -4882,7 +4889,7 @@ class HandToBotAddsNoRead(unittest.TestCase):
         # none at all in remote-only mode (rule 47): every bot runs on the server, which cannot read a folder here
         self.assertIn('export const handBots = (bots: Bot[]) => (remoteOnly() ? [] : bots.filter((b) => !b.host && b.status !== "offline"));', self.card)
         rows = (UI_SRC / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
-        self.assertIn("termMenuItems(rec, handBots(getStore().getSnapshot().bots).length > 0)", rows)
+        self.assertIn("termMenuItems(rec, handBots(getStore().getSnapshot().bots).length > 0, canMoveNow(rec))", rows)
         # a split card's cell offers it through the row's own items and card, never a Hand path of its own
         self.assertIn("items: termItems, act: termRowAct, spot: menuSpot, Menu: SessionMenu, Name: NameInput, Hand: TermHand", rows)
         cell = (UI_SRC / "sessions" / "SplitLayoutCard.tsx").read_text(encoding="utf-8")
@@ -7199,7 +7206,8 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
 
     def test_the_page_sends_only_where_the_link_id_and_a_size(self) -> None:
         sig = re.search(r"async fn rterm_start\((.*?)\) -> ", self.lib, re.S).group(1)
-        self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"shell", "on", "link", "cols", "rows", "on_data", "on_exit"})
+        # `moved`: a row rule 70 opened for a moved conversation (its id and folder, checked again by conv_move.rs)
+        self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"shell", "on", "link", "cols", "rows", "moved", "on_data", "on_exit"})
         body = self._fn(self.lib, "async fn rterm_start(")
         # one `ssh`, found once by its absolute path, for the look and the start, and for End session (review S6)
         self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", body)
@@ -7218,7 +7226,7 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertIn("  remoteTerms: true,\n", settings)
         self.assertIn("    remoteTerms: bool(o.remoteTerms, d.remoteTerms),\n", settings)
         host = read("sessions/host.ts")
-        self.assertIn('return invoke<number>("rterm_start", { on, link, cols, rows, onData: data, onExit: exit });', host)
+        self.assertIn('return invoke<number>("rterm_start", { on, link, cols, rows, moved: moved ?? null, onData: data, onExit: exit });', host)
         self.assertIn('return invoke<boolean>("rterm_end", { on, link });', host)
         share = read("sessions/termShare.ts")
         self.assertIn('if (isRemote(rec)) {\n        note(r.link, r.id, "refused", "ssh");\n        continue;\n      }', share)
@@ -7384,3 +7392,156 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         page = self._ui("settings/terminal/TerminalPage.tsx")
         self.assertIn('{isMac() && (\n          <Row title={t("term.keepOnUpdate")}', page)
         self.assertIn('{ title: "term.keepOnUpdate", alias: "term.keepOnUpdateAlias", when: "mac" },', self._ui("settings/search.ts"))
+
+
+class ConversationMovesToAnotherComputer(unittest.TestCase):
+    """Rule 70: a TERMINALS Claude Code conversation continues on a Remote machine only on the person's click and a
+    dialog; one read-only check `ssh`, one copy `ssh` that writes one file through a temporary name and never
+    overwrites, and a rule 68 row whose one constant script resumes it."""
+
+    APP = ROOT / "apps" / "omher"
+    RULE = (
+        "This is the one place omher sends a coding CLI's conversation anywhere, and the one file it writes on another"
+        " computer outside `~/.omher/`.",
+        "Settings › Terminal \"Continue on other computers\" (on by default, since nothing moves without the person's click"
+        " and the dialog) turns it off;",
+        "Only the person's own click starts it; no bot, setting or timer can, and one move runs at a time.",
+        "that the conversation's whole text, including anything pasted into it (keys, file contents), will be on that"
+        " computer,",
+        "and that the row here will be stopped;",
+        "refuses a link, a file outside that home, an empty file or one over 512 MiB (kasaterm's cap for one transcript),",
+        "the folder exists there at the same path (`pwd -P` gives it back:",
+        "a Claude Code there older than the version that wrote the conversation refuses too.",
+        "the shell stops that terminal's program as Close does (rule 11) and waits for it to end, at most 3 seconds more,"
+        " and copies nothing if it did not end;",
+        "removes it unless its size and sha256 there are the ones made here, links it into place with `ln`, which refuses a"
+        " name that exists, so no conversation file there is ever overwritten,",
+        "Nothing on this computer is changed or deleted in any case.",
+        "No move starts while omher is quitting or restarting to update (rules 36 and 69), when the shell starts no `ssh`"
+        " either, and a row being moved is not one Restart to update keeps (its program is stopped);",
+        "`PATH=\"$PATH:$HOME/.local/bin:<rule 68's folders>\"; unset CLAUDE_CONFIG_DIR; cd -- '<folder>' || exit 1; claude"
+        " --resume <id>; exec \"${SHELL:-/bin/sh}\" -l`",
+        "only the checked id and the quoted folder vary,",
+    )
+    # the sentences of rules 17, 31 and 68 this rule made false, as they now read
+    CHANGED = (
+        "writes nothing there and sends nothing anywhere, except as rule 70 says.",
+        "A TERMINALS row on that computer is a `ssh` of its own, rule 68's, and moving a conversation there takes two more,"
+        " rule 70's.",
+        "never anything under that computer's Hermes home; the one other file omher writes on that computer is the"
+        " conversation rule 70 moves)",
+        "and the person's own keys and pastes in that row; nothing else of this computer, except the conversation rule 70"
+        " moves.",
+        "a row rule 70 opens for a moved conversation has the one other script that rule states.",
+        "the row's link id and a size (`rterm_start`), and for a row rule 70 opens its conversation id and folder;",
+    )
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.doc = _flat(DOC.read_text(encoding="utf-8"))
+        cls.rs = (SHELL / "conv_move.rs").read_text(encoding="utf-8").replace("\r\n", "\n").split("#[cfg(test)]\nmod tests", 1)[0]
+        cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        cls.end = (SHELL / "session_end.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def _fn(self, src: str, sig: str) -> str:
+        return src.split(sig, 1)[1].split("\n}\n", 1)[0]
+
+    def test_the_rule_says_it(self) -> None:
+        for sentence in self.RULE + self.CHANGED:
+            self.assertIn(_flat(sentence), self.doc)
+
+    def test_the_caps_and_the_checked_inputs(self) -> None:
+        self.assertIn("pub const MAX_BYTES: u64 = 512 * 1024 * 1024;", self.rs)
+        self.assertIn("pub const SLUG_MAX: usize = 200;", self.rs)
+        self.assertIn("pub const FOLDER_MAX: usize = 1024;", self.rs)
+        self.assertIn("pub const CHECK_WAIT: Duration = Duration::from_secs(30);", self.rs)
+        self.assertIn("pub const COPY_WAIT: Duration = Duration::from_secs(15 * 60);", self.rs)
+        self.assertIn("pub const STOP_WAIT: Duration = Duration::from_secs(3);", self.rs)
+        self.assertIn('pub const CLI_DIRS: &str = "$HOME/.local/bin";', self.rs)
+        self.assertIn("crate::sessions::is_uuid(id) && !id.bytes().any(|b| b.is_ascii_uppercase())", self._fn(self.rs, "pub fn valid_conv_id("))
+        folder = self._fn(self.rs, "pub fn valid_folder(")
+        for part in ("cwd.len() <= FOLDER_MAX", "cwd.starts_with('/')", "c.is_control() || c == '\\\\'", 'p != "." && p != ".."'):
+            self.assertIn(part, folder)
+        # every input of a script is checked or quoted; the folder only through sh_quote
+        for fn in ("pub fn check_script(", "pub fn copy_script(", "pub fn resume_inner("):
+            body = self._fn(self.rs, fn)
+            self.assertTrue("project_dir(cwd)?" in body or "valid_folder(cwd)" in body, fn)
+            self.assertIn("valid_conv_id(id)", body)
+        self.assertIn("dir = sh_quote(cwd)", self._fn(self.rs, "pub fn check_script("))
+        self.assertIn("!valid_sha(sha) || bytes == 0 || bytes > MAX_BYTES", self._fn(self.rs, "pub fn copy_script("))
+
+    def test_the_copy_writes_through_a_temporary_name_and_never_overwrites(self) -> None:
+        copy = self._fn(self.rs, "pub fn copy_script(")
+        for part in ("umask 077", ".omher-part", "( set -C; cat > ", "sha256sum < ", "shasum -a 256 < ", "ln -- ", "trap 'rm -f -- ",
+                     "if [ -e \\\"$f\\\" ] || [ -L \\\"$f\\\" ]; then exit {ALREADY_THERE}; fi;"):
+            self.assertIn(part, copy, part)
+        self.assertNotIn("mv ", copy)
+        check = self._fn(self.rs, "pub fn check_script(")
+        for word in ("mkdir", " cat ", "ln ", "rm ", "mv "):
+            self.assertNotIn(word, check, word)
+        send = self._fn(self.rs, "pub fn send(")
+        self.assertLess(send.index("Moving::take()?"), send.index("check(program"))
+        self.assertLess(send.index("sha256_of(open_plain(&here.file)?)?"), send.index("run(program, &host, port, &script, Some(file), wait)?"))
+        # nothing on this computer is written or removed
+        for word in ("fs::write", "remove_file", "remove_dir", "rename(", "create_dir", "File::create", "set_len"):
+            self.assertNotIn(word, self.rs, word)
+
+    def test_every_ssh_is_looked_at_first_and_starts_from_one_gated_place(self) -> None:
+        # rule 68's own look (rterm.rs `looked`: refusal, the later options when this ssh knows them, a second look)
+        run = self._fn(self.rs, "fn run(")
+        self.assertLess(run.index("crate::rterm::looked(program, args, crate::rterm::LOOK_WAIT.min(wait))?"), run.index("run_ssh(program, &args, stdin, wait)"))
+        ssh = self._fn(self.rs, "fn run_ssh(")
+        self.assertIn("crate::session_end::may_start()?;", ssh)
+        self.assertIn("cmd.process_group(0);", ssh)
+        self.assertIn("stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })", ssh)
+        self.assertEqual(self.rs.count("Command::new("), 1)
+        self.assertIn('("conv_move.rs", "run_ssh", Site::Gated),', self.end)
+        args = self._fn(self.rs, "pub fn ssh_args(")
+        self.assertIn('["-T", "-x", "-a"]', args)
+        self.assertIn("crate::rterm::options(&mut a);", args)
+        start = self._fn(self.rs, "pub fn start_args(")
+        self.assertIn('["-t", "-x", "-a"]', start)
+        prep = self._fn(self.rs, "pub fn prepare(")
+        self.assertLess(prep.index("crate::rterm::valid_id(link)"), prep.index("crate::rterm::target("))
+        self.assertIn("crate::rterm::looked(program, args, wait)", prep)
+        for word in ('"-L"', '"-R"', '"-D"', '"-f"', '"-N"', "reqwest"):
+            self.assertNotIn(word, self.rs, word)
+
+    def test_the_start_is_rule_68s_script_with_claudes_own_resume(self) -> None:
+        inner = self._fn(self.rs, "pub fn resume_inner(")
+        self.assertIn('"{path}; unset CLAUDE_CONFIG_DIR; cd -- {dir} || exit 1; claude --resume {id}; exec \\"${{SHELL:-/bin/sh}}\\" -l"', inner)
+        cmd = self._fn(self.rs, "pub fn start_command(")
+        self.assertIn('format!("exec tmux new-session -A -s {SESSION_PREFIX}{link} {}", sh_quote(&format!("sh -c {}", sh_quote(&inner))))', cmd)
+        self.assertIn("crate::rterm::script(link, &tmux)", cmd)
+
+    def test_the_page_sends_only_ids_an_account_and_a_terminal(self) -> None:
+        check = re.search(r"async fn move_check\((.*?)\) -> ", self.lib, re.S).group(1)
+        self.assertEqual({p.split(":")[0].strip() for p in check.split(",") if ":" in p}, {"shell", "on", "conv", "account"})
+        send = re.search(r"async fn move_send\((.*?)\) -> ", self.lib, re.S).group(1)
+        self.assertEqual({p.split(":")[0].strip() for p in send.split(",") if ":" in p}, {"shell", "on", "conv", "account", "pty"})
+        body = self._fn(self.lib, "async fn move_send(")
+        self.assertLess(body.index("sessions.close_wait(id, conv_move::STOP_WAIT)"), body.index("conv_move::send("))
+        self.assertIn("agent_state::listed_now().is_some_and(|l| l.contains(&conv.to_ascii_lowercase()))", body)
+        start = self._fn(self.lib, "async fn rterm_start(")
+        self.assertIn("conv_move::prepare(&ssh, &home, remote_active, &on, &link, &m.cwd, &m.conv, rterm::LOOK_WAIT)?", start)
+        # the same `ssh` file as rule 68's rows, by its absolute path, for the check, the copy and the start there;
+        # found before the row here is stopped
+        self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", start)
+        self.assertIn("conv_move::check(rterm::ssh_here()?.as_os_str(),", self._fn(self.lib, "async fn move_check("))
+        self.assertLess(body.index("let ssh = rterm::ssh_here()?;"), body.index("sessions.close_wait(id, conv_move::STOP_WAIT)"))
+        self.assertIn("conv_move::send(ssh.as_os_str(),", body)
+
+    def test_the_page_offers_it_behind_a_switch_on_the_persons_click_only(self) -> None:
+        ui = self.APP / "src"
+        read = lambda p: (ui / p).read_text(encoding="utf-8").replace("\r\n", "\n")  # noqa: E731
+        settings = read("sessions/term/settings.ts")
+        self.assertIn("  moveConv: true,\n", settings)
+        self.assertIn("    moveConv: bool(o.moveConv, d.moveConv),\n", settings)
+        host = read("sessions/host.ts")
+        self.assertIn('return invoke<MoveChecked>("move_check", { on, conv, account: account ?? null });', host)
+        self.assertIn('return invoke<MoveSent>("move_send", { on, conv, account: account ?? null, pty: pty ?? null });', host)
+        # only the dialog calls the move, and only the row menu opens the dialog
+        callers = [p.relative_to(ui).as_posix() for p in ui.rglob("*.ts*") if ".test." not in p.name and ".moveTo(" in p.read_text(encoding="utf-8")]
+        self.assertEqual(callers, ["sessions/MoveConv.tsx"])
+        opens = [p.relative_to(ui).as_posix() for p in ui.rglob("*.ts*") if ".test." not in p.name and "askMoveConv(" in p.read_text(encoding="utf-8")]
+        self.assertEqual(sorted(opens), ["sessions/MoveConv.tsx", "sessions/SessionsSection.tsx"])

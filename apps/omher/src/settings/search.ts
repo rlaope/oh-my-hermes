@@ -119,6 +119,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "term.claudeHooks", alias: "term.claudeHooksAlias" },
     { title: "term.fileLinks", alias: "term.fileLinksAlias" },
     { title: "term.remoteTerms", alias: "term.remoteTermsAlias" },
+    { title: "term.moveConv", alias: "term.moveConvAlias" },
     { title: "term.clipboard", alias: "term.clipboardAlias" },
     { title: "term.copyOnSelect", alias: "term.copyOnSelectAlias" },
     { title: "term.rightClickPaste", alias: "term.rightClickPasteAlias" },

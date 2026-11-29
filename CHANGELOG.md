@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: continue a Claude Code conversation on another computer.** A TERMINALS Claude Code row's menu offers
+  "Continue on another computer…" while a Remote machine is connected. The dialog first checks that computer over your
+  own `ssh`, writing nothing (tmux and Claude Code are there, Claude Code has run there, the same folder exists at the
+  same path, no copy of the conversation is there yet, and its Claude Code is not older than yours), then says which
+  conversation moves, how large it is, where it goes, that its whole text, pasted keys and file contents included, will
+  be on that computer, and that the row here stops. Move waits while Claude Code works or waits for your answer. It stops
+  the row here as Close does, copies the conversation file into that computer's Claude Code folder for the same project
+  (checked there by size and sha256, never overwriting a file there, at most 512 MiB), and opens a terminal row on that
+  computer that runs `claude --resume` in that folder. Only the conversation moves: the project must already be there,
+  and file checkpoints, saved large tool outputs and the to-do list stay here. Nothing on this computer is deleted; if
+  the move fails, the row here stays with Restart. Codex is not offered. Settings › Terminal › Continue on other
+  computers turns it off (on by default). (`docs/OMHER-BOUNDARY.md` rule 70; `apps/omher/src-tauri/src/conv_move.rs`,
+  `apps/omher/src/sessions/convMove.ts`)
+
 - **omher: terminals keep running across Restart to update (macOS).** A build, a dev server or an agent mid-turn in a
   TERMINALS row is still there, with what it printed meanwhile, when the new omher opens: omher hands each row's
   terminal (its pseudo-terminal descriptor) to a small keeper, its own binary started before the install, which holds

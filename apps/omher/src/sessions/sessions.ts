@@ -74,6 +74,7 @@ import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, reve
 import { afterRemoteExit, isOn, isRemote, RTERM, SERVER } from "./rterm";
 import { getPeersHost } from "../peers/host";
 import { dropKept, isKept, type KeepRow } from "./kept";
+import { busyState, isConvId, type MoveChecked, type MovedConv, type MoveSent } from "./convMove";
 
 /** The Accounts CLI a session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
 const ACCOUNT_CLI: Partial<Record<AgentId, AccountCli>> = { claude: "claude", codex: "codex", grok: "grok" };
@@ -348,6 +349,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   let localSeq = 0;
   let resetDone: Promise<void> | null = null;
   let restored = false;
+  /** A conversation is being moved to another computer (rule 70): one at a time. */
+  let moving = false;
   /** Saved TERMINALS rows the restore question holds back (app/restoreAsk.ts) until its answer puts them back
    *  (`restoreHeld`) or lets them go (`dropHeld`): their ids are kept from new rows, and their splits, files, history
    *  and Program Resume records are kept meanwhile. Value: the row's link id, when it had one. */
@@ -1221,11 +1224,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * `label`. It is listed under the home folder's group; the view mounts it and starts the person's own `ssh` there.
    * Nothing while Settings › Terminal › Terminals on other computers is off.
    */
-  const startRemote = (on: string, label: string): string | null => {
+  const startRemote = (on: string, label: string, moved?: MovedConv, title?: string): string | null => {
     const home = state.home;
     if (!isOn(on) || !home || !readTermSettings().remoteTerms) return null;
     const id = `s${++seq}`;
-    const r: SessionRec = { id, linkId: freshLinkId(), agent: RTERM, open: "terminal", cwd: home, startedAt: Date.now(), status: "starting", view: "terminal", on, onLabel: label.slice(0, 40), remote: { state: "connecting" }, fgAgent: null };
+    const r: SessionRec = { id, linkId: freshLinkId(), agent: RTERM, open: "terminal", cwd: home, startedAt: Date.now(), status: "starting", view: "terminal", on, onLabel: label.slice(0, 40), remote: { state: "connecting" }, fgAgent: null, ...(moved ? { moved } : {}), ...(title ? { title } : {}) };
     set({ list: [r, ...state.list] });
     store().actions.openSession(id);
     return id;
@@ -1296,6 +1299,60 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     close(id);
     remoteEnding.delete(id);
     return { ok: true, none: !ended };
+  };
+
+  /** Continue on <computer>'s check (rule 70), from the dialog: the shell reads the conversation's file here and checks
+   *  computer `on`, read-only. */
+  const moveCheck = async (id: string, on: string): Promise<MoveChecked> => {
+    const r = rec(id);
+    if (!r || !host.moveCheck || !isConvId(r.agentSession)) throw new Error(tr("cmove.not"));
+    return host.moveCheck(on, r.agentSession, accountOf(r));
+  };
+
+  /** Move (rule 70), on the dialog's own button: refused while the row's Claude Code works or waits for an answer, or
+   *  while another move runs. Its terminal is stopped as Close stops it, by the shell, which waits for the program to
+   *  end before it copies the file; this row then shows as ended. Done: the row here closes and a row on `on` (named
+   *  `label`) continues the conversation there. Failed: the row here stays ended with why, and Restart continues it
+   *  here. Null when done, else why. */
+  const moveTo = async (id: string, on: string, label: string): Promise<string | null> => {
+    const r = rec(id);
+    if (!r || !host.moveSend || !isConvId(r.agentSession) || !isOn(on)) return tr("cmove.not");
+    if (!readTermSettings().moveConv || !readTermSettings().remoteTerms) return tr("cmove.off");
+    const busy = busyState(agentStateOf(id));
+    if (busy) return tr(busy === "working" ? "cmove.working" : "cmove.waiting");
+    if (moving) return tr("cmove.oneAtATime");
+    // omher is quitting or restarting to update (rule 36, rule 69): no move starts then; one already copying either
+    // finishes there or is cut short, and a copy cut short is removed there (conv_move.rs `copy_script`)
+    if (sessionEnding()) return tr("cmove.ending");
+    moving = true;
+    try {
+      const t = terms.get(id);
+      const pty = t && !t.closed && t.hostId !== null ? t.hostId : null;
+      // its program's end says nothing more (the shell stops it); the row shows as ended until the move is through
+      if (t) {
+        t.run++;
+        t.closed = true;
+      }
+      if (rec(id)?.status === "running" || rec(id)?.status === "starting") patchRec(id, { status: "exited", exitCode: null });
+      const title = r.title || r.agentTitle || r.promptTitle;
+      let sent: MoveSent;
+      try {
+        sent = await host.moveSend(on, r.agentSession, accountOf(r), pty);
+      } catch (e) {
+        const why = errText(e);
+        // a refusal before the shell stopped it: its program is stopped here as Close stops it (a stopped one is gone)
+        if (t && pty !== null) void t.io.close(pty).catch(() => undefined);
+        disposeTerm(id);
+        if (rec(id)) patchRec(id, { status: "exited", exitCode: null, error: tr("cmove.failedHere", { why }) });
+        return why;
+      }
+      disposeTerm(id);
+      close(id);
+      startRemote(on, label, { conv: r.agentSession, cwd: sent.cwd }, title);
+      return null;
+    } finally {
+      moving = false;
+    }
   };
 
   /** Folder `cwd` was found gone: it leaves the recent folders (the + menu's list and the folder a new terminal
@@ -1950,7 +2007,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       } else if (remote) {
         // only where it runs, its link id and a size go to the shell (rule 68)
         if (!host.rtermStart || !isLinkId(r.linkId)) throw new Error(tr("rterm.endNot"));
-        hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit);
+        hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit, r.moved);
       } else hostId = await host.start(r.agent, r.cwd, cols, rows, onData, onExit, resume, accountOf(r), sessionId, link, r.agent === "claude" && readTermSettings().claudeHooks);
       if (t.run !== run) {
         // replaced while starting
@@ -2876,7 +2933,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.effort ? { effort: s.effort } : {}),
         ...(s.shell && isShell(s.agent) ? { shell: s.shell } : {}),
         // a row on another computer keeps where it runs (rule 68)
-        ...(s.on && s.agent === RTERM ? { on: s.on, ...(s.onLabel ? { onLabel: s.onLabel } : {}), ...(termAuto ? { remote: { state: "connecting" as const } } : {}) } : {}),
+        ...(s.on && s.agent === RTERM ? { on: s.on, ...(s.onLabel ? { onLabel: s.onLabel } : {}), ...(s.moved ? { moved: s.moved } : {}), ...(termAuto ? { remote: { state: "connecting" as const } } : {}) } : {}),
         // what its restore line puts back is kept (and saved) until that CLI is in front or the line is dropped
         ...(termAuto && line && isFgCli(s.fgCli) ? { fgBack: { cli: s.fgCli, ...(s.fgSession ? { session: s.fgSession } : {}) } } : {}),
         ...(s.running && !auto && !termAuto && !folderAuto ? { paused: true } : {}),
@@ -3256,6 +3313,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     startTerminal,
     startRemote,
     endRemote,
+    moveCheck,
+    moveTo,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,

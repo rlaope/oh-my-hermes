@@ -197,6 +197,11 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   <computer>" runs your own `ssh` to a connected Remote machine (or the server, in remote-only mode) with a fixed argv,
   after an `ssh -G` look of that start, attached to the tmux session `omher-<link id>` there; a dropped link is tried
   again with backoff, Close detaches and End session ends the tmux session. Needs tmux there. `BOUNDARY.md` rule 68.
+- **Continue a conversation on another computer** (`src-tauri/src/conv_move.rs`, `src/sessions/convMove.ts`): a Claude
+  Code row's "Continue on another computer…" checks a connected Remote machine with one read-only `ssh`, and on Move
+  stops the row, copies its conversation file into that computer's Claude Code project folder of the same path (size
+  and sha256 checked there, never overwriting) and opens a terminal row there running `claude --resume`. Nothing here
+  is deleted. `BOUNDARY.md` rule 70.
 - **Threads, TERMINALS and Tasks** (`src/threads/`, `src-tauri/src/sessions.rs` with `src/sessions/`, `src-tauri/src/tasks.rs`
   with `src/tasks/`): work you hand a bot goes into threads under that bot's row (see the top of this file). Below the
   bots, TERMINALS holds terminal sessions only; chat-mode CLI sessions are replaced by bot threads, so there is no

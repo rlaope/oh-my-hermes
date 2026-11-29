@@ -63,6 +63,10 @@ export interface TermSettings {
    *  the person's own `ssh` attached to a tmux session there (rterm.ts, rule 68). Off: none is offered, and a saved
    *  one comes back paused and is not started. On by default. */
   remoteTerms: boolean;
+  /** A TERMINALS Claude Code row's menu offers "Continue on another computer…": on the person's click and a dialog,
+   *  its conversation's file is copied to a connected Remote machine and continued there in a row of rule 68
+   *  (convMove.ts, rule 70). Off: not offered, nothing of it runs. On by default: nothing moves without the click. */
+  moveConv: boolean;
   /** A paste with more than one line asks first, unless the program turned on bracketed paste (it then takes the
    *  text as one paste and runs none of it by itself). On by default, as in Otty. */
   confirmPaste: boolean;
@@ -202,6 +206,7 @@ export const TERM_DEFAULTS: TermSettings = {
   osc52: true,
   fileLinks: true,
   remoteTerms: true,
+  moveConv: true,
   keepHistory: true,
   keepOnUpdate: true,
   dimUnfocused: 0.72,
@@ -277,6 +282,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     osc52: bool(o.osc52, d.osc52),
     fileLinks: bool(o.fileLinks, d.fileLinks),
     remoteTerms: bool(o.remoteTerms, d.remoteTerms),
+    moveConv: bool(o.moveConv, d.moveConv),
     keepHistory: bool(o.keepHistory, d.keepHistory),
     keepOnUpdate: bool(o.keepOnUpdate, d.keepOnUpdate),
     dimUnfocused: Math.round(num(o.dimUnfocused, TERM_DIM.min, TERM_DIM.max, d.dimUnfocused) * 100) / 100,
