@@ -4203,20 +4203,31 @@ mod tests {
                     asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
                 }
             };
-            // a folder report (sent at every prompt by omher's script, also when another integration sends the marks):
-            // the shell drew a prompt through it; only then is anything typed
             let transcript = || {
                 let t = text();
                 let tail: String = t.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
                 let failed = crate::shell_init::psreadline_failure(&t).map(|x| format!(" PSReadLine failed: {x};")).unwrap_or_default();
                 format!("{}{failed} ({} bytes, last 4000 characters): {tail:?}", e.path, t.len())
             };
-            assert!(wait_for(|| { answer(); text().contains("\x1b]7;file://") }), "no folder report from omher's script: {}", transcript());
+            // the line editor reads at the `n`th prompt (as crate::shell_init::line_editor_reads): after the `n`th
+            // folder report omher's script sends at every prompt (also when another integration sends the marks), zle
+            // or readline drew the prompt's end mark (`MARK_B`), or PSReadLine asked where the cursor is (`ESC[6n`, answered
+            // above). Nothing is typed before: a line typed earlier lands before the line editor (CI macOS: pwsh dropped
+            // its Enter). PowerShell's predictions stay as this computer's profile has them; the check's answer is a
+            // line of its own either way.
+            let reads = |n: usize| {
+                let t = text();
+                let Some((at, _)) = t.match_indices("\x1b]7;file://").nth(n - 1) else { return false };
+                let after = &t[at..];
+                if e.label == "pwsh" { after.contains("\x1b[6n") } else { after.contains(crate::shell_init::MARK_B) }
+            };
+            assert!(wait_for(|| { answer(); reads(1) }), "the line editor never read at the first prompt: {}", transcript());
             s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
             assert!(wait_for(|| { answer(); text().contains("LOADED-") }), "no answer to the check: {}", transcript());
             assert!(text().contains("LOADED-YES"), "the shell has no omher function: {}", transcript());
             assert!(wait_for(|| { answer(); s.shell_in_front(id) == Some(at_prompt) }), "{}", transcript());
             if let Some(replace) = replace {
+                assert!(wait_for(|| { answer(); reads(2) }), "the line editor never read at the second prompt: {}", transcript());
                 s.write(id, format!("{replace}\r").as_bytes()).unwrap();
                 assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
             }
