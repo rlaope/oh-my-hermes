@@ -209,6 +209,8 @@ RULES = (
     "For PowerShell the argv gets three more arguments at its end, `-NoExit -Command <omher's script>` (the script's"
     " text without its comment lines and leading spaces, in plain text that a process listing shows as it is, holding"
     " no double quote so the Windows command line carries it unchanged;",
+    "PowerShell's `C` and `D` need PSReadLine: without it (not loaded, removed, or failing to start) a PowerShell sends"
+    " `A`, `B` and OSC 7 only, so its prompts carry no exit mark.",
     "On macOS and Linux rule 11's foreground check never reads a PowerShell as the shell itself, with or without this"
     " integration (it has no job control, so a program it runs is not told from its prompt), so no bot prompt is typed"
     " into it; on Windows it is the shell itself only while it has no child process, as for any shell there, whatever"

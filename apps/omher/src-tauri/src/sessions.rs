@@ -4200,7 +4200,8 @@ mod tests {
             let transcript = || {
                 let t = text();
                 let tail: String = t.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
-                format!("{} ({} bytes, last 4000 characters): {tail:?}", e.path, t.len())
+                let failed = crate::shell_init::psreadline_failure(&t).map(|x| format!(" PSReadLine failed: {x};")).unwrap_or_default();
+                format!("{}{failed} ({} bytes, last 4000 characters): {tail:?}", e.path, t.len())
             };
             assert!(wait_for(|| { answer(); text().contains("\x1b]7;file://") }), "no folder report from omher's script: {}", transcript());
             s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
