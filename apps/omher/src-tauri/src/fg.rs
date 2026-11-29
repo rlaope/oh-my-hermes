@@ -136,14 +136,17 @@ pub struct ShellProgram {
     pub name: String,
 }
 
-/// Whether `arg` tells a shell to run a command rather than read its prompt: `-c`, or a cluster of short flags with
-/// `c` in it (`-lc`, `-ic`), `--command` (fish, nu), or PowerShell's `-Command`, `-EncodedCommand` and `-File`.
+/// Whether `arg` tells a shell to run a command rather than read its prompt: `-c`, or a cluster of up to 8 short flags
+/// of either case with a lower-case `c` in it (`-lc`, `-ic`, `-Cc`; bash's `-C` alone is noclobber), a long option
+/// that starts with `--command` (`--command`, fish's `--command=…`, nu's `--commands`), or PowerShell's `-Command`,
+/// `-EncodedCommand` and `-File`.
 fn runs_a_command(arg: &str) -> bool {
-    if let Some(flags) = arg.strip_prefix('-').filter(|f| !f.starts_with('-')) {
-        let cluster = (1..=4).contains(&flags.len()) && flags.bytes().all(|b| b.is_ascii_lowercase()) && flags.contains('c');
-        return cluster || ["command", "encodedcommand", "file"].iter().any(|w| flags.eq_ignore_ascii_case(w));
+    if let Some(long) = arg.strip_prefix("--") {
+        return long.starts_with("command");
     }
-    arg == "--command"
+    let Some(flags) = arg.strip_prefix('-') else { return false };
+    let cluster = (1..=8).contains(&flags.len()) && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains('c');
+    cluster || ["command", "encodedcommand", "file"].iter().any(|w| flags.eq_ignore_ascii_case(w))
 }
 
 /// Whether `name` (a program's file name, or a login shell's `argv[0]` with its leading `-`) names a shell.
@@ -157,16 +160,24 @@ pub fn shell_by_name(name: &str) -> bool {
 /// replaced taken off) is a shell by name, or `shell.path`, the program the session started, while `argv[0]` (its
 /// leading `-` taken off) names that program as it was started or a shell (busybox found by its path runs whichever
 /// program `argv[0]` names: `vi` is no shell). A shell told to run a command (`-c`, `-lc`: [`runs_a_command`]) or
-/// running a script is not at its prompt.
+/// given a script is not at its prompt: any argument after the program (after the script, for an interpreter that runs
+/// one) that is no option is taken for a script, whichever shell it is (`fish x.fish`, `tcsh x.csh`, `nu x.nu`), so an
+/// option's value (`zsh -o vi`) reads as one too and fails closed.
 pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str], shell: &ShellProgram, real: R) -> bool {
     if argv.iter().skip(1).any(|a| runs_a_command(a)) {
         return false;
     }
     let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
-    let program = match script_of(exe, argv) {
-        Some(script) => real(script).unwrap_or_else(|| script.to_string()),
-        None => exe.to_string(),
+    let (program, rest) = match script_of(exe, argv) {
+        Some(script) => {
+            let after = argv.iter().skip(1).position(|a| *a == script).map_or(argv.len(), |i| i + 2);
+            (real(script).unwrap_or_else(|| script.to_string()), &argv[after.min(argv.len())..])
+        }
+        None => (exe.to_string(), argv.get(1..).unwrap_or(&[])),
     };
+    if rest.iter().any(|a| !a.starts_with('-')) {
+        return false;
+    }
     if shell_by_name(file_name(&program)) {
         return true;
     }
@@ -1168,6 +1179,42 @@ mod tests {
         assert!(!is_shell_process("/opt/elvish", &["elvish"], zsh, none));
     }
 
+    /// Every form a shell is told to run a command in, and a script given to any shell, is not its prompt; what a login
+    /// or interactive shell is started with still is (final check of A1).
+    #[test]
+    fn every_command_form_and_a_script_for_any_shell_is_not_the_prompt() {
+        let none = |_: &str| None;
+        let zsh = &sp("/bin/zsh", "zsh");
+        for argv in [
+            vec!["fish", "--command=ssh host; echo"],
+            vec!["fish", "--command", "ssh host"],
+            vec!["nu", "--commands", "ls"],
+            vec!["bash", "-Cc", "ssh host; echo"],
+            vec!["zsh", "-Fc", "ssh host; echo"],
+            vec!["bash", "-xvliemc", "ssh host; echo"],
+        ] {
+            assert!(!is_shell_process(&format!("/bin/{}", argv[0]), &argv, zsh, none), "{argv:?}");
+        }
+        for flag in ["-l", "-i", "--login", "-li", "-C", "-NoLogo", "-f", "-NoProfile", "-Interactive", "--commandline-off"] {
+            let command = flag.starts_with("--command");
+            assert_eq!(runs_a_command(flag), command, "{flag}");
+            if !command {
+                assert!(is_shell_process("/bin/zsh", &["zsh", flag], zsh, none), "{flag}");
+            }
+        }
+        // a script given to a shell that is no interpreter here, by name or by the recorded path
+        for (exe, argv) in [("/bin/fish", vec!["fish", "x.fish"]), ("/bin/tcsh", vec!["tcsh", "x.csh"]), ("/usr/bin/nu", vec!["nu", "x.nu"]), ("/opt/xonsh", vec!["xonsh", "x.xsh"])] {
+            assert!(!is_shell_process(exe, &argv, zsh, none), "{argv:?}");
+        }
+        let mine = &sp("/opt/tools/myshell", "myshell");
+        assert!(!is_shell_process("/opt/tools/myshell", &["myshell", "job.sh"], mine, none));
+        assert!(!is_shell_process("/usr/bin/python3", &["python3", "/home/u/.local/bin/xonsh", "x.xsh"], zsh, none));
+        assert!(is_shell_process("/usr/bin/python3", &["python3", "/home/u/.local/bin/xonsh", "--login"], zsh, none));
+        // an option's value reads as a script: it fails closed, which omher's own `[$SHELL, -l]` never meets
+        assert!(!is_shell_process("/bin/zsh", &["zsh", "-o", "vi"], zsh, none));
+        assert!(is_shell_process("/bin/tcsh", &["-tcsh"], zsh, none));
+    }
+
     /// The probe tells this process (a test binary) from a shell, and a process it could not read cannot be told.
     #[cfg(unix)]
     #[test]
@@ -1182,7 +1229,10 @@ mod tests {
         let mut p = Probe { argv_always: true, ..Probe::default() };
         let _ = p.agent(me);
         assert_eq!(p.other(Some(me), Some(me), Some(&sp("/bin/zsh", "zsh"))), Some(true));
-        assert_eq!(p.other(Some(me), Some(me), Some(&mine)), Some(false));
+        // the recorded program, at its "prompt" only while the runner gave it no argument that is no option (a test
+        // filter reads as a script): the probe read its real command line
+        let at_prompt = std::env::args().skip(1).all(|a| a.starts_with('-'));
+        assert_eq!(p.other(Some(me), Some(me), Some(&mine)), Some(!at_prompt));
         // a pid nobody has: its program cannot be read
         let mut q = Probe { argv_always: true, ..Probe::default() };
         let _ = q.agent(0x7fff_fff0);
