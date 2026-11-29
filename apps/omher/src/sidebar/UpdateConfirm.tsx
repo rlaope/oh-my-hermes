@@ -16,6 +16,7 @@ import { termAsks } from "../sessions/termAsks";
 import { agentStateOf } from "../sessions/agentState";
 import { getStore, selectAsks } from "../state/store";
 import { restartRisks, riskLine, riskName, type Risk } from "./restartRisk";
+import { isTopDialog } from "../lib/topDialog";
 
 /** How often the dialog measures again what a restart would break: what runs changes while it waits for an answer. */
 export const RISK_EVERY_MS = 2_000;
@@ -62,13 +63,17 @@ export function UpdateConfirm({ version, onCancel, onConfirm }: { version: strin
   const cancel = useRef(onCancel);
   cancel.current = onCancel;
   useEffect(() => {
+    // a dialog opened over this one (Report a problem from the menu) has the focus and the keys: never pull the
+    // keyboard back to the hidden Update and restart under it
     const onFocus = (e: FocusEvent) => {
+      if (!isTopDialog(box.current)) return;
       if (box.current && !box.current.contains(e.target as Node)) primary.current?.focus();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (!isTopDialog(box.current)) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         cancel.current();
         return;
       }

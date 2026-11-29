@@ -152,11 +152,14 @@ describe("the trace", () => {
 
 /** Every way a source text can call a `write` method or function, or take `write` out of an object: `x.write(`,
  *  `x?.write(`, `(await y()).write(`, a line break before the dot, `x["write"](`, a bare `write(` (destructured, a
- *  parameter, a method's own definition) and a destructuring that names `write`. Counted whatever precedes it. */
+ *  parameter, a method's own definition), a destructuring that names `write`, and a reference to the method that is
+ *  not a call (`x.write.call(`, `.apply(`, `.bind(`, `const w = x.write;`, `x["write"]` handed on). Counted whatever
+ *  precedes it. */
 export function writeForms(text: string): number {
   const forms = [
     /\??\.\s*write\s*\(/g,
-    /\[\s*(["'`])write\1\s*\]\s*\(/g,
+    /\??\.\s*write\b(?!\s*\()/g,
+    /\[\s*(["'`])write\1\s*\]/g,
     /(?<![\w$.])write\s*\(/g,
     /\{[^{}]*\bwrite\b[^{}]*\}\s*=/g,
   ];
@@ -166,6 +169,11 @@ export function writeForms(text: string): number {
 /** The shell's write command named in any quote. */
 const SESSION_WRITE = /(["'`])session_write\1/;
 
+/** Files under src that hold code the page can run, scanned whatever their kind; and files that hold none (styles,
+ *  data, pictures, fonts, notes). Any other kind fails the scan until it is put in one list or the other. */
+const CODE = /\.(?:[cm]?[jt]sx?|html?)$/;
+const NOT_CODE = /\.(?:css|json|md|txt|svg|png|woff2|bin)$/;
+
 /** Every source file (tests aside) and how many write forms it holds. */
 function writeCalls(): Record<string, number> {
   const out: Record<string, number> = {};
@@ -173,7 +181,8 @@ function writeCalls(): Record<string, number> {
     for (const name of readdirSync(dir)) {
       const p = join(dir, name);
       if (statSync(p).isDirectory()) walk(p);
-      else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name)) {
+      else if (!CODE.test(name)) expect(NOT_CODE.test(name), `${relative(SRC, p)}: a kind of file the writer scan does not know`).toBe(true);
+      else if (!/\.test\.[cm]?[jt]sx?$/.test(name)) {
         const n = writeForms(readFileSync(p, "utf-8"));
         if (n) out[relative(SRC, p).replace(/\\/g, "/")] = n;
       }
@@ -197,6 +206,12 @@ describe("every writer to a terminal's program goes through writePty", () => {
       "const { write } = host;",
       "write(id, d)",
       "const { write: w } = getShellHost();",
+      "host.write.call(host, id, d)",
+      "host.write.apply(host, [id, d])",
+      "const w = host.write.bind(host); w(id, d)",
+      "const w = host.write; w(id, d)",
+      "send(host?.write)",
+      'const w = host["write"]; w(id, d)',
     ];
     for (const f of forms) expect(writeForms(f), f).toBeGreaterThan(0);
     // and not what only looks like it
@@ -220,7 +235,7 @@ describe("every writer to a terminal's program goes through writePty", () => {
       for (const name of readdirSync(dir)) {
         const p = join(dir, name);
         if (statSync(p).isDirectory()) walk(p);
-        else if (/\.tsx?$/.test(name) && !/\.test\.tsx?$/.test(name) && SESSION_WRITE.test(readFileSync(p, "utf-8"))) hits.push(relative(SRC, p).replace(/\\/g, "/"));
+        else if (CODE.test(name) && !/\.test\.[cm]?[jt]sx?$/.test(name) && SESSION_WRITE.test(readFileSync(p, "utf-8"))) hits.push(relative(SRC, p).replace(/\\/g, "/"));
       }
     };
     walk(SRC);
