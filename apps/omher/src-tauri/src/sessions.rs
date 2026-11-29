@@ -3694,8 +3694,15 @@ mod tests {
         assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
         // another shell in its place: still the shell itself
         s.write(id, b"exec /bin/sh\r").unwrap();
-        s.write(id, b"echo \"s\"\"h-in\"\r").unwrap();
-        assert!(wait_for(|| printed("sh-in")));
+        // typed again until it prints, with a line feed: keys that reach the terminal while the old shell's line
+        // editor still holds it raw keep their carriage return, which is no end of line to the new shell (Linux)
+        let polls = std::sync::atomic::AtomicU32::new(0);
+        assert!(wait_for(|| {
+            if polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 25 == 0 {
+                s.write(id, b"echo \"s\"\"h-in\"\n").unwrap();
+            }
+            printed("sh-in")
+        }));
         assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
         // a shell told to run commands has no prompt and no job control: what it runs stays in its own group
         // (second pass A1)

@@ -137,7 +137,8 @@ describe("Settings search: only what is shown is offered", () => {
 // ---------------------------------------------------------------------------------------------------------------
 
 const SRC = join(__dirname, "..");
-const read = (p: string) => readFileSync(join(SRC, p), "utf-8");
+// line ends as the repository has them: a Windows checkout may hold CRLF, and guard() below matches across lines
+const read = (p: string) => readFileSync(join(SRC, p), "utf-8").replace(/\r\n/g, "\n");
 const slot = read("settings/Settings.slot.tsx");
 const between = (text: string, from: string, to?: string) => {
   const a = text.indexOf(from);
