@@ -124,11 +124,20 @@ RULES = (
     "A request for a Shell row's shell is typed only into the shell's own prompt: it is refused when a program other"
     " than the shell was in front when it came or is in front when it would be typed",
     # rule 11: the shell itself, told from a program `exec` put in its place (2026-11-29)
-    "the shell itself is in front only when its own process leads the terminal's foreground process group and still"
-    " runs a shell, the program omher started it with or one named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu, pwsh,"
-    " elvish or xonsh (for an interpreter, the script it runs; read from that process's executable and command line,"
-    " starting nothing), so a shell that `exec` replaced with `ssh`, `tmux` or `psql` counts as a program other than the"
-    " shell and one replaced with `zsh` or `bash` as the shell;",
+    "the shell itself is in front only when its own process leads the terminal's foreground process group and is at a"
+    " shell's prompt: it runs a shell named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu, pwsh or xonsh, or the program"
+    " omher started it with while its first argument still names that program or a shell (busybox runs whichever"
+    " program that argument names), for an interpreter the script it runs, and was told to run no command (`-c`, `-lc`,"
+    " `--command`), all read from that process's executable and command line, starting nothing, so a shell that `exec`"
+    " replaced with `ssh`, `tmux`, `psql` or `sh -c '…; …'` counts as a program other than the shell and one replaced"
+    " with `zsh` or `bash` as the shell;",
+    # rule 11: the limit of telling a prompt by the foreground group (2026-11-29, second pass A1)
+    "omher tells a shell's prompt from a command it runs only by the terminal's foreground process group, so a shell"
+    " that runs commands in its own group (job control turned off with `set +m` or `unsetopt monitor`, or a shell"
+    " without job control such as elvish) is not told apart from its prompt;",
+    # rule 71: a shell session's probe reads the command line of whatever is in front
+    "and for a shell session (rule 11) the command line of whatever program is in front (each read again while the"
+    " process is new and then at most every 5 seconds);",
     "and it waits while that cannot be told (the foreground or that program cannot be read), never taking the shell to"
     " be alone; on Windows, which has no foreground"
     " process group, any child process of the shell that is no console host counts as a program in front, a background"
@@ -3078,13 +3087,18 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIsNotNone(names)
         listed = [n.strip().strip('"') for n in names.group(1).split(",")]
         doc = DOC.read_text(encoding="utf-8")
-        self.assertIn("one named " + ", ".join(listed[:-1]) + " or " + listed[-1] + " (for an interpreter", doc)
-        self.assertIn("Path::new(&program) == shell || shell_by_name(file_name(&program))", fg)
+        self.assertIn("it runs a shell named " + ", ".join(listed[:-1]) + " or " + listed[-1] + ", or the program", doc)
+        self.assertNotIn("elvish", listed)
+        self.assertIn("if argv.iter().skip(1).any(|a| runs_a_command(a)) {\n        return false;", fg)
+        self.assertIn("Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))", fg)
         self.assertIn("if self.pid != f || !self.argv_ok {\n            return None;", fg)
         rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
         self.assertIn("pub fn shell_in_front(&self, id: u32) -> Option<bool> {", rs)
         self.assertIn("let other = w.probe.other(pid, own, shell.as_deref()).unwrap_or(true);", rs)
         self.assertEqual(rs.count("self.mark_shell(id, argv0.as_ref());"), 2)
+        # a shell session's probe reads the command line of whatever is in front, in the watcher and the fresh look
+        self.assertIn("w.probe.argv_always = shell.is_some();", rs)
+        self.assertIn("probe.argv_always = true;", rs)
         front = self.ui.split("const deliverFront = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("await getShellHost().shellInFront(pty)", front)
         self.assertIn("return alone === null ? {} : { other: !alone };", front)

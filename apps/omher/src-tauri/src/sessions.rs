@@ -896,9 +896,10 @@ struct Live {
     agy_before: Option<String>,
     /// A Shell row that may ask to be restarted: how it ended, for its record ([`crate::program_resume::TapState`]).
     resume: Option<Arc<crate::program_resume::TapState>>,
-    /// A shell session (the bottom panel, a TERMINALS Shell row): the real path of the shell it started, so the shell
-    /// itself in front is told from a program that replaced it by `exec` ([`crate::fg::Probe::other`]).
-    shell: Option<Arc<Path>>,
+    /// A shell session (the bottom panel, a TERMINALS Shell row): the shell it started (its real path and the name it
+    /// was started by), so the shell's own prompt is told from a program that replaced it by `exec`
+    /// ([`crate::fg::Probe::other`]).
+    shell: Option<Arc<crate::fg::ShellProgram>>,
 }
 
 /// A Shell row's part in Program Resume: its link id, the record store, and whether to bring back its record now.
@@ -1245,8 +1246,9 @@ impl Sessions {
         #[cfg(unix)]
         return {
             let mut probe = crate::fg::Probe::default();
+            probe.argv_always = true;
             if fg == pid {
-                // reads the program the shell's process runs now (and an interpreter's command line)
+                // reads the program the shell's process runs now and its command line
                 let _ = probe.agent(fg);
             }
             probe.other(Some(fg), Some(pid), shell.as_deref()).map(|other| !other)
@@ -1261,13 +1263,15 @@ impl Sessions {
         };
     }
 
-    /// Session `id` runs shell `argv0` (its real path, else the path as given): the foreground watcher and
-    /// [`Sessions::shell_in_front`] tell the shell itself from a program `exec` put in its place.
+    /// Session `id` runs shell `argv0` (its real path, else the path as given, and the file name it was started by):
+    /// the foreground watcher and [`Sessions::shell_in_front`] tell the shell's own prompt from a program `exec` put in
+    /// its place.
     fn mark_shell(&self, id: u32, argv0: Option<&OsString>) {
         let Some(p) = argv0.map(Path::new) else { return };
-        let real = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let path = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
         if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
-            l.shell = Some(Arc::from(real.as_path()));
+            l.shell = Some(Arc::new(crate::fg::ShellProgram { path, name }));
         }
     }
 
@@ -1445,7 +1449,7 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
     let mut watches: Vec<FgWatch> = Vec::new();
     // (the session ended or is gone, else its foreground pid, its own program's pid, its I/O count and the shell it
     // started), per watch, read under the lock
-    let mut seen: Vec<Option<(Option<u32>, Option<u32>, u64, Option<Arc<Path>>)>> = Vec::new();
+    let mut seen: Vec<Option<(Option<u32>, Option<u32>, u64, Option<Arc<crate::fg::ShellProgram>>)>> = Vec::new();
     loop {
         let Some(s) = sessions.upgrade() else { break };
         {
@@ -1497,6 +1501,11 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
             w.probed = Some(now);
             #[cfg(test)]
             s.fg_stats.probes.fetch_add(1, Ordering::SeqCst);
+            // a shell session's probe reads the command line of whatever is in front ([`crate::fg::Probe::other`])
+            #[cfg(unix)]
+            {
+                w.probe.argv_always = shell.is_some();
+            }
             let agent = pid.and_then(|p| w.probe.agent(p));
             // a shell session whose front cannot be told reads as another program in front, never as the shell alone
             let other = w.probe.other(pid, own, shell.as_deref()).unwrap_or(true);
@@ -3701,6 +3710,34 @@ mod tests {
         s.write(id, b"exec /bin/sh\r").unwrap();
         s.write(id, b"echo \"s\"\"h-in\"\r").unwrap();
         assert!(wait_for(|| printed("sh-in")));
+        assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
+        // a shell told to run commands has no prompt and no job control: what it runs stays in its own group
+        // (second pass A1)
+        s.write(id, b"exec /bin/sh -c 'sleep 30; :'\r").unwrap();
+        assert!(wait_for(|| s.shell_in_front(id) == Some(false)));
+        s.close(id);
+    }
+
+    /// The same, with a program that is no shell in the shell's place.
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_replaced_by_a_program_is_not_the_shell() {
+        let home = std::env::temp_dir();
+        let s = Arc::new(Sessions::default());
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let o = out.clone();
+        let (id, _, _) = s
+            .start_shell(None, None, None, &home, 120, 24, move |ev| {
+                if let Output::Data(b) = ev {
+                    o.lock().unwrap().extend(b);
+                }
+            })
+            .unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let w = seen.clone();
+        s.watch_foreground(id, Duration::from_millis(50), move |_, other| w.lock().unwrap().push(other));
+        s.write(id, b"echo \"rea\"\"dy\"\r").unwrap();
+        assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("ready")));
         assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
         // a program that is no shell in its place, same pid, same group: not the shell
         s.write(id, b"exec sleep 30\r").unwrap();
