@@ -157,12 +157,20 @@ RULES = (
     " the version's numbers leave it)",
     "so no path, folder name, user name, host name, account, bot's name, terminal text or log line reaches the body.",
     "Before anything opens, a dialog shows the person that exact body with a checkbox per line;",
-    "The address is at most 8000 characters: whole lines are left out to fit, the oldest trace lines first,",
+    "The address is at most 8000 characters: whole lines are left out to fit, the oldest trace lines first, and the"
+    " body says how many trace lines were left out;",
+    "and never a custom agent; and, when the person ticks it, the input trace (below).",
+    "for each write to a TERMINALS row's or a bottom-panel shell's program: the time to the second,",
+    "A run of the person's plain-text keys in one row and program, with nothing else between them, is one entry with"
+    " the first key's time and the run's key count, so the trace shows how many keys a run had (a typed password's"
+    " length), never which keys or their timing; the dialog says so next to the trace's checkbox.",
+    "While it is off a write costs one check of whether it is on, and while it is on a failure of the trace records"
+    " nothing and never stops a write.",
     "Settings › General's Input trace is off by default and at every launch.",
     "the byte count and the kinds of the bytes (text, Enter, an arrow, Esc, a control key, a bracketed paste, another"
     " escape sequence), never the bytes or any text.",
     "It keeps the newest 500 entries, writes nothing to disk and sends nothing; it turns itself off 30 minutes after it"
-    " was turned on, a quit or a reload ends it, and its row says so.",
+    " was turned on, and then its row says so; a quit or a reload ends it.",
     "Every write to a terminal's program goes through one function, `writePty`, and a test lists every writer.",
     # rule 36: the tray's three items
     'a tray / menu bar icon offers only "Open omher", "Report a problem…" (rule 64) and "Quit omher"',
@@ -1457,8 +1465,14 @@ class ReportAProblemAndTheInputTrace(unittest.TestCase):
         self.assertIn("let state: TraceState = { on: false, until: null, expired: false, count: 0 };", trace)
         # an entry holds a count and a kind of the bytes, never the bytes
         entry = trace.split("type Entry = {", 1)[1].split("};", 1)[0]
-        self.assertEqual(entry.strip(), "at: number; row: RowKind; program: string; by: Writer; bytes: number; kind: string")
-        self.assertIn("bytes: enc.encode(data).length, kind: byteKinds(data)", trace)
+        self.assertEqual(entry.strip(), "at: number; row: RowKind; program: string; by: Writer; bytes: number; kind: string; keys: number")
+        self.assertIn("const bytes = enc.encode(data).length;\n    const kind = byteKinds(data);", trace)
+        # a typed run is one entry; lines show seconds; off costs a flag check; a failing trace never stops a write
+        self.assertIn('if (m.by === "key" && kind === "text" && last && last.by === "key" && last.kind === "text"', trace)
+        self.assertIn("return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} ${e.row}", trace)
+        self.assertNotIn("getMilliseconds", trace)
+        self.assertIn("  if (state.on) record(meta, data);\n  return io.write(id, data);", trace)
+        self.assertIn("  } catch {\n    // the trace never costs a keystroke\n  }", trace)
         # every writer goes through writePty (the page's own test lists them; this pins that it exists)
         test = (UI_SRC / "sessions" / "inputTrace.test.ts").read_text(encoding="utf-8")
         self.assertIn('describe("every writer to a terminal\'s program goes through writePty"', test)

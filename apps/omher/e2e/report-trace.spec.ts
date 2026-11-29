@@ -88,7 +88,8 @@ test("the dialog shows the exact text; unticking a line takes it out of the addr
   await expect(body).toContainText("claude, codex");
   // no trace yet: nothing to offer
   await expect(page.getByTestId("report-line-trace")).toHaveCount(0);
-  await expect(page.getByTestId("report-go")).toBeFocused();
+  // the keyboard starts on Cancel: an Enter right after opening opens nothing
+  await expect(page.getByTestId("report-cancel")).toBeFocused();
 
   await page.getByTestId("report-line-lang").uncheck();
   await expect(body).not.toContainText("Display language");
@@ -149,7 +150,8 @@ test("private values reach neither the shown text nor the address, with the trac
   await page.getByTestId("report-line-trace").check();
   const shown = (await page.getByTestId("report-body").textContent())!;
   expect(shown).toContain("**Input trace**");
-  expect(shown).toMatch(/ shell shell key \d+B text/);
+  // the typed secret is one run: its key count, not its keys
+  expect(shown).toMatch(/ shell shell key 21B text×21\n/);
   await page.getByTestId("report-go").click();
   const url = opened[0]!;
   for (const text of [shown, decodeURIComponent(url)]) {
@@ -190,7 +192,7 @@ test("the input trace: off by default; on, a secret typed into a terminal leaves
 
   await toggle.click();
   await expect(toggle).toHaveAttribute("aria-checked", "true");
-  await expect(page.getByTestId("trace-status")).toContainText(/On until \d\d:\d\d · 0 entries/);
+  await expect(page.getByTestId("trace-status")).toContainText(/On until \d\d:\d\d · entries kept: 0/);
   await page.getByRole("button", { name: "Close settings" }).click();
   await page.getByTestId("terminal").click();
   await page.keyboard.type(SECRET);
@@ -199,12 +201,12 @@ test("the input trace: off by default; on, a secret typed into a terminal leaves
   await page.keyboard.press("Escape");
   await general(page);
   await page.getByTestId("trace-copy").click();
-  await expect(page.getByTestId("trace-copy")).toHaveText(/Copied \d+ lines/);
+  await expect(page.getByTestId("trace-copy")).toHaveText(/Lines copied: \d+/);
   const copied = (await page.evaluate(() => navigator.clipboard.readText())).replace(/\r\n/g, "\n");
   const lines = copied.split("\n");
-  expect(lines.length).toBeGreaterThanOrEqual(SECRET.length + 3);
-  for (const l of lines) expect(l).toMatch(/^\d\d:\d\d:\d\d\.\d{3} (agent|shell|panel) [a-z]+ (key|paste|report|prompt|answer|restore|held|drop) \d+B [a-z×+…0-9]+$/);
-  expect(lines).toContainEqual(expect.stringMatching(/ shell shell key 1B text$/));
+  // to the second, and the secret is one line: how many keys, never which or when each
+  for (const l of lines) expect(l).toMatch(/^\d\d:\d\d:\d\d (agent|shell|panel) [a-z]+ (key|paste|report|prompt|answer|restore|held|drop) \d+B [a-z×+…0-9]+$/);
+  expect(lines.filter((l) => / key \d+B text/.test(l))).toEqual([expect.stringMatching(/ shell shell key 28B text×28$/)]);
   expect(lines).toContainEqual(expect.stringMatching(/ shell shell key 1B enter$/));
   expect(lines).toContainEqual(expect.stringMatching(/ shell shell key 3B arrow$/));
   expect(lines).toContainEqual(expect.stringMatching(/ shell shell key 1B esc$/));
@@ -222,9 +224,91 @@ test("the input trace turns itself off after 30 minutes and says so; a reload st
   await expect(page.getByTestId("set-trace")).toHaveAttribute("aria-checked", "true");
   await page.clock.fastForward("30:01");
   await expect(page.getByTestId("set-trace")).toHaveAttribute("aria-checked", "false");
-  await expect(page.getByTestId("trace-status")).toHaveText("Turned itself off after 30 minutes · 0 entries kept until omher quits");
+  await expect(page.getByTestId("trace-status")).toHaveText("Turned itself off after 30 minutes · entries kept until omher quits: 0");
   await page.getByTestId("set-trace").click();
   await page.reload();
   await general(page);
   await expect(page.getByTestId("set-trace")).toHaveAttribute("aria-checked", "false");
+});
+
+test("the trace's checkbox says a run's key count shows; with every line unticked the body has no Environment heading", async ({ page }) => {
+  await open(page);
+  await general(page);
+  await page.getByTestId("set-trace").click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await newShell(page);
+  await page.getByTestId("terminal").click();
+  await page.keyboard.type("abc");
+  await general(page);
+  await page.getByTestId("report-open").click();
+  await expect(page.getByTestId("report-trace-note")).toHaveText("Shows how many keys each typed run had (so a password's length), never which keys.");
+  for (const id of ["version", "system", "lang", "mode", "clis"]) await page.getByTestId(`report-line-${id}`).uncheck();
+  await expect(page.getByTestId("report-body")).not.toContainText("Environment");
+  await page.getByTestId("report-line-trace").check();
+  await expect(page.getByTestId("report-body")).toContainText("shell shell key 3B text×3");
+  await expect(page.getByTestId("report-body")).not.toContainText("Environment");
+});
+
+test("a refused copy says so in a sentence; leaving Settings closes the dialog for good", async ({ page }) => {
+  await open(page);
+  await general(page);
+  await page.getByTestId("report-open").click();
+  await page.evaluate(() => {
+    navigator.clipboard.writeText = () => Promise.reject(new DOMException("Write permission denied.", "NotAllowedError"));
+  });
+  await page.getByTestId("report-copy").click();
+  await expect(page.getByTestId("report-dialog").getByRole("alert")).toHaveText("Could not copy: the system did not allow the clipboard.");
+  // Settings goes away under the dialog (the sidebar's own shortcut back to the chat): it closes, and does not come back
+  await page.evaluate(async () => {
+    const m = await import(/* @vite-ignore */ "/src/state/store.ts");
+    m.getStore().actions.closeSettings();
+  });
+  await expect(page.getByTestId("settings-view")).toHaveCount(0);
+  await expect(page.getByTestId("report-dialog")).toHaveCount(0);
+  await general(page);
+  await expect(page.getByTestId("report-dialog")).toHaveCount(0);
+});
+
+
+test("over the restore card only the topmost dialog takes Esc, and each keeps its own layout", async ({ page }) => {
+  const at = Date.now();
+  await page.addInitScript((t) => {
+    if (!sessionStorage.getItem("__kept")) {
+      for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.termpanel.tabs", "omher.restore.ask", "__omherMockHistory"]) localStorage.removeItem(k);
+      localStorage.setItem(
+        "omher.resume",
+        JSON.stringify({
+          v: 1, at: t, bot: null, view: "chat", session: null, panelOpen: false, panelTab: "details", runsFull: false, runId: null, drafts: {},
+          sessions: [{ id: "s2", agent: "shell", cwd: "/home/you/code/omher", startedAt: t, view: "terminal", running: true }],
+        }),
+      );
+      sessionStorage.setItem("__kept", "1");
+    }
+    const w = window as unknown as Record<string, unknown>;
+    w.__omherMockAgents = ["claude", "codex"];
+    w.__OMHER_LAST_END__ = { unclean: true, loop: false, from: null, launch: 1_900_000_000_000 };
+  }, at);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  const card = page.getByTestId("restore-picker");
+  await expect(card).toBeVisible();
+  await page.evaluate(() => (window as unknown as { __omherMenuReport: () => void }).__omherMenuReport());
+  const dlg = page.getByTestId("report-dialog");
+  await expect(dlg).toBeVisible();
+  // each its own card: the report's class is not the restore card's
+  await expect(dlg).toHaveClass(/\brep-dlg\b/);
+  await expect(dlg).not.toHaveClass(/\brp-dlg\b/);
+  await expect(card).not.toHaveClass(/\brep-dlg\b/);
+  expect(await card.evaluate((el) => el.getBoundingClientRect().width)).toBe(540);
+  expect(await dlg.evaluate((el) => el.getBoundingClientRect().width)).toBe(560);
+  // Esc closes the report only; the restore question stays open, not filed under Decide later
+  await page.keyboard.press("Escape");
+  await expect(dlg).toHaveCount(0);
+  await expect(card).toBeVisible();
+  await page.waitForTimeout(200);
+  await expect(page.getByTestId("needs-strip").filter({ hasText: "Restore terminals" })).toHaveCount(0);
+  // the next Esc is the card's: Decide later
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(page.getByTestId("needs-strip")).toContainText("Restore terminals");
 });

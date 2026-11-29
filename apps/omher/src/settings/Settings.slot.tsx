@@ -818,6 +818,8 @@ function UpdatesRow() {
 /** Settings › General: Report a problem (rule 64), the dialog that shows the new issue's text before it opens. */
 function ReportRow() {
   const open = useReportOpen();
+  // leaving Settings › General closes the dialog: it does not come back open with the page
+  useEffect(() => () => closeReport(), []);
   return (
     <Row title={t("report.row")} hint={t("report.rowHint")}>
       <button type="button" className="st-btn" data-testid="report-open" onClick={openReport}>

@@ -10,6 +10,7 @@ import { t, type Key } from "../i18n";
 import { AgentMark } from "../sessions/AgentMark";
 import { tildePath, type AgentId } from "../sessions/agents";
 import { getHost } from "../sessions/host";
+import { isTopDialog } from "../lib/topDialog";
 import { useSessions } from "../sessions/sessions";
 import { ageOf } from "../sessions/SessionsSection";
 import { historyOn } from "../sessions/term/history";
@@ -62,9 +63,11 @@ function Card({ v }: { v: AskView }) {
   // Esc anywhere in the card decides later; Tab stays inside (capture: ahead of the app's own Esc)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // another dialog over the card has the keys
+      if (!isTopDialog(box.current)) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         later();
         return;
       }

@@ -104,6 +104,18 @@ describe("the body and the address", () => {
     expect(decodeURIComponent(reportUrl(all).split("&body=")[1]!.split("&labels=")[0]!)).toBe(all);
   });
 
+  it("with every environment line unticked the body has no Environment heading over nothing", () => {
+    const lines = reportLines(plain);
+    const none = reportBody(lines, new Set());
+    expect(none).not.toContain("Environment");
+    expect(none).toBe("**What happened:**\n\n");
+    expect(reportBody(lines, new Set<ReportLineId>(["lang"]))).toContain("**Environment**");
+    // the trace alone keeps its own heading
+    const trace = reportBody(lines, new Set<ReportLineId>(["trace"]), ["12:00:00 shell shell key 1B enter"]);
+    expect(trace).not.toContain("Environment");
+    expect(trace).toContain("**Input trace**");
+  });
+
   it("the trace goes in only when it is ticked", () => {
     const lines = reportLines(plain);
     const trace = ["12:00:00.000 agent claude key 1B text"];
@@ -117,7 +129,7 @@ describe("the body and the address", () => {
     const body = reportBody(lines, new Set([...ALL, "trace"]), trace);
     const url = reportUrl(body);
     expect(url.length).toBeLessThanOrEqual(REPORT_URL_MAX);
-    const cut = /\((\d+) older lines left out to fit the address\)/.exec(body);
+    const cut = /\(older lines left out to fit the address: (\d+)\)/.exec(body);
     expect(cut).not.toBeNull();
     const n = Number(cut![1]);
     expect(body).toContain(trace[n]!);

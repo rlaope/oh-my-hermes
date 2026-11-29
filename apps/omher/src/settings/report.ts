@@ -10,7 +10,7 @@
 // checks that none comes out.
 //
 // The address is kept under REPORT_URL_MAX characters (GitHub refuses very long ones): whole lines are left out to fit,
-// the oldest input-trace lines first, and the body says how many; the address is never cut inside a line or an escape.
+// the oldest input-trace lines first, and the body says how many trace lines went; the address is never cut inside a line or an escape.
 import type { Lang } from "../i18n";
 
 /** The repository's new-issue page. */
@@ -86,7 +86,8 @@ export function reportLines(src: ReportSource): ReportLine[] {
   return out;
 }
 
-const HEAD = ["**What happened:**", "", "", "**Environment** (filled in by omher; you saw and chose these lines before it opened):"];
+const HEAD = ["**What happened:**", "", ""];
+const ENV_HEAD = "**Environment** (filled in by omher; you saw and chose these lines before it opened):";
 
 /** The address for a body. */
 export function reportUrl(body: string): string {
@@ -99,10 +100,11 @@ export function reportBody(lines: readonly ReportLine[], ticked: ReadonlySet<Rep
   const env = lines.filter((l) => l.id !== "trace" && ticked.has(l.id)).map((l) => `- ${l.text}`);
   const withTrace = ticked.has("trace") && trace.length > 0;
   const build = (keep: readonly string[], cut: number, envKeep = env.length) => {
-    const parts = [...HEAD, ...env.slice(0, envKeep)];
+    // no environment line ticked: no heading over nothing
+    const parts = [...HEAD, ...(envKeep ? [ENV_HEAD, ...env.slice(0, envKeep)] : [])];
     if (withTrace) {
-      parts.push("", "**Input trace** (time, row, program, who wrote, bytes, kind of bytes; never what was typed):");
-      if (cut) parts.push(`(${cut} older lines left out to fit the address)`);
+      parts.push("", "**Input trace** (time, row, program, who wrote, bytes, kind of bytes; a run of typed keys is one line with its count; never what was typed):");
+      if (cut) parts.push(`(older lines left out to fit the address: ${cut})`);
       parts.push("```", ...keep, "```");
     }
     return parts.join("\n");

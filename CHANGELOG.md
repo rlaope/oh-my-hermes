@@ -13,14 +13,16 @@ All notable changes will be documented here.
   account, a bot's name, a terminal's text or a log line. A long text is cut by whole lines to stay under 8000
   characters. (`docs/OMHER-BOUNDARY.md` rule 64; `apps/omher/src/settings/report.ts`)
 
-- **omher: an input trace for "my keys went to the wrong place".** Settings › General has Input trace, off by
-  default. While it is on, each write to a terminal (a TERMINALS row or a bottom-panel shell) leaves one line in
-  memory: when, the row and its program, who wrote (your key or paste, the terminal's own report, a bot's prompt, a
+- **omher: an input trace for "my keys went to the wrong place".** Settings › General has Input trace, off by default.
+  While it is on, each write to a terminal (a TERMINALS row or a bottom-panel shell) leaves one line in memory: when
+  (to the second), the row and its program, who wrote (your key or paste, the terminal's own report, a bot's prompt, a
   card's answer, a restore line, held keys, a dropped file's path), how many bytes and of what kind (text, Enter, an
-  arrow, Esc, a control key, a paste), never what was typed. It keeps the last 500 lines, writes nothing to disk,
-  turns itself off after 30 minutes and when omher quits, and says so. Copy trace puts the lines on the clipboard, and
-  Report a problem offers them, unticked. Ideas from 2rami/kasaterm (MIT), code written fresh.
-  (`docs/OMHER-BOUNDARY.md` rule 64; `apps/omher/src/sessions/inputTrace.ts`)
+  arrow, Esc, a control key, a paste), never what was typed. A run of typed keys is one line with its count, so the
+  trace shows how many keys a run had (a password's length) but not which keys or their rhythm, and the report says so
+  next to the trace's checkbox. It keeps the last 500 lines, writes nothing to disk, turns itself off after 30 minutes
+  (and says so) and when omher quits; while it is off it costs a keystroke nothing but one check. Copy trace puts the
+  lines on the clipboard, and Report a problem offers them, unticked. Ideas from 2rami/kasaterm (MIT), code written
+  fresh. (`docs/OMHER-BOUNDARY.md` rule 64; `apps/omher/src/sessions/inputTrace.ts`)
 
 - **omher: after a crash, you choose which terminals come back.** omher used to restore every saved TERMINALS row at
   launch, so after a crash it could bring back the very row that caused it and resume agents unattended. Now omher

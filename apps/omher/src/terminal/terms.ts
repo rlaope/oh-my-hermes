@@ -32,8 +32,8 @@ const RESIZE_SETTLE_MS = 32;
 const RESTORE_QUIET_MS = 3_000;
 const PROMPT_SETTLE_MS = 1_000;
 const utf8 = new TextEncoder();
-/** The input trace's facts about a bottom-panel shell's write (sessions/inputTrace.ts). */
-const panelTrace = (by: Writer) => ({ row: "panel" as const, program: "shell", by });
+/** The input trace's facts about a bottom-panel shell's write (sessions/inputTrace.ts), read only while it is on. */
+const panelTrace = (by: Writer | (() => Writer)) => () => ({ row: "panel" as const, program: "shell", by: typeof by === "function" ? by() : by });
 
 type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
 let load: Promise<Xterm> | null = null;
@@ -103,7 +103,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   const wire = (term: Terminal) => {
     term.onData((d) => {
       if (p.id === null || p.ended) return;
-      void writePty(host, p.id, d, panelTrace(passiveReport(d) ? "report" : keyOrPaste())).catch(() => undefined);
+      void writePty(host, p.id, d, panelTrace(() => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
     });
     term.onResize(({ cols, rows }) => {
       if (p.settle !== null) clearTimeout(p.settle);
