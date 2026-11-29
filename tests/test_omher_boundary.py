@@ -132,6 +132,14 @@ RULES = (
     "it does not press Enter, the card says the prompt was pasted and not submitted, and nothing is retried by itself.",
     "From the paste to the Enter the person's keys in that terminal (and a file dropped on it) are held and then sent"
     " after the Enter in the order typed, once the Enter's write is done, for at most 20 seconds.",
+    # rule 11: a key typed while the hold's own writes are out waits behind them; text goes back only to a prompt seen
+    # the same; a key during the last look before the paste starts over (2026-11-29)
+    "A key typed while one of those writes is out is held as well and sent after it, never ahead of the keys held"
+    " before it.",
+    "(the same program at the same prompt, no dialog, Claude Code's or Codex's input box found on screen, a Shell row's"
+    " shell itself seen in front by a fresh look) only their text is sent,",
+    "A key the person types while omher's last look at the front before the paste is out (nothing holds keys yet)"
+    " starts the checks over, Send now or not.",
     # rule 11: held keys are never replayed into what is there when the prompt is not submitted (2026-11-29)
     "When the prompt is not submitted they are never sent into what is there then: after a dialog came up, the program"
     " changed, the terminal stopped, something else was written to it or the 20 seconds ran out they are dropped;",
@@ -3025,9 +3033,13 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         hold = deliver.split("export function createKeyHold(", 1)[1].split("\n}\n", 1)[0]
         # Enter, then the held keys only once Enter's write resolved; text replays only safeText's part; the cap drops
         self.assertIn('await write("\\r");', hold)
-        self.assertLess(hold.index('await write("\\r");'), hold.index("return write(held).then("))
-        self.assertIn("const { keep, cut } = safeText(held);", hold)
-        self.assertIn('if (how === "drop") return { ok: true, dropped: !!held };', hold)
+        drain = "for (let held = takeAll(); held; held = takeAll()) {"
+        self.assertLess(hold.index('await write("\\r");'), hold.index(drain))
+        # (N4) the hold takes keys until its last write is done: it ends only after the drain loop
+        self.assertLess(hold.index(drain), hold.rindex("keys = null;"))
+        self.assertIn('const s = cut ? { keep: "", cut: held } : safeText(held);', hold)
+        self.assertIn('if (how === "drop") {', hold)
+        self.assertIn("return { ok: true, dropped: !!held };", hold)
         self.assertNotIn("end(false)", hold)
         # (rule 11) a Shell row's prompt goes only to the shell's own prompt: another program in front when the request
         # came or now refuses it; a fresh look right before the paste and before the Enter; never assumed alone
@@ -3042,7 +3054,15 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn("return alone === null ? {} : { other: !alone };", front)
         self.assertIn("...(agent === SHELL && act.fgOther ? { other: true } : {})", self.ui)
         commit = deliver.split("const withhold = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertIn('io.release(j.session, why === "no_echo" ? "text" : "drop")', commit)
+        self.assertIn('io.release(j.session, text ? "text" : "drop")', commit)
+        # (S4, S5) the text goes back only where the same prompt is seen: the box found, a Shell row's shell in front
+        unseen = deliver.split("const unseen = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn('if (look.screen().shown === null) return withhold(j, "no_echo");', unseen)
+        self.assertIn('if (f?.other !== false) return withhold(j, "no_echo");', unseen)
+        self.assertIn('return withhold(j, "no_echo", true);', unseen)
+        self.assertIn('if (step === "no_echo") return unseen(j, look!, rev, waited, before);', deliver)
+        # (S6) a key typed while the last look before the paste is out starts the checks over
+        self.assertIn("if (look && look.rev !== typed) {", deliver)
         # every key goes either to the program or to the hold: onData asks the hold first
         self.assertIn("if (tt.keyHold?.take(d)) return;", self.ui)
         # the restore line is one fixed program name and a checked UUID (fgResume.ts), typed once, never over the

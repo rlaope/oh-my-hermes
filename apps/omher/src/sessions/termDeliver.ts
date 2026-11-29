@@ -14,10 +14,11 @@
 //    `python`: a bot's shell prompt is typed only into the shell's own prompt), and when the program has bracketed
 //    paste off and the prompt has several lines (typed, each line would run alone). Right before the paste a fresh
 //    look at the front (`DeliverIo.front`: whether the shell is alone in front, the conversation the CLI holds now)
-//    decides again (`freshCheck`); a shell that cannot be told alone waits, never assumed alone.
+//    decides again (`freshCheck`); a shell that cannot be told alone waits, never assumed alone. A key the person
+//    typed while that look was out (nothing holds keys yet) starts the check over, Send now or not.
 // 2. Paste alone: one bracketed paste (or, with bracketed paste off, the one line as typed). From here until Enter the
 //    person's keys in that terminal are held by the terminal (sessions.ts) and sent after the Enter, in order, once
-//    the Enter's write resolved.
+//    the Enter's write resolved (and those typed while that write is out, after them).
 // 3. Confirm, every ECHO_POLL_MS for up to ECHO_WAIT_MS: the paste shows in the input box (its first or last
 //    PROBE_CHARS non-white characters, or the CLI's collapsed-paste marker) more often than it did right before the
 //    paste, so a line already on screen is never taken for it. For Claude Code and Codex an input box not found is a
@@ -25,10 +26,12 @@
 //    Enter, as its own write. If the deadline passed, the terminal stopped, its program changed, something else was
 //    written to it, or a dialog came up, Enter is not pressed: the outcome is "pasted, not submitted". Nothing is ever
 //    retried by itself after that. The person's keys held meanwhile are then dropped, never sent (a dialog, a changed
-//    program, the terminal stopped, another write, the hold's own cap), except when only the echo never showed: then
-//    the same program is at the same prompt with no dialog, and the keys up to the first one that could submit,
+//    program, the terminal stopped, another write, the hold's own cap), except when only the echo never showed and
+//    the same prompt is seen (the same program, no dialog, and for Claude Code and Codex the input box found, for a
+//    Shell row a fresh look finding the shell itself in front): then the keys up to the first one that could submit,
 //    cancel or answer something (`safeText`: text, Backspace and the person's own whole pastes) are sent; an Enter
-//    held is never sent unless the delivery's own Enter was.
+//    held is never sent unless the delivery's own Enter was. Keys typed while the hold's own writes are in flight
+//    are held too and written after them.
 // 4. Taken: the next delivery to that terminal waits until the agent was seen working and then resting, or TAKE_MS.
 //
 // "Send now" skips the waits for the turn, the previous delivery and the quiet after typing, never a dialog on screen,
@@ -269,17 +272,35 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     if (!same || s.phase === "done") onState(j.key, s);
   };
 
-  /** Not submitted: the held keys are dropped, or (the echo alone never showed) their safe part sent. */
-  const withhold = async (j: Job, why: Withheld) => {
-    const dropped = await io.release(j.session, why === "no_echo" ? "text" : "drop").catch(() => true);
+  /** Not submitted: the held keys are dropped, or (`text`: the echo alone never showed, at the same prompt) their safe
+   *  part sent. */
+  const withhold = async (j: Job, why: Withheld, text = false) => {
+    const dropped = await io.release(j.session, text ? "text" : "drop").catch(() => true);
     active.delete(j.session);
     set(j, { phase: "done", outcome: "pasted", why, ...(dropped ? { dropped: true as const } : {}) });
     schedule();
   };
 
+  /** The echo never showed: the person's text goes back only where the same prompt is seen. Claude Code and Codex:
+   *  the last look found their input box (not found: what is there cannot be told). A Shell row: a fresh look at the
+   *  front finds the shell itself in front, as before Enter, and nothing changed while it was out. */
+  const unseen = async (j: Job, look: Look, rev: number, waited: number, before: string) => {
+    if (look.screen().shown === null) return withhold(j, "no_echo");
+    if (j.bound.agent === SHELL) {
+      const f = await io.front(j.session).catch(() => null);
+      if (f?.other !== false) return withhold(j, "no_echo");
+      const again = commitStep(io.look(j.session), j.bound, j.prompt, rev, waited, before);
+      if (again !== "no_echo") return withhold(j, again === "wait" || again === "enter" ? "no_echo" : again);
+    }
+    return withhold(j, "no_echo", true);
+  };
+
   const commit = async (j: Job, rev: number, pastedAt: number, before: string) => {
-    let step = commitStep(io.look(j.session), j.bound, j.prompt, rev, io.now() - pastedAt, before);
+    const look = io.look(j.session);
+    const waited = io.now() - pastedAt;
+    let step = commitStep(look, j.bound, j.prompt, rev, waited, before);
     if (step === "wait") return void io.later(() => void commit(j, rev, pastedAt, before), ECHO_POLL_MS);
+    if (step === "no_echo") return unseen(j, look!, rev, waited, before);
     // a Shell row: Enter only while the shell itself is seen in front
     if (step === "enter" && j.bound.agent === SHELL) {
       const f = await io.front(j.session).catch(() => null);
@@ -304,6 +325,9 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
   const start = async (j: Job) => {
     active.add(j.session);
     j.asking = true;
+    // nothing holds the person's keys yet: one typed during the ask goes to the program, and the look that comes back
+    // may be older than it (`psql` and Enter, then the paste in psql), so a key meanwhile starts the check over
+    const typed = io.look(j.session)?.rev;
     const f = await io.front(j.session).catch(() => null);
     j.asking = false;
     // dropped meanwhile (the person denied it, its session went): nothing is typed
@@ -313,6 +337,11 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     }
     // what the screen and the front say now, after the ask
     const look = io.look(j.session);
+    if (look && look.rev !== typed) {
+      active.delete(j.session);
+      set(j, { phase: "waiting", hold: "typing" });
+      return schedule();
+    }
     const why = !look ? { refuse: "gone" as const } : (freshCheck(j.bound, f) ?? ready(j, look, io.now()));
     if (why) {
       active.delete(j.session);
@@ -457,8 +486,10 @@ export function safeText(s: string): { keep: string; cut: string } {
  *  path (sessions.ts: xterm's onData asks `take` first), so every key goes either to the program or here, never both.
  *  `end("enter")` writes Enter and, only once that write resolved, the held keys (the shell's write command keeps no
  *  order between two writes in flight); a failed Enter drops them. `end("text")` writes only their safe part
- *  (`safeText`), `end("drop")` none. After `maxMs` the hold ends by itself and drops them: nothing looked at the
- *  terminal then, and keys are never kept longer. Each end says whether keys of the person's were left unsent. */
+ *  (`safeText`), `end("drop")` none. Until every write an end sends is done the hold goes on taking keys, and writes
+ *  them after the ones before, one write at a time, so a key typed while Enter's write is in flight never overtakes
+ *  the held keys. After `maxMs` the hold ends by itself and drops them: nothing looked at the terminal then, and keys
+ *  are never kept longer. Each end says whether keys of the person's were left unsent. */
 export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn: () => void, ms: number) => unknown, cancel: (h: unknown) => void, maxMs = HOLD_MAX_MS) {
   let keys: string | null = "";
   /** the cap ended it with keys held */
@@ -467,31 +498,55 @@ export function createKeyHold(write: (d: string) => Promise<unknown>, later: (fn
     lost = !!keys;
     keys = null;
   }, maxMs);
+  /** What is held now, taken out; the hold goes on taking keys until `keys` is set to null. */
+  const takeAll = () => {
+    const k = keys ?? "";
+    if (keys !== null) keys = "";
+    return k;
+  };
   const end = async (how: "enter" | "text" | "drop"): Promise<{ ok: boolean; dropped: boolean }> => {
-    const held = keys;
-    keys = null;
     cancel(timer);
-    if (held === null) {
+    if (keys === null) {
       const was = lost;
       lost = false;
       return { ok: how !== "enter", dropped: was };
     }
-    if (how === "drop") return { ok: true, dropped: !!held };
-    if (how === "text") {
-      const { keep, cut } = safeText(held);
-      if (keep) await write(keep).catch(() => undefined);
-      return { ok: true, dropped: !!cut };
+    if (how === "drop") {
+      const held = keys;
+      keys = null;
+      return { ok: true, dropped: !!held };
     }
-    try {
-      await write("\r");
-    } catch {
-      return { ok: false, dropped: !!held };
+    // the hold keeps taking keys until every write it sends is done, so a key typed while one is in flight waits
+    // behind it instead of reaching the program ahead of it (the shell keeps no order between two writes in flight)
+    let dropped = false;
+    if (how === "enter") {
+      try {
+        await write("\r");
+      } catch {
+        dropped = !!keys;
+        keys = null;
+        return { ok: false, dropped };
+      }
     }
-    if (!held) return { ok: true, dropped: false };
-    return write(held).then(
-      () => ({ ok: true, dropped: false }),
-      () => ({ ok: true, dropped: true }),
-    );
+    // without Enter only the safe part goes; once a key was cut, nothing typed after it goes either
+    let cut = false;
+    for (let held = takeAll(); held; held = takeAll()) {
+      let send = held;
+      if (how === "text") {
+        const s = cut ? { keep: "", cut: held } : safeText(held);
+        send = s.keep;
+        if (s.cut) cut = dropped = true;
+      }
+      if (!send) continue;
+      try {
+        await write(send);
+      } catch {
+        dropped = true;
+        break;
+      }
+    }
+    keys = null;
+    return { ok: true, dropped };
   };
   return {
     /** keys are held now */
