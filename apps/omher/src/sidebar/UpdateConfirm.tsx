@@ -15,14 +15,15 @@ import { getTermShare } from "../sessions/termShare";
 import { termAsks } from "../sessions/termAsks";
 import { agentStateOf } from "../sessions/agentState";
 import { getStore, selectAsks } from "../state/store";
-import { restartRisks, riskLine, riskName, type Risk } from "./restartRisk";
+import { keepLine, restartRisks, riskLine, riskName, type Risk } from "./restartRisk";
 import { isTopDialog } from "../lib/topDialog";
 
 /** How often the dialog measures again what a restart would break: what runs changes while it waits for an answer. */
 export const RISK_EVERY_MS = 2_000;
 
-/** What a restart would break now, from the sessions, their terminals, their chats and the bots' requests. */
-function measure(): { risks: Risk[]; line: string } {
+/** What a restart would break now, from the sessions, their terminals, their chats and the bots' requests; and, apart,
+ *  the work that goes on through it (rows rule 69 keeps running). */
+function measure(): { risks: Risk[]; line: string; keeps: string } {
   const ss = getSessions().getState();
   const app = getStore().getState();
   const modeOf = (r: (typeof ss.list)[number]) => sessionMode(ss.agents, r);
@@ -30,8 +31,10 @@ function measure(): { risks: Risk[]; line: string } {
   for (const a of selectAsks(app)) if (a.bot.startsWith("agent:")) waiting.add(a.bot.slice("agent:".length));
   for (const a of termAsks()) waiting.add(a.session);
   const agentWorking = (id: string) => agentStateOf(id)?.state === "working";
-  const risks = restartRisks({ list: ss.list, modeOf, act: (id) => termActs.get(id), chatTurn: (id) => !!app.chats[`agent:${id}`]?.turn, waiting, agentWorking, now: Date.now() });
-  return { risks, line: riskLine(risks, modeOf) };
+  const kept = new Set(getSessions().keepIds());
+  const all = restartRisks({ list: ss.list, modeOf, act: (id) => termActs.get(id), chatTurn: (id) => !!app.chats[`agent:${id}`]?.turn, waiting, agentWorking, kept, now: Date.now() });
+  const risks = all.filter((r) => !r.kept);
+  return { risks, line: riskLine(risks, modeOf), keeps: keepLine(all.filter((r) => r.kept)) };
 }
 
 const FOCUSABLE = "button:not([disabled]), [href], input:not([disabled]), [tabindex]:not([tabindex='-1'])";
@@ -43,7 +46,7 @@ export function UpdateConfirm({ version, onCancel, onConfirm }: { version: strin
     const id = setInterval(() => setRisk((was) => {
       const now = measure();
       // the same names and line: no new render
-      const key = (r: typeof was) => `${r.line}\n${r.risks.map(riskName).join("\n")}`;
+      const key = (r: typeof was) => `${r.line}\n${r.keeps}\n${r.risks.map(riskName).join("\n")}`;
       return key(now) === key(was) ? was : now;
     }), RISK_EVERY_MS);
     return () => clearInterval(id);
@@ -121,6 +124,7 @@ export function UpdateConfirm({ version, onCancel, onConfirm }: { version: strin
               {risk.line}
             </p>
           )}
+          {risk.keeps && <p data-testid="update-keeps">{risk.keeps}</p>}
         </div>
         <div className="upd-dlg-f">
           <button type="button" className="upd-dlg-btn" onClick={onCancel} data-testid="update-cancel">

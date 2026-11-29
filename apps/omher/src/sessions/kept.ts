@@ -33,6 +33,12 @@ export function dropKept(link: string | undefined): void {
   if (link) load().delete(link);
 }
 
+/** Whether this system keeps terminals across an update at all: macOS only, as the shell decides (keep.rs
+ *  `supported`). Elsewhere Restart to update names no row to keep and its prompt treats every row as stopped. */
+export function keepSupported(): boolean {
+  return typeof navigator !== "undefined" && /Mac/.test(navigator.platform);
+}
+
 /** For the tests: forget what was read. */
 export function resetKept(): void {
   kept = null;

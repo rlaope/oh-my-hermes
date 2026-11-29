@@ -449,6 +449,9 @@ test("the confirm names only work a restart would break, measured again while it
   await stub(page, { version: "0.1.2" });
   await page.addInitScript(() => {
     for (const k of ["omher.sessions.recent", "omher.sessions.open", "omher.resume", "omher.term.folders"]) localStorage.removeItem(k);
+    // terminals kept across the restart are named apart (rule 69, keep-update.spec.ts): with the switch off, every
+    // TERMINALS row is interrupted, as here on every system
+    localStorage.setItem("omher.term", JSON.stringify({ keepOnUpdate: false }));
     (window as unknown as Record<string, unknown>).__omherMockAgents = ["claude", "codex", "omh"];
   });
   await page.goto("/");

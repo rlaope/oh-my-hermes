@@ -15,6 +15,7 @@ import { UpdateConfirm } from "./UpdateConfirm";
 import { byHand } from "./updater";
 import { releaseUrl, sizeParts } from "./updateFlow";
 import { updates, useUpdates } from "./updateApp";
+import { getSessions } from "../sessions/sessions";
 
 export function UpdateButton() {
   const st = useUpdates();
@@ -56,6 +57,7 @@ export function UpdateButton() {
     );
   }
   if (m.k === "downloading" || m.k === "restarting") {
+    const held = m.k === "restarting" ? getSessions().keepIds().length : 0;
     const size = m.k === "downloading" ? sizeParts(m.done, m.total) : null;
     const label =
       m.k === "restarting" ? t("upd.restarting") : size?.pct == null ? t("upd.downloading") : t("upd.downloadingPct", { n: size.pct });
@@ -74,6 +76,13 @@ export function UpdateButton() {
               {t("upd.cancelDownload")}
             </button>
           </div>
+        )}
+        {m.k === "restarting" && held > 0 && (
+          // rule 69: the rows kept running across the restart show nothing new until it (an install may wait for a
+          // password), so the person looking at one knows why
+          <p className="upd-line" data-testid="update-held">
+            {t("upd.held")}
+          </p>
         )}
         {m.k === "downloading" && m.again && (
           <p className="upd-line upd-again" data-testid="update-again">

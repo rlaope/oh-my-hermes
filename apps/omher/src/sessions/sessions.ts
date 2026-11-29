@@ -73,7 +73,7 @@ import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
 import { afterRemoteExit, isOn, isRemote, RTERM, SERVER } from "./rterm";
 import { getPeersHost } from "../peers/host";
-import { dropKept, isKept, type KeepRow } from "./kept";
+import { dropKept, isKept, keepSupported, type KeepRow } from "./kept";
 import { busyState, isConvId, type MoveChecked, type MovedConv, type MoveSent } from "./convMove";
 
 /** The Accounts CLI a session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
@@ -377,6 +377,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS rows whose program kept running across Restart to update (rule 69, kept.ts): their next start attaches
    *  that program instead of starting one (once). */
   const keptBack = new Set<string>();
+  /** ...and what their restore would have been without the keeper, for an attach the shell refuses (a reload of the
+   *  page after the attach, the shell's 60 s limit): started again by the normal plan (with the line a Shell row types,
+   *  if any), or paused. */
+  const keptFallback = new Map<string, { start: boolean; line: string | null }>();
   /** Rows on another computer (rule 68): how many starts in a row failed, and the timer of the next try while one
    *  waits (rterm.ts `afterRemoteExit`). */
   const remoteTries = new Map<string, number>();
@@ -1774,6 +1778,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // PROMPT_SETTLE_MS after a prompt mark (OSC 133 `A`) with nothing printed since
     t.restore = shell && !kept ? fgBack.get(id) : undefined;
     fgBack.delete(id);
+    if (!kept) keptFallback.delete(id);
     let quiet: ReturnType<typeof setTimeout> | null = null;
     // once typeRestore runs, no later output or prompt mark starts the wait again (its await can see more output)
     let typing = false;
@@ -1984,7 +1989,24 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       let keptSize: { cols: number; rows: number } | null = null;
       if (kept) {
         dropKept(r.linkId);
-        const got = await host.keptAttach!(r.linkId!, remote, onData, onExit);
+        const fallback = keptFallback.get(id);
+        keptFallback.delete(id);
+        let got: Awaited<ReturnType<NonNullable<SessionHost["keptAttach"]>>>;
+        try {
+          got = await host.keptAttach!(r.linkId!, remote, onData, onExit);
+        } catch {
+          // the shell holds no program for it any more (this page was reloaded after the attach, its 60 s passed):
+          // the row comes back as it would have without the keeper, never as failed
+          if (t.run !== run) return;
+          if (fallback?.start) {
+            if (fallback.line && shell) fgBack.set(id, fallback.line);
+            void startTerm(id, t);
+          } else {
+            t.closed = true;
+            patchRec(id, { status: "exited", exitCode: null, paused: true });
+          }
+          return;
+        }
         hostId = got.id;
         keptSize = { cols: got.cols, rows: got.rows };
         // this run is the kept program's, begun before the restart: a Claude Code hook record counts from its start
@@ -2931,7 +2953,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // its program kept running across Restart to update (rule 69): attached as it is, never started, continued, asked
       // about or given a restore line
       const keptRow = !terminalOnly && s.running && mode === "terminal" && isKept(s.linkId);
-      const line = !terminalOnly && mode === "terminal" && !keptRow ? restoreLine(s) : null;
+      const anyLine = !terminalOnly && mode === "terminal" ? restoreLine(s) : null;
+      const line = keptRow ? null : anyLine;
+      if (keptRow) keptFallback.set(s.id, { start: termComesBack(s) || anyLine !== null, line: anyLine });
       const termAuto = !terminalOnly && s.running && mode === "terminal" && (keptRow || termComesBack(s) || line !== null);
       // an oh-my-hermes folder chat that was running is attached again (rule 3: only one the bridge made)
       const folderAuto = s.running && mode === "hermes" && !!s.agentSession && !!s.bot && !folderTaken.has(`${s.bot}\0${s.agentSession}`);
@@ -3067,6 +3091,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     } finally {
       box.remove();
     }
+  };
+
+  /** The rows Restart to update keeps (rule 69): none off macOS or with the switch off. */
+  const keepable = (): { id: string; pty: number; link: string }[] => {
+    if (!readTermSettings().keepOnUpdate || !keepSupported()) return [];
+    const rows: { id: string; pty: number; link: string }[] = [];
+    for (const r of state.list) {
+      const t = terms.get(r.id);
+      if (!t || t.hostId === null || t.closed || t.held || r.status !== "running" || !isLinkId(r.linkId)) continue;
+      if (sessionMode(state.agents, r) !== "terminal") continue;
+      rows.push({ id: r.id, pty: t.hostId, link: r.linkId });
+    }
+    return rows.slice(0, 64);
   };
 
   /** What a closed row needs to come back: itself, where it stood in the list, and the split it was in. */
@@ -3350,15 +3387,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
      *  rows whose programs run now in this computer's terminals, each its pty id and link id. A chat's terminal view, a
      *  row closed into its undo window and a bottom-panel shell are not among them; with the switch off, none is. */
     keepRows(): KeepRow[] {
-      if (!readTermSettings().keepOnUpdate) return [];
-      const rows: KeepRow[] = [];
-      for (const r of state.list) {
-        const t = terms.get(r.id);
-        if (!t || t.hostId === null || t.closed || t.held || r.status !== "running" || !isLinkId(r.linkId)) continue;
-        if (sessionMode(state.agents, r) !== "terminal") continue;
-        rows.push([t.hostId, r.linkId]);
-      }
-      return rows.slice(0, 64);
+      return keepable().map((k) => [k.pty, k.link] as KeepRow);
+    },
+    /** The session ids of those rows: what Restart to update's prompt does not name as interrupted (restartRisk.ts). */
+    keepIds(): string[] {
+      return keepable().map((k) => k.id);
     },
     /** The model TERMINALS session `id`'s own conversation names (agentState.ts): kept with the row, so the account
      *  switch's model-scoped limits count it (settings/accounts/rules.ts `modelsInUse`). */
