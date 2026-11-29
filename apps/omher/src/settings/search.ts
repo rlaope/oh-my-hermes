@@ -82,6 +82,8 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "set.keyboard", alias: "set.keyboardAlias" },
     KEYBOARD,
     { title: "upd.row", alias: "upd.rowAlias" },
+    { title: "report.row", alias: "report.rowAlias" },
+    { title: "trace.row", alias: "trace.rowAlias" },
     { title: "set.hermesHome", alias: "set.hermesHomeAlias" },
     { title: "set.hermesVersion", alias: "set.hermesVersionAlias" },
     { title: "set.connection", alias: "set.connectionAlias" },

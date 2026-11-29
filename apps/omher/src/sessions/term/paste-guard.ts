@@ -11,6 +11,7 @@ import type { Terminal } from "@xterm/xterm";
 import "./paste-guard.css";
 import { t } from "../../i18n";
 import { readTermSettings } from "./settings";
+import { asPaste } from "../inputTrace";
 
 const BREAK = /\r\n|\r|\n/;
 /** How many lines of the paste the confirm shows, and how much of each. */
@@ -105,7 +106,7 @@ function ask(term: Terminal, g: Guard, text: string): void {
     // xterm brackets it if the program turned bracketed paste on meanwhile, and makes every line break a CR
     if (!send) return;
     saidInto(g.host);
-    term.paste(text);
+    asPaste(() => term.paste(text));
   };
   ok.addEventListener("click", () => done(true));
   cancel.addEventListener("click", () => done(false));
@@ -134,7 +135,7 @@ export function guardedPaste(term: Terminal, text: string): void {
   const g = guards.get(term);
   if (!g || !needsConfirm(text, bracketedOn(term), readTermSettings().confirmPaste)) {
     saidInto(g?.host);
-    term.paste(text);
+    asPaste(() => term.paste(text));
     return;
   }
   ask(term, g, text);

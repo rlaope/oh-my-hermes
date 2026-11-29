@@ -27,6 +27,7 @@ mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
+mod report;
 mod run_mark;
 mod session_end;
 mod session_files;
@@ -1117,16 +1118,16 @@ fn power_busy(power: State<'_, power::Power>, busy: bool, now: Option<bool>) {
 }
 
 /// Settings › General "When the window closes": whether the close hides the window to the tray (the tray icon shows
-/// only then), and the tray menu's two labels in the page's language (tray.rs).
+/// only then), and the tray menu's labels in the page's language (tray.rs).
 #[tauri::command]
-fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, quit: Option<String>) {
+fn window_prefs(app: AppHandle, hide: bool, open: Option<String>, report: Option<String>, quit: Option<String>) {
     let tray = app.try_state::<tray::TrayMenu<tauri::Wry>>();
     // no tray icon (it could not be made): the close keeps quitting, or the window could not come back
     if let Some(s) = app.try_state::<tray::TrayState>() {
         s.set_hides(hide && tray.is_some());
     }
     if let Some(t) = tray {
-        t.apply(hide, open.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
+        t.apply(hide, open.as_deref().unwrap_or(""), report.as_deref().unwrap_or(""), quit.as_deref().unwrap_or(""));
     }
 }
 
@@ -1337,6 +1338,8 @@ pub fn run() {
                 let _ = app.emit(app_menu::CLOSE_EVENT, ());
             } else if app_menu::is_check_updates(event.id().as_ref()) {
                 let _ = app.emit(app_menu::CHECK_UPDATES_EVENT, ());
+            } else if app_menu::is_report(event.id().as_ref()) {
+                let _ = app.emit(app_menu::REPORT_EVENT, ());
             }
         })
         // the main window's frame is saved as it moves (window_state.rs), and its close first saves it, then hides
@@ -1446,6 +1449,7 @@ pub fn run() {
             updates::update_held,
             updates::update_install,
             updates::update_mode,
+            report::report_system,
             updates::update_failed,
             session_end::session_end_state,
             session_end::session_end_saved

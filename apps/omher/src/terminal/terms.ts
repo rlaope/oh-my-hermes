@@ -21,6 +21,8 @@ import { onSessionFg } from "../sessions/fg";
 import { getHost } from "../sessions/host";
 import { pathsTyped, shellQuote } from "../sessions/attach";
 import { termEnd } from "../sessions/agents";
+import { keyOrPaste, writePty, type Writer } from "../sessions/inputTrace";
+import { passiveReport } from "../sessions/termDeliver";
 import { forgetHistory, restoredText, trackHistory } from "../sessions/term/history";
 
 /** A size goes to the shell once it has held this long (a drag gives one per frame). */
@@ -30,6 +32,8 @@ const RESIZE_SETTLE_MS = 32;
 const RESTORE_QUIET_MS = 3_000;
 const PROMPT_SETTLE_MS = 1_000;
 const utf8 = new TextEncoder();
+/** The input trace's facts about a bottom-panel shell's write (sessions/inputTrace.ts). */
+const panelTrace = (by: Writer) => ({ row: "panel" as const, program: "shell", by });
 
 type Xterm = [typeof import("@xterm/xterm"), typeof import("@xterm/addon-fit")];
 let load: Promise<Xterm> | null = null;
@@ -99,7 +103,7 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
   const wire = (term: Terminal) => {
     term.onData((d) => {
       if (p.id === null || p.ended) return;
-      void host.write(p.id, d).catch(() => undefined);
+      void writePty(host, p.id, d, panelTrace(passiveReport(d) ? "report" : keyOrPaste())).catch(() => undefined);
     });
     term.onResize(({ cols, rows }) => {
       if (p.settle !== null) clearTimeout(p.settle);
@@ -255,7 +259,7 @@ function typeResume(key: number, p: PanelTerm, id: number, line: string): void {
     if (!still()) return;
     const host = getShellHost();
     const front = await host.shellInFront(id).catch(() => false);
-    if (front && still()) void host.write(id, `${line}\r`).catch(() => undefined);
+    if (front && still()) void writePty(host, id, `${line}\r`, panelTrace("restore")).catch(() => undefined);
   };
   const later = (ms: number) => {
     if (!still()) return done();
@@ -422,6 +426,6 @@ export async function dropOnPane(key: number, files: DroppedFile[], windows = is
   }
   if (!paths.length || p.ended) return;
   p.typed = true;
-  await getShellHost().write(id, pathsTyped(paths, bracketedPaste(p.raw)));
+  await writePty(getShellHost(), id, pathsTyped(paths, bracketedPaste(p.raw)), panelTrace("drop"));
   p.term.focus();
 }

@@ -54,6 +54,7 @@ import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNo
 import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
 import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
+import { keyOrPaste, writePty, type TraceMeta, type Writer } from "./inputTrace";
 import { clearTermAsk, markTermAskUnsent, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
 import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
 import { noteEdits, overlapOn } from "./editOverlap";
@@ -2010,7 +2011,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             tt.rev++;
             tt.draftKey = leavesDraft(d);
           }
-          void tt.io.write(tt.hostId, d).catch(() => undefined);
+          void writePty(tt.io, tt.hostId, d, traceOf(id, passiveReport(d) ? "report" : keyOrPaste())).catch(() => undefined);
           // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
           if (d === "\r") termActs.patch(id, { enterAt: Date.now() }, true);
         });
@@ -2144,6 +2145,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     };
   };
 
+  /** The input trace's facts about session `id`'s terminal (inputTrace.ts): its row's kind and its program's name. */
+  const traceOf = (id: string, by: Writer): TraceMeta => {
+    const r = rec(id);
+    return { row: r && isShell(r.agent) ? "shell" : "agent", program: (r && termMarkAgent(r)) ?? "shell", by };
+  };
+
   /** Type text at session `id`'s terminal prompt, as if the person had (a dropped file's path). */
   const typeAt = async (id: string, text: string) => {
     const t = terms.get(id);
@@ -2153,7 +2160,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (t.keyHold?.take(text)) return t.term.focus();
     t.rev++;
     t.draftKey = true;
-    await t.io.write(t.hostId, text);
+    await writePty(t.io, t.hostId, text, traceOf(id, "drop"));
     t.term.focus();
   };
 
@@ -2192,9 +2199,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the hold writes only while this terminal may still be typed into: not once it closed into its undo window, its
     // program was replaced or the computer's session started ending
     const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();
-    t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
+    t.keyHold = createKeyHold((d, part) => writePty(t.io, pty, d, traceOf(id, part === "enter" ? "prompt" : "held")), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>), HOLD_MAX_MS, open);
     const rev = t.rev;
-    return t.io.write(pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text).then(() => ({ rev, dropped: false }), () => none);
+    return writePty(t.io, pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text, traceOf(id, "prompt")).then(() => ({ rev, dropped: false }), () => none);
   };
 
   /** A fresh look at the program in front of session `id`'s terminal, right before a bot's prompt is pasted or
@@ -2270,7 +2277,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const run = t.run;
     const send = (d: string) => {
       t.rev++;
-      return t.io.write(pty, d);
+      return writePty(t.io, pty, d, traceOf(id, "answer"));
     };
     // still this terminal, the same program, taking input, and no bot prompt's keys held
     const same = () => terms.get(id) === t && t.run === run && !t.closed && !t.held && t.hostId === pty && !t.keyHold?.holding();
@@ -2387,7 +2394,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!front || !still()) return dropRestore(id, t);
     t.restore = undefined;
     t.rev++;
-    void t.io.write(pty, `${line}\r`).catch(() => undefined);
+    void writePty(t.io, pty, `${line}\r`, traceOf(id, "restore")).catch(() => undefined);
     const kept = rec(id)?.fgBack;
     if (kept) patchRec(id, { fgBack: { ...kept, typed: true } });
     // the CLI it typed reports in (setSessionFg ends what was kept for the line), or what was kept goes

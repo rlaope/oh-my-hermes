@@ -150,6 +150,22 @@ RULES = (
     "Nothing about a forward is written to disk.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
+    # rule 64: Report a problem and the input trace
+    "with `title`, `body` and `labels=omher` in its address, in the system browser through the same opener as a link"
+    " (rule 22), only when the person presses Open in browser; omher itself sends nothing.",
+    "(the desktop shell reads them from the system, `report_system`, running no program and opening no file, and only"
+    " the version's numbers leave it)",
+    "so no path, folder name, user name, host name, account, bot's name, terminal text or log line reaches the body.",
+    "Before anything opens, a dialog shows the person that exact body with a checkbox per line;",
+    "The address is at most 8000 characters: whole lines are left out to fit, the oldest trace lines first,",
+    "Settings › General's Input trace is off by default and at every launch.",
+    "the byte count and the kinds of the bytes (text, Enter, an arrow, Esc, a control key, a bracketed paste, another"
+    " escape sequence), never the bytes or any text.",
+    "It keeps the newest 500 entries, writes nothing to disk and sends nothing; it turns itself off 30 minutes after it"
+    " was turned on, a quit or a reload ends it, and its row says so.",
+    "Every write to a terminal's program goes through one function, `writePty`, and a test lists every writer.",
+    # rule 36: the tray's three items
+    'a tray / menu bar icon offers only "Open omher", "Report a problem…" (rule 64) and "Quit omher"',
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
     "omher reads, never writes, three files of that bot's own profile: its persona `SOUL.md` and Hermes' built-in memory"
     " `memories/MEMORY.md` and `memories/USER.md`,",
@@ -1280,9 +1296,12 @@ class DocPins(unittest.TestCase):
         # paths and times, 32 per row, kept 10 minutes in the page's memory only; compared by `pathKey`; a mark on each
         # row and one Needs-you entry per pair, 8 pairs, 3 files named; nothing typed, written or sent; Settings ›
         # Terminal turns it off; numbered 64 until rule 63 stayed unused, 2026-11-29).
+        # 64: rule 64 (Report a problem: the new-issue address with an allow-listed body the person sees and ticks first,
+        # opened by the link opener, nothing sent; the input trace: off by default, memory only, 500 entries, 30 minutes,
+        # kinds and counts, never text, every terminal write through `writePty`).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 63, len(rules))
+        self.assertTrue(6 <= len(rules) <= 64, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1350,7 +1369,8 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         self.assertEqual(updates.count(".download("), 1)
         self.assertEqual(updates.count(".install(&"), 2)
         for p in SHELL.glob("*.rs"):
-            if p.name != "updates.rs":
+            # updates_rig.rs is the test rig, compiled into test builds only (test_the_update_rig_is_in_test_builds_only)
+            if p.name not in ("updates.rs", "updates_rig.rs"):
                 src = p.read_text(encoding="utf-8")
                 self.assertNotIn("tauri_plugin_updater::Update", src, p.name)
                 self.assertNotIn(".install_inner", src, p.name)
@@ -1358,6 +1378,90 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         exit_arm = lib[lib.index("if let RunEvent::Exit = event {"):]
         self.assertLess(exit_arm.index("quit_cleanup(handle);"),
                         exit_arm.index("updates.install_at_quit(session_end::ended_by_os());"))
+
+    def test_the_update_rig_is_in_test_builds_only(self) -> None:
+        """Rule 20: the rig that points the updater at a feed and key made in the test exists only in test builds; no
+        production source can change the updater's address or key (no builder override, no variable, no file)."""
+        updates = (SHELL / "updates.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn('#[cfg(all(test, not(windows)))]\n#[path = "updates_rig.rs"]\nmod rig;\n', updates)
+        self.assertEqual(updates.count("updates_rig.rs\""), 1)
+        self.assertGreater(updates.index('#[path = "updates_rig.rs"]'), updates.index("#[cfg(test)]"))
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertNotIn("updates_rig", lib)
+        self.assertIn(".plugin(tauri_plugin_updater::Builder::new().build())", lib)
+        for p in SHELL.glob("*.rs"):
+            if p.name == "updates_rig.rs":
+                continue
+            prod = p.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+            for seam in ("updater_builder", "UpdaterExt", ".endpoints(", ".pubkey(", "dangerous_insecure", "dangerousInsecure",
+                         "tauri::test", "MockRuntime"):
+                self.assertNotIn(seam, prod, f"{p.name}: {seam}")
+        # the one variable updates.rs reads is the AppImage's own path (where the plugin installs), never an address
+        prod = updates.split("#[cfg(test)]", 1)[0]
+        self.assertEqual(re.findall(r'env::var(?:_os)?\("([A-Z_]+)"\)', prod), ["APPIMAGE"])
+        # the mock app and the signing key are dev-dependencies: a production build never has them
+        cargo = (ROOT / "apps" / "omher" / "src-tauri" / "Cargo.toml").read_text(encoding="utf-8")
+        deps, dev = cargo.split("[dev-dependencies]", 1)
+        self.assertIn('tauri = { version = "2", features = ["tray-icon"] }', deps)
+        self.assertNotIn('"test"', deps)
+        self.assertIn('tauri = { version = "2", features = ["test"] }', dev.split("\n[", 1)[0])
+
+
+class ReportAProblemAndTheInputTrace(unittest.TestCase):
+    """Rule 65: the report's address and allow-listed body, built in the page and opened by the link opener only on
+    the person's press; the input trace, off by default, in memory, counts and kinds only, every writer through one
+    function."""
+
+    REPORT = UI_SRC / "settings" / "report.ts"
+    DIALOG = UI_SRC / "settings" / "ReportDialog.tsx"
+    TRACE = UI_SRC / "sessions" / "inputTrace.ts"
+
+    def test_the_address_and_its_bounds(self) -> None:
+        report = self.REPORT.read_text(encoding="utf-8")
+        self.assertIn('export const ISSUE_URL = "https://github.com/rlaope/oh-my-hermes/issues/new";', report)
+        self.assertIn('export const ISSUE_LABEL = "omher";', report)
+        self.assertIn("export const REPORT_URL_MAX = 8000;", report)
+        self.assertIn("`https://github.com/rlaope/oh-my-hermes/issues/new`", DOC.read_text(encoding="utf-8"))
+        # every value goes through its check: versions are numbers only, the system and the CLIs from fixed lists
+        self.assertIn("const version = versionNumbers(src.version);", report)
+        self.assertIn("const v = versionNumbers(src.system?.version);", report)
+        self.assertIn("const hermes = versionNumbers(src.hermesVersion);", report)
+        self.assertIn("const id = REPORT_CLIS.find((c) => c === a.id);", report)
+        self.assertIn("a.acp?.custom", report)
+
+    def test_omher_sends_nothing_and_opens_only_on_the_press(self) -> None:
+        dialog = self.DIALOG.read_text(encoding="utf-8")
+        self.assertEqual(dialog.count("openExternal("), 1)
+        self.assertIn("const go = () =>\n    void openExternal(url)", dialog)
+        self.assertIn('onClick={go} data-testid="report-go"', dialog)
+        self.assertIn("navigator.clipboard.writeText(body)", dialog)
+        # the trace starts unticked
+        self.assertIn('new Set<ReportLineId>(["trace"])', dialog)
+        for p in (self.REPORT, self.DIALOG, self.TRACE):
+            text = p.read_text(encoding="utf-8")
+            for banned in ("fetch(", "XMLHttpRequest", "WebSocket", "sendBeacon", "localStorage", "sessionStorage", "bridge.request"):
+                self.assertNotIn(banned, text, f"{p.name}: {banned}")
+        # the shell's part reads the system only
+        rs = (SHELL / "report.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        for banned in ("Command::new", "std::fs", "File::open", "env::var", "TcpStream", "reqwest"):
+            self.assertNotIn(banned, rs)
+        menu = (SHELL / "app_menu.rs").read_text(encoding="utf-8")
+        self.assertIn('pub const REPORT_EVENT: &str = "menu-report-problem";', menu)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("} else if app_menu::is_report(event.id().as_ref()) {\n                let _ = app.emit(app_menu::REPORT_EVENT, ());", lib)
+
+    def test_the_trace_is_off_by_default_bounded_and_keeps_no_text(self) -> None:
+        trace = self.TRACE.read_text(encoding="utf-8")
+        self.assertIn("export const TRACE_MAX = 500;", trace)
+        self.assertIn("export const TRACE_MS = 30 * 60_000;", trace)
+        self.assertIn("let state: TraceState = { on: false, until: null, expired: false, count: 0 };", trace)
+        # an entry holds a count and a kind of the bytes, never the bytes
+        entry = trace.split("type Entry = {", 1)[1].split("};", 1)[0]
+        self.assertEqual(entry.strip(), "at: number; row: RowKind; program: string; by: Writer; bytes: number; kind: string")
+        self.assertIn("bytes: enc.encode(data).length, kind: byteKinds(data)", trace)
+        # every writer goes through writePty (the page's own test lists them; this pins that it exists)
+        test = (UI_SRC / "sessions" / "inputTrace.test.ts").read_text(encoding="utf-8")
+        self.assertIn('describe("every writer to a terminal\'s program goes through writePty"', test)
 
 
 class TheOneInstaller(unittest.TestCase):
@@ -3318,12 +3422,13 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # xterm's own typing, the dropped path, (rule 11) a bot's prompt the person allowed on its card
         # (`typeAllowed`: its paste, and its Enter and the person's held keys through the key hold it makes), and a
         # Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY (the agent host, or the
-        # Shell row's login-shell host)
-        self.assertEqual(self.ui.count("io.write("), 6)
+        # Shell row's login-shell host); each through `writePty`, which records it for the input trace (rule 64)
+        self.assertEqual(len(re.findall(r"writePty\(t{1,2}\.io, ", self.ui)), 6)
+        self.assertNotIn("io.write(", self.ui)
         # (rule 11) the keys that answer a terminal agent's dialog on the person's click on its Needs-you card: one
         # writer, arrow keys (menuKeys), Enter or Esc, after the screen is read again and only for the same menu
         answer = self.ui.split("const answerTermAsk = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(answer.count("io.write("), 1)
+        self.assertEqual(answer.count('writePty(t.io, pty, d, traceOf(id, "answer"))'), 1)
         for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) return reread(false);",
                        "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
                        "!onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])",
@@ -3357,11 +3462,11 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                           if not p.name.endswith((".test.ts", ".test.tsx")) and "answerTermAsk(" in p.read_text(encoding="utf-8")})
         self.assertEqual(callers, ["sidebar/Needs.tsx"])
         allowed = self.ui.split("const typeAllowed = async", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(allowed.count("io.write("), 2)
-        self.assertIn("t.keyHold = createKeyHold((d) => t.io.write(pty, d),", allowed)
+        self.assertEqual(allowed.count("writePty(t.io, "), 2)
+        self.assertIn('t.keyHold = createKeyHold((d, part) => writePty(t.io, pty, d, traceOf(id, part === "enter" ? "prompt" : "held")),', allowed)
         # the paste is written alone; Enter is its own write, made only by the key hold's end, in this order before the
         # held keys
-        self.assertIn("return t.io.write(pty, bracketed ? `\\x1b[200~${text}\\x1b[201~` : text)", allowed)
+        self.assertIn('return writePty(t.io, pty, bracketed ? `\\x1b[200~${text}\\x1b[201~` : text, traceOf(id, "prompt"))', allowed)
         self.assertNotIn("\\r`", allowed)
         self.assertIn("if (!bracketed && text.includes(\"\\n\")) return none;", allowed)
         # a terminal that no longer takes input gets nothing, whatever the part: no Enter, no held key
@@ -3369,15 +3474,15 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         deliver = (UI_SRC / "sessions" / "termDeliver.ts").read_text(encoding="utf-8")
         hold = deliver.split("export function createKeyHold(", 1)[1].split("\n}\n", 1)[0]
         # Enter, then the held keys only once Enter's write resolved; text replays only safeText's part; the cap drops
-        self.assertIn('await write("\\r");', hold)
+        self.assertIn('await write("\\r", "enter");', hold)
         drain = "for (let held = takeAll(); held; held = takeAll()) {"
-        self.assertLess(hold.index('await write("\\r");'), hold.index(drain))
+        self.assertLess(hold.index('await write("\\r", "enter");'), hold.index(drain))
         # (N4) the hold takes keys until its last write is done: it ends only after the drain loop
         self.assertLess(hold.index(drain), hold.rindex("keys = null;"))
         self.assertIn('const s = cut ? { keep: "", cut: held } : safeText(held);', hold)
         # (A4) every drain write first asks whether the terminal may still be typed into; the page's says no once it
         # closed, was replaced or the session is ending
-        self.assertLess(hold.index("if (!open()) {"), hold.index("await write(send);"))
+        self.assertLess(hold.index("if (!open()) {"), hold.index('await write(send, "held");'))
         self.assertIn("const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();", allowed)
         self.assertIn("HOLD_MAX_MS, open);", allowed)
         self.assertIn('if (how === "drop") {', hold)
@@ -3437,13 +3542,13 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         # person and never into a CLI in front (a fresh look at the foreground first): called only from startTerm's
         # readiness wait
         restore = self.ui.split("const typeRestore = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(restore.count("io.write("), 1)
-        self.assertIn("void t.io.write(pty, `${line}\\r`)", restore)
+        self.assertEqual(restore.count("writePty(t.io, "), 1)
+        self.assertIn('void writePty(t.io, pty, `${line}\\r`, traceOf(id, "restore"))', restore)
         self.assertIn("t.restore = undefined;", restore)
         self.assertIn("!rec(id)?.fgAgent;", restore)
         self.assertIn("const front = await getShellHost().shellInFront(pty).catch(() => false);", restore)
         self.assertIn("if (!front || !still()) return dropRestore(id, t);", restore)
-        self.assertLess(restore.index("shellInFront("), restore.index("io.write("))
+        self.assertLess(restore.index("shellInFront("), restore.index("writePty(t.io, "))
         self.assertEqual(self.ui.count("typeRestore("), 1)
         self.assertIn("      void typeRestore(id, t, run);\n", self.ui.split("const whenReady = () => {", 1)[1].split("\n    };\n", 1)[0] + "\n")
         self.assertEqual(self.ui.count("t.restore = shell ? fgBack.get(id) : undefined;"), 1)

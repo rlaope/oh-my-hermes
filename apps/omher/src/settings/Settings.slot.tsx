@@ -4,7 +4,7 @@
 // (`ui.settingsPage`) so the model popover, the Details panel and the row menu's Edit bot can deep-link to a bot.
 // The search field at the top of the list finds pages and settings (search.ts); while it holds a query its results
 // replace the list, and picking one opens its page and scrolls to the row, which lights up for a moment.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
@@ -39,6 +39,8 @@ import { updates, useUpdates } from "../sidebar/updateApp";
 import { updateHost } from "../sidebar/updater";
 import { busy } from "../sidebar/updateFlow";
 import { searchSettings, settingsEntries, type SearchEntry } from "./search";
+import { closeReport, openReport, ReportDialog, useReportOpen } from "./ReportDialog";
+import { onTrace, setTrace, traceLines, traceState } from "../sessions/inputTrace";
 
 export const slot = "settings";
 
@@ -741,6 +743,8 @@ function GeneralPage() {
       <div className="st-gh">omher</div>
       <div className="st-grp">
         <UpdatesRow />
+        <ReportRow />
+        <TraceRow />
       </div>
       <div className="st-gh">Hermes</div>
       <div className="st-grp">
@@ -807,6 +811,48 @@ function UpdatesRow() {
           {t("upd.checkNow")}
         </button>
       </div>
+    </Row>
+  );
+}
+
+/** Settings › General: Report a problem (rule 64), the dialog that shows the new issue's text before it opens. */
+function ReportRow() {
+  const open = useReportOpen();
+  return (
+    <Row title={t("report.row")} hint={t("report.rowHint")}>
+      <button type="button" className="st-btn" data-testid="report-open" onClick={openReport}>
+        {t("report.open")}
+      </button>
+      {open && <ReportDialog onClose={closeReport} />}
+    </Row>
+  );
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** Settings › General: the input trace (rule 64), off by default, and Copy trace. */
+function TraceRow() {
+  const st = useSyncExternalStore(onTrace, traceState, traceState);
+  const [copied, setCopied] = useState<number | null>(null);
+  const until = st.until === null ? "" : `${two(new Date(st.until).getHours())}:${two(new Date(st.until).getMinutes())}`;
+  const status = st.on ? t("trace.onUntil", { time: until, n: st.count }) : st.expired ? t("trace.expired", { n: st.count }) : st.count ? t("trace.kept", { n: st.count }) : "";
+  const copy = () => {
+    const lines = traceLines();
+    void navigator.clipboard.writeText(lines.join("\n")).then(() => setCopied(lines.length), () => setCopied(null));
+  };
+  return (
+    <Row title={t("trace.row")} hint={t("trace.rowHint")}>
+      <span className="st-pair st-trace">
+        {status && (
+          <span className="st-upd-note" data-testid="trace-status" aria-live="polite">
+            {status}
+          </span>
+        )}
+        <button type="button" className="st-btn" data-testid="trace-copy" disabled={!st.count} onClick={copy} onBlur={() => setCopied(null)}>
+          {copied === null ? t("trace.copy") : t("trace.copied", { n: copied })}
+        </button>
+        <Toggle on={st.on} label={t("trace.row")} onChange={(v) => setTrace(v)} testId="set-trace" />
+      </span>
     </Row>
   );
 }
