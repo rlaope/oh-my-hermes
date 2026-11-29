@@ -20,6 +20,7 @@ import { useLookAttributes, useThemeAttribute } from "./theme";
 import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
 import { startPeers } from "../peers/links";
+import { ForwardAsk } from "../peers/ForwardAsk";
 import { useServerMode } from "./remote";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
@@ -100,6 +101,7 @@ export function App() {
           </Suspense>
         )}
         <TermMenu />
+        <ForwardAsk />
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />
       </main>

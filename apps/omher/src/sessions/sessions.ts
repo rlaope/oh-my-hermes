@@ -28,6 +28,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, type Remake } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
 import { setTermAgent } from "./term/engine-input";
+import { setTermPlace } from "./term/engine-file-links";
 import { onCwd, onProgress, onPrompt } from "./term/engine-marks";
 import { applyLook, termOptions } from "./term/look";
 import { termFontsReady } from "./term/fonts";
@@ -55,6 +56,7 @@ import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
 import { clearTermAsk, markTermAskUnsent, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
 import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
+import { noteEdits, overlapOn } from "./editOverlap";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
@@ -1971,6 +1973,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const r = rec(id);
         return r && !tt.closed ? termMarkAgent(r) : null;
       });
+      // file paths in its output (rule 59): its pty, and the folder its shell last reported, else the one it started in
+      setTermPlace(el, () => {
+        const r = rec(id);
+        return r && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;
+      });
       // the person's own keys or paste reached the program (engine-input.ts, paste-guard.ts); the terminal's replies to
       // a program's queries also go out through onData and are not input
       // (keys while nothing runs there, or while its row waits to be undone, reach no program and do not count)
@@ -3205,5 +3212,13 @@ function watchAgentStates(s: SessionsStore): void {
       }
     },
     model: (id, model) => s.noteModel(id, model),
+    // the files each CLI edited, for the same-file warning (editOverlap.ts, rule 63): a relative path is taken from the
+    // folder its shell last reported, else the one it started in
+    editsOk: overlapOn,
+    edits: (seen, now) =>
+      noteEdits(
+        seen.map(({ row, edits }) => ({ id: row.id, agent: row.agent, cwd: termActs.get(row.id).cwd ?? s.getState().list.find((r) => r.id === row.id)?.cwd ?? "", edits })),
+        now,
+      ),
   });
 }

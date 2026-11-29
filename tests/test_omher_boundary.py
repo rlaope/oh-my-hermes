@@ -88,10 +88,48 @@ RULES = (
     " second ask while one is out (for up to 30 seconds).",
     "What leaves the shell is only the turn's state (`open`, `done` or `stopped`), an API error's kind (`limit`,"
     " `auth`, `transient` or `other`) and its text on one line of at most 120 characters,",
+    # rule 60: a TERMINALS row's listening ports: one fixed read-only command, kept to the row's own processes; open on
+    # a click; stop one checked process after a confirm (2026-11-29)
+    "Settings › Terminal › Listening ports turns this off (it is on by default); while it is off the command below is"
+    " never run.",
+    "It then runs one fixed read-only command of the system's own: `lsof -nP -iTCP -sTCP:LISTEN -F pcn` on macOS and"
+    " Linux, on Linux `ss -ltnpH` when there is no `lsof`, and `netstat -ano` on Windows.",
+    "A run that has not ended after 3 seconds is stopped together with everything it started and never waited on, and"
+    " its output is read up to 1 MB, a line cut at that end dropped.",
+    "It runs when the processes in the asked terminals changed since the last run or a stop was asked, and again 2 and"
+    " 10 seconds after that (a server opens its port a moment after it starts);",
+    "A process whose name cannot be read is left out. Every other line, address and process is dropped as it is read,"
+    " and is never stored, shown or sent; the pid stays in the shell.",
+    "A click on a chip opens `http://localhost:<port>` in the system browser through rule 22's link opener, and nothing"
+    " else.",
+    "There is no `SIGKILL`, no signal to a process group and no retry, and a remembered pid is never signalled.",
+    "When any check fails nothing is sent and the menu says the program is gone. Nothing is stopped while omher is"
+    " quitting.",
     # rule 34: the status file's wait kind and the last request's outcome, never the command, the dialog's or a prompt's
     # text
     "the kind of wait, `permission` or `question`, and what came of the bot's last request (below), and nothing else of"
     " the terminal: never the command, the dialog's text or a prompt's text.",
+    # rule 62: a peer bot's localhost link through a forward of one port, asked first, loopback at both ends
+    "This applies only to a link in that bot's main chat or one of its threads whose scheme is `http` or `https`, whose"
+    " host is exactly `localhost`, `127.0.0.1` or `[::1]`, with no user name or password, and whose port is written out"
+    " and is from 1024 to 65535;",
+    "A click on such a link opens nothing by itself: a small confirmation names the computer and the port, with Open,"
+    " Open here instead (the link as written, through rule 22's opener, on this computer) and Cancel.",
+    "Open may be remembered for that computer in the page's memory only, so it is asked again after omher restarts.",
+    "`-o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o"
+    " ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o PermitLocalCommand=no -N -T -x"
+    " -L 127.0.0.1:<local>:127.0.0.1:<port> [-p <port>] -- <host>`, nothing on stdin.",
+    "omher never starts a remote (`-R`) or dynamic (`-D`) forward, a remote command, or a forward for a link that does"
+    " not apply.",
+    "omher waits at most 12 seconds for `<local>` to take a connection, then opens one connection to it, writes nothing"
+    " on it, and waits at most 0.7 seconds:",
+    "the last line `ssh` wrote with secret-shaped text masked, clipped to 300 characters.",
+    "omher itself sends nothing through the forward, the browser does.",
+    "A forward is stopped 30 minutes after the last click that used it (omher does not count connections through it),",
+    "At most 4 run at once: a fifth stops the one whose last click is oldest, never one clicked in the last 60 seconds,"
+    " and when all 4 were, the click is refused with that reason.",
+    "Each `ssh` start asks `crate::session_end::may_start()` and has its `SPAWNS` row;",
+    "Nothing about a forward is written to disk.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
@@ -940,6 +978,66 @@ RULES = (
     " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
+    # rule 59: file paths in terminal output: one hovered path stat'ed, opened or only revealed on a modified click
+    "A file path printed in a terminal (a TERMINALS row or a bottom-panel terminal) can be opened by the person, and"
+    " nothing in it is ever run.",
+    "Only for the one path under the pointer, and only while the person hovers it, the page sends the shell that"
+    " terminal's pty id, the path's text and that folder (`term_path_probe`), waits at most 2 seconds, sends that"
+    " terminal no second ask while one is out, and keeps the answer 2 seconds;",
+    "the shell reads, for that one path after following its links, only whether it exists, its type and its permission"
+    " bits, and whether its volume is local (unix `statfs`; on Windows a UNC path or a remote drive is not), never its"
+    " contents, and answers open, reveal or nothing.",
+    "Nothing is a link when that terminal's foreground process tree (at most 64 processes: their executables, read as"
+    " rule 11's probe reads them, starting nothing) holds a program that reaches another computer or hides what runs"
+    " inside it",
+    "a folder, and any file that could run (an execute bit on macOS and Linux, a `.app` bundle, on Windows an extension"
+    " in `PATHEXT`, and on every system the extensions in `file_links::RUNS`:",
+    "is only shown selected in the file manager (`reveal_item_in_dir`), never opened.",
+    "A line and column are shown in the hover text and passed to nothing: omher runs no editor.",
+
+    # rule 10 widened for rule 61: the same hardened reads, in the folders TERMINALS lists
+    "in folders the bot's own terminal runs used and, for rule 61's git state, in the folders TERMINALS lists;",
+    # rule 61: git state on each TERMINALS folder header (2026-11-29)
+    "The page asks only the bridge on this computer (`term.git_stamps`, `term.git_status`; in remote-only mode, rule"
+    " 47, neither is sent, so nothing shows), and only while Settings › Terminal \"Git state on folders\" is on (the"
+    " default), the window is not hidden and the group is on screen; off, nothing is looked at or read.",
+    "Every 1.5 seconds the page asks for the stamps of at most 32 folders:",
+    "reads that `.git` file and the git folder's `commondir` and `HEAD` files (at most 4 KB each, regular files only,"
+    " never waiting on one), and looks at the modification time and size of three files: `HEAD`, `index` and the loose"
+    " file of the branch `HEAD` names in the common git folder (`packed-refs` when the branch has none); only a hash of"
+    " these goes back.",
+    "The bridge runs rule 10's `git status --porcelain=v2 --branch -z --untracked-files=normal"
+    " --ignore-submodules=all`",
+    "only when its stamp changed, when one of its terminals went from working to idle, when it is first shown, or when"
+    " 30 seconds passed since its last read; never within 5 seconds of that folder's last read, for at most 4 folders a"
+    " look, each stopped after 4 seconds and its output cut at 2 MB",
+    "A read that fails or times out waits 60 seconds before that folder is read again, doubling to at most 10 minutes.",
+    "Of the output only the branch name, the short commit, the upstream's name, the two counts and the number of"
+    " changed files leave the bridge, never a file name.",
+    "The read writes nothing: optional locks are off (`--no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`), so it never"
+    " takes `index.lock` or writes the index; it never fetches and never changes a repository or its config.",
+    # rule 58 widened for rule 63: the edited files, from the same tail lines, only paths and times (2026-11-29)
+    "the page also asks for the files the CLI edited, and the shell takes them from the same lines of the same window it"
+    " read above, reading nothing more for them:",
+    "Claude Code's `Edit`, `Write`, `MultiEdit` and `NotebookEdit` calls (their `file_path` or `notebook_path`) whose"
+    " result in that window came back without an error,",
+    "`*** Update File:`, `*** Add File:`, `*** Delete File:` and `*** Move to:` lines of a Codex `apply_patch` call",
+    "A read, a search, a shell command, a path in a tool's result or in anyone's words, a call with no result yet and a"
+    " line cut by the window's start are never taken.",
+    "Of each edit only its path (one line, at most 1024 characters, no control character) and that time leave the shell,"
+    " at most 32 per row (the latest), never what was written; with the setting off the shell takes no path from the"
+    " tail at all.",
+    # rule 63: two rows' agents editing the same file, shown and never acted on (2026-11-29)
+    "The page keeps the paths rule 58's tail read gives for each running Claude Code or Codex row, with their times, in"
+    " its memory only: at most 32 per row (the latest), each for 10 minutes after its edit.",
+    "nothing on disk is looked at for it, and a relative path with no absolute folder is dropped.",
+    "Two worktrees of one repository are two folders, so the same relative file in each is two paths and no overlap.",
+    "Needs you lists one entry per pair of rows (at most 8 pairs, the latest first) naming up to three files and \"+N\""
+    " for the rest,",
+    "Nothing is typed into either terminal, nothing is paused, blocked or written, no notification is shown and no sound"
+    " plays, and the entry adds nothing to ⌘J or the Dock count.",
+    "The paths are not written to disk, kept in omher's saved sessions or storage, logged or sent off the computer.",
+    "the page then asks the shell for no paths and forgets those it held.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -1122,9 +1220,28 @@ class DocPins(unittest.TestCase):
         # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
         # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
         # reason, a model name and an mtime leave the shell; nothing written or sent).
+        # 59: rule 59 (a file path in a terminal's output: the one hovered path's existence, type, mode and volume read
+        # by the shell, none on a terminal whose foreground tree reaches another computer; a regular file opened with
+        # its default program on a Cmd/Ctrl+click, a folder or anything that could run only revealed; nothing run).
+        # 60: rule 60 (a TERMINALS row's listening ports: one fixed read-only `lsof` / `ss` / `netstat` by an absolute
+        # path, 3 s stop, 1 MB, one run for the app, run on a process change and 2 s and 10 s after it; only the row's
+        # own processes' port, loopback-or-not and executable name kept; a chip opens `http://localhost:<port>`; a
+        # confirmed stop re-reads the tree and the sockets and sends one SIGTERM / TerminateProcess to that process).
+        # 61: rule 61 (git state on each TERMINALS folder header: the bridge's stamps of HEAD, index and the branch's
+        # ref every 1.5 s for at most 32 folders, one hardened `git status --porcelain=v2` read on a change, a working
+        # to idle turn or after 30 s, 5 s floor, 4 a look, 4 s timeout, 2 MB cap; counts and names only; never sent to a
+        # server; Settings › Terminal turns it off). 59 and 60 belong to other wave 3 lanes.
+        # 62: rule 62 (a peer bot's `http(s)://localhost|127.0.0.1|[::1]:<1024-65535>` link opened, after the person's
+        # Open, through one `ssh -N -L 127.0.0.1:<local>:127.0.0.1:<port>` with the peer's fixed options, loopback at
+        # both ends, never -R or -D; 12 s wait, one silent check connection, the masked last ssh line on failure;
+        # reused per computer and port, 30 minutes after the last click, at most 4, Stop, Remove, quit, session end).
+        # 63: rule 63 (two TERMINALS rows' agents editing the same file: rule 58's tail lines also give the edited
+        # paths and times, 32 per row, kept 10 minutes in the page's memory only; compared by `pathKey`; a mark on each
+        # row and one Needs-you entry per pair, 8 pairs, 3 files named; nothing typed, written or sent; Settings ›
+        # Terminal turns it off; numbered 64 until rule 63 stayed unused, 2026-11-29).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 58, len(rules))
+        self.assertTrue(6 <= len(rules) <= 63, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1242,9 +1359,11 @@ class TheOneInstaller(unittest.TestCase):
         # relay, which runs the person's own Claude Code status line command as Claude Code would (rule 17);
         # program_resume.rs `exec_command` runs, under `omher --resume-exec`, a program a TERMINALS Shell row's program
         # asked to be restarted, each element one argument and no shell (rule 55); agent_state.rs runs the allow-listed
-        # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58).
+        # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58); ports.rs runs the system's own `lsof` /
+        # `ss` / `netstat` by an absolute path, read-only, for a TERMINALS row's listening ports (rule 60); forward.rs starts the
+        # person's own `ssh -N` with one loopback `-L` for a peer bot's localhost link (rule 62).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -1884,10 +2003,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                          ["['git', *pre, *args]",
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
-                          "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
+                          "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
-        # 41's mcp_argv (AppsThroughTheBotsOwnHermes) and rule 43's omh_read_argv over OMH_READS
-        # (MessagingPlatformsThroughOmh)
+        # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
+        # (MessagingPlatformsThroughOmh) and rule 61's capped read of the argv _git built (_git_capped,
+        # FolderGitStateIsOneHardenedRead)
         for host in ("slack.com/api", "discord.com/api", "api.telegram.org", "hooks.slack.com"):
             self.assertNotIn(host, self.source)
         hermes_send = [fn.name for fn in ast.walk(self.tree) if isinstance(fn, ast.FunctionDef)
@@ -2148,8 +2268,10 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # person's own `ssh` with a fixed argv (rule 31); tasks.rs runs `gh` / `glab` read-only (rule 33);
         # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17);
         # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55);
-        # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58); ports.rs runs `lsof` /
+        # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 60); forward.rs runs the person's
+        # own `ssh -N` with one loopback `-L` for a peer bot's localhost link (rule 62).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -2527,11 +2649,12 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         folder), in peers.rs (rule 31's `ssh`), in tasks.rs (rule 33's read-only `gh` / `glab`) and in claude_usage.rs
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
         55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
-        (rule 58's read-only `claude agents --json`); `spawn_command` only in sessions.rs."""
+        (rule 58's read-only `claude agents --json`), in ports.rs (rule 60's read-only `lsof` / `ss` / `netstat`) and
+        in forward.rs (rule 62's one-port `ssh -N -L`); `spawn_command` only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -2901,6 +3024,44 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         for word in ("Command::new", "kill(", "TcpStream", "reqwest"):
             self.assertNotIn(word, prod, word)
 
+    def test_terminal_ports_run_one_fixed_read_and_stop_one_checked_process(self) -> None:
+        # rule 60: the system's own lsof / ss / netstat, by an absolute path from fixed folders, no shell, 3 s stop,
+        # 1 MB; run on a process change and 2 s and 10 s after it; only the asked trees' sockets kept; a stop re-reads
+        # the tree and the sockets, then one SIGTERM (TerminateProcess on Windows), never SIGKILL or a group
+        # the code only: doc comments name what is never done (`SIGKILL`) and are not code
+        text = self._read("src-tauri", "src", "ports.rs").replace("\r\n", "\n").split("#[cfg(test)]\nmod tests", 1)[0]
+        ports = "\n".join(l for l in text.splitlines() if not l.lstrip().startswith("//"))
+        self.assertEqual(ports.count("Command::new("), 1)
+        self.assertIn('Kind::Lsof => &["-nP", "-iTCP", "-sTCP:LISTEN", "-F", "pcn"],', ports)
+        self.assertIn('Kind::Ss => &["-ltnpH"],', ports)
+        self.assertIn('Kind::Netstat => &["-ano"],', ports)
+        self.assertIn('const LSOF: [&str; 4] = ["/usr/sbin/lsof", "/usr/bin/lsof", "/sbin/lsof", "/bin/lsof"];', ports)
+        self.assertIn('const SS: [&str; 4] = ["/usr/sbin/ss", "/usr/bin/ss", "/sbin/ss", "/bin/ss"];', ports)
+        self.assertIn("pub const RUN_TIMEOUT: Duration = Duration::from_secs(3);", ports)
+        self.assertIn("pub const OUT_MAX: u64 = 1024 * 1024;", ports)
+        self.assertIn("pub const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];", ports)
+        self.assertIn("pub const NAME_MAX: usize = 64;", ports)
+        self.assertIn("crate::session_end::may_start().ok()?;", ports)
+        self.assertIn("cmd.process_group(0);", ports)
+        self.assertIn("let tree = crate::sessions::ProcessTree::adopt(&child);", ports)
+        self.assertIn(".stdin(Stdio::null())", ports)
+        self.assertNotIn(".join()", ports)
+        # the stop: gated, the tree and the sockets read again, one SIGTERM to that pid, never omher itself
+        self.assertIn("libc::kill(pid as libc::pid_t, libc::SIGTERM)", ports)
+        self.assertIn("pid != std::process::id()", ports)
+        for word in ("SIGKILL", "killpg", "kill(-", "taskkill", '"-c"', '"/c"', "fs::write", "TcpStream", "reqwest", "spawn_command"):
+            self.assertNotIn(word, ports, word)
+        lib = self._read("src-tauri", "src", "lib.rs")
+        self.assertIn("async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports::RowPorts>, String> {", lib)
+        self.assertIn("async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {", lib)
+        # the page: the setting gates every ask, a chip opens only http://localhost:<port> through the link opener
+        page = (UI_SRC / "sessions" / "termPorts.ts").read_text(encoding="utf-8")
+        self.assertIn("if (!d.on()) {", page)
+        self.assertIn("export const PORTS_POLL_MS = 2_000;", page)
+        self.assertIn("export const portUrl = (port: number): string => `http://localhost:${port}`;", page)
+        chips = (UI_SRC / "sessions" / "PortChips.tsx").read_text(encoding="utf-8")
+        self.assertIn("void openExternal(portUrl(p.port));", chips)
+
     def test_terminal_agent_state_runs_one_fixed_read_and_writes_nothing(self) -> None:
         # rule 58: `claude agents --json` (the allow-listed claude, nothing on stdin, a 3 s stop, a 4 s cache per home)
         # and the conversation file's tail in three bounded windows; nothing written, nothing sent
@@ -2949,6 +3110,48 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn('IN_USE.includes(st.hold) ? "in_use" : st.hold', page)
         tool = (ROOT / "src" / "plugin_bundle" / "omh" / "tools" / "omher_terminal_tool.py").read_text(encoding="utf-8")
         self.assertIn('if last is not None and isinstance(rid, str) and rid == last["id"]:', tool)
+
+    def test_edit_overlap_reads_the_same_tail_and_keeps_paths_in_memory_only(self) -> None:
+        # rule 58 widened for rule 63: the edited files come from the lines the tail read already holds, only when asked
+        state = self._read("src-tauri", "src", "agent_state.rs").split("#[cfg(test)]", 1)[0]
+        self.assertIn("pub const EDITS_MAX: usize = 32;", state)
+        self.assertIn("pub const EDIT_PATH_MAX: usize = 1024;", state)
+        self.assertIn('const PATCH_FILE_LINES: [&str; 4] = ["*** Update File: ", "*** Add File: ", "*** Delete File: ", "*** Move to: "];', state)
+        self.assertIn('"Edit" | "Write" | "MultiEdit" => "file_path",', state)
+        self.assertIn('"NotebookEdit" => "notebook_path",', state)
+        self.assertIn('if let (false, Some(at)) = (flag(p, "is_error"), line_ms(v)) {', state)
+        self.assertIn('[prog, patch] if prog.as_str() == Some("apply_patch") => patch.as_str().map(str::to_string),', state)
+        self.assertIn("if edits {\n            t.edits = if agent == \"codex\" { codex_edits(&lines) } else { claude_edits(&lines) };", state)
+        self.assertIn('#[serde(skip_serializing_if = "Vec::is_empty")]\n    pub edits: Vec<Edited>,', state)
+        self.assertIn("out.tail = tail_for(&row.home, &a.agent, id, a.edits);", state)
+        # still one program and no new read: the window is the one rule 58 reads
+        self.assertEqual(state.count("Command::new("), 1)
+        self.assertEqual(state.count("tail_lines(&mut f, size, w)"), 1)
+        # rule 63: the page compares in memory, by `pathKey`, and sends, types or stores nothing for it
+        page = (UI_SRC / "sessions" / "editOverlap.ts").read_text(encoding="utf-8")
+        for needle in ("export const OVERLAP_WINDOW_MS = 10 * 60_000;", "export const EDITS_MAX = 32;",
+                       "export const PAIRS_MAX = 8;", "export const FILES_SHOWN = 3;",
+                       'import { pathKey, pathSpelling } from "./folders";',
+                       "add({ key: pathKey(path), path, at: Math.min(f.at, now) });",
+                       "if (!cwd || !isAbs(cwd)) return null;",
+                       "if (!overlapOn()) return clearOverlaps();"):
+            self.assertIn(needle, page, needle)
+        for word in ("localStorage", "sessionStorage", "indexedDB", "invoke(", "getHost", "showNote", "fetch(", "console.",
+                     "write(", "setBadge", "notify"):
+            self.assertNotIn(word, page, word)
+        faces = (UI_SRC / "sessions" / "OverlapMark.tsx").read_text(encoding="utf-8")
+        for word in ("write(", "typeInto", "showNote", "notify", "invoke(", "localStorage"):
+            self.assertNotIn(word, faces, word)
+        self.assertIn("s.focusTerm(id);", faces)
+        poll = (UI_SRC / "sessions" / "agentState.ts").read_text(encoding="utf-8")
+        self.assertIn("const edits = !!d.editsOk?.();", poll)
+        self.assertIn("...(edits ? { edits } : {}) }));", poll)
+        sessions = (UI_SRC / "sessions" / "sessions.ts").read_text(encoding="utf-8")
+        self.assertIn("    editsOk: overlapOn,", sessions)
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("  overlapWarn: true,", settings)
+        lib = self._read("src-tauri", "src", "lib.rs")
+        self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
 
     def test_program_resume_token_and_exec(self) -> None:
         sessions = self._read("src-tauri", "src", "sessions.rs")
@@ -3351,6 +3554,8 @@ class RestartOneBotOnAPress(unittest.TestCase):
         for own in ("_run_hermes_argv", "run_omh_read", "_stop_run"):
             rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_windows_kill_tree"]), "")  # rule 49
+        # rule 61: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
+        rest = rest.replace(ast.get_source_segment(self.src, self.fns["_git_capped"]), "")
         for word in ("Popen", "os.kill", "send_signal", "killpg", "launchctl", "systemctl", "schtasks", "os.system"):
             self.assertNotIn(word, rest, word)
         self.assertNotIn("Popen", ast.get_source_segment(self.src, self.fns["_stop_run"]))
@@ -5825,3 +6030,231 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         conf = json.loads((self.SHELL_ROOT / "tauri.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(conf["bundle"]["macOS"]["entitlements"], "Entitlements.plist")
         self.assertEqual(conf["bundle"]["macOS"]["signingIdentity"], "-")
+
+
+class TerminalFileLinks(unittest.TestCase):
+    """Rule 59: a path in a terminal's output is stat'ed only when hovered, opened with its default program only on a
+    modified click, and anything that could run, or a folder, is only revealed; nothing on a terminal that reaches
+    another computer."""
+
+    def test_the_shell_reads_only_metadata_and_runs_nothing(self) -> None:
+        links = (SHELL / "file_links.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        code = links.split("#[cfg(test)]\nmod tests", 1)[0]
+        self.assertIn("pub const PATH_MAX: usize = 1024;", code)
+        # the one path: followed links, then its metadata and its volume; never its contents
+        self.assertIn("std::fs::canonicalize(path)", code)
+        self.assertIn("std::fs::metadata(&real)", code)
+        for bad in ("File::open", "read_to_string", "fs::read(", "OpenOptions", "Command::new", "fs::write", "remove_file", "TcpStream"):
+            self.assertNotIn(bad, code, bad)
+        # what could run, on every system, and the programs that reach another computer
+        runs = code[code.index("pub const RUNS"):]
+        runs = runs[: runs.index("];")]
+        for ext in ('"sh"', '"command"', '"desktop"', '"py"', '"exe"', '"lnk"', '"url"', '"ps1"', '"jar"', '"app"', '"msi"', '"scr"', '"reg"', '"hta"', '"cpl"'):
+            self.assertIn(ext, runs, ext)
+        away = code[code.index("pub const ELSEWHERE"):]
+        away = away[: away.index("];")]
+        for name in ('"ssh"', '"mosh"', '"et"', '"telnet"', '"docker"', '"kubectl"', '"wsl"', '"tmux"', '"screen"'):
+            self.assertIn(name, away, name)
+        # an open asks the gate, then opens a file or only reveals
+        opened = code[code.index("pub fn open_link"):]
+        opened = opened[: opened.index("\n}\n")]
+        self.assertLess(opened.index("let (real, act) = decide("), opened.index("crate::session_end::may_start()?"))
+        self.assertIn("tauri_plugin_opener::reveal_item_in_dir(&real)", opened)
+        self.assertIn("Act::Open =>", opened)
+        self.assertEqual(code.count("tauri_plugin_opener::open_path("), 1)
+        # the foreground tree is read before anything else, and a tree that reaches another computer is no link
+        decide = code[code.index("fn decide("):]
+        decide = decide[: decide.index("\n}\n")]
+        self.assertLess(decide.index("sessions.front_programs(id)?"), decide.index("resolve("))
+        self.assertIn("if reaches_elsewhere(&programs)", decide)
+        fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
+        self.assertIn("pub const FRONT_MAX: usize = 64;", fg)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        for cmd in ("term_path_probe,", "term_path_open,"):
+            self.assertEqual(lib.count(cmd), 1, cmd)
+
+    def test_the_page_asks_for_the_hovered_path_only_and_opens_on_a_modified_click(self) -> None:
+        page = (UI_SRC / "sessions" / "term" / "engine-file-links.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        code = "\n".join(line for line in page.splitlines() if not line.lstrip().startswith(("//", "*", "/**")))
+        self.assertIn('from "../../lib/fileLinks";', code)
+        self.assertIn("export const FILE_PROBE_WAIT_MS = 2000;", code)
+        self.assertIn("export const FILE_PROBE_KEEP_MS = 2000;", code)
+        self.assertIn("export const FILE_PATH_MAX = 1024;", code)
+        # asked from the hovered link only; opened only with the modifier, the setting on and a yes from the shell
+        self.assertEqual(code.count("probeFileLink("), 1)
+        self.assertIn("open: typeof openFileLink = openFileLink,", code)
+        self.assertEqual(code.count("ask(key, place, l.found.path)"), 1)
+        hover = code[code.index("hover: (e: MouseEvent) =>"):]
+        self.assertLess(hover.index("ask(key, place, l.found.path)"), hover.index("leave:"))
+        self.assertEqual(code.count("registerLinkProvider("), 1)
+        click = code[code.index("export function activateFileLink"):]
+        click = click[: click.index("\n}\n")]
+        self.assertLess(click.index("linkModifier(event, mac)"), click.index("open("))
+        self.assertLess(click.index("readTermSettings().fileLinks"), click.index("open("))
+        self.assertLess(click.index("known(key)"), click.index("open("))
+        for bad in ("invoke(", "@tauri-apps", "window.open", "fetch(", "localStorage"):
+            self.assertNotIn(bad, code, bad)
+        host = (UI_SRC / "lib" / "fileLinks.ts").read_text(encoding="utf-8")
+        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe"])
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("fileLinks: true,", settings)
+
+class FolderGitStateIsOneHardenedRead(unittest.TestCase):
+    """Rule 61 (and rule 10's reads): a TERMINALS folder header's git state. The bridge stamps three files of the git
+    folder without running anything and reads with rule 10's `_git` only, under its cap and timeout; the page's
+    schedule holds the numbers the rule names, asks only this computer's bridge, and stops when off or hidden.
+    apps/omher/bridge/tests/test_folder_git.py runs the read against real repositories (no write, no redirect)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.page = (UI_SRC / "sessions" / "folderGit.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:], type_ignores=[]))  # without the docstring
+
+    def test_the_read_is_the_fixed_status_through_git_with_its_cap_and_timeout(self) -> None:
+        tgs = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "TERM_GIT_STATUS")
+        self.assertEqual(ast.literal_eval(tgs), ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal",
+                                                 "--ignore-submodules=all"])
+        self.assertIn("TERM_GIT_CAP = 2 * 1024 * 1024", self.src)
+        self.assertIn("GIT_TIMEOUT = 4.0", self.src)
+        self.assertIn("_git(TERM_GIT_STATUS, folder, GIT_TIMEOUT, cap=TERM_GIT_CAP)", self.body("read_folder_git"))
+        # rule 10's path: optional locks off both ways, and the capped runner is reached only from _git
+        git = self.body("_git")
+        self.assertIn("'GIT_OPTIONAL_LOCKS': '0'", git)
+        self.assertIn("'--no-optional-locks'", git)
+        self.assertIn("return _git_capped(['git', *pre, *args], cwd, env, timeout, cap, kw)", git)
+        callers = sorted({f for f, fn in self.fns.items() for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "_git_capped"})
+        self.assertEqual(callers, ["_git"])
+        capped = self.body("_git_capped")
+        self.assertIn("proc.stdout.read(cap + 1)", capped)
+        self.assertIn("threading.Timer(timeout, stop)", capped)
+        # only counts and names go back: the parser's keys, no file name
+        parse = self.body("parse_status_v2")
+        self.assertIn("return {'branch': None if head == '(detached)' else _git_name(head), 'commit': commit, 'upstream':"
+                      " _git_name(upstream) if upstream else None, 'ahead': ahead, 'behind': behind, 'changed': changed,"
+                      " 'more': more}", parse)
+
+    def test_the_stamp_reads_three_small_files_and_times_three_and_runs_nothing(self) -> None:
+        self.assertIn("TERM_GIT_SMALL = 4096", self.src)
+        self.assertIn("TERM_GIT_LOOK_MAX = 32", self.src)
+        stamp = self.body("folder_git_stamp") + self.body("_term_git_dirs") + self.body("_term_git_small") + self.body("_term_git_times")
+        for banned in ("subprocess", "_git(", "write", "unlink", "mkdir", "rename", "Path.open", ".open("):
+            self.assertNotIn(banned, stamp.replace("os.open(", "os_open("), banned)
+        self.assertIsNone(re.search(r"(?<![\w.])open\(", stamp))  # the builtin open: only os.open, without waiting
+        self.assertIn("os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0)", self.body("_term_git_small"))
+        self.assertIn("os.read(fd, TERM_GIT_SMALL)", self.body("_term_git_small"))
+        self.assertIn("stat.S_ISREG(os.fstat(fd).st_mode)", self.body("_term_git_small"))
+        own = self.body("folder_git_stamp")
+        self.assertEqual(re.findall(r"_term_git_small\(([^)]*)\)", own), ["git / 'HEAD'"])
+        self.assertEqual(re.findall(r"_term_git_small\(([^)]*)\)", self.body("_term_git_dirs")), ["dot", "git / 'commondir'"])
+        self.assertEqual(re.findall(r"_term_git_times\(([^)]*)\)", own),
+                         ["loose", "common / 'packed-refs'", "git / 'HEAD'", "git / 'index'"])
+        self.assertIn("hashlib.sha256(", own)
+        ops = self.body("op_term_git_stamps")
+        self.assertIn("len(folders) > TERM_GIT_LOOK_MAX", ops)
+
+    def test_the_page_schedule_holds_the_rules_numbers_and_asks_only_this_computer(self) -> None:
+        for line in ("export const GIT_LOOK_MS = 1_500;", "export const GIT_FLOOR_MS = 5_000;",
+                     "export const GIT_SAFETY_MS = 30_000;", "export const GIT_READS_PER_LOOK = 4;",
+                     "export const GIT_LOOK_MAX = 32;", "export const GIT_BACKOFF_MS = 60_000;",
+                     "export const GIT_BACKOFF_MAX_MS = 600_000;"):
+            self.assertIn(line, self.page)
+        self.assertIn("enabled: () => readTermSettings().folderGit && !remoteOnly(),", self.page)
+        self.assertIn('hidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",', self.page)
+        self.assertIn("if (!deps.enabled()) return clear();\n      if (looking || deps.hidden() || shown.size === 0) return;", self.page)
+        remote = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        for op in ("term.git_stamps", "term.git_status"):
+            self.assertRegex(remote, rf'"{re.escape(op)}": \{{ send: "never",')
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("  folderGit: true,\n", settings)
+
+
+class PeerLocalhostForward(unittest.TestCase):
+    """Rule 62: a peer bot's localhost link opens through a forward of one port over the person's own `ssh`, only after
+    the person's Open, with a fixed argv, loopback at both ends, bounded in time and number, stopped on every way out."""
+
+    APP = ROOT / "apps" / "omher"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.fwd = (SHELL / "forward.rs").read_text(encoding="utf-8").replace("\r\n", "\n").split("#[cfg(test)]\nmod tests", 1)[0]
+        cls.peers = (SHELL / "peers.rs").read_text(encoding="utf-8").replace("\r\n", "\n").split("#[cfg(test)]\nmod tests", 1)[0]
+        cls.lib = (SHELL / "lib.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        cls.end = (SHELL / "session_end.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        cls.ui = (cls.APP / "src" / "peers" / "forward.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        cls.ask = (cls.APP / "src" / "peers" / "ForwardAsk.tsx").read_text(encoding="utf-8").replace("\r\n", "\n")
+        cls.chip = (cls.APP / "src" / "chat" / "parts" / "LinkChip.tsx").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def _fn(self, src: str, sig: str) -> str:
+        return src.split(sig, 1)[1].split("\n}\n", 1)[0]
+
+    def test_one_spawn_site_with_a_fixed_argv_and_the_gate(self) -> None:
+        self.assertEqual(self.fwd.count("Command::new("), 1)
+        spawn = self._fn(self.fwd, "fn spawn_forward(")
+        self.assertIn("crate::session_end::may_start()", spawn)
+        self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());", spawn)
+        self.assertIn("cmd.process_group(0);", spawn)
+        self.assertEqual(self.fwd.count("spawn_forward("), 2)  # the fn and its one call in open
+        self.assertIn('("forward.rs", "spawn_forward", Site::Gated),', self.end)
+        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 4\] = \[(.*?)\];", self.fwd, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', extra), ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no"])
+        args = self._fn(self.fwd, "pub fn forward_args(")
+        self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", args)
+        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', args), ["-o", "-N", "-T", "-x", "-L", "-p", "--"])
+        self.assertIn('a.push(format!("127.0.0.1:{local}:127.0.0.1:{port}"));', args)
+        self.assertIn("a.push(host.into());", args)
+        for word in ('"-R"', '"-D"', '"sh"', '"-c"', "reqwest", "fs::write", "create_dir"):
+            self.assertNotIn(word, self.fwd, word)
+
+    def test_only_a_loopback_link_with_a_high_port_applies(self) -> None:
+        link = self._fn(self.fwd, "pub fn local_link(")
+        self.assertIn('if !matches!(host, "localhost" | "127.0.0.1" | "[::1]")', link)
+        self.assertIn("if authority.contains('@') || authority.contains('\\\\')", link)
+        self.assertIn("pub const MIN_PORT: u16 = 1024;", self.fwd)
+        self.assertIn("ok().filter(|p| *p >= MIN_PORT)?", link)
+        # the page's own check is the same shape, and the page sends only the computer's id and the link
+        self.assertIn('const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);', self.ui)
+        self.assertIn("if (u.username || u.password) return null;", self.ui)
+        sig = re.search(r"async fn forward_open\((.*?)\) -> ", self.lib, re.S).group(1)
+        self.assertEqual([x.split(":", 1)[0].strip() for x in sig.split(",") if ":" in x], ["shell", "peer", "url"])
+        body = self._fn(self.lib, "async fn forward_open(")
+        self.assertIn("no_peer_links_in_remote_mode(&shell.remote)?;", body)
+        self.assertIn("if !web_link(&to) {", body)
+        self.assertIn("system_open_url(&to)?;", body)
+        self.assertIn("let peer = read_peers(&self.home).into_iter().find(|p| p.id == id)", self.peers)
+
+    def test_the_numbers(self) -> None:
+        for line in (
+            "pub const READY_WAIT: Duration = Duration::from_secs(12);",
+            "pub const PROBE_WAIT: Duration = Duration::from_millis(700);",
+            "pub const LIFETIME: Duration = Duration::from_secs(30 * 60);",
+            "pub const IN_USE: Duration = Duration::from_secs(60);",
+            "pub const MAX_FORWARDS: usize = 4;",
+            "pub const LINE_MAX: usize = 300;",
+            "pub const STOP_GRACE: Duration = Duration::from_secs(1);",
+        ):
+            self.assertIn(line, self.fwd, line)
+        # the one check connection writes nothing
+        ready = self._fn(self.fwd, "fn wait_ready(")
+        self.assertNotIn("write", ready)
+        self.assertIn("crate::tasks::mask_secrets(", self._fn(self.fwd, "pub fn failure_line("))
+
+    def test_every_way_out_stops_the_forwards(self) -> None:
+        self.assertIn("self.forwards.peer_gone(id);", self._fn(self.peers, "pub fn remove("))
+        self.assertIn("self.forwards.stop_all();", self._fn(self.peers, "pub fn stop_all("))
+        self.assertIn("shell.peers.stop_all();", self._fn(self.lib, "pub(crate) fn quit_cleanup<"))
+        arm = self._fn(self.end, "fn arm<")
+        self.assertIn("shell.peers.forwards.stop_all();", arm)
+
+    def test_the_page_asks_first_and_remembers_only_in_memory(self) -> None:
+        self.assertNotIn("localStorage", self.ui)
+        self.assertNotIn("sessionStorage", self.ui)
+        self.assertIn("const remembered = new Set<string>();", self.ui)
+        for testid in ("fwd-open", "fwd-here", "fwd-cancel"):
+            self.assertIn(f'data-testid="{testid}"', self.ask)
+        self.assertIn("forwardFor(", self.chip)

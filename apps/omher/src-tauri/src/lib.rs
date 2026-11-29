@@ -12,13 +12,16 @@ mod custom_agents;
 mod disk;
 mod dsh_chat;
 mod fg;
+mod file_links;
 mod folder_open;
+mod forward;
 mod gh_dash;
 mod gh_me;
 mod git_branch;
 mod hermes_auth;
 mod past_chats;
 mod peers;
+mod ports;
 mod power;
 mod program_resume;
 #[cfg(all(test, unix))]
@@ -993,6 +996,23 @@ async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Opti
     tauri::async_runtime::spawn_blocking(move || sessions.shell_in_front(id)).await.map_err(|e| e.to_string())
 }
 
+/// Whether path `path`, as terminal session `id` printed it with its shell in folder `cwd`, is a file link now, and
+/// what a click would do (`open`, `folder`, `reveal`), or null (rule 59: only for the path the person hovers; only
+/// its metadata is read).
+#[tauri::command]
+async fn term_path_probe(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<Option<file_links::Act>, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || file_links::probe(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())
+}
+
+/// The person's Cmd/Ctrl+click on a file link (rule 59): every check again, then a regular file opens with its default
+/// program and a folder or a file that could run is only shown in the file manager.
+#[tauri::command]
+async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<file_links::Act, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || file_links::open_link(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())?
+}
+
 /// The conversation the Claude Code in the foreground of TERMINALS Shell session `id` runs, for the row to continue it
 /// after a restart (rule 11): only the id, checked as a UUID, from Claude Code's own record of that running process
 /// (`<claude home>/sessions/<pid>.json`, `fg::claude_session_id`). The page sends only the session id.
@@ -1019,6 +1039,29 @@ async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Re
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// The TCP ports the processes of each asked TERMINALS row's terminal listen on (rule 60): the page sends only the pty
+/// ids of the rows it draws, and gets back per row only each port, whether other computers can reach it and the
+/// program's base name. The system's own `lsof` / `ss` / `netstat` runs only when those terminals' processes changed
+/// (ports.rs); each socket is kept only when its process is in that row's tree.
+#[tauri::command]
+async fn term_ports(shell: State<'_, Shell>, ptys: Vec<u32>) -> Result<Vec<ports::RowPorts>, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || Ok(ports::rows(&ptys, &|p| sessions.program_pid(p).map(fg::session_tree))))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Stop the program of TERMINALS row `pty` that holds `port` under the name `name`, after the person confirmed it
+/// (rule 60): the shell reads the row's tree and the listening sockets again and signals only the one process that
+/// is in that tree, holds that port now and has that name; `gone` when none does, and nothing is sent then.
+#[tauri::command]
+async fn term_port_stop(shell: State<'_, Shell>, pty: u32, port: u16, name: String) -> Result<ports::Stop, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || ports::stop(pty, port, &name, &|p| sessions.program_pid(p).map(fg::session_tree)))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
@@ -1150,6 +1193,42 @@ async fn peers_add(shell: State<'_, Shell>, label: String, host: String, port: O
 async fn peers_remove(shell: State<'_, Shell>, id: String) -> Result<(), String> {
     let p = shell.peers.clone();
     tauri::async_runtime::spawn_blocking(move || p.remove(&id)).await.map_err(|e| e.to_string())?
+}
+
+/// A link in a peer bot's chat to a server on that computer's loopback, opened through a forward of one port after the
+/// person's Open (rule 62). The page names only the computer's id and the link; the shell checks both, starts the
+/// forward and opens the rewritten `http(s)://localhost:<local>/…` through the system opener. The address it opened.
+#[tauri::command]
+async fn forward_open(shell: State<'_, Shell>, peer: String, url: String) -> Result<String, String> {
+    no_peer_links_in_remote_mode(&shell.remote)?;
+    let p = shell.peers.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let to = p.forward_open(&peer, &url)?;
+        if !web_link(&to) {
+            return Err("not a web link".into());
+        }
+        system_open_url(&to)?;
+        Ok(to)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// The open forwards, for Settings › Remote machines.
+#[tauri::command]
+async fn forward_list(shell: State<'_, Shell>) -> Result<Vec<forward::ForwardInfo>, String> {
+    Ok(shell.peers.forwards.list())
+}
+
+/// Settings › Remote machines' Stop on one forward.
+#[tauri::command]
+async fn forward_stop(shell: State<'_, Shell>, peer: String, port: u16) -> Result<(), String> {
+    let p = shell.peers.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        p.forwards.stop(&peer, port);
+    })
+    .await
+    .map_err(|e| e.to_string())
 }
 
 /// Try a failed link again now.
@@ -1326,10 +1405,14 @@ pub fn run() {
             past_chats_list,
             conversation_state,
             agent_state,
+            term_ports,
+            term_port_stop,
             codex_conversation,
             claude_conversation,
             agy_conversation,
             session_shell_in_front,
+            term_path_probe,
+            term_path_open,
             host_name,
             asks_badge,
             peers_list,
@@ -1340,6 +1423,9 @@ pub fn run() {
             peers_add,
             peers_remove,
             peers_retry,
+            forward_open,
+            forward_list,
+            forward_stop,
             tasks_status,
             tasks_list,
             tasks_view,

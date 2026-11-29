@@ -16,6 +16,7 @@ import { markRestored, restoredEnd } from "./engine-restored";
 import { cannotPark, carriedOf, dueToPark, extras, innerOf, limits, putCarried, type Carried } from "./park";
 import { onTermSettings, type TermSettings } from "./settings";
 import { attachLinks } from "./engine-links";
+import { attachFileLinks } from "./engine-file-links";
 import { attachInput } from "./engine-input";
 import { attachIme } from "./engine-ime";
 import { attachMarks } from "./engine-marks";
@@ -319,6 +320,8 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
   // links (Cmd/Ctrl+click), find (Cmd/Ctrl+F, the bar listens for the event) and the two clipboard settings
   const finder = makeFinder(term);
   const undoLinks = attachLinks(term);
+  // file paths (rule 59): the owner says where the terminal's paths are (setTermPlace)
+  const undoFileLinks = attachFileLinks(term, el);
   const undoInput = attachInput(term, el, () => {
     const detail: FindRequest = { term, finder };
     el.dispatchEvent(new CustomEvent<FindRequest>(FIND_EVENT, { bubbles: true, detail }));
@@ -357,6 +360,7 @@ export function afterOpen(term: Terminal, el: HTMLElement, settings: TermSetting
     undoIme();
     undoInput();
     undoLinks();
+    undoFileLinks();
     finder.dispose();
     s.gone = true;
     s.held = null;

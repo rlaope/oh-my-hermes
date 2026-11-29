@@ -13,7 +13,7 @@
 // Line 1 is the session's name (the person's, the agent's own title, a summary of the first message, else the
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { getStore, useStore } from "../state/store";
 import { CloseIcon, LiveRing, PlusIcon, Popover, TypingDots } from "../ui";
 import { busyFor, shortTime } from "../app/time";
@@ -23,6 +23,7 @@ import { AgentMark } from "./AgentMark";
 import { agentDef, agentLabel, draftFolder, folderChoices, folderName, hermesOnly, installLine, isNews, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { useServerMode } from "../app/remote";
 import { TermRowMark } from "./TermRowMark";
+import { TermOverlapMark } from "./OverlapMark";
 import { SplitGlyph, splitWith, useSplit, useSplitPrune } from "./SplitView";
 import { SplitCard, type RowMenuKit } from "./SplitLayoutCard";
 import { pressToSplit } from "./splitDrag";
@@ -31,7 +32,10 @@ import type { Layout } from "../terminal/layout";
 import { usePendingRequests } from "./termShare";
 import { useTermAsked } from "./termAsks";
 import { agentStateOf, stateLine, useAgentState, useAgentStatesVersion } from "./agentState";
+import { PortChips, PortMenuLines, PortStopConfirm, portMenuRows, portsWidth, stopPort, useRowPorts } from "./PortChips";
+import type { TermPort } from "./termPorts";
 import { countRender, flowing, useAnyFlowing, useTermFace } from "./termActivity";
+import { gitFace, useFolderGit } from "./folderGit";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
@@ -1049,6 +1053,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             added={isAddedFolder(folders, g.cwd)}
             summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
             flowIds={shut ? members.filter((r) => (r.status === "running" || r.status === "starting") && !isNews(ss.unseen[r.id])).map((r) => r.id) : NO_IDS}
+            workIds={members.filter((r) => r.status === "running" || r.status === "starting").map((r) => r.id)}
           />
           {!shut &&
             mine.map((c) => {
@@ -1154,7 +1159,7 @@ const NO_IDS: readonly string[] = [];
  *  their live summary (the spinner while one prints, the amber dot while one waits for you, a red dot when one
  *  failed). Right-click: New terminal here, Collapse others, Show in Finder, New folder…, and for a folder the person
  *  added (`added`) Remove from list. Drag to reorder. */
-function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
+function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds, workIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[]; workIds: readonly string[] }) {
   // the spinner: output flows in one of its running sessions that is not waiting for the person (termStatus's
   // "busy"), followed here and not through the list
   // (or its Claude Code or Codex says it works: the base summary, from each row's resolved state)
@@ -1163,6 +1168,11 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
   const [branch, setBranch] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const drag = useFolderDrag(cwd, all);
+  // the repository's git state (rule 61, folderGit.ts): read while this header is on screen, again soon after one of
+  // its terminals stops working; null (off, not a repository, a read that failed) keeps the HEAD branch below
+  const headRef = useRef<HTMLDivElement>(null);
+  const git = useFolderGit(cwd, headRef, useAnyFlowing(workIds) || base.busy);
+  const face = git && gitFace(git);
   useEffect(() => {
     let live = true;
     if (cwd)
@@ -1180,6 +1190,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
   const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), cwd));
   return (
     <div
+      ref={headRef}
       className={`tg-h${index === 0 ? " first" : ""}`}
       title={tildePath(cwd, home)}
       data-testid="term-group-head"
@@ -1222,11 +1233,23 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
             header's tooltip */}
         <span className="tg-b" data-testid="term-group-path">
           {parentPath(tildePath(cwd, home)) || tildePath(cwd, home)}
-          {branch && (
+          {face ? (
             <>
               {" · "}
-              <span data-testid="term-group-branch">{branch}</span>
+              <span className="tg-git" title={face.tip} data-testid="term-group-git">
+                <span data-testid="term-group-branch">{face.name}</span>
+                {face.changed && <span className="tg-gc" data-testid="term-group-changed">{face.changed}</span>}
+                {face.ahead && <span className="tg-ga" data-testid="term-group-ahead">{face.ahead}</span>}
+                {face.behind && <span className="tg-ga" data-testid="term-group-behind">{face.behind}</span>}
+              </span>
             </>
+          ) : (
+            branch && (
+              <>
+                {" · "}
+                <span data-testid="term-group-branch">{branch}</span>
+              </>
+            )
           )}
         </span>
       </button>
@@ -1397,7 +1420,7 @@ const ROW_ACTION_ID: Record<RowAction, string> = {
 
 /** Right-click menu of a session row (rowMenuItems). Placed at the pointer, inside the window. Arrow keys move,
  *  Home / End jump, Enter picks, Esc closes and gives the keyboard back to `back` (the row or cell that opened it). */
-export function SessionMenu({ at, name, actions, onPick, onDismiss, back }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null }) {
+export function SessionMenu({ at, name, actions, onPick, onDismiss, back, extra }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null; extra?: (dismiss: () => void) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -1431,6 +1454,8 @@ export function SessionMenu({ at, name, actions, onPick, onDismiss, back }: { at
         btns[to % btns.length]?.focus();
       }}
     >
+      {/* a TERMINALS row's listening ports (PortChips.tsx), above its own items */}
+      {extra?.(onDismiss)}
       {actions.map((a) => (
         <button
           key={a}
@@ -1621,6 +1646,9 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
   const [hand, setHand] = useState<{ x: number; y: number } | null>(null);
+  // the TCP ports its programs listen on (PortChips.tsx, rule 60): chips on line 2, all of them in its menu
+  const ports = useRowPorts(rec.id, rec.status === "running");
+  const [stopAsk, setStopAsk] = useState<{ p: TermPort; at: { x: number; y: number } } | null>(null);
   const actions = termItems(rec);
   // Hand to <bot> opens its card at the menu's place (a split card's cells do the same); every other item is the
   // shared row action
@@ -1664,6 +1692,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       </span>
       {/* line 2, muted: the CLI, then what it last printed (else the title it set) */}
       <span className="tr-sub" data-testid="term-meta" title={activity.line || undefined}>
+        {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 63) */}
+        {live && <TermOverlapMark id={rec.id} agents={agents} />}
         <span className="tr-cli">{activity.cli}</span>
         {movedTo && (
           <>
@@ -1691,7 +1721,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   return (
     <div
       ref={wrap}
-      className={`ss-row tr${active ? " active" : ""}${running ? " run" : ""}${menu ? " menu-open" : ""}${split ? (active ? " split-focus" : away ? " split split-away" : " split") : ""}`}
+      className={`ss-row tr${active ? " active" : ""}${running ? " run" : ""}${menu ? " menu-open" : ""}${split ? (active ? " split-focus" : away ? " split split-away" : " split") : ""}${ports.length ? " has-ports" : ""}`}
+      style={ports.length ? ({ "--ports-w": `${portsWidth(ports)}px` } as CSSProperties) : undefined}
       data-split={split ? (active ? "focused" : away ? "away" : "in") : undefined}
       data-testid={`session-${rec.id}`}
       data-status={rec.status}
@@ -1714,7 +1745,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
         if (editing) return;
         e.preventDefault();
         // counted now, not at the last render: a bot that came online since adds the Hand row
-        setMenu(menuSpot(e, wrap.current, termItems(rec).length));
+        setMenu(menuSpot(e, wrap.current, termItems(rec).length + portMenuRows(ports)));
       }}
     >
       {editing ? (
@@ -1726,12 +1757,24 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
           {body}
         </button>
       )}
+      {!editing && <PortChips ports={ports} onMore={(e) => setMenu(menuSpot(e, wrap.current, termItems(rec).length + portMenuRows(ports)))} />}
       {!editing && (
         <button type="button" className="ss-x" aria-label={t("ss.close")} title={t("ss.close")} onClick={() => onClose(rec)} data-testid="session-close">
           <CloseIcon />
         </button>
       )}
-      {menu && <SessionMenu at={menu} name={title.title} actions={actions} onPick={pick} onDismiss={() => setMenu(null)} back={opener} />}
+      {menu && (
+        <SessionMenu
+          at={menu}
+          name={title.title}
+          actions={actions}
+          onPick={pick}
+          onDismiss={() => setMenu(null)}
+          back={opener}
+          {...(ports.length ? { extra: (dismiss: () => void) => <PortMenuLines ports={ports} dismiss={dismiss} onStop={(p) => setStopAsk({ p, at: menu })} /> } : {})}
+        />
+      )}
+      {stopAsk && <PortStopConfirm at={stopAsk.at} port={stopAsk.p} stop={() => stopPort(rec.id, stopAsk.p)} back={opener} onClose={() => setStopAsk(null)} />}
       {hand && <TermHand at={hand} rec={rec} back={opener} onClose={() => setHand(null)} />}
     </div>
   );

@@ -1894,8 +1894,9 @@ class ReadOnlyRule(BridgeCase):
         # rule 44's `hermes -p default profile create <name> --no-alias` (test_bot_create pins it), each built by its own
         # checked argv function; run_omh_read: rules 43 and 44's read-only `omh` argvs from OMH_READS (test_platforms
         # and test_bot_create pin the table); _windows_kill_tree: rule 48's one fixed System32 `taskkill.exe /T /F /PID <pid>` that
-        # `_stop_run` runs on Windows (test_stop_run pins its argv)
-        self.assertEqual(uses, ["_git", "run_omh_read", "_hermes_run", "gh_pr_view", "run_hermes_restart",
+        # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
+        # output cap (rule 61's one `git status`; test_folder_git pins that _git is its only caller)
+        self.assertEqual(uses, ["_git", "_git_capped", "run_omh_read", "_hermes_run", "gh_pr_view", "run_hermes_restart",
                                 "_windows_kill_tree", "_run_hermes_argv"])
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)
