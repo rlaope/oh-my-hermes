@@ -106,7 +106,7 @@ impl Refusal {
         Refusal { code, why: why.into(), folder: None, here: None, there: None, mb: None, line: None, stopped: false, maybe_there: false }
     }
     fn folder(mut self, f: &str) -> Self {
-        self.folder = Some(f.to_string());
+        self.folder = Some(shown_folder(f));
         self
     }
 }
@@ -214,8 +214,10 @@ v=$(claude --version 2>/dev/null) || exit {NO_VERSION}; printf '{CHECK_MARK}%s\\
 /// temporary name beside its place (owner-only, umask 077; the project folder made, owner-only, only when it is
 /// missing), its size and sha256 there must be `bytes` and `sha` or it is removed, and it is linked into place with
 /// `ln`, which refuses a name that exists (so a conversation file there is never overwritten, even one that came after
-/// the check), then the temporary name goes. A failure, a dropped connection or a signal removes the temporary file and
-/// the project folder when this run made it (`rmdir`: only while empty). Nothing else is written.
+/// the check), then the temporary name goes. A failure, a dropped connection or a signal before `ln` removes the
+/// temporary file and the project folder when this run made it (`rmdir`: only while empty); after `ln` the trap is
+/// cleared, so a signal there ends the script without a "nothing kept" exit (the file is in place: `send` then says it
+/// may be there). Nothing else is written.
 pub fn copy_script(cwd: &str, id: &str, bytes: u64, sha: &str) -> Option<String> {
     let slug = project_dir(cwd)?;
     if !valid_conv_id(id) || !valid_sha(sha) || bytes == 0 || bytes > MAX_BYTES {
@@ -232,7 +234,7 @@ trap 'fail {WRITE_FAILED}' HUP INT TERM PIPE; rm -f -- \"$t\"; ( set -C; cat > \
 n=$(wc -c < \"$t\" | tr -d ' '); h=$( {{ sha256sum < \"$t\" 2>/dev/null || shasum -a 256 < \"$t\" 2>/dev/null; }} | cut -c1-64); \
 if [ \"$n\" != {bytes} ] || [ \"$h\" != {sha} ]; then fail {ARRIVED_WRONG}; fi; \
 ln -- \"$t\" \"$f\" 2>/dev/null || {{ if [ -e \"$f\" ]; then fail {ALREADY_THERE}; fi; fail {WRITE_FAILED}; }}; \
-rm -f -- \"$t\"; echo {DONE_MARK}",
+trap - HUP INT TERM PIPE; rm -f -- \"$t\"; echo {DONE_MARK}",
         path = path_line(),
     ))
 }
@@ -468,13 +470,13 @@ pub fn local(root: &Path, id: &str) -> Result<Local, Refusal> {
     let head = crate::past_chats::head(&real);
     let cwd = crate::past_chats::claude_cwd(&head).ok_or_else(|| Refusal::new("no_cwd", "this conversation does not name the folder it ran in"))?.to_string();
     if cwd.starts_with('/') && cwd.contains('!') {
-        return Err(Refusal::new("bang", format!("{cwd} has a `!`, which a csh or tcsh login shell on the other computer reads as a history command even inside quotes; omher does not move a conversation of such a folder")).folder(&cwd));
+        return Err(Refusal::new("bang", format!("{} has a `!`, which a csh or tcsh login shell on the other computer reads as a history command even inside quotes; omher does not move a conversation of such a folder", shown_folder(&cwd))).folder(&cwd));
     }
     let Some(slug) = project_dir(&cwd) else {
         return Err(if cwd.starts_with('/') {
-            Refusal::new("odd_name", format!("{cwd} is a folder whose Claude Code project name another computer would not make the same way (too long, or unusual characters)")).folder(&cwd)
+            Refusal::new("odd_name", format!("{} is a folder whose Claude Code project name another computer would not make the same way (too long, or unusual characters)", shown_folder(&cwd))).folder(&cwd)
         } else {
-            Refusal::new("not_posix", format!("{cwd} is not a folder path a Mac or Linux computer can have; Claude Code there finds a conversation only by its folder's path")).folder(&cwd)
+            Refusal::new("not_posix", format!("{} is not a folder path a Mac or Linux computer can have; Claude Code there finds a conversation only by its folder's path", shown_folder(&cwd))).folder(&cwd)
         });
     };
     let dir = file.parent().and_then(Path::file_name).and_then(OsStr::to_str).unwrap_or("");
@@ -645,6 +647,29 @@ pub struct Sent {
     pub bytes: u64,
 }
 
+/// The longest folder a refusal names.
+pub const FOLDER_SHOWN: usize = 200;
+
+/// A folder as a refusal names it: at most [`FOLDER_SHOWN`] characters (then `…`), control characters made spaces. The
+/// folder of a refusal can come from the conversation file itself, before it was found to be one omher can use.
+pub fn shown_folder(f: &str) -> String {
+    let clean: String = f.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
+    if clean.chars().count() > FOLDER_SHOWN {
+        format!("{}…", clean.chars().take(FOLDER_SHOWN).collect::<String>())
+    } else {
+        clean
+    }
+}
+
+/// A blocking task's answer: its own result, or (it panicked or was cancelled) `other` with `stopped` as `stop` says.
+pub fn joined<T>(got: Result<Result<T, Refusal>, String>, stop: &AtomicBool) -> Result<T, Refusal> {
+    got.map_err(|e| {
+        let mut r = Refusal::from(e);
+        r.stopped = stop.load(Ordering::SeqCst);
+        r
+    })?
+}
+
 /// Holds [`MOVING`] for one move.
 struct Moving;
 impl Moving {
@@ -791,7 +816,7 @@ trap 'fail 98' HUP INT TERM PIPE; rm -f -- \"$t\"; ( set -C; cat > \"$t\" ) || f
 n=$(wc -c < \"$t\" | tr -d ' '); h=$( { sha256sum < \"$t\" 2>/dev/null || shasum -a 256 < \"$t\" 2>/dev/null; } | cut -c1-64); \
 if [ \"$n\" != 1234 ] || [ \"$h\" != 9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08 ]; then fail 99; fi; \
 ln -- \"$t\" \"$f\" 2>/dev/null || { if [ -e \"$f\" ]; then fail 94; fi; fail 98; }; \
-rm -f -- \"$t\"; echo omher-move-done"
+trap - HUP INT TERM PIPE; rm -f -- \"$t\"; echo omher-move-done"
         );
         // the folder is not in it at all (only its project name); bad inputs give no script
         assert!(!s.contains("/Users/demo/web-app"));
@@ -1434,5 +1459,56 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec /bin/sh -c "$last"
         assert_eq!(v["maybeThere"], true);
         assert_eq!(v["stopped"], false);
         assert!(v.get("folder").is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_signal_after_the_file_is_in_place_says_it_may_be_there() {
+        let _serial = serial();
+        // review N-1: a stand-in `rm` signals the copy's own shell when it removes the temporary name after `ln` (the
+        // window between `ln` and the done line); the file is in place, so the move must say it may be there
+        use std::os::unix::fs::PermissionsExt;
+        let r = rig("trapwindow", "2.1.332");
+        let rm = r.dir.join("bin/rm");
+        std::fs::write(&rm, "#!/bin/sh\n/bin/rm \"$@\"\nfor a in \"$@\"; do t=\"$a\"; done\nb=$(basename \"$t\"); n=${b#.}; n=${n%.omher-part}\nif [ -e \"$(dirname \"$t\")/$n\" ]; then kill -TERM $PPID; fi\n").unwrap();
+        std::fs::set_permissions(&rm, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let why = send(r.prog.as_os_str(), &r.home, false, "mini", &r.root, ID, COPY_WAIT, &|| Ok(())).unwrap_err();
+        assert!(r.arrived().exists());
+        assert!(why.maybe_there, "{why:?}");
+        let _ = std::fs::remove_dir_all(&r.dir);
+    }
+
+    #[test]
+    fn a_folder_named_in_a_refusal_is_one_short_clean_line() {
+        // review N-2: the folder comes from the conversation file itself
+        let root = temp("rawfolder");
+        let long = format!("relative\u{1b}[31m\n{}", "x".repeat(10_000));
+        put(&root, "-x", ID, &transcript(&long, "2.1.332", 1));
+        let no = local(&root, ID).unwrap_err();
+        assert_eq!(no.code, "not_posix");
+        let f = no.folder.clone().unwrap();
+        assert!(f.chars().count() <= FOLDER_SHOWN + 1, "{}", f.len());
+        assert!(!f.chars().any(char::is_control), "{f:?}");
+        assert!(!no.why.chars().any(char::is_control));
+        assert!(no.why.chars().count() < FOLDER_SHOWN + 200);
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn a_panic_after_the_stop_reports_the_row_stopped() {
+        // review S-1: the task's own record of the stop decides, not the panic
+        let flag = std::sync::Arc::new(AtomicBool::new(false));
+        let inner = std::sync::Arc::clone(&flag);
+        let got: Result<Result<Sent, Refusal>, String> = std::thread::spawn(move || -> Result<Sent, Refusal> {
+            inner.store(true, Ordering::SeqCst);
+            panic!("after the stop");
+        })
+        .join()
+        .map_err(|_| "task panicked".to_string());
+        let no = joined(got, &flag).unwrap_err();
+        assert!(no.stopped, "{no:?}");
+        let quiet = AtomicBool::new(false);
+        assert!(!joined::<Sent>(Err("task panicked".into()), &quiet).unwrap_err().stopped);
+        assert_eq!(joined(Ok(Ok(7)), &quiet), Ok(7));
     }
 }
