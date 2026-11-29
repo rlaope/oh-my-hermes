@@ -1261,8 +1261,8 @@ RULES = (
     # rule 66: what ends a hook's say (review M3, S1, S2 of the page review, 2026-11-30)
     "or an answer its Needs-you card sent there, from 0.25 seconds before an approval or a question was recorded on (the"
     " relay stamps an event only once it has started, so its time trails the dialog on screen, measured at a median of"
-    " 8 ms and at most 37 ms with every CPU busy;",
-    "the first start of an omher binary that macOS has not checked yet, as after an update, took 1.5 to 2.2 seconds, and"
+    " 8 ms and at most 44 ms with every CPU busy;",
+    "the first start of an omher binary that macOS has not checked yet, as after an update, took 1.3 to 2.2 seconds, and"
     " an answer given inside such a delay is missed, so the wait lasts until the next work output, a newer list or transcript reading, or the"
     " next key),",
     "output after the event that means work by itself (a dialog does not animate; the spinner that ran up to it and a"
