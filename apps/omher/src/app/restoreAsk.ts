@@ -7,12 +7,15 @@
 //   path a clean start takes, and nothing that came back at boot is pruned.
 // - The rows that do not come back (the unticked ones; every row on Start fresh) stay held for the undo window closing
 //   a row has (Settings › Terminal › Undo window after closing), with Undo bringing the question back for them; then
-//   they go as a closed row goes (`dropHeld`: their history, files and Program Resume record).
+//   they go as a closed row goes (`dropHeld`: their history, files and Program Resume record). While the session ends
+//   (sessionEnd.ts) they do not go: the snapshot saved for the end still lists them, so they stay held and the
+//   question stays open for the next start.
 // - Decide later (Esc): nothing is restored and nothing removed; the question waits as a Needs-you entry, and at the
 //   next start too (ASK_KEY stays pending, naming the rows it holds), until it is answered.
 import { useSyncExternalStore } from "react";
 import { getSessions } from "../sessions/sessions";
 import { readTermSettings } from "../sessions/term/settings";
+import { sessionEnding } from "./sessionEnd";
 import { ASK_KEY, firstTicks, pickRows, type PickRow, type RestoreAsk } from "./lastEnd";
 import type { SavedSession } from "./resume";
 
@@ -28,6 +31,9 @@ export interface AskView {
   /** that answer was Start fresh (nothing came back) */
   fresh: boolean;
 }
+
+/** While the session ends, the rows an answer let go are looked at again this often. */
+export const ENDING_RETRY_MS = 1_000;
 
 let view: AskView | null = null;
 /** the held rows, as they were saved */
@@ -111,11 +117,19 @@ function answer(keep: ReadonlySet<string>): void {
   if (!goneRows.length) return finished();
   const ids = goneRows.map((r) => r.id);
   const drop = () => {
+    goneTimer = null;
+    // the session is ending (a quit, a logoff): the snapshot saved for it still lists these rows, so they stay held
+    // and the question stays open for the next start instead of losing their history and files under it; an end
+    // that is called off lets them go a moment later
+    if (sessionEnding()) {
+      goneTimer = setTimeout(drop, ENDING_RETRY_MS);
+      return;
+    }
     getSessions().dropHeld(ids);
     finished();
   };
   const ms = Math.max(0, readTermSettings().undoClose) * 1000;
-  if (ms === 0) return drop();
+  if (ms === 0 && !sessionEnding()) return drop();
   // until the window ends the question is still open for these rows (a quit meanwhile asks again at the next start)
   const ask = { ...view.ask, ids };
   store(ask);

@@ -739,8 +739,9 @@ RULES = (
     " Restore all bring the chosen rows back through the same restore a clean start runs, pruning nothing that came back;"
     " the rows not brought back (the unticked ones, or every row on Start fresh) keep their history and files for the"
     " undo window closing a row has (rule 11), during which Undo asks again about them, and then go as a closed row's"
-    " history, files and Program Resume record go; Decide later (Esc) restores and removes nothing of them, and the"
-    " question waits in Needs you and at the next start until it is answered.",
+    " history, files and Program Resume record go (unless the session is ending then, when they stay held and the"
+    " question waits for the next start); Decide later (Esc) restores and removes nothing of them, and the question"
+    " waits in Needs you and at the next start until it is answered.",
     # rule 30 with rule 58's answer: what is open now
     "A conversation open now is marked Running with where it runs: in a TERMINALS row of omher, which picking it opens"
     " instead of starting a second CLI on the same id, or, for Claude Code only, in another terminal on this computer"
@@ -3885,6 +3886,9 @@ class AnUncleanEndAsksWhatComesBack(unittest.TestCase):
         self.assertEqual(ask.count("getSessions().dropHeld("), 1)
         self.assertNotIn("getSessions().restore(", ask)
         self.assertIn("const ms = Math.max(0, readTermSettings().undoClose) * 1000;", ask)
+        # no drop while the session ends: the snapshot saved for the end still lists the rows
+        drop = ask.split("const drop = () => {", 1)[1].split("\n  };\n", 1)[0]
+        self.assertLess(drop.index("if (sessionEnding()) {"), drop.index("getSessions().dropHeld(ids);"))
         self.assertIn("getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);", boot)
         ss = (ROOT / "apps" / "omher" / "src" / "sessions" / "sessions.ts").read_text(encoding="utf-8")
         held = ss.split("const restoreHeld = (saved: SavedSession[]) => {", 1)[1].split("\n  };\n", 1)[0]

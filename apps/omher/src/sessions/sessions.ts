@@ -2899,10 +2899,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     termAgain.delete(id);
     fgBack.delete(id);
     progBack.delete(id);
-    // a paused row whose program asked to be started again: closing it removes that record (the rest stay)
+    // a paused row whose program asked to be started again: closing it removes that record (the rest stay, those of
+    // the rows the restore question still holds and of the bottom-panel panes put back included)
     if (r?.resumeProgram) {
       const keep = state.list.filter((x) => x.id !== id && x.resumeProgram && x.linkId).map((x) => x.linkId!);
-      void getShellHost().resumeRecords(keep).catch(() => undefined);
+      const held = [...heldIds.values()].filter((x): x is string => !!x);
+      void getShellHost().resumeRecords([...keep, ...held, ...savedPanelKeys()]).catch(() => undefined);
     }
     if (r && isTerminalRec(state.agents, { ...r, status: "exited" })) forgetHistory(host, id);
     disposeTerm(id);
