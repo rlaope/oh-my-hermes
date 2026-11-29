@@ -16,6 +16,29 @@ describe("i18n", () => {
     }
   });
 
+  it("puts no Korean particle right after a placeholder, which would depend on what fills it", () => {
+    // "{version}이" reads "0.1.2이": a particle's form follows the last sound of the word before it, which a placeholder
+    // does not know; a noun goes between ("{version} 버전이"). The keys below predate this check (main, 2026-11-29);
+    // every other key, and every key added from now on, must pass.
+    const before = new Set<string>([
+    "plans.noneHow", "sessions.firstSend", "sessions.firstStart", "sessions.pressStart", "ss.missingOnly",
+    "bp.tooBig", "pf.fix.intents", "pv.opened", "pv.manual", "pv.openFailed", "ab.nameReserved", "ab.nameOmh",
+    "ab.checkList", "ab.createWhat", "ab.exitCode", "ab.unconfirmedRunning", "ab.needOmh", "ab.stillNoSkill",
+    "ab.omhUnavailable", "ab.created", "ab.createdApplied", "ab.held", "bp.templateWaits", "row.restartWith",
+    "rs.busyTitle", "rs.failed", "plug.sheet.reload", "plug.sheet.needsRestart1", "plug.sheet.loadFailed",
+    "tl.offline", "cn.manual", "cn.openFailed", "ty.writing", "note.approval", "note.question", "note.error",
+    "pn.where", "pn.ran", "pn.noRuns", "pn.worked", "pn.foot", "pl.where", "ss.agentCouldNotStart",
+    "ss.agentNotRunning", "ctl.queuedTip", "ss.couldNotStartWhy", "ss.signedOut", "ss.stopIn", "ss.stopQ",
+    "ss.termFresh", "ss.missing", "ss.noChatMode", "ss.modelNextTip", "ss.gone", "peer.fail.host_key",
+    "peer.fail.timeout", "peer.fail.dropped", "peer.chipTip", "sqs.noSteer", "thread.newHint", "watch.form.hint",
+    "thread.cmdHint", "thread.newWith", "remote.authOnServer",
+    ]);
+    const particle = /\{\w+\}(?:으로|이|가|을|를|은|는|로|와|과)/;
+    for (const k of keys) if (!before.has(k)) expect(DICT.ko[k], `ko ${k}`).not.toMatch(particle);
+    // the list only shrinks: a key fixed since is taken off it
+    for (const k of before) expect(DICT.ko[k as Key], `ko ${k} is fixed: take it off the list`).toMatch(particle);
+  });
+
   it("keeps each key's {slots} the same in every language", () => {
     for (const l of LANGS) for (const k of keys) expect(slots(DICT[l][k]), `${l} ${k}`).toEqual(slots(DICT.en[k]));
   });
