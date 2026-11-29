@@ -1,4 +1,4 @@
-// A bot's message to another bot (BOUNDARY rule 57), in the page's reducer: the sender's card goes sent -> working (the
+// A bot's message to another bot (BOUNDARY rule 59), in the page's reducer: the sender's card goes sent -> working (the
 // teammate's own chat shows its turn) -> answered on the wake, which leaves one reply line and no person's message;
 // the teammate's chat shows the message as from the sender; a reopened chat shows the same from the history rows.
 import { describe, expect, it } from "vitest";

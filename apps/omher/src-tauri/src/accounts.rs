@@ -458,6 +458,7 @@ fn command(program: &Path, args: &[&str], env: &[(String, OsString)]) -> Command
 
 /// Run a fixed command to the end (or `STATUS_TIMEOUT`): `(exit code, stdout, stderr)`.
 fn run_to_end(program: &Path, args: &[&str], env: &[(String, OsString)]) -> Result<(Option<i32>, String, String), String> {
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let mut child =
         command(program, args, env).spawn().map_err(|e| format!("could not start {}: {e}", program.display()))?;
     let read = |s: Option<Box<dyn Read + Send>>| {
@@ -586,6 +587,7 @@ impl Logins {
     }
 
     fn spawn<F: FnMut(LoginEvent) + Send + 'static>(self: &Arc<Self>, mut cmd: Command, mut emit: F) -> Result<u32, String> {
+        crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         let mut child = cmd.spawn().map_err(|e| format!("could not start the sign-in: {e}"))?;
         let (tx, rx) = mpsc::channel::<String>();
         let readers: Vec<_> = [

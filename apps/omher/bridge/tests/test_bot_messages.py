@@ -1,4 +1,4 @@
-"""A bot's message to another bot (BOUNDARY rule 57), built from the shapes measured on a live Hermes (the sender's
+"""A bot's message to another bot (BOUNDARY rule 59), built from the shapes measured on a live Hermes (the sender's
 gateway frames and stored rows of one `message_agent` round trip) and, for the ones not measured, from Hermes' source
 (tools/bot_mode_dm.py and its fan-out, gateway/run_notifications.py and gateway/session_automation.py batches,
 gateway/session_bot.py receipts and retries), with synthetic names, paths and ids: the sender's step carries whom it is

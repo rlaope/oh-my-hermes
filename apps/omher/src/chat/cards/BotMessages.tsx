@@ -1,4 +1,4 @@
-// A bot's message to another bot (BOUNDARY rule 57), as omher shows what the bots did by themselves; omher sends
+// A bot's message to another bot (BOUNDARY rule 59), as omher shows what the bots did by themselves; omher sends
 // nothing here.
 // - BotAskCard: under a `message_agent` step, "<Sender> asked <Target>": the message, what it expects back, and how it
 //   stands (sent; not sent, with Hermes' reason; may not have been delivered; sent to only some of the bots it was to;

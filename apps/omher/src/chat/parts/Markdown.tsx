@@ -1,4 +1,4 @@
-import { memo, useMemo, type ReactNode } from "react";
+import { isValidElement, memo, useMemo, type ReactNode } from "react";
 import ReactMarkdown from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { MentionLink, useMentions } from "./Mention";
@@ -9,6 +9,7 @@ import { remarkObsidianLinks } from "./remarkObsidianLinks";
 import { TermLinkChip } from "./TermLinkChip";
 import { parseTermLink } from "../../sessions/termLink";
 import { CopyButton } from "./Copy";
+import { HighlightedCode, hlLang } from "./highlight";
 
 const plain = [remarkGfm, remarkTermLinks, remarkObsidianLinks];
 
@@ -20,6 +21,15 @@ function textOf(node: ReactNode): string {
   if (Array.isArray(node)) return node.map(textOf).join("");
   if (node && typeof node === "object" && "props" in node) return textOf((node as { props: { children?: ReactNode } }).props.children);
   return "";
+}
+
+/** A fenced block's one `code` child: its text and its `language-*` word, or null for anything else. */
+function fenced(children: ReactNode): { text: string; className?: string; lang?: string } | null {
+  if (!isValidElement(children)) return null;
+  const props = children.props as { className?: unknown; children?: unknown };
+  if (typeof props.children !== "string") return null;
+  const className = typeof props.className === "string" ? props.className : undefined;
+  return { text: props.children, className, lang: className ? /(?:^|\s)language-(\S+)/.exec(className)?.[1] : undefined };
 }
 
 /** Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. */
@@ -50,13 +60,26 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
           if (typeof note === "string") return <LinkChip url={note}>{isBare(note, textOf(p.children)) ? undefined : p.children}</LinkChip>;
           return typeof bot === "string" ? <MentionLink bot={bot}>{p.children}</MentionLink> : <span {...p} />;
         },
-        // a code block: its own copy control in the corner, shown on hover
-        pre: ({ node: _n, children, ...p }) => (
-          <div className="md-pre">
-            <pre {...p}>{children}</pre>
-            <CopyButton className="md-pre-copy" text={() => textOf(children).replace(/\n$/, "")} testId="copy-code" />
-          </div>
-        ),
+        // a code block: syntax colours for a language it knows (highlight.tsx), its own copy control in the corner,
+        // shown on hover
+        pre: ({ node: _n, children, ...p }) => {
+          const code = fenced(children);
+          const lang = code?.lang ? hlLang(code.lang) : null;
+          return (
+            <div className="md-pre">
+              <pre {...p}>
+                {code && lang ? (
+                  <code className={code.className} data-hl={lang}>
+                    <HighlightedCode code={code.text} lang={lang} />
+                  </code>
+                ) : (
+                  children
+                )}
+              </pre>
+              <CopyButton className="md-pre-copy" text={() => textOf(children).replace(/\n$/, "")} testId="copy-code" />
+            </div>
+          );
+        },
         // Hangul has no italic face; a synthetic slant reads as broken, so emphasis there is weight instead
         em: ({ node: _n, children, ...p }) => (
           <em {...p} className={HANGUL.test(textOf(children)) ? "hangul" : undefined}>

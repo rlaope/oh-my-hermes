@@ -4671,6 +4671,24 @@ def _claude_fold(s: dict, raw: bytes) -> None:
             s["notes"].setdefault(att["taskId"], {"state": state, "text": "", "ended": ts})
 
 
+def _claude_ended_tasks(o: dict) -> set[str]:
+    """The task ids and tool call ids a transcript line says ended: each `<task-notification>` block in its text (its
+    `task-id` and `tool-use-id`, with a status that ends the task) and a `task_status` attachment's `taskId`."""
+    att = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
+    msg = o.get("message") if isinstance(o.get("message"), dict) else {}
+    names: set[str] = set()
+    blob = "\n".join(_texts(msg.get("content")) + _texts(o.get("content")) + _texts(att.get("prompt")))
+    for block in _NOTE.findall(blob):
+        tags: dict[str, str] = {}
+        for k, v in _NOTE_TAG.findall(block):
+            tags.setdefault(k, v.strip())
+        if _NOTE_STATE.get(tags.get("status", "")):
+            names |= {tags.get("task-id", ""), tags.get("tool-use-id", "")}
+    if att.get("type") == "task_status" and _NOTE_STATE.get(str(att.get("status") or "")) and isinstance(att.get("taskId"), str):
+        names.add(att["taskId"])
+    return names - {""}
+
+
 _TOOLS_USED = re.compile(r"<tools-used-before-summary>.*?</tools-used-before-summary>", re.S)
 
 
@@ -5312,8 +5330,27 @@ def mask_secrets(text: str) -> str:
     return _SECRET_ASSIGNED.sub(lambda m: m.group(1) + "=" + SECRET_MASK, _SECRET.sub(SECRET_MASK, text))
 
 
+# any escape sequence (a colour code, a cursor move, a title, a link, a C1 CSI) and a lone ESC, as the page reads past
+# them (src/lib/ansi.ts): a string sequence ends at its terminator or the next ESC, and one with neither is only its
+# introducer, its text read on; an unfinished CSI goes as far as it was read; then the control characters it drops
+_ANY_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b))|[PX^_][^\x1b]*(?:\x1b\\|(?=\x1b))"
+                      r"|[ -/]*[0-~])?|\x9b[0-?]*[ -/]*[@-~]?")
+_PAGE_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def mask_coloured(text: str) -> str:
+    """`mask_secrets` for text the page draws with its colour codes (rule 57's error, the session view's step input and
+    result): masked as the text without its escape sequences, so a code before or inside a token (`grep --color`'s
+    `\\x1b[01;31m\\x1b[K`) cannot hide it. When that masked anything, the masked plain text is what is sent, with no
+    codes at all; only text that needed no masking keeps its codes (masked once more as it came, for a token inside an
+    escape sequence itself)."""
+    plain = _PAGE_CTRL.sub("", _ANY_ESC.sub("", text))
+    masked = mask_secrets(plain)
+    return masked if masked != plain else mask_secrets(text)
+
+
 def _ns_clip(text, n: int = NS_CLIP) -> str:
-    s = mask_secrets(str(text or ""))
+    s = mask_coloured(str(text or ""))
     b = s.encode("utf-8")
     if len(b) <= n:
         return s
@@ -5328,6 +5365,14 @@ def _ns_args(raw) -> str:
         return _ns_clip(json.dumps(json.loads(raw), indent=2, ensure_ascii=False))
     except (TypeError, ValueError):
         return _ns_clip(raw)
+
+
+def _claude_fresh(path: Path) -> bool:
+    """A CLI transcript that moved within CLI_STALE: its session may still be at work."""
+    try:
+        return time.time() - path.stat().st_mtime <= CLI_STALE
+    except OSError:
+        return False
 
 
 def _ns_ok(result: str) -> bool:
@@ -5597,11 +5642,21 @@ class NodeSessions:
         """A transcript's chat items: what the person and the agent said, the agent's tool calls, and quiet status
         items (`interrupted`, `compacted`, `api_error`) for what happened to the session; nothing the harness wrote
         into a user turn shows as the person's words. Side-chain lines are skipped in a session's own transcript; a
-        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation."""
+        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation.
+
+        Work the agent left running in the background is counted too: a Bash call started with `run_in_background`
+        (its result names a `backgroundTaskId`) or an Agent call that launched in the background (`async_launched`, its
+        `agentId`) is one job until a `<task-notification>` (or a `task_status` attachment) that names its task id or
+        its tool call says it ended, counted once per task id. While any is left, the items end with one `background`
+        status item (`n` jobs): the view's line after the turn ("waiting on 2 background jobs"); once the transcript
+        has not moved for CLI_STALE it is a `background_quiet` item instead ("2 background jobs had not reported when
+        the session went quiet"), since a job whose notice never came is never known to have ended."""
         items: list[dict] = []
         calls: dict[str, dict] = {}
         info = {"model": "", "started": None, "ended": None, "cwd": ""}
         own = path.parent.name != "subagents"
+        # background jobs still out: each the ids that name it (its task or agent id, its tool call's id)
+        jobs: list[set[str]] = []
 
         def status(code: str, ts) -> None:  # an interrupt or a compaction shows once, however many lines say it
             last = items[-1] if items else {}
@@ -5628,6 +5683,9 @@ class NodeSessions:
                     continue
                 if not isinstance(o, dict) or (own and o.get("isSidechain") is True):
                     continue
+                if jobs and (b"<task-notification>" in raw or b'"task_status"' in raw):
+                    done = _claude_ended_tasks(o)
+                    jobs[:] = [j for j in jobs if not (j & done)]
                 if o.get("type") == "system":
                     ts = _iso_ts(o.get("timestamp"))
                     if o.get("subtype") == "compact_boundary":
@@ -5666,12 +5724,28 @@ class NodeSessions:
                         items.append(step)
                         calls[step["_id"]] = step
                     elif kind == "tool_result":
-                        step = calls.get(str(part.get("tool_use_id") or ""))
+                        tid = str(part.get("tool_use_id") or "")
+                        tur = o.get("toolUseResult") if isinstance(o.get("toolUseResult"), dict) else {}
+                        bg = tur.get("backgroundTaskId") if isinstance(tur.get("backgroundTaskId"), str) else (
+                            tur.get("agentId") if tur.get("status") == "async_launched" and isinstance(tur.get("agentId"), str) else None)
+                        if bg and part.get("is_error") is not True:
+                            # one job per task id: a line whose parts share its `toolUseResult` names it once
+                            same = next((j for j in jobs if bg in j), None)
+                            if same is None:
+                                jobs.append({bg, tid} - {""})
+                            elif tid:
+                                same.add(tid)
+                        step = calls.get(tid)
                         if step is not None:
                             res = part.get("content")
                             step["result"] = _ns_clip("\n".join(_texts(res)) if not isinstance(res, str) else res)
                             step["ok"] = part.get("is_error") is not True
                     # `thinking` / `redacted_thinking` parts are never read
+        if jobs and own:
+            # only while the transcript still moves; a session gone quiet says what never reported instead, since a
+            # job whose notice never came (the CLI was killed, a `--resume` copied the launch) never ends here
+            code = "background" if _claude_fresh(path) else "background_quiet"
+            items.append({"type": "status", "code": code, "n": len(jobs), "ts": info["ended"]})
         return items, info
 
     def claude_read(self, path: Path, ref: str, parent_name: str = "") -> dict:
@@ -5705,8 +5779,10 @@ class NodeSessions:
                     rel = f"{path.parent.name}/{path.stem}/{aid}"
                     out.append({"type": "child", "ref": f"claude-sub:{rel}", "kind": "claude", "goal": _one_line(goal, 200),
                                 "summary": _one_line(it["result"], 300), "state": "done" if it["result"] else "running"})
+        # background work still out keeps the view looking (it polls a running session) while the transcript moves
+        bg = bool(out) and out[-1].get("code") == "background"
         return _ns_finish("claude", out, ref=ref, model=info["model"], parent=parent_name, started=info["started"],
-                          ended=info["ended"], cwd=info["cwd"])
+                          ended=info["ended"], cwd=info["cwd"], state="running" if bg and _claude_fresh(path) else None)
 
     @staticmethod
     def _claude_head(path: Path) -> tuple[str, float | None]:
@@ -6280,7 +6356,7 @@ _DETAIL_ARG = {
     "patch": ("path", "file_path"), "search_files": ("pattern", "query"), "web_search": ("query",),
     "web_extract": ("urls", "url"), "delegate_task": ("goal",), "skill_view": ("name",), "skill_use": ("name",),
     "browser_navigate": ("url",),    # an older Hermes' browser tool; current Hermes has the four of BROWSER_TOOLS
-    "message_agent": ("target",),    # rule 57: whom it is to; what it says goes in the step's own `bot_ask`
+    "message_agent": ("target",),    # rule 59: whom it is to; what it says goes in the step's own `bot_ask`
 }
 
 
@@ -6586,6 +6662,121 @@ def peer_shot(fields: dict) -> dict | None:
     if len(raw) > SHOT_MAX or mime is None:
         return None
     return {"tool_id": tool_id, "mime": mime, "data_base64": data, **({"session": session} if session is not None else {})}
+
+
+# Why a step failed (rule 57). A failed step's `tool.end` carries the end of what Hermes' own `tool.complete` gave the
+# bridge for it: the gateway's `result` (gateway/run_turn_progress.py `_tool_complete_payload`: the result text, at most
+# Hermes' event cap, and `is_error`, the executor's verdict). Nothing is asked of Hermes for it. Only the last
+# STEP_ERROR_LINES lines and at most STEP_ERROR_BYTES bytes go to the page, masked by `mask_coloured` first; a step that
+# succeeded, a browser or computer step (rule 53: their results never leave the bridge) and a step whose result has no
+# text carry none. The page keeps it in memory with the step; omher writes it nowhere.
+STEP_ERROR_LINES = 400
+STEP_ERROR_BYTES = 16384
+# what is masked before the tail is cut: the last bytes of the result (cut at a character), from a line start, so a
+# token is never cut in two first; the lines right after that start that look like the later pieces of a token wrapped
+# over lines (at most STEP_ERROR_PIECES, the masker's own limit) go too, as their first piece was cut off
+STEP_ERROR_SCAN = 65536
+STEP_ERROR_PIECES = 4
+_STEP_ERROR_PIECE = re.compile(r"[ \t]?[A-Za-z0-9_-]+(?:[ \t][A-Za-z0-9_-]+)*[ \t]?")
+# the fields of a JSON result that say what went wrong, in the order they are shown: a denied approval's one human
+# sentence, a terminal command's own output, then the error (Hermes' truncated result keeps its text under `error`)
+_STEP_ERROR_KEYS = ("user_summary", "output", "stderr", "error", "message")
+_STEP_ERROR_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]")
+# a colour code (SGR) stays for the page to render; every other escape sequence (cursor moves, titles, links) goes
+_STEP_ERROR_SGR = re.compile(r"(\x1b\[[0-9;:]*m)")
+_STEP_ERROR_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[ -/]*[0-~])")
+
+
+def _step_error_mask(text: str) -> str:
+    """The text with every escape sequence but a colour code and every control character but tab and newline removed,
+    then masked by `mask_coloured`: as plain text, sent without its colour codes when anything was masked."""
+    parts = _STEP_ERROR_SGR.split(text)
+    kept = "".join(part if i % 2 else _STEP_ERROR_CTRL.sub("", _STEP_ERROR_ESC.sub("", part)).replace("\x1b", "")
+                   for i, part in enumerate(parts))
+    return mask_coloured(kept)
+
+
+def _step_error_text(result) -> str:
+    """The text of a failed step's result: its known error fields when it is a JSON object, else the text itself."""
+    data = result
+    if isinstance(result, str):
+        try:
+            data = json.loads(result)
+        except ValueError:
+            return result
+    if isinstance(data, dict):
+        parts = []
+        for key in _STEP_ERROR_KEYS:
+            v = data.get(key)
+            if isinstance(v, dict):
+                v = v.get("message") if isinstance(v.get("message"), str) else json.dumps(v, ensure_ascii=False)
+            if isinstance(v, str) and v.strip() and v.strip() not in parts:
+                parts.append(v.strip())
+        if parts or any(k in data for k in _STEP_ERROR_KEYS):
+            return "\n".join(parts)
+        return result if isinstance(result, str) else json.dumps(data, ensure_ascii=False)
+    if isinstance(data, str):
+        return data
+    return result if isinstance(result, str) else ""
+
+
+def step_error_clip(text: str) -> tuple[str, bool]:
+    """The tail of a step's error text as the page gets it: carriage-return overwrites resolved as a terminal shows
+    them, every escape sequence but a colour code and every control character but tab and newline removed, masked over at
+    most the last STEP_ERROR_SCAN bytes, then the last STEP_ERROR_LINES lines within STEP_ERROR_BYTES bytes, cut only at
+    a line start. Returns (text, cut)."""
+    cut = False
+    raw = text.encode("utf-8")
+    if len(raw) > STEP_ERROR_SCAN:
+        text, cut = raw[-STEP_ERROR_SCAN:].decode("utf-8", "ignore"), True
+        rest = text.split("\n", 1)[1].split("\n") if "\n" in text else []
+        drop = 0
+        while drop < min(STEP_ERROR_PIECES, len(rest) - 1) and _STEP_ERROR_PIECE.fullmatch(
+                _ANY_ESC.sub("", rest[drop]).rsplit("\r", 1)[-1]):
+            drop += 1
+        text = "\n".join(rest[drop:])
+    lines = [ln.rsplit("\r", 1)[-1] for ln in text.replace("\r\n", "\n").split("\n")]
+    text = _step_error_mask("\n".join(lines)).strip("\n")
+    lines = text.split("\n")
+    if len(lines) > STEP_ERROR_LINES:
+        lines, cut = lines[-STEP_ERROR_LINES:], True
+    kept: list[str] = []
+    size = 0
+    for ln in reversed(lines):
+        size += len(ln.encode("utf-8")) + (1 if kept else 0)
+        if size > STEP_ERROR_BYTES:
+            cut = True
+            break
+        kept.append(ln)
+    return "\n".join(reversed(kept)).strip("\n"), cut
+
+
+def step_error(tool: str, p: dict) -> dict:
+    """The `error` (and `error_cut`) fields of a failed step's `tool.end`, from its `tool.complete` payload `p`; empty
+    for a step that succeeded, a browser or computer step, or a result with no text."""
+    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL:
+        return {}
+    raw = _step_error_text(p.get("result"))
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    text, cut = step_error_clip(raw)
+    if not text.strip():
+        return {}
+    return {"error": text, **({"error_cut": True} if cut else {})}
+
+
+def peer_step_end(fields: dict) -> dict:
+    """A `tool.end` another computer's bridge sent (rule 31's link): its error text only on a failed step, as text,
+    clipped and masked again here under the same caps."""
+    out = {k: v for k, v in fields.items() if k not in ("error", "error_cut")}
+    err, tool = fields.get("error"), str(fields.get("name") or "")
+    if fields.get("ok") is False and isinstance(err, str) and err.strip() and not browser_quiet(tool) and tool != COMPUTER_TOOL:
+        text, cut = step_error_clip(err)
+        if text.strip():
+            out["error"] = text
+            if cut or fields.get("error_cut") is True:
+                out["error_cut"] = True
+    return out
 
 
 def tool_detail(tool: str, args: dict, context: str, n: int = 160) -> str:
@@ -7158,7 +7349,7 @@ def _steer_ack(rows, at: int) -> dict:
     return {}
 
 
-# ---------------------------------------------------------------- one bot's message to another (BOUNDARY rule 57)
+# ---------------------------------------------------------------- one bot's message to another (BOUNDARY rule 59)
 # Hermes' `message_agent` tool (tools/bot_mode_dm.py), offered only in a bot's Bot Chat, hands a message to another
 # profile's Bot Chat. The sender's call is acked at once with a delivery id and, when a reply is to wake it, the id of
 # the background process that waits for the teammate's turn; that process's completion wakes the sender as a
@@ -7317,7 +7508,7 @@ def delivery_ack(result) -> dict | None:
 def ack_targets(result) -> dict[str, str]:
     """Every delivery a `message_agent` result names (its own, or each fan-out entry's) and whom Hermes says it went to
     (`to`, `@<handle>` for a bot of this computer): what proves that a teammate's message came from the bot whose own
-    result this is (rule 57). Never passed to the page."""
+    result this is (rule 59). Never passed to the page."""
     try:
         data = json.loads(result) if isinstance(result, str) else result
     except ValueError:
@@ -7533,7 +7724,7 @@ def bot_incoming(message_id, text, senders: dict[str, str] | None = None) -> dic
 
 def delivery_sender(profile_dir: Path, delivery_id: str, bots: dict[str, str],
                     admission_id: str | None = None) -> tuple[bool, str | None]:
-    """What Hermes' own receipt of a delivery to this profile says (rule 57): ``(bound, sender)``. The one file read is
+    """What Hermes' own receipt of a delivery to this profile says (rule 59): ``(bound, sender)``. The one file read is
     `<profile>/runtime/bot_live_delivery/<delivery id>.json` (the id validated first) through `read_page_file`: never
     through a link, a regular file inside the profile, at most MEMORY_FILE_BYTES. ``bound``: the receipt is that
     delivery's and, when ``admission_id`` is given, names that admission (or its retry's). ``sender``: the author's
@@ -7557,7 +7748,7 @@ def delivery_sender(profile_dir: Path, delivery_id: str, bots: dict[str, str],
 
 
 def sent_deliveries(profile_dir: Path) -> dict[str, str]:
-    """The deliveries a bot's own stored Bot Chat acked (rule 57), delivery id -> whom it was to (`ack_targets`): its
+    """The deliveries a bot's own stored Bot Chat acked (rule 59), delivery id -> whom it was to (`ack_targets`): its
     newest BOT_PROOF_ROWS `message_agent` tool rows of its Bot Chat (the session titled Bot Chat and the ones it
     continues after a compression, BOT_CHAT_LINEAGE), among its newest PANEL_WINDOW rows, from its own state.db opened
     read-only. {} when that cannot be read."""
@@ -7587,7 +7778,7 @@ def sent_deliveries(profile_dir: Path) -> dict[str, str]:
 def proven_senders(claimed: dict[str, str], receiver: str, bots: dict[str, str], known: dict[str, dict[str, str]],
                    home: Path) -> dict[str, str]:
     """Of the senders Hermes' receipts name for teammate messages to ``receiver`` (``claimed``: delivery id -> a bot of
-    this computer), the ones proven (rule 57): that bot's own `message_agent` result acked that very delivery to
+    this computer), the ones proven (rule 59): that bot's own `message_agent` result acked that very delivery to
     ``receiver`` (its `to` names ``receiver``'s handle), as the bridge saw it on that bot's connection (``known``: bot ->
     its `sent`) or, failing that, as that bot's stored Bot Chat holds it (`sent_deliveries`, one read per bot). A
     receipt's author is what the delivering side said, a peer included; this ack is written by the named bot's own
@@ -7699,7 +7890,7 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
                   acked: dict[str, str] | None = None, sent: dict[str, str] | None = None) -> list[dict]:
     """`watch_names`: the channel watches delivering into this chat; their delivered row is hidden and the answer
     after it tagged `watch`. Any other automation's row stays a normal row. `running`: see `_turn_answers`. ``main``:
-    the bot's main chat, whose answers may hold ```omher-thread``` blocks (shown without them). Rule 57: a
+    the bot's main chat, whose answers may hold ```omher-thread``` blocks (shown without them). Rule 59: a
     `message_agent` call is a `bot_ask` card (``bots``: this computer's bots, profile -> display name, which its target
     may name), the wake of its delivery a `bot_reply` line, any other background process completion one `process_done`
     line and a teammate's message a `bot_in` row (``senders``: delivery id -> the sending bot, from its receipt and proven
@@ -7770,7 +7961,7 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
 
 
 def _open_window(out: list[dict]) -> list[dict]:
-    """A chat read back from its end: MAX_OPEN_MESSAGES messages, and among them the newest rule 57 cards and lines (up
+    """A chat read back from its end: MAX_OPEN_MESSAGES messages, and among them the newest rule 59 cards and lines (up
     to as many again), so a run of background completions never pushes the messages out."""
     keep: list[dict] = []
     shown = lines = 0
@@ -7787,7 +7978,7 @@ def _open_window(out: list[dict]) -> list[dict]:
 
 
 def _machine_input(row: dict) -> bool:
-    """Whether a pending admission is positively Hermes' own input, not the person's (rule 57): a teammate's message
+    """Whether a pending admission is positively Hermes' own input, not the person's (rule 59): a teammate's message
     (input id `bot:<delivery id>` or its retry's, with Hermes' envelope as its text) or a background process completion
     (input id Hermes' identity `["completion", <process>, ...]`, with Hermes' completion wording as its text). Neither
     is shown as the person's queued message; it shows once it runs, as its own row. Anything else that waits (a cron
@@ -8109,6 +8300,10 @@ def term_link_block(lid: str, status: dict | None) -> str:
         v = _one_line(status.get(key) or "", 120)
         if v:
             parts.append(f"{label} {v}")
+    # what a waiting terminal waits for, when its CLI says: only one of the two words omher writes
+    wait = status.get("wait")
+    if status.get("state") == "waiting" and wait in ("permission", "question"):
+        parts[-1] += f" for {'an approval' if wait == 'permission' else 'an answer'}"
     last = _one_line(status.get("last_line") or "", 200)
     if last:
         parts.append(f"last line: {last}")
@@ -8496,9 +8691,9 @@ class FolderChat:
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.lost_turns: dict[str, int] = {}  # turns Hermes lost in a restart (pending_turns): admission id -> generation
         self.queued_seen: dict[str, float] = {}  # queued admission id -> when this bridge first saw it (pending_turns)
-        self.acked: dict[str, str] = {}  # rule 57: process id -> the delivery a message_agent result of this chat acked
-        self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 57)
-        self.woken: dict[str, None] = {}  # rule 57: admissions whose start was read (a re-sent start says nothing again)
+        self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
+        self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
+        self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
         self.last = ""  # a thread's latest answer, its last line (the threads note on main-chat turns quotes it)
         self.last_at = 0.0
 
@@ -8545,13 +8740,13 @@ class Conn:
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
         self.staged_attachments: dict[str, tuple[str, dict[str, str]]] = {}  # opaque attachment_id -> (session_id, {path, mime})
         self.watch_names: set[str] = set()  # names of the channel watches (collector jobs) that deliver into this Bot Chat
-        # rule 57: pending admission id -> {found, bound, tries, shown}: the teammate's message it is, whether Hermes'
+        # rule 59: pending admission id -> {found, bound, tries, shown}: the teammate's message it is, whether Hermes'
         # receipt names that admission, how often the receipt was read, whether the page has it
         self.bot_in: dict[str, dict] = {}
-        self.acked: dict[str, str] = {}  # rule 57: process id -> the delivery a message_agent result of this chat acked
-        self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 57)
-        self.woken: dict[str, None] = {}  # rule 57: admissions whose start was read (a re-sent start says nothing again)
-        # rule 57: delivery id -> whom it was to (`to`), for each delivery this bot's own message_agent results acked, as
+        self.acked: dict[str, str] = {}  # rule 59: process id -> the delivery a message_agent result of this chat acked
+        self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
+        self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
+        # rule 59: delivery id -> whom it was to (`to`), for each delivery this bot's own message_agent results acked, as
         # seen live on this connection or read back from its Bot Chat: what proves a teammate's message came from it
         self.sent: dict[str, str] = {}
 
@@ -8590,7 +8785,7 @@ class Bridge:
         self.poll_s = poll_s
         self.elsewhere_poll_s = elsewhere_poll_s
         self.conns: dict[str, Conn] = {}
-        # rule 57: delivery id -> (receiving bot, the bot its receipt names, the message as drawn): a teammate's message
+        # rule 59: delivery id -> (receiving bot, the bot its receipt names, the message as drawn): a teammate's message
         # drawn live before its sender's ack was seen, drawn again with that bot once the ack comes
         self.unproved: dict[str, tuple[str, str, dict]] = {}
         self.clients: set = set()
@@ -9073,7 +9268,7 @@ class Bridge:
                 extra["action"] = computer_step(args)[0]
             elif tool in BROWSER_TOOLS and browser_step(tool, args)[0]:
                 extra["action"] = browser_step(tool, args)[0]
-            elif tool == BOT_TOOL:  # rule 57: whom it is to and what it says, no other argument
+            elif tool == BOT_TOOL:  # rule 59: whom it is to and what it says, no other argument
                 ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
                 if ask:
                     extra["bot_ask"] = ask
@@ -9087,10 +9282,12 @@ class Bridge:
             dur = p.get("duration_s")
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
-            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it
+            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it; a failed
+            # step's end carries the clipped, masked end of its result (rule 57)
             await out("tool.end", tool_id=tool_id, name=tool,
-                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0)
-            # rule 57: a message_agent step's delivery, in an event of its own: its id, Hermes' status, its short reason and
+                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0,
+                      **step_error(tool, p))
+            # rule 59: a message_agent step's delivery, in an event of its own: its id, Hermes' status, its short reason and
             # whether a wake can come; the process that will wake it is kept here, in this chat, and never sent
             args = p.get("args")
             sends = tool == BOT_TOOL and (not isinstance(args, dict) or bot_ask(args, {}) is not None)
@@ -9182,13 +9379,13 @@ class Bridge:
                 await self._emit_expired(conn, rid, {"timeout": "timeout", "resolved": "resolved"}.get(reason, "cancelled"), chat)
 
     def _bot_names(self) -> dict[str, str]:
-        """This computer's bots, profile name -> display name, as the sidebar names them (rule 57)."""
+        """This computer's bots, profile name -> display name, as the sidebar names them (rule 59)."""
         return {b["name"]: b["display_name"] for b in discover_bots(self.home)}
 
     def _senders(self, conn: Conn, rows, bots: dict[str, str], known: dict[str, dict[str, str]]) -> dict[str, str]:
         """The sending bot of each teammate message a chat read back holds (its newest BOT_RECEIPTS_OPEN): the bot
         Hermes' receipt of that delivery in this bot's profile names, when that bot's own ack proves it
-        (`proven_senders`; ``known``: what the bridge holds of each bot's acks) (rule 57)."""
+        (`proven_senders`; ``known``: what the bridge holds of each bot's acks) (rule 59)."""
         claimed: dict[str, str] = {}
         for did in teammate_deliveries(rows):
             sender = delivery_sender(conn.bot["path"], did, bots)[1]
@@ -9197,7 +9394,7 @@ class Bridge:
         return proven_senders(claimed, conn.name, bots, known, self.home)
 
     async def _own_acks(self, conn: Conn, targets: dict[str, str]) -> None:
-        """A `message_agent` result this bot's Bot Chat returned, as the bridge saw it (rule 57): every delivery it
+        """A `message_agent` result this bot's Bot Chat returned, as the bridge saw it (rule 59): every delivery it
         names is kept as this bot's own (`sent`), and a teammate's message drawn before it with this bot only claimed
         is drawn again with this bot as its sender, when the ack names that message's bot."""
         bots: dict[str, str] | None = None
@@ -9215,7 +9412,7 @@ class Bridge:
             conn.sent.pop(next(iter(conn.sent)))
 
     async def _bind_incoming(self, conn: Conn, st: dict, aid: str, bots: dict[str, str] | None = None) -> None:
-        """One read of Hermes' receipt of a pending teammate message (rule 57): bound once it names this admission, and
+        """One read of Hermes' receipt of a pending teammate message (rule 59): bound once it names this admission, and
         the bot it names as the sender kept as only claimed."""
         st["tries"] += 1
         bots = bots if bots is not None else await asyncio.to_thread(self._bot_names)
@@ -9225,7 +9422,7 @@ class Bridge:
             st["claimed"] = sender
 
     async def _draw_incoming(self, conn: Conn, st: dict) -> None:
-        """A bound teammate message to the page (rule 57): with the sending bot only when that bot's own ack proves it
+        """A bound teammate message to the page (rule 59): with the sending bot only when that bot's own ack proves it
         (`proven_senders`); else with Hermes' name alone, kept until that bot's ack comes (`_own_acks`)."""
         st["shown"] = True
         found, claimed = dict(st["found"]), st.get("claimed")
@@ -9243,7 +9440,7 @@ class Bridge:
         await self._chat_emit(conn, None, "bot.incoming", **found)
 
     async def _note_incoming(self, conn: Conn, pending: list) -> None:
-        """The teammates' messages among the Bot Chat's pending admissions (rule 57). An input id and a text are what any
+        """The teammates' messages among the Bot Chat's pending admissions (rule 59). An input id and a text are what any
         client may submit, so one is drawn live only once Hermes' own receipt of that delivery in this bot's profile
         names this very admission (`delivery_sender`); the sender it names is shown only once proven
         (`_draw_incoming`). The receipt is read at most BOT_RECEIPT_TRIES times per admission while it is queued or
@@ -9271,7 +9468,7 @@ class Bridge:
         conn.bot_in = keep
 
     async def _wake_notice(self, conn: Conn, chat: FolderChat | None, params: dict, p: dict) -> None:
-        """What a turn Hermes starts by itself is, said before it (rule 57): the outcome of each bot delivery whose
+        """What a turn Hermes starts by itself is, said before it (rule 59): the outcome of each bot delivery whose
         process this chat acked (`bot.reply`), one quiet line for every other background process that finished
         (`process.done`, its id a digest of Hermes' identity of the completion), or a teammate's message Hermes' receipt
         names (`bot.incoming`). Nothing else of the notification's text leaves."""
@@ -9460,7 +9657,7 @@ class Bridge:
         conn.watch_names = self._watch_names(conn.name)
         conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen)
         bots = await asyncio.to_thread(self._bot_names)
-        # rule 57: who sent the teammate messages it holds, from their receipts and proven by that bot's own ack; the
+        # rule 59: who sent the teammate messages it holds, from their receipts and proven by that bot's own ack; the
         # deliveries it still waits on, and the ones it sent (proof of its own teammate messages)
         known = {name: dict(c.sent) for name, c in self.conns.items()}
         senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
@@ -11610,6 +11807,8 @@ class Bridge:
             fields = peer_shot(fields)
             if fields is None:
                 return
+        elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
+            fields = peer_step_end(fields)
         await self.emit(event, f"{link.peer}:{bot}", **fields)
 
     async def _peer_turns_end(self, link: PeerLink, reason: str) -> None:

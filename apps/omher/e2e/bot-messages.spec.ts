@@ -1,4 +1,4 @@
-// A bot's message to another bot (BOUNDARY rule 57), against the mock bridge's round trip (mock-bridge.mjs
+// A bot's message to another bot (BOUNDARY rule 59), against the mock bridge's round trip (mock-bridge.mjs
 // mock.botAsk -> mock.botDeliver -> mock.botAnswer, and mock.processDone): in the sender's chat the card names the
 // teammate and the message, goes to working when the teammate's turn runs and takes the reply on the wake, with one
 // quiet line and no bubble of the person's; the teammate's chat shows the message as from the sender bot; both read the

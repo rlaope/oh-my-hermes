@@ -10,8 +10,9 @@ export type SessionItem =
   | { type: "assistant"; text: string; ts?: number | null }
   | { type: "step"; tool: string; input: string; result: string; ok: boolean; ts?: number | null }
   /** What happened to the session, not anyone's words (bridge `_claude_items`): the person interrupted it, the
-   *  harness compacted the conversation, or an API call failed (its own short text, HTTP status and retry). */
-  | { type: "status"; code: string; text?: string; status?: number; retry?: number; retries?: number; ts?: number | null }
+   *  harness compacted the conversation, an API call failed (its own short text, HTTP status and retry), or, last,
+   *  the turn ended with `n` jobs it started still running in the background (`background`). */
+  | { type: "status"; code: string; text?: string; status?: number; retry?: number; retries?: number; n?: number; ts?: number | null }
   | {
       type: "child";
       ref: string;
@@ -293,10 +294,20 @@ export type ChatPiece =
   | { kind: "status"; key: string; code: string; text: string };
 
 /** A status item as its one quiet line: "Interrupted", "Conversation compacted", "API error 529 · retry 3/10 ·
- *  Overloaded". An unknown code shows its own text, or nothing. */
+ *  Overloaded", "Turn ended · waiting on 2 background jobs", "2 background jobs had not reported when the session went
+ *  quiet". An unknown code shows its own text, or nothing. */
 export function statusLine(it: Extract<SessionItem, { type: "status" }>): string {
   if (it.code === "interrupted") return t("harness.status.interrupted");
   if (it.code === "compacted") return t("harness.status.compacted");
+  if (it.code === "background") {
+    const n = it.n ?? 0;
+    return n > 1 ? t("harness.status.backgroundN", { n }) : n === 1 ? t("harness.status.background1") : "";
+  }
+  // the session went quiet with jobs that never reported: no longer "waiting", only what is known
+  if (it.code === "background_quiet") {
+    const n = it.n ?? 0;
+    return n > 1 ? t("harness.status.quietN", { n }) : n === 1 ? t("harness.status.quiet1") : "";
+  }
   if (it.code !== "api_error") return it.text ?? "";
   const head = it.status ? `${t("harness.status.apiError")} ${it.status}` : t("harness.status.apiError");
   const retry = it.retry && it.retries ? t("harness.status.retry", { n: it.retry, max: it.retries }) : "";

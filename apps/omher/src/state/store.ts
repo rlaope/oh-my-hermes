@@ -93,6 +93,12 @@ export interface Step {
   diff?: DiffFile[];
   /** Read back from a record with no later timestamp (a child's session): its length is unknown, none is shown. */
   untimed?: boolean;
+  /** A failed step's reason (rule 57): the end of its result, masked and clipped by the bridge; in memory only.
+   *  `errorCut`: earlier text was left out. */
+  error?: string;
+  errorCut?: boolean;
+  /** The step's `error` was dropped: only the newest ERRORS_KEPT failed steps of a chat keep theirs. */
+  errorDropped?: boolean;
 }
 
 export interface Turn {
@@ -315,7 +321,7 @@ export type ThreadRouteItem = {
   done?: "sent" | "kept";
   error?: string;
 };
-/** A bot's message to a teammate (`message_agent`, BOUNDARY rule 57), as a card under its step: whom to (`target` as
+/** A bot's message to a teammate (`message_agent`, BOUNDARY rule 59), as a card under its step: whom to (`target` as
  *  the bot wrote it, `targetBot` the profile when it is one of this computer's bots), what it says and what it expects
  *  back. `ack` is Hermes' status when the call returned (`queued`; `failed` when nothing was sent, with Hermes' short
  *  `reason`; `ambiguous` when it may not have been delivered), `noWake` an ack after which no completion can wake the
@@ -337,10 +343,10 @@ export type BotAskItem = {
   failed?: boolean;
   result?: { status: string; reply?: string; reason?: string };
 };
-/** Where the wake of a bot's delivery came in (rule 57): one quiet line ("<Target> answered") before the bot's
+/** Where the wake of a bot's delivery came in (rule 59): one quiet line ("<Target> answered") before the bot's
  *  follow-up answer, never the notification's text. */
 export type BotReplyItem = { kind: "botReply"; id: string; ts: number; delivery: string; status: string; target?: string; targetBot?: string };
-/** A teammate's message to this bot (rule 57): drawn as a message from that bot, never as the person's. */
+/** A teammate's message to this bot (rule 59): drawn as a message from that bot, never as the person's. */
 export type BotInItem = {
   kind: "botIn";
   id: string;
@@ -353,7 +359,7 @@ export type BotInItem = {
   expectsReply: boolean;
   expecting?: string;
 };
-/** Background processes of the bot finished (rule 57): one quiet line, never a command or an output. */
+/** Background processes of the bot finished (rule 59): one quiet line, never a command or an output. */
 export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number } & ProcessDone;
 const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone"]);
 
@@ -412,7 +418,7 @@ export function botAskState(it: BotAskItem, target?: Chat): BotAskState {
   return "sent";
 }
 
-/** A history row that is no message (rule 57) as its timeline item, or null when the bridge's row is not one. */
+/** A history row that is no message (rule 59) as its timeline item, or null when the bridge's row is not one. */
 function teammateItem(m: Msg): ChatItem | null {
   if (m.kind === "bot_ask" && m.bot_ask) {
     const a = m.bot_ask;
@@ -1021,6 +1027,33 @@ function lateStepEnd(chat: Chat, ev: EventOf<"tool.end">, now: number): Chat {
   }));
 }
 
+/** How many failed steps of one chat keep their error text (rule 57), the newest each time. Each is at most 16 KB
+ *  (the bridge's STEP_ERROR_BYTES), so one chat holds at most 20 × 16 KB = 320 KB of it however long it runs: enough
+ *  for the last few turns that went wrong (a turn that fails rarely fails more than a handful of steps), while an
+ *  older step says its text is no longer kept. */
+export const ERRORS_KEPT = 20;
+
+/** The chat with `error` dropped from every failed step but the newest ERRORS_KEPT (in item order, then step order);
+ *  a step that lost it is marked `errorDropped`. */
+export function keptErrors(chat: Chat): Chat {
+  const failed: [string, string][] = [];
+  for (const i of chat.items) if (i.kind === "activity") for (const s of i.turn.steps) if (s.error !== undefined) failed.push([i.id, s.id]);
+  if (failed.length <= ERRORS_KEPT) return chat;
+  const drop = new Map<string, Set<string>>();
+  for (const [turn, step] of failed.slice(0, failed.length - ERRORS_KEPT)) drop.set(turn, (drop.get(turn) ?? new Set()).add(step));
+  let next = chat;
+  for (const [turn, ids] of drop)
+    next = patchTurnById(next, turn, (t) => ({
+      ...t,
+      steps: t.steps.map((s) => (ids.has(s.id) ? (({ error: _e, errorCut: _c, ...rest }) => ({ ...rest, errorDropped: true }))(s) : s)),
+    }));
+  return next;
+}
+
+/** A failed step's reason as its end gave it (rule 57): text only, on a failed step only. */
+const stepError = (ev: EventOf<"tool.end">): Pick<Step, "error" | "errorCut"> =>
+  !ev.ok && typeof ev.error === "string" && ev.error.trim() ? { error: ev.error, ...(ev.error_cut === true ? { errorCut: true } : {}) } : {};
+
 function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppState {
   const chat = state.chats[bot] ?? emptyChat();
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
@@ -1078,7 +1111,7 @@ const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
-  // rows that are no message (rule 57: a teammate card, its reply line, a teammate's message, a finished process)
+  // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
   const res = opened.messages.some((m) => m.kind) ? { ...opened, messages: opened.messages.filter((m) => !m.kind) } : opened;
   const server: MessageItem[] = res.messages.map((m) => ({
@@ -1118,7 +1151,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const transcript = server.filter((m) => !(m.kind === "user" && m.waiting));
   const lastServerTs = transcript.length ? transcript[transcript.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
-    // what the live events drew of a teammate message (rule 57): the history's copy replaces it, and what it covers
+    // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
     if (TEAMMATE_KINDS.has(i.kind)) return !teammates.has(i.id) && i.ts >= lastServerTs;
     if (i.kind !== "user" && i.kind !== "assistant") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
@@ -1411,7 +1444,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         // an ask is a tool call too, and the words just before it are what the person has to read to answer:
         // keep them before the cut takes them (they show right above the card, see clarify.request)
         const ask = ev.name === "clarify";
-        // a message to a teammate (rule 57): its card goes under the step, where the turn's answer will land
+        // a message to a teammate (rule 59): its card goes under the step, where the turn's answer will land
         const a = ev.bot_ask;
         const card: BotAskItem | null =
           a && typeof a.target === "string" && typeof a.message === "string"
@@ -1450,20 +1483,22 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       // a tool step ended: Hermes hands what was steered in to the model with its result
       return touchChat(state, bot, (c0) => {
         const c = c0.steeredUnread ? consumeSteers({ ...c0, steeredUnread: undefined }, c0.steeredUnread) : c0;
-        const ended = c.turn?.steps.some((s) => s.id === ev.tool_id)
-          ? patchTurn(c, (t) => ({
-              ...t,
-              steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok } : s)),
-            }))
-          : lateStepEnd(c, ev, now);
-        // a teammate card's call that ended in error (rule 57)
+        // a teammate card's call that ended in error (rule 59)
         const id = `botask-${ev.tool_id}`;
-        return ev.ok || !ended.items.some((i) => i.id === id)
-          ? ended
-          : withItems(ended, ended.items.map((i) => (i.kind === "botAsk" && i.id === id ? { ...i, failed: true } : i)));
+        const marked = (x: Chat) =>
+          ev.ok || !x.items.some((i) => i.id === id) ? x : withItems(x, x.items.map((i) => (i.kind === "botAsk" && i.id === id ? { ...i, failed: true } : i)));
+        if (!c.turn?.steps.some((s) => s.id === ev.tool_id)) return marked(lateStepEnd(c, ev, now));
+        const err = stepError(ev);
+        const next = marked(
+          patchTurn(c, (t) => ({
+            ...t,
+            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok, ...err } : s)),
+          })),
+        );
+        return err.error ? keptErrors(next) : next;
       });
     case "bot.sent":
-      // a teammate card's call returned (rule 57): its delivery's id and Hermes' word on it
+      // a teammate card's call returned (rule 59): its delivery's id and Hermes' word on it
       return touchChat(state, bot, (c) => {
         const id = `botask-${ev.tool_id}`;
         if (!c.items.some((i) => i.id === id)) return c;
@@ -1477,7 +1512,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         );
       });
     case "bot.reply":
-      // a bot's message to a teammate came back (rule 57): its card takes the outcome, and where the wake came in a
+      // a bot's message to a teammate came back (rule 59): its card takes the outcome, and where the wake came in a
       // quiet line says so; the turn it wakes starts right after
       return touchChat(state, bot, (c) => {
         const result = { status: ev.status, ...(ev.reply ? { reply: ev.reply } : {}), ...(ev.reason ? { reason: ev.reason } : {}) };
@@ -1495,7 +1530,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         return withItemAtSlot(answered, line);
       });
     case "bot.incoming":
-      // a teammate's message reached this bot (rule 57): a message from that bot, before the turn that answers it; sent
+      // a teammate's message reached this bot (rule 59): a message from that bot, before the turn that answers it; sent
       // again with `from_bot` once the sending bot's own ack proves it, which only names the bot on the one drawn
       return touchChat(state, bot, (c) => {
         if (typeof ev.delivery_id !== "string" || typeof ev.text !== "string") return c;
@@ -1505,7 +1540,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         return ev.from_bot && !drawn.fromBot ? withItems(c, c.items.map((i) => (i === drawn ? { ...drawn, fromBot: ev.from_bot } : i))) : c;
       });
     case "process.done":
-      // another background process of the bot finished (rule 57): one quiet line before the turn it wakes
+      // another background process of the bot finished (rule 59): one quiet line before the turn it wakes
       return touchChat(state, bot, (c) =>
         withItemAtSlot(c, processDoneItem(typeof ev.id === "string" && ev.id ? ev.id : `procdone-${now}-${c.items.length}`, now / 1000, ev)),
       );

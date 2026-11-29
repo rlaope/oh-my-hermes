@@ -7,7 +7,11 @@
 // the rest (then the list scrolls).
 // A Claude Code or Codex in a TERMINALS row stopped on its permission dialog or a choice menu is an ask too
 // (sessions/termAsks.ts), in the same time order: the row's agent mark, the dialog's one line; its item opens that
-// row with the keyboard in its terminal, where 1/2/3 or Enter answer it.
+// row with the keyboard in its terminal, where 1/2/3 or Enter answer it. When its menu read whole, the entry also
+// shows the dialog's context and its options: a click on a once-only option (or 1, 2, 3 while the entry has the focus)
+// answers it from here (sessions.ts `answerTermAsk`: arrow keys and Enter, only while that same menu is on screen),
+// Dismiss sends Esc where the dialog offers it, and an option that would change the agent's own rules or wants typed
+// text is shown but answered in the terminal.
 // A thread whose pull request is open with failing checks is listed too, after the asks, with its own reason
 // ("checks failing on #12", tag Checks); its item opens the thread. It is a display only: the thread's own state is
 // untouched, and ⌘J still steps through the asks alone. It leaves when the checks pass or the PR is merged or closed.
@@ -18,6 +22,8 @@ import { askFrom, askText, isSessionChat, useStore, type Ask } from "../state/st
 import { SessionFace } from "../sessions/SessionFace";
 import { AgentMark } from "../sessions/AgentMark";
 import { termAskKey, useTermAsks, type TermAsk } from "../sessions/termAsks";
+import { getSessions } from "../sessions/sessions";
+import { choiceIndexForKey } from "../chat/cards/choices";
 import { Avatar, ChevronDown } from "../ui";
 import type { FailingThread } from "../threads/prs";
 
@@ -54,6 +60,60 @@ export function glued(text: string): ReactNode[] {
     const [, word, rest] = /^(\S*)([\s\S]*)$/.exec(part)!;
     return [" ", <span key={i} className="needs-sep">{`· ${word}`}</span>, rest];
   });
+}
+
+/** A terminal ask's context and options, answered from the list (sessions.ts `answerTermAsk`). A click the screen no
+ *  longer matches sends nothing and the entry shows what is there now. */
+function TermAskActs({ x }: { x: TermAsk }) {
+  const m = x.menu;
+  if (!m) return null;
+  const answer = (pick: number | "dismiss") => void getSessions().answerTermAsk(x.session, m.key, pick);
+  return (
+    <div
+      className="needs-acts"
+      role="group"
+      aria-label={x.title}
+      data-testid="needs-term-acts"
+      data-term={x.session}
+      onKeyDown={(e) => {
+        const i = choiceIndexForKey(e, m.options.length);
+        if (i < 0 || !m.options[i]!.once) return;
+        e.preventDefault();
+        answer(i);
+      }}
+    >
+      {!!x.context?.length && (
+        <span className="needs-ctx" data-testid="needs-term-context">
+          {x.context.slice(-3).join("\n")}
+        </span>
+      )}
+      {x.unsent && (
+        <span className="needs-ctx" role="status" data-testid="needs-term-unsent">
+          {t("needs.termNotSent")}
+        </span>
+      )}
+      {m.options.map((o, i) => (
+        <button
+          key={o.n}
+          type="button"
+          className={`needs-opt${i === m.cursor ? " cur" : ""}`}
+          data-testid="needs-term-opt"
+          data-n={o.n}
+          disabled={!o.once}
+          title={o.once ? o.note || undefined : t("needs.termInTerminal")}
+          onClick={() => answer(i)}
+        >
+          <span className="needs-opt-n">{o.n}</span>
+          {o.label}
+        </button>
+      ))}
+      {m.esc && (
+        <button type="button" className="needs-opt dismiss" data-testid="needs-term-dismiss" onClick={() => answer("dismiss")}>
+          {t("needs.termDismiss")}
+        </button>
+      )}
+    </div>
+  );
 }
 
 /** Asks the list shows before its "+N more" row: three two-line entries fit without cutting one. */
@@ -144,34 +204,44 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
             if ("term" in e) {
               const x = e.term;
               return (
-                <button
-                  key={termAskKey(x.session)}
-                  type="button"
-                  role="listitem"
-                  className="needs-item"
-                  data-testid="needs-item"
-                  data-term={x.session}
-                  onClick={() => {
-                    setOpen(false);
-                    void s.jumpToAsk(termAskKey(x.session), x.id);
-                  }}
-                >
-                  <span className="ss-face" style={{ width: 20, height: 20 }} data-testid="session-face">
-                    <AgentMark agent={x.agent} size={11} />
-                  </span>
-                  <span className="needs-m">
-                    <span className="needs-r1">
-                      <span className="needs-b">{x.name}</span>
-                      <span className="needs-tag" data-testid="needs-tag">
-                        {x.kind === "approve" ? t("needs.approve") : t("needs.question")}
+                <div key={termAskKey(x.session)} className="needs-term">
+                  <button
+                    type="button"
+                    role="listitem"
+                    className="needs-item"
+                    data-testid="needs-item"
+                    data-term={x.session}
+                    onKeyDown={(ev) => {
+                      // 1, 2, 3 on the entry pick as they do on its options (never typed into the terminal)
+                      const m = x.menu;
+                      const i = m ? choiceIndexForKey(ev, m.options.length) : -1;
+                      if (i < 0 || !m!.options[i]!.once) return;
+                      ev.preventDefault();
+                      void getSessions().answerTermAsk(x.session, m!.key, i);
+                    }}
+                    onClick={() => {
+                      setOpen(false);
+                      void s.jumpToAsk(termAskKey(x.session), x.id);
+                    }}
+                  >
+                    <span className="ss-face" style={{ width: 20, height: 20 }} data-testid="session-face">
+                      <AgentMark agent={x.agent} size={11} />
+                    </span>
+                    <span className="needs-m">
+                      <span className="needs-r1">
+                        <span className="needs-b">{x.name}</span>
+                        <span className="needs-tag" data-testid="needs-tag">
+                          {x.kind === "approve" ? t("needs.approve") : t("needs.question")}
+                        </span>
+                        <span className="needs-age">{age(x.ts, now)}</span>
                       </span>
-                      <span className="needs-age">{age(x.ts, now)}</span>
+                      <span className="needs-q" title={x.title}>
+                        {x.title}
+                      </span>
                     </span>
-                    <span className="needs-q" title={x.title}>
-                      {x.title}
-                    </span>
-                  </span>
-                </button>
+                  </button>
+                  <TermAskActs x={x} />
+                </div>
               );
             }
             const a = e.bot;

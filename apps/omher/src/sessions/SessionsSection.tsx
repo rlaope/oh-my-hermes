@@ -30,7 +30,8 @@ import { groupOf, groupSessions, paneOf } from "./splitState";
 import type { Layout } from "../terminal/layout";
 import { usePendingRequests } from "./termShare";
 import { useTermAsked } from "./termAsks";
-import { countRender, useAnyFlowing, useTermFace } from "./termActivity";
+import { agentStateOf, stateLine, useAgentState, useAgentStatesVersion } from "./agentState";
+import { countRender, flowing, useAnyFlowing, useTermFace } from "./termActivity";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
@@ -861,6 +862,8 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   // sessions a bot asks to type into: a collapsed folder's amber dot counts only these waits, never a ring
   const pending = usePendingRequests();
   const asks = useMemo(() => new Set(pending.map((r) => r.sessionId)), [pending]);
+  // a row's resolved state feeds its collapsed folder's summary: read again when one changes
+  useAgentStatesVersion();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [refocus, setRefocus] = useState<string | null>(null);
   // the header's x asks here (askCloseRow): its row's folder opens so the question shows
@@ -1025,7 +1028,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             index={gi}
             all={all.map((x) => x.cwd)}
             added={isAddedFolder(folders, g.cwd)}
-            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], 0)))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
+            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
             flowIds={shut ? members.filter((r) => (r.status === "running" || r.status === "starting") && !isNews(ss.unseen[r.id])).map((r) => r.id) : NO_IDS}
           />
           {!shut &&
@@ -1135,8 +1138,9 @@ const NO_IDS: readonly string[] = [];
 function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
   // the spinner: output flows in one of its running sessions that is not waiting for the person (termStatus's
   // "busy"), followed here and not through the list
+  // (or its Claude Code or Codex says it works: the base summary, from each row's resolved state)
   const busy = useAnyFlowing(flowIds);
-  const summary = { ...base, busy };
+  const summary = { ...base, busy: busy || base.busy };
   const [branch, setBranch] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const drag = useFolderDrag(cwd, all);
@@ -1584,12 +1588,17 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   // so does its Claude Code or Codex stopped on a permission or choice dialog (termAsks.ts)
   const dialog = useTermAsked(rec.id);
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id) || dialog;
-  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, lastOut: act.progress ? now : act.lastOut }, unseen, now);
+  // what its Claude Code or Codex says it does (agentState.ts): needs you, done, limited, signed out, an error
+  const agentSt = useAgentState(rec.id);
+  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowing(act, now) }, unseen, live ? agentSt : null);
+  const why = live ? stateLine(agentSt) : "";
   // the folder its shell reports now (OSC 7), when that is not the folder it started in (its group's header)
   const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;
   const markAgent = termMarkAgent(rec);
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
+  // its state's reason ("Limited until 9pm", "Signed out: sign in again", an error) takes the last line's place
+  if (why) activity.line = why;
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
   const [hand, setHand] = useState<{ x: number; y: number } | null>(null);
@@ -1652,7 +1661,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
             <span className="tr-dot" aria-hidden="true">
               ·
             </span>
-            <span className="tr-line" data-testid="term-line">
+            <span className="tr-line" data-testid="term-line" data-why={why ? "true" : undefined}>
               {activity.line}
             </span>
           </>
@@ -1668,6 +1677,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       data-testid={`session-${rec.id}`}
       data-status={rec.status}
       data-term-status={status ?? "idle"}
+      data-agent-state={live && agentSt ? agentSt.state : undefined}
+      data-wait={live && agentSt?.wait ? agentSt.wait : undefined}
       data-fg={rec.fgAgent ?? undefined}
       onPointerDown={(e) => {
         // a drag onto the open terminal puts this session in a pane there (a press that stays put is a click)

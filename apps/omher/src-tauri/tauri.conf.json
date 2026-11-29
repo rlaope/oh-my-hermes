@@ -13,6 +13,7 @@
     "windows": [
       {
         "title": "omher",
+        "create": false,
         "width": 1280,
         "height": 820,
         "minWidth": 900,

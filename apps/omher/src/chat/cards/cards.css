@@ -460,7 +460,7 @@
   text-overflow: ellipsis;
 }
 
-/* A bot's message to another bot (BOUNDARY rule 57): the sender's card under its step, at the bubbles' text column, and
+/* A bot's message to another bot (BOUNDARY rule 59): the sender's card under its step, at the bubbles' text column, and
    the teammate's message drawn as that bot's, with its name and a small Bot tag above it. Existing tokens only. */
 .thread > .row-botAsk {
   padding-left: calc(28px + 10px);

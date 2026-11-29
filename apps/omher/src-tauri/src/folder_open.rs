@@ -69,6 +69,7 @@ fn is_program(p: &Path) -> bool {
 /// handed the window off (or exited).
 pub fn open_terminal(cwd: &str) -> Result<(), String> {
     let dir = folder(cwd)?;
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let os = Os::current();
     let dirs = search_dirs(&host_env, os);
     let desk = Desk::current();
@@ -97,6 +98,8 @@ pub fn open_terminal(cwd: &str) -> Result<(), String> {
 /// Show folder `cwd` in the file manager (Finder, Explorer, the desktop's own) through the system opener.
 pub fn reveal(cwd: &str) -> Result<(), String> {
     let dir = folder(cwd)?;
+    // the opener starts a program on macOS and Windows too: not while omher quits (session_end.rs)
+    crate::session_end::may_start()?;
     #[cfg(target_os = "linux")]
     {
         crate::appimage::open(&dir.to_string_lossy())

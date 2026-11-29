@@ -331,7 +331,7 @@ pub fn iso_secs(t: &str) -> Option<f64> {
 /// as its own: meta, a compaction summary, one shown only in the transcript). In a list of text blocks each block is
 /// judged on its own, as for Codex: an editor's context block written before the prompt (`<ide_opened_file>…`,
 /// `<ide_selection>…`) is passed over and the prompt after it kept.
-fn claude_user_text(o: &Value) -> Option<String> {
+pub(crate) fn claude_user_text(o: &Value) -> Option<String> {
     let flag = |k: &str| o.get(k).and_then(Value::as_bool) == Some(true);
     if s(o, "type") != "user" || ["isMeta", "isSidechain", "isCompactSummary", "isVisibleInTranscriptOnly"].iter().any(|k| flag(k)) {
         return None;
@@ -526,7 +526,7 @@ fn codex_names(root: &Path) -> std::collections::HashMap<String, String> {
 }
 
 /// The text of a Codex user message the person typed (Codex's own AGENTS.md and environment blocks left out).
-fn codex_user_text(o: &Value) -> Option<String> {
+pub(crate) fn codex_user_text(o: &Value) -> Option<String> {
     let p = &o["payload"];
     if s(o, "type") != "response_item" || s(p, "type") != "message" || s(p, "role") != "user" {
         return None;
