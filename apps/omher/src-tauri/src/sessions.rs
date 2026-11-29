@@ -1300,8 +1300,9 @@ impl Sessions {
     /// gets an `OSC7577_TOKEN` and its reports are kept under the row's link id; with `take`, the record that row kept
     /// leaves the store before the shell starts, and the line that brings it back comes with the answer
     /// ([`crate::program_resume::typed_line`]: omher's own program and a one-use launch file, never the command).
+    /// `integrate`: load omher's shell integration ([`crate::shell_init`]) when the shell is one it knows.
     #[allow(clippy::too_many_arguments)]
-    pub fn start_shell_resumable<F>(&self, cwd: Option<&str>, shell: Option<&str>, link: Option<&str>, resume: Option<ShellResume>, home: &Path, cols: u16, rows: u16, sink: F) -> Result<ShellStart, String>
+    pub fn start_shell_resumable<F>(&self, cwd: Option<&str>, shell: Option<&str>, link: Option<&str>, resume: Option<ShellResume>, integrate: bool, home: &Path, cols: u16, rows: u16, sink: F) -> Result<ShellStart, String>
     where
         F: FnMut(Output) + Send + 'static,
     {
@@ -1324,7 +1325,14 @@ impl Sessions {
         }
         let program = resume.map(|r| (r.key, r.store));
         let argv0 = argv.first().cloned();
-        let id = self.spawn_cmd_with(command_for(argv, &at, None, &env), &at, &env, program, cols, rows, sink)?;
+        // Shell integration (rule 67, `integrate`: Settings › Terminal): omher's own script loaded into this zsh or
+        // bash by an argument and variables; any other shell, or a file that is not right, starts as before
+        let init = if integrate { crate::shell_init::for_shell(&argv, home) } else { None };
+        let mut cmd = command_for(init.as_ref().map_or(argv, |p| p.argv.clone()), &at, None, &env);
+        if let Some(p) = &init {
+            p.apply(&mut cmd);
+        }
+        let id = self.spawn_cmd_with(cmd, &at, &env, program, cols, rows, sink)?;
         self.mark_shell(id, argv0.as_ref());
         let (resume_line, resume_label) = line.unzip();
         Ok(ShellStart { id, cwd: at, missing, resume_line, resume_label })
@@ -3579,7 +3587,7 @@ mod tests {
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
         let o = out.clone();
         let started = s
-            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), &home, 120, 24, move |ev| {
+            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), false, &home, 120, 24, move |ev| {
                 if let Output::Data(b) = ev {
                     o.lock().unwrap().extend(b);
                 }
@@ -3598,7 +3606,7 @@ mod tests {
         assert!(store.get(key).is_some());
         // omher starts again; the row comes back and its shell is started to bring the record back
         let s = Sessions::default();
-        let again = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), &home, 120, 24, |_| {}).unwrap();
+        let again = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), false, &home, 120, 24, |_| {}).unwrap();
         // one-shot: gone from memory and from the file before it runs (opening the store also clears launch files, so
         // the file is read directly here)
         assert!(store.get(key).is_none());
@@ -3615,7 +3623,7 @@ mod tests {
             assert!(!work.join("pwned").exists() && !base.join("pwned").exists() && !home.join("pwned").exists());
         }
         // a second start takes nothing: a failed or finished resume is not tried again
-        let third = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), &home, 120, 24, |_| {}).unwrap();
+        let third = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), false, &home, 120, 24, |_| {}).unwrap();
         assert!(third.resume_line.is_none());
         s.close_all();
         let _ = std::fs::remove_dir_all(&base);
@@ -3636,7 +3644,7 @@ mod tests {
             let out = Arc::new(Mutex::new(Vec::<u8>::new()));
             let o = out.clone();
             let st = s
-                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, &home, 120, 24, move |ev| {
+                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, false, &home, 120, 24, move |ev| {
                     if let Output::Data(b) = ev {
                         o.lock().unwrap().extend(b);
                     }
@@ -3755,5 +3763,48 @@ mod tests {
         assert!(wait_for(|| s.shell_in_front(id) == Some(false)));
         assert!(wait_for(|| seen.lock().unwrap().last() == Some(&true)), "{:?}", seen.lock().unwrap());
         s.close(id);
+    }
+
+    /// A zsh and a bash started with omher's shell integration (rule 67: bash as `bash --posix -l` with its script in a
+    /// variable, zsh with its folder) still read as the shell itself at their prompt, and still not once `exec` put a
+    /// shell told to run a command or another program in their place: the foreground check of rule 11 gives the same
+    /// answers as without it. Each shell where `/etc/shells` lists it here (bash only from version 5).
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_with_omhers_integration_is_still_the_shell_only_at_its_prompt() {
+        let home = std::env::temp_dir().join(format!("omher-si-fg-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let s = Arc::new(Sessions::default());
+        let mut ran = vec![];
+        for e in s.shells() {
+            let (loaded, replace) = match e.label.as_str() {
+                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", "exec /bin/sh -c 'sleep 30; :'"),
+                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOA\"\"DED\"", "exec sleep 30"),
+                _ => continue,
+            };
+            if crate::shell_init::for_shell(&e.argv(), &home).is_none() {
+                continue; // macOS's /bin/bash 3.2: no integration
+            }
+            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let o = out.clone();
+            let id = s
+                .start_shell_resumable(None, Some(&e.id), None, None, true, &home, 120, 24, move |ev| {
+                    if let Output::Data(b) = ev {
+                        o.lock().unwrap().extend(b);
+                    }
+                })
+                .unwrap()
+                .id;
+            let printed = |t: &str| String::from_utf8_lossy(&out.lock().unwrap()).contains(t);
+            s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
+            assert!(wait_for(|| printed("LOADED")), "{}: {:?}", e.path, String::from_utf8_lossy(&out.lock().unwrap()));
+            assert!(wait_for(|| s.shell_in_front(id) == Some(true)), "{}", e.path);
+            s.write(id, format!("{replace}\r").as_bytes()).unwrap();
+            assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
+            s.close(id);
+            ran.push(e.path.clone());
+        }
+        eprintln!("shells with the integration looked at: {ran:?} of {:?}", s.shells().iter().map(|e| &e.path).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }
