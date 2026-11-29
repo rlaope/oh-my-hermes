@@ -83,6 +83,13 @@ export interface Look {
   screen(): ScreenLook;
 }
 
+/** A look as a delivery may use it while the computer's session is ending or omher quits (app/sessionEnd.ts): the
+ *  terminal's program is about to be stopped, so it reads as not taking input. A prompt still waiting is held
+ *  ("closed") and one already pasted is never submitted; nothing is typed into a program that is being torn down. */
+export function lookWhileEnding(look: Look | null, ending: boolean): Look | null {
+  return look && ending ? { ...look, running: false } : look;
+}
+
 /** A request bound to `a` was raised for another program than `b` runs now. */
 export function changed(a: Front, b: Front): boolean {
   if (a.agent !== b.agent) return true;

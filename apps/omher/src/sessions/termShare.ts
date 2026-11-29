@@ -24,7 +24,8 @@ import { pickTitle } from "./titles";
 import { termLinkState } from "../chat/parts/TermLinkChip";
 import { agentStateOf, needsYou, type WaitKind } from "./agentState";
 import { t } from "../i18n";
-import { cleanPrompt, createDeliverer, type DeliverIo, type DeliverState, type Front } from "./termDeliver";
+import { cleanPrompt, createDeliverer, lookWhileEnding, type DeliverIo, type DeliverState, type Front } from "./termDeliver";
+import { sessionEnding } from "../app/sessionEnd";
 
 /** What the shell writes for one session (term_share.rs `Status`). */
 export interface ShareStatus {
@@ -208,7 +209,8 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
   /** The deliveries of allowed prompts (termDeliver.ts), through the terminal of sessions.ts. */
   const deliver = createDeliverer(
     {
-      look: (id) => sessions().deliverLook(id),
+      // no delivery while the session ends: the program is about to be stopped (sessionEnd.ts)
+      look: (id) => lookWhileEnding(sessions().deliverLook(id), sessionEnding()),
       paste: (id, prompt) => sessions().typeAllowed(id, "paste", cleanPrompt(prompt)),
       enter: async (id) => (await sessions().typeAllowed(id, "enter")) !== null,
       release: (id) => void sessions().typeAllowed(id, "release"),

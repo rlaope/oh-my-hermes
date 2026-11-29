@@ -21,8 +21,7 @@ import {
   type DeliverState,
   type Front,
   type Look,
-  type ScreenLook,
-} from "./termDeliver";
+  type ScreenLook, lookWhileEnding } from "./termDeliver";
 
 const NOW = 1_000_000;
 const CLAUDE: Front = { agent: "claude", conv: "c-1", run: 1 };
@@ -392,5 +391,23 @@ describe("createDeliverer", () => {
     x.st.gone = true;
     await x.c.run(LOOK_MS);
     expect(x.last("a")).toEqual({ phase: "done", outcome: "refused", why: "gone" });
+  });
+});
+
+describe("a delivery while the session ends", () => {
+  const bound = { agent: "claude", run: 1 };
+  it("holds a waiting prompt as closed and never submits a pasted one", () => {
+    const ready = look({ front: bound });
+    expect(check(ready, bound, "run the tests", { now: 10_000, taking: false, force: false })).toBeNull();
+    const ending = lookWhileEnding(ready, true)!;
+    expect(check(ending, bound, "run the tests", { now: 10_000, taking: false, force: false })).toEqual({ hold: "closed" });
+    // Send now does not get past it either
+    expect(check(ending, bound, "run the tests", { now: 10_000, taking: false, force: true })).toEqual({ hold: "closed" });
+    expect(commitStep(ending, bound, "run the tests", ending.rev, 200)).toBe("closed");
+  });
+  it("leaves a look alone when nothing is ending, and a gone terminal gone", () => {
+    const ready = look({ front: bound });
+    expect(lookWhileEnding(ready, false)).toBe(ready);
+    expect(lookWhileEnding(null, true)).toBeNull();
   });
 });
