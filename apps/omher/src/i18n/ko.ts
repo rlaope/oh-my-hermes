@@ -2449,6 +2449,8 @@ export const ko: Record<Key, string> = {
   "report.line.mode": "이 컴퓨터 또는 서버",
   "report.line.clis": "omher가 찾은 CLI",
   "report.line.trace": "입력 기록 (항목 {n}개)",
+  "report.traceNote": "입력한 키 묶음마다 키가 몇 개였는지(비밀번호라면 그 길이)는 보이지만, 어떤 키였는지는 보이지 않아요.",
+  "report.copyFailed": "복사하지 못했어요. 시스템이 클립보드를 허용하지 않았어요.",
   "report.text": "주소에 들어갈 내용",
   "report.go": "브라우저에서 열기",
   "report.copy": "복사",

@@ -2449,6 +2449,8 @@ export const ja: Record<Key, string> = {
   "report.line.mode": "このコンピュータかサーバーか",
   "report.line.clis": "omher が見つけた CLI",
   "report.line.trace": "入力の記録（{n} 件）",
+  "report.traceNote": "入力したひと続きのキーごとにキーの数（パスワードならその長さ）は分かりますが、どのキーかは分かりません。",
+  "report.copyFailed": "コピーできませんでした。システムがクリップボードを許可しませんでした。",
   "report.text": "アドレスに入るテキスト",
   "report.go": "ブラウザで開く",
   "report.copy": "コピー",

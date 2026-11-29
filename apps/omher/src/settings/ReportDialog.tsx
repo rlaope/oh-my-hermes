@@ -15,6 +15,7 @@ import { useServerMode } from "../app/remote";
 import { getSessions } from "../sessions/sessions";
 import { traceLines } from "../sessions/inputTrace";
 import { openExternal } from "../lib/openExternal";
+import { isTopDialog } from "../lib/topDialog";
 import { updateHost } from "../sidebar/updater";
 import { reportBody, reportLines, reportUrl, type ReportLineId, type ReportSource } from "./report";
 
@@ -120,23 +121,27 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
   const copy = () =>
     void navigator.clipboard.writeText(body).then(
       () => setCopied(true),
-      (e) => setErr(String(e)),
+      () => setErr(t("report.copyFailed")),
     );
   const go = () =>
     void openExternal(url).then(onClose, (e) => setErr(t("report.failed", { error: e instanceof Error ? e.message : String(e) })));
 
   const box = useRef<HTMLDivElement>(null);
-  const primary = useRef<HTMLButtonElement>(null);
+  // the keyboard starts on Cancel: Enter right after opening opens nothing
+  const first = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    primary.current?.focus();
+    first.current?.focus();
   }, []);
   const cancel = useRef(onClose);
   cancel.current = onClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // another dialog over this one has the keys (isTopDialog)
+      if ((e.key !== "Escape" && e.key !== "Tab") || !isTopDialog(box.current)) return;
+      // the key is this dialog's: no dialog under it acts on it too
+      e.stopImmediatePropagation();
       if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
         cancel.current();
         return;
       }
@@ -153,34 +158,39 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
         els[0]!.focus();
       }
     };
-    // capture: ahead of the app's own Esc and any popover under the veil
-    document.addEventListener("keydown", onKey, true);
-    return () => document.removeEventListener("keydown", onKey, true);
+    // the window's capture: ahead of the app's own Esc, any popover under the veil and any dialog under this one
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   const rows: { id: ReportLineId; text: string }[] = [...lines, ...(trace.length ? [{ id: "trace" as const, text: "" }] : [])];
   return createPortal(
     <div className="upd-veil" data-testid="report-veil" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-      <div ref={box} className="upd-dlg rp-dlg" role="dialog" aria-modal="true" aria-labelledby="rp-dlg-t" aria-describedby="rp-dlg-b" data-testid="report-dialog">
-        <h2 id="rp-dlg-t" className="upd-dlg-t">
+      <div ref={box} className="upd-dlg rep-dlg" role="dialog" aria-modal="true" aria-labelledby="rep-dlg-t" aria-describedby="rep-dlg-b" data-testid="report-dialog">
+        <h2 id="rep-dlg-t" className="upd-dlg-t">
           {t("report.title")}
         </h2>
-        <div id="rp-dlg-b" className="upd-dlg-b">
+        <div id="rep-dlg-b" className="upd-dlg-b">
           <p>{t("report.intro")}</p>
         </div>
-        <ul className="rp-lines">
+        <ul className="rep-lines">
           {rows.map((l) => (
             <li key={l.id}>
               <label>
                 <input type="checkbox" checked={ticked.has(l.id)} onChange={() => toggle(l.id)} data-testid={`report-line-${l.id}`} />
-                <span className="rp-k">{l.id === "trace" ? t("report.line.trace", { n: trace.length }) : t(LABEL[l.id])}</span>
-                {l.text && <span className="rp-v">{l.text}</span>}
+                <span className="rep-k">{l.id === "trace" ? t("report.line.trace", { n: trace.length }) : t(LABEL[l.id])}</span>
+                {l.text && <span className="rep-v">{l.text}</span>}
+                {l.id === "trace" && (
+                  <span className="rep-v rep-note" data-testid="report-trace-note">
+                    {t("report.traceNote")}
+                  </span>
+                )}
               </label>
             </li>
           ))}
         </ul>
-        <div className="rp-text-k">{t("report.text")}</div>
-        <pre className="rp-text" data-testid="report-body" tabIndex={0}>
+        <div className="rep-text-k">{t("report.text")}</div>
+        <pre className="rep-text" data-testid="report-body" tabIndex={0}>
           {body}
         </pre>
         {err && (
@@ -189,13 +199,13 @@ export function ReportDialog({ onClose }: { onClose: () => void }) {
           </p>
         )}
         <div className="upd-dlg-f">
-          <button type="button" className="upd-dlg-btn" onClick={onClose} data-testid="report-cancel">
+          <button ref={first} type="button" className="upd-dlg-btn" onClick={onClose} data-testid="report-cancel">
             {t("report.cancel")}
           </button>
           <button type="button" className="upd-dlg-btn" onClick={copy} data-testid="report-copy">
             {copied ? t("report.copied") : t("report.copy")}
           </button>
-          <button ref={primary} type="button" className="upd-dlg-btn primary" onClick={go} data-testid="report-go">
+          <button type="button" className="upd-dlg-btn primary" onClick={go} data-testid="report-go">
             {t("report.go")}
           </button>
         </div>

@@ -2011,7 +2011,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             tt.rev++;
             tt.draftKey = leavesDraft(d);
           }
-          void writePty(tt.io, tt.hostId, d, traceOf(id, passiveReport(d) ? "report" : keyOrPaste())).catch(() => undefined);
+          void writePty(tt.io, tt.hostId, d, traceOf(id, () => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
           // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
           if (d === "\r") termActs.patch(id, { enterAt: Date.now() }, true);
         });
@@ -2145,10 +2145,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     };
   };
 
-  /** The input trace's facts about session `id`'s terminal (inputTrace.ts): its row's kind and its program's name. */
-  const traceOf = (id: string, by: Writer): TraceMeta => {
+  /** The input trace's facts about session `id`'s terminal (inputTrace.ts): its row's kind, its program's name and who
+   *  wrote, as a function `writePty` calls only while the trace is on (off, a key costs a flag check). */
+  const traceOf = (id: string, by: Writer | (() => Writer)) => (): TraceMeta => {
     const r = rec(id);
-    return { row: r && isShell(r.agent) ? "shell" : "agent", program: (r && termMarkAgent(r)) ?? "shell", by };
+    return { row: r && isShell(r.agent) ? "shell" : "agent", program: (r && termMarkAgent(r)) ?? "shell", by: typeof by === "function" ? by() : by };
   };
 
   /** Type text at session `id`'s terminal prompt, as if the person had (a dropped file's path). */

@@ -2449,6 +2449,8 @@ export const zh: Record<Key, string> = {
   "report.line.mode": "本机还是服务器",
   "report.line.clis": "omher 找到的 CLI",
   "report.line.trace": "输入记录（{n} 条）",
+  "report.traceNote": "会显示每段连续输入有几个按键（密码则是其长度），但不会显示是哪些按键。",
+  "report.copyFailed": "无法复制：系统不允许使用剪贴板。",
   "report.text": "写入地址的文字",
   "report.go": "在浏览器中打开",
   "report.copy": "复制",

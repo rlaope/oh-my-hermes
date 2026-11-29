@@ -4,17 +4,23 @@
 //
 // Every write to a terminal's program, a TERMINALS row's or a bottom-panel shell's, goes through `writePty` (the one
 // place: inputTrace.test.ts lists every writer in the source and fails on one that bypasses it). While the trace is
-// on, each write leaves one entry: when, the row's kind (`agent`, `shell`, `panel`), its program by omher's allow-list
+// on, each write leaves one entry: when (to the second), the row's kind (`agent`, `shell`, `panel`), its program by omher's allow-list
 // name (`shell` otherwise, `custom` for an agent the person added), who wrote (the person's key, a paste, the
 // terminal's own report, a bot prompt's delivery, a card's answer, a restore line, a held-key replay, a dropped
 // file's path), the byte count and the kind of the bytes (text, Enter, an arrow, Esc, a control key, a bracketed
-// paste, another escape sequence). Never the bytes and never any text: a password is typed too. The last TRACE_MAX
+// paste, another escape sequence). Never the bytes and never any text: a password is typed too. For the same reason
+// a run of the person's plain-text keys in one row (nothing else between them) is one entry, `key 9B text×9`, with the
+// first key's time: the trace shows how many keys a run had, never their timing or which keys. The last TRACE_MAX
 // entries are kept, nothing is written to disk and nothing is sent; Copy trace puts them on the clipboard as plain
 // lines, and Report a problem offers them, unticked.
 //
+// Off, the trace costs a keystroke one flag check: the writer's facts are a function `writePty` calls only while it is
+// on. On, it never costs one: a trace that fails records nothing and the write goes on.
+//
 // Sizes and the line's shape follow kasaterm's input trace (2rami/kasaterm, MIT: a ring in memory, a local
-// time-of-day with milliseconds, counts and kinds instead of text); its 4000 entries are cut to 500 here, since omher
-// keeps writers, not every step of a key, and it is always on there and off by default here. Code written fresh.
+// time-of-day, counts and kinds instead of text); its 4000 entries are cut to 500 here, since omher keeps writers,
+// not every step of a key, and it is always on there and off by default here. kasaterm stamps milliseconds; seconds
+// here, with typed runs merged, so a password's rhythm is not kept. Code written fresh.
 import { REPORT_CLIS } from "../settings/report";
 
 /** The entries kept: the newest ones. */
@@ -28,7 +34,7 @@ export type Writer = "key" | "paste" | "report" | "prompt" | "answer" | "restore
 export type RowKind = "agent" | "shell" | "panel";
 export type TraceMeta = { row: RowKind; program: string; by: Writer };
 
-type Entry = { at: number; row: RowKind; program: string; by: Writer; bytes: number; kind: string };
+type Entry = { at: number; row: RowKind; program: string; by: Writer; bytes: number; kind: string; keys: number };
 
 export type TraceState = {
   on: boolean;
@@ -135,13 +141,28 @@ export function byteKinds(d: string): string {
 const enc = new TextEncoder();
 
 /** Record one write, when the trace is on. Only the facts above are kept; `data` is measured and classified, never
- *  stored. */
-export function record(meta: TraceMeta, data: string, now = Date.now()): void {
+ *  stored. A plain-text key right after a run of them in the same row and program joins that run. Nothing here may
+ *  stop a write: any failure records nothing. */
+export function record(meta: () => TraceMeta, data: string, now = Date.now()): void {
   if (!state.on) return;
-  if (state.until !== null && now >= state.until) return expire();
-  entries.push({ at: now, row: meta.row, program: traceProgram(meta.program), by: meta.by, bytes: enc.encode(data).length, kind: byteKinds(data) });
-  if (entries.length > TRACE_MAX) entries = entries.slice(entries.length - TRACE_MAX);
-  set({});
+  try {
+    if (state.until !== null && now >= state.until) return expire();
+    const m = meta();
+    const program = traceProgram(m.program);
+    const bytes = enc.encode(data).length;
+    const kind = byteKinds(data);
+    const last = entries[entries.length - 1];
+    if (m.by === "key" && kind === "text" && last && last.by === "key" && last.kind === "text" && last.row === m.row && last.program === program) {
+      last.bytes += bytes;
+      last.keys += 1;
+      return set({});
+    }
+    entries.push({ at: now, row: m.row, program, by: m.by, bytes, kind, keys: 1 });
+    if (entries.length > TRACE_MAX) entries = entries.slice(entries.length - TRACE_MAX);
+    set({});
+  } catch {
+    // the trace never costs a keystroke
+  }
 }
 
 /** Pastes from Cmd/Ctrl+V, the Edit menu and the right-click menu reach xterm's onData from inside `fn` (paste-guard.ts):
@@ -158,18 +179,21 @@ export function asPaste(fn: () => void): void {
 /** The person's own input from xterm's onData: a paste while `asPaste` runs, otherwise a key. */
 export const keyOrPaste = (): Writer => (pasting > 0 ? "paste" : "key");
 
-/** The one way to write to a terminal's program: records the write (when the trace is on), then writes. */
-export function writePty<I>(io: { write(id: I, data: string): Promise<void> }, id: I, data: string, meta: TraceMeta): Promise<void> {
-  record(meta, data);
+/** The one way to write to a terminal's program: records the write (only while the trace is on: `meta` is called
+ *  then and only then), then writes. */
+export function writePty<I>(io: { write(id: I, data: string): Promise<void> }, id: I, data: string, meta: () => TraceMeta): Promise<void> {
+  if (state.on) record(meta, data);
   return io.write(id, data);
 }
 
 const two = (n: number) => String(n).padStart(2, "0");
-/** The trace as plain lines, oldest first: `HH:MM:SS.mmm <row> <program> <who> <bytes>B <kinds>`. */
+/** The trace as plain lines, oldest first: `HH:MM:SS <row> <program> <who> <bytes>B <kinds>`, a run of typed keys as
+ *  `text×<keys>`. */
 export function traceLines(): string[] {
   return entries.map((e) => {
     const d = new Date(e.at);
-    return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())}.${String(d.getMilliseconds()).padStart(3, "0")} ${e.row} ${e.program} ${e.by} ${e.bytes}B ${e.kind}`;
+    const kind = e.keys > 1 ? `${e.kind}×${e.keys}` : e.kind;
+    return `${two(d.getHours())}:${two(d.getMinutes())}:${two(d.getSeconds())} ${e.row} ${e.program} ${e.by} ${e.bytes}B ${kind}`;
   });
 }
 

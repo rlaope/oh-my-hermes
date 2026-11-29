@@ -1381,41 +1381,44 @@ a.bp-row:hover {
   background: var(--raise2);
 }
 
-/* Report a problem (ReportDialog.tsx): the update confirm's card, wider, with a checkbox per line and the exact text */
-.rp-dlg {
+/* Report a problem (ReportDialog.tsx): the update confirm's card, wider, with a checkbox per line and the exact text
+   (two classes: ahead of `.upd-dlg`'s own width whichever stylesheet loads last) */
+.upd-dlg.rep-dlg {
   width: min(560px, calc(100vw - 48px));
   max-height: calc(100vh - 48px);
   display: flex;
   flex-direction: column;
 }
-.rp-lines {
+.rep-lines {
   margin: 4px 0 10px;
   padding: 0;
   list-style: none;
 }
-.rp-lines label {
+.rep-lines label {
   display: flex;
+  flex-wrap: wrap;
   align-items: baseline;
   gap: 8px;
   padding: 3px 0;
 }
-.rp-lines .rp-k {
+.rep-lines .rep-k {
   flex: none;
   color: var(--ink);
 }
-.rp-lines .rp-v {
+.rep-lines .rep-v {
+  flex: 1 1 0;
   min-width: 0;
   color: var(--muted);
   font-family: var(--mono);
   font-size: 11.5px;
   overflow-wrap: anywhere;
 }
-.rp-text-k {
+.rep-text-k {
   margin-bottom: 4px;
   color: var(--muted);
   font-size: 11.5px;
 }
-.rp-text {
+.rep-text {
   flex: 1 1 auto;
   min-height: 72px;
   max-height: 220px;
@@ -1434,4 +1437,11 @@ a.bp-row:hover {
 .st-trace {
   flex-wrap: wrap;
   justify-content: flex-end;
+}
+/* the trace's note sits on its own line under the checkbox's label */
+.rep-lines .rep-note {
+  flex-basis: 100%;
+  padding-left: 21px;
+  font-family: inherit;
+  font-size: 11px;
 }
