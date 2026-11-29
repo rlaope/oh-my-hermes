@@ -649,6 +649,13 @@ RULES = (
     " row's history and files go; Start fresh brings none back and keeps their history and files for the undo window"
     " closing a row has (rule 11), during which Undo asks again; Decide later (Esc) restores and removes nothing, and the"
     " question waits in Needs you and at the next start until it is answered.",
+    # rule 30 with rule 58's answer: what is open now
+    "A conversation open now is marked Running with where it runs: in a TERMINALS row of omher, which picking it opens"
+    " instead of starting a second CLI on the same id, or, for Claude Code only, in another terminal on this computer"
+    " when Claude Code's own list held it at the shell's last read of that list (rule 58's answer, used for at most 16"
+    " seconds; nothing is run for the mark, and with no answer nothing is said), where picking it does nothing,",
+    "Rule 30's list of past conversations also reads which conversation ids that last answer held, from the shell's"
+    " memory of it, to mark one open in another terminal; it runs nothing for that.",
     "omher holds one OS assertion against idle system sleep: `PreventUserIdleSystemSleep` on macOS, `ES_SYSTEM_REQUIRED`"
     " on Windows, nothing on Linux.",
     "It never prevents lid-close sleep or display sleep, needs no privilege, and the page sends edges only.",
@@ -2922,6 +2929,14 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn("memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner).running.remove(home);", state)
         lib = self._read("src-tauri", "src", "lib.rs")
         self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
+        # rule 30's running mark: the last answer's ids from the memo (at most LIST_KEEP * 4, 16 s), nothing run
+        listed = state.split("pub fn listed_now()", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("at.elapsed() < LIST_KEEP * 4", listed)
+        for runs in ("list_for(", "list_with(", "run_list(", "launch_for("):
+            self.assertNotIn(runs, listed, runs)
+        self.assertIn("past_chats::mark_running(&mut rows, agent_state::listed_now().as_ref());", lib)
+        past = self._read("src-tauri", "src", "past_chats.rs").split("#[cfg(test)]", 1)[0]
+        self.assertIn('for r in rows.iter_mut().filter(|r| r.agent == "claude") {', past)
         # the status file's wait kind is one of two words, and only with `waiting`
         share = self._read("src-tauri", "src", "term_share.rs").split("#[cfg(test)]", 1)[0]
         self.assertIn('pub const WAITS: [&str; 2] = ["permission", "question"];', share)

@@ -571,6 +571,18 @@ fn list_with(home: &Path, run: impl FnOnce() -> Option<Vec<Listed>>) -> Option<A
     got
 }
 
+/// The conversations Claude Code's own list held at its last answer, in every Claude home a row asked for, when that
+/// answer is at most `LIST_KEEP * 4` old (as long as the memo keeps it); `None` when there is none. It reads the memo
+/// only: nothing is run for it (rule 30's list marks what is open now with it).
+pub fn listed_now() -> Option<std::collections::HashSet<String>> {
+    let m = memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let fresh: Vec<&Arc<Vec<Listed>>> = m.lists.values().filter(|(at, _)| at.elapsed() < LIST_KEEP * 4).filter_map(|(_, got)| got.as_ref()).collect();
+    if fresh.is_empty() {
+        return None;
+    }
+    Some(fresh.iter().flat_map(|l| l.iter().map(|x| x.session_id.clone())).collect())
+}
+
 /// The tail of `agent`'s conversation `id` in `home`, read again only when the file's size or mtime changed.
 fn tail_for(home: &Path, agent: &str, id: &str) -> Option<Tail> {
     let key = (home.to_path_buf(), format!("{agent}:{}", id.to_ascii_lowercase()));
@@ -930,6 +942,22 @@ mod tests {
             Some(Vec::new())
         }).map(|l| l.len()), Some(0));
         assert!(ran, "the next ask ran the list again");
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    /// Rule 30's running mark takes the last answer and runs nothing: a conversation in a fresh answer is listed.
+    #[test]
+    fn the_last_answer_names_what_is_open_now_and_asking_runs_nothing() {
+        let home = scratch("listed-now");
+        let id = "0f0f0f0f-1111-4222-8333-444444444444";
+        list_with(&home, || Some(vec![Listed { session_id: id.into(), pid: Some(7), status: "idle", waiting_for: None }]));
+        assert!(listed_now().is_some_and(|ids| ids.contains(id)));
+        let src = include_str!("agent_state.rs").replace("\r\n", "\n");
+        let body = &src[src.find("pub fn listed_now()").unwrap()..];
+        let body = &body[..body.find("\n}\n").unwrap()];
+        for runs in ["list_for(", "list_with(", "run_list(", "launch_for("] {
+            assert!(!body.contains(runs), "{runs}");
+        }
         let _ = std::fs::remove_dir_all(&home);
     }
 

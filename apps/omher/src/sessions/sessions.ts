@@ -58,6 +58,7 @@ import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./age
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
+import { ownsPast, shellOnPast } from "./pastRunning";
 import { sessionEnding } from "../app/sessionEnd";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { modesOf, steersOf } from "./controls";
@@ -1242,8 +1243,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * draft), so no chat-view row can hold a live CLI on that id.
    */
   const continuePast = (chat: PastChat): string | null => {
-    const ownRow = (r: SessionRec) => r.agent === chat.agent && r.agentSession === chat.id && isTerminalRec(state.agents, r);
-    const shellOn = (r: SessionRec) => isShell(r.agent) && r.fgAgent === chat.agent && r.fgSession === chat.id;
+    const ownRow = (r: SessionRec) => ownsPast(r, chat, state.agents);
+    const shellOn = (r: SessionRec) => shellOnPast(r, chat);
     const held = [...heldRecs.values()].find((r) => ownRow(r) || shellOn(r));
     if (held && undoClose(held.id)) return held.id;
     const own = state.list.find(ownRow);

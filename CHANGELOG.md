@@ -19,6 +19,14 @@ All notable changes will be documented here.
   card, and a clean quit restores as before. Idea from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/run_mark.rs`, `apps/omher/src/app/restoreAsk.ts`)
 
+- **omher: Continue a conversation marks what is running now.** In the TERMINALS + menu's list of past
+  conversations, one open right now reads "Running" with where it runs: in a TERMINALS row of this omher (picking it
+  opens that row, as before), or, for Claude Code, in another terminal on this computer, as Claude Code's own list of
+  its sessions said at omher's last read of it. That read is the one rows already make (`claude agents --json`);
+  nothing new is run for the mark, and with no recent answer nothing is said. A conversation running elsewhere cannot
+  be picked, since it cannot be open twice. (`docs/OMHER-BOUNDARY.md` rules 30 and 58;
+  `apps/omher/src/sessions/pastRunning.ts`)
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow
