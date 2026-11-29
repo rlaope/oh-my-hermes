@@ -7,11 +7,18 @@
 import { expect, test, type Page } from "@playwright/test";
 import { mock, openApp } from "./term-find-helpers";
 
-type Facts = { status?: "busy" | "waiting" | "idle" | null; waitingFor?: string | null; tail?: { turn?: string | null; error?: { kind: string; text: string } | null; question?: boolean; model?: string | null; changedAt: number } | null };
+type Facts = {
+  status?: "busy" | "waiting" | "idle" | null;
+  waitingFor?: string | null;
+  listAt?: number | null;
+  tail?: { turn?: string | null; error?: { kind: string; text: string } | null; question?: boolean; model?: string | null; changedAt: number } | null;
+  hook?: { event: string; at: number; tool?: string } | null;
+};
 type W = {
   __omherSessions: { startTerminal(agent: string, cwd?: string): string | null; ptyOf(id: string): number | null; getState(): { list: { id: string; model?: string; linkId?: string }[] } };
   __omherMockAgentFacts?: Record<number, Facts>;
-  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean }[][];
+  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean; hooks?: boolean }[][];
+  __omherSessionCalls?: { op: string; agent?: string; hooks?: boolean }[];
   __omherShareFiles?: Record<string, { state: string; wait?: string }>;
   __omherBadge?: number;
 };
@@ -111,4 +118,47 @@ test("a Codex row's open question is a question in Needs you", async ({ page }) 
   // Codex has no list: the page never asks for one
   const asks = await page.evaluate(() => (window as unknown as W).__omherAgentStateAsks!.flat().filter((a) => a.agent === "codex"));
   expect(asks.every((a) => !a.list)).toBe(true);
+});
+
+test("Claude Code's own hooks (rule 66): a new approval shows at once, a newer reading wins, and Settings › Terminal turns them off", async ({ page }) => {
+  await openApp(page);
+  const a = await claudeRow(page, "/home/you/code/web-app");
+  // a Claude Code omher starts is started with the hooks switch on (the shell adds the hooks; the mock logs the flag)
+  const starts = await page.evaluate(() => ((window as unknown as W).__omherSessionCalls ?? []).filter((c) => c.op === "start"));
+  expect(starts.at(-1)).toMatchObject({ agent: "claude", hooks: true });
+  // the page asks for the row's hook record
+  await expect.poll(() => page.evaluate((p) => (window as unknown as W).__omherAgentStateAsks?.at(-1)?.find((x) => x.pty === p)?.hooks, a.pty), POLL).toBe(true);
+
+  // the list (3 s old) still says busy and the transcript has not moved; the approval opened since: needs you now
+  const now = await page.evaluate(() => Date.now());
+  await tell(page, a.pty, { status: "busy", listAt: now - 3_000, tail: { turn: "open", changedAt: now - 2_000 }, hook: { event: "permission", at: -1, tool: "Bash" } });
+  await expect(row(page, a.id)).toHaveAttribute("data-agent-state", "waiting", POLL);
+  await expect(row(page, a.id)).toHaveAttribute("data-wait", "permission");
+  await expect(page.getByTestId("needs-strip")).toBeVisible();
+
+  // the transcript moved after it (the approval was answered): the newer reading decides, the ask leaves
+  await tell(page, a.pty, { status: "busy", listAt: Date.now() + 1_000, tail: { turn: "open", changedAt: Date.now() + 1_000 }, hook: { event: "permission", at: now } });
+  await expect(row(page, a.id)).toHaveAttribute("data-agent-state", "working", POLL);
+  await expect(page.getByTestId("needs-strip")).toHaveCount(0);
+
+  // the turn finished: done at once, though the transcript changed just now (rule 58 alone would wait 5 s)
+  await tell(page, a.pty, { status: "idle", listAt: -1, tail: { turn: "done", changedAt: -1 }, hook: { event: "stop", at: -1 } });
+  await expect(row(page, a.id)).toHaveAttribute("data-agent-state", "done", POLL);
+
+  // switched off in Settings › Terminal (found by search): no record is asked for, and the other sources decide
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-search").fill("approval boundary");
+  await page.getByTestId("settings-result").filter({ hasText: "Claude Code hooks" }).click();
+  const sw = page.getByTestId("term-claude-hooks");
+  await expect(sw.getByRole("radio", { name: "On" })).toHaveAttribute("aria-checked", "true");
+  await sw.getByRole("radio", { name: "Off" }).click();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await tell(page, a.pty, { status: "busy", listAt: Date.now() - 3_000, tail: { turn: "open", changedAt: Date.now() - 2_000 }, hook: { event: "permission", at: -1 } });
+  await expect(row(page, a.id)).toHaveAttribute("data-agent-state", "working", POLL);
+  await expect.poll(() => page.evaluate((p) => (window as unknown as W).__omherAgentStateAsks?.at(-1)?.find((x) => x.pty === p)?.hooks, a.pty), POLL).toBeUndefined();
+  await expect(page.getByTestId("needs-strip")).toHaveCount(0);
+  // a Claude Code started now gets no hooks
+  await claudeRow(page, "/home/you/code/api-server");
+  const after = await page.evaluate(() => ((window as unknown as W).__omherSessionCalls ?? []).filter((c) => c.op === "start"));
+  expect(after.at(-1)!.hooks).toBeUndefined();
 });

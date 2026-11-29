@@ -330,6 +330,9 @@ export function TerminalPage() {
         <Row title={t("term.overlapWarn")} hints={[t("term.overlapWarnHint")]} testId="term-overlap-row">
           <Seg small label={t("term.overlapWarn")} value={term.overlapWarn ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ overlapWarn: v === "on" })} testId="term-overlap" />
         </Row>
+        <Row title={t("term.claudeHooks")} hints={[t("term.claudeHooksHint")]} testId="term-claude-hooks-row">
+          <Seg small label={t("term.claudeHooks")} value={term.claudeHooks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ claudeHooks: v === "on" })} testId="term-claude-hooks" />
+        </Row>
         <Row title={t("term.fileLinks")} hints={[t("term.fileLinksHint")]} testId="term-file-links-row">
           <Seg small label={t("term.fileLinks")} value={term.fileLinks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ fileLinks: v === "on" })} testId="term-file-links" />
         </Row>

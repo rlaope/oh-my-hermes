@@ -6,6 +6,7 @@ mod agent_chat;
 mod app_menu;
 mod appimage;
 mod bridge;
+mod claude_hooks;
 mod claude_usage;
 mod cpu;
 mod custom_agents;
@@ -375,7 +376,8 @@ async fn custom_agent_remove(id: String) -> Result<(), String> {
 /// conversation id the page made, `resume` a Claude Code or Codex conversation id to continue, each checked to be a
 /// UUID (`sessions::terminal_args`); `link` is an oh-my-hermes row's link id, which that terminal gets as
 /// `OMHER_TERMINAL_LINK` (`sessions::terminal_env`: `omh` only, 10 lowercase base32 characters); `account` is the
-/// account a session restarted after an app restart ran with (checked by `accounts::session_env_for`). Terminal output
+/// account a session restarted after an app restart ran with (checked by `accounts::session_env_for`); `hooks` is
+/// Settings › Terminal "Claude Code hooks" (rule 66: only a true adds them, `claude_hooks::with_hooks`). Terminal output
 /// goes to `on_data` as raw bytes, the exit code (null after a signal) once to `on_exit`.
 #[tauri::command]
 async fn session_start(
@@ -387,6 +389,7 @@ async fn session_start(
     resume: Option<String>,
     link: Option<String>,
     account: Option<String>,
+    hooks: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -401,7 +404,7 @@ async fn session_start(
         // again after a restart, the one it ran with): its home variable, or nothing ("This computer").
         // chat_start passes the same.
         let account_env = user_home().map(|h| accounts::session_env_for(&h, &agent, account.as_deref())).unwrap_or_default();
-        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, cols, rows, move |ev| match ev {
+        sessions.start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref(), &account_env, hooks == Some(true), cols, rows, move |ev| match ev {
             Output::Data(b) => {
                 let _ = on_data.send(InvokeResponseBody::Raw(b));
             }
@@ -1305,6 +1308,16 @@ pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
         return None;
     }
     Some(claude_usage::relay_main(args))
+}
+
+/// `omher --claude-hook-relay` (a TERMINALS Claude Code's hooks, `claude_hooks.rs`, rule 66): keeps the event's name,
+/// the conversation id, a permission request's tool name and the time, prints nothing and exits 0. No app start-up
+/// happens.
+pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
+    if args.get(1)?.to_str()? != claude_hooks::HOOK_FLAG {
+        return None;
+    }
+    Some(claude_hooks::relay_main())
 }
 
 pub fn run() {

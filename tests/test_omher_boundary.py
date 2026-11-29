@@ -469,10 +469,11 @@ RULES = (
     "an older reading changes nothing,",
     "on macOS and on Linux outside an AppImage, a TERMINALS Claude Code whose person already has a status line of their"
     " own when it starts (resolved exactly as the relay resolves it, below) starts with `--settings` holding only a"
-    " `statusLine` whose command is omher's own binary as a relay (`omher --statusline-relay <account>`),",
-    "A person with no status line of their own gets no `--settings` and no relay, because Claude Code keeps a row for any"
-    " configured status line, even an empty one, and nothing on screen may change; their percentages come from chats"
-    " only.",
+    " `statusLine` (and rule 66's `hooks`) whose command is omher's own binary as a relay (`omher --statusline-relay"
+    " <account>`),",
+    "A person with no status line of their own gets no `--settings` (except as rule 66 says) and no relay, because Claude"
+    " Code keeps a row for any configured status line, even an empty one, and nothing on screen may change; their"
+    " percentages come from chats only.",
     "(a non-negative integer, a number of at least 1, a boolean; anything else is dropped).",
     "On Windows and inside an AppImage omher adds no `--settings` and no relay,",
     "The relay records the input's `rate_limits` (nothing for an account name omher does not give, never under another"
@@ -486,8 +487,10 @@ RULES = (
     "A chat (`claude -p`) session has no status line and gets no relay. The relay starts none of the app, sends nothing"
     " anywhere and reads no token.",
     "On macOS and on Linux outside an AppImage, a TERMINALS Claude Code whose person has a status line of their own also"
-    " gets `--settings <json>` holding one key, a `statusLine` that runs omher's status line relay (rule 17);",
-    "Without a status line of their own, and on Windows and inside an AppImage, it gets no `--settings`.",
+    " gets `--settings <json>` holding one key, a `statusLine` that runs omher's status line relay (rule 17), and with"
+    " rule 66's switch on a second one, `hooks`;",
+    "Without a status line of their own, and on Windows and inside an AppImage, it gets no `--settings`, except as rule 66"
+    " says.",
     "Accounts (Settings › Accounts) are the one exception to rules 4, 10 and 17.",
     "a local CLIProxyAPI's Claude logins are listed, read-only, from its auth file names alone",
     "omher never opens those files, never calls CLIProxyAPI or its management API, and never starts a session with, switches to or removes such a login.",
@@ -1162,6 +1165,39 @@ RULES = (
     "The mark and the entry leave when the 10 minutes pass, either row's CLI ends or the pair is dismissed.",
     "The hover's \"how long ago\" is read again every 5 seconds while the mark shows.",
     "the page then asks the shell for no paths and forgets those it held.",
+    # rule 58 and rule 66: Claude Code's own hooks, a supplement to rule 58, through the relay of rule 17 (2026-11-29)
+    "and puts no hook, script or variable into the shell or the CLI for it (rule 11 holds), except the Claude Code hooks of"
+    " rule 66.",
+    "the model name of the latest answer and the file's modification time, and, as rule 66 says, when the list answered"
+    " and the row's latest hook event.",
+    "With Settings › Terminal \"Claude Code hooks\" on (it is on by default), a TERMINALS Claude Code that omher starts"
+    " reports its own turn and approval boundaries through Claude Code's hooks, as a supplement to rule 58, never in its"
+    " place.",
+    "Only on macOS and on Linux outside an AppImage, where the status line relay of rule 17 runs (Windows and an AppImage"
+    " get nothing of this),",
+    "omher's own binary as a relay, `omher --claude-hook-relay`, with nothing else on its command line",
+    "`UserPromptSubmit` (a turn starts), `Stop` (the turn finished), `PermissionRequest` (an approval dialog opens, at"
+    " once), `Notification` for only the types `permission_prompt`, `elicitation_dialog` and `elicitation_url_dialog`",
+    "Claude Code adds hooks from `--settings` to the person's own hooks from each of their settings files instead of"
+    " replacing them",
+    "omher writes nothing into any settings file of theirs.",
+    "Every one of these hooks but `SessionEnd` is `async`, so nothing it could print decides anything",
+    "The relay always exits 0 and prints nothing, on stdout or stderr, so it never approves, denies, blocks, continues or"
+    " adds context to anything Claude Code does.",
+    "It reads only four fields of the hook's input: the conversation id (a UUID), the event's name, a permission"
+    " request's tool name and a notification's type; the prompt, the tool's input and command, every path, the"
+    " transcript and every message are skipped by the parser and never kept.",
+    "It keeps, for each conversation, only its latest event in `~/.omher/hooks/claude/<conversation id>.json` (both"
+    " folders 0700, the file 0600, written through a temporary file and a rename, never replacing a later event with an"
+    " earlier one):",
+    "A record is at most 1 KB, there are at most 256 (the oldest removed first) and none older than 24 hours:",
+    "reads it only when it is a regular file (not a link or FIFO) of this user that no other user may write, at most 1"
+    " KB, holding a known event;",
+    "only while every reading newer than it agrees:",
+    "a list whose time is unknown counts as newer.",
+    "rule 58 decides exactly as without this rule.",
+    "With the switch off, a Claude Code started after that gets no `hooks` key at all",
+    "Codex gets nothing of this:",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -1372,9 +1408,15 @@ class DocPins(unittest.TestCase):
         # 65: rule 65 (Report a problem: the new-issue address with an allow-listed body the person sees and ticks first,
         # opened by the link opener, nothing sent; the input trace: off by default, memory only, 500 entries, 30 minutes,
         # kinds and counts, never text, every terminal write through `writePty`).
+        # 66: rule 66 (a TERMINALS Claude Code's own hooks: `--settings` adds a `hooks` key running `omher
+        # --claude-hook-relay` for UserPromptSubmit, Stop, PermissionRequest, three Notification types and SessionEnd,
+        # async but SessionEnd, merged beside the person's own hooks; exit 0, nothing printed; four input fields read;
+        # the latest event per conversation in ~/.omher/hooks/claude, 0700/0600, 1 KB, 256 files, 24 hours; a supplement
+        # to rule 58 that decides only while no newer reading disagrees; macOS and Linux outside an AppImage; Settings ›
+        # Terminal turns it off).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 65, len(rules))
+        self.assertTrue(6 <= len(rules) <= 66, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -2470,13 +2512,44 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         src = ROOT / "apps" / "omher" / "src-tauri" / "src"
         sessions = (src / "sessions.rs").read_text(encoding="utf-8")
         start = sessions.split("pub fn start_agent", 1)[1].split("\n    }\n", 1)[0]
-        self.assertEqual(start.count("crate::claude_usage::terminal_args(agent_id, cwd, account_env, &crate::claude_usage::RelayHost::current())"), 1)
+        self.assertEqual(start.count("let host = crate::claude_usage::RelayHost::current();"), 1)
+        # rule 66: the hooks join the same `--settings`, and only through `with_hooks`, which adds nothing with the switch
+        # off, for another agent or where the relay does not run (the Rust tests pin each case)
+        self.assertEqual(start.count("crate::claude_hooks::with_hooks(crate::claude_usage::terminal_args(agent_id, cwd, account_env, &host), agent_id, hooks, &host)"), 1)
         relay = (src / "claude_usage.rs").read_text(encoding="utf-8")
         args = relay.split("pub fn terminal_args", 1)[1].split("\n}\n", 1)[0]
         self.assertIn('if agent_id != "claude" || !host.enabled() {', args)
         # only for a person with a status line of their own (rule 17): none means no --settings at all
         self.assertIn("let Some(user) = user_status_line(Some(cwd), &config_dir(home, account_env, host.claude_config.as_deref())) else {", args)
         self.assertIn("!self.windows && !self.appimage", relay)
+        hooks = (src / "claude_hooks.rs").read_text(encoding="utf-8")
+        with_hooks = hooks.split("pub fn with_hooks", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('if !on || agent_id != "claude" || !host.enabled() || host.home.is_none() {', with_hooks)
+        # rule 66: the page's switch is the only way in, and only a true adds them
+        lib = (src / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("&account_env, hooks == Some(true), cols, rows,", lib)
+
+    def test_the_hook_relay_reads_four_fields_prints_nothing_and_decides_nothing(self) -> None:
+        # rule 66: the relay's input is a struct of four fields (serde skips the rest unkept); it writes only under
+        # ~/.omher/hooks/claude, starts no program, prints nothing and exits 0; every hook but SessionEnd is async
+        src = ROOT / "apps" / "omher" / "src-tauri" / "src"
+        text = (src / "claude_hooks.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        prod = text.split("#[cfg(test)]\nmod tests", 1)[0]
+        code = "\n".join(l for l in prod.splitlines() if not l.lstrip().startswith("//"))
+        inp = code.split("pub struct Input {", 1)[1].split("\n}\n", 1)[0]
+        self.assertEqual(re.findall(r"pub (\w+):", inp), ["session_id", "hook_event_name", "tool_name", "notification_type"])
+        for banned in ("Command::new", "stdout()", "stderr()", "println!", "print!", "eprint", "std::process::exit"):
+            self.assertNotIn(banned, code, banned)
+        main = code.split("pub fn relay_main() -> i32 {", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("catch_unwind", main)
+        self.assertTrue(main.rstrip().endswith("0"), main)
+        self.assertIn('home.join(".omher").join("hooks").join("claude")', code)
+        self.assertIn('"async": true', code)
+        self.assertIn('json!({"type": "command", "command": command, "timeout": 1})', code)
+        self.assertIn('"SessionEnd": all(false)', code)
+        self.assertIn('pub const NOTIFY_MATCHER: &str = "permission_prompt|elicitation_dialog|elicitation_url_dialog";', code)
+        main_rs = (src / "main.rs").read_text(encoding="utf-8")
+        self.assertIn("omher_lib::claude_hook_relay(&args)", main_rs)
 
     def test_rust_spawns_only_in_bridge_and_accounts(self) -> None:
         spawns = {}
@@ -2895,8 +2968,10 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         # `app` is Tauri's handle, injected by the shell, not sent by the page: the `session-fg` event (the CLI in the
         # session's foreground) is emitted through it (2026-11-16, terminal sessions). `link` is an oh-my-hermes row's
         # link id, which only that terminal (and a Shell row's shell, through shell_start) gets as OMHER_TERMINAL_LINK
-        # (2026-11-20, sessions::terminal_env checks it)
-        self.assertEqual(params, {"app", "shell", "agent", "cwd", "session_id", "resume", "link", "account", "cols", "rows", "on_data", "on_exit"})
+        # (2026-11-20, sessions::terminal_env checks it). `hooks` is Settings › Terminal "Claude Code hooks", a boolean the
+        # shell turns into its own fixed hooks only for Claude Code (rule 66, claude_hooks::with_hooks; 2026-11-29)
+        self.assertEqual(params, {"app", "shell", "agent", "cwd", "session_id", "resume", "link", "account", "hooks", "cols", "rows", "on_data", "on_exit"})
+        self.assertIn("    hooks: Option<bool>,\n", sig.group(1))
         self.assertIn("app: AppHandle,", sig.group(1))
         body = self.lib[sig.end():].split("\n}\n", 1)[0]
         self.assertIn("start_agent(&agent, std::path::Path::new(&cwd), session_id.as_deref(), resume.as_deref(), link.as_deref()", body)
