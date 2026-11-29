@@ -28,6 +28,7 @@ import type { FitAddon } from "@xterm/addon-fit";
 import { afterOpen, bracketedPaste, CELLS_EVENT, feed, gpuComing, isParked, live, onVisible, PARKING_EVENT, type Remake } from "./term/engine";
 import { TERM_INPUT_EVENT } from "./term/paste-guard";
 import { setTermAgent } from "./term/engine-input";
+import { setTermPlace } from "./term/engine-file-links";
 import { onCwd, onProgress, onPrompt } from "./term/engine-marks";
 import { applyLook, termOptions } from "./term/look";
 import { termFontsReady } from "./term/fonts";
@@ -1966,6 +1967,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       setTermAgent(el, () => {
         const r = rec(id);
         return r && !tt.closed ? termMarkAgent(r) : null;
+      });
+      // file paths in its output (rule 59): its pty, and the folder its shell last reported, else the one it started in
+      setTermPlace(el, () => {
+        const r = rec(id);
+        return r && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;
       });
       // the person's own keys or paste reached the program (engine-input.ts, paste-guard.ts); the terminal's replies to
       // a program's queries also go out through onData and are not input

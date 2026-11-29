@@ -917,6 +917,22 @@ RULES = (
     " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
+    # rule 59: file paths in terminal output: one hovered path stat'ed, opened or only revealed on a modified click
+    "A file path printed in a terminal (a TERMINALS row or a bottom-panel terminal) can be opened by the person, and"
+    " nothing in it is ever run.",
+    "Only for the one path under the pointer, and only while the person hovers it, the page sends the shell that"
+    " terminal's pty id, the path's text and that folder (`term_path_probe`), waits at most 2 seconds, sends that"
+    " terminal no second ask while one is out, and keeps the answer 2 seconds;",
+    "the shell reads, for that one path after following its links, only whether it exists, its type and its permission"
+    " bits, and whether its volume is local (unix `statfs`; on Windows a UNC path or a remote drive is not), never its"
+    " contents, and answers open, reveal or nothing.",
+    "Nothing is a link when that terminal's foreground process tree (at most 64 processes: their executables, read as"
+    " rule 11's probe reads them, starting nothing) holds a program that reaches another computer or hides what runs"
+    " inside it",
+    "a folder, and any file that could run (an execute bit on macOS and Linux, a `.app` bundle, on Windows an extension"
+    " in `PATHEXT`, and on every system the extensions in `file_links::RUNS`:",
+    "is only shown selected in the file manager (`reveal_item_in_dir`), never opened.",
+    "A line and column are shown in the hover text and passed to nothing: omher runs no editor.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -1099,9 +1115,12 @@ class DocPins(unittest.TestCase):
         # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
         # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
         # reason, a model name and an mtime leave the shell; nothing written or sent).
+        # 59: rule 59 (a file path in a terminal's output: the one hovered path's existence, type, mode and volume read
+        # by the shell, none on a terminal whose foreground tree reaches another computer; a regular file opened with
+        # its default program on a Cmd/Ctrl+click, a folder or anything that could run only revealed; nothing run).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 58, len(rules))
+        self.assertTrue(6 <= len(rules) <= 59, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -5725,3 +5744,71 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         conf = json.loads((self.SHELL_ROOT / "tauri.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(conf["bundle"]["macOS"]["entitlements"], "Entitlements.plist")
         self.assertEqual(conf["bundle"]["macOS"]["signingIdentity"], "-")
+
+
+class TerminalFileLinks(unittest.TestCase):
+    """Rule 59: a path in a terminal's output is stat'ed only when hovered, opened with its default program only on a
+    modified click, and anything that could run, or a folder, is only revealed; nothing on a terminal that reaches
+    another computer."""
+
+    def test_the_shell_reads_only_metadata_and_runs_nothing(self) -> None:
+        links = (SHELL / "file_links.rs").read_text(encoding="utf-8").replace("\r\n", "\n")
+        code = links.split("#[cfg(test)]\nmod tests", 1)[0]
+        self.assertIn("pub const PATH_MAX: usize = 1024;", code)
+        # the one path: followed links, then its metadata and its volume; never its contents
+        self.assertIn("std::fs::canonicalize(path)", code)
+        self.assertIn("std::fs::metadata(&real)", code)
+        for bad in ("File::open", "read_to_string", "fs::read(", "OpenOptions", "Command::new", "fs::write", "remove_file", "TcpStream"):
+            self.assertNotIn(bad, code, bad)
+        # what could run, on every system, and the programs that reach another computer
+        runs = code[code.index("pub const RUNS"):]
+        runs = runs[: runs.index("];")]
+        for ext in ('"sh"', '"command"', '"desktop"', '"py"', '"exe"', '"lnk"', '"url"', '"ps1"', '"jar"', '"app"', '"msi"', '"scr"', '"reg"', '"hta"', '"cpl"'):
+            self.assertIn(ext, runs, ext)
+        away = code[code.index("pub const ELSEWHERE"):]
+        away = away[: away.index("];")]
+        for name in ('"ssh"', '"mosh"', '"et"', '"telnet"', '"docker"', '"kubectl"', '"wsl"', '"tmux"', '"screen"'):
+            self.assertIn(name, away, name)
+        # an open asks the gate, then opens a file or only reveals
+        opened = code[code.index("pub fn open_link"):]
+        opened = opened[: opened.index("\n}\n")]
+        self.assertLess(opened.index("let (real, act) = decide("), opened.index("crate::session_end::may_start()?"))
+        self.assertIn("tauri_plugin_opener::reveal_item_in_dir(&real)", opened)
+        self.assertIn("Act::Open =>", opened)
+        self.assertEqual(code.count("tauri_plugin_opener::open_path("), 1)
+        # the foreground tree is read before anything else, and a tree that reaches another computer is no link
+        decide = code[code.index("fn decide("):]
+        decide = decide[: decide.index("\n}\n")]
+        self.assertLess(decide.index("sessions.front_programs(id)?"), decide.index("resolve("))
+        self.assertIn("if reaches_elsewhere(&programs)", decide)
+        fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
+        self.assertIn("pub const FRONT_MAX: usize = 64;", fg)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        for cmd in ("term_path_probe,", "term_path_open,"):
+            self.assertEqual(lib.count(cmd), 1, cmd)
+
+    def test_the_page_asks_for_the_hovered_path_only_and_opens_on_a_modified_click(self) -> None:
+        page = (UI_SRC / "sessions" / "term" / "engine-file-links.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        code = "\n".join(line for line in page.splitlines() if not line.lstrip().startswith(("//", "*", "/**")))
+        self.assertIn('from "../../lib/fileLinks";', code)
+        self.assertIn("export const FILE_PROBE_WAIT_MS = 2000;", code)
+        self.assertIn("export const FILE_PROBE_KEEP_MS = 2000;", code)
+        self.assertIn("export const FILE_PATH_MAX = 1024;", code)
+        # asked from the hovered link only; opened only with the modifier, the setting on and a yes from the shell
+        self.assertEqual(code.count("probeFileLink("), 1)
+        self.assertIn("open: typeof openFileLink = openFileLink,", code)
+        self.assertEqual(code.count("ask(key, place, l.found.path)"), 1)
+        hover = code[code.index("hover: (e: MouseEvent) =>"):]
+        self.assertLess(hover.index("ask(key, place, l.found.path)"), hover.index("leave:"))
+        self.assertEqual(code.count("registerLinkProvider("), 1)
+        click = code[code.index("export function activateFileLink"):]
+        click = click[: click.index("\n}\n")]
+        self.assertLess(click.index("linkModifier(event, mac)"), click.index("open("))
+        self.assertLess(click.index("readTermSettings().fileLinks"), click.index("open("))
+        self.assertLess(click.index("known(key)"), click.index("open("))
+        for bad in ("invoke(", "@tauri-apps", "window.open", "fetch(", "localStorage"):
+            self.assertNotIn(bad, code, bad)
+        host = (UI_SRC / "lib" / "fileLinks.ts").read_text(encoding="utf-8")
+        self.assertEqual(sorted(re.findall(r'invoke(?:<[^>]*>)?\("(\w+)"', host)), ["term_path_open", "term_path_probe"])
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("fileLinks: true,", settings)

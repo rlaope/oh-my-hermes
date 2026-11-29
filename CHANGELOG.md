@@ -4,6 +4,19 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: file paths in a terminal open on Cmd+click.** A path a program prints in a TERMINALS row or the bottom
+  panel (`/abs/x.txt`, `~/notes/plan.md`, `src/app.ts` against the folder the shell last reported, with `:12`,
+  `:12:4`, `(12,4)` or Python's `", line 12"` after it, a quoted path with spaces) is underlined on hover once the
+  shell finds it on this computer, and Cmd+click (Ctrl+click on Windows and Linux) opens it with its default app. A
+  folder, and a file that could run (an execute bit, a script, a program, an installer, a shortcut, a `.app` bundle,
+  on Windows anything in `PATHEXT`), is only shown selected in the file manager, never opened. Only the hovered path
+  is looked up (its existence, type, permission bits and whether its volume is local, never its contents), and a
+  terminal whose foreground runs `ssh`, a container, WSL or a terminal multiplexer gets no file links, since its
+  paths are not on this computer. The line and column show in the hover text; omher runs no editor. Settings ›
+  Terminal "Open file paths" turns it off. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 59; `apps/omher/src-tauri/src/file_links.rs`,
+  `apps/omher/src/sessions/term/engine-file-links.ts`)
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow

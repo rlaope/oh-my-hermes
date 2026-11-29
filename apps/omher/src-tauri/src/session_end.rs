@@ -825,6 +825,7 @@ mod tests {
         ("bridge.rs", "launch", Site::Gated),
         ("claude_usage.rs", "run_user", Site::Allowed("the status line relay: an omher process Claude Code starts, not the app, and it holds no state that ends")),
         ("dsh_chat.rs", "command_with", Site::Gated),
+        ("file_links.rs", "open_link", Site::Gated),
         ("folder_open.rs", "open_terminal", Site::Gated),
         ("folder_open.rs", "reveal", Site::Gated),
         ("hermes_auth.rs", "open", Site::Gated),

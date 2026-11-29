@@ -12,6 +12,7 @@ mod custom_agents;
 mod disk;
 mod dsh_chat;
 mod fg;
+mod file_links;
 mod folder_open;
 mod gh_dash;
 mod gh_me;
@@ -989,6 +990,23 @@ async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Opti
     tauri::async_runtime::spawn_blocking(move || sessions.shell_in_front(id)).await.map_err(|e| e.to_string())
 }
 
+/// Whether path `path`, as terminal session `id` printed it with its shell in folder `cwd`, is a file link now, and
+/// what a click would do (`open`, `folder`, `reveal`), or null (rule 59: only for the path the person hovers; only
+/// its metadata is read).
+#[tauri::command]
+async fn term_path_probe(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<Option<file_links::Act>, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || file_links::probe(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())
+}
+
+/// The person's Cmd/Ctrl+click on a file link (rule 59): every check again, then a regular file opens with its default
+/// program and a folder or a file that could run is only shown in the file manager.
+#[tauri::command]
+async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<file_links::Act, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || file_links::open_link(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())?
+}
+
 /// The conversation the Claude Code in the foreground of TERMINALS Shell session `id` runs, for the row to continue it
 /// after a restart (rule 11): only the id, checked as a UUID, from Claude Code's own record of that running process
 /// (`<claude home>/sessions/<pid>.json`, `fg::claude_session_id`). The page sends only the session id.
@@ -1326,6 +1344,8 @@ pub fn run() {
             claude_conversation,
             agy_conversation,
             session_shell_in_front,
+            term_path_probe,
+            term_path_open,
             host_name,
             asks_badge,
             peers_list,
