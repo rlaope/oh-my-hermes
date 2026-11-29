@@ -6,12 +6,14 @@ All notable changes will be documented here.
 
 - **omher: a bot's message to another bot reads as that, in both chats.** When a bot messages a teammate by itself
   (Hermes' `message_agent`), the sender's chat shows a card under the step, "Hermes asked OMH TUI", with the message, the
-  reply it needs and how it stands (sent; not sent, with Hermes' reason; may not have been delivered; sent with no reply
-  to come; working while the teammate's turn for it runs; answered with the reply; or no answer with Hermes' outcome);
-  the reply's wake is one quiet line, not a bubble of yours holding the raw notification. Only the wake of the delivery
+  reply it needs and how it stands (sent; not sent, with Hermes' reason; may not have been delivered; sent to only some
+  of the bots it was meant for; sent with no reply to come; working while the teammate's turn for it runs; answered
+  with the reply; or no answer, with Hermes' reason, and never "came back" for a delivery whose process failed or was
+  stopped); the reply's wake is one quiet line, not a bubble of yours holding the raw notification. Only the wake of the delivery
   process Hermes named for that send counts as its reply, so another background command cannot pose as one. The
-  teammate's chat shows the message as from the sending bot, with its face and name when Hermes' own delivery record
-  says which bot of this computer sent it. Any other background process that finished, or a batch of them, is one quiet
+  teammate's chat shows the message as from the sending bot, with its face and an Open link only when Hermes' own
+  delivery record names a bot of this computer and that bot's own Bot Chat acked that very delivery to it; otherwise
+  with the name Hermes wrote. Any other background process that finished, or a batch of them, is one quiet
   line of how many ended and failed. Live and when a chat is reopened; boundary rule 57. (`apps/omher/bridge/omher_bridge.py`,
   `apps/omher/src/chat/cards/BotMessages.tsx`, `apps/omher/src/state/store.ts`)
 

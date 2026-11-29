@@ -2276,4 +2276,8 @@ export const en = {
   "botmsg.procManyFailed": "{count} background processes ended, {failed} of them failed",
   "botmsg.procManyEnded": "{count} background processes ended; not every outcome is known",
   "botmsg.procSub": "started by a subagent",
+  "botmsg.partial": "Partly sent",
+  "botmsg.partialWhy": "Some of the bots it was meant for did not get it",
+  "botmsg.expiredWhy": "{name} had not answered when the wait ended; a later answer will not come back here",
+  "botmsg.failedWhy": "The delivery failed before {name} answered",
 };

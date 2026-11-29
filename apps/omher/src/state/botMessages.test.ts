@@ -67,11 +67,26 @@ describe("the sender's card", () => {
     expect(botAskState({ ...at, failed: true })).toBe("failed");
     expect(botAskState({ ...at, ack: "ambiguous", delivery: DID })).toBe("uncertain");
     expect(botAskState({ ...at, ack: "queued", delivery: DID, noWake: true })).toBe("noWake");
-    expect(botAskState({ ...at, result: { status: "ambiguous", outcome: "@scout never answered" } })).toBe("uncertain");
+    expect(botAskState({ ...at, result: { status: "ambiguous" } })).toBe("uncertain");
+    expect(botAskState({ ...at, result: { status: "failed", reason: "runtime_offline" } })).toBe("failed");
     expect(botAskState({ ...at, result: { status: "cancelled" } })).toBe("failed");
     expect(botAskState({ ...at, result: { status: "queued" } })).toBe("expired");
     expect(botAskState({ ...at, result: { status: "settled" } })).toBe("answered");
     expect(botAskState({ ...at, result: { status: "" } })).toBe("back");
+  });
+
+  it("a message to several bots that some did not get never reads Sent, until its wake says how it went", () => {
+    const partial = sendTurn().map((ev) => (ev.event === "bot.sent" ? ({ event: "bot.sent", bot: "default", tool_id: "toolu_1", id: DID, status: "partial" } as BridgeEvent) : ev));
+    let s = run(base(), partial);
+    expect(botAskState(card(s), s.chats.scout)).toBe("partial");
+    s = run(s, [{ event: "bot.reply", bot: "default", delivery_id: DID, status: "" }], T0 + 8_000);
+    expect(botAskState(card(s), s.chats.scout)).toBe("back");
+    // read back: the ack's word until the wake, and the wake's own reason after it
+    const rows = (bot_ask: NonNullable<Msg["bot_ask"]>): Msg[] => [{ id: "botask-toolu_1", role: "assistant", text: "", ts: TS, kind: "bot_ask", bot_ask }];
+    expect(botAskState(card(open(base(), "default", rows({ ...ASK, delivery_id: DID, status: "partial" }))))).toBe("partial");
+    const failed = card(open(base(), "default", rows({ ...ASK, delivery_id: DID, status: "failed", reason: "runtime_offline", final: true })));
+    expect(failed.result).toEqual({ status: "failed", reason: "runtime_offline" });
+    expect(failed.reason).toBeUndefined();
   });
 
   it("a refused send never reads Sent, and one no wake can reach never waits", () => {
@@ -171,6 +186,19 @@ describe("a chat read back from Hermes", () => {
     expect(kinds.filter((k) => k === "botAsk")).toHaveLength(1);
     expect(kinds.filter((k) => k === "botReply")).toHaveLength(1);
     expect(kinds.filter((k) => k === "processDone")).toHaveLength(0);
+  });
+
+  it("names the sending bot on a teammate's message drawn without it once the bridge proves it, and only that", () => {
+    const incoming = { event: "bot.incoming", bot: "scout", delivery_id: DID, from_name: "Hermes", from_handle: "hermes", text: ASK.message, expects_reply: true } as BridgeEvent;
+    let s = run(base(), [incoming, { event: "turn.start", bot: "scout" }]);
+    expect(s.chats.scout.items.filter((i) => i.kind === "botIn")).toEqual([expect.objectContaining({ id: `botin-${DID}`, fromName: "Hermes" })]);
+    expect(s.chats.scout.items.find((i) => i.kind === "botIn")).not.toHaveProperty("fromBot");
+    s = run(s, [{ ...incoming, from_bot: "default", text: "another text" } as BridgeEvent], T0 + 3_000);
+    const drawn = s.chats.scout.items.filter((i) => i.kind === "botIn");
+    expect(drawn).toEqual([expect.objectContaining({ id: `botin-${DID}`, fromBot: "default", text: ASK.message })]);
+    // once named, a later event changes nothing
+    s = run(s, [{ ...incoming, from_bot: "scout" } as BridgeEvent], T0 + 4_000);
+    expect(s.chats.scout.items.find((i) => i.kind === "botIn")).toMatchObject({ fromBot: "default" });
   });
 
   it("shows the teammate's incoming message as from the sender bot, and a background process as a line", () => {

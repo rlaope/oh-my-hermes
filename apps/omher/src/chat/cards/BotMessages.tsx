@@ -1,9 +1,9 @@
 // A bot's message to another bot (BOUNDARY rule 57), as omher shows what the bots did by themselves; omher sends
 // nothing here.
 // - BotAskCard: under a `message_agent` step, "<Sender> asked <Target>": the message, what it expects back, and how it
-//   stands (sent; not sent, with Hermes' reason; may not have been delivered; sent with no reply to come; working while
-//   the teammate's own chat runs the turn it began; answered with the reply; came back; or no answer with Hermes'
-//   outcome). A link opens the teammate's chat.
+//   stands (sent; not sent, with Hermes' reason; may not have been delivered; sent to only some of the bots it was to;
+//   sent with no reply to come; working while the teammate's own chat runs the turn it began; answered with the reply;
+//   came back; or no answer, with Hermes' reason when it gave one). A link opens the teammate's chat.
 // - BotReplyLine: where the delivery's wake came in, one quiet line before the bot's follow-up answer.
 // - BotInBubble: a teammate's message in the bot it reached, drawn as a message from that bot, never the person's.
 // - ProcessDoneLine: any other background process that finished, or a batch of them, one quiet line.
@@ -28,6 +28,7 @@ const STATE_KEY: Record<BotAskState, Key> = {
   failed: "botmsg.failed",
   expired: "botmsg.expired",
   uncertain: "botmsg.uncertain",
+  partial: "botmsg.partial",
   noWake: "botmsg.noWake",
   back: "botmsg.back",
 };
@@ -39,11 +40,15 @@ const WHY_KEY: Record<string, Key> = {
   target_busy: "botmsg.why.busy",
 };
 
-/** The line under a card that did not get its answer: Hermes' outcome, why nothing was sent, or why it is unsure. */
+/** The line under a card that did not get its answer: why nothing was sent, why it is unsure, or why no answer came
+ *  (Hermes' reason when it gave one we can say; never Hermes' own words to the bot). */
 function outcomeText(item: BotAskItem, state: BotAskState, name: string): string {
-  if (item.result?.outcome) return item.result.outcome;
   if (state === "uncertain") return t("botmsg.uncertainWhy", { name });
-  if (item.ack === "failed") return t((item.reason && WHY_KEY[item.reason]) || "botmsg.notSent", { name });
+  if (state === "partial") return t("botmsg.partialWhy", { name });
+  const why = item.result ? item.result.reason : item.reason;
+  if (why && WHY_KEY[why] && (item.result || item.ack === "failed")) return t(WHY_KEY[why], { name });
+  if (item.result) return t(state === "expired" ? "botmsg.expiredWhy" : "botmsg.failedWhy", { name });
+  if (item.ack === "failed") return t("botmsg.notSent", { name });
   return t(STATE_KEY[state], { name });
 }
 
@@ -124,7 +129,7 @@ export function BotAskCard({ bot, item }: { bot: Bot; item: BotAskItem }) {
           )}
         </div>
       )}
-      {(state === "failed" || state === "expired" || state === "uncertain") && (
+      {(state === "failed" || state === "expired" || state === "uncertain" || state === "partial") && (
         <div className="bm-outcome" data-testid="bot-ask-outcome">
           {outcomeText(item, state, name)}
         </div>

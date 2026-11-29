@@ -12,6 +12,7 @@ import asyncio
 import json
 import os
 import shlex
+import sqlite3
 import sys
 import tempfile
 import unittest
@@ -97,6 +98,21 @@ LEAKS = ("bot_mode_dm.py", "--run-delivery", "/opt/hermes", "C:/hermes", "/tmp/h
          "INTERNAL NOTIFICATION", "Durably queued", "IMPORTANT", "runtime/", "bot_live_delivery")
 
 
+def state_db(home: Path, results: list[str], title: str = "Bot Chat") -> None:
+    """A bot's own state.db holding its Bot Chat's `message_agent` tool rows (the columns sent_deliveries reads)."""
+    home.mkdir(parents=True, exist_ok=True)
+    con = sqlite3.connect(home / "state.db")
+    con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT)")
+    con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT, role TEXT, content TEXT,"
+                " tool_call_id TEXT, tool_name TEXT, timestamp REAL)")
+    con.execute("INSERT INTO sessions VALUES ('local-s1', 'tui', ?)", (title,))
+    for k, result in enumerate(results):
+        con.execute("INSERT INTO messages (session_id, role, content, tool_call_id, tool_name, timestamp)"
+                    " VALUES ('local-s1', 'tool', ?, ?, 'message_agent', ?)", (result, f"toolu_{k}", 100.0 + k))
+    con.commit()
+    con.close()
+
+
 def receipt(home: Path, did: str = DID, **fields) -> Path:
     """The delivery's receipt in the target's profile, as gateway/session_bot.py `_admit` and `_publish_result` write
     it (`runtime/bot_live_delivery/<id>.json`)."""
@@ -133,14 +149,59 @@ class Wake(unittest.TestCase):
         again = wake_text(output={**SETTLED, "reply": "a second answer"})
         self.assertEqual(ob.wake_parts(again, acked), ([], {"state": "ok", "exit": 0}))
 
-    def test_an_unanswered_delivery_keeps_hermes_outcome_without_paths(self):
-        out = {"outcome": "@scout never answered: could not remove /tmp/hermes-dm-1/dm-x1.txt. Do not resend blindly.",
-               "status": "ambiguous", "delivery_id": DID, "error": "x"}
+    def test_an_unanswered_delivery_carries_hermes_short_reason_never_its_words_for_the_bot(self):
+        # tools/bot_mode_dm.py `_wait_live_dm`: the record's reason and error, and outcome_line's sentence for the bot
+        out = {"outcome": "@scout never answered: Live Bot Chat owner is no longer available. Do not resend blindly.",
+               "error": "Live Bot Chat owner is no longer available", "reason": "runtime_offline", "status": "failed",
+               "delivery_id": DID}
         (got,), _ = ob.wake_parts(wake_text(output=out, end="exited (exit code 1)"), {PROC: DID})
-        self.assertEqual(got["status"], "ambiguous")
-        self.assertNotIn("/tmp/", got["outcome"])
-        self.assertIn("never answered", got["outcome"])
-        self.assertNotIn("reply", got)
+        self.assertEqual(got, {"delivery_id": DID, "status": "failed", "reason": "runtime_offline"})
+        amb = {"outcome": "@scout never answered: whether it received the request is unknown (x). It may still run once "
+               "their gateway is back; do not resend.", "status": "ambiguous", "delivery_id": DID,
+               "detail": "Delivery remains pending or its outcome is unknown. Do not resend; receipt is retained."}
+        (got,), _ = ob.wake_parts(wake_text(output=amb, end="exited (exit code 1)"), {PROC: DID})
+        self.assertEqual(got, {"delivery_id": DID, "status": "ambiguous"})
+
+    def test_a_process_that_did_not_end_well_with_an_output_it_cannot_read_failed(self):
+        # tools/bot_mode_dm.py `_wait_reply_main` (a relay's waiter) prints text and exits 1 on a failure or its bound;
+        # a runner that crashes, is stopped or is lost leaves no JSON either
+        for output, end in (("Delivery to @scout on lab failed [reason: target_busy]: busy", "exited (exit code 1)"),
+                            ("No reply from @scout on lab within 600s. The message may still be delivered when the "
+                             "Desktop reconnects; do not resend blindly.", "exited (exit code 1)"),
+                            ("Traceback (most recent call last):\n  boom", "exited (exit code 1)"),
+                            ("", "terminated by Hermes (exit code -15, SIGTERM)"),
+                            ("", "terminated by process.kill (exit code -9)"),
+                            ("", "marked lost because the process backend disappeared (exit code ?)"),
+                            ("", "exited (exit code None)"),
+                            # a single delivery's JSON for another delivery, from a process that failed
+                            (json.dumps({**SETTLED, "delivery_id": DID2}), "exited (exit code 1)")):
+            self.assertEqual(ob.wake_parts(wake_text(output=output, end=end), {PROC: DID}),
+                             ([{"delivery_id": DID, "status": "failed"}], None), (output, end))
+        # in a batch, an entry whose end is not known is not taken as fine either
+        text = batch([(OTHER, 0, "ok")]).replace(f"- {OTHER}: exit_code=0, reason=exited",
+                                                 f"- {PROC}: exit_code=None, reason=exited\n\n- {OTHER}: exit_code=0, reason=exited")
+        text = text.replace("[IMPORTANT: 1 background", "[IMPORTANT: 2 background")
+        self.assertEqual(ob.wake_parts(text, {PROC: DID})[0], [{"delivery_id": DID, "status": "failed"}])
+        # a relay's reply comes as text from a process that ended normally: it came back
+        self.assertEqual(ob.wake_parts(wake_text(output="Reply from @scout on lab:\npong"), {PROC: DID})[0],
+                         [{"delivery_id": DID, "status": ""}])
+
+    def test_a_fan_outs_joined_outcome_came_back_however_its_process_ended(self):
+        # tools/bot_mode_dm_coordination.py `run_fan_out`: one JSON line, exit 1 unless every entry settled
+        joined = {"outcome": "@scout answered. @atlas never answered within the wait: its turn is still running.",
+                  "replies": [{"to": "@scout", "delivery_id": DID, "status": "settled", "reply": "pong"},
+                              {"to": "@atlas", "delivery_id": DID2, "status": "pending", "detail": "x"}],
+                  "settled": 1, "of": 2}
+        for end in ("exited (exit code 1)", "completed normally (exit code 0)"):
+            self.assertEqual(ob.wake_parts(wake_text(output=joined, end=end), {PROC: DID})[0],
+                             [{"delivery_id": DID, "status": ""}])
+
+    def test_a_head_that_says_exit_code_none_is_read(self):
+        # format_process_notification writes `exit code None` when the exit code is not known
+        acked = {PROC: DID}
+        self.assertEqual(ob.wake_parts(wake_text(end="exited (exit code None)"), acked)[0][0]["reply"], "pong")
+        self.assertEqual(acked, {})
+        self.assertEqual(ob.wake_parts(wake_text("npm test", "x", end="exited (exit code None)"), {}), ([], {"state": "failed"}))
 
     def test_the_acked_process_with_an_output_it_cannot_read_came_back_unknown(self):
         for output in ("pong", json.dumps({**SETTLED, "delivery_id": DID2}), json.dumps({"status": "settled"}),
@@ -243,6 +304,41 @@ class Ack(unittest.TestCase):
         self.assertEqual(ob.delivery_ack(json.dumps(none_sent)), {"status": "failed", "reason": "runtime_unavailable"})
         nothing_waits = {"status": "queued", "fan_out": entries, "detail": "Nothing to wait for."}
         self.assertEqual(ob.delivery_ack(json.dumps(nothing_waits)), {"id": DID, "status": "queued", "wake": False})
+
+    def test_a_fan_out_some_of_whose_entries_were_not_sent_is_partial(self):
+        # tools/bot_mode_dm_coordination.py `fan_out`: one entry's setup failed, the other was admitted
+        failed = {"to": "@scout", "error": "NOT sent: canonical Bot Chat target is unavailable", "reason": "runtime_unavailable"}
+        sent = {"to": "@atlas", "status": "queued", "delivery_id": DID2}
+        one_failed = {"status": "queued", "fan_out": [failed, sent], "process_id": PROC, "reply_delivery": "notification",
+                      "detail": "x"}
+        self.assertEqual(ob.delivery_ack(json.dumps(one_failed)), {"id": DID2, "status": "partial", "process": PROC})
+        # tools/bot_mode_dm_chain.py `send_gated`: the chain gate refused one target, the rest went
+        refused = {"status": "queued", "fan_out": [{"to": "@scout", "error": "hop limit reached"}, sent],
+                   "detail": "Nothing to wait for."}
+        self.assertEqual(ob.delivery_ack(json.dumps(refused)), {"id": DID2, "status": "partial", "wake": False})
+        # the joined runner did not start: the local entries are marked not sent
+        lost = {"status": "queued", "notification_error": "spawn failed", "detail": "x", "fan_out": [
+            {"to": "@scout", "status": "failed", "delivery_id": DID, "error": "NOT sent: the fan-out runner did not start"},
+            {"to": "lab", "status": "queued", "delivery_id": DID2}]}
+        self.assertEqual(ob.delivery_ack(json.dumps(lost)), {"id": DID2, "status": "partial", "wake": False})
+        # every target refused by the chain gate: `send_gated` still says queued, and nothing was sent
+        all_refused = {"status": "queued", "fan_out": [{"to": "@scout", "error": "hop limit reached"},
+                                                       {"to": "@atlas", "error": "hop limit reached"}]}
+        self.assertEqual(ob.delivery_ack(json.dumps(all_refused)), {"status": "failed"})
+        # one entry's outcome is unknown, none failed
+        unsure = {"status": "queued", "fan_out": [{"to": "@scout", "status": "ambiguous", "delivery_id": DID,
+                                                   "error": "Live delivery admission could not be confirmed"}, sent],
+                  "process_id": PROC}
+        self.assertEqual(ob.delivery_ack(json.dumps(unsure)), {"id": DID, "status": "ambiguous"})
+
+    def test_every_delivery_a_result_names_is_the_senders_own(self):
+        self.assertEqual(ob.ack_targets(ACK), {DID: "@scout"})
+        fan = {"status": "queued", "fan_out": [{"to": "@scout", "error": "NOT sent: x"},
+                                               {"to": "@atlas", "status": "queued", "delivery_id": DID2},
+                                               {"to": "lab", "status": "queued", "delivery_id": "1234"}]}
+        self.assertEqual(ob.ack_targets(json.dumps(fan)), {DID2: "@atlas"})
+        for bad in ("not json", None, "[]", json.dumps({"error": "x"})):
+            self.assertEqual(ob.ack_targets(bad), {})
 
     def test_what_is_no_delivery(self):
         for bad in ("not json", json.dumps({"delivery_id": "1234"}), None, json.dumps([DID]), "[]"):
@@ -392,8 +488,17 @@ class History(unittest.TestCase):
         ob.chat_messages(sender_rows()[:4], main=True, bots=BOTS, acked=acked)
         self.assertEqual(acked, {PROC: DID})
         acked = {}
-        ob.chat_messages(sender_rows(), main=True, bots=BOTS, acked=acked)
-        self.assertEqual(acked, {})
+        sent: dict[str, str] = {}
+        ob.chat_messages(sender_rows(), main=True, bots=BOTS, acked=acked, sent=sent)
+        self.assertEqual((acked, sent), ({}, {DID: "@scout"}))
+
+    def test_a_failed_wake_drops_the_acks_reason_for_its_own(self):
+        part = json.dumps({"status": "queued", "process_id": PROC, "fan_out": [
+            {"to": "@atlas", "error": "NOT sent: x", "reason": "target_busy"},
+            {"to": "@scout", "status": "queued", "delivery_id": DID}]})
+        rows = sender_rows(wake=wake_text(output="", end="terminated by Hermes (exit code -15, SIGTERM)"), ack=part)
+        card = ob.chat_messages(rows, main=True, bots=BOTS)[1]["bot_ask"]
+        self.assertEqual({k: card.get(k) for k in ("status", "reason", "final")}, {"status": "failed", "reason": None, "final": True})
 
     def test_the_teammates_chat_names_the_sender_only_from_its_receipt(self):
         rows = [{"role": "user", "content": ENVELOPE, "display_kind": "internal_notification", "message_id": f"bot:{DID}",
@@ -408,6 +513,34 @@ class History(unittest.TestCase):
         self.assertEqual(ob.teammate_deliveries(rows), [DID])
         # a message whose text claims a bot of this computer, with no receipt saying so
         self.assertNotIn("from_bot", ob.chat_messages(rows, main=True, bots=BOTS)[0]["bot_in"])
+
+    def test_a_chat_read_back_shows_a_sender_only_when_that_bots_stored_bot_chat_acked_it(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        home = Path(tmp.name)
+        (home / "config.yaml").write_text("model: m\n")
+        scout = home / "profiles" / "scout"
+        scout.mkdir(parents=True)
+        (scout / "config.yaml").write_text("model: m\n")
+        bridge = ob.Bridge(token="t", hermes_home=home)
+        conn = ob.Conn({"name": "scout", "path": scout, "display_name": "Scout"})
+        rows = [{"role": "user", "content": ENVELOPE, "display_kind": "internal_notification", "message_id": f"bot:{did}",
+                 "timestamp": 103.0 + k, "row_id": 9 + k} for k, did in enumerate((DID, DID2))]
+        receipt(scout)
+        receipt(scout, did=DID2)  # a peer named the default bot as its author: the default bot never acked it
+        bots = {"default": "Hermes", "scout": "Scout"}
+        self.assertEqual(bridge._senders(conn, rows, bots, {}), {})  # nothing proves either yet
+        state_db(home, [ACK, json.dumps({**json.loads(ACK), "delivery_id": "3c" * 32})])
+        self.assertEqual(bridge._senders(conn, rows, bots, {}), {DID: "default"})
+        # what the bridge already holds of the default bot's acks is used first
+        self.assertEqual(bridge._senders(conn, rows, bots, {"default": {DID2: "@scout"}}), {DID: "default", DID2: "default"})
+        # a stored ack to another bot, or a tool row outside its Bot Chat, proves nothing
+        (home / "state.db").unlink()
+        state_db(home, [json.dumps({**json.loads(ACK), "to": "@atlas"})])
+        self.assertEqual(bridge._senders(conn, rows, bots, {}), {})
+        (home / "state.db").unlink()
+        state_db(home, [ACK], title="Research")
+        self.assertEqual(bridge._senders(conn, rows, bots, {}), {})
 
     def test_a_cron_jobs_report_stays_as_main_shows_it(self):
         rows = [{"role": "user", "content": CRON, "display_kind": "internal_notification", "message_id": f"bot:{DID}",
@@ -469,12 +602,15 @@ def live_bridge(profiles=("scout",)):
     bridge = ob.Bridge(token="t", hermes_home=home)
     conn = ob.Conn({"name": "default", "path": home, "display_name": "Hermes"})
     sent: list[tuple[str, dict]] = []
+    bridge.emitted_to = []
 
     async def emit(c, chat, event, **fields):
         sent.append((event, fields))
+        bridge.emitted_to.append(c.name)
 
     async def begin(c, chat=None):
         sent.append(("turn.start", {}))
+        bridge.emitted_to.append(c.name)
     bridge._chat_emit = emit
     bridge._begin_turn = begin
     return tmp, bridge, conn, sent
@@ -555,18 +691,28 @@ class Live(unittest.TestCase):
                          [("bot.reply", DID), ("bot.reply", DID2), ("process.done", None)])
         self.assertEqual(sent[2][1]["state"], "failed")
 
+    def target(self, bridge, sender):
+        """Both bots' Bot Chats on one bridge: ``sender`` (default) and scout, the target."""
+        bridge.conns["default"] = sender
+        scout = ob.Conn({"name": "scout", "path": Path(sender.bot["path"]) / "profiles" / "scout", "display_name": "Scout"})
+        bridge.conns["scout"] = scout
+        return scout
+
     def test_the_teammate_sees_whom_it_is_from_once_hermes_receipt_names_the_admission(self):
         # from Hermes' source, not observed: the admission is pending with `input_id: bot:<id>` and the envelope
         # (session_authority `_pending_receipt`), its `message.start` carries nothing (`admission_display` is {}), and
         # the receipt names the admission once `_admit` has it
-        tmp, bridge, conn, sent = live_bridge()
+        tmp, bridge, default, sent = live_bridge()
         self.addCleanup(tmp.cleanup)
+        conn = self.target(bridge, default)
+        self.send(bridge, default)  # the sender's own ack, seen on its connection
+        del sent[:]
         home = Path(conn.bot["path"])
         receipt(home, admission_id=None, status="ambiguous")  # pinned before the admission
         queued = [{"admission_id": "9b2b", "status": "queued", "input_id": f"bot:{DID}", "text": ENVELOPE, "sequence": 1}]
         started = [{**queued[0], "status": "started"}]
         self.run_frames(bridge, conn, [("session.info", {"pending": queued}, None),
-                                       ("message.start", {}, {"admission_id": "9b2b"})])
+                                       ("message.start", {}, {"admission_id": "other"})])
         self.assertEqual([e for e, _ in sent], ["turn.start"])
         receipt(home)  # published with its admission id
         self.run_frames(bridge, conn, [("session.info", {"pending": started}, None),
@@ -577,6 +723,65 @@ class Live(unittest.TestCase):
         self.assertEqual(sent[1][1]["expecting"], "The single word: pong")
         self.run_frames(bridge, conn, [("session.info", {"pending": []}, None)])
         self.assertEqual(conn.bot_in, {})
+
+    def test_a_receipt_that_names_its_admission_only_after_the_reads_still_draws_at_the_turns_start(self):
+        # gateway/session_bot.py `_admit`: the receipt gets the admission id only after `admit_automation` returns
+        tmp, bridge, default, sent = live_bridge()
+        self.addCleanup(tmp.cleanup)
+        conn = self.target(bridge, default)
+        home = Path(conn.bot["path"])
+        receipt(home, admission_id=None, status="ambiguous")
+        queued = [{"admission_id": "9b2b", "status": "queued", "input_id": f"bot:{DID}", "text": ENVELOPE, "sequence": 1}]
+        self.run_frames(bridge, conn, [("session.info", {"pending": queued}, None)] * (ob.BOT_RECEIPT_TRIES + 2))
+        receipt(home)
+        self.run_frames(bridge, conn, [("message.start", {}, {"admission_id": "9b2b"})])
+        self.assertEqual([e for e, _ in sent], ["bot.incoming", "turn.start"])
+
+    def test_a_sender_is_shown_only_once_its_own_ack_proves_it(self):
+        # a peer that holds the target's API key can name this computer's default bot as the author
+        # (api_server.py -> session_bot.py), so the receipt alone draws no face
+        tmp, bridge, default, sent = live_bridge()
+        self.addCleanup(tmp.cleanup)
+        conn = self.target(bridge, default)
+        receipt(Path(conn.bot["path"]))
+        started = [{"admission_id": "9b2b", "status": "started", "input_id": f"bot:{DID}", "text": ENVELOPE}]
+        self.run_frames(bridge, conn, [("session.info", {"pending": started}, None)])
+        self.assertEqual(sent[0][0], "bot.incoming")
+        self.assertNotIn("from_bot", sent[0][1])
+        # an ack of the default bot for another delivery, or for this one to another bot, proves nothing
+        self.send(bridge, default, json.dumps({**json.loads(ACK), "delivery_id": DID2}))
+        self.send(bridge, default, json.dumps({**json.loads(ACK), "to": "@atlas"}))
+        self.assertEqual([e for e, _ in sent].count("bot.incoming"), 1)
+        # the default bot's own ack of it, seen on its connection after the message was drawn: drawn again with it
+        self.send(bridge, default)
+        again = [(f, to) for (e, f), to in zip(sent, bridge.emitted_to) if e == "bot.incoming"]
+        self.assertEqual(len(again), 2)
+        self.assertEqual((again[1][0]["from_bot"], again[1][0]["delivery_id"], again[1][1]), ("default", DID, "scout"))
+        self.assertEqual(bridge.unproved, {})
+
+    def test_a_sender_whose_ack_is_only_stored_is_proven_by_its_own_bot_chat(self):
+        tmp, bridge, default, sent = live_bridge()
+        self.addCleanup(tmp.cleanup)
+        conn = ob.Conn({"name": "scout", "path": Path(default.bot["path"]) / "profiles" / "scout", "display_name": "Scout"})
+        receipt(Path(conn.bot["path"]))
+        state_db(Path(default.bot["path"]), [ACK])  # no connection to the default bot: its stored Bot Chat
+        started = [{"admission_id": "9b2b", "status": "started", "input_id": f"bot:{DID}", "text": ENVELOPE}]
+        self.run_frames(bridge, conn, [("session.info", {"pending": started}, None)])
+        self.assertEqual(sent[0][1]["from_bot"], "default")
+
+    def test_a_re_sent_start_says_nothing_again(self):
+        # gateway/stream_segments.py: Hermes repeats a turn's frames on a reconnect or a second socket
+        tmp, bridge, conn, sent = live_bridge()
+        self.addCleanup(tmp.cleanup)
+        self.send(bridge, conn)
+        del sent[:]
+        self.wake(bridge, conn, wake_text())
+        self.wake(bridge, conn, wake_text())
+        self.assertEqual([e for e, _ in sent], ["bot.reply", "turn.start", "turn.start"])
+        build = wake_text("npm test", "ok", proc=OTHER)
+        self.wake(bridge, conn, build, aid="b1", proc=OTHER)
+        self.wake(bridge, conn, build, aid="b1", proc=OTHER)
+        self.assertEqual([e for e, _ in sent].count("process.done"), 1)
 
     def test_an_input_any_client_could_submit_is_never_drawn_as_a_teammate(self):
         tmp, bridge, conn, sent = live_bridge()
@@ -591,7 +796,9 @@ class Live(unittest.TestCase):
         for aid in ("p1", "p2", "p3", "p4"):
             self.run_frames(bridge, conn, [("message.start", {}, {"admission_id": aid})])
         self.assertEqual([e for e, _ in sent], ["turn.start"] * 4)
-        self.assertEqual({k: v["tries"] for k, v in conn.bot_in.items()}, {"p3": ob.BOT_RECEIPT_TRIES, "p4": ob.BOT_RECEIPT_TRIES})
+        # a few reads while it waits, and one more at its turn's start
+        self.assertEqual({k: v["tries"] for k, v in conn.bot_in.items()},
+                         {"p3": ob.BOT_RECEIPT_TRIES + 1, "p4": ob.BOT_RECEIPT_TRIES + 1})
 
 
 if __name__ == "__main__":

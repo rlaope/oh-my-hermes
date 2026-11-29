@@ -81,7 +81,7 @@
 // for a send that sent nothing: `bot.sent` {status: "failed", reason}, no delivery; `noWake`: sent, and no completion
 // will wake the sender: `wake: false`), mock.botDeliver {delivery_id} (the message reaches `to`'s Bot Chat:
 // `bot.incoming`, then `to`'s turn starts and runs until mock.botAnswer), mock.botAnswer {delivery_id, reply?, status?,
-// outcome?} (`to` answers and its turn ends; `from` wakes: `bot.reply`, then its follow-up turn), mock.processDone {bot,
+// reason?} (`to` answers and its turn ends; `from` wakes: `bot.reply`, then its follow-up turn), mock.processDone {bot,
 // state?, exit?, count?, failed?} (background processes of `bot` finished, one or a batch: `process.done` with the
 // line's id, then the turn it wakes). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
 // bot_in / process_done), as the bridge's chat_messages makes them.
@@ -2746,16 +2746,16 @@ const OPS = {
     if (!d) throw new OpError("not_found", "no such delivery");
     const status = typeof p.status === "string" ? p.status : "settled";
     const reply = typeof p.reply === "string" ? p.reply : "";
-    const outcome = typeof p.outcome === "string" ? p.outcome : "";
+    const reason = typeof p.reason === "string" ? p.reason : "";
     // the wake comes after the sender's own turn (Hermes runs one turn of a chat at a time)
     if (turns[d.from]) endTurn(d.from, "done");
     if (turns[d.to]) {
       if (reply && status === "settled") say(d.to, reply);
       endTurn(d.to, "done");
     }
-    Object.assign(d.card.bot_ask, { status, final: true, ...(reply ? { reply } : {}), ...(outcome ? { outcome } : {}) });
+    Object.assign(d.card.bot_ask, { status, final: true, ...(reply ? { reply } : {}), ...(reason ? { reason } : {}) });
     history[d.from].push({ id: `botreply-${id}`, role: "assistant", text: "", ts: now(), kind: "bot_reply", bot_reply: { delivery_id: id, status, target: d.to, target_bot: d.to } });
-    ev(d.from, "bot.reply", { delivery_id: id, status, ...(reply ? { reply } : {}), ...(outcome ? { outcome } : {}) });
+    ev(d.from, "bot.reply", { delivery_id: id, status, ...(reply ? { reply } : {}), ...(reason ? { reason } : {}) });
     turns[d.from] = { timers: [], text: "" };
     bots[d.from].running = true;
     ev(d.from, "bot.status", { status: bots[d.from].status, running: true });

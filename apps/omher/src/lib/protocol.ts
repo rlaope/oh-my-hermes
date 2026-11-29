@@ -205,10 +205,10 @@ export interface Msg {
    *  (`bot_ask`), its delivery's wake (`bot_reply`), a teammate's message to this bot (`bot_in`) or another background
    *  process that finished (`process_done`). Its `text` is empty; the field of the same name holds what it shows. */
   kind?: "bot_ask" | "bot_reply" | "bot_in" | "process_done";
-  /** `status`: Hermes' word on the call (`failed`, `ambiguous`, `queued`…) until `final`, then the delivery's outcome
-   *  ("" when it came back in a shape the bridge does not read); `reason` Hermes' short code for a refusal; `wake`
-   *  false when no completion can wake the sender. */
-  bot_ask?: BotAsk & { delivery_id?: string; status?: string; reason?: string; wake?: boolean; reply?: string; outcome?: string; final?: boolean };
+  /** `status`: Hermes' word on the call (`failed`, `ambiguous`, `partial`, `queued`…) until `final`, then the
+   *  delivery's outcome ("" when it came back in a shape the bridge does not read); `reason` Hermes' short code for a
+   *  refusal, or once `final` for a delivery that got no answer; `wake` false when no completion can wake the sender. */
+  bot_ask?: BotAsk & { delivery_id?: string; status?: string; reason?: string; wake?: boolean; reply?: string; final?: boolean };
   bot_reply?: { delivery_id: string; status: string; target?: string; target_bot?: string };
   bot_in?: BotIncoming;
   process_done?: ProcessDone;
@@ -989,14 +989,17 @@ export type BridgeEvent =
     })
   | (EventBase & { event: "tool.end"; tool_id: string; name: string; ok: boolean; ms: number })
   /** A message_agent step's delivery, right after its end (rule 57): its id and Hermes' status (`failed` for a send
-   *  that sent nothing, with no id and Hermes' short `reason`; `ambiguous` when it may not have been delivered), and
+   *  that sent nothing, with no id and Hermes' short `reason`; `ambiguous` when it may not have been delivered;
+   *  `partial` for a message to several bots that some of them did not get), and
    *  `wake` false when no completion can wake the sender (notify only, its waiter did not start, or the bot is to
    *  poll). */
   | (EventBase & { event: "bot.sent"; tool_id: string; id?: string; status: string; reason?: string; wake?: boolean })
   /** A bot's message to a teammate came back (rule 57: the wake of the process its ack named): Hermes' status ("" when
-   *  it came back in a shape the bridge does not read), the reply, and Hermes' outcome line when there is no answer. */
-  | (EventBase & { event: "bot.reply"; delivery_id: string; status: string; reply?: string; outcome?: string })
-  /** A teammate's message reached this bot (rule 57); the turn that answers it starts right after. */
+   *  it came back in a shape the bridge does not read, `failed` when its process did not end well), the reply, and
+   *  Hermes' short reason code when there is no answer. */
+  | (EventBase & { event: "bot.reply"; delivery_id: string; status: string; reply?: string; reason?: string })
+  /** A teammate's message reached this bot (rule 57); the turn that answers it starts right after. Sent again for the
+   *  same delivery with `from_bot` once the sending bot's own ack proves who sent it. */
   | (EventBase & { event: "bot.incoming" } & BotIncoming)
   /** Another background process of the bot finished (rule 57); the turn it wakes starts right after. */
   | (EventBase & { event: "process.done"; id?: string } & ProcessDone)
