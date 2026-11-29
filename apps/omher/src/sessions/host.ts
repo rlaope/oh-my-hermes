@@ -140,7 +140,7 @@ export interface SessionHost extends HistoryHost {
   /** What the Claude Code or Codex in front of each asked terminal (its pty) is doing, from the CLI's own words (rule
    *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
    *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
-  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]>;
+  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]): Promise<ShellFacts[]>;
   /** The TCP ports the processes of each asked terminal (its pty) listen on (rule 60): per port only the number,
    *  whether other computers can reach it and the program's name. Only pty ids go out (termPorts.ts). */
   termPorts?(ptys: number[]): Promise<{ pty: number; ports: TermPort[] }[]>;
@@ -309,7 +309,7 @@ export class TauriHost implements SessionHost {
     const { invoke } = await this.core();
     return invoke<string | null>("agy_conversation", { id });
   }
-  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]) {
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]) {
     const { invoke } = await this.core();
     return invoke<ShellFacts[]>("agent_state", { asks });
   }
@@ -563,7 +563,7 @@ type MockGlobals = {
   /** e2e: what the shell would find for a terminal's CLI (agent_state.rs), by pty id; `changedAt` -1 = now */
   __omherMockAgentFacts?: Record<number, Omit<ShellFacts, "pty">>;
   /** e2e: every agent-state ask the page sent */
-  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean }[][];
+  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[][];
   /** e2e: the ports the shell would find the processes of a terminal listening on (ports.rs), by pty id */
   __omherMockPorts?: Record<number, TermPort[]>;
   /** e2e: every ports ask the page sent (the pty ids) */
@@ -1081,15 +1081,16 @@ export class MockHost implements SessionHost {
     return this.g.__omherMockFgOwn?.[id] ?? null;
   }
   /** As the shell (agent_state.rs): what a test says the CLI in pty `id` is doing (`__omherMockAgentFacts`), and
-   *  nothing for a pty it says nothing of. */
-  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]> {
+   *  nothing for a pty it says nothing of. The files it edited (`tail.edits`) go back only when the ask asks for them,
+   *  as the shell takes none otherwise. */
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[]): Promise<ShellFacts[]> {
     (this.g.__omherAgentStateAsks ??= []).push(asks);
     const told = this.g.__omherMockAgentFacts ?? {};
     const now = Date.now();
     return asks.flatMap((a) => {
       const f = told[a.pty];
       if (!f) return [];
-      const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt } : f.tail;
+      const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt, edits: a.edits ? f.tail.edits : undefined } : f.tail;
       return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), tail }];
     });
   }

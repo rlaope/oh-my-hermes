@@ -55,6 +55,20 @@ All notable changes will be documented here.
   or the session ends; at most 4 run at once, and a fifth replaces the one clicked longest ago unless all were
   clicked in the last minute. Only links with a port from 1024 to 65535 on `localhost`, `127.0.0.1` or `[::1]` qualify;
   every other link, and every link of a bot on this computer, opens as before (BOUNDARY rule 62).
+
+- **omher: a warning when two terminal agents edit the same file.** Two Claude Code or Codex rows in one repository
+  could edit one file minutes apart and overwrite each other's work without either knowing. omher already reads the
+  end of each row's conversation; from the same lines it now also takes the files the CLI edited (Claude Code's
+  `Edit`, `Write`, `MultiEdit` and `NotebookEdit` with a result that is no error, Codex's applied `apply_patch`; never
+  a read, a search, a shell command or a path someone only mentioned), as paths and times only. When two running rows
+  edited the same file within 10 minutes, both rows show a small amber mark whose hover names the file, the other row
+  and how long ago, and Needs you lists the pair once with up to three files ("+N" for more), a Focus button for each
+  row and Dismiss; a dismissed pair comes back only for a new file. The same relative file in two worktrees is two
+  files and no warning. Nothing is typed, paused or blocked, no sound plays, and the paths stay in memory (32 per row,
+  10 minutes). Settings › Terminal "Warn when agents edit the same file" turns it off. Idea from 2rami/kasaterm (MIT),
+  code written fresh. (`docs/OMHER-BOUNDARY.md` rules 58 and 64; `apps/omher/src-tauri/src/agent_state.rs`,
+  `apps/omher/src/sessions/editOverlap.ts`)
+
 - **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
   to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
   from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow

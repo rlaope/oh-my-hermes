@@ -826,6 +826,9 @@ export const zh: Record<Key, string> = {
   "term.folderGit": "文件夹的 Git 状态",
   "term.folderGitAlias": "git state folders branch changes ahead behind upstream status 分支 更改 状态 文件夹",
   "term.folderGitHint": "TERMINALS 的每个文件夹显示其分支、已更改的文件数，以及相对 upstream 领先或落后的提交数，由这台电脑上的 git 读取，不会 fetch。关闭：不读取任何内容。",
+  "term.overlapWarn": "代理编辑同一文件时提醒",
+  "term.overlapWarnAlias": "warn agents edit same file overlap conflict 代理 编辑 同一 文件 重叠 冲突 提醒",
+  "term.overlapWarnHint": "两个终端里的 Claude Code 或 Codex 在 10 分钟内编辑同一个文件时，两行都会显示琥珀色标记，并出现在 Needs you 中。不会停止或输入任何内容。",
   "term.undoClose": "关闭后可撤销的时间",
   "term.undoCloseAlias": "undo close reopen closed terminal 撤销 关闭 恢复",
   "term.undoCloseHint": "关闭的终端会让程序继续运行这么久，以便撤销关闭",
@@ -1247,6 +1250,13 @@ export const zh: Record<Key, string> = {
   "needs.termNotSent": "未发送：按回车前菜单变了。请查看终端后重新回答。",
   "needs.checks": "检查",
   "needs.prFailing": "#{n} 检查失败",
+  "needs.overlap": "同一文件",
+  "needs.overlapFiles": "都编辑了：{files}",
+  "needs.overlapFocus": "聚焦 {name}",
+  "needs.overlapMark": "另一个终端也编辑了",
+  "needs.overlapLine": "{file}：{agent}（{folder}）也编辑过 · {ago}",
+  "needs.overlapNow": "刚刚",
+  "needs.overlapAgo": "{n} 分钟前",
   "side.noBot": "没有名为“{q}”的机器人",
 
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)

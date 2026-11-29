@@ -113,6 +113,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "term.agentAsks", alias: "term.agentAsksAlias" },
     { title: "term.ports", alias: "term.portsAlias" },
     { title: "term.folderGit", alias: "term.folderGitAlias" },
+    { title: "term.overlapWarn", alias: "term.overlapWarnAlias" },
     { title: "term.clipboard", alias: "term.clipboardAlias" },
     { title: "term.copyOnSelect", alias: "term.copyOnSelectAlias" },
     { title: "term.rightClickPaste", alias: "term.rightClickPasteAlias" },

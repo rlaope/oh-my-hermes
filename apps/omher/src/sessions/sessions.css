@@ -1911,6 +1911,17 @@ body.split-dragging .xterm {
   white-space: nowrap;
   overflow: hidden;
 }
+/* its agent edited a file another row's agent edited too (rule 64): a small amber diamond, the files in its hover */
+.tr-overlap {
+  flex: none;
+  align-self: center;
+  width: 7px;
+  height: 7px;
+  margin: 0 1px;
+  border-radius: 1px;
+  background: var(--needs);
+  transform: rotate(45deg);
+}
 .tr-cli {
   flex: none;
   font-family: var(--mono);

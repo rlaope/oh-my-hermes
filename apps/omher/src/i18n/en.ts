@@ -828,6 +828,9 @@ export const en = {
   "term.folderGit": "Git state on folders",
   "term.folderGitAlias": "git state folders branch changes ahead behind upstream status",
   "term.folderGitHint": "Each TERMINALS folder shows its branch, how many files changed and how far it is ahead of or behind its upstream, read with git on this computer without fetching. Off: nothing is read.",
+  "term.overlapWarn": "Warn when agents edit the same file",
+  "term.overlapWarnAlias": "warn agents edit same file overlap conflict",
+  "term.overlapWarnHint": "Two Claude Code or Codex terminals that edit one file within 10 minutes get an amber mark and an entry in Needs you. Nothing is stopped or typed.",
   "term.undoClose": "Undo window after closing",
   "term.undoCloseAlias": "undo close reopen closed terminal",
   "term.undoCloseHint": "A closed terminal keeps its program running this long so you can undo the close",
@@ -1250,6 +1253,13 @@ export const en = {
   "needs.termNotSent": "Not sent: the menu changed before Enter. Check the terminal and answer again.",
   "needs.checks": "Checks",
   "needs.prFailing": "checks failing on #{n}",
+  "needs.overlap": "Same file",
+  "needs.overlapFiles": "Both edited {files}",
+  "needs.overlapFocus": "Focus {name}",
+  "needs.overlapMark": "Also edited in another terminal",
+  "needs.overlapLine": "{file}: also edited by {agent} in {folder}, {ago}",
+  "needs.overlapNow": "just now",
+  "needs.overlapAgo": "{n} min ago",
   "side.noBot": "No bot named “{q}”",
 
   // chat: cards, model picker, composer, activity, links, media, notices (i18n 0.2.5)

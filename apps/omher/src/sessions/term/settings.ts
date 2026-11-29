@@ -91,6 +91,9 @@ export interface TermSettings {
   /** Each TERMINALS folder header shows its repository's branch, changed files and ahead/behind (folderGit.ts,
    *  BOUNDARY rule 61). Off: nothing is looked at or read; the header keeps the branch from `.git/HEAD`. On by default. */
   folderGit: boolean;
+  /** Two TERMINALS rows' Claude Code or Codex editing the same file within 10 minutes mark both rows and list the pair
+   *  in Needs you (editOverlap.ts, rule 64). Off: the shell takes no edited path from the tails at all. On by default. */
+  overlapWarn: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -185,6 +188,7 @@ export const TERM_DEFAULTS: TermSettings = {
   agentAsks: true,
   ports: true,
   folderGit: true,
+  overlapWarn: true,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -258,6 +262,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     agentAsks: bool(o.agentAsks, d.agentAsks),
     ports: bool(o.ports, d.ports),
     folderGit: bool(o.folderGit, d.folderGit),
+    overlapWarn: bool(o.overlapWarn, d.overlapWarn),
   };
 }
 

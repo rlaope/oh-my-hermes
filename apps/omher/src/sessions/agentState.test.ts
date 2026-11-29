@@ -221,6 +221,44 @@ describe("the poll", () => {
     vi.unstubAllGlobals();
   });
 
+  it("asks for the files edited only while the warning is on, and hands them on per row (rule 64)", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    let on = true;
+    let rows = [{ id: "a", pty: 7, agent: "claude" }, { id: "b", pty: 8, agent: "codex" }];
+    const asked: { edits?: boolean }[][] = [];
+    const seen: [string, string[]][][] = [];
+    const stop = startAgentStatePoll(
+      {
+        rows: () => rows,
+        // the shell sends them only when asked (agent_state.rs); a row it says nothing of gets none
+        ask: async (a) => {
+          asked.push(a);
+          return a[0]?.edits ? [{ pty: 7, tail: { turn: "open", changedAt: NOW, edits: [{ path: "/home/u/proj/src/app.ts", at: NOW - 1_000 }] } }] : [{ pty: 7, tail: { turn: "open", changedAt: NOW } }];
+        },
+        listOk: () => false,
+        local: () => ({ working: false }),
+        changed: () => undefined,
+        model: () => undefined,
+        editsOk: () => on,
+        edits: (s) => seen.push(s.map((x) => [x.row.id, x.edits.map((e) => e.path)])),
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked.at(-1)!.map((a) => a.edits)).toEqual([true, true]);
+    expect(seen.at(-1)).toEqual([["a", ["/home/u/proj/src/app.ts"]], ["b", []]]);
+    on = false;
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(asked.at(-1)!.map((a) => a.edits)).toEqual([undefined, undefined]);
+    expect(seen.at(-1)).toEqual([["a", []], ["b", []]]);
+    // no row left: told so, so what was kept goes
+    rows = [];
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(seen.at(-1)).toEqual([]);
+    stop();
+  });
+
   it("a row that is gone forgets its state", async () => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
