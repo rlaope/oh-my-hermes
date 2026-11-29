@@ -660,6 +660,8 @@ type MockGlobals = {
   __omherMockRtermEndMs?: number;
   /** e2e: computers whose tmux has no session of the row's name: End session finds nothing to end there */
   __omherMockRtermEndNone?: string[];
+  /** e2e: kept rows the shell no longer holds (its 60 s passed before the page attached them) */
+  __omherMockKeptGone?: string[];
   /** e2e: when each kept row's program started (ms since the epoch), as the shell reads it from the process table */
   __omherMockKeptStarted?: Record<string, number>;
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
@@ -1034,13 +1036,24 @@ export class MockHost implements SessionHost {
     }, 30);
     return id;
   }
-  /** As the shell's `kept_attach`: only a row the shell took back (`window.__OMHER_KEPT__`), once; what its program
-   *  printed meanwhile comes first, then it runs as a mock shell does. */
-  private keptTaken = new Set<string>();
+  /** As the shell's `kept_attach`: only a row the shell took back (`window.__OMHER_KEPT__`), once, and none a test
+   *  says the shell no longer holds (`__omherMockKeptGone`: its 60 s passed); what its program printed meanwhile comes
+   *  first, then it runs as a mock shell does. The shell's list outlives a reload of the page (this tab's storage),
+   *  as the shell outlives it. */
   async keptAttach(link: string, remote: boolean, onData: (d: string) => void, onExit: (c: number | null) => void) {
     const listed = (globalThis as { __OMHER_KEPT__?: unknown }).__OMHER_KEPT__;
-    if (!Array.isArray(listed) || !listed.includes(link) || this.keptTaken.has(link)) throw new Error("no terminal was kept for that row");
-    this.keptTaken.add(link);
+    let taken: string[] = [];
+    try {
+      taken = JSON.parse(sessionStorage.getItem("__omherMockKeptTaken") || "[]");
+    } catch {
+      /* no storage */
+    }
+    if (!Array.isArray(listed) || !listed.includes(link) || taken.includes(link) || this.g.__omherMockKeptGone?.includes(link)) throw new Error("no terminal was kept for that row");
+    try {
+      sessionStorage.setItem("__omherMockKeptTaken", JSON.stringify([...taken, link]));
+    } catch {
+      /* no storage */
+    }
     const id = nextMockPty();
     this.log({ op: "kept.attach", id, link, ...(remote ? { on: "remote" } : {}) });
     const out = (d: string) => {

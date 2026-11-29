@@ -197,3 +197,109 @@ test("a kept row on another computer whose ssh ends is not connected again: it e
   await page.waitForTimeout(2_500);
   expect((await calls(page)).filter((c) => c.op === "rterm.start")).toEqual([]);
 });
+
+/** The update host's stand-in (as update-restart.spec.ts): a found, downloaded update whose install waits until the test
+ *  lets it go, as an install waiting for an administrator's password does. */
+async function updateHost(page: Page) {
+  await page.addInitScript(() => {
+    const w = window as unknown as Record<string, unknown>;
+    let go: () => void = () => {};
+    w.__letInstall = () => go();
+    w.__omherUpdateHost = {
+      check: async () => ({
+        version: "9.9.9",
+        download: async (onProgress: (p: { done: number; total: number | null }) => void) => onProgress({ done: 1000, total: 1000 }),
+        cancel: async () => {},
+        install: () => new Promise<void>((res) => (go = res)),
+        later: async () => {},
+      }),
+      relaunch: async () => {},
+      held: async () => null,
+      version: async () => "0.0.1",
+      mode: async () => "full",
+      failed: async () => null,
+    };
+  });
+}
+
+test("Restart to update names a kept row as going on, not as interrupted; with the switch off it warns as before", async ({ page }) => {
+  await updateHost(page);
+  await open(page);
+  const id = await newTerm(page, "shell");
+  // a command runs in that Shell (a program other than the shell in front)
+  await page.evaluate(async (i) => (await import("/src/sessions/termActivity.ts")).termActs.patch(i, { fgOther: true }), id);
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+  const ask = async () => {
+    await page.getByTestId("update-btn").click();
+    await expect(page.getByTestId("update-confirm")).toBeVisible();
+  };
+  await ask();
+  await expect(page.getByTestId("update-keeps")).toHaveText("Keeps running through the restart: a command in web-app/.");
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
+  await expect(page.getByTestId("update-go")).toHaveText("Update and restart");
+  await page.getByTestId("update-cancel").click();
+  // the switch off: the same row is interrupted, and named so
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-terminal").click();
+  await page.getByTestId("term-keep-update").getByRole("radio", { name: "Off" }).click();
+  await ask();
+  await expect(page.getByTestId("update-risk")).toContainText("a command in web-app/");
+  await expect(page.getByTestId("update-keeps")).toHaveCount(0);
+  await expect(page.getByTestId("update-go")).toHaveText("Restart anyway");
+  await page.getByTestId("update-cancel").click();
+  // on again: while the install waits, the person is told why the kept terminal shows nothing new
+  await page.getByTestId("term-keep-update").getByRole("radio", { name: "On" }).click();
+  await ask();
+  await page.getByTestId("update-go").click();
+  await expect(page.getByTestId("update-held")).toHaveText("Kept terminals show no new output until omher has restarted.");
+});
+
+test("an attach the shell refuses brings the row back as without the keeper, never failed (a reload, the 60 s limit)", async ({ page }) => {
+  await open(page);
+  const claude = await newTerm(page, "claude");
+  await page.locator("[data-testid=terminal] .xterm-helper-textarea").last().focus();
+  await page.keyboard.type("hello");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".xterm-rows").last()).toContainText("you said");
+  const shell = await newTerm(page, "shell");
+  await expect.poll(async () => (await saved(page))?.sessions?.filter((s: { agentSession?: string }) => s.agentSession).length).toBe(1);
+  const [lc, ls] = [await linkOf(page, claude), await linkOf(page, shell)];
+  const conv = ((await saved(page))?.sessions ?? []).find((s: { id: string }) => s.id === claude)?.agentSession;
+  type Rec = { id: string; status: string; paused?: boolean; error?: string };
+  const recOf = (i: string) => page.evaluate((x) => (window as unknown as { __omherSessions: { getState(): { list: Rec[] } } }).__omherSessions.getState().list.find((r) => r.id === x), i);
+  // the shell let both go before the page came (its 60 s passed)
+  await page.evaluate(() => sessionStorage.setItem("__keptGone", "1"));
+  await page.addInitScript(() => {
+    if (sessionStorage.getItem("__keptGone")) (window as unknown as Record<string, unknown>).__omherMockKeptGone = JSON.parse(sessionStorage.getItem("__keptLinks") || "[]");
+  });
+  await restartKeeping(page, [lc, ls], {});
+  await expect(page.getByTestId(`session-${claude}`)).toBeVisible();
+  // the Claude Code row continues its conversation as a restore without the keeper does; the plain Shell row is paused
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "start" && c.agent === "claude").map((c) => c.resume)).toEqual([conv]);
+  await expect.poll(async () => (await recOf(shell))?.paused).toBe(true);
+  expect((await recOf(claude))?.status).not.toBe("failed");
+  expect((await recOf(shell))?.status).not.toBe("failed");
+});
+
+test("a reload after the attach: the same ids are refused this time, and the rows restore as a reload restores them", async ({ page }) => {
+  await open(page);
+  const claude = await newTerm(page, "claude");
+  await page.locator("[data-testid=terminal] .xterm-helper-textarea").last().focus();
+  await page.keyboard.type("hello");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".xterm-rows").last()).toContainText("you said");
+  await expect.poll(async () => (await saved(page))?.sessions?.find((s: { id: string }) => s.id === claude)?.agentSession).toBeTruthy();
+  const lc = await linkOf(page, claude);
+  const conv = ((await saved(page))?.sessions ?? []).find((s: { id: string }) => s.id === claude)?.agentSession;
+  await restartKeeping(page, [lc], { [lc]: "kept\r\n" });
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "kept.attach").length).toBe(1);
+  // the webview reloads: its initialization script names the same id, which the shell already gave out
+  await page.reload();
+  await expect(page.getByTestId(`session-${claude}`)).toBeVisible();
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "start" && c.agent === "claude").map((c) => c.resume)).toEqual([conv]);
+  type Rec = { id: string; status: string };
+  const status = await page.evaluate((x) => (window as unknown as { __omherSessions: { getState(): { list: Rec[] } } }).__omherSessions.getState().list.find((r) => r.id === x)?.status, claude);
+  expect(status).not.toBe("failed");
+});

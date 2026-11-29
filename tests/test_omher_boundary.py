@@ -3870,9 +3870,14 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         self.assertIn("      void typeRestore(id, t, run);\n", self.ui.split("const whenReady = () => {", 1)[1].split("\n    };\n", 1)[0] + "\n")
         # (never for a row whose program kept running across Restart to update, rule 69)
         self.assertEqual(self.ui.count("t.restore = shell && !kept ? fgBack.get(id) : undefined;"), 1)
-        self.assertEqual(self.ui.count("fgBack.set("), 1)
+        # the restore's, and (rule 69) the same line for a kept row whose attach the shell refuses, from the same
+        # `restoreLine` the restore computed for it
+        self.assertEqual(self.ui.count("fgBack.set("), 2)
+        self.assertIn("if (fallback.line && shell) fgBack.set(id, fallback.line);", self.ui)
+        self.assertIn("if (keptRow) keptFallback.set(s.id, { start: termComesBack(s) || anyLine !== null, line: anyLine });", self.ui)
         self.assertIn("if (termAuto && line) fgBack.set(s.id, line);", self.ui)
-        self.assertIn("const line = !terminalOnly && mode === \"terminal\" && !keptRow ? restoreLine(s) : null;", self.ui)
+        self.assertIn("const anyLine = !terminalOnly && mode === \"terminal\" ? restoreLine(s) : null;", self.ui)
+        self.assertIn("const line = keptRow ? null : anyLine;", self.ui)
         fg = (UI_SRC / "sessions" / "fgResume.ts").read_text(encoding="utf-8")
         line = fg.split("export function fgLine(", 1)[1].split("\n}\n", 1)[0]
         for needle in ('if (cli === "omh") return "omh";', "if (!isUuid(id)) return null;",
@@ -7283,7 +7288,12 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         "and after it was killed the next keeper's start empties the folder",
         "The keeper never outlives 90 s after the hand-over:",
         "before the hand-over it waits at most 15 minutes",
-        "Rows nobody attaches within 60 s of the take-back are ended.",
+        "Rows nobody attaches within 60 s of the take-back are ended, and a row the shell no longer holds when the page asks"
+        " for it",
+        "comes back as it would have without the keeper: started again by its own restore, or paused, never failed.",
+        "Restart to update's prompt names the rows it keeps apart, as going on through the restart, and warns only about"
+        " what it will interrupt:",
+        "(the update's progress says so for as long as it waits, an administrator's password included;",
         "its end is seen when its pid goes away or is another process's (another start; checked every 200 ms) and shows"
         " without an exit code,",
         "A process of the same user can do nothing here it could not already do:",
@@ -7395,9 +7405,13 @@ class TerminalsKeepRunningAcrossAnUpdate(unittest.TestCase):
         updater = self._ui("sidebar/updater.ts")
         self.assertIn('install: async () => invoke<void>("update_install", { keep: await keepForUpdate() }),', updater)
         sessions = self._ui("sessions/sessions.ts")
-        keep_rows = sessions.split("    keepRows(): KeepRow[] {", 1)[1].split("\n    },\n", 1)[0]
-        self.assertIn("if (!readTermSettings().keepOnUpdate) return [];", keep_rows)
-        self.assertIn("rows.push([t.hostId, r.linkId]);", keep_rows)
+        keep_rows = sessions.split("  const keepable = (): { id: string; pty: number; link: string }[] => {", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn("if (!readTermSettings().keepOnUpdate || !keepSupported()) return [];", keep_rows)
+        self.assertIn("rows.push({ id: r.id, pty: t.hostId, link: r.linkId });", keep_rows)
+        self.assertIn("return keepable().map((k) => [k.pty, k.link] as KeepRow);", sessions)
+        # the prompt warns only about what the restart interrupts (rule 69); a refused attach restores as before
+        self.assertIn("const risks = all.filter((r) => !r.kept);", self._ui("sidebar/UpdateConfirm.tsx"))
+        self.assertIn("if (fallback?.start) {", sessions)
         kept = self._ui("sessions/kept.ts")
         self.assertIn("return [...new Set(v.filter((x): x is string => typeof x === \"string\" && isLinkId(x)))].slice(0, 64);", kept)
         self.assertIn('format!("window.__OMHER_KEPT__ = {};"', self.keep)
