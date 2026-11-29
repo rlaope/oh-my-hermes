@@ -1909,6 +1909,7 @@ export const zh: Record<Key, string> = {
   "fwd.here": "在本机直接打开",
   "fwd.cancel": "取消",
   "fwd.opening": "正在打开…",
+  "fwd.openingOn": "正在通过 SSH 打开 {label} 上的端口 {port}…",
   "fwd.failed": "无法打开 {label} 上的端口 {port}：{line}",
   "fwd.title": "已打开的转发",
   "fwd.row": "端口 {port} → localhost:{local}",

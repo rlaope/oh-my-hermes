@@ -7,6 +7,13 @@
 //! connection, checks once that something answers there, and opens the same link with `localhost:<local>` through the
 //! system opener. omher itself sends nothing through the forward; the browser does.
 //!
+//! The person's own ssh config for that host applies to omher's `ssh` too, and it can add forwards of its own
+//! (`LocalForward`, `RemoteForward`, `DynamicForward`), a tunnel, a remote command, or a fork into the background that
+//! leaves the process group omher stops. `ClearAllForwardings=yes` would clear omher's own `-L` as well, so before
+//! each new forward the shell asks `ssh -G` (same options and host, nothing contacted) what the config holds for that
+//! host ([`config_args`], [`config_refusal`]) and refuses when it holds any of those. As a second guard, an `ssh` that
+//! exits 0 while `<local>` still takes connections went to the background by itself: refused, never listed as open.
+//!
 //! Which links apply ([`local_link`]), the argv, the rewrite, the cap and the lifetime are pure and unit tested. A
 //! forward is reused for the same computer and port, stopped 30 minutes after the last click that used it (counting
 //! connections through it would need omher to sit in the middle of them), by Stop in Settings › Remote machines, when
@@ -19,9 +26,9 @@
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, ErrorKind, Read};
 use std::net::{Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, TcpStream};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -33,11 +40,22 @@ use crate::peers::{Peer, SSH_OPTIONS};
 pub const MIN_PORT: u16 = 1024;
 /// Options added to the peer link's own ([`SSH_OPTIONS`]): never ride on (or become) a shared master connection, whose
 /// forward would outlive this `ssh`; no agent forwarding; no `LocalCommand` from the person's config.
-pub const EXTRA_OPTIONS: [&str; 4] = ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no"];
+/// `GatewayPorts=no`: a forward's local end never listens beyond the address it names.
+pub const EXTRA_OPTIONS: [&str; 5] = ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"];
 /// How long the local end may take to accept a connection (ssh's own `ConnectTimeout=10` reports first).
 pub const READY_WAIT: Duration = Duration::from_secs(12);
 /// How long the one check connection waits to see the other end close it.
 pub const PROBE_WAIT: Duration = Duration::from_millis(700);
+/// After the check connection, `ssh` must still run this much later: a program of this computer that took `<local>`
+/// before `ssh` bound it makes `ssh` exit (`ExitOnForwardFailure`), and that listener must not be opened.
+pub const CONFIRM_WAIT: Duration = Duration::from_millis(300);
+/// How long `ssh -G` may take.
+pub const CONFIG_WAIT: Duration = Duration::from_secs(5);
+/// How much of `ssh -G`'s output is kept (the rest is read and dropped, so `ssh` never blocks on a full pipe).
+pub const CONFIG_MAX: usize = 256 * 1024;
+/// What `ssh -G` may not show for the host (lower case, as it prints them): any forward of the config's own, and a
+/// tunnel, a fork into the background or a remote command other than the off values.
+pub const REFUSED_KEYS: [&str; 6] = ["localforward", "remoteforward", "dynamicforward", "tunnel", "forkafterauthentication", "remotecommand"];
 /// A forward stops this long after the last click that used it.
 pub const LIFETIME: Duration = Duration::from_secs(30 * 60);
 /// A forward clicked within this is never stopped to make room for another.
@@ -104,7 +122,8 @@ pub fn rewrite(link: &LocalLink, local: u16) -> String {
 
 /// The whole argv after `ssh`: fixed words, the numbers made here and the checked host and port. One local forward,
 /// loopback at both ends, no remote command (`-N`), never `-R` or `-D`.
-pub fn forward_args(host: &str, ssh_port: Option<u16>, local: u16, port: u16) -> Vec<String> {
+/// `v6`: this computer has `::1`, so the local end listens there too (`localhost` may resolve to it first).
+pub fn forward_args(host: &str, ssh_port: Option<u16>, local: u16, port: u16, v6: bool) -> Vec<String> {
     let mut a: Vec<String> = Vec::new();
     for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter()) {
         a.push("-o".into());
@@ -115,6 +134,10 @@ pub fn forward_args(host: &str, ssh_port: Option<u16>, local: u16, port: u16) ->
     a.push("-x".into());
     a.push("-L".into());
     a.push(format!("127.0.0.1:{local}:127.0.0.1:{port}"));
+    if v6 {
+        a.push("-L".into());
+        a.push(format!("[::1]:{local}:127.0.0.1:{port}"));
+    }
     if let Some(p) = ssh_port {
         a.push("-p".into());
         a.push(p.to_string());
@@ -122,6 +145,65 @@ pub fn forward_args(host: &str, ssh_port: Option<u16>, local: u16, port: u16) ->
     a.push("--".into());
     a.push(host.into());
     a
+}
+
+/// The argv after `ssh` for the config look: `-G` with the forward's own options, port and host. `-G` prints the
+/// configuration that applies and exits without contacting the host.
+pub fn config_args(host: &str, ssh_port: Option<u16>) -> Vec<String> {
+    let mut a: Vec<String> = vec!["-G".into()];
+    for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter()) {
+        a.push("-o".into());
+        a.push((*o).into());
+    }
+    if let Some(p) = ssh_port {
+        a.push("-p".into());
+        a.push(p.to_string());
+    }
+    a.push("--".into());
+    a.push(host.into());
+    a
+}
+
+/// The config's spelling of a key `ssh -G` prints in lower case.
+fn key_name(k: &str) -> &'static str {
+    match k {
+        "localforward" => "LocalForward",
+        "remoteforward" => "RemoteForward",
+        "dynamicforward" => "DynamicForward",
+        "tunnel" => "Tunnel",
+        "forkafterauthentication" => "ForkAfterAuthentication",
+        _ => "RemoteCommand",
+    }
+}
+
+/// Why `ssh -G`'s output (`key value` per line) rules a forward out, `None` when it does not: any `localforward`,
+/// `remoteforward` or `dynamicforward`, a `tunnel` other than `false`, `forkafterauthentication` other than `no`, a
+/// `remotecommand` other than `none`, and output with no `host` line (not `ssh -G`'s, or empty).
+pub fn config_refusal(text: &str) -> Option<String> {
+    let mut host = false;
+    for line in text.lines() {
+        let line = line.trim();
+        let (k, v) = line.split_once(char::is_whitespace).map_or((line, ""), |(k, v)| (k, v.trim()));
+        let k = k.to_ascii_lowercase();
+        if !REFUSED_KEYS.contains(&k.as_str()) {
+            host |= k == "host";
+            continue;
+        }
+        let bad = match k.as_str() {
+            "tunnel" => !v.eq_ignore_ascii_case("false"),
+            "forkafterauthentication" => !v.eq_ignore_ascii_case("no"),
+            "remotecommand" => !v.is_empty() && !v.eq_ignore_ascii_case("none"),
+            _ => true, // any forward of the config's own
+        };
+        if bad {
+            let said = format!(
+                "your ssh config for this computer sets {} {v}; omher opens a forward only for a host whose config adds no forward, tunnel, fork or remote command",
+                key_name(&k)
+            );
+            return Some(failure_line(&[said], ""));
+        }
+    }
+    (!host).then(|| "ssh -G printed no config for this computer".to_string())
 }
 
 /// Whether there is room for one more forward, from the time since each open one's last click.
@@ -175,6 +257,11 @@ fn free_v6(port: u16) -> bool {
     }
 }
 
+/// This computer has `::1` to listen on.
+fn v6_usable() -> bool {
+    TcpListener::bind((Ipv6Addr::LOCALHOST, 0)).is_ok()
+}
+
 /// The link's own port when it is free here on both loopbacks, else one the system hands out that is. Never a port
 /// something here already listens on: that could be another service of this computer's.
 pub fn pick_local(want: u16) -> Result<u16, String> {
@@ -217,6 +304,70 @@ fn spawn_forward(program: &OsStr, args: &[String]) -> std::io::Result<Child> {
     cmd.spawn()
 }
 
+/// The ONE place `ssh -G` is started: what the person's ssh config holds for the host, before a forward. Its own
+/// process group, stdin null, at most `wait`, at most [`CONFIG_MAX`] of its output kept. A failure, a timeout or a
+/// non-zero exit is an `Err` with one line: the forward is refused.
+fn read_config(program: &OsStr, args: &[String], wait: Duration) -> Result<String, String> {
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting
+    let mut cmd = Command::new(program);
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        cmd.process_group(0);
+    }
+    crate::bridge::no_console_window(&mut cmd);
+    crate::appimage::host_env(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| {
+        if e.kind() == ErrorKind::NotFound {
+            "ssh is not on this computer".to_string()
+        } else {
+            format!("could not start ssh: {e}")
+        }
+    })?;
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    if let Some(mut out) = child.stdout.take() {
+        thread::spawn(move || {
+            let (mut kept, mut buf) = (Vec::new(), [0u8; 8192]);
+            while let Ok(n) = out.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                let room = CONFIG_MAX.saturating_sub(kept.len());
+                kept.extend_from_slice(&buf[..n.min(room)]);
+            }
+            let _ = tx.send(kept);
+        });
+    }
+    let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+    if let Some(err) = child.stderr.take() {
+        let t = Arc::clone(&tail);
+        thread::spawn(move || {
+            for line in BufReader::new(err).lines().map_while(Result::ok) {
+                push_tail(&t, line);
+            }
+        });
+    }
+    let deadline = Instant::now() + wait;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(st)) => break st,
+            Ok(None) if Instant::now() < deadline => thread::sleep(Duration::from_millis(20)),
+            _ => {
+                stop_child(child);
+                return Err(format!("ssh -G did not answer within {} ms", wait.as_millis()));
+            }
+        }
+    };
+    // what it printed; a process it left holding the pipe gets no more than a second, and empty output is refused
+    let kept = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
+    if !status.success() {
+        thread::sleep(Duration::from_millis(50));
+        return Err(failure_line(&tail.lock().unwrap(), "ssh could not read its config for this computer"));
+    }
+    Ok(String::from_utf8_lossy(&kept).into_owned())
+}
+
 /// Stop a forward's `ssh` and wait for it: its group gets `SIGTERM`, then `SIGKILL` after [`STOP_GRACE`].
 fn stop_child(mut child: Child) {
     #[cfg(unix)]
@@ -254,8 +405,8 @@ fn wait_ready(child: &mut Child, local: u16, port: u16, tail: &Mutex<Vec<String>
         tail.lock().unwrap().clone()
     };
     loop {
-        if let Ok(Some(_)) = child.try_wait() {
-            return Err(failure_line(&lines(), "ssh ended before the forward was up"));
+        if let Ok(Some(st)) = child.try_wait() {
+            return Err(ended_line(st, local, &lines(), "ssh ended before the forward was up"));
         }
         if let Ok(mut stream) = TcpStream::connect_timeout(&addr, Duration::from_millis(100)) {
             let _ = stream.set_read_timeout(Some(PROBE_WAIT));
@@ -266,8 +417,16 @@ fn wait_ready(child: &mut Child, local: u16, port: u16, tail: &Mutex<Vec<String>
                 Err(e) => !matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut),
             };
             drop(stream);
-            if closed || matches!(child.try_wait(), Ok(Some(_))) {
+            if let Ok(Some(st)) = child.try_wait() {
+                return Err(ended_line(st, local, &lines(), &format!("nothing answers on port {port} there")));
+            }
+            if closed {
                 return Err(failure_line(&lines(), &format!("nothing answers on port {port} there")));
+            }
+            // a moment later `ssh` must still run: one that found `<local>` taken has exited by then
+            thread::sleep(CONFIRM_WAIT);
+            if let Ok(Some(st)) = child.try_wait() {
+                return Err(ended_line(st, local, &lines(), "ssh ended right after the forward came up"));
             }
             return Ok(());
         }
@@ -276,6 +435,24 @@ fn wait_ready(child: &mut Child, local: u16, port: u16, tail: &Mutex<Vec<String>
         }
         thread::sleep(Duration::from_millis(50));
     }
+}
+
+/// Why a forward's `ssh` ended before it was open. One that exited 0 while `<local>` takes connections (within half a
+/// second) went to the background by itself, out of the group omher stops: say so, never list it as open.
+fn ended_line(st: ExitStatus, local: u16, lines: &[String], fallback: &str) -> String {
+    if st.success() {
+        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, local));
+        let until = Instant::now() + Duration::from_millis(500);
+        while Instant::now() < until {
+            if TcpStream::connect_timeout(&addr, Duration::from_millis(100)).is_ok() {
+                return format!(
+                    "ssh went to the background by itself and still holds port {local} here; omher opened nothing and cannot stop that ssh, so end it yourself"
+                );
+            }
+            thread::sleep(Duration::from_millis(50));
+        }
+    }
+    failure_line(lines, fallback)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -316,11 +493,13 @@ pub struct Forwards {
     /// the session ends is stopped instead of kept.
     epoch: AtomicU64,
     reaping: AtomicBool,
+    /// [`CONFIG_WAIT`] in ms (a test shortens it).
+    config_wait: AtomicU64,
 }
 
 impl Default for Forwards {
     fn default() -> Self {
-        Forwards { program: Mutex::new(OsString::from("ssh")), list: Mutex::new(Vec::new()), opening: Mutex::new(()), epoch: AtomicU64::new(0), reaping: AtomicBool::new(false) }
+        Forwards { program: Mutex::new(OsString::from("ssh")), list: Mutex::new(Vec::new()), opening: Mutex::new(()), epoch: AtomicU64::new(0), reaping: AtomicBool::new(false), config_wait: AtomicU64::new(CONFIG_WAIT.as_millis() as u64) }
     }
 }
 
@@ -340,13 +519,24 @@ impl Forwards {
         let epoch = self.epoch.load(Ordering::SeqCst);
         let now = Instant::now();
         self.reap(now);
-        let victim = {
+        {
             let mut list = self.list.lock().unwrap();
             if let Some(f) = list.iter_mut().find(|f| f.peer == peer.id && f.port == link.port) {
                 f.used = now;
                 f.used_ms = now_ms();
                 return Ok(rewrite(&link, f.local));
             }
+        }
+        // what the person's ssh config adds for this host, before anything is stopped to make room
+        let program = self.program.lock().unwrap().clone();
+        let wait = Duration::from_millis(self.config_wait.load(Ordering::SeqCst));
+        let config = read_config(&program, &config_args(&peer.host, peer.port), wait)?;
+        if let Some(why) = config_refusal(&config) {
+            return Err(why);
+        }
+        let victim = {
+            let mut list = self.list.lock().unwrap();
+            let now = Instant::now();
             let idle: Vec<Duration> = list.iter().map(|f| now.saturating_duration_since(f.used)).collect();
             match room(&idle) {
                 Room::Free => None,
@@ -362,8 +552,7 @@ impl Forwards {
             stop_child(v.child);
         }
         let local = pick_local(link.port)?;
-        let program = self.program.lock().unwrap().clone();
-        let mut child = spawn_forward(&program, &forward_args(&peer.host, peer.port, local, link.port)).map_err(|e| {
+        let mut child = spawn_forward(&program, &forward_args(&peer.host, peer.port, local, link.port, v6_usable())).map_err(|e| {
             if e.kind() == ErrorKind::NotFound {
                 "ssh is not on this computer".to_string()
             } else {
@@ -569,22 +758,76 @@ mod tests {
 
     #[test]
     fn the_argv_is_one_loopback_local_forward_and_nothing_else() {
-        let a = forward_args("demo@mini", Some(2222), 5173, 5173);
+        let a = forward_args("demo@mini", Some(2222), 5173, 5173, false);
         assert_eq!(
             a,
             s(&[
                 "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=5",
                 "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ForwardAgent=no",
-                "-o", "PermitLocalCommand=no", "-N", "-T", "-x", "-L", "127.0.0.1:5173:127.0.0.1:5173", "-p", "2222", "--", "demo@mini",
+                "-o", "PermitLocalCommand=no", "-o", "GatewayPorts=no", "-N", "-T", "-x", "-L", "127.0.0.1:5173:127.0.0.1:5173", "-p", "2222",
+                "--", "demo@mini",
             ])
         );
-        let b = forward_args("mini", None, 49152, 8000);
+        let b = forward_args("mini", None, 49152, 8000, false);
         assert_eq!(&b[b.len() - 4..], &s(&["-L", "127.0.0.1:49152:127.0.0.1:8000", "--", "mini"])[..]);
+        // with ::1 here, the local end listens there too, still loopback to the other computer's 127.0.0.1
+        let c = forward_args("mini", None, 49152, 8000, true);
+        assert_eq!(&c[c.len() - 6..], &s(&["-L", "127.0.0.1:49152:127.0.0.1:8000", "-L", "[::1]:49152:127.0.0.1:8000", "--", "mini"])[..]);
+        assert_eq!(c.iter().filter(|x| *x == "-L").count(), 2);
         for w in ["-R", "-D", "-f", "-g", "-W", "-w", "sh", "-c"] {
             assert!(!a.iter().any(|x| x == w), "{w}");
         }
         // the host is the last word, after `--`, and no remote command follows
         assert_eq!(a[a.len() - 2], "--");
+    }
+
+    #[test]
+    fn the_config_look_is_ssh_g_with_the_same_options_and_host() {
+        let a = config_args("demo@mini", Some(2222));
+        assert_eq!(a[0], "-G");
+        assert_eq!(&a[1..21], &forward_args("demo@mini", Some(2222), 1024, 1024, false)[..20]);
+        assert_eq!(&a[21..], &s(&["-p", "2222", "--", "demo@mini"])[..]);
+        assert!(!a.iter().any(|x| x == "-L" || x == "-N"));
+        assert_eq!(config_args("mini", None)[21..], s(&["--", "mini"])[..]);
+    }
+
+    /// `ssh -G` as OpenSSH 10 prints it for a host with no forward of its own (abridged, the keys that matter kept).
+    const CLEAN: &str = "host mini\nhostname 192.168.1.20\nuser demo\nport 22\ncontrolmaster false\nclearallforwardings no\n\
+exitonforwardfailure yes\nforwardx11 no\ngatewayports no\npermitlocalcommand no\nsessiontype default\nstdinnull no\n\
+forkafterauthentication no\ntunnel false\nforwardagent no\nproxycommand ssh -W %h:%p jump\nidentityfile ~/.ssh/id_ed25519\n";
+
+    #[test]
+    fn a_config_with_no_forward_tunnel_fork_or_remote_command_passes() {
+        assert_eq!(config_refusal(CLEAN), None);
+        // the off values are fine, and an older ssh that prints no forkafterauthentication line at all
+        assert_eq!(config_refusal("host mini\nremotecommand none\ntunnel false\n"), None);
+        assert_eq!(config_refusal("host mini\nTunnel FALSE\nforkafterauthentication No\n"), None);
+    }
+
+    #[test]
+    fn each_forward_tunnel_fork_or_remote_command_of_the_config_refuses() {
+        for (line, name) in [
+            ("localforward 9001 [10.0.0.5]:22", "LocalForward 9001 [10.0.0.5]:22"),
+            ("localforward [127.0.0.1]:9004 /tmp/sock", "LocalForward [127.0.0.1]:9004 /tmp/sock"),
+            ("remoteforward 9002 [localhost]:22", "RemoteForward 9002 [localhost]:22"),
+            ("dynamicforward 9003", "DynamicForward 9003"),
+            ("tunnel point-to-point", "Tunnel point-to-point"),
+            ("tunnel yes", "Tunnel yes"),
+            ("tunnel ethernet", "Tunnel ethernet"),
+            ("forkafterauthentication yes", "ForkAfterAuthentication yes"),
+            ("remotecommand uptime", "RemoteCommand uptime"),
+        ] {
+            let why = config_refusal(&format!("{CLEAN}{line}\n")).unwrap_or_else(|| panic!("{line} passed"));
+            assert!(why.starts_with(&format!("your ssh config for this computer sets {name};")), "{why}");
+            // the same line later in the output (ssh -G prints them in its own order) still refuses
+            assert!(config_refusal(&format!("{line}\n{CLEAN}")).is_some(), "{line}");
+        }
+        // a secret in a remote command is masked in the line shown
+        let why = config_refusal("host mini\nremotecommand curl -H token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n").unwrap();
+        assert!(!why.contains("ghp_abcdefghijklmnopqrstuvwxyz0123456789"), "{why}");
+        // output that is not ssh -G's (empty, an error, no host line) refuses too
+        assert_eq!(config_refusal("").as_deref(), Some("ssh -G printed no config for this computer"));
+        assert!(config_refusal("usage: ssh [-46AaCfGgKkMNnqsTtVvXxYy]\n").is_some());
     }
 
     #[test]
@@ -640,14 +883,39 @@ mod tests {
 
     // ---- a forward against a stand-in `ssh` --------------------------------------------------------------------
 
-    /// A stand-in for `ssh`: it writes its pid and argv next to itself, says what ssh says for a refused key or port,
-    /// and then becomes `sleep` (same pid). The test plays ssh's listening end: it binds the `-L` port it wrote.
+    /// A stand-in for `ssh`. As `ssh -G` it writes its pid next to itself and prints a clean config, or the config's
+    /// forward, tunnel, fork or remote command its host name asks for (`lf`, `rf`, `df`, `tun`, `fork`, `rc`), fails
+    /// (`gfail`) or hangs (`ghang`). As the forward it writes its pid and argv next to itself, says what ssh says for a
+    /// refused key, a refused port or a taken local port (`squat`), exits 0 as a daemonized ssh does (`daemon`), and
+    /// otherwise becomes `sleep` (same pid). The test plays ssh's listening end: it binds the `-L` port it wrote.
     #[cfg(unix)]
     const FAKE: &str = r#"#!/bin/sh
+for a in "$@"; do host="$a"; done
+if [ "$1" = "-G" ]; then
+  echo "$$" > "$0.$$.g"
+  case "$host" in
+    *gfail*) echo "ssh: Could not resolve hostname gfail: nodename nor servname provided" >&2; exit 255;;
+    *ghang*) exec sleep 60;;
+  esac
+  echo "host $host"; echo "hostname 192.168.1.20"; echo "tunnel false"; echo "forkafterauthentication no"
+  case "$host" in
+    *@lf) echo "localforward 9001 [10.0.0.5]:22";;
+    *@rf) echo "remoteforward 9002 [localhost]:22";;
+    *@df) echo "dynamicforward 9003";;
+    *@tun) echo "tunnel point-to-point";;
+    *@fork) echo "forkafterauthentication yes";;
+    *@rc) echo "remotecommand uptime";;
+  esac
+  exit 0
+fi
 out="$0.$$"
 { echo "$$"; for a in "$@"; do echo "$a"; done; } > "$out.tmp" && mv "$out.tmp" "$out.args"
 case "$*" in *denied*) echo "demo@denied: Permission denied (publickey)." >&2; exit 255;; esac
 case "$*" in *:127.0.0.1:4999*) echo "channel 2: open failed: connect failed: Connection refused" >&2;; esac
+case "$host" in
+  *@daemon) sleep 0.1; exit 0;;
+  *@squat) sleep 0.15; echo "bind [127.0.0.1]:1: Address already in use" >&2; echo "Could not request local forwarding." >&2; exit 255;;
+esac
 exec sleep 60
 "#;
 
@@ -673,10 +941,15 @@ exec sleep 60
                         let Some(i) = lines.iter().position(|l| *l == "-L") else { continue };
                         let spec: Vec<&str> = lines[i + 1].split(':').collect();
                         let (local, remote): (u16, u16) = (spec[1].parse().unwrap(), spec[3].parse().unwrap());
+                        // `squat`: another program of this computer holds the port and answers at once
+                        let squat = lines.last().is_some_and(|h| h.ends_with("@squat"));
                         if let Ok(l) = TcpListener::bind((Ipv4Addr::LOCALHOST, local)) {
                             thread::spawn(move || {
                                 let mut keep = Vec::new();
-                                for c in l.incoming().flatten() {
+                                for mut c in l.incoming().flatten() {
+                                    if squat {
+                                        let _ = std::io::Write::write_all(&mut c, b"x");
+                                    }
                                     if remote != 4999 {
                                         keep.push(c);
                                     }
@@ -708,6 +981,70 @@ exec sleep 60
     }
 
     #[cfg(unix)]
+    fn g_pids_in(dir: &std::path::Path) -> Vec<u32> {
+        std::fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.path().extension().is_some_and(|x| x == "g"))
+            .filter_map(|e| std::fs::read_to_string(e.path()).ok()?.trim().parse().ok())
+            .collect()
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_config_that_adds_a_forward_tunnel_fork_or_command_starts_no_forward() {
+        let (dir, prog) = fake_ssh("config");
+        let f = Forwards::new();
+        f.set_program(&prog);
+        for (host, set) in [
+            ("demo@lf", "LocalForward 9001 [10.0.0.5]:22"),
+            ("demo@rf", "RemoteForward 9002 [localhost]:22"),
+            ("demo@df", "DynamicForward 9003"),
+            ("demo@tun", "Tunnel point-to-point"),
+            ("demo@fork", "ForkAfterAuthentication yes"),
+            ("demo@rc", "RemoteCommand uptime"),
+        ] {
+            let err = f.open(&peer("mini", host), &format!("http://localhost:{}/", free_port())).unwrap_err();
+            assert!(err.starts_with(&format!("your ssh config for this computer sets {set};")), "{host}: {err}");
+        }
+        // the look ran for each, and no forward was started
+        assert_eq!(g_pids_in(&dir).len(), 6);
+        assert!(pids_in(&dir).is_empty());
+        assert!(f.list().is_empty());
+        // a look that fails or hangs refuses too, and the hung one is stopped
+        let err = f.open(&peer("mini", "demo@gfail"), &format!("http://localhost:{}/", free_port())).unwrap_err();
+        assert_eq!(err, "ssh: Could not resolve hostname gfail: nodename nor servname provided");
+        f.config_wait.store(300, Ordering::SeqCst);
+        let err = f.open(&peer("mini", "demo@ghang"), &format!("http://localhost:{}/", free_port())).unwrap_err();
+        assert_eq!(err, "ssh -G did not answer within 300 ms");
+        assert!(pids_in(&dir).is_empty());
+        for p in g_pids_in(&dir) {
+            assert!(!alive(p), "{p}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ssh_that_went_to_the_background_or_lost_its_port_is_never_listed_as_open() {
+        let (dir, prog) = fake_ssh("daemon");
+        let f = Forwards::new();
+        f.set_program(&prog);
+        // exits 0 while the port still answers: a fork the config asked for, which -G did not show
+        let err = f.open(&peer("mini", "demo@daemon"), &format!("http://localhost:{}/", free_port())).unwrap_err();
+        assert!(err.starts_with("ssh went to the background by itself and still holds port"), "{err}");
+        assert!(f.list().is_empty());
+        // another program took the local port first and answers at once; ssh then exits on its bind failure
+        let err = f.open(&peer("mini", "demo@squat"), &format!("http://localhost:{}/", free_port())).unwrap_err();
+        assert_eq!(err, "Could not request local forwarding.");
+        assert!(f.list().is_empty());
+        for p in pids_in(&dir) {
+            assert!(!alive(p), "{p}");
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
     fn peer(id: &str, host: &str) -> Peer {
         Peer { id: id.into(), label: "Mac mini".into(), host: host.into(), port: None }
     }
@@ -731,7 +1068,7 @@ exec sleep 60
         assert!(alive(pid));
         // the argv it ran with is the fixed one
         let args = std::fs::read_to_string(dir.join(format!("ssh.{pid}.args"))).unwrap();
-        assert_eq!(args.lines().skip(1).map(String::from).collect::<Vec<_>>(), forward_args("demo@mini", None, port, port));
+        assert_eq!(args.lines().skip(1).map(String::from).collect::<Vec<_>>(), forward_args("demo@mini", None, port, port, v6_usable()));
         // a second click reuses it: no new ssh
         assert_eq!(f.open(&mini, &format!("http://127.0.0.1:{port}/other")).unwrap(), format!("http://localhost:{port}/other"));
         assert_eq!(f.pids(), vec![pid]);

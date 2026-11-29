@@ -118,20 +118,35 @@ RULES = (
     " and is from 1024 to 65535;",
     "A click on such a link opens nothing by itself: a small confirmation names the computer and the port, with Open,"
     " Open here instead (the link as written, through rule 22's opener, on this computer) and Cancel.",
-    "Open may be remembered for that computer in the page's memory only, so it is asked again after omher restarts.",
+    "Open may be remembered for that computer in the page's memory only, so it is asked again after omher restarts or"
+    " that computer is removed; while an Open of a computer and port is under way another click on it does nothing (a"
+    " remembered one shows only that it is opening), and each answer closes only the card that asked.",
+    # rule 62: the person's ssh config is looked at with `ssh -G` before each forward (review F1, F2)
+    "so before each new forward the shell runs `ssh -G` with the same options, port and host (`-G -o <each option"
+    " below> [-p <port>] -- <host>`; fixed argv, no shell, nothing on stdin, its own process group, at most 5 seconds,"
+    " at most 256 KB of its output kept;",
+    "and refuses, naming the setting in one line, when that config has any `LocalForward`, `RemoteForward` or"
+    " `DynamicForward`, a `Tunnel` other than `false`, `ForkAfterAuthentication` other than `no` or a `RemoteCommand`"
+    " other than `none`, or when `-G` fails, runs out of time or prints no `host` line.",
+    "What still applies from the person's config is how `ssh` reaches and logs in to that host (`HostName`, `User`,"
+    " `Port`, `ProxyCommand`, `ProxyJump`, `IdentityFile`, `Include` and the like).",
+    "An `ssh` that ended with success while `<local>` still takes connections went to the background by itself (a fork"
+    " `-G` did not show): omher says so, opens nothing, never lists it as open, and cannot stop it.",
+    "when `ssh` takes longer than that to log in, that program answers the browser instead, the window that remains.",
     "`-o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o"
-    " ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o PermitLocalCommand=no -N -T -x"
-    " -L 127.0.0.1:<local>:127.0.0.1:<port> [-p <port>] -- <host>`, nothing on stdin.",
+    " ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o PermitLocalCommand=no -o"
+    " GatewayPorts=no -N -T -x -L 127.0.0.1:<local>:127.0.0.1:<port> [-L [::1]:<local>:127.0.0.1:<port>] [-p <port>] --"
+    " <host>`, nothing on stdin, the second `-L` only when this computer has `::1`.",
     "omher never starts a remote (`-R`) or dynamic (`-D`) forward, a remote command, or a forward for a link that does"
-    " not apply.",
+    " not apply, and a config that would add one is refused as above.",
     "omher waits at most 12 seconds for `<local>` to take a connection, then opens one connection to it, writes nothing"
-    " on it, and waits at most 0.7 seconds:",
+    " on it, waits at most 0.7 seconds, and checks 0.3 seconds later that `ssh` still runs:",
     "the last line `ssh` wrote with secret-shaped text masked, clipped to 300 characters.",
     "omher itself sends nothing through the forward, the browser does.",
     "A forward is stopped 30 minutes after the last click that used it (omher does not count connections through it),",
     "At most 4 run at once: a fifth stops the one whose last click is oldest, never one clicked in the last 60 seconds,"
     " and when all 4 were, the click is refused with that reason.",
-    "Each `ssh` start asks `crate::session_end::may_start()` and has its `SPAWNS` row;",
+    "Each `ssh` start, `-G` included, asks `crate::session_end::may_start()` and has its `SPAWNS` row;",
     "Nothing about a forward is written to disk.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
@@ -1387,9 +1402,10 @@ class TheOneInstaller(unittest.TestCase):
         # asked to be restarted, each element one argument and no shell (rule 55); agent_state.rs runs the allow-listed
         # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58); ports.rs runs the system's own `lsof` /
         # `ss` / `netstat` by an absolute path, read-only, for a TERMINALS row's listening ports (rule 60); forward.rs starts the
-        # person's own `ssh -N` with one loopback `-L` for a peer bot's localhost link (rule 62).
+        # person's own `ssh -G` (the host's config, contacting nothing), then `ssh -N` with loopback `-L`s for a peer
+        # bot's localhost link (rule 62).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2296,8 +2312,8 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55);
         # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58); ports.rs runs `lsof` /
         # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 60); forward.rs runs the person's
-        # own `ssh -N` with one loopback `-L` for a peer bot's localhost link (rule 62).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 62).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -2676,7 +2692,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
         55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
         (rule 58's read-only `claude agents --json`), in ports.rs (rule 60's read-only `lsof` / `ss` / `netstat`) and
-        in forward.rs (rule 62's one-port `ssh -N -L`); `spawn_command` only in sessions.rs."""
+        in forward.rs (rule 62's `ssh -G` and one-port `ssh -N -L`); `spawn_command` only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
@@ -3986,8 +4002,13 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("For the host field's suggestions and to refuse a second row for the same computer, the shell reads,"
                       " never writes, only `~/.ssh/config`, and only when it resolves to a regular file of at most 1 MB"
                       " (a pipe or device there is never opened for reading, so the read never blocks): it does not"
-                      " follow `Include` or evaluate `Match`, it runs nothing for this (never `ssh -G`), and the default"
-                      " user is `USER` (`USERNAME` on Windows).", rule)
+                      " follow `Include` or evaluate `Match`, it runs nothing for this (no `ssh -G` for the suggestions or"
+                      " the duplicate check; rule 62 runs `ssh -G` only to check one host's config before a forward),"
+                      " and the default user is `USER` (`USERNAME` on Windows).", rule)
+        # the link takes the person's config for that host as any `ssh` does, its forwards included (said, not changed)
+        self.assertIn("The person's own ssh config for that host applies to this `ssh` as to any, its `LocalForward`,"
+                      " `RemoteForward` and `DynamicForward` included; omher neither reads nor clears them for the link.",
+                      rule)
         # one helper reads it, for the suggestions (lib.rs) and the duplicate check (Peers::add); no other file under
         # ~/.ssh is named anywhere
         hosts = self.lib.split("async fn peers_hosts(", 1)[1].split("\n}\n", 1)[0]
@@ -6257,20 +6278,44 @@ class PeerLocalhostForward(unittest.TestCase):
         return src.split(sig, 1)[1].split("\n}\n", 1)[0]
 
     def test_one_spawn_site_with_a_fixed_argv_and_the_gate(self) -> None:
-        self.assertEqual(self.fwd.count("Command::new("), 1)
+        # two starts: `ssh -G` (read_config) and the forward (spawn_forward), each gated and in SPAWNS
+        self.assertEqual(self.fwd.count("Command::new("), 2)
+        look = self._fn(self.fwd, "fn read_config(")
+        self.assertIn("crate::session_end::may_start()?;", look)
+        self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());", look)
+        self.assertIn("cmd.process_group(0);", look)
+        self.assertIn("kept.extend_from_slice(&buf[..n.min(room)]);", look)
+        self.assertIn('("forward.rs", "read_config", Site::Gated),', self.end)
+        self.assertEqual(self.fwd.count("read_config("), 2)  # the fn and its one call in open
         spawn = self._fn(self.fwd, "fn spawn_forward(")
         self.assertIn("crate::session_end::may_start()", spawn)
         self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());", spawn)
         self.assertIn("cmd.process_group(0);", spawn)
         self.assertEqual(self.fwd.count("spawn_forward("), 2)  # the fn and its one call in open
         self.assertIn('("forward.rs", "spawn_forward", Site::Gated),', self.end)
-        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 4\] = \[(.*?)\];", self.fwd, re.S).group(1)
-        self.assertEqual(re.findall(r'"([^"]+)"', extra), ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no"])
+        extra = re.search(r"pub const EXTRA_OPTIONS: \[&str; 5\] = \[(.*?)\];", self.fwd, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', extra),
+                         ["ControlMaster=no", "ControlPath=none", "ForwardAgent=no", "PermitLocalCommand=no", "GatewayPorts=no"])
         args = self._fn(self.fwd, "pub fn forward_args(")
         self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", args)
-        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', args), ["-o", "-N", "-T", "-x", "-L", "-p", "--"])
+        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', args), ["-o", "-N", "-T", "-x", "-L", "-L", "-p", "--"])
         self.assertIn('a.push(format!("127.0.0.1:{local}:127.0.0.1:{port}"));', args)
+        self.assertIn('a.push(format!("[::1]:{local}:127.0.0.1:{port}"));', args)
         self.assertIn("a.push(host.into());", args)
+        # the config look: -G with the same options, port and host; what it may not show; it comes first
+        look = self._fn(self.fwd, "pub fn config_args(")
+        self.assertIn('let mut a: Vec<String> = vec!["-G".into()];', look)
+        self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", look)
+        keys = re.search(r"pub const REFUSED_KEYS: \[&str; 6\] = \[(.*?)\];", self.fwd, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', keys),
+                         ["localforward", "remoteforward", "dynamicforward", "tunnel", "forkafterauthentication", "remotecommand"])
+        verdict = self._fn(self.fwd, "pub fn config_refusal(")
+        for line in ('"tunnel" => !v.eq_ignore_ascii_case("false"),', '"forkafterauthentication" => !v.eq_ignore_ascii_case("no"),',
+                     '"remotecommand" => !v.is_empty() && !v.eq_ignore_ascii_case("none"),', "_ => true,"):
+            self.assertIn(line, verdict)
+        opening = self.fwd.split("    pub fn open(self: &Arc<Self>", 1)[1].split("\n    }\n", 1)[0]
+        self.assertLess(opening.index("config_refusal(&config)"), opening.index("spawn_forward("))
+        self.assertLess(opening.index("config_refusal(&config)"), opening.index("Room::Stop(i)"))
         for word in ('"-R"', '"-D"', '"sh"', '"-c"', "reqwest", "fs::write", "create_dir"):
             self.assertNotIn(word, self.fwd, word)
 
@@ -6293,6 +6338,9 @@ class PeerLocalhostForward(unittest.TestCase):
 
     def test_the_numbers(self) -> None:
         for line in (
+            "pub const CONFIG_WAIT: Duration = Duration::from_secs(5);",
+            "pub const CONFIG_MAX: usize = 256 * 1024;",
+            "pub const CONFIRM_WAIT: Duration = Duration::from_millis(300);",
             "pub const READY_WAIT: Duration = Duration::from_secs(12);",
             "pub const PROBE_WAIT: Duration = Duration::from_millis(700);",
             "pub const LIFETIME: Duration = Duration::from_secs(30 * 60);",
@@ -6305,6 +6353,9 @@ class PeerLocalhostForward(unittest.TestCase):
         # the one check connection writes nothing
         ready = self._fn(self.fwd, "fn wait_ready(")
         self.assertNotIn("write", ready)
+        self.assertIn("thread::sleep(CONFIRM_WAIT);", ready)
+        # an ssh that exited 0 while <local> still answers went to the background: refused, never listed
+        self.assertIn("if st.success() {", self._fn(self.fwd, "fn ended_line("))
         self.assertIn("crate::tasks::mask_secrets(", self._fn(self.fwd, "pub fn failure_line("))
 
     def test_every_way_out_stops_the_forwards(self) -> None:
@@ -6321,3 +6372,7 @@ class PeerLocalhostForward(unittest.TestCase):
         for testid in ("fwd-open", "fwd-here", "fwd-cancel"):
             self.assertIn(f'data-testid="{testid}"', self.ask)
         self.assertIn("forwardFor(", self.chip)
+        # one Open per computer and port at a time; an answer closes only its own card; Remove forgets the Open
+        self.assertIn("if (isPending(req.peer, req.port)) return;", self.ui)
+        self.assertIn("if (asking === req) setAsking(null);", self.ui)
+        self.assertIn("onPeerRemoved((peer) => remembered.delete(peer));", self.ui)

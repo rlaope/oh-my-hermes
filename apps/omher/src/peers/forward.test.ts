@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { forwardFor, forwardPort, forgetRemembered, isRemembered, peerOf, remember } from "./forward";
+import { askingNow, clickForward, closeAsk, forwardFor, forwardPort, forgetRemembered, isPending, isRemembered, peerOf, remember, setForwardHost, type ForwardHost } from "./forward";
+import { peerRemoved } from "./links";
 
 describe("which links go through a peer forward (rule 62)", () => {
   it("takes http(s) on localhost, 127.0.0.1 or [::1] with a written port from 1024 to 65535", () => {
@@ -58,5 +59,85 @@ describe("which links go through a peer forward (rule 62)", () => {
     expect(isRemembered("box")).toBe(false);
     forgetRemembered();
     expect(isRemembered("mac-mini")).toBe(false);
+  });
+});
+
+/** A shell whose Open ends when the test says. */
+function slowHost() {
+  const calls: string[] = [];
+  let finish: (ok: boolean) => void = () => {};
+  const host: ForwardHost = {
+    open: (peer, url) => {
+      calls.push(`${peer} ${url}`);
+      return new Promise<string>((res, rej) => {
+        finish = (ok) => (ok ? res(url) : rej(new Error("channel 2: open failed: connect failed: Connection refused")));
+      });
+    },
+    list: async () => [],
+    stop: async () => {},
+  };
+  return { host, calls, finish: (ok: boolean) => finish(ok) };
+}
+
+const tick = () => new Promise((r) => setTimeout(r, 0));
+
+describe("a click on a peer forward (rule 62)", () => {
+  it("a second click while a remembered Open runs starts nothing, and the card says it is opening", async () => {
+    forgetRemembered();
+    const s = slowHost();
+    setForwardHost(s.host);
+    remember("mac-mini");
+    const req = { peer: "mac-mini", port: 5173, url: "http://localhost:5173/", at: null };
+    const first = clickForward(req);
+    await tick();
+    expect(isPending("mac-mini", 5173)).toBe(true);
+    expect(askingNow()?.opening).toBe(true);
+    await clickForward({ ...req });
+    await clickForward({ ...req });
+    expect(s.calls).toEqual(["mac-mini http://localhost:5173/"]);
+    s.finish(true);
+    await first;
+    expect(isPending("mac-mini", 5173)).toBe(false);
+    expect(askingNow()).toBeNull();
+    // a failure then shows the card with why
+    const again = clickForward(req);
+    await tick();
+    s.finish(false);
+    await again;
+    expect(askingNow()?.error).toBe("channel 2: open failed: connect failed: Connection refused");
+    closeAsk(askingNow()!);
+    forgetRemembered();
+  });
+
+  it("an Open that ends late never closes a newer card", async () => {
+    forgetRemembered();
+    const s = slowHost();
+    setForwardHost(s.host);
+    remember("mac-mini");
+    const opening = clickForward({ peer: "mac-mini", port: 5173, url: "http://localhost:5173/", at: null });
+    await tick();
+    // another computer's link asks meanwhile
+    const b = { peer: "box", port: 8000, url: "http://localhost:8000/", at: null };
+    await clickForward(b);
+    expect(askingNow()).toBe(b);
+    s.finish(true);
+    await opening;
+    expect(askingNow()).toBe(b);
+    // closing an old card leaves the newer one too
+    closeAsk({ ...b });
+    expect(askingNow()).toBe(b);
+    closeAsk(b);
+    expect(askingNow()).toBeNull();
+    forgetRemembered();
+  });
+
+  it("removing a computer forgets its remembered Open", () => {
+    forgetRemembered();
+    remember("mac-mini");
+    remember("box");
+    peerRemoved("mac-mini");
+    expect(isRemembered("mac-mini")).toBe(false);
+    expect(isRemembered("box")).toBe(true);
+    forgetRemembered();
   });
 });

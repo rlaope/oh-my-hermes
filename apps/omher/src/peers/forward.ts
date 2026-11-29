@@ -7,7 +7,7 @@
 // In a plain browser (dev, e2e) a mock host plays the shell: it starts nothing and opens the rewritten link in a tab.
 import { useEffect, useSyncExternalStore } from "react";
 import { isRemote } from "./peerKey";
-import { peerList } from "./links";
+import { onPeerRemoved, peerList } from "./links";
 
 const LOOPBACK = new Set(["localhost", "127.0.0.1", "[::1]"]);
 export const MIN_PORT = 1024;
@@ -51,6 +51,8 @@ export const isRemembered = (peer: string): boolean => remembered.has(peer);
 export function remember(peer: string): void {
   remembered.add(peer);
 }
+// a computer removed (and perhaps connected again later under the same id) is asked about again
+onPeerRemoved((peer) => remembered.delete(peer));
 
 // ---- the shell's side ---------------------------------------------------------------------------------------
 
@@ -133,6 +135,11 @@ export function getForwardHost(): ForwardHost {
   return host;
 }
 
+/** Tests: play the shell. */
+export function setForwardHost(h: ForwardHost): void {
+  host = h;
+}
+
 // ---- the open forwards, for Settings › Remote machines --------------------------------------------------------
 
 let forwards: ForwardInfo[] = [];
@@ -179,11 +186,19 @@ export function failLine(e: unknown): string {
 
 export const peerLabel = (peer: string): string => peerList().find((p) => p.id === peer)?.label ?? peer;
 
+/** The computer and port of each Open under way: a second click on one is ignored, so it starts one `ssh`. */
+const pending = new Set<string>();
+const keyOf = (peer: string, port: number) => `${peer}|${port}`;
+export const isPending = (peer: string, port: number): boolean => pending.has(keyOf(peer, port));
+
 /** Forward and open; rejects with the one line that says why. */
-export async function openForward(peer: string, url: string): Promise<string> {
+export async function openForward(peer: string, url: string, port: number): Promise<string> {
+  const k = keyOf(peer, port);
+  pending.add(k);
   try {
     return await getForwardHost().open(peer, url);
   } finally {
+    pending.delete(k);
     void refreshForwards();
   }
 }
@@ -196,6 +211,8 @@ export interface ForwardAskReq {
   at: DOMRect | null;
   /** A remembered Open that failed: the card shows why, with its three answers. */
   error?: string;
+  /** A remembered Open under way: the card only says it is opening. */
+  opening?: boolean;
 }
 
 let asking: ForwardAskReq | null = null;
@@ -206,7 +223,13 @@ function setAsking(req: ForwardAskReq | null) {
   for (const l of [...askListeners]) l();
 }
 
-export const closeAsk = () => setAsking(null);
+/** Close the card `req` showed, and only that one: an Open that ends late never closes a newer card. */
+export function closeAsk(req: ForwardAskReq): void {
+  if (asking === req) setAsking(null);
+}
+
+/** Tests: the card shown now. */
+export const askingNow = (): ForwardAskReq | null => asking;
 
 export function useForwardAsk(): ForwardAskReq | null {
   return useSyncExternalStore(
@@ -222,14 +245,18 @@ export function useForwardAsk(): ForwardAskReq | null {
 /** A click on a link that applies: ask, or, when Open was remembered for that computer, open through the forward
  *  and, when that fails, show the card with why. */
 export async function clickForward(req: ForwardAskReq): Promise<void> {
+  if (isPending(req.peer, req.port)) return; // that port is opening already
   if (!isRemembered(req.peer)) {
     setAsking(req);
     return;
   }
+  const shown = { ...req, opening: true };
+  setAsking(shown);
   try {
-    await openForward(req.peer, req.url);
+    await openForward(req.peer, req.url, req.port);
+    closeAsk(shown);
   } catch (e) {
-    setAsking({ ...req, error: failLine(e) });
+    if (asking === shown) setAsking({ ...req, error: failLine(e) });
   }
 }
 

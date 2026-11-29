@@ -1909,6 +1909,7 @@ export const ja: Record<Key, string> = {
   "fwd.here": "このコンピューターでそのまま開く",
   "fwd.cancel": "キャンセル",
   "fwd.opening": "開いています…",
+  "fwd.openingOn": "{label} のポート {port} を SSH で開いています…",
   "fwd.failed": "{label} のポート {port} を開けませんでした: {line}",
   "fwd.title": "開いている転送",
   "fwd.row": "ポート {port} → localhost:{local}",
