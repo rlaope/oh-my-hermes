@@ -78,6 +78,7 @@ export const REFUSAL_WORDS: Record<string, (r: MoveRefusal) => string> = {
   write_failed: () => t("cmove.r.write_failed"),
   arrived_wrong: () => t("cmove.r.arrived_wrong"),
   ssh: (r) => (r.line ? t("cmove.r.ssh", { line: r.line }) : t("cmove.r.ssh0")),
+  signal: () => t("cmove.r.signal"),
   older: (r) => (r.here && r.there ? t("cmove.r.older", { here: r.here, there: r.there }) : t("cmove.r.older0")),
   no_check: () => t("cmove.r.no_check"),
   timeout: () => t("cmove.r.timeout"),

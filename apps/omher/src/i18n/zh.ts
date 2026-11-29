@@ -934,6 +934,7 @@ export const zh: Record<Key, string> = {
   "cmove.r.arrived_wrong": "那边的副本与这个文件不一致;那边没有留下任何内容。",
   "cmove.r.ssh": "ssh 无法连到那台电脑:{line}",
   "cmove.r.ssh0": "ssh 无法连到那台电脑。",
+  "cmove.r.signal": "那边的复制被信号中断了。",
   "cmove.r.older": "那边的 Claude Code 是 {there},比写这个对话的 {here} 旧。请先在那边更新。",
   "cmove.r.older0": "那边的 Claude Code 比写这个对话的版本旧。请先在那边更新。",
   "cmove.r.no_check": "那台电脑没有回应检查。",
