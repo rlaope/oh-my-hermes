@@ -1120,6 +1120,53 @@ button.upd:hover {
 .needs-more:focus-visible {
   background: var(--raise2);
 }
+/* a terminal agent's dialog answered from the list: its context, then its options on the asks' text column */
+.needs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 4px 6px 32px;
+}
+.needs-ctx {
+  flex-basis: 100%;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 15px;
+  color: var(--muted);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 45px;
+  overflow: hidden;
+}
+.needs-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 2px 7px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  line-height: 16px;
+  color: var(--body);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.needs-opt.cur {
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.needs-opt:hover:not(:disabled),
+.needs-opt:focus-visible {
+  background: var(--raise2);
+}
+.needs-opt:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.needs-opt-n {
+  font-variant-numeric: tabular-nums;
+  color: var(--muted);
+}
 /* past three asks: one plain row that says how many more, on the asks' text column */
 .needs-more {
   width: 100%;

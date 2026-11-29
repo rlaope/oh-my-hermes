@@ -50,9 +50,11 @@ import { getHost, type ChatEvent, type ChatInput, type ConvState, type PastChat,
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
 import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
-import { ASK_AGENTS, createAskDebounce, screenAsk } from "./term/screenAsk";
-import { clearTermAsk, notifyTermAsk, screenAskOf, setTermAsk, termAsks } from "./termAsks";
-import { needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
+import { ASK_AGENTS, createAskDebounce, menuKeys, onceOnly, screenAsk, screenMenu, screenPicks, type ScreenAskKind, type ScreenMenu } from "./term/screenAsk";
+import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
+import { cleanPrompt, createKeyHold, leavesDraft, passiveReport, type KeyHold, type Look } from "./termDeliver";
+import { clearTermAsk, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
+import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
@@ -170,6 +172,15 @@ interface Term {
   /** A Shell row put back after a restart: the line its fresh shell types once ready (fgResume.ts `restoreLine`), until
    *  it is typed or dropped (`typeRestore`). */
   restore?: string;
+  /** Writes to its program other than a bot prompt's delivery (the person's keys and pastes, a dropped file's path, the
+   *  restore line), counted: a delivery that sees the count move between its paste and its Enter does not press Enter. */
+  rev: number;
+  /** The person's last key left a line unfinished (termDeliver.ts `leavesDraft`). */
+  draftKey: boolean;
+  /** A bot prompt's delivery is between its paste and its Enter (`typeAllowed`): the person's keys wait here, in order,
+   *  and go to the program right after the Enter (or when the hold ends without one, at most HOLD_MAX_MS:
+   *  termDeliver.ts `createKeyHold`). */
+  keyHold?: KeyHold;
 }
 
 /** The PTY calls a terminal makes once its program runs. */
@@ -182,6 +193,14 @@ const SAID_MAX = 2_048;
 const OUT_MARK_MS = 500;
 /** A terminal agent's screen is read for a dialog at most this often while it prints (termAsks.ts). */
 const ASK_READ_MS = 250;
+/** Answering a dialog from its card: the gap between the arrow keys and Enter (an Enter sent right after an arrow once
+ *  picked the option before it), and how soon after one click another is taken. */
+export const ANSWER_ENTER_MS = 150;
+export const ANSWER_GAP_MS = 1_200;
+
+/** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
+const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o) })) });
+
 
 /** A terminal's new size goes to its program once it has stopped changing for this long. Dragging a window gives
  *  one size per frame (16.7 ms at 60 Hz), so a wait of one frame or less collapses nothing; two frames does, and
@@ -1611,7 +1630,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // only the screen's own ask leaves here: one the CLI's words told of (agentState.ts) leaves with them
       if (!seen.live || !r) return clearTermAsk(id, "screen");
       const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent!, state.agents)}`;
-      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name })) {
+      const m = screenMenu(lines, agent);
+      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name, context: m?.context, menu: m && askMenu(seen.live.kind, m) })) {
         const a = termAsks().find((x) => x.session === id);
         if (a) notifyTermAsk(a);
       }
@@ -1937,6 +1957,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         keyed: false,
         heard: false,
         keyedHeard: false,
+        rev: 0,
+        draftKey: false,
       };
       terms.set(id, t);
       const tt = t;
@@ -1971,6 +1993,13 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const wire = (term: Terminal) => {
         term.onData((d) => {
           if (tt.hostId === null || tt.closed || tt.held) return;
+          // the terminal's own reports go at once; the person's input waits while a bot prompt's delivery holds it
+          // (from its paste to its Enter: typeAllowed), and is otherwise counted for the delivery's checks
+          if (!passiveReport(d)) {
+            if (tt.keyHold?.take(d)) return;
+            tt.rev++;
+            tt.draftKey = leavesDraft(d);
+          }
           void tt.io.write(tt.hostId, d).catch(() => undefined);
           // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
           if (d === "\r") termActs.patch(id, { enterAt: Date.now() }, true);
@@ -2110,26 +2139,140 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     const t = terms.get(id);
     if (!t || t.hostId === null || t.closed || t.held) return;
     pressed(id, t);
+    t.rev++;
+    t.draftKey = true;
     await t.io.write(t.hostId, text);
     t.term.focus();
   };
 
-  /** Type a bot's prompt the person allowed (termShare.ts: the card's Allow, each request its own) into session
-   *  `id`'s terminal, then Enter. A bracketed paste when the program turned that on, so a many-line prompt arrives as
-   *  one (a parked terminal keeps the mode it had: term/engine.ts `bracketedPaste`); else its lines are typed as a
-   *  paste types them. Control characters never reach the program (the prompt is
-   *  cleaned before and here). Nothing else calls this. */
-  const typeAllowed = async (id: string, prompt: string) => {
+  /** Type a bot's prompt the person allowed (termShare.ts: the card's Allow, each request its own) into session `id`'s
+   *  terminal, in the steps termDeliver.ts takes it through. `paste`: the prompt alone, as one bracketed paste when the
+   *  program turned that on (a parked terminal keeps the mode it had: term/engine.ts `bracketedPaste`), else as typed
+   *  and only when it is one line; from then on the person's keys in this terminal are held (`keyHold`). `enter`: Enter
+   *  as its own write, then the held keys. `release`: the held keys, no Enter (the paste was not confirmed, or the hold
+   *  ran out after HOLD_MAX_MS). The writes of one call are made in this same turn, one after another, so the program
+   *  gets them in that order and no key of the person's is dropped or moved. Control characters and invisible format
+   *  characters never reach the program (the prompt is cleaned before and here). Returns the terminal's input count
+   *  after it (termDeliver.ts compares it), or null when nothing was written. Nothing else calls this. */
+  const typeAllowed = async (id: string, part: "paste" | "enter" | "release", prompt = ""): Promise<number | null> => {
     const t = terms.get(id);
-    if (!t || t.hostId === null || t.closed || t.held) return false;
-    // eslint-disable-next-line no-control-regex
-    const text = prompt.replace(/\r\n/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "");
-    if (!text.trim()) return false;
+    if (!t) return null;
+    const live = () => t.hostId !== null && !t.closed && !t.held;
+    if (part !== "paste") {
+      // Enter (or not), then the person's held keys: written in this order, in this same turn
+      const sent = t.keyHold?.end(part === "enter" && live()) ?? [];
+      t.keyHold = undefined;
+      if (!live()) return null;
+      if (!sent.length && part === "enter") return null;
+      return Promise.all(sent).then(() => t.rev, () => null);
+    }
+    if (!live() || t.keyHold?.holding()) return null;
+    const text = cleanPrompt(prompt);
+    if (!text.trim()) return null;
     const bracketed = bracketedPaste(t.raw);
+    if (!bracketed && text.includes("\n")) return null;
     // a prompt typed first: the restore line is not typed after it (typeRestore)
     if (t.restore !== undefined) dropRestore(id, t);
-    await t.io.write(t.hostId, bracketed ? `\x1b[200~${text}\x1b[201~\r` : `${text.replace(/\n/g, "\r")}\r`);
-    return true;
+    const pty = t.hostId!;
+    t.keyHold = createKeyHold((d) => t.io.write(pty, d), (fn, ms) => setTimeout(fn, ms), (h) => clearTimeout(h as ReturnType<typeof setTimeout>));
+    return t.io.write(pty, bracketed ? `\x1b[200~${text}\x1b[201~` : text).then(() => t.rev, () => null);
+  };
+
+  /** When each row's dialog was last answered from its card (ANSWER_GAP_MS). */
+  const answeredAt = new Map<string, number>();
+
+  /** Answer the dialog of session `id`'s Claude Code or Codex from its Needs-you card, on the person's click: `pick`
+   *  is the option clicked (0-based) or "dismiss" (Esc). It reads the screen again first and acts only when the menu
+   *  there is the one the card showed, cursor and all (`menuKey`); otherwise it sends nothing and the card is read
+   *  again. Only a once-only option is answered (term/screenAsk.ts `onceOnly`), and a click within ANSWER_GAP_MS of
+   *  the last one is ignored. It sends the arrow keys from the cursor's row to the option, then, ANSWER_ENTER_MS later
+   *  and only if that menu is still there in the same program, Enter; for Dismiss, Esc. Nothing else, never a digit.
+   *  True: Enter (or Esc) was sent. Nothing else calls this. */
+  const answerTermAsk = async (id: string, menuKey: string, pick: number | "dismiss"): Promise<boolean> => {
+    const t = terms.get(id);
+    const r = rec(id);
+    if (!t || !r || t.hostId === null || t.closed || t.held || t.keyHold?.holding()) return false;
+    const agent = termMarkAgent(r);
+    const look = () => {
+      const term = t.term;
+      const b = term.buffer.active;
+      const lines: string[] = [];
+      for (let y = 0; y < term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
+      const ask = screenAsk(lines, agent);
+      return { ask, menu: ask ? screenMenu(lines, agent) : null };
+    };
+    const now = look();
+    const ask = termAsks().find((a) => a.session === id);
+    if (!now.ask || !now.menu || now.menu.key !== menuKey) {
+      // not the menu the card showed: the card shows what is there now
+      if (!now.ask) clearTermAsk(id, "screen");
+      else if (ask?.from === "screen") setTermAsk(id, { agent: ask.agent, name: ask.name, kind: now.ask.kind, title: now.ask.title, options: now.ask.options, context: now.menu?.context, menu: now.menu && askMenu(now.ask.kind, now.menu) });
+      return false;
+    }
+    const at = Date.now();
+    if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;
+    const m = now.menu;
+    if (pick === "dismiss" ? !m.esc : !m.options[pick] || !onceOnly(now.ask.kind, m.options[pick]!)) return false;
+    answeredAt.set(id, at);
+    const pty = t.hostId;
+    const run = t.run;
+    const send = (d: string) => {
+      t.rev++;
+      return t.io.write(pty, d);
+    };
+    try {
+      if (pick === "dismiss") {
+        await send("\x1b");
+        return true;
+      }
+      const keys = menuKeys(m.cursor, pick, !!t.raw.modes.applicationCursorKeysMode);
+      if (keys) {
+        await send(keys);
+        await new Promise((res) => setTimeout(res, ANSWER_ENTER_MS));
+        // still the same menu (its cursor may have moved to the pick already) in the same program
+        if (terms.get(id) !== t || t.run !== run || t.closed || t.held || t.hostId !== pty) return false;
+        const again = look().menu;
+        if (!again || again.shape !== m.shape) return false;
+      }
+      await send("\r");
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  /** One look at session `id`'s terminal for a bot prompt's delivery (termDeliver.ts `Look`): whether it takes input,
+   *  the program in front (its kind, the conversation omher knows it holds, which run), bracketed paste, an open IME
+   *  composition, the working signal, the person's last key, and, read from omher's own buffer only when asked, whether a
+   *  dialog or menu is on screen and what the input box holds. Reads only; null when the session is gone. */
+  const deliverLook = (id: string): Look | null => {
+    const r = rec(id);
+    if (!r) return null;
+    const t = terms.get(id);
+    const runs = !!t && t.hostId !== null && !t.closed;
+    const agent = termMarkAgent(r) ?? SHELL;
+    const act = termActs.get(id);
+    return {
+      running: runs && !t!.held,
+      front: { agent, conv: (r.fgAgent ? r.fgSession : r.agentSession) || undefined, run: runs ? t!.run : -1 },
+      bracketed: !!t && bracketedPaste(t.raw),
+      composing: !!t?.el.querySelector(".composition-view.active"),
+      working: flowing(act, Date.now()),
+      agent: agentStateOf(id) ?? null,
+      keyAt: act.keyAt ?? 0,
+      draftKey: !!t?.draftKey,
+      rev: t?.rev ?? 0,
+      holding: !!t?.keyHold?.holding(),
+      screen: () => {
+        const term = t!.term;
+        const b = term.buffer.active;
+        const lines: string[] = [];
+        for (let y = 0; y < term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
+        const box = BOX_AGENTS.includes(agent) ? inputBox(boxScreen(term), agent) : null;
+        const shown = box?.found ? box.text : lines.slice(Math.max(0, b.cursorY - 5), b.cursorY + 1).join("\n");
+        return { dialog: screenPicks(lines, agent), box, shown };
+      },
+    };
   };
 
   /** Session `id`'s restore line will not be typed: it and what its row kept for it go. */
@@ -2164,6 +2307,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (terms.get(id) !== t || t.run !== run) return;
     if (!front || !still()) return dropRestore(id, t);
     t.restore = undefined;
+    t.rev++;
     void t.io.write(pty, `${line}\r`).catch(() => undefined);
     const kept = rec(id)?.fgBack;
     if (kept) patchRec(id, { fgBack: { ...kept, typed: true } });
@@ -2842,6 +2986,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     sendFiles,
     dropOnTerminal,
     typeAllowed,
+    deliverLook,
+    answerTermAsk,
     /** Session `id`'s terminal program runs and takes input now (what `typeAllowed` needs). */
     canType: (id: string): boolean => {
       const t = terms.get(id);

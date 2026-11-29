@@ -177,3 +177,168 @@ export function createAskDebounce(gapMs = ASK_CONFIRM_MS) {
     },
   };
 }
+
+// ---- a live numbered menu, read so it can be answered from Needs you -----------------------------------------------
+// Rules from 2rami/kasaterm's prompt-menu reader (chat_view/parse.rs), written fresh: a menu counts only when exactly
+// one option carries a live cursor mark (`❯`, `›` or `●`), there are at least two options written `N.` and white space
+// (`1.1000` is a number, not an option), the numbers run from 1 without gaps, and the options span at most 4 rows each
+// (an option's description lines). A line under the options that starts with a prompt mark and is not an option is a
+// live prompt: the "menu" above it is output quoting one. The title is the first text line up to 6 rows above the
+// options, the context the lines up to 16 rows above the title, back to a rule or the agent's own bullet.
+
+export interface MenuOption {
+  /** its number on screen */
+  n: number;
+  label: string;
+  /** its description, the indented lines under it */
+  note: string;
+}
+
+export interface ScreenMenu {
+  title: string;
+  context: string[];
+  options: MenuOption[];
+  /** the option the cursor is on (0-based) */
+  cursor: number;
+  /** the screen row of the first option */
+  row: number;
+  /** the dialog's key hints under its options offer Esc (it can be dismissed) */
+  esc: boolean;
+  /** the same menu with the cursor on the same option reads the same key */
+  key: string;
+  /** the same menu wherever its cursor is reads the same `shape` */
+  shape: string;
+}
+
+/** How far above the last line a menu's options may start when no rule above them is found. */
+const MENU_ROWS = 13;
+const MENU_RULE = /^[─━—-]{8,}$/;
+const MARKS = ["❯", "›", "●"];
+
+function optionLine(line: string): { cur: boolean; n: number; label: string } | null {
+  let s = line.trim();
+  if (s.startsWith("│") || s.startsWith("|")) s = s.slice(1).trimStart();
+  let cur = false;
+  const c = s.charAt(0);
+  if (MARKS.includes(c)) {
+    cur = true;
+    s = s.slice(c.length).trimStart();
+  }
+  const m = /^(\d{1,3})\.(\s.*)$/.exec(s);
+  if (!m) return null;
+  let label = m[2]!.trim();
+  if (label.endsWith("│") || label.endsWith("|")) label = label.slice(0, -1).trimEnd();
+  // a description set off by more than one space after the name is not the name
+  label = label.split("  ")[0]!.trim();
+  if (!label) return null;
+  return { cur, n: Number(m[1]), label };
+}
+
+/** The live numbered menu at the bottom of this screen, or null. Only for Claude Code and Codex. */
+export function screenMenu(lines: readonly string[], agent: string | null | undefined): ScreenMenu | null {
+  if (!agent || !ASK_AGENTS.includes(agent)) return null;
+  let last = lines.length - 1;
+  while (last >= 0 && !lines[last]!.trim()) last--;
+  if (last < 0) return null;
+  // where the menu's window starts: the nearest rule above the bottom, else MENU_ROWS rows up
+  let start = Math.max(0, last - MENU_ROWS);
+  for (let y = last; y >= Math.max(0, last - 30); y--) {
+    if (MENU_RULE.test(lines[y]!.trim())) {
+      start = y + 1;
+      break;
+    }
+  }
+  const opts: { cur: boolean; n: number; label: string; y: number }[] = [];
+  for (let y = start; y <= last; y++) {
+    const o = optionLine(lines[y]!);
+    if (o) opts.push({ ...o, y });
+  }
+  if (opts.length < 2 || opts.filter((o) => o.cur).length !== 1) return null;
+  // a prompt mark under the last option that is not an option: a live prompt below quoted output
+  for (let y = opts[opts.length - 1]!.y + 1; y <= last; y++) {
+    let s = lines[y]!.trimStart();
+    if (s.startsWith("│") || s.startsWith("|")) s = s.slice(1).trimStart();
+    if ((s.startsWith("❯") || s.startsWith("›")) && !optionLine(lines[y]!)) return null;
+  }
+  if (opts.some((o, i) => o.n !== i + 1)) return null;
+  if (opts[opts.length - 1]!.y - opts[0]!.y > opts.length * 4) return null;
+  const first = opts[0]!.y;
+  let title = "";
+  let titleAt = first;
+  for (let y = first - 1; y >= Math.max(0, first - 6); y--) {
+    const s = lines[y]!.trim().replace(/^[│|]\s*|\s*[│|]$/g, "").trim();
+    if (!s || /^[─—\-╭╰╮╯>❯›●╌]/.test(s)) continue;
+    title = s;
+    titleAt = y;
+    break;
+  }
+  const width = Math.max(0, ...lines.map((l) => l.trimEnd().length));
+  const options: MenuOption[] = opts.map((o, k) => {
+    const end = k + 1 < opts.length ? opts[k + 1]!.y : Math.min(lines.length, o.y + 5);
+    const numberCol = lines[o.y]!.search(/\d/);
+    const more: string[] = [];
+    for (let y = o.y + 1; y < end; y++) {
+      const l = lines[y]!;
+      const indent = l.length - l.trimStart().length;
+      const s = l.trim();
+      if (!s || indent <= numberCol || MENU_RULE.test(s)) break;
+      more.push(s);
+    }
+    // a name that filled the line goes on in the next one (a long "Yes, and …" wraps); else they describe it
+    if (more.length && lines[o.y]!.trimEnd().length + 4 >= width) return { n: o.n, label: `${o.label} ${more.join(" ")}`, note: "" };
+    return { n: o.n, label: o.label, note: more.join(" ") };
+  });
+  const context: string[] = [];
+  for (let y = titleAt - 1; y >= Math.max(0, titleAt - 16); y--) {
+    const s = lines[y]!.trim().replace(/^[│|]\s*|\s*[│|]$/g, "").trim();
+    if (!s || /^[╌┄┈·]+$/.test(s)) continue;
+    if (MENU_RULE.test(s) || /^[╭╰•⏺●❯›>⎿✻✢✽]/.test(s)) break;
+    context.unshift(s);
+  }
+  const cursor = opts.findIndex((o) => o.cur);
+  const shape = [title, ...options.map((o) => `${o.n}. ${o.label}`)].join("\n");
+  const esc = lines.slice(opts[opts.length - 1]!.y + 1, last + 1).some((l) => /\besc\b/i.test(l));
+  return { title, context, options, cursor, row: first, esc, key: `${shape}\n@${cursor}`, shape };
+}
+
+/** Options that change the agent's own rules or mode from then on ("Yes, and always allow access to …", "Yes, and
+ *  don't ask again for …", "Yes, allow all edits during this session", "Yes, and switch to auto mode"), or that ask
+ *  for typed text ("No, and tell Codex what to do differently", "Type something.", "Chat about this"). */
+const LASTING = /\b(always|don['’]t ask|do not ask|never ask|from now on|this session|during this session|all edits|auto mode|switch to|bypass|remember|trust)\b/i;
+const TYPED = /\b(tell (claude|codex|me) what|type something|chat about this|something else|other\b)/i;
+/** An approval's options the card may answer: a plain yes or no for this one request. */
+const ONCE = /^(yes|yes, proceed|yes, once|yes, run it|yes, allow once|allow once|no|no, cancel|cancel|deny|reject)$/i;
+
+/** Whether option `o` of a `kind` dialog is a once-only choice the Needs-you card may answer (else it is shown and
+ *  answered in the terminal). When unsure: not answerable. */
+export function onceOnly(kind: ScreenAskKind, o: Pick<MenuOption, "label" | "note">): boolean {
+  const text = `${o.label} ${o.note}`.trim();
+  if (LASTING.test(text) || TYPED.test(text)) return false;
+  if (kind === "approve") return ONCE.test(o.label.replace(/\s+\((?:[a-z]|esc|enter|tab)\)$/i, "").trim());
+  return true;
+}
+
+/** Claude Code's folder-trust dialog ("Quick safety check: Is this a project you created or one you trust?"), whose
+ *  options carry no numbers and whose first, focused option in 2.1.x is "No, exit": Enter there quits. */
+export function trustDialog(lines: readonly string[], agent: string | null | undefined): boolean {
+  if (agent !== "claude") return false;
+  const text = lines.map((l) => l.trim());
+  const asks = text.some((l) => /^(accessing workspace:|quick safety check:|do you trust the files in this folder\?)/i.test(l));
+  const option = text.some((l) => /^[❯>]?\s*(\d\.\s*)?(yes, i trust this folder|yes, proceed|no, exit)\b/i.test(l));
+  return asks && option;
+}
+
+/** Something on this screen waits for the person to pick: a permission dialog, a numbered menu or the trust dialog.
+ *  Text typed now would answer it (or be typed into it). */
+export function screenPicks(lines: readonly string[], agent: string | null | undefined): boolean {
+  return !!screenAsk(lines, agent) || !!screenMenu(lines, agent) || trustDialog(lines, agent);
+}
+
+/** The keys that move a menu's cursor from row `from` to row `to`: the arrow keys as xterm sends them in the cursor
+ *  mode the program set (application mode: `ESC O A`). Never a digit: in a multi-select question a digit toggles an
+ *  option instead of moving to it. */
+export function menuKeys(from: number, to: number, app: boolean): string {
+  const n = to - from;
+  const key = n > 0 ? (app ? "\x1bOB" : "\x1b[B") : app ? "\x1bOA" : "\x1b[A";
+  return key.repeat(Math.abs(n));
+}

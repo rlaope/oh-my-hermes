@@ -49,6 +49,19 @@ describe("termAsks", () => {
     expect(hasTermAsk("s1")).toBe(false);
   });
 
+  it("a state ask has no options; the screen's same dialog keeps its id and gains them; a moved cursor updates in place", () => {
+    const menu = (cursor: number) => ({ key: `m@${cursor}`, cursor, esc: true, options: [{ n: 1, label: "Yes", note: "", once: true }, { n: 2, label: "No", note: "", once: true }] });
+    expect(setTermAsk("s1", { ...dialog, from: "state", title: "Waiting for your approval", options: [] })).toBe(true);
+    const id = termAsks()[0]!.id;
+    expect(termAsks()[0]!.menu).toBeUndefined();
+    // read off the screen: no second ring, the same ask, now with its options
+    expect(setTermAsk("s1", { ...dialog, menu: menu(0), context: ["touch probe.txt"] })).toBe(false);
+    expect(termAsks()[0]).toMatchObject({ id, from: "screen", menu: menu(0), context: ["touch probe.txt"] });
+    // the person moved the cursor in the terminal
+    expect(setTermAsk("s1", { ...dialog, menu: menu(1), context: ["touch probe.txt"] })).toBe(false);
+    expect(termAsks()[0]).toMatchObject({ id, menu: menu(1) });
+  });
+
   it("leaves when its row clears it, oldest first among the rest", () => {
     setTermAsk("s1", dialog);
     setTermAsk("s2", { ...dialog, title: "$ touch probe.txt", agent: "codex" });

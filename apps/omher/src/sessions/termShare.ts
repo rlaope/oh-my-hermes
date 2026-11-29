@@ -3,13 +3,17 @@
 // its title, CLI, folder, state, start time and last printed line. A bot asks to type into the session by putting a
 // request in the session's inbox (the OMH tool `omh_omher_terminal`). The shell checks every inbox file (the user's
 // own owner-only plain file, 16 KB at most, never a link) and hands the page the request; the page shows it as a card
-// on the session ("<bot> wants to type into <title>"), with Deny and Allow once. Only Allow types it (the prompt, then
-// Enter; a bracketed paste when the program asked for one), and every request asks on its own card: there is no
+// on the session ("<bot> wants to type into <title>"), with Deny and Allow once. Only Allow types it, through the
+// delivery of termDeliver.ts (it waits for the terminal to be ready, pastes, sees the paste land, then presses Enter;
+// the card says why it waits, and "Send now" skips the waits that are the person's to skip), and every request asks
+// on its own card: there is no
 // standing grant, because the sender name is what the requesting local process wrote in the request (any process of
 // the same OS user can write any name), so it cannot show that a later request comes from the bot the person allowed.
 // A session that cannot take input now (paused, ended, its program not started) shows the card too, with Deny and
 // "Resume and send" (it starts again, and the prompt is typed once its program runs). A prompt that could not be typed
-// keeps its card, with a line saying so; it never uses up the request. Nothing else types a bot's prompt.
+// keeps its card, with a line saying so; it never uses up the request. A request for a terminal that already has
+// PENDING_MAX waiting, or one the same as a waiting one, gets no card. The status file says what came of the bot's
+// last request (`request`: its id, an outcome and a reason code, never its text). Nothing else types a bot's prompt.
 import { useSyncExternalStore } from "react";
 import { getStore } from "../state/store";
 import { isTerminalRec, termFallbackName, type SessionRec } from "./agents";
@@ -20,6 +24,7 @@ import { pickTitle } from "./titles";
 import { termLinkState } from "../chat/parts/TermLinkChip";
 import { agentStateOf, needsYou, type WaitKind } from "./agentState";
 import { t } from "../i18n";
+import { cleanPrompt, createDeliverer, type DeliverIo, type DeliverState, type Front } from "./termDeliver";
 
 /** What the shell writes for one session (term_share.rs `Status`). */
 export interface ShareStatus {
@@ -33,6 +38,20 @@ export interface ShareStatus {
   /** `waiting` on what, when its Claude Code or Codex says (agentState.ts): an approval or an answer. Never the
    *  command or the dialog's text. */
   wait?: WaitKind;
+  /** what came of the bot's last request for this session (term_share.rs `RequestNote`) */
+  request?: RequestNote;
+}
+
+/** The outcome of a request, for the bot that sent it: no prompt text, only codes and a time. */
+export interface RequestNote {
+  /** the request's own id (its inbox file's name) */
+  id: string;
+  outcome: "waiting" | "typed" | "pasted" | "denied" | "refused";
+  /** why it waits, was refused or was not submitted (termDeliver.ts Hold / Refusal / Withheld; "person": the card
+   *  waits for an answer; "too_many", "duplicate": no card was shown); "" for typed and denied */
+  reason: string;
+  /** ms since the epoch */
+  at: number;
 }
 
 /** A bot's request as the shell hands it over (term_share.rs `Request`). `link`: the session's link id. */
@@ -52,7 +71,16 @@ export interface PendingRequest extends ShareRequest {
   failed?: boolean;
   /** "Resume and send" is starting the session; the card waits */
   busy?: boolean;
+  /** the program in front when the request came (termDeliver.ts `Front`): it is typed only into that one */
+  bound: Front;
+  /** allowed: where its delivery is (waiting and why, typing, or how it ended when that was not typed) */
+  deliver?: DeliverState;
 }
+
+/** Cards waiting per terminal; a request past them gets none. */
+export const PENDING_MAX = 3;
+/** A delivery's changed reason for waiting reaches the status file at most this often. */
+export const WAIT_NOTE_MS = 10_000;
 
 /** How long "Resume and send" waits for the session's program to run and print, and how often it looks. */
 export const RESUME_WAIT_MS = 20_000;
@@ -117,12 +145,7 @@ export class MockShare implements ShareHost {
   }
 }
 
-/** Control characters out (C0, DEL, C1); a newline stays. The shell does the same; the page does it again before it
- *  types anything. */
-export function cleanPrompt(s: string): string {
-  // eslint-disable-next-line no-control-regex
-  return s.replace(/\r\n/g, "\n").replace(/[\u0000-\u0009\u000b-\u001f\u007f-\u009f]/g, "");
-}
+export { cleanPrompt };
 
 /** What a session's status file says now (null: no file for it, a draft or a chat session). Pure apart from the
  *  clock. */
@@ -145,18 +168,33 @@ export function statusOf(rec: SessionRec, agents: Parameters<typeof termFallback
 
 // ---- the store ------------------------------------------------------------------------------------------------
 
-export function createTermShare(host: ShareHost, sessions: () => ReturnType<typeof getSessions>) {
+export function createTermShare(host: ShareHost, sessions: () => ReturnType<typeof getSessions>, clock: Pick<DeliverIo, "now" | "later" | "cancel"> = { now: () => Date.now(), later: (fn, ms) => setTimeout(fn, ms), cancel: (h) => clearTimeout(h as ReturnType<typeof setTimeout>) }) {
   /** what was last written, by link id (JSON) */
   const written = new Map<string, string>();
+  /** what came of the last request for each session, by link id: what the file says, and the latest */
+  const notes = new Map<string, { told: RequestNote; latest: RequestNote }>();
   let pending: PendingRequest[] = [];
   const subs = new Set<() => void>();
   let seq = 0;
   const emit = () => {
     for (const fn of [...subs]) fn();
   };
+  const note = (link: string, id: string, outcome: RequestNote["outcome"], reason = "") => {
+    const n: RequestNote = { id, outcome, reason, at: clock.now() };
+    const was = notes.get(link);
+    notes.set(link, { told: was?.told ?? n, latest: n });
+  };
+  /** What the status file says of the last request now. A wait whose reason changes is told at most every
+   *  WAIT_NOTE_MS (the bot needs the refusals and denials promptly, not every turn of a wait); the latest reason is
+   *  told once that time has passed. */
+  const told = (link: string, now: number): RequestNote | undefined => {
+    const n = notes.get(link);
+    if (!n) return undefined;
+    const { told: was, latest } = n;
+    if (latest !== was && (latest.outcome !== "waiting" || was.outcome !== "waiting" || latest.id !== was.id || now - was.at >= WAIT_NOTE_MS)) n.told = latest;
+    return n.told;
+  };
 
-  /** Type an allowed prompt into session `id`. The only way a bot's prompt reaches a terminal. False: not typed. */
-  const type = (r: PendingRequest) => sessions().typeAllowed(r.sessionId, cleanPrompt(r.prompt));
   const update = (key: string, p: Partial<PendingRequest>) => {
     pending = pending.map((x) => (x.key === key ? { ...x, ...p } : x));
     emit();
@@ -167,14 +205,35 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     emit();
   };
 
+  /** The deliveries of allowed prompts (termDeliver.ts), through the terminal of sessions.ts. */
+  const deliver = createDeliverer(
+    {
+      look: (id) => sessions().deliverLook(id),
+      paste: (id, prompt) => sessions().typeAllowed(id, "paste", cleanPrompt(prompt)),
+      enter: async (id) => (await sessions().typeAllowed(id, "enter")) !== null,
+      release: (id) => void sessions().typeAllowed(id, "release"),
+      ...clock,
+    },
+    (key, st) => {
+      const r = pending.find((p) => p.key === key);
+      if (!r) return;
+      if (st.phase === "waiting") note(r.link, r.id, "waiting", st.hold);
+      else if (st.phase === "done") note(r.link, r.id, st.outcome, st.outcome === "typed" ? "" : st.why);
+      if (st.phase === "done" && st.outcome === "typed") return drop(key);
+      update(key, { deliver: st, failed: false });
+    },
+  );
+
   /** Write what changed, remove the files of sessions that are gone. */
-  const publish = async (now = Date.now()) => {
+  const publish = async (now = clock.now()) => {
     const st = sessions().getState();
     const seen = new Set<string>();
     for (const rec of st.list) {
-      const s = statusOf(rec, st.agents, st.unseen[rec.id], now);
-      if (!s) continue;
+      const base = statusOf(rec, st.agents, st.unseen[rec.id], now);
+      if (!base) continue;
       seen.add(rec.linkId!);
+      const n = told(rec.linkId!, now);
+      const s = n ? { ...base, request: n } : base;
       const json = JSON.stringify(s);
       if (written.get(rec.linkId!) === json) continue;
       written.set(rec.linkId!, json);
@@ -183,27 +242,41 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     for (const link of [...written.keys()]) {
       if (seen.has(link)) continue;
       written.delete(link);
+      notes.delete(link);
       await host.remove(link).catch(() => undefined);
     }
     // a request for a session that is gone goes with it
     const ids = new Set(st.list.map((r) => r.id));
     const keep = pending.filter((p) => ids.has(p.sessionId));
     if (keep.length !== pending.length) {
+      for (const p of pending) if (!ids.has(p.sessionId)) deliver.drop(p.key);
       pending = keep;
       emit();
     }
   };
 
-  /** Requests the shell took from the inboxes: each one a card, typed only on its own Allow. */
+  /** Requests the shell took from the inboxes: each one a card, typed only on its own Allow. Bound to the program in
+   *  front of its terminal now. */
   const arrive = (reqs: ShareRequest[]) => {
     let added = false;
     for (const r of reqs) {
       if (!isLinkId(r.link)) continue;
       const rec = sessions().byLink(r.link);
       if (!rec || !isTerminalRec(sessions().getState().agents, rec)) continue;
-      const p: PendingRequest = { ...r, prompt: cleanPrompt(r.prompt), key: `rq${++seq}`, sessionId: rec.id };
-      if (!p.prompt.trim()) continue;
-      pending = [...pending, p];
+      const prompt = cleanPrompt(r.prompt);
+      if (!prompt.trim()) continue;
+      const mine = pending.filter((p) => p.sessionId === rec.id && (!p.deliver || p.deliver.phase === "waiting"));
+      if (mine.some((p) => p.prompt === prompt && p.from === r.from)) {
+        note(r.link, r.id, "refused", "duplicate");
+        continue;
+      }
+      if (mine.length >= PENDING_MAX) {
+        note(r.link, r.id, "refused", "too_many");
+        continue;
+      }
+      const bound = sessions().deliverLook(rec.id)?.front ?? { agent: rec.agent, run: -1 };
+      pending = [...pending, { ...r, prompt, key: `rq${++seq}`, sessionId: rec.id, bound }];
+      note(r.link, r.id, "waiting", "person");
       added = true;
     }
     if (added) emit();
@@ -230,24 +303,38 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     return false;
   };
 
-  /** The person's answer to request `key`. An Allow that types nothing keeps the card (with its line). "resume": start
-   *  the session again, wait for its program, then type the prompt once. */
-  const answer = async (key: string, choice: "deny" | "once" | "resume") => {
+  /** The person's answer to request `key`. "once": deliver it (termDeliver.ts); on a terminal that takes no input now
+   *  the card stays, with its line. "resume": start the session again, wait for its program, then deliver it. "now":
+   *  Send now, for a delivery that waits. "deny": no (also while its delivery waits). "dismiss": put away the card of a
+   *  delivery that ended without typing it. */
+  const answer = async (key: string, choice: "deny" | "once" | "resume" | "now" | "dismiss") => {
     const r = pending.find((p) => p.key === key);
     if (!r || r.busy) return;
-    if (choice === "deny") return drop(key);
+    const ph = r.deliver?.phase;
+    if (choice === "dismiss") return ph === "done" ? drop(key) : undefined;
+    if (choice === "deny") {
+      if (ph === "typing" || ph === "done") return;
+      deliver.drop(key);
+      note(r.link, r.id, "denied");
+      return drop(key);
+    }
+    if (choice === "now") return deliver.force(key);
+    if (ph) return; // allowed already
     if (choice === "resume") {
       update(key, { busy: true, failed: false });
       const since = Date.now();
       const rec = sessions().getState().list.find((x) => x.id === r.sessionId);
       if (rec?.paused) await sessions().resume(r.sessionId);
       else if (rec && !sessions().canType(r.sessionId)) await sessions().restart(r.sessionId);
-      const ok = (await ready(r.sessionId, since)) && (await type(r));
+      const ok = await ready(r.sessionId, since);
       if (!pending.some((p) => p.key === key)) return; // the session went meanwhile
-      return ok ? drop(key) : update(key, { busy: false, failed: true });
+      update(key, { busy: false, failed: !ok });
+      // the program it started is the one the card was raised for: its kind is checked, any run of it is taken
+      if (ok) deliver.allow(key, r.sessionId, r.prompt, { ...r.bound, run: -1 });
+      return;
     }
-    if (!sessions().canType(r.sessionId) || !(await type(r))) return update(key, { failed: true });
-    drop(key);
+    if (!sessions().canType(r.sessionId)) return update(key, { failed: true });
+    deliver.allow(key, r.sessionId, r.prompt, r.bound);
   };
 
   return {

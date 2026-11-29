@@ -112,6 +112,16 @@ class StatusTests(_Home):
         self.assertEqual(got["status"], STATUS)
 
     @UNIX_ONLY
+    def test_status_reads_what_came_of_the_last_request_and_nothing_else_in_it(self) -> None:
+        last = {"id": "1764000000000-ab12cd34", "outcome": "refused", "reason": "changed", "at": 1700000200}
+        self.session(extra={"last_request": last})
+        self.assertEqual(self.call(action="status", link=LID)["status"]["last_request"], last)
+        for bad in (dict(last, prompt="rm -rf"), dict(last, reason="your prompt was rm -rf"), dict(last, id="../x"),
+                    dict(last, at="soon"), dict(last, at=True), "typed", None):
+            self.session(extra={"last_request": bad})
+            self.assertNotIn("last_request", self.call(action="status", link=LID)["status"], bad)
+
+    @UNIX_ONLY
     def test_a_waiting_terminal_says_what_it_waits_for(self) -> None:
         # omher writes `wait` when the terminal's Claude Code or Codex waits for an approval or an answer
         self.session(extra={"wait": "permission"})
@@ -153,6 +163,7 @@ class SendTests(_Home):
         files = sorted(p.name for p in inbox.iterdir())
         self.assertEqual(files, [got["requested"]])
         self.assertTrue(files[0].endswith(".json"))
+        self.assertEqual(got["request_id"], files[0].removesuffix(".json"))
         body = json.loads((inbox / files[0]).read_text(encoding="utf-8"))
         self.assertEqual(body["prompt"], "run the tests[2J\nthen stop")
         self.assertEqual(body["session"], "sess-1")

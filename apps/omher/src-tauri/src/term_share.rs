@@ -11,8 +11,13 @@
 //! `omh_omher_terminal`) asks to type a prompt by putting one JSON file there: `{"prompt", "from", "session"}`.
 //! omher reads an inbox file only when it is a plain file (never a link: it is opened without following one), owned by
 //! the user omher runs as, readable and writable by that user only (0600) and at most [`REQUEST_MAX`] bytes. Every
-//! file it looks at is removed, taken or refused. The prompt comes back with control characters taken out (a newline
-//! stays). Nothing here types anything: the page shows the request as a card, and only the person's Allow types it.
+//! file it looks at is removed, taken or refused. The prompt comes back with control characters and invisible format
+//! characters (bidirectional overrides, zero-width characters: rule 45's rule) taken out (a newline stays). Nothing here
+//! types anything: the page shows the request as a card, and only the person's Allow types it.
+//!
+//! The status file also says what came of the bot's last request for that session (`last_request`): the request's own
+//! id, an outcome (waiting, typed, pasted, denied, refused), a reason code and when, never the prompt's text. A value
+//! of another shape is left out, so a bot reads only those codes.
 //!
 //! Sharing is off on Windows ([`ENABLED`]): the owner-only folder, file mode, no-follow open and owner check above are
 //! POSIX, and Windows would leave the files to inherited permissions. There no status file or inbox is made and no
@@ -37,6 +42,16 @@ pub const FROM_MAX: usize = 64;
 pub const TAKE_MAX: usize = 16;
 /// The states a status file may say.
 pub const STATES: [&str; 5] = ["working", "news", "waiting", "done", "ended"];
+/// What may have come of a request (termShare.ts `RequestNote`).
+pub const OUTCOMES: [&str; 5] = ["waiting", "typed", "pasted", "denied", "refused"];
+/// The reason codes a request's outcome may carry (termDeliver.ts Hold, Refusal and Withheld; `person`: its card waits
+/// for an answer; `too_many`, `duplicate`: no card was shown).
+pub const REASONS: [&str; 22] = [
+    "", "person", "closed", "composing", "dialog", "working", "taking", "typing", "draft", "nobox", "queued", "limited", "signedout", "changed", "multiline", "gone", "too_many", "duplicate",
+    "no_echo", "input", "hold_cap", "write_failed",
+];
+/// Characters a request id may have (the tool names its files `<ms>-<hex>`).
+pub const REQUEST_ID_MAX: usize = 64;
 
 /// What a `waiting` terminal waits for, when its Claude Code or Codex says (agent_state.rs): an approval or an answer.
 /// No command text and no dialog text goes with it.
@@ -70,6 +85,40 @@ pub struct Status {
     /// `waiting` only: what for ([`WAITS`]).
     #[serde(default)]
     pub wait: Option<String>,
+    /// what came of the bot's last request for this session
+    #[serde(default)]
+    pub request: Option<RequestNote>,
+}
+
+/// What came of a request, as the page says it.
+#[derive(Debug, Clone, Deserialize)]
+pub struct RequestNote {
+    pub id: String,
+    pub outcome: String,
+    #[serde(default)]
+    pub reason: String,
+    /// ms since the epoch
+    pub at: f64,
+}
+
+/// What came of the bot's last request, as written: codes and a time only.
+#[derive(Debug, Serialize, Deserialize, PartialEq)]
+pub struct LastRequest {
+    pub id: String,
+    pub outcome: String,
+    pub reason: String,
+    /// seconds since the epoch
+    pub at: u64,
+}
+
+/// `n` as written, or None when any field is not one of the known codes (or the id is not a plain file name).
+pub fn last_request(n: &RequestNote) -> Option<LastRequest> {
+    let id_ok = !n.id.is_empty() && n.id.len() <= REQUEST_ID_MAX && n.id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b == b'.');
+    if !id_ok || !OUTCOMES.contains(&n.outcome.as_str()) || !REASONS.contains(&n.reason.as_str()) {
+        return None;
+    }
+    let at = if n.at.is_finite() && n.at > 0.0 { (n.at / 1000.0) as u64 } else { 0 };
+    Some(LastRequest { id: n.id.clone(), outcome: n.outcome.clone(), reason: n.reason.clone(), at })
 }
 
 /// The status file as written.
@@ -85,6 +134,8 @@ pub struct StatusFile {
     pub last_line: String,
     /// seconds since the epoch
     pub updated_at: u64,
+    #[serde(skip_serializing_if = "Option::is_none", default)]
+    pub last_request: Option<LastRequest>,
     /// `waiting` only, when known: `permission` or `question`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub wait: Option<String>,
@@ -105,9 +156,19 @@ fn now_s() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
 }
 
-/// Control characters out (C0, DEL, C1), a newline kept.
+/// An invisible format character (Unicode Cf, as rule 45 takes out of platform text): the soft hyphen, the Arabic and
+/// Syriac format marks, the Mongolian vowel separator, zero-width characters and the bidirectional marks, overrides and
+/// isolates, word joiners and invisible operators, the byte-order mark, interlinear annotation marks, and the tags.
+pub fn format_char(c: char) -> bool {
+    matches!(c as u32,
+        0x00ad | 0x0600..=0x0605 | 0x061c | 0x06dd | 0x070f | 0x0890..=0x0891 | 0x08e2 | 0x180e | 0x200b..=0x200f | 0x202a..=0x202e
+        | 0x2060..=0x2064 | 0x2066..=0x206f | 0xfeff | 0xfff9..=0xfffb | 0x110bd | 0x110cd | 0x13430..=0x1343f | 0x1bca0..=0x1bca3
+        | 0x1d173..=0x1d17a | 0xe0001 | 0xe0020..=0xe007f)
+}
+
+/// Control characters out (C0, DEL, C1) and invisible format characters out, a newline kept.
 pub fn clean_prompt(s: &str) -> String {
-    s.chars().filter(|&c| c == '\n' || !c.is_control()).collect()
+    s.chars().filter(|&c| c == '\n' || !(c.is_control() || format_char(c))).collect()
 }
 
 /// One line: control characters and runs of white space made one space, trimmed, at most `max` characters.
@@ -190,6 +251,7 @@ pub fn status_file(id: &str, s: &Status, home: &Path, now: u64) -> Result<Status
         started,
         last_line: one_line(&s.last_line, LINE_MAX),
         updated_at: now,
+        last_request: s.request.as_ref().and_then(last_request),
         wait: s.wait.clone(),
     })
 }
@@ -424,8 +486,63 @@ mod tests {
             state: "working".into(),
             started: 1_700_000_000_000.0,
             last_line: format!("Running tests\x1b[0m {}", "x".repeat(400)),
+            request: None,
             wait: None,
         }
+    }
+
+    fn note(id: &str, outcome: &str, reason: &str) -> RequestNote {
+        RequestNote { id: id.into(), outcome: outcome.into(), reason: reason.into(), at: 1_700_000_100_000.0 }
+    }
+
+    #[test]
+    fn the_last_request_is_codes_and_a_time_only() {
+        let h = Path::new("/home/u");
+        let mut s = st(h);
+        s.request = Some(note("1764000000000-ab12cd34", "refused", "changed"));
+        let f = status_file("abcdefgh23", &s, h, 1).unwrap();
+        assert_eq!(f.last_request, Some(LastRequest { id: "1764000000000-ab12cd34".into(), outcome: "refused".into(), reason: "changed".into(), at: 1_700_000_100 }));
+        let got: serde_json::Value = serde_json::to_value(&f).unwrap();
+        let mut keys: Vec<&str> = got["last_request"].as_object().unwrap().keys().map(String::as_str).collect();
+        keys.sort();
+        assert_eq!(keys, ["at", "id", "outcome", "reason"]);
+        // every outcome and reason the page sends is kept
+        for o in OUTCOMES {
+            for r in REASONS {
+                s.request = Some(note("r1", o, r));
+                assert!(status_file("abcdefgh23", &s, h, 1).unwrap().last_request.is_some(), "{o} {r}");
+            }
+        }
+        // anything else is left out: no text can ride in a field
+        for bad in [note("r1", "typed", "your prompt was: rm -rf"), note("r1", "sent", ""), note("../x", "typed", ""), note("", "typed", ""), note(&"a".repeat(REQUEST_ID_MAX + 1), "typed", ""), note("a b", "typed", "")] {
+            s.request = Some(bad);
+            assert_eq!(status_file("abcdefgh23", &s, h, 1).unwrap().last_request, None);
+        }
+        s.request = None;
+        let none: serde_json::Value = serde_json::to_value(status_file("abcdefgh23", &s, h, 1).unwrap()).unwrap();
+        assert!(none.get("last_request").is_none());
+    }
+
+    #[test]
+    fn a_status_file_stays_small_whatever_it_holds() {
+        // the widest every field can be: four-byte characters to every cap, the longest id
+        let h = Path::new("/home/u");
+        let wide = "\u{1F600}".repeat(1000);
+        let s = Status {
+            title: wide.clone(),
+            agent: wide.clone(),
+            cwd: wide.clone(),
+            state: "waiting".into(),
+            started: 1e15,
+            last_line: wide.clone(),
+            wait: Some("permission".into()),
+            request: Some(note(&"a".repeat(REQUEST_ID_MAX), "refused", "write_failed")),
+        };
+        let body = serde_json::to_vec_pretty(&status_file("abcdefgh23", &s, h, u64::MAX).unwrap()).unwrap();
+        // the OMH tool reads at most 16 KB of it (omher_terminal_tool.py STATUS_MAX)
+        assert!(body.len() < 4 * 1024, "{}", body.len());
+        let last = serde_json::to_vec(&status_file("abcdefgh23", &s, h, 1).unwrap().last_request).unwrap();
+        assert!(last.len() <= 160, "{}", last.len());
     }
 
     #[cfg(unix)]
@@ -535,6 +652,10 @@ mod tests {
     #[test]
     fn strips_control_characters_but_keeps_newlines() {
         assert_eq!(clean_prompt("run\x1b[31m tests\r\nnow\x07\x7f\u{9b}2J\tok"), "run[31m tests\nnow2Jok");
+        // bidirectional overrides and isolates, zero-width characters, the byte-order mark, a tag
+        assert_eq!(clean_prompt("rm \u{202e}txt.exe\u{202c} \u{2066}a\u{2069} b\u{200b}c\u{200d}d\u{feff}\u{e0041}"), "rm txt.exe a bcd");
+        // what a person writes stays: Korean, an emoji, a combining accent
+        assert_eq!(clean_prompt("테스트 \u{1F600} e\u{301}"), "테스트 \u{1F600} e\u{301}");
         assert_eq!(one_line("  a\n\tb  c ", 10), "a b c");
         assert_eq!(tilde("/home/u", Path::new("/home/u")), "~");
         assert_eq!(tilde("/home/u/x", Path::new("/home/u/")), "~/x");

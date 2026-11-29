@@ -569,6 +569,8 @@ type MockGlobals = {
   /** e2e: Settings › Accounts accounts whose folder is gone: a conversation of one is `unknown`, and a CLI started
    *  as one runs in another home, where it finds none of its conversations */
   __omherMockGoneAccounts?: string[];
+  /** e2e: the mock programs draw nothing of what they are sent (the test prints it when it wants) */
+  __omherMockNoEcho?: boolean;
   /** e2e: how long the mock's Codex takes to refuse a conversation it cannot continue, after it set up its screen
    *  (30 ms unless told) */
   __omherMockCodexRefuseMs?: number;
@@ -811,7 +813,9 @@ export class MockHost implements SessionHost {
     this.log({ op: "write", id, data });
     const s = this.live.get(id);
     if (!s) throw new Error("no such session");
-    for (const ch of data) {
+    // the arrow keys move a program's own cursor (a menu's mark): the mock draws nothing for them
+    // eslint-disable-next-line no-control-regex
+    for (const ch of data.replace(/\x1b[[O][ABCD]/g, "")) {
       if (ch === "\r") {
         const line = s.line.trim();
         s.line = "";
@@ -862,7 +866,9 @@ export class MockHost implements SessionHost {
         }
       } else if (ch >= " ") {
         s.line += ch;
-        s.out(ch);
+        // `__omherMockNoEcho` (e2e): the program draws what it was sent only when the test prints it, as a freshly
+        // started Claude Code that draws its first paste late
+        if (!this.g.__omherMockNoEcho) s.out(ch);
       }
     }
   }

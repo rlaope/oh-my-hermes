@@ -43,6 +43,34 @@ All notable changes will be documented here.
   missing, damaged or odd file opens the default window. Ideas from 2rami/kasaterm (MIT), code written fresh.
   (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/window_state.rs`)
 
+- **omher: answer a terminal agent's dialog from Needs you.** When Claude Code or Codex in a TERMINALS row stops on
+  a permission dialog or a numbered question, its Needs-you entry now shows the dialog's title, what it is about (the
+  command or file) and its options. Click an option, or press 1, 2 or 3 with the entry focused, and omher moves the
+  agent's cursor to it with the arrow keys and presses Enter a moment later, only if the dialog on screen is still the
+  one the entry showed with its cursor where it was; otherwise nothing is sent and the entry shows what is there now.
+  Dismiss presses Esc where the dialog offers it. Options that would change the agent's own rules ("always allow",
+  "don't ask again", switching to auto mode) or that need you to type are shown but answered in the terminal. A second
+  click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md`
+  rule 11; `apps/omher/src/sessions/term/screenAsk.ts`, `apps/omher/src/sidebar/Needs.tsx`)
+
+- **omher: a bot's allowed prompt lands where it was meant to, or does not land and says why.** Allow once on a
+  bot's request used to type the prompt and Enter in one go, whatever the terminal showed: into Claude Code's
+  permission dialog (where that Enter picks "Yes"), its folder-trust dialog (where it picks "No, exit"), the middle of
+  your own sentence, a shell after the agent quit, or a turn still running. Now the prompt waits until the terminal is
+  ready, and the card says why it waits: a dialog or menu is on screen, the agent is working or still taking the last
+  prompt, you typed in the last 3 seconds, you are composing text, or the input box is not empty. It goes only into the
+  program the request was raised for; if that program has gone (the agent quit to its shell, another one started) the
+  card says so and nothing is typed. The prompt is pasted alone, and Enter follows as its own keystroke only once the
+  paste shows in the input box; if it never shows, or the terminal changed in between, Enter is not pressed and the
+  card says the prompt was pasted but not submitted. Keys you type between the paste and the Enter wait and follow it,
+  in order. A prompt of several lines is refused where the program has bracketed paste off rather than run line by
+  line. Send now types it without waiting for the agent's turn or your typing to end, never past a dialog. A long prompt
+  must be read to its end before Allow can be pressed, a terminal holds at most three waiting requests, and one the
+  same as a waiting one is not shown twice. The bot's status file now says what came of its last request (waiting,
+  typed, pasted, denied or refused, with a reason code; never the prompt), so it stops asking again. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rules 11 and 34;
+  `apps/omher/src/sessions/termDeliver.ts`, `apps/omher/src/sessions/term/inputBox.ts`)
+
 - **omher: a terminal reads as working only when it works.** Any output used to light a TERMINALS row's spinner, the
   split card's working edge and its "busy for" time, the status file bots read and keep awake: the echo of your own
   typing, a redraw when focus moved, the braille stars Codex scatters while it waits and a status line redrawing its
