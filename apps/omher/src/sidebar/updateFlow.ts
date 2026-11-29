@@ -8,8 +8,8 @@
 // - Downloading: MB and percent, with Cancel. The shell downloads and verifies through Tauri's updater and keeps the
 //   bytes in memory only, so a cancelled or failed download leaves nothing behind.
 // - Ready: downloaded and verified. "Restart to update" goes through the confirm that names what a restart would
-//   break, then saves what is open, installs and relaunches ("Waiting to restart" when the relaunch does not
-//   happen). Later: the shell installs it when the person quits omher, after every pty and the bridge stopped.
+//   break, then installs (the shell first has the page save what is open, as the tray's Quit does) and relaunches
+//   ("Waiting to restart" when the relaunch does not happen). Later: the shell installs it when the person quits omher, after every pty and the bridge stopped.
 // - Failed: one line with the reason, Retry, and a link to the release page.
 // - Manual check (Settings › General, the macOS app menu): "omher is up to date" for 4 s, or what it found, or one
 //   line saying why the check failed. After an update the first launch says "Updated to <version>" for 6 s.
@@ -19,10 +19,11 @@
 //   not finish where the person saw it (at quit, or on Windows after the shell stopped everything) is said as a
 //   failure instead, with Retry (download again) and the release page; nothing downloads by itself then.
 // - What this copy can do (`mode`, from the shell): "restart" never installs at quit (Later is not offered on Ready),
-//   and "manual" (a .deb or .rpm install, an unknown layout) offers no download: the card names the version and
-//   links its release page.
+//   "manual" (a .deb or .rpm install, an unknown layout) offers no download: the card names the version and links its
+//   release page; "move" (a macOS copy run from its disk image or a translocated folder) offers no download either
+//   and says to move omher to Applications first.
 import { t } from "../i18n";
-import { shortError, installAndRestart, relaunchOrWait, watchForUpdates, type PendingUpdate, type UpdateHost, type UpdateMode } from "./updater";
+import { byHand, shortError, installAndRestart, relaunchOrWait, watchForUpdates, type PendingUpdate, type UpdateHost, type UpdateMode } from "./updater";
 
 export type Main =
   | { k: "none" }
@@ -145,7 +146,7 @@ export function step(s: UpdState, e: UpdEvent): UpdState {
       return { ...s, main: { k: "found", update: u }, note, dismissed };
     }
     case "download":
-      if (s.mode === "manual") return s;
+      if (byHand(s.mode)) return s;
       if (m.k === "found" || (m.k === "failed" && m.stage === "download")) {
         return { ...s, main: { k: "downloading", update: m.update, done: 0, total: null, again: false } };
       }
@@ -224,8 +225,6 @@ export type UpdateDeps = {
   host: () => UpdateHost | null;
   /** Save what is open. */
   save: () => void;
-  /** Save what is open and drop later saves until the returned function runs. */
-  saveAndHold: () => () => void;
   storage: () => Storage | null;
   /** Called once when the controller starts with a host: hears the app menu's Check for Updates…. */
   listenMenu?: (check: () => void) => void;
@@ -399,7 +398,7 @@ export function createUpdates(deps: UpdateDeps) {
       if (m.k !== "ready" && !(m.k === "failed" && m.stage === "install")) return;
       write(store(), PENDING_KEY, JSON.stringify({ to: m.update.version, how: "restart" } satisfies Pending));
       set({ t: "restart" });
-      installAndRestart(m.update, host, { saveAndHold: deps.saveAndHold, save: deps.save }, stuck).then(
+      installAndRestart(m.update, host, deps.save, stuck).then(
         (stop) => {
           stopWait = stop;
         },

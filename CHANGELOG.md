@@ -34,7 +34,8 @@ All notable changes will be documented here.
 
 - **omher: the window opens where and how big it was left.** omher remembers the main window's position, size and
   whether it was maximised (and full screen, on Windows and Linux) and opens that way next time, made at that spot
-  rather than opened at the default and moved, so a size meant for a large display is not cut to the built-in one.
+  rather than opened at the default and moved, so a size meant for a large display is not cut to the built-in one
+  (on Windows with displays at different scales it is made hidden on the saved display and moved into place first).
   The spot is used only when the window's centre is on a display that is connected now; otherwise the size is kept,
   fitted to the main display, and the window is centred there. Sizes are kept in logical pixels, so moving between a
   Retina and a non-Retina display neither shrinks nor grows the window. It is saved half a second after a move or
@@ -84,13 +85,16 @@ All notable changes will be documented here.
 - **omher: take an update when it suits you.** "Update to 1.2.5" now opens Download, Later and Skip this version;
   nothing downloads by itself. A download shows its MB and percent and can be cancelled; once it is downloaded and
   verified the button reads "Restart to update", which asks first as before. Later instead installs it when you quit
-  omher, after every terminal and the bridge have stopped (a window close that only hides omher does not count).
+  omher, after every terminal and the bridge have stopped (a window close that only hides omher does not count, and
+  neither does the computer logging off, restarting or shutting down: the next launch downloads it again). A macOS
+  copy run from its disk image says to move omher to Applications first.
   Skip this version is kept on this computer until a newer one comes out. Settings › General has Check for updates,
   as does the macOS app menu: it says "omher is up to date" or what it found, or why the check failed; while an
   update is downloading, downloaded or installed and waiting for the restart it is off and says that instead. A failed
   download or install says why in one line, with Retry and a link to the release page, and the first launch after an
-  update says "Updated to <version>". On Windows an update no longer loses what was open: it is now saved before the
-  installer takes over, where before the installer ended omher before the save. Ideas from 2rami/kasaterm (MIT), code
+  update says "Updated to <version>". An update no longer loses what was open: Restart to update saves the open rows
+  and every terminal's history first, as the tray's Quit does, on every system; on Windows the installer used to end
+  omher before the save. The page can only check for an update; downloading and installing are the shell's. Ideas from 2rami/kasaterm (MIT), code
   written fresh. (`docs/OMHER-BOUNDARY.md` rule 20; `apps/omher/src/sidebar/updateFlow.ts`,
   `apps/omher/src-tauri/src/updates.rs`)
 
@@ -179,11 +183,12 @@ All notable changes will be documented here.
   back ended instead of resuming. Now, when Windows asks whether the session may end, omher saves what comes back
   (the open rows and each terminal's history) at once, while the programs still run, waiting at most 3 seconds, and
   then writes no automatic save until it exits; a cancelled logoff turns saving back on with one save, and nothing
-  stays stopped longer than two minutes. The tray's Quit saves the same way first. While omher quits it starts no new
-  program (Tasks and account reads, Claude Code's session list, peer reconnects, the bridge's restart) and the
-  terminal rows' agent state stops updating, so Windows no longer shows "The application was unable to start
-  correctly (0xc0000142)" boxes during a logoff, and such a box is suppressed for any program that fails to start (a
-  crash in a terminal still shows its own dialog). On a logoff the bridge is stopped
+  stays stopped longer than thirty minutes while Windows waits on the person, or two minutes after a quit. The tray's
+  Quit and Restart to update save the same way first. While omher quits it starts no new program (Tasks and account
+  reads, Claude Code's session list, peer reconnects, the bridge's restart, links and files handed to the system) and
+  the terminal rows' agent state stops updating, so Windows no longer shows "The application was unable to start
+  correctly (0xc0000142)" boxes during a logoff, and such a box is suppressed for omher's own programs while the
+  session ends (the programs in a terminal keep their own dialogs). On a logoff the bridge is stopped
   after the save and started again only if the logoff is cancelled. The Windows paths have not yet been run on
   Windows. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rules 7 and 36;
   `apps/omher/src-tauri/src/session_end.rs`, `apps/omher/src/app/sessionEnd.ts`)

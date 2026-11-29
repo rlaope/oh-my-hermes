@@ -23,6 +23,9 @@ async function stub(page: Page, relaunch: "resolve" | "reject", theme: "dark" | 
         if (k === "omher.resume") calls.push("save");
         return set.call(this, k, v);
       };
+      // its install starts as the shell's does (session_end.rs `quit_and_save`): the page saves once, then the install
+      const notice = (n: { ending: boolean; ttlMs: number; save?: number }) =>
+        (w.__omherSessionEnding as ((n: unknown) => Promise<void>) | undefined)?.(n) ?? Promise.resolve();
       w.__omherUpdateHost = {
         check: async () => {
           calls.push("check");
@@ -34,6 +37,7 @@ async function stub(page: Page, relaunch: "resolve" | "reject", theme: "dark" | 
             },
             cancel: async () => {},
             install: async () => {
+              await notice({ ending: true, ttlMs: 120_000, save: 1 });
               calls.push("install");
             },
             later: async () => {},

@@ -2,7 +2,10 @@
 // Cancel), ready (Restart to update / Later, install at quit), failed (why, Retry, release page), the manual check
 // (Settings › General, the app menu) and "Updated to" after an update. No Tauri here: `window.__omherUpdateHost`
 // stands in for the shell's updater (check / download with progress / cancel / install / later / relaunch) and
-// records what the page asked for; a write of the resume snapshot shows in that list as "save".
+// records what the page asked for; a write of the resume snapshot shows in that list as "save". Its install starts as
+// the shell's does (session_end.rs `quit_and_save`): the `session-ending` notice with a save number, through the mock
+// hook `window.__omherSessionEnding`, which the page answers once it saved; a failed install where omher still runs
+// calls that end off again.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -31,7 +34,7 @@ type Plan = {
   current?: string;
   held?: string;
   /** What this copy may do (default "full"), and the failed install the last run left. */
-  mode?: "full" | "restart" | "manual";
+  mode?: "full" | "restart" | "manual" | "move";
   failed?: { version: string; code: string; message: string };
   /** Windows, Restart to update: the install fails after the shell stopped everything, so the shell leaves the
    *  failure record and starts omher again (here: the page reloads). */
@@ -57,6 +60,9 @@ async function stub(page: Page, plan: Plan) {
     let checkGo: () => void = () => {};
     w.__updCheckGo = () => checkGo();
     const MB = 1_000_000;
+    let saveNo = 0;
+    const notice = (n: { ending: boolean; ttlMs: number; save?: number }) =>
+      (w.__omherSessionEnding as ((n: unknown) => Promise<void>) | undefined)?.(n) ?? Promise.resolve();
     w.__omherUpdateHost = {
       check: async () => {
         calls.push("check");
@@ -80,8 +86,13 @@ async function stub(page: Page, plan: Plan) {
             stop(new Error("cancelled"));
           },
           install: async () => {
+            // the shell: nothing new starts, the page saves the snapshot and the history once, then the install
+            await notice({ ending: true, ttlMs: 120_000, save: ++saveNo });
             calls.push("install");
-            if (plan.installFails) throw new Error(plan.installFails);
+            if (plan.installFails) {
+              await notice({ ending: false, ttlMs: 0 });
+              throw new Error(plan.installFails);
+            }
             if (plan.installFailsWindows) {
               sessionStorage.setItem("__updFailedNext", JSON.stringify({ version: plan.version, code: "permission", message: "Access is denied. (os error 5)" }));
               location.reload();
@@ -397,6 +408,17 @@ test("a .deb install: the card names the version and links the release page, wit
   const popup = page.waitForEvent("popup");
   await offer.getByTestId("update-releases").click();
   expect((await popup).url()).toBe("https://github.com/rlaope/oh-my-hermes/releases/tag/omher-v0.1.2");
+  expect(await calls(page)).toEqual(["check"]);
+});
+
+test("a macOS copy run from its disk image: the card says to move omher to Applications, with no download", async ({ page }) => {
+  await stub(page, { version: "0.1.2", mode: "move" });
+  await page.goto("/");
+  await page.getByTestId("update-btn").click();
+  const offer = page.getByTestId("update-offer");
+  await expect(offer).toContainText("Move omher to Applications, open it from there, then update.");
+  await expect(page.getByTestId("update-download")).toHaveCount(0);
+  await expect(offer.getByTestId("update-releases")).toBeVisible();
   expect(await calls(page)).toEqual(["check"]);
 });
 

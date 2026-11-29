@@ -1,12 +1,14 @@
-// The session is ending (src-tauri session_end.rs): omher is quitting, or Windows is logging the person off,
-// restarting or shutting down. The shell sends `session-ending` `{ending, ttlMs, save?}`. With `save`, the page saves
+// The session is ending (src-tauri session_end.rs): omher is quitting (the tray's Quit, Restart to update), or Windows
+// is logging the person off, restarting or shutting down. The shell sends `session-ending` `{ending, ttlMs, save?}`.
+// The automatic saves stop first: while `ending` is true they (resumeBoot's 400 ms debounce and unload listeners, the
+// history's 30-s tick, unload and park saves, and its removal of a closed terminal's history) write nothing, so none
+// that started from a program the system killed can land after the requested save. Then, with `save`, the page saves
 // what comes back after a restart (the resume snapshot and the terminal history) right away, while the terminals'
-// programs still run, and answers `session_end_saved(save)`; the shell waits at most 3 s for that answer. While
-// `ending` is true the automatic saves (resumeBoot's 400 ms debounce and unload listeners, the history's 30-s tick,
-// unload and park saves, and its removal of a closed terminal's history) write nothing: at a Windows logoff the
-// programs are killed before omher is, and a save after that would record them as ended, so they would come back
-// ended instead of resuming. When it comes down again (a cancelled logoff, or `ttlMs` passing without a word, so a
-// missed cancel cannot stop saving for good) saving resumes and one save runs.
+// programs still run, and answers `session_end_saved(save)`; the shell waits at most 3 s for that answer. At a
+// Windows logoff the programs are killed before omher is, and a save after that would record them as ended, so they
+// would come back ended instead of resuming. When it comes down again (a cancelled logoff, a failed Restart to
+// update, or `ttlMs` passing without a word, so a missed cancel cannot stop saving for good) saving resumes, what was
+// held back for the end is done (`onEndCleared`) and one save runs.
 //
 // The mock host has no shell: e2e sends the same notice through `window.__omherSessionEnding(notice)` and reads the
 // answers from `window.__omherSessionEndAcks`.
@@ -43,9 +45,15 @@ export function sessionEnding(now = Date.now()): boolean {
   return until > now;
 }
 
-/** A save that runs when the shell asks for one (before the stop) and once when saving resumes. */
+/** A save that runs when the shell asks for one (after the automatic saves stopped) and once when saving resumes. */
 export function onEndSave(save: Saver): void {
   savers.push(save);
+}
+
+const cleared: (() => void)[] = [];
+/** Runs when an end comes down without omher ending (a cancel, the time-to-live), before the one save. */
+export function onEndCleared(f: () => void): void {
+  cleared.push(f);
 }
 
 async function saveAll(): Promise<void> {
@@ -76,6 +84,14 @@ async function answer(n: number): Promise<void> {
 export async function onEndNotice(n: EndNotice): Promise<void> {
   const now = Date.now();
   const steps = endSteps(n, until, now);
+  // the automatic saves stop before the requested one starts: one of them finishing after it would undo it
+  until = steps.until;
+  if (wake) clearTimeout(wake);
+  wake = null;
+  if (until > now) {
+    // no word before the time-to-live ends: carry on saving, as the shell does
+    wake = setTimeout(() => void onEndNotice({ ending: false, ttlMs: 0 }), until - now);
+  }
   if (steps.saveFirst) {
     await saveAll();
     try {
@@ -84,14 +100,16 @@ export async function onEndNotice(n: EndNotice): Promise<void> {
       /* the shell stops waiting by itself */
     }
   }
-  until = steps.until;
-  if (wake) clearTimeout(wake);
-  wake = null;
-  if (until > now) {
-    // no word before the time-to-live ends: carry on saving, as the shell does
-    wake = setTimeout(() => void onEndNotice({ ending: false, ttlMs: 0 }), until - now);
+  if (steps.saveAfter) {
+    for (const f of cleared) {
+      try {
+        f();
+      } catch {
+        /* one failing does not hold back the save */
+      }
+    }
+    await saveAll();
   }
-  if (steps.saveAfter) await saveAll();
 }
 
 let listening = false;

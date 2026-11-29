@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { endSteps, onEndNotice, onEndSave, sessionEnding } from "./sessionEnd";
+import { endSteps, onEndCleared, onEndNotice, onEndSave, sessionEnding } from "./sessionEnd";
 
 const T = 1_800_000_000_000;
 
@@ -26,6 +26,9 @@ describe("onEndNotice", () => {
   onEndSave(() => {
     order.push(sessionEnding() ? "save-while-stopped" : "save");
   });
+  onEndCleared(() => {
+    order.push("cleared");
+  });
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(T);
@@ -40,14 +43,38 @@ describe("onEndNotice", () => {
   });
   const acks = () => (window as unknown as { __omherSessionEndAcks: number[] }).__omherSessionEndAcks;
 
-  it("saves, answers, then stops; a cancel saves once and resumes", async () => {
+  it("stops the automatic saves, then saves and answers; a cancel saves once and resumes", async () => {
     await onEndNotice({ ending: true, ttlMs: 120_000, save: 7 });
-    expect(order).toEqual(["save"]);
+    // the requested save already runs with the automatic ones stopped
+    expect(order).toEqual(["save-while-stopped"]);
     expect(acks()).toEqual([7]);
     expect(sessionEnding()).toBe(true);
     await onEndNotice({ ending: false, ttlMs: 0 });
     expect(sessionEnding()).toBe(false);
-    expect(order).toEqual(["save", "save"]);
+    expect(order).toEqual(["save-while-stopped", "cleared", "save"]);
+  });
+
+  it("no automatic save can land after the requested one: they stop before it starts and while it waits", async () => {
+    let release: () => void = () => {};
+    const slow = new Promise<void>((r) => (release = r));
+    const writes: string[] = [];
+    // the requested save waits on the shell (a history write in flight)
+    let asked = false;
+    onEndSave(async () => {
+      if (!asked) return;
+      writes.push("requested");
+      await slow;
+    });
+    asked = true;
+    const done = onEndNotice({ ending: true, ttlMs: 120_000, save: 9 });
+    // meanwhile a pty the system killed sets off the 400 ms debounce, the history tick and a row's removal: each asks
+    // sessionEnding() first, as resumeBoot.ts and history.ts do, and writes nothing
+    for (const auto of ["debounce", "tick", "remove"]) if (!sessionEnding()) writes.push(auto);
+    release();
+    await done;
+    expect(writes).toEqual(["requested"]);
+    expect(acks()).toEqual([9]);
+    asked = false;
   });
 
   it("stops saving no longer than the time-to-live, then saves once", async () => {
@@ -56,7 +83,7 @@ describe("onEndNotice", () => {
     expect(sessionEnding()).toBe(true);
     await vi.advanceTimersByTimeAsync(1_000);
     expect(sessionEnding()).toBe(false);
-    expect(order).toEqual(["save", "save"]);
+    expect(order).toEqual(["save-while-stopped", "cleared", "save"]);
   });
 
   it("a confirmation keeps it stopped and saves nothing", async () => {
@@ -65,6 +92,6 @@ describe("onEndNotice", () => {
     await onEndNotice({ ending: true, ttlMs: 120_000 });
     vi.advanceTimersByTime(100_000);
     expect(sessionEnding()).toBe(true);
-    expect(order).toEqual(["save"]);
+    expect(order).toEqual(["save-while-stopped"]);
   });
 });

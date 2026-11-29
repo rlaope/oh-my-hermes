@@ -98,6 +98,8 @@ pub fn open_terminal(cwd: &str) -> Result<(), String> {
 /// Show folder `cwd` in the file manager (Finder, Explorer, the desktop's own) through the system opener.
 pub fn reveal(cwd: &str) -> Result<(), String> {
     let dir = folder(cwd)?;
+    // the opener starts a program on macOS and Windows too: not while omher quits (session_end.rs)
+    crate::session_end::may_start()?;
     #[cfg(target_os = "linux")]
     {
         crate::appimage::open(&dir.to_string_lossy())

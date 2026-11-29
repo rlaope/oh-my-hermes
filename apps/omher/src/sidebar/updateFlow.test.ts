@@ -179,6 +179,10 @@ describe("the update's states", () => {
     const manual = step({ ...START, mode: "manual" }, checked(u));
     expect(kind(manual)).toBe("found");
     expect(step(manual, { t: "download" })).toBe(manual);
+    // a macOS copy on its disk image or a translocated folder: no download either, the card says to move it first
+    const move = step({ ...START, mode: "move" }, checked(u));
+    expect(kind(move)).toBe("found");
+    expect(step(move, { t: "download" })).toBe(move);
     const ready = run({ ...START, mode: "restart" }, checked(u), { t: "download" }, { t: "downloaded" });
     expect(step(ready, { t: "later" })).toBe(ready);
     expect(kind(step(ready, { t: "restart" }))).toBe("restarting");
@@ -229,6 +233,7 @@ describe("the controller", () => {
         return Promise.resolve();
       },
       cancel: async () => void calls.push("cancel"),
+      // the shell's install first has the page save, as the tray's Quit does (session_end.rs; sessionEnd.test.ts)
       install: () => {
         calls.push("install");
         if (o.install === "exits") return new Promise<void>(() => {});
@@ -254,10 +259,6 @@ describe("the controller", () => {
     const ctl = createUpdates({
       host: () => host,
       save: () => calls.push("save"),
-      saveAndHold: () => {
-        calls.push("save+hold");
-        return () => calls.push("let go");
-      },
       storage,
       listenMenu: (f) => (menu = f),
     });
@@ -318,7 +319,7 @@ describe("the controller", () => {
     expect(calls.filter((c) => c.startsWith("download"))).toHaveLength(2);
   });
 
-  it("Windows: Restart to update saves first and nothing runs after the install ends omher", async () => {
+  it("Windows: Restart to update installs, and nothing runs after the install ends omher", async () => {
     const { ctl } = make({ install: "exits" });
     ctl.start();
     await settle();
@@ -326,11 +327,12 @@ describe("the controller", () => {
     await settle();
     ctl.restart();
     await vi.advanceTimersByTimeAsync(60_000);
-    expect(calls).toEqual(["check", "download 1.2.5", "save+hold", "install"]);
+    // the save is the shell's, inside the install, before it stops anything; the page adds none of its own
+    expect(calls).toEqual(["check", "download 1.2.5", "install"]);
     expect(JSON.parse(mem.get(PENDING_KEY)!)).toEqual({ to: "1.2.5", how: "restart" });
   });
 
-  it("macOS and Linux: save, install, let go, then relaunch (saving again), and Waiting to restart when it does not", async () => {
+  it("macOS and Linux: install, then relaunch (saving again), and Waiting to restart when it does not", async () => {
     const { ctl } = make();
     ctl.start();
     await settle();
@@ -338,7 +340,7 @@ describe("the controller", () => {
     await settle();
     ctl.restart();
     await settle();
-    expect(calls).toEqual(["check", "download 1.2.5", "save+hold", "install", "let go", "save", "relaunch"]);
+    expect(calls).toEqual(["check", "download 1.2.5", "install", "save", "relaunch"]);
     await vi.advanceTimersByTimeAsync(10_000);
     expect(ctl.get().main.k).toBe("waiting");
     // Restart again relaunches only, and Later on the card leaves a button that relaunches only

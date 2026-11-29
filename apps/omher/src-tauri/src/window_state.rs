@@ -21,7 +21,22 @@
 //! A saved position is used only when the window's centre lies on a display connected now. The centre, not the
 //! top-left corner: a window pushed against a display's edge sits a pixel or two off it, and testing the corner
 //! would throw that position away. Otherwise the size is kept, fitted to the main display's work area, and the
-//! window is centred there.
+//! window is centred there; with no display reported at all, the size is also held to the config's.
+//!
+//! The builder takes a logical position, and what the windowing library does with it differs (tao 0.37.2):
+//! - macOS: the desktop is laid out in points, so a logical position is one place; tao only uses it to pick the
+//!   screen whose scale converts a physical size (window.rs 170-200), and every size here is logical already.
+//! - Linux (X11): GTK places windows in its own logical pixels at one scale for the whole desktop (`GDK_SCALE`), and
+//!   tao hands the position to `gtk_window_move` as is (linux/window.rs 135). No ambiguity.
+//! - Windows: the desktop is physical and each display has its own scale, so tao turns the logical position back into
+//!   a physical one by trying each display in the system's order and taking the first whose own scale puts the
+//!   point inside it (windows/window.rs 1290-1317), and that display's scale also sizes the new window. With mixed
+//!   scales an earlier display can claim the point meant for a later one: a frame saved at physical (2100, 100) on a
+//!   200 % panel right of a 1920-wide 100 % primary is logical (1050, 50), which the primary claims first. So the plan
+//!   models that search ([`claimed_by`]): when another display would claim the saved spot, the window is made hidden
+//!   at a point that only the saved display claims (so it gets that display's scale and size), moved to the saved
+//!   physical corner, and only then shown ([`Place::Moved`]); when no such point exists, it is centred on the main
+//!   display.
 //!
 //! Saving waits until a move or resize has settled (`SETTLE`), and is done once more when the window closes or hides
 //! (`CloseRequested`, before tray.rs hides it) and when omher quits. A minimised window saves nothing; a maximised or
@@ -204,6 +219,9 @@ impl Screen {
 pub enum Place {
     /// The saved spot, as the logical position the window builder takes.
     At { x: f64, y: f64 },
+    /// Windows: made hidden at the logical position `(x, y)`, which only the saved display claims, then moved to the
+    /// saved corner `(to_x, to_y)` in physical pixels on that same display, then shown.
+    Moved { x: f64, y: f64, to_x: f64, to_y: f64 },
     /// Centred on the main display.
     Center,
     /// Wherever the system puts a new window (Wayland: the compositor decides).
@@ -219,14 +237,56 @@ pub struct Plan {
     pub fullscreen: bool,
 }
 
+/// The frame's thickness tao allows at a display's left edge, in logical pixels (its `get_frame_thickness`, about 8
+/// at 100 %), taken twice over so the model never says a display does not claim a point that it does.
+const FRAME: f64 = 16.0;
+
+/// Windows: the display tao makes a new window on for the builder's logical position `(x, y)`, as its search does:
+/// the first display, in the order the system lists them (Tauri's `available_monitors` keeps that order), whose own
+/// scale puts the point inside it, edges included and the left edge widened by the frame. `loose`: an earlier display's
+/// side of the test, widened by a pixel and the frame against rounding; `false`: the display the point is meant for,
+/// narrowed by a pixel.
+pub fn claims(m: &Screen, x: f64, y: f64, loose: bool) -> bool {
+    let (px, py) = (x * m.scale, y * m.scale);
+    let r = m.rect;
+    if loose {
+        let left = r.x - (FRAME * m.scale + 1.0);
+        left <= px && px <= r.x + r.w + 1.0 && r.y - 1.0 <= py && py <= r.y + r.h + 1.0
+    } else {
+        r.x + 1.0 <= px && px <= r.x + r.w - 1.0 && r.y + 1.0 <= py && py <= r.y + r.h - 1.0
+    }
+}
+
+/// The display tao would make the window on for logical `(x, y)` (`None`: the system's default spot).
+pub fn claimed_by(screens: &[Screen], x: f64, y: f64) -> Option<usize> {
+    screens.iter().position(|m| claims(m, x, y, true))
+}
+
+/// A logical position only display `i` claims (no earlier display does, even loosely): the saved one when it is such
+/// a point, else the first of its display's inner corners, edge midpoints and centre that is.
+fn only_claimed_by(screens: &[Screen], i: usize, natural: (f64, f64)) -> Option<(f64, f64)> {
+    let m = screens[i];
+    let k = m.scale;
+    let l = Rect { x: m.rect.x / k, y: m.rect.y / k, w: m.rect.w / k, h: m.rect.h / k };
+    let inset = 4.0;
+    let xs = [natural.0, l.x + inset, l.x + l.w - inset, l.x + l.w / 2.0];
+    let ys = [natural.1, l.y + inset, l.y + l.h - inset, l.y + l.h / 2.0];
+    xs.iter()
+        .flat_map(|x| ys.iter().map(move |y| (*x, *y)))
+        .find(|&(x, y)| claims(&m, x, y, false) && !screens[..i].iter().any(|e| claims(e, x, y, true)))
+}
+
 /// How to make the window from a saved frame (`None`: no frame, make the window the config describes).
-/// `positions`: whether this system lets an app read and set its window's position (not on Wayland).
+/// `positions`: whether this system lets an app read and set its window's position (not on Wayland). `size`: the
+/// config's size, the most a frame gets when no display is reported.
+#[allow(clippy::too_many_arguments)]
 pub fn plan(
     saved: Option<&Saved>,
     screens: &[Screen],
     primary: Option<usize>,
     units: Units,
     min: (f64, f64),
+    size: (f64, f64),
     positions: bool,
     restore_fullscreen: bool,
 ) -> Option<Plan> {
@@ -241,10 +301,16 @@ pub fn plan(
             // A corner on no display (pushed past the left or top edge) moves onto the centre's display, so the
             // title bar can be reached; the centre then still lies on it.
             let (x, y) = if screens.iter().any(|m| m.rect.contains(x, y)) { (x, y) } else { (x.max(on.rect.x), y.max(on.rect.y)) };
-            // Windows: the builder's logical position becomes physical at the scale of the display it lands on
-            let at = screens.iter().find(|m| m.rect.contains(x, y)).unwrap_or(on);
-            let k = units.per_logical(at.scale);
-            return Some(Plan { width: w, height: h, place: Place::At { x: x / k, y: y / k }, maximized, fullscreen });
+            // Windows: the builder's logical position becomes physical at the scale of the display that claims it first
+            let i = screens.iter().position(|m| m.rect.contains(x, y)).or_else(|| screens.iter().position(|m| m == on)).unwrap_or(0);
+            let k = units.per_logical(screens[i].scale);
+            let natural = (x / k, y / k);
+            if units == Units::Logical || claimed_by(screens, natural.0, natural.1) == Some(i) {
+                return Some(Plan { width: w, height: h, place: Place::At { x: natural.0, y: natural.1 }, maximized, fullscreen });
+            }
+            if let Some((bx, by)) = only_claimed_by(screens, i, natural) {
+                return Some(Plan { width: w, height: h, place: Place::Moved { x: bx, y: by, to_x: x, to_y: y }, maximized, fullscreen });
+            }
         }
     }
     // No usable spot: keep the size, fitted to the main display's work area, never below the minimum.
@@ -253,7 +319,8 @@ pub fn plan(
             let k = units.per_logical(m.scale);
             (w.min(m.work.w / k).max(min.0), h.min(m.work.h / k).max(min.1))
         }
-        None => (w, h),
+        // nothing to fit it to: a saved size up to the largest valid one is held to the config's
+        None => (w.min(size.0).max(min.0), h.min(size.1).max(min.1)),
     };
     let place = if positions { Place::Center } else { Place::System };
     Some(Plan { width: w, height: h, place, maximized, fullscreen })
@@ -444,12 +511,19 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
     let primary = primary.and_then(|p| monitors.iter().position(|m| m.position() == p.position() && m.size() == p.size()));
     let min = (conf.min_width.unwrap_or(0.0), conf.min_height.unwrap_or(0.0));
     let mut b = WebviewWindowBuilder::from_config(app, &conf)?;
-    let plan = plan(saved.as_ref(), &screens, primary, Units::HERE, min, positions, RESTORE_FULLSCREEN);
+    let plan = plan(saved.as_ref(), &screens, primary, Units::HERE, min, (conf.width, conf.height), positions, RESTORE_FULLSCREEN);
+    let moved = plan.and_then(|p| match p.place {
+        Place::Moved { to_x, to_y, .. } => Some(tauri::PhysicalPosition::new(to_x.round() as i32, to_y.round() as i32)),
+        _ => None,
+    });
+    // macOS, and a window moved after it was made: the maximise waits until it is in place (below)
+    let max_after = plan.is_some_and(|p| p.maximized) && (cfg!(target_os = "macos") || moved.is_some());
     if let Some(p) = plan {
-        // macOS: the maximise waits until the window is made (below)
-        b = b.inner_size(p.width, p.height).maximized(p.maximized && !cfg!(target_os = "macos")).fullscreen(p.fullscreen);
+        b = b.inner_size(p.width, p.height).maximized(p.maximized && !max_after).fullscreen(p.fullscreen);
         b = match p.place {
             Place::At { x, y } => b.position(x, y),
+            // made hidden on the saved display, shown once it stands at the saved corner
+            Place::Moved { x, y, .. } => b.position(x, y).visible(false),
             Place::Center => b.center(),
             Place::System => b,
         };
@@ -464,10 +538,22 @@ pub fn make_main<R: Runtime>(app: &AppHandle<R>, home: Option<PathBuf>) -> tauri
             WebviewWindowBuilder::from_config(app, &conf)?.build()?
         }
     };
+    // Windows, mixed scales: the window was made hidden on the saved display; now to the saved physical corner on it
+    // (no scale change, so the size stays), then shown as the config says. A window the fallback above made is
+    // already visible and is left as it is.
+    if let Some(at) = moved.filter(|_| !window.is_visible().unwrap_or(true)) {
+        let _ = window.set_position(at);
+        if max_after {
+            let _ = window.maximize();
+        }
+        if conf.visible {
+            let _ = window.show();
+        }
+    }
     // macOS: a maximise asked of the builder is undone by Tauri moving the new frame to the builder's position
     // (measured: the zoom ran, then the window went back to the saved corner at the zoomed size, no longer zoomed).
     // Asked after, it zooms from the saved frame, which is then what un-maximising returns to.
-    if cfg!(target_os = "macos") && plan.is_some_and(|p| p.maximized) {
+    if cfg!(target_os = "macos") && max_after {
         let _ = window.maximize();
     }
     let state = Arc::new(WindowState {
@@ -531,6 +617,8 @@ mod tests {
     use super::*;
 
     const MIN: (f64, f64) = (900.0, 600.0);
+    /// tauri.conf.json's window size.
+    const SIZE: (f64, f64) = (1280.0, 820.0);
 
     fn saved(x: f64, y: f64, w: f64, h: f64, scale: f64) -> Saved {
         Saved { v: 1, x: Some(x), y: Some(y), width: w, height: h, scale, maximized: false, fullscreen: false }
@@ -552,12 +640,12 @@ mod tests {
     }
 
     fn plan_mac(s: &Saved, screens: &[Screen]) -> Option<Plan> {
-        plan(Some(s), screens, Some(0), Units::Logical, MIN, true, true)
+        plan(Some(s), screens, Some(0), Units::Logical, MIN, SIZE, true, true)
     }
 
     #[test]
     fn no_file_means_the_default_window() {
-        assert_eq!(plan(None, &mac_desk(), Some(0), Units::Logical, MIN, true, true), None);
+        assert_eq!(plan(None, &mac_desk(), Some(0), Units::Logical, MIN, SIZE, true, true), None);
         let bad = Saved { width: -5.0, ..saved(0.0, 0.0, 1000.0, 700.0, 1.0) };
         assert_eq!(plan_mac(&bad, &mac_desk()), None, "an invalid frame is no frame");
     }
@@ -603,9 +691,14 @@ mod tests {
         let only_builtin = vec![mac_desk()[0]];
         let p = plan_mac(&on_external, &only_builtin).unwrap();
         assert_eq!((p.place, p.width, p.height), (Place::Center, 1512.0, 957.0));
-        // no display reported at all: the size is kept and the window centred
+        // no display reported at all: the window is centred at no more than the config's size
         let p = plan_mac(&on_external, &[]).unwrap();
-        assert_eq!((p.place, p.width, p.height), (Place::Center, 2400.0, 1200.0));
+        assert_eq!((p.place, p.width, p.height), (Place::Center, 1280.0, 820.0));
+        // the largest frame the file may hold is held there too, and a small one stays as it is (never under the minimum)
+        let p = plan_mac(&saved(0.0, 0.0, 32768.0, 32768.0, 1.0), &[]).unwrap();
+        assert_eq!((p.width, p.height), SIZE);
+        let p = plan_mac(&saved(0.0, 0.0, 1000.0, 300.0, 1.0), &[]).unwrap();
+        assert_eq!((p.width, p.height), (1000.0, 600.0));
     }
 
     #[test]
@@ -617,17 +710,79 @@ mod tests {
         ];
         assert_eq!(desk[1].rect, rect(3840.0, 0.0, 1920.0, 1080.0));
         // saved on the 150 % display: the centre is 200 + 1000 * 1.5 / 2 = 950, the builder gets 200 / 1.5
-        let p = plan(Some(&saved(200.0, 300.0, 1000.0, 700.0, 1.5)), &desk, Some(0), Units::Physical, MIN, true, true).unwrap();
+        let p = plan(Some(&saved(200.0, 300.0, 1000.0, 700.0, 1.5)), &desk, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
         assert_eq!((p.width, p.height), (1000.0, 700.0));
         let Place::At { x, y } = p.place else { panic!("{p:?}") };
         assert!((x - 200.0 / 1.5).abs() < 1e-9 && (y - 200.0).abs() < 1e-9, "{x} {y}");
         // saved on the 100 % display at x=4000: its position goes as is, the logical size unchanged
-        let p = plan(Some(&saved(4000.0, 100.0, 1000.0, 700.0, 1.0)), &desk, Some(0), Units::Physical, MIN, true, true).unwrap();
+        let p = plan(Some(&saved(4000.0, 100.0, 1000.0, 700.0, 1.0)), &desk, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
         assert_eq!((p.place, p.width), (Place::At { x: 4000.0, y: 100.0 }, 1000.0));
         // the display's scale changed since (150 % -> 100 %): the logical size stays, nothing shrinks or grows
         let rescaled = vec![screen(Units::Physical, 0.0, 0.0, 3840.0, 2160.0, 1.0)];
-        let p = plan(Some(&saved(200.0, 300.0, 1000.0, 700.0, 1.5)), &rescaled, Some(0), Units::Physical, MIN, true, true).unwrap();
+        let p = plan(Some(&saved(200.0, 300.0, 1000.0, 700.0, 1.5)), &rescaled, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
         assert_eq!((p.place, p.width, p.height), (Place::At { x: 200.0, y: 300.0 }, 1000.0, 700.0));
+    }
+
+    /// Where tao puts a window made with `plan`'s place on Windows: the display its search picks for the builder's
+    /// position and the physical corner it lands at, then the corner after a [`Place::Moved`]'s move.
+    fn lands(desk: &[Screen], p: &Plan) -> (Option<usize>, (f64, f64)) {
+        match p.place {
+            Place::At { x, y } => {
+                let i = claimed_by(desk, x, y);
+                (i, i.map_or((f64::NAN, f64::NAN), |i| (x * desk[i].scale, y * desk[i].scale)))
+            }
+            Place::Moved { x, y, to_x, to_y } => {
+                let i = claimed_by(desk, x, y);
+                // the move stays on the display it was made on: the saved corner lies on it
+                assert!(i.is_some_and(|i| desk[i].rect.contains(to_x, to_y)), "{p:?}");
+                (i, (to_x, to_y))
+            }
+            _ => (None, (f64::NAN, f64::NAN)),
+        }
+    }
+
+    #[test]
+    fn windows_with_mixed_scales_opens_on_the_display_it_was_saved_on() {
+        // a 1920x1080 primary at 100 % and a 2880x1800 panel at 200 % to its right, in the order Windows lists them
+        let desk = vec![screen(Units::Physical, 0.0, 0.0, 1920.0, 1080.0, 1.0), screen(Units::Physical, 1920.0, 0.0, 2880.0, 1800.0, 2.0)];
+        let s = saved(2100.0, 100.0, 1000.0, 700.0, 2.0);
+        let p = plan(Some(&s), &desk, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
+        // the plain logical corner, (1050, 50), is claimed by the primary first: the window would open there
+        assert_eq!(claimed_by(&desk, 1050.0, 50.0), Some(0));
+        assert_eq!(lands(&desk, &p), (Some(1), (2100.0, 100.0)), "{p:?}");
+        assert!(matches!(p.place, Place::Moved { .. }));
+        assert_eq!((p.width, p.height), (1000.0, 700.0));
+        // the same frame on the primary, and one on the panel no earlier display claims, need no move
+        let p = plan(Some(&saved(100.0, 100.0, 1000.0, 700.0, 1.0)), &desk, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
+        assert_eq!((p.place, lands(&desk, &p)), (Place::At { x: 100.0, y: 100.0 }, (Some(0), (100.0, 100.0))));
+        let p = plan(Some(&saved(3880.0, 100.0, 900.0, 600.0, 2.0)), &desk, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
+        assert_eq!((p.place, lands(&desk, &p)), (Place::At { x: 1940.0, y: 50.0 }, (Some(1), (3880.0, 100.0))));
+        // the panel listed first: at its 200 % the primary's corner, logical (100, 100), is (200, 200), not on the
+        // panel, so the primary claims it and no move is needed
+        let flipped = vec![desk[1], desk[0]];
+        let p = plan(Some(&saved(100.0, 100.0, 1000.0, 700.0, 1.0)), &flipped, Some(1), Units::Physical, MIN, SIZE, true, true).unwrap();
+        assert_eq!(lands(&flipped, &p), (Some(1), (100.0, 100.0)));
+        // a 100 % display to the left of a 150 % primary at the origin, listed after it: its logical corner (-1800, 0)
+        // at 150 % lies left of the primary, so no move either
+        let left = vec![screen(Units::Physical, 0.0, 0.0, 2560.0, 1440.0, 1.5), screen(Units::Physical, -1920.0, 0.0, 1920.0, 1080.0, 1.0)];
+        let p = plan(Some(&saved(-1800.0, 100.0, 1000.0, 700.0, 1.0)), &left, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
+        assert_eq!(lands(&left, &p), (Some(1), (-1800.0, 100.0)));
+    }
+
+    #[test]
+    fn windows_centres_when_no_point_of_the_saved_display_is_its_own() {
+        // a 400 % display that tao's search can never reach: its logical rectangle (1000, 0, 1000, 1000), read at the
+        // 100 % display's scale, lies wholly inside that larger display listed before it
+        let desk = vec![screen(Units::Physical, 0.0, 0.0, 4000.0, 4000.0, 1.0), screen(Units::Physical, 4000.0, 0.0, 4000.0, 4000.0, 4.0)];
+        let p = plan(Some(&saved(4100.0, 100.0, 900.0, 600.0, 4.0)), &desk, Some(0), Units::Physical, MIN, SIZE, true, true).unwrap();
+        assert_eq!(p.place, Place::Center);
+    }
+
+    #[test]
+    fn macos_and_x11_take_the_logical_corner_as_it_is() {
+        // a logical desktop is one space: no search to model, never a move
+        let p = plan_mac(&saved(1600.0, 100.0, 1400.0, 900.0, 1.0), &mac_desk()).unwrap();
+        assert_eq!(p.place, Place::At { x: 1600.0, y: 100.0 });
     }
 
     #[test]
@@ -652,17 +807,17 @@ mod tests {
         let s = Saved { maximized: true, fullscreen: true, ..saved(100.0, 100.0, 1200.0, 800.0, 2.0) };
         let p = plan_mac(&s, &mac_desk()).unwrap();
         assert!(p.maximized && p.fullscreen);
-        let p = plan(Some(&s), &mac_desk(), Some(0), Units::Logical, MIN, true, false).unwrap();
+        let p = plan(Some(&s), &mac_desk(), Some(0), Units::Logical, MIN, SIZE, true, false).unwrap();
         assert!(p.maximized && !p.fullscreen);
     }
 
     #[test]
     fn wayland_keeps_the_size_and_lets_the_compositor_place_the_window() {
         let s = Saved { x: None, y: None, ..saved(0.0, 0.0, 2400.0, 800.0, 1.0) };
-        let p = plan(Some(&s), &mac_desk(), Some(0), Units::Logical, MIN, false, true).unwrap();
+        let p = plan(Some(&s), &mac_desk(), Some(0), Units::Logical, MIN, SIZE, false, true).unwrap();
         assert_eq!((p.place, p.width, p.height), (Place::System, 1512.0, 800.0));
         // a position saved under X11 is not used under Wayland
-        let p = plan(Some(&saved(100.0, 100.0, 1200.0, 800.0, 1.0)), &mac_desk(), Some(0), Units::Logical, MIN, false, true);
+        let p = plan(Some(&saved(100.0, 100.0, 1200.0, 800.0, 1.0)), &mac_desk(), Some(0), Units::Logical, MIN, SIZE, false, true);
         assert_eq!(p.unwrap().place, Place::System);
         assert!(wayland(Some("wayland-0"), None));
         assert!(wayland(Some("wayland-0"), Some("wayland,x11")));

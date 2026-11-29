@@ -282,7 +282,7 @@ describe("a restart that does not happen", () => {
   });
 });
 
-describe("Restart to update saves what is open before anything that can end omher", () => {
+describe("Restart to update: the shell's install saves first, the page relaunches only where it returned", () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
@@ -297,38 +297,31 @@ describe("Restart to update saves what is open before anything that can end omhe
       },
     };
     const host = { relaunch: async () => void log.push("relaunch") };
-    const keep = {
-      saveAndHold: () => {
-        log.push("save");
-        return () => log.push("release");
-      },
-      save: () => log.push("save"),
-    };
-    return { log, update, host, keep };
+    const save = () => log.push("save");
+    return { log, update, host, save };
   };
 
-  it("Windows: the save comes first, because the install ends the process inside the call", async () => {
-    const { log, update, host, keep } = stand("exits");
-    void installAndRestart(update, host, keep, vi.fn(), 100);
+  it("Windows: nothing runs after the install, which ends the process inside the call (the shell saved in it)", async () => {
+    const { log, update, host, save } = stand("exits");
+    void installAndRestart(update, host, save, vi.fn(), 100);
     await vi.advanceTimersByTimeAsync(1000);
-    // the old order (install, then save and relaunch) never saved here
-    expect(log).toEqual(["save", "install"]);
+    expect(log).toEqual(["install"]);
   });
 
-  it("macOS and Linux: save and hold, install, let go, then one restart attempt that saves again", async () => {
-    const { log, update, host, keep } = stand("returns");
+  it("macOS and Linux: install, then one restart attempt that saves again", async () => {
+    const { log, update, host, save } = stand("returns");
     const stuck = vi.fn();
-    await installAndRestart(update, host, keep, stuck, 100);
-    expect(log).toEqual(["save", "install", "release", "save", "relaunch"]);
+    await installAndRestart(update, host, save, stuck, 100);
+    expect(log).toEqual(["install", "save", "relaunch"]);
     await vi.advanceTimersByTimeAsync(100);
     expect(stuck).toHaveBeenCalledTimes(1);
   });
 
-  it("a failed install lets go of the hold, never relaunches, and says why", async () => {
-    const { log, update, host, keep } = stand("fails");
+  it("a failed install never relaunches, and says why", async () => {
+    const { log, update, host, save } = stand("fails");
     const stuck = vi.fn();
-    await expect(installAndRestart(update, host, keep, stuck, 100)).rejects.toThrow("permission denied");
-    expect(log).toEqual(["save", "install", "release"]);
+    await expect(installAndRestart(update, host, save, stuck, 100)).rejects.toThrow("permission denied");
+    expect(log).toEqual(["install"]);
     await vi.advanceTimersByTimeAsync(1000);
     expect(stuck).not.toHaveBeenCalled();
   });
