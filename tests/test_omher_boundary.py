@@ -917,6 +917,27 @@ RULES = (
     " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
+    # rule 10 widened for rule 61: the same hardened reads, in the folders TERMINALS lists
+    "in folders the bot's own terminal runs used and, for rule 61's git state, in the folders TERMINALS lists;",
+    # rule 61: git state on each TERMINALS folder header (2026-11-29)
+    "The page asks only the bridge on this computer (`term.git_stamps`, `term.git_status`; in remote-only mode, rule"
+    " 47, neither is sent, so nothing shows), and only while Settings › Terminal \"Git state on folders\" is on (the"
+    " default), the window is not hidden and the group is on screen; off, nothing is looked at or read.",
+    "Every 1.5 seconds the page asks for the stamps of at most 32 folders:",
+    "reads that `.git` file and the git folder's `commondir` and `HEAD` files (at most 4 KB each, regular files only,"
+    " never waiting on one), and looks at the modification time and size of three files: `HEAD`, `index` and the loose"
+    " file of the branch `HEAD` names in the common git folder (`packed-refs` when the branch has none); only a hash of"
+    " these goes back.",
+    "The bridge runs rule 10's `git status --porcelain=v2 --branch -z --untracked-files=normal"
+    " --ignore-submodules=all`",
+    "only when its stamp changed, when one of its terminals went from working to idle, when it is first shown, or when"
+    " 30 seconds passed since its last read; never within 5 seconds of that folder's last read, for at most 4 folders a"
+    " look, each stopped after 4 seconds and its output cut at 2 MB",
+    "A read that fails or times out waits 60 seconds before that folder is read again, doubling to at most 10 minutes.",
+    "Of the output only the branch name, the short commit, the upstream's name, the two counts and the number of"
+    " changed files leave the bridge, never a file name.",
+    "The read writes nothing: optional locks are off (`--no-optional-locks`, `GIT_OPTIONAL_LOCKS=0`), so it never"
+    " takes `index.lock` or writes the index; it never fetches and never changes a repository or its config.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -1099,9 +1120,13 @@ class DocPins(unittest.TestCase):
         # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
         # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
         # reason, a model name and an mtime leave the shell; nothing written or sent).
+        # 61: rule 61 (git state on each TERMINALS folder header: the bridge's stamps of HEAD, index and the branch's
+        # ref every 1.5 s for at most 32 folders, one hardened `git status --porcelain=v2` read on a change, a working
+        # to idle turn or after 30 s, 5 s floor, 4 a look, 4 s timeout, 2 MB cap; counts and names only; never sent to a
+        # server; Settings › Terminal turns it off). 59 and 60 belong to other wave 3 lanes.
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 58, len(rules))
+        self.assertTrue(6 <= len(rules) <= 61, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -1861,10 +1886,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                          ["['git', *pre, *args]",
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
-                          "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
+                          "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
-        # 41's mcp_argv (AppsThroughTheBotsOwnHermes) and rule 43's omh_read_argv over OMH_READS
-        # (MessagingPlatformsThroughOmh)
+        # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
+        # (MessagingPlatformsThroughOmh) and rule 61's capped read of the argv _git built (_git_capped,
+        # FolderGitStateIsOneHardenedRead)
         for host in ("slack.com/api", "discord.com/api", "api.telegram.org", "hooks.slack.com"):
             self.assertNotIn(host, self.source)
         hermes_send = [fn.name for fn in ast.walk(self.tree) if isinstance(fn, ast.FunctionDef)
@@ -3318,6 +3344,8 @@ class RestartOneBotOnAPress(unittest.TestCase):
         for own in ("_run_hermes_argv", "run_omh_read", "_stop_run"):
             rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_windows_kill_tree"]), "")  # rule 49
+        # rule 61: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
+        rest = rest.replace(ast.get_source_segment(self.src, self.fns["_git_capped"]), "")
         for word in ("Popen", "os.kill", "send_signal", "killpg", "launchctl", "systemctl", "schtasks", "os.system"):
             self.assertNotIn(word, rest, word)
         self.assertNotIn("Popen", ast.get_source_segment(self.src, self.fns["_stop_run"]))
@@ -5725,3 +5753,78 @@ class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):
         conf = json.loads((self.SHELL_ROOT / "tauri.conf.json").read_text(encoding="utf-8"))
         self.assertEqual(conf["bundle"]["macOS"]["entitlements"], "Entitlements.plist")
         self.assertEqual(conf["bundle"]["macOS"]["signingIdentity"], "-")
+
+
+class FolderGitStateIsOneHardenedRead(unittest.TestCase):
+    """Rule 61 (and rule 10's reads): a TERMINALS folder header's git state. The bridge stamps three files of the git
+    folder without running anything and reads with rule 10's `_git` only, under its cap and timeout; the page's
+    schedule holds the numbers the rule names, asks only this computer's bridge, and stops when off or hidden.
+    apps/omher/bridge/tests/test_folder_git.py runs the read against real repositories (no write, no redirect)."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.page = (UI_SRC / "sessions" / "folderGit.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:], type_ignores=[]))  # without the docstring
+
+    def test_the_read_is_the_fixed_status_through_git_with_its_cap_and_timeout(self) -> None:
+        tgs = next(n.value for n in self.tree.body if isinstance(n, ast.Assign) and getattr(n.targets[0], "id", "") == "TERM_GIT_STATUS")
+        self.assertEqual(ast.literal_eval(tgs), ["status", "--porcelain=v2", "--branch", "-z", "--untracked-files=normal",
+                                                 "--ignore-submodules=all"])
+        self.assertIn("TERM_GIT_CAP = 2 * 1024 * 1024", self.src)
+        self.assertIn("GIT_TIMEOUT = 4.0", self.src)
+        self.assertIn("_git(TERM_GIT_STATUS, folder, GIT_TIMEOUT, cap=TERM_GIT_CAP)", self.body("read_folder_git"))
+        # rule 10's path: optional locks off both ways, and the capped runner is reached only from _git
+        git = self.body("_git")
+        self.assertIn("'GIT_OPTIONAL_LOCKS': '0'", git)
+        self.assertIn("'--no-optional-locks'", git)
+        self.assertIn("return _git_capped(['git', *pre, *args], cwd, env, timeout, cap, kw)", git)
+        callers = sorted({f for f, fn in self.fns.items() for n in ast.walk(fn) if isinstance(n, ast.Name) and n.id == "_git_capped"})
+        self.assertEqual(callers, ["_git"])
+        capped = self.body("_git_capped")
+        self.assertIn("proc.stdout.read(cap + 1)", capped)
+        self.assertIn("threading.Timer(timeout, stop)", capped)
+        # only counts and names go back: the parser's keys, no file name
+        parse = self.body("parse_status_v2")
+        self.assertIn("return {'branch': None if head == '(detached)' else _git_name(head), 'commit': commit, 'upstream':"
+                      " _git_name(upstream) if upstream else None, 'ahead': ahead, 'behind': behind, 'changed': changed,"
+                      " 'more': more}", parse)
+
+    def test_the_stamp_reads_three_small_files_and_times_three_and_runs_nothing(self) -> None:
+        self.assertIn("TERM_GIT_SMALL = 4096", self.src)
+        self.assertIn("TERM_GIT_LOOK_MAX = 32", self.src)
+        stamp = self.body("folder_git_stamp") + self.body("_term_git_dirs") + self.body("_term_git_small") + self.body("_term_git_times")
+        for banned in ("subprocess", "_git(", "write", "unlink", "mkdir", "rename", "Path.open", ".open("):
+            self.assertNotIn(banned, stamp.replace("os.open(", "os_open("), banned)
+        self.assertIsNone(re.search(r"(?<![\w.])open\(", stamp))  # the builtin open: only os.open, without waiting
+        self.assertIn("os.open(path, os.O_RDONLY | getattr(os, 'O_NONBLOCK', 0)", self.body("_term_git_small"))
+        self.assertIn("os.read(fd, TERM_GIT_SMALL)", self.body("_term_git_small"))
+        self.assertIn("stat.S_ISREG(os.fstat(fd).st_mode)", self.body("_term_git_small"))
+        own = self.body("folder_git_stamp")
+        self.assertEqual(re.findall(r"_term_git_small\(([^)]*)\)", own), ["git / 'HEAD'"])
+        self.assertEqual(re.findall(r"_term_git_small\(([^)]*)\)", self.body("_term_git_dirs")), ["dot", "git / 'commondir'"])
+        self.assertEqual(re.findall(r"_term_git_times\(([^)]*)\)", own),
+                         ["loose", "common / 'packed-refs'", "git / 'HEAD'", "git / 'index'"])
+        self.assertIn("hashlib.sha256(", own)
+        ops = self.body("op_term_git_stamps")
+        self.assertIn("len(folders) > TERM_GIT_LOOK_MAX", ops)
+
+    def test_the_page_schedule_holds_the_rules_numbers_and_asks_only_this_computer(self) -> None:
+        for line in ("export const GIT_LOOK_MS = 1_500;", "export const GIT_FLOOR_MS = 5_000;",
+                     "export const GIT_SAFETY_MS = 30_000;", "export const GIT_READS_PER_LOOK = 4;",
+                     "export const GIT_LOOK_MAX = 32;", "export const GIT_BACKOFF_MS = 60_000;",
+                     "export const GIT_BACKOFF_MAX_MS = 600_000;"):
+            self.assertIn(line, self.page)
+        self.assertIn("enabled: () => readTermSettings().folderGit && !remoteOnly(),", self.page)
+        self.assertIn('hidden: () => typeof document !== "undefined" && document.visibilityState === "hidden",', self.page)
+        self.assertIn("if (!deps.enabled()) return clear();\n      if (looking || deps.hidden() || shown.size === 0) return;", self.page)
+        remote = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        for op in ("term.git_stamps", "term.git_status"):
+            self.assertRegex(remote, rf'"{re.escape(op)}": \{{ send: "never",')
+        settings = (UI_SRC / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8").replace("\r\n", "\n")
+        self.assertIn("  folderGit: true,\n", settings)

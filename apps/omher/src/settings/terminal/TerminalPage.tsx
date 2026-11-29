@@ -321,6 +321,9 @@ export function TerminalPage() {
         <Row title={t("term.agentAsks")} hints={[t("term.agentAsksHint")]} testId="term-agent-asks-row">
           <Seg small label={t("term.agentAsks")} value={term.agentAsks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ agentAsks: v === "on" })} testId="term-agent-asks" />
         </Row>
+        <Row title={t("term.folderGit")} hints={[t("term.folderGitHint")]} testId="term-folder-git-row">
+          <Seg small label={t("term.folderGit")} value={term.folderGit ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ folderGit: v === "on" })} testId="term-folder-git" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.clipboard")}</div>

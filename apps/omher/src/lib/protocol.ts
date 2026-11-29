@@ -715,6 +715,10 @@ export interface OpMap {
   "panel.terminal": { params: { bot: string }; result: { runs: TerminalRun[] } };
   "panel.worktrees": { params: { bot: string }; result: { worktrees: Worktree[] } };
   "panel.diff": { params: { bot: string; path: string }; result: WorktreeDiff };
+  /** TERMINALS folder headers' git state (BOUNDARY rule 61), on this computer only: a stamp of what git last wrote in
+   *  each folder's repository (null outside one), and one read-only `git status` of a folder (null: nothing to show). */
+  "term.git_stamps": { params: { folders: string[] }; result: { stamps: Record<string, string | null> } };
+  "term.git_status": { params: { folder: string }; result: { state: FolderGitState | null } };
   /** A file the bot named in a `MEDIA:` line of its own answers (read-only). `info` skips the bytes. */
   "media.read": { params: { bot: string; path: string; info?: boolean }; result: MediaFile };
   /** Stage one file the person picked for the next `chat.send`, in the bot's main chat only. */
@@ -863,6 +867,23 @@ export interface TerminalRun {
   source: string;
   session_id: string;
   ts: number;
+}
+
+/** Where a TERMINALS folder's repository stands (`term.git_status`, rule 61): no file names, only these. */
+export interface FolderGitState {
+  /** The checked-out branch; null when detached. */
+  branch: string | null;
+  /** The first 7 characters of the commit; null before the first commit. */
+  commit: string | null;
+  /** The upstream's name (`origin/main`); null when the branch has none. */
+  upstream: string | null;
+  /** Commits ahead of and behind the upstream as of the last fetch; null without an upstream (or one that is gone). */
+  ahead: number | null;
+  behind: number | null;
+  /** Changed entries: modified, staged, renamed, unmerged and untracked (an untracked folder once). */
+  changed: number;
+  /** The output was cut at its cap: `changed` is a lower bound. */
+  more: boolean;
 }
 
 export interface Worktree {

@@ -1797,6 +1797,15 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* the folder's git state after its branch (rule 61): uncommitted files in the amber the running count uses, ahead and
+   behind in the line's own muted colour */
+.tg-gc,
+.tg-ga {
+  margin-left: 5px;
+}
+.tg-gc {
+  color: var(--term-run);
+}
 /* an added folder with no session yet: one quiet line where its rows will be, under the folder's name */
 .tg-empty {
   /* under the folder's name and branch: the header's inset, then its chevron and glyph columns with their gaps */

@@ -32,6 +32,7 @@ import { usePendingRequests } from "./termShare";
 import { useTermAsked } from "./termAsks";
 import { agentStateOf, stateLine, useAgentState, useAgentStatesVersion } from "./agentState";
 import { countRender, flowing, useAnyFlowing, useTermFace } from "./termActivity";
+import { gitFace, useFolderGit } from "./folderGit";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
@@ -1030,6 +1031,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             added={isAddedFolder(folders, g.cwd)}
             summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
             flowIds={shut ? members.filter((r) => (r.status === "running" || r.status === "starting") && !isNews(ss.unseen[r.id])).map((r) => r.id) : NO_IDS}
+            workIds={members.filter((r) => r.status === "running" || r.status === "starting").map((r) => r.id)}
           />
           {!shut &&
             mine.map((c) => {
@@ -1135,7 +1137,7 @@ const NO_IDS: readonly string[] = [];
  *  their live summary (the spinner while one prints, the amber dot while one waits for you, a red dot when one
  *  failed). Right-click: New terminal here, Collapse others, Show in Finder, New folder…, and for a folder the person
  *  added (`added`) Remove from list. Drag to reorder. */
-function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
+function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds, workIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[]; workIds: readonly string[] }) {
   // the spinner: output flows in one of its running sessions that is not waiting for the person (termStatus's
   // "busy"), followed here and not through the list
   // (or its Claude Code or Codex says it works: the base summary, from each row's resolved state)
@@ -1144,6 +1146,11 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
   const [branch, setBranch] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const drag = useFolderDrag(cwd, all);
+  // the repository's git state (rule 61, folderGit.ts): read while this header is on screen, again soon after one of
+  // its terminals stops working; null (off, not a repository, a read that failed) keeps the HEAD branch below
+  const headRef = useRef<HTMLDivElement>(null);
+  const git = useFolderGit(cwd, headRef, useAnyFlowing(workIds) || base.busy);
+  const face = git && gitFace(git);
   useEffect(() => {
     let live = true;
     if (cwd)
@@ -1161,6 +1168,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
   const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), cwd));
   return (
     <div
+      ref={headRef}
       className={`tg-h${index === 0 ? " first" : ""}`}
       title={tildePath(cwd, home)}
       data-testid="term-group-head"
@@ -1203,11 +1211,23 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
             header's tooltip */}
         <span className="tg-b" data-testid="term-group-path">
           {parentPath(tildePath(cwd, home)) || tildePath(cwd, home)}
-          {branch && (
+          {face ? (
             <>
               {" · "}
-              <span data-testid="term-group-branch">{branch}</span>
+              <span className="tg-git" title={face.tip} data-testid="term-group-git">
+                <span data-testid="term-group-branch">{face.name}</span>
+                {face.changed && <span className="tg-gc" data-testid="term-group-changed">{face.changed}</span>}
+                {face.ahead && <span className="tg-ga" data-testid="term-group-ahead">{face.ahead}</span>}
+                {face.behind && <span className="tg-ga" data-testid="term-group-behind">{face.behind}</span>}
+              </span>
             </>
+          ) : (
+            branch && (
+              <>
+                {" · "}
+                <span data-testid="term-group-branch">{branch}</span>
+              </>
+            )
           )}
         </span>
       </button>
