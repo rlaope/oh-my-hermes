@@ -6,6 +6,7 @@ mod app_menu;
 mod appimage;
 mod bridge;
 mod claude_usage;
+mod cpu;
 mod custom_agents;
 mod disk;
 mod dsh_chat;
@@ -18,6 +19,7 @@ mod hermes_auth;
 mod past_chats;
 mod peers;
 mod power;
+mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
@@ -402,8 +404,9 @@ async fn session_start(
 
 /// The bottom terminal panel's shell: the person's own login shell (`sessions::shell_argv`, decided by the shell,
 /// never by the page) in `cwd` when that is an existing folder, else home. The page sends a folder and a size only,
-/// and for a TERMINALS Shell row its shell id and its link id (`OMHER_TERMINAL_LINK`, `sessions::terminal_env`); the
-/// session is then written, acknowledged, resized and closed with the `session_*` commands like any other.
+/// and for a TERMINALS Shell row its shell id and its link id (`OMHER_TERMINAL_LINK`, `sessions::terminal_env`), or
+/// for a bottom-panel pane its record key (`panel` and digits: Program Resume only, no variable); the session is then
+/// written, acknowledged, resized and closed with the `session_*` commands like any other.
 #[tauri::command]
 async fn shell_start(
     app: AppHandle,
@@ -411,6 +414,8 @@ async fn shell_start(
     cwd: Option<String>,
     shell_id: Option<String>,
     link: Option<String>,
+    panel: Option<String>,
+    resume: Option<bool>,
     cols: u16,
     rows: u16,
     on_data: Channel<InvokeResponseBody>,
@@ -419,7 +424,13 @@ async fn shell_start(
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
-        let (id, at, missing) = sessions.start_shell(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), &home, cols, rows, move |ev| match ev {
+        // Program Resume (OSC 7577) for a TERMINALS Shell row with its link id, or a bottom-panel pane with its key,
+        // while Settings › Terminal allows it (`resume` set; `true`: bring back the record that row or pane kept, once)
+        let pr = match (resume, program_resume::resume_key(link.as_deref(), panel.as_deref())) {
+            (Some(take), Some(key)) if program_resume::supported() => Some(sessions::ShellResume { key: key.to_string(), store: resume_store(&home), take }),
+            _ => None,
+        };
+        let started = sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, &home, cols, rows, move |ev| match ev {
             Output::Data(b) => {
                 let _ = on_data.send(InvokeResponseBody::Raw(b));
             }
@@ -427,8 +438,9 @@ async fn shell_start(
                 let _ = on_exit.send(code);
             }
         })?;
+        let id = started.id;
         watch_foreground(&sessions, &app, id);
-        Ok(ShellStarted { id, cwd: at.to_string_lossy().into_owned(), missing })
+        Ok(ShellStarted { id, cwd: started.cwd.to_string_lossy().into_owned(), missing: started.missing, resume_line: started.resume_line, resume_program: started.resume_label })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -465,12 +477,44 @@ struct SessionFg {
 
 /// A started terminal-panel shell: its session id and the folder it started in.
 #[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 struct ShellStarted {
     id: u32,
     cwd: String,
     /// the shell asked for was not on this machine's list: its name (the default shell started instead)
     #[serde(skip_serializing_if = "Option::is_none")]
     missing: Option<String>,
+    /// Program Resume: the line the page types at the shell's first prompt to bring back the program the row kept
+    /// (omher's own path and a one-use launch file; never the program's command, never the token)
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume_line: Option<String>,
+    /// that program's name, escaped, for the row
+    #[serde(skip_serializing_if = "Option::is_none")]
+    resume_program: Option<String>,
+}
+
+/// Program Resume's record store (`~/.omher/resume`), opened on first use: with Settings › Terminal's toggle off
+/// nothing calls this, so no record is read.
+fn resume_store(home: &std::path::Path) -> Arc<program_resume::Store> {
+    static STORE: std::sync::OnceLock<Arc<program_resume::Store>> = std::sync::OnceLock::new();
+    STORE.get_or_init(|| program_resume::Store::open(program_resume::default_dir(home))).clone()
+}
+
+/// After omher started (Settings › Terminal "Programs may ask to restart" on): the TERMINALS Shell rows that came
+/// back (`keep`, link ids; a row whose own CLI comes back by its conversation id is not among them) and the
+/// bottom-panel panes put back (`panel-<n>`) keep their records, every other record goes. Each kept row's program name (escaped) comes back; argv, cwd and token never do.
+/// Nothing on Windows or as root.
+#[tauri::command]
+async fn program_resume_records(keep: Vec<String>) -> Result<Vec<(String, String)>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        if !program_resume::supported() {
+            return Ok(Vec::new());
+        }
+        let keep: Vec<String> = keep.into_iter().filter(|k| term_link::is_link_id(k) || program_resume::is_panel_key(k)).collect();
+        Ok(resume_store(&user_home()?).restore(&keep))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// This computer's name (empty when the system gives none), asked once when the page starts: the page uses it only to
@@ -690,7 +734,7 @@ async fn gh_login_start(
                 let _ = on_exit.send(code);
             }
         })?;
-        Ok(ShellStarted { id, cwd: home.to_string_lossy().into_owned(), missing: None })
+        Ok(ShellStarted { id, cwd: home.to_string_lossy().into_owned(), missing: None, resume_line: None, resume_program: None })
     })
     .await
     .map_err(|e| e.to_string())?
@@ -892,10 +936,11 @@ fn past_home_in(home: &std::path::Path, agent: &str, account: Option<&str>, var:
     past_chats::cli_home(home, agent, &env, var).ok_or_else(|| "no home".to_string())
 }
 
-/// The recent conversations Claude Code or Codex keeps for `cwds` (the + menu's folders), read-only (rule 30).
+/// The recent conversations Claude Code or Codex keeps for `cwds` (the + menu's folders), or for every folder when
+/// `all`, read-only (rule 30).
 #[tauri::command]
-async fn past_chats_list(agent: String, cwds: Vec<String>) -> Result<Vec<past_chats::PastChat>, String> {
-    tauri::async_runtime::spawn_blocking(move || past_chats::list(&past_home(&agent, None)?, &agent, &cwds)).await.map_err(|e| e.to_string())?
+async fn past_chats_list(agent: String, cwds: Vec<String>, all: bool) -> Result<Vec<past_chats::PastChat>, String> {
+    tauri::async_runtime::spawn_blocking(move || past_chats::list(&past_home(&agent, None)?, &agent, &cwds, all)).await.map_err(|e| e.to_string())?
 }
 
 /// The conversation the Codex in the foreground of TERMINALS session `id` holds open, for the session to continue
@@ -937,12 +982,6 @@ async fn claude_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<
     tauri::async_runtime::spawn_blocking(move || Ok(sessions.claude_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))
         .await
         .map_err(|e| e.to_string())?
-}
-
-/// The last messages of one of those conversations, shown before the agent continues it (rule 30).
-#[tauri::command]
-async fn past_chat_messages(agent: String, id: String, cwd: String) -> Result<Vec<past_chats::PastMsg>, String> {
-    tauri::async_runtime::spawn_blocking(move || past_chats::messages(&past_home(&agent, None)?, &agent, &id, &cwd)).await.map_err(|e| e.to_string())?
 }
 
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
@@ -1035,12 +1074,12 @@ fn no_peer_links_in_remote_mode(remote: &remote::Remote) -> Result<(), String> {
     Ok(())
 }
 
-/// The host field's suggestions: `Host` aliases from `~/.ssh/config` (read only; patterns skipped).
+/// The host field's suggestions: `Host` aliases from `~/.ssh/config` (read only, bounded, a regular file only:
+/// `peers::read_ssh_config`; patterns skipped).
 #[tauri::command]
 async fn peers_hosts() -> Result<Vec<String>, String> {
     let home = user_home()?;
-    let text = std::fs::read_to_string(home.join(".ssh").join("config")).unwrap_or_default();
-    Ok(peers::ssh_config_hosts(&text))
+    Ok(peers::ssh_config_hosts(&peers::read_ssh_config(&home)))
 }
 
 /// Check a host for the confirm card: the fixed `ssh` link comes up, and the card reads the remote's bots through
@@ -1136,6 +1175,12 @@ async fn remote_status(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, 
 
 /// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
 /// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
+/// `omher --resume-exec <launch file>` (Program Resume, typed at a restored Shell row's first prompt): runs the
+/// program a launch file names in place of this process, each element one argument. No app start-up happens.
+pub fn resume_exec(args: &[std::ffi::OsString]) -> Option<i32> {
+    program_resume::resume_exec(args, user_home().ok())
+}
+
 pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.get(1)?.to_str()? != claude_usage::RELAY_FLAG {
         return None;
@@ -1209,6 +1254,7 @@ pub fn run() {
             session_resize,
             session_close,
             session_close_all,
+            program_resume_records,
             chat_start,
             chat_input,
             chat_close,
@@ -1235,7 +1281,6 @@ pub fn run() {
             session_reveal,
             session_open_terminal,
             past_chats_list,
-            past_chat_messages,
             conversation_state,
             codex_conversation,
             claude_conversation,
@@ -1263,7 +1308,8 @@ pub fn run() {
             power_busy,
             window_prefs,
             term_link::term_link_take,
-            disk::disk_watch
+            disk::disk_watch,
+            cpu::cpu_watch
         ])
         .setup(|app| {
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
@@ -1295,6 +1341,8 @@ pub fn run() {
             app.manage(Arc::new(gh_me::Me::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
+            // another app keeping a CPU core busy, read every 5 s once the page turns it on (cpu.rs)
+            app.manage(cpu::Cpu::start(app.handle().clone()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
             app.manage(power::Power::start());

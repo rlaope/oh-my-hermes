@@ -6,7 +6,9 @@
 //
 // Without --token it accepts `e2e` (playwright.config.ts) and `dev` (the UI's built-in default URL).
 // Test-control ops (not part of the protocol): mock.calls, mock.submits, mock.emit {events}, mock.reset,
-// mock.cliTitle {agent, session, title} (the title a CLI wrote in its own session files),
+// mock.cliTitle {agent, session, title, model?, started?} (the title, Claude Code's model and first line's time a CLI
+// wrote in its own session files), mock.shellRun {session, cwd, title, running?} (a Claude Code conversation typed in a
+// Shell row wrote its record with two subagents),
 // mock.ask {bot, kind: approval|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open),
 // mock.demo (Kami's live "Docs dark mode" plan on top of his list, its nodes' PRs in mixed states; `--demo` seeds it
 // at start and on every reset), mock.botMade {bot, kind: routine|plugin} (the bot made an automation or installed a
@@ -1399,6 +1401,8 @@ const NS_SESSIONS = {
     items: [
       { type: "user", text: "Code block colors: give code blocks a dark palette that matches the new tokens. Open a draft PR." },
       nsStep("exec_command", { cmd: "rg -n \"pre code\" docs/" }, "docs/theme.css:88: pre code {"),
+      // current Codex: an `exec` step whose input is JavaScript around the command (shown as the command)
+      { ...nsStep("exec", {}, "M docs/theme.css"), input: 'const r = await tools.exec_command({cmd:"git status --short",workdir:"/w/web-app-code-colors"})' },
       nsStep("apply_patch", { patch: "*** Update File: docs/theme.css\n@@\n-pre code { color: #333 }\n+pre code { color: var(--code-fg) }" }, "Success. Updated 1 file."),
       nsStep("exec_command", { cmd: "pnpm test --run" }, "Process exited with code 0\n12 passed"),
       nsStep("exec_command", { cmd: "gh pr create --draft --title \"docs: code block palette\"" }, "https://github.com/rlaope/oh-my-hermes/pull/2360"),
@@ -1411,6 +1415,11 @@ const NS_SESSIONS = {
     items: [
       { type: "user", text: "Page styles: apply the tokens to every docs page." },
       nsStep("Bash", { command: "ls docs/pages" }, "index.md\ninstall.md"),
+      // what happened to the session, as the bridge's `_claude_items` sends it: quiet status lines, nobody's words
+      { type: "status", code: "interrupted", ts: now() - 200 },
+      { type: "user", text: "Go on, but skip the changelog page." },
+      { type: "status", code: "api_error", text: "Overloaded", status: 529, retry: 3, retries: 10, ts: now() - 190 },
+      { type: "status", code: "compacted", ts: now() - 180 },
       { type: "assistant", text: "Both pages use the tokens now." },
     ],
   }),
@@ -1994,7 +2003,8 @@ const OPS = {
     if (p.agent !== "claude" && p.agent !== "codex") throw new OpError("bad_request", "agent must be claude or codex");
     if (typeof p.session !== "string" || !/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(p.session))
       throw new OpError("bad_request", "session must be the agent's session id");
-    return { title: cliTitles.get(`${p.agent}:${p.session}`) ?? "" };
+    const got = cliTitles.get(`${p.agent}:${p.session}`);
+    return got ? { ...got } : { title: "", model: "" };
   },
   "runs.node_session": (p) => nodeSessionOp(p),
   "runs.get": (p) => {
@@ -2421,7 +2431,11 @@ const OPS = {
     return {};
   },
   "mock.cliTitle": (p) => {
-    cliTitles.set(`${p.agent}:${p.session}`, String(p.title ?? ""));
+    cliTitles.set(`${p.agent}:${p.session}`, {
+      title: String(p.title ?? ""),
+      model: typeof p.model === "string" ? p.model : "",
+      ...(typeof p.started === "number" ? { started: p.started } : {}),
+    });
     return {};
   },
   "mock.calls": () => ({ calls: calls.map((c) => ({ ...c })) }),
@@ -2432,6 +2446,23 @@ const OPS = {
     return { count: p.events.length };
   },
   // mock.sessionRun: the MockHost Claude session's own record appears (as the agent writes it during "/subagents")
+  "mock.shellRun": (p) => {
+    const sid = needStr(p, "session");
+    const t = now() - 300;
+    const node = (id, label, started, ended, summary) => ({
+      id, label, deps: [], layer: 0, state: ended === undefined ? "running" : "done", model: "claude-fable-5-2", executor: "claude",
+      lane: "general-purpose", started, attempts: [{ n: 1, outcome: ended === undefined ? "open" : "completed", started, ...(ended === undefined ? {} : { ended }) }],
+      ...(ended === undefined ? {} : { summary, ended }),
+    });
+    const running = p.running === true;
+    const nodes = [node("sa-1", "Map the API routes", t + 20, t + 140, "12 routes"), node("sa-2", "Check the tests", t + 30, running ? undefined : t + 200, "all pass")];
+    cliRuns = [
+      ...cliRuns.filter((r) => r.id !== `claude:${sid}`),
+      { id: `claude:${sid}`, kind: "claude-task", agent: "claude", owner: { type: "session", id: sid }, title: String(p.title ?? "Claude Code session"),
+        cwd: needStr(p, "cwd"), state: running ? "running" : "done", started: t, updated: running ? now() : t + 200, ...(running ? {} : { ended: t + 200 }), nodes },
+    ];
+    return { ok: true };
+  },
   "mock.sessionRun": (p) => {
     const ago = typeof p.ago === "number" ? p.ago : undefined;
     cliRuns = [...cliRuns.filter((r) => r.owner?.type !== "session"), p.agent === "omo" ? (p.batch ? omoBatchRun({ ago }) : omoSessionRun({ ago })) : sessionRun({ ago, hold: p.hold === true })];
@@ -2773,6 +2804,7 @@ function startTurn(bot, text, folder) {
   if (text.startsWith("/interview")) return schedule(bot, [[150, () => raiseInterview(bot, 0)]]);
   if (text.startsWith("/delegate")) return scriptDelegate(bot);
   if (text.startsWith("/browser")) return scriptBrowser(bot);
+  if (text.startsWith("/diff")) return scriptDiff(bot);
   if (peerAsk(text)) return scriptPeer(bot, text);
   scriptNormal(bot, text);
 }
@@ -2955,6 +2987,23 @@ function scriptBrowser(bot) {
     return out;
   });
   schedule(bot, [...steps, [880, () => say(bot, "Logged in and checked the cart.")], [960, () => endTurn(bot, "done")]]);
+}
+
+// `/diff`: one file edit whose change has two hunks with line numbers (a `tool.diff` the way the SESSIONS adapters send
+// Claude Code's structuredPatch), one with its counts left out, past line 100 so the gutter is three digits wide.
+function scriptDiff(bot) {
+  const files = [{
+    path: "src/calc.py", kind: "update", added: 3, removed: 1,
+    lines: ["@@ -5,3 +5,4 @@", " def sub(a, b):", "-    return a + b", "+    return a - b", "+", " ",
+            "@@ -98 +99,2 @@", " def mul(a, b):", "+    return a * b"],
+  }];
+  schedule(bot, [
+    [80, () => ev(bot, "tool.start", { tool_id: "df1", name: "patch", detail: "src/calc.py" })],
+    [120, () => ev(bot, "tool.diff", { tool_id: "df1", files })],
+    [160, () => ev(bot, "tool.end", { tool_id: "df1", name: "patch", ok: true, ms: 80 })],
+    [220, () => say(bot, "Fixed sub and added mul.")],
+    [300, () => endTurn(bot, "done")],
+  ]);
 }
 
 function scriptDelegate(bot) {

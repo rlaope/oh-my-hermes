@@ -29,6 +29,28 @@ DOCS_INDEX = ROOT / "docs" / "README.md"
 
 RULES = (
     "omher never patches Hermes.",
+    # rule 11: terminal agents' permission and choice dialogs in Needs you, read off omher's own terminal buffer
+    "omher reads the visible screen of a TERMINALS row whose foreground program is Claude Code or Codex, only after that"
+    " row prints, to see whether the program is waiting on a permission or choice dialog,",
+    "The dialog stays in the terminal and the person answers it there; omher types nothing into it.",
+    # rule 11: colour edits stay in omher's own record
+    "the edits are kept in that same `omher.term` record, one set per app theme (dark, light), and are never written to"
+    " another terminal app's settings or theme files.",
+    # rule 18: the login expiry, a plain time only
+    "`loginExpiresAt`, only as a plain ISO-8601 time and only for a signed-in login, to show the days left; any other"
+    " value is dropped, never shown",
+    # rule 20: a restart that does not happen never installs again
+    "a retry saves what is open and relaunches again and never downloads or installs again.",
+    # rule 55: Program Resume, for Shell rows and bottom-panel shells only
+    "A program in a TERMINALS Shell row or a bottom-panel shell can ask to be started again after omher restarts",
+    "No command hands it to the page, a token omher inherited is never passed on, and no other program omher starts"
+    " gets one: not a gh sign-in tab, not an agent row (an agent comes back by its own CLI's conversation id, rule 11).",
+    "is not a copy of a body already accepted at that time,",
+    "keyed by the row's checked link id or the pane's `panel-<n>` (digits only, never a path):",
+    "No shell source is built from any element. Not as root, not on Windows, not for another uid, not when a reported"
+    " cwd is gone.",
+    # rule 56: the CPU warning
+    "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
     "omher reads, never writes, three files of that bot's own profile: its persona `SOUL.md` and Hermes' built-in memory"
     " `memories/MEMORY.md` and `memories/USER.md`,",
@@ -233,6 +255,12 @@ RULES = (
     " commands of rules 29, 41, 44 (`hermes -p default profile create <name> --no-alias`) and 52 (`hermes computer-use`"
     " and `hermes tools enable|disable computer_use`), and the read-only `omh` of"
     " rules 43 and 44, the only program the bridge runs is `git`, for reads (`worktree list`, `rev-parse`, `status`,",
+    # rule 10: no inherited git redirection reaches a read, and a read never fetches (_git's env, _GIT_REDIRECT)
+    "Each read runs without the git redirection omher may have inherited (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,"
+    " `GIT_COMMON_DIR`, `GIT_OBJECT_DIRECTORY`, `GIT_ALTERNATE_OBJECT_DIRECTORIES`, `GIT_NAMESPACE`, and config added"
+    " through `GIT_CONFIG_PARAMETERS` or `GIT_CONFIG_COUNT`), so it answers for the folder asked, and it never fetches:",
+    "a partial clone's missing objects are not fetched (`GIT_NO_LAZY_FETCH=1`) and no transport is allowed"
+    " (`GIT_ALLOW_PROTOCOL` empty).",
     # rule 44: a new bot through Hermes' own profile create, on a press, the name by Hermes' rule, and OMH's templates
     "omher makes a new bot only when the person presses Create under the sidebar `+` › New bot, and only through Hermes'"
     " own command: one fixed argv, `hermes -p default profile create <name> --no-alias`,",
@@ -330,6 +358,7 @@ RULES = (
     "the CLI agents' own session files on this machine",
     "never a prompt or a message body, skips symlinked folders and files, and never starts, resumes or stops a CLI session.",
     "For a SESSIONS row omher reads the same files for one more thing, the title of the conversation that row runs",
+    "and from the same Claude Code transcript the model id of its last main-thread reply and the time of its first stamped line, each taken only from that line's own top-level fields (never a key inside a message or a tool result),",
     "A `claude`, `codex` or `grok` session gets one more environment variable, the home folder of the account",
     "omher's own `active.json`; \"This computer\" adds nothing, and no login file or token is read for it.",
     "A chat session of the same agent gets the same single variable from the same lookup, and nothing else.",
@@ -786,6 +815,19 @@ class SubagentEvents(unittest.TestCase):
             self.assertNotIn(w, body, w)
         self.assertEqual(code.count("omo_record("), 2)
 
+    def test_the_session_title_read_takes_only_a_line_s_own_top_level_fields(self) -> None:
+        # rule 16: `cli.title` keeps a Claude Code session's title lines, the model id of its last main-thread reply
+        # and its first line's time, each from that line's own top-level fields (`o.get(...)` on the parsed line,
+        # never a raw-byte match that could hit a key inside a message or a tool result); it keeps nothing else
+        src = BRIDGE.read_text(encoding="utf-8")
+        fold = src[src.index("def _title_fold("):src.index("def _claude_state(")]
+        self.assertEqual(fold.count("json.loads(raw)"), 1)
+        for key in ('o.get("timestamp")', 'o.get("type")', 'o.get("isSidechain")', 'o.get("message")'):
+            self.assertIn(key, fold)
+        self.assertNotIn(".search(raw", fold)
+        self.assertEqual(re.findall(r's\["(\w+)"\] =', fold), ["started", "model", "custom", "ai"])
+        self.assertIn('out = {"title": st["custom"] or st["ai"], "model": st["model"]}', src)
+
     def test_session_adapters_send_no_subagent_control(self) -> None:
         # a session's subagents are only shown: no adapter writes a message that assigns, steers or stops one
         rust = (SHELL / "agent_chat.rs").read_text(encoding="utf-8")
@@ -860,9 +902,13 @@ class DocPins(unittest.TestCase):
         # redirect, never `voice-config`; the microphone opened only on a press and closed on stop, cancel, error, chat
         # switch, hide and unmount; no recording or audio kept, the transcript left in the draft like typed text; on
         # Linux only, WebKitGTK's media stream on and the microphone alone allowed; a peer bot and a server refused).
+        # 55: rule 55 (Program Resume: a Shell row's or bottom-panel shell's program asks with an OSC 7577 report
+        # signed over a per-start token; records under ~/.omher/resume, 0700/0600; Resume runs it once through `omher --resume-exec`, each
+        # element one argument, no shell); 56: rule 56 (CPU warning: the CPU time of the person's own processes every
+        # 5 s while the switch is on, no program run, nothing killed or sent).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 54, len(rules))
+        self.assertTrue(6 <= len(rules) <= 56, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -948,9 +994,11 @@ class TheOneInstaller(unittest.TestCase):
         # Harness's headless profile (rule 11); folder_open.rs opens the person's own system terminal in a session's
         # folder with no command (rule 30); peers.rs starts the person's own `ssh` with a fixed argv (rule 31); tasks.rs
         # runs the person's own `gh` / `glab` with a fixed read-only argv (rule 33); claude_usage.rs is the status line
-        # relay, which runs the person's own Claude Code status line command as Claude Code would (rule 17).
+        # relay, which runs the person's own Claude Code status line command as Claude Code would (rule 17);
+        # program_resume.rs `exec_command` runs, under `omher --resume-exec`, a program a TERMINALS Shell row's program
+        # asked to be restarted, each element one argument and no shell (rule 55).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -1493,6 +1541,23 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         callers = sorted(n for n, f in fns.items() if n != "voice_request" and any(isinstance(c, ast.Name) and c.id == "voice_request" for c in ast.walk(f)))
         self.assertEqual(callers, ["_voice_send", "exchange"])  # `exchange` is the worker-thread step inside _voice_send
 
+    def test_git_reads_take_no_inherited_redirection_and_never_fetch(self) -> None:
+        """Rule 10: _git builds its child's environment from os.environ minus every name _GIT_REDIRECT matches, and
+        sets the two no-fetch keys; bridge/tests/test_git_env.py runs it against real repositories."""
+        fn = next(f for f in ast.walk(self.tree) if isinstance(f, ast.FunctionDef) and f.name == "_git")
+        body = ast.unparse(fn)
+        self.assertIn("if not _GIT_REDIRECT.fullmatch(k.upper())", body)
+        self.assertIn("'GIT_NO_LAZY_FETCH': '1'", body)
+        self.assertIn("'GIT_ALLOW_PROTOCOL': ''", body)
+        self.assertIn("env=env", body)
+        pattern = next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                       and getattr(n.targets[0], "id", "") == "_GIT_REDIRECT")
+        rx = re.compile(ast.literal_eval(pattern.args[0]))
+        for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_COMMON_DIR", "GIT_OBJECT_DIRECTORY",
+                     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_NAMESPACE", "GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT",
+                     "GIT_CONFIG_KEY_0", "GIT_CONFIG_VALUE_7"):
+            self.assertTrue(rx.fullmatch(name), name)
+
     def test_the_only_gh_call_is_the_fixed_pr_view(self) -> None:
         """Rule 21: one `gh` call site, in gh_pr_view, with a fixed argv, a 3 s timeout, no prompt, and a repo and
         number checked before it runs; nothing passes a token to it."""
@@ -1835,8 +1900,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # system terminal for `hermes auth add` (rule 23); dsh_chat.rs runs DeepSeek Harness's headless profile (rule 11);
         # folder_open.rs opens the system terminal in a session's folder with no command (rule 30); peers.rs starts the
         # person's own `ssh` with a fixed argv (rule 31); tasks.rs runs `gh` / `glab` read-only (rule 33);
-        # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17);
+        # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -2212,12 +2278,13 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         rule 12), once in agent_chat.rs (the chat spawner), in accounts.rs (rule 18's fixed status /
         sign-in argv), in hermes_auth.rs (rule 23's terminal), in folder_open.rs (rule 30's terminal in a session's
         folder), in peers.rs (rule 31's `ssh`), in tasks.rs (rule 33's read-only `gh` / `glab`) and in claude_usage.rs
-        (rule 17's status line relay running the person's own status line command); `spawn_command` only
-        in sessions.rs."""
+        (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
+        55's `omher --resume-exec`, a Shell row's resumed program with each element one argument); `spawn_command`
+        only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -2544,6 +2611,55 @@ class AutomationsAndPlugins(unittest.TestCase):
             body = ast.unparse(self._fn(name))
             for write in ("write_text", "write_bytes", "open(", "unlink", "rename", "replace(", "os.remove", "dump("):
                 self.assertNotIn(write, body, f"{name}: {write}")
+
+
+class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
+    """Rules 11, 18, 20, 55 and 56 as this run added them: the code says what the doc says."""
+
+    APP = ROOT / "apps" / "omher"
+
+    def _read(self, *parts: str) -> str:
+        return self.APP.joinpath(*parts).read_text(encoding="utf-8")
+
+    def test_terminal_agent_asks_read_the_screen_and_are_a_switch(self) -> None:
+        ask = self._read("src", "sessions", "term", "screenAsk.ts")
+        self.assertIn("export function screenAsk(", ask)
+        # it reads omher's own buffer: no host call, no write to the terminal
+        for word in ("invoke(", "getShellHost", ".write(", "fetch("):
+            self.assertNotIn(word, ask, word)
+        settings = self._read("src", "sessions", "term", "settings.ts")
+        for field in ("agentAsks: true,", "programResume: true,", "edits: { dark: null, light: null },"):
+            self.assertIn(field, settings)
+
+    def test_login_expiry_is_a_plain_time_for_a_signed_in_login(self) -> None:
+        accounts = self._read("src-tauri", "src", "accounts.rs")
+        self.assertIn("login_expires_at: if logged_in { iso_time(s.login_expires_at) } else { None },", accounts)
+
+    def test_a_retried_restart_only_restarts(self) -> None:
+        button = self._read("src", "sidebar", "UpdateButton.tsx")
+        self.assertIn("if (installedUpdate.current === update) return restart(update);", button)
+
+    def test_cpu_watch_reads_cpu_time_and_runs_nothing(self) -> None:
+        cpu = self._read("src-tauri", "src", "cpu.rs")
+        prod = cpu.split("#[cfg(test)]", 1)[0]
+        for word in ("proc_pid_rusage", "getuid", '"omher-cpu"'):
+            self.assertIn(word, prod, word)
+        for word in ("Command::new", "kill(", "TcpStream", "reqwest"):
+            self.assertNotIn(word, prod, word)
+
+    def test_program_resume_token_and_exec(self) -> None:
+        sessions = self._read("src-tauri", "src", "sessions.rs")
+        self.assertIn("cmd.env_remove(crate::program_resume::TOKEN_ENV);", sessions)
+        resume = self._read("src-tauri", "src", "program_resume.rs").split("#[cfg(test)]", 1)[0]
+        body = resume[resume.index("pub fn exec_command("):]
+        body = body[: body.index("\n}\n")]
+        self.assertIn("CommandExt::arg0(&mut c, &argv[0]);", body)
+        self.assertIn("c.args(&argv[1..]);", body)
+        self.assertIn("crate::appimage::host_env(&mut c);", body)
+        self.assertNotIn("\"sh\"", body)
+        self.assertNotIn("\"-c\"", body)
+        lib = self._read("src-tauri", "src", "lib.rs")
+        self.assertIn("async fn program_resume_records(keep: Vec<String>) -> Result<Vec<(String, String)>, String> {", lib)
 
 
 if __name__ == "__main__":
@@ -2894,20 +3010,51 @@ class PastConversationsAreOnlyRead(unittest.TestCase):
         self.assertIn("std::fs::symlink_metadata(p).map(|m| m.is_dir())", self.past)
         self.assertIn("const HEAD: u64 = 256 * 1024;", self.past)
         self.assertIn("const TAIL: u64 = 1024 * 1024;", self.past)
-        self.assertIn("pub const MSG_MAX: usize = 40;", self.past)
-        # every file read goes through inside(): the listing and the messages
-        for fn in ("pub fn claude_list(", "pub fn claude_messages(", "pub fn codex_list(", "pub fn codex_messages(", "fn codex_names(",
-                   "pub fn rollout_id("):
+        # a listing is bounded by work, not by a window of newest files: at most 20,000 files, 200 lines of a head, the
+        # last 128 KB for the last line, and it stops once the list is full
+        self.assertIn("const FILES_MAX: usize = 20_000;", self.past)
+        self.assertIn("const HEAD_LINES: usize = 200;", self.past)
+        self.assertIn("const LAST_TAIL: u64 = 128 * 1024;", self.past)
+        self.assertIn("let mut r = BufReader::new(f.take(HEAD));", self.past)
+        for fn in ("pub fn claude_list(", "pub fn codex_list("):
+            body = self.past.split(fn, 1)[1].split("\n}\n", 1)[0]
+            self.assertIn("if out.len() >= LIST_MAX + LIST_MARGIN {", body, fn)
+        self.assertIn("codex_rollouts(root, FILES_MAX)", self.past)
+        self.assertIn("if files.len() >= FILES_MAX {", self.past)
+        # every file read goes through inside(): the listings, the thread names, a rollout's id
+        for fn in ("pub fn claude_list(", "pub fn codex_list(", "fn codex_names(", "pub fn rollout_id("):
             body = self.past.split(fn, 1)[1].split("\n}\n", 1)[0]
             self.assertIn("inside(root, ", body, fn)
-        # an id is a UUID before it names a file
-        for fn in ("pub fn claude_messages(", "pub fn codex_messages("):
-            body = self.past.split(fn, 1)[1].split("\n}\n", 1)[0]
-            self.assertIn("if !is_uuid(id) {", body, fn)
+        # a listed file is named by a UUID; nothing reads a conversation's messages for the page any more (picking one
+        # opens the CLI's own terminal, which shows its history)
+        self.assertIn("p.file_stem().and_then(|x| x.to_str()).is_some_and(is_uuid)", self.past)
+        for gone in ("pub fn messages(", "fn claude_messages(", "fn codex_messages(", "MSG_MAX"):
+            self.assertNotIn(gone, self.past, gone)
+        self.assertNotIn("past_chat_messages", self.lib)
         text = _flat(DOC.read_text(encoding="utf-8"))
         self.assertIn("It refuses a symlink anywhere under those folders (except `conversation_state` below, which only stats names and"
                       " follows links as the CLI does) and any file that is not inside that home once its links are resolved", text)
         self.assertIn("never opens a credential, token or config file of either CLI", text)
+        self.assertIn(
+            "for the folder the TERMINALS + menu starts in (the page sends that one folder, or none; a listing asked for"
+            " more than one is refused) or, when the person switches its list to All folders, for every"
+            " folder that agent keeps conversations for in that same home (every project folder under"
+            " `<claude config>/projects`, every rollout under `<codex home>/sessions`), each conversation's folder taken"
+            " from its own file.",
+            text,
+        )
+        self.assertIn(
+            "reads at most the first 256 KB (at most 200 lines) and the last 1 MB of a file, opens at most 20,000 files for"
+            " one listing, newest first, and stops once the list is full",
+            text,
+        )
+        self.assertIn(
+            "the last line the person or the agent said in it (from the last 128 KB of its file), folder and age; picking"
+            " one opens a TERMINALS terminal of that agent in that folder continuing the conversation (`--resume <id>` for"
+            " Claude Code, `codex resume <id>` for Codex, rule 11), where the CLI shows its own history; a conversation whose"
+            " folder no longer exists starts nothing, and its row says so.",
+            text,
+        )
 
     def test_a_conversation_is_looked_for_by_name_only_before_a_terminal_continues_it(self) -> None:
         text = _flat(DOC.read_text(encoding="utf-8"))
@@ -2926,7 +3073,7 @@ class PastConversationsAreOnlyRead(unittest.TestCase):
             self.assertNotIn(banned, look, banned)
 
     def test_the_commands_take_only_an_agent_folders_and_an_id(self) -> None:
-        for cmd, params in (("past_chats_list", "agent: String, cwds: Vec<String>"), ("past_chat_messages", "agent: String, id: String, cwd: String"),
+        for cmd, params in (("past_chats_list", "agent: String, cwds: Vec<String>, all: bool"),
                             ("conversation_state", "agent: String, id: String, account: Option<String>"),
                             ("codex_conversation", "shell: State<'_, Shell>, id: u32"),
                             ("claude_conversation", "shell: State<'_, Shell>, id: u32"),
@@ -2937,6 +3084,14 @@ class PastConversationsAreOnlyRead(unittest.TestCase):
             self.assertIsNotNone(sig, cmd)
             self.assertEqual(sig.group(1).strip(), params, cmd)
         self.assertIn('matches!(agent, "claude" | "codex")', self.past)
+        # one folder, the one the + menu starts in, as the page sends it; more is refused, not cut down (the rule's
+        # sentence is pinned in test_links_and_paths_outside_the_home_are_refused_and_reads_are_bounded)
+        checked = self.past.split("pub fn checked_cwds(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("if cwds.len() > 1 {\n        return Err(", checked)
+        self.assertNotIn("take(", checked)
+        self.assertIn("let cwds = checked_cwds(cwds)?;", self.past.split("pub fn list(", 1)[1].split("\n}\n", 1)[0])
+        page = (ROOT / "apps" / "omher" / "src" / "sessions" / "SessionsSection.tsx").read_text(encoding="utf-8")
+        self.assertIn(".pastChats(agent, folder ? [folder] : [], all)", page)
         # a TERMINALS Codex session's conversation is the rollout its own Codex holds open (rule 11): only a path in
         # the home, under sessions/YYYY/MM/DD/rollout-*-<uuid>.jsonl, and only its UUID; no file is opened
         rid = self.past.split("pub fn rollout_id(", 1)[1].split("\n}\n", 1)[0]
@@ -3023,7 +3178,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("no_console_window(&mut cmd);", self.peers)
         opts = re.search(r"pub const SSH_OPTIONS: \[&str; 5\] = \[(.*?)\];", self.peers, re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', opts),
-                         ["BatchMode=yes", "ConnectTimeout=10", "ExitOnForwardFailure=yes", "ServerAliveInterval=15", "ServerAliveCountMax=3"])
+                         ["BatchMode=yes", "ConnectTimeout=10", "ExitOnForwardFailure=yes", "ServerAliveInterval=5", "ServerAliveCountMax=3"])
         args = self.peers.split("pub fn ssh_args(", 1)[1].split("\n}\n", 1)[0]
         # only fixed words, numbers made here, the checked host and port, and the script as one quoted word
         self.assertEqual(re.findall(r'a\.push\("([^"]*)"', args), ["-o", "-T", "-L", "-p", "--"])
@@ -3031,7 +3186,7 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn('format!("sh -c {}", sh_quote(remote))', args)
         self.assertIn("a.push(host.into());", args)
         # the doc names the same argv
-        self.assertIn("`-o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=15 "
+        self.assertIn("`-o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 "
                       "-o ServerAliveCountMax=3 -T -L 127.0.0.1:<local>:127.0.0.1:<remote> [-p <port>] -- <host>`", self.doc)
 
     def test_the_host_is_checked_and_no_command_comes_from_the_page(self) -> None:
@@ -3089,6 +3244,46 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         rule = self.doc.split("\n31. ", 1)[1].split("\n32. ", 1)[0]
         self.assertIn("`hermes.cmd` shim", rule)
         self.assertIn("each bin's `.exe` before its `.cmd`", rule)
+
+    def test_the_ssh_config_is_read_only_at_two_sites_and_nothing_runs_for_it(self) -> None:
+        rule = self.doc.split("\n31. ", 1)[1].split("\n32. ", 1)[0]
+        self.assertIn("For the host field's suggestions and to refuse a second row for the same computer, the shell reads,"
+                      " never writes, only `~/.ssh/config`, and only when it resolves to a regular file of at most 1 MB"
+                      " (a pipe or device there is never opened for reading, so the read never blocks): it does not"
+                      " follow `Include` or evaluate `Match`, it runs nothing for this (never `ssh -G`), and the default"
+                      " user is `USER` (`USERNAME` on Windows).", rule)
+        # one helper reads it, for the suggestions (lib.rs) and the duplicate check (Peers::add); no other file under
+        # ~/.ssh is named anywhere
+        hosts = self.lib.split("async fn peers_hosts(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn("peers::ssh_config_hosts(&peers::read_ssh_config(&home))", hosts)
+        add = self.peers.split("pub fn add(self: &Arc<Self>", 1)[1].split("\n    }\n", 1)[0]
+        self.assertIn("let config = read_ssh_config(&self.home);", add)
+        self.assertEqual(self.lib.count("read_ssh_config("), 1)
+        self.assertEqual(self.peers.count("read_ssh_config("), 2)  # the helper and its call in add
+        self.assertEqual(self.lib.count('.join(".ssh")'), 0)
+        self.assertEqual(self.peers.count('.join(".ssh")'), 1)
+        helper = self.peers.split("pub fn read_ssh_config(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('let path = home.join(".ssh").join("config");', helper)
+        # a regular file once links are resolved, checked again on the open handle, opened non-blocking, bounded
+        self.assertIn("m.is_file() && m.len() <= SSH_CONFIG_MAX", helper)
+        self.assertIn("if !regular(std::fs::metadata(&path)) {", helper)
+        self.assertIn("if !regular(f.metadata()) {", helper)
+        self.assertIn("open.custom_flags(libc::O_NONBLOCK);", helper)
+        self.assertIn("f.take(SSH_CONFIG_MAX + 1)", helper)
+        self.assertIn("const SSH_CONFIG_MAX: u64 = 1024 * 1024;", self.peers)
+        self.assertNotIn("write", helper)
+        # Include is not followed and Match not evaluated: the resolver answers unknown at either, the suggestions
+        # read `Host` lines only
+        target = self.peers.split("pub fn ssh_target(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('if key.eq_ignore_ascii_case("match") || key.eq_ignore_ascii_case("include") {\n            return None;', target)
+        suggest = self.peers.split("pub fn ssh_config_hosts(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('if !key.eq_ignore_ascii_case("host") {', suggest)
+        # nothing runs for it: `ssh` has one spawn site (the link) and `-G` is never an argument
+        self.assertNotIn('"-G"', self.peers)
+        self.assertNotIn('"-G"', self.lib)
+        # the default user
+        self.assertIn('let key = if cfg!(windows) { "USERNAME" } else { "USER" };', self.peers)
+        self.assertEqual(self.peers.count("std::env::var("), 1)
 
     def test_only_connect_writes_the_peer_list(self) -> None:
         self.assertEqual(self.peers.count("write_peers(&self.home"), 2)  # add (Connect) and remove (Remove)
@@ -3215,10 +3410,21 @@ class BotThreads(unittest.TestCase):
         self.assertNotIn("startFolderChat", start)
         # the Shell row goes through the bottom panel's login-shell command: a folder, a size and at most a shell id
         # from the shell's own list, never a program, path or argument
-        self.assertIn("await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link)", sessions)
+        self.assertIn("await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link, prog)", sessions)
         lib = (self.APP / "src-tauri" / "src" / "lib.rs").read_text(encoding="utf-8")
         self.assertIn("shell_id: Option<String>,", lib)
-        self.assertIn("sessions.start_shell(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), &home, cols, rows,", lib)
+        # rule 55: the Shell row starts through the resumable start, which adds the Program Resume key (`pr`) only
+        self.assertIn("sessions.start_shell_resumable(cwd.as_deref(), shell_id.as_deref(), link.as_deref(), pr, &home, cols, rows,", lib)
+        # rule 55: the record key is a checked link id or a checked bottom-panel `panel-<n>`, never other text; the
+        # panel key gives the shell no variable (only `link` reaches `terminal_env`)
+        self.assertIn("program_resume::resume_key(link.as_deref(), panel.as_deref())", lib)
+        self.assertIn("term_link::is_link_id(k) || program_resume::is_panel_key(k)", lib)
+        pr = (self.APP / "src-tauri" / "src" / "program_resume.rs").read_text(encoding="utf-8")
+        self.assertIn('key.strip_prefix("panel-").is_some_and(|d| (1..=9).contains(&d.len()) && !d.starts_with(\'0\') && d.bytes().all(|b| b.is_ascii_digit()))', pr)
+        # a gh sign-in tab never asks; a panel shell asks only with the setting on
+        terms = (self.APP / "src" / "terminal" / "terms.ts").read_text(encoding="utf-8")
+        self.assertIn("gh ? host.startGhLogin(gh.host, p.term.cols, p.term.rows, onData, onExit) : host.start(want,", terms)
+        self.assertIn("const prog = readTermSettings().programResume ? restored : undefined;", terms)
         rs = (self.APP / "src-tauri" / "src" / "sessions.rs").read_text(encoding="utf-8")
         self.assertIn("pub fn shells_available<E, X>(env: &E, etc_shells: &str, is_program: X, os: Os) -> Vec<ShellEntry>", rs)
         self.assertIn("#[serde(skip)]\n    pub args: Vec<&'static str>,", rs)

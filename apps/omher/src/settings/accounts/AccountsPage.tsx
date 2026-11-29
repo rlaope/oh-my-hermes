@@ -9,6 +9,7 @@ import type { AccountGroup } from "../../lib/protocol";
 import { getStore } from "../../state/store";
 import { AgentIcon, Popover } from "../../ui";
 import { Ring } from "../../sidebar/Usage";
+import { Seg } from "../../chat/model/Seg";
 import { accountHost, type LoginStatus, type SignInEvent } from "./native";
 import {
   CLI_NAME,
@@ -23,7 +24,10 @@ import {
   resetFirstOn,
   setAutoSwitch,
   setResetFirst as saveResetFirst,
+  setSwitchAt,
   splitGroups,
+  switchAt as savedSwitchAt,
+  SWITCH_AT_STEPS,
   usageLines,
   type Row,
 } from "./rules";
@@ -31,6 +35,7 @@ import { reloadAccounts, useAccounts } from "./useAccounts";
 import { t, tx } from "../../i18n";
 import { holdImeEnter } from "../../lib/ime";
 import { GithubAccounts } from "./GithubAccounts";
+import { loginLeft } from "./loginLeft";
 
 const errText = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
 const NOTE_MS = 8000;
@@ -74,6 +79,17 @@ export function AccountsPage() {
       )}
       <GithubAccounts />
     </div>
+  );
+}
+
+/** "Login: 12 days left" under the subtitle, red within three days; nothing when the CLI did not say. */
+function LoginLeftLine({ at, now }: { at: string | null; now: number }) {
+  const left = loginLeft(at, now);
+  if (!left) return null;
+  return (
+    <span className={`acc-sub acc-left${left.soon ? " soon" : ""}`} data-testid="account-login-left" data-soon={left.soon}>
+      {left.text}
+    </span>
   );
 }
 
@@ -134,6 +150,7 @@ function CliGroup({ g, status, version, note }: { g: AccountGroup; status: Recor
   const host = accountHost();
   const [auto, setAuto] = useState(() => autoSwitchOn(g.cli));
   const [resetFirst, setResetFirst] = useState(() => resetFirstOn(g.cli));
+  const [switchAt, setSwitchAtState] = useState(() => savedSwitchAt(g.cli));
   const [adding, setAdding] = useState(false);
   const [label, setLabel] = useState("");
   const [signIn, setSignIn] = useState<SignIn | null>(null);
@@ -143,7 +160,7 @@ function CliGroup({ g, status, version, note }: { g: AccountGroup; status: Recor
   const live = useRef<SignIn | null>(null);
   live.current = signIn;
 
-  const rows = g.accounts.map((a) => mergeRow(a, status[`${g.cli}:${a.id}`]));
+  const rows = g.accounts.map((a) => mergeRow(a, status[`${g.cli}:${a.id}`], g.cli));
   const cpaRows = rows.filter(isCpa).length;
   const now = Date.now() / 1000;
   const canAdd = SIGN_IN[g.cli] === "run" && host.canSignIn;
@@ -250,6 +267,7 @@ function CliGroup({ g, status, version, note }: { g: AccountGroup; status: Recor
                 <span className="acc-who" data-testid="account-name">
                   <span className="acc-n">{rowTitle(r, i)}</span>
                   <SubLine src={rowSub({ ...r, plan: "" })} plan={r.plan} usage={lines[0]} />
+                  <LoginLeftLine at={r.loginExpiresAt} now={now * 1000} />
                 </span>
               )}
               {p && !cpa ? (
@@ -314,6 +332,26 @@ function CliGroup({ g, status, version, note }: { g: AccountGroup; status: Recor
           <span className="acc-auto-t">
             <b>{t("acc.autoSwitch")}</b>
             <span>{t("acc.autoSwitchLine")}</span>
+          </span>
+        </div>
+      )}
+      {signedIn > 1 && (
+        <div className={`acc-auto acc-at${auto ? "" : " off"}`} data-testid={`switchat-row-${g.cli}`}>
+          <span className="acc-auto-t">
+            <b>{t("acc.switchAt")}</b>
+            <span>{t("acc.switchAtLine")}</span>
+            <Seg
+              small
+              label={t("acc.switchAtOf", { cli: CLI_NAME[g.cli] })}
+              value={String(switchAt)}
+              options={SWITCH_AT_STEPS.map((n) => ({ value: String(n), label: `${n}%` }))}
+              disabled={!auto}
+              onChange={(v) => {
+                setSwitchAt(g.cli, Number(v));
+                setSwitchAtState(Number(v));
+              }}
+              testId={`switchat-${g.cli}`}
+            />
           </span>
         </div>
       )}

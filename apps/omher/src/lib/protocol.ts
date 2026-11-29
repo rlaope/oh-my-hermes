@@ -731,7 +731,7 @@ export interface OpMap {
     result: { runs: AgentRunSummary[]; agents: Record<CliAgent, CliAgentStatus> };
   };
   /** The title a Claude Code or Codex conversation has in the agent's own session files (`""` when none yet). */
-  "cli.title": { params: { agent: "claude" | "codex"; session: string; cwd?: string }; result: { title: string } };
+  "cli.title": { params: { agent: "claude" | "codex"; session: string; cwd?: string }; result: { title: string; model?: string; started?: number } };
   /** Subscription usage of the CLIs on this machine, from their own session files (read-only). */
   "usage.read": { params: Record<string, never>; result: { providers: UsageProvider[] } };
   /** The coding CLIs on this computer with their logins: the CLI's own home first, then omher's added ones. */
@@ -821,6 +821,11 @@ export interface UsageWindow {
   resets_at?: number;
   /** The reset time has passed since the source was written: no number is shown. */
   stale?: boolean;
+  /** Claude only: this window holds for one model ("opus", "sonnet"), not the whole account. It never sets the
+   *  provider's `state`; it counts for an account only while a running session of it uses that model. */
+  model?: string;
+  /** A model's window that refused a request (no % known). */
+  limited?: boolean;
 }
 
 export interface UsageProvider {

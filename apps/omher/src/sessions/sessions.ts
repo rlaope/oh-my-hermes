@@ -42,13 +42,15 @@ import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
 import { GIVES_ID, learns, ONE_PER_FOLDER, otherInFolder, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
 import { nextBusySince, termActs } from "./termActivity";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
-import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
+import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
 import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type ConvState, type PastChat, type SessionHost } from "./host";
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
-import { folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, type OutFile, type SentFile, type Store } from "../state/store";
+import { folderKey, getStore, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
+import { ASK_AGENTS, createAskDebounce, screenAsk } from "./term/screenAsk";
+import { clearTermAsk, notifyTermAsk, setTermAsk, termAsks } from "./termAsks";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
@@ -176,6 +178,8 @@ const SAID_MAX = 2_048;
 
 /** The row's last-output time is written at most this often (a flood would otherwise re-render the sidebar). */
 const OUT_MARK_MS = 500;
+/** A terminal agent's screen is read for a dialog at most this often while it prints (termAsks.ts). */
+const ASK_READ_MS = 250;
 
 /** A terminal's new size goes to its program once it has stopped changing for this long. Dragging a window gives
  *  one size per frame (16.7 ms at 60 Hz), so a wait of one frame or less collapses nothing; two frames does, and
@@ -322,6 +326,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** TERMINALS Shell rows put back after a restart with Claude Code, Codex or oh-my-hermes in front: the line their
    *  next start types once its shell is ready (once; fgResume.ts `restoreLine`). */
   const fgBack = new Map<string, string>();
+  /** Paused Shell rows whose program asked to be started again (Program Resume): their next start (Resume) asks the
+   *  shell to bring that program back, once. */
+  const progBack = new Set<string>();
   /** TERMINALS sessions put back after a restart whose kept history goes into their terminal before their program's
    *  first output (once). */
   const histBack = new Set<string>();
@@ -1128,8 +1135,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * TERMINALS +: start `agent` (or the Shell, `SHELL`) in a terminal in `cwd` (none: the last folder used, else home)
    * at once, and open it. Never a chat: an agent that usually opens as omher's chat is opened as its own terminal.
    * A Shell runs `shell` (an id from the shell's list; none: Settings › Terminal › Default shell, else the login shell).
+   * `conv`: the conversation it continues (continuePast), as a row that had it continues it after a restart.
    */
-  const startTerminal = (agent: AgentId, cwd?: string, shell?: string): string | null => {
+  const startTerminal = (agent: AgentId, cwd?: string, shell?: string, conv?: Pick<SessionRec, "agentSession" | "used" | "agentTitle" | "promptTitle">): string | null => {
     const at = cwd || draftFolder(state.recent, state.home);
     if (!at) return null;
     const id = `s${++seq}`;
@@ -1148,6 +1156,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ...(asTerminal ? { open: "terminal" as const } : {}),
       ...(account ? { account } : {}),
       ...(shellId ? { shell: shellId } : {}),
+      ...conv,
       fgAgent: null,
     };
     const recent = pushRecent(state.recent, { agent, cwd: at, at: startedAt });
@@ -1161,6 +1170,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     return id;
   };
 
+  /** Folder `cwd` was found gone: it leaves the recent folders (the + menu's list and the folder a new terminal
+   *  starts in by default), in whatever spelling it was kept. */
+  const forgetFolder = (cwd: string) => {
+    const recent = dropRecent(state.recent, cwd);
+    if (recent.length === state.recent.length) return;
+    try {
+      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
+    } catch {
+      /* no storage */
+    }
+    set({ recent });
+  };
+
   /** The CLI running in the foreground of session `id`'s terminal (the shell's foreground-process event), or null. */
   const setSessionFg = (id: string, agent: string | null) => {
     const r = rec(id);
@@ -1170,6 +1192,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // once that line was typed (not a CLI the rc started first); any CLI in front ends what was kept for that line
     const back = r.fgBack?.typed && agent === r.fgBack.cli ? r.fgBack.session : undefined;
     patchRec(id, { fgAgent: agent, fgSession: back, ...(agent && r.fgBack ? { fgBack: undefined } : {}) });
+    // the agent that asked left the foreground: its dialog went with it
+    if (!agent || !ASK_AGENTS.includes(agent)) clearTermAsk(id);
     clearTimeout(fgIdTimer.get(id));
     fgIdTimer.delete(id);
     const t = terms.get(id);
@@ -1177,52 +1201,32 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /**
-   * Continue a conversation Claude Code or Codex keeps for a folder (made in its CLI, or anywhere else): a session in
-   * that folder whose chat shows the conversation's last messages, and whose agent continues it (Claude Code
-   * `--resume`, Codex `thread/resume`). A session that already runs that conversation is opened instead.
+   * Continue a conversation Claude Code or Codex keeps (made in its CLI, or anywhere else) as a TERMINALS row: that
+   * agent's own terminal in the conversation's folder, holding the conversation as a row does that continues it after
+   * a restart (termStart: `claude --resume <id>`, `codex resume <id>`; rule 11), so the CLI shows its own history.
+   * The conversation was used (it has the person's words), so a file of it that is gone was deleted and the row says
+   * so instead of starting a new one. A row that already holds that conversation is opened instead, so no second CLI
+   * runs on the same id: that agent's own row (started again when it ended), or a Shell row with that CLI in front on
+   * that conversation. A row closed moments ago is still one: its program runs on hidden for the undo window, so the
+   * close is undone and the row opens, instead of a second CLI writing the same conversation.
+   * Only a terminal row counts as the agent's own: a saved chat-mode row of that agent is kept but never listed and
+   * never starts again (`restore`, terminalOnly), and no new chat-mode row can be made (no caller opens a
+   * draft), so no chat-view row can hold a live CLI on that id.
    */
-  const continuePast = async (chat: PastChat): Promise<string> => {
-    const there = state.list.find((r) => r.agent === chat.agent && r.agentSession === chat.id && r.status !== "draft");
+  const continuePast = (chat: PastChat): string | null => {
+    const ownRow = (r: SessionRec) => r.agent === chat.agent && r.agentSession === chat.id && isTerminalRec(state.agents, r);
+    const shellOn = (r: SessionRec) => isShell(r.agent) && r.fgAgent === chat.agent && r.fgSession === chat.id;
+    const held = [...heldRecs.values()].find((r) => ownRow(r) || shellOn(r));
+    if (held && undoClose(held.id)) return held.id;
+    const own = state.list.find(ownRow);
+    const inShell = state.list.find((r) => shellOn(r) && r.status === "running");
+    const there = own ?? inShell;
     if (there) {
       store().actions.openSession(there.id);
-      if (there.status === "exited" || there.status === "failed") void restart(there.id);
+      if (there === own && (there.status === "exited" || there.status === "failed")) void restart(there.id);
       return there.id;
     }
-    const id = `s${++seq}`;
-    const startedAt = Date.now();
-    const r: SessionRec = {
-      id,
-      linkId: freshLinkId(),
-      agent: chat.agent,
-      cwd: chat.cwd,
-      startedAt,
-      status: "starting",
-      view: "chat",
-      agentSession: chat.id,
-      ...(chat.named ? { agentTitle: chat.title } : { promptTitle: chat.title }),
-    };
-    const recent = pushRecent(state.recent, { agent: chat.agent, cwd: chat.cwd, at: startedAt });
-    try {
-      localStorage.setItem(RECENT_KEY, JSON.stringify(recent));
-    } catch {
-      /* no storage */
-    }
-    set({ list: [r, ...state.list], recent });
-    keys.set(id, `agent:${id}`);
-    registerRoute(id);
-    store().actions.openSession(id);
-    await ready();
-    let msgs: Msg[] = [];
-    try {
-      msgs = (await host.pastMessages(chat.agent, chat.id, chat.cwd)).map((m, i) => ({ id: `p-${i}`, role: m.role, text: m.text, ts: m.ts }));
-    } catch {
-      /* the conversation continues all the same; only its earlier messages are not shown */
-    }
-    if (!rec(id)) return id; // closed meanwhile
-    openChat(id, "", msgs);
-    onAgentSession(id);
-    await startAgentChat(id, chat.id);
-    return id;
+    return startTerminal(chat.agent, chat.cwd, undefined, { agentSession: chat.id, used: true, ...(chat.named ? { agentTitle: chat.title } : { promptTitle: chat.title }) });
   };
 
   /** Show session `id`'s folder in the file manager; a failure is said under its chat. */
@@ -1557,7 +1561,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       typing = true;
       void typeRestore(id, t, run);
     };
-    const stopPrompt = t.restore ? onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS)) : null;
+    let stopPrompt = t.restore ? onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS)) : null;
     const { cols, rows } = t.term;
     let marked = 0;
     // this program's pty id once known, and what was drawn of its output before that
@@ -1584,6 +1588,41 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       readLine();
     };
     t.el.addEventListener(PARKING_EVENT, lineBeforePark);
+    // a Claude Code or Codex in front stopped on its permission dialog or a choice menu: read off the screen after
+    // output (at most once per ASK_READ_MS), and once more ASK_CONFIRM_MS later while a dialog waits to be confirmed;
+    // nothing runs while the row is quiet
+    const askSeen = createAskDebounce();
+    let askTimer: ReturnType<typeof setTimeout> | null = null;
+    const readAsk = () => {
+      askTimer = null;
+      if (terms.get(id) !== t || t.run !== run || t.closed) return;
+      const r = rec(id);
+      const agent = r ? termMarkAgent(r) : null;
+      const lines: string[] = [];
+      if (agent && ASK_AGENTS.includes(agent)) {
+        const b = t.term.buffer.active;
+        for (let y = 0; y < t.term.rows; y++) lines.push(b.getLine(b.baseY + y)?.translateToString(true) ?? "");
+      }
+      const seen = askSeen.read(screenAsk(lines, agent), Date.now());
+      if (seen.confirmIn !== undefined) askTimer = setTimeout(readAsk, seen.confirmIn);
+      if (!seen.live || !r) return clearTermAsk(id);
+      const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent!, state.agents)}`;
+      if (setTermAsk(id, { agent: agent!, kind: seen.live.kind, title: seen.live.title, options: seen.live.options, name })) {
+        const a = termAsks().find((x) => x.session === id);
+        if (a) notifyTermAsk(a);
+      }
+    };
+    const askOnOutput = () => {
+      if (askTimer === null) askTimer = setTimeout(readAsk, ASK_READ_MS);
+    };
+    // parked before that read came: read it now, from the xterm being parked
+    const askBeforePark = () => {
+      if (t.run !== run) return t.el.removeEventListener(PARKING_EVENT, askBeforePark);
+      if (askTimer === null) return;
+      clearTimeout(askTimer);
+      readAsk();
+    };
+    t.el.addEventListener(PARKING_EVENT, askBeforePark);
     // a CLI started with the row's conversation id: whether it set up its screen before the person pressed a key in
     // it, and the last of what it printed (a refusal), read when it ends (termEnd)
     let drew = false;
@@ -1619,6 +1658,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         termActs.patch(id, { lastOut: now, busySince: nextBusySince(termActs.get(id), now) });
       }
       if (!ofChat && lineTimer === null) lineTimer = setTimeout(readLine, OUT_MARK_MS);
+      if (!ofChat) askOnOutput();
     };
     // when this program was asked for: a CLI continuing its conversation that ends soon after could not continue it
     const began = Date.now();
@@ -1633,6 +1673,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         termActs.patch(id, { progress: undefined, busySince: undefined });
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
+        if (askTimer !== null) clearTimeout(askTimer);
+        askTimer = null;
+        clearTermAsk(id);
         fgOff.get(id)?.();
         fgOff.delete(id);
         if (rec(id)?.fgAgent) setSessionFg(id, null);
@@ -1684,8 +1727,19 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       await learnThisHost();
       let hostId: number;
       if (shell) {
-        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link);
+        // Program Resume (Settings › Terminal, on by default): a Shell row's shell may let its program ask to be started
+        // again; a paused row whose program asked brings it back on Resume, once (the shell takes the record out first)
+        const prog = link && readTermSettings().programResume ? progBack.has(id) : undefined;
+        progBack.delete(id);
+        const got = await getShellHost().start(r.cwd || null, cols, rows, onData, onExit, rec(id)?.shell, link, prog);
         hostId = got.id;
+        // the line the shell made (omher's own program and a one-use file: never the command) is typed once the shell
+        // is at its first prompt, as a CLI put back after a restart is (typeRestore)
+        if (got.resumeLine && t.run === run && !t.restore) {
+          t.restore = got.resumeLine;
+          stopPrompt = onPrompt(t.el, () => readyIn(PROMPT_SETTLE_MS));
+          readyIn(RESTORE_QUIET_MS);
+        }
         if (got.missing && t.run === run) {
           // the shell it was made with is gone from this computer: the default one runs, and the row says so once
           feed(t.term, `\x1b[33m${tr("term.shellMissing", { shell: got.missing })}\x1b[0m\r\n`);
@@ -1701,6 +1755,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
             patchRec(id, { cwd: at });
           }
           if (r.cwd) setFolderGone(r.cwd, !!at);
+          if (at) forgetFolder(r.cwd);
           // a collapsed group would hide its notice
           if (at) openFolderGroup(r.cwd);
         }
@@ -1732,7 +1787,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     } catch (e) {
       if (t.run !== run) return;
       t.closed = true;
-      const error = errText(e);
+      // the shell starts nothing in a folder that is gone (`not a folder`): the row and its folder's header say so in
+      // the person's words (a conversation continued from the + menu names the folder it ran in, which may be gone)
+      const gone = !ofChat && !shell && /^not a folder: /.test(errText(e));
+      if (gone) {
+        setFolderGone(r.cwd, true);
+        // the start pushed it to the recent folders: a gone one is taken out, so the next + does not start there
+        forgetFolder(r.cwd);
+      }
+      const error = gone ? tr("term.folderGoneNothing", { folder: r.cwd }) : errText(e);
       if (!ofChat) {
         patchRec(id, { status: "failed", error });
         tellEnd(id, "failed", { error });
@@ -1790,6 +1853,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     fgIdTimer.delete(id);
     fgOff.get(id)?.();
     fgOff.delete(id);
+    clearTermAsk(id);
     if (t.hostId !== null && !t.closed) void t.io.close(t.hostId).catch(() => undefined);
     t.closed = true;
     if (t.settle !== null) clearTimeout(t.settle);
@@ -1893,8 +1957,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (tt.settle !== null) clearTimeout(tt.settle);
           tt.settle = setTimeout(() => tellSize(tt), RESIZE_SETTLE_MS);
         });
-        // The program rang the terminal's bell, as agents do when they wait for the person. omher reads nothing the
-        // program prints: the bell is the one thing a terminal tells it. The row says so and a notification goes
+        // The program rang the terminal's bell, as agents do when they wait for the person. Apart from the row card's
+        // last line and, for a Claude Code or Codex row, its permission or choice dialog on screen (screenAsk.ts), omher
+        // reads nothing the program prints: the bell is what a terminal tells it. The row says so and a notification goes
         // out, once, until the person comes back to the session.
         const ring = () => {
           const r = rec(id);
@@ -2201,8 +2266,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         patchRec(id, { error: tr("remote.noLocalHermes") });
         return;
       }
+      // a Shell row whose program asked to be started again: this start brings it back (once)
+      if (r.resumeProgram) progBack.add(id);
       // the terminal view starts the program when it mounts
-      patchRec(id, { paused: undefined, status: "starting", error: undefined, exitCode: null });
+      patchRec(id, { paused: undefined, status: "starting", error: undefined, exitCode: null, resumeProgram: undefined });
       return;
     }
     // oh-my-hermes on a server: nothing of this folder is sent; the row stays paused with why (rule 47)
@@ -2237,6 +2304,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (!saved.length) {
       void ready().then(() => host.pruneFiles([]).catch(() => undefined));
       void ready().then(() => pruneHistory(host, savedPanelKeys()));
+      // Program Resume: only the panel panes put back keep their records
+      if (readTermSettings().programResume) void getShellHost().resumeRecords(savedPanelKeys()).catch(() => undefined);
       saveSentFiles({});
       return;
     }
@@ -2354,6 +2423,21 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     set({ list: [...list, ...state.list] });
     for (const r of list) if (keys.has(r.id)) registerRoute(r.id);
+    // Program Resume: a paused Shell row keeps the record its program left (shown on the row; Resume runs it once), a
+    // bottom-panel pane put back keeps its own (its shell brings it back as it starts); every other record goes, a row
+    // that comes back by its own CLI's conversation id included. Off: none is read.
+    if (readTermSettings().programResume) {
+      const paused = list.filter((r) => r.paused && isShell(r.agent) && r.linkId);
+      void getShellHost()
+        .resumeRecords([...paused.map((r) => r.linkId!), ...savedPanelKeys()])
+        .then((kept) => {
+          for (const [link, program] of kept) {
+            const r = state.list.find((x) => x.linkId === link);
+            if (r?.paused && isShell(r.agent)) patchRec(r.id, { resumeProgram: program });
+          }
+        })
+        .catch(() => undefined);
+    }
     // the saved copies of sessions that are gone go; the ones kept show again in their bubbles
     const ids = list.map((r) => r.id);
     void ready().then(() => host.pruneFiles(ids).catch(() => undefined));
@@ -2516,6 +2600,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     histBack.delete(id);
     termAgain.delete(id);
     fgBack.delete(id);
+    progBack.delete(id);
+    // a paused row whose program asked to be started again: closing it removes that record (the rest stay)
+    if (r?.resumeProgram) {
+      const keep = state.list.filter((x) => x.id !== id && x.resumeProgram && x.linkId).map((x) => x.linkId!);
+      void getShellHost().resumeRecords(keep).catch(() => undefined);
+    }
     if (r && isTerminalRec(state.agents, { ...r, status: "exited" })) forgetHistory(host, id);
     disposeTerm(id);
     void stopChat(id).then(() => host.removeFiles(id).catch(() => undefined));
@@ -2677,6 +2767,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     setSessionFg,
     /** The pty id session `id`'s terminal runs on (the `session-fg` event's id), null before it started. */
     ptyOf: (id: string): number | null => terms.get(id)?.hostId ?? null,
+    /** Put the keyboard in session `id`'s terminal once its view has drawn (a terminal ask was picked). */
+    focusTerm(id: string) {
+      const go = () => {
+        const t = terms.get(id);
+        if (t && !t.closed && t.el.isConnected) t.term.focus();
+      };
+      requestAnimationFrame(() => requestAnimationFrame(go));
+    },
     /** The native folder dialog (TERMINALS + menu's "Choose folder…"); null when cancelled. */
     pickFolder: (at: string) => host.pickFolder(at),
     continuePast,
@@ -2780,6 +2878,11 @@ export function getSessions(): SessionsStore {
     // e2e (mock host only): drive a terminal's foreground CLI the way the shell's event will
     if (typeof window !== "undefined" && !("__TAURI_INTERNALS__" in window)) (window as unknown as { __omherSessions?: SessionsStore }).__omherSessions = s;
     setSessionKeyLookup((id) => s.chatKey(id));
+    setTermAskOpen((id) => {
+      if (!s.getState().list.some((r) => r.id === id)) return;
+      getStore().actions.openSession(id);
+      s.focusTerm(id);
+    });
     s.setNotify((ev) => notifySessionEvent(ev, getStore().getState()));
     s.setNotifyState((id, n) => notifySessionNote(id, n, getStore().getState()));
   }
