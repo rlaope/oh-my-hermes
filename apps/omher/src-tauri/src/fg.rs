@@ -131,6 +131,8 @@ pub const SHELL_NAMES: [&str; 10] = ["sh", "bash", "zsh", "fish", "dash", "ksh",
 /// PowerShell by program name. On macOS and Linux it has no job control: a native program it runs (`vim`, `ssh`,
 /// `sudo`) stays in its foreground process group, and its own in-process work (`Read-Host`) is no process at all, so
 /// its prompt cannot be told from what it runs and it is never "the shell itself" (rule 11, review M2 of wave 4).
+/// Windows tells a shell's front by its child processes, not by this name check, so it is unused there by design.
+#[cfg_attr(not(unix), allow(dead_code))]
 pub const NO_JOB_CONTROL: [&str; 2] = ["pwsh", "powershell"];
 
 /// The shell a session started: its real path, and the name it was started by (`argv[0]`'s file name as spawned, which
