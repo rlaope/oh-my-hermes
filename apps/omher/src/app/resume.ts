@@ -88,9 +88,6 @@ export interface ResumeSnap {
   runId: string | null;
   /** Unsent composer text by chat key (a bot's name, or a session chat's `agent:<id>`). */
   drafts: Record<string, string>;
-  /** Chats (a bot's main chat or thread) where an answer Give sent back was still waiting, with the name of the bot
-   *  that answered ("" for none): the reload dropped it, and the chat says so once after it. */
-  given?: Record<string, string>;
   sessions: SavedSession[];
 }
 
@@ -164,8 +161,6 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
   for (const s of v.sessions.map(parseSession)) if (s && !sessions.some((x) => x.id === s.id)) sessions.push(s);
   const drafts: Record<string, string> = {};
   for (const [k, d] of Object.entries(v.drafts)) if (k && typeof d === "string" && d) drafts[k] = cut(d, MAX_DRAFT);
-  const given: Record<string, string> = {};
-  for (const [k, name] of Object.entries(isObj(v.given) ? v.given : {})) if (k && typeof name === "string") given[k] = cut(name, 200);
   const session = typeof v.session === "string" && sessions.some((s) => s.id === v.session) ? v.session : null;
   return {
     v: RESUME_VERSION,
@@ -178,7 +173,6 @@ export function parseResume(raw: string | null | undefined): ResumeSnap | null {
     runsFull: v.runsFull === true,
     runId: typeof v.runId === "string" && v.runId ? v.runId : null,
     drafts,
-    ...(Object.keys(given).length ? { given } : {}),
     sessions: sessions.map((s, n) => (n < MAX_CHATS ? s : withoutMessages(s))),
   };
 }
@@ -205,8 +199,6 @@ export interface ResumeInput {
   runsFull: boolean;
   runId: string | null;
   drafts: Record<string, string>;
-  /** heldGiven: chat key -> the answering bot's name. */
-  given?: Record<string, string>;
   sessions: Omit<SavedSession, "messages">[];
   /** A session chat's messages by session id. */
   messages: (id: string) => SavedMsg[] | undefined;
@@ -225,10 +217,6 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
   const ids = new Set(sessions.map((s) => s.id));
   const session = i.view === "session" && i.session && ids.has(i.session) ? i.session : null;
   const keep = (k: string) => i.bots.includes(k) || (k.startsWith("agent:") && ids.has(k.slice(6)));
-  // a bot's main chat or one of its threads
-  const given = Object.entries(i.given ?? {})
-    .filter(([k]) => i.bots.includes(k) || i.bots.some((b) => k.startsWith(`fold:${b}:`)))
-    .map(([k, name]) => [k, cut(name, 200)] as const);
   return {
     v: RESUME_VERSION,
     at: now,
@@ -241,7 +229,6 @@ export function buildResume(i: ResumeInput, now: number): ResumeSnap {
     runsFull: i.runsFull,
     runId: i.runId,
     drafts: Object.fromEntries(Object.entries(i.drafts).filter(([k, d]) => d && keep(k)).map(([k, d]) => [k, cut(d, MAX_DRAFT)])),
-    ...(given.length ? { given: Object.fromEntries(given) } : {}),
     sessions,
   };
 }

@@ -730,45 +730,6 @@ RULES = (
     " remote-only mode (rule 47: the page's filter refuses both on a server):",
     "omher never runs `hermes fallback` (it needs a terminal), never sets `fallback_model` or any other key, never writes"
     " a provider's key, address or API mode, and never tries a backup model itself.",
-    # rule 58: an answer handed to another bot and its answer given back, each only on a press, through existing ops
-    "58. One bot's answer goes to another bot only when the person presses Hand over, and that bot's answer comes back"
-    " only when the person presses Give to <bot>; nothing else carries text between bots.",
-    "Hand over starts a new thread under the picked bot through the existing `thread.create` and sends it one first"
-    " message through the existing `chat.send` with that thread as `session`, the path Start in thread takes"
-    " (`startTaskThread`); it adds no op and no Hermes command, and the person stays in the chat they are in.",
-    "That message starts with a fixed line naming the bot whose answer it is, then the person's note as one printable"
-    ' line after "Note: ", then the answer with each of its lines quoted, cut to its first 6,000 characters (closing a'
-    " code fence the cut leaves open) with a line saying so;",
-    "An `@name` of another bot in an answer only shows a chip that opens the same picker with that bot chosen; the chip"
-    " and the mention send nothing.",
-    "the bridge connection dropping stops it, and so does the bot going offline (`bot.status`, which is all the bridge"
-    " sends when the gateway of a thread whose turn has not started drops), but a turn slow to start does not (Hermes"
-    " starts a new thread's first turn only once it has built that thread's agent, which a cold start can make slow);"
-    " after such a stop the thread's turn starting, or a read of the thread, settles it from what the thread holds (a"
-    " read with no such stop before it settles nothing) until the person sends a message of their own there, after"
-    " which the card stays stopped, since that thread's turns and answers are then that message's; and a refused first"
-    " send stops it with the error.",
-    "the picked bot (a mention chip's, else the first one when the picker opens) is never replaced by another: one that"
-    " goes offline while the picker is open is no longer picked, the picker says so, and Hand over waits for the person"
-    " to pick again.",
-    'once done, Give to <bot> sends "Answer from <bot>:" and that answer, under the same cap, once into the chat that'
-    " holds the card as the person's own message, as plain text through `chat.send` in a main chat and a thread alike:"
-    " no skill token in it is hoisted to a command and no Reply target is attached, so neither handed text can start"
-    " with `/` and run a Hermes command.",
-    "While a turn runs there it goes as a typed message does: steered into that turn, or held in the steer queue when"
-    " other messages wait there or the chat waits to be read again after a reconnect.",
-    "Give reads Given once pressed, and only the message that carries it undoes that: its send refused, or that"
-    " message deleted from the queue while it waits, offers Give again; deleting other messages, deleting it after its"
-    " steer got no answer (Hermes may have it already), or reading the chat again after it went out, does not.",
-    "That waiting message has no Edit (Delete and Send now stay) and is not put back in the message box at a reload, so"
-    " the other bot's text only ever goes as the plain text Give made; after the reload that chat says once, in a quiet"
-    " line of omher's, that the answer was not sent and is still in the other bot's thread (the snapshot omher keeps"
-    " for a restart holds only that chat and that bot's name for it, never the text).",
-    "Nothing returns by itself and nothing chains: an answer never goes on to a third bot, or back, without a press.",
-    "A bot on another computer is offered, because its bridge already takes `thread.create` and a thread's `chat.send`"
-    " (rule 31); in remote-only mode (rule 47) both bots run on the server, and the text goes only to that server's"
-    " bridge.",
-    "The card and its link to the thread are kept in the page's memory only and are gone after a reload;",
     # rule 13 names the one other file the page shows: a step's screenshot, under rule 53
     "or when Hermes names it as the screenshot of a browser or computer step under rule 53's limits; the desktop app"
     " opens only a file the bridge just served through `media.read`.",
@@ -983,13 +944,10 @@ class DocPins(unittest.TestCase):
         # 5 s while the switch is on, no program run, nothing killed or sent); 57: rule 57 (a bot's backup models:
         # Hermes' own `fallback_providers` read from its config.yaml, provider and model only, and set through one
         # fixed `hermes -p <bot> config set fallback_providers <flow list>` on a press, a list written in Hermes' config
-        # never rewritten; Hermes' `fallback` status kept as one row in that chat; a peer bot and a server refused);
-        # 58: rule 58 (one bot's answer handed to another bot's new thread, and that bot's answer given back, each only
-        # on a press, through the existing `thread.create` and `chat.send`, no new op; a mention only suggests; nothing
-        # returns or chains by itself; the card kept in the page's memory only).
+        # never rewritten; Hermes' `fallback` status kept as one row in that chat; a peer bot and a server refused).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 58, len(rules))
+        self.assertTrue(6 <= len(rules) <= 57, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -3639,8 +3597,7 @@ class TasksReadOnly(unittest.TestCase):
         start = store.split("async startTaskThread(", 1)[1].split("\n    },\n", 1)[0]
         # the task's thread starts through the store's one createThread (the + press's), its only request thread.create
         self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', start), [])
-        # (`from`, an answer handed to another bot under rule 58, only keeps the person in their chat)
-        self.assertIn("const thread = await createThread(bot, title, from?.chat);", start)
+        self.assertIn("const thread = await createThread(bot, title);", start)
         self.assertIn("await actions.threadSend(bot, thread, text);", start)
         create = store.split("const createThread = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertEqual(re.findall(r'(threadReq|bridge\.request)\("([a-z.]+)"', create), [("threadReq", "thread.create")])
@@ -3773,144 +3730,6 @@ class HandToBotAddsNoRead(unittest.TestCase):
         unsafe = self.msg.split("const UNSAFE = /[", 1)[1].split("]/g;", 1)[0]
         for part in ("\\u0000-\\u001f", "\\u007f-\\u009f", "\\u2028\\u2029", "\\u200e\\u200f", "\\u202a-\\u202e", "\\u2066-\\u2069"):
             self.assertIn(part, unsafe, part)
-
-
-class HandAnAnswerToAnotherBot(unittest.TestCase):
-    """Rule 58: an answer reaches another bot only through Hand over (the store's `startTaskThread`: `thread.create`,
-    then one `chat.send` there), its answer comes back only through Give (one plain-text `chat.send` or the steer
-    queue), each from a press and never an effect, a mention only opens the picker, the bridge gained no op for it,
-    and the card is kept in the page only. That neither built text can start with `/` is pinned here only as its
-    shape (a fixed lead first); the hostile notes, answers and names are run in `src/handoff/message.test.ts`."""
-
-    @classmethod
-    def setUpClass(cls) -> None:
-        cls.dir = UI_SRC / "handoff"
-        cls.files = {p.name: p.read_text(encoding="utf-8") for p in sorted(cls.dir.iterdir()) if p.suffix in (".ts", ".tsx") and ".test." not in p.name}
-        cls.store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
-
-    def _action(self, name: str) -> str:
-        """The body of one store action (`async <name>(` up to the next action at the same indent)."""
-        body = self.store.split(f"\n    async {name}(", 1)[1]
-        return body.split("\n    },\n", 1)[0]
-
-    def test_the_module_reaches_no_bridge_op_and_keeps_nothing(self) -> None:
-        self.assertEqual(set(self.files), {"HandoffAction.tsx", "HandoffCard.tsx", "card.ts", "message.ts"})
-        for name, src in self.files.items():
-            for bad in ("bridge.request", "invoke(", "@tauri-apps", "fetch(", "localStorage", "sessionStorage", "indexedDB", "getHost("):
-                self.assertNotIn(bad, src, f"{name}: {bad}")
-        # the popover's one action is Hand over; the card's are Open thread and Give
-        self.assertEqual(re.findall(r"\bs\.(\w+)\(", self.files["HandoffAction.tsx"]), ["startTaskThread"])
-        self.assertEqual(sorted(set(re.findall(r"\bs\.(\w+)\(", self.files["HandoffCard.tsx"]))), ["handoffGive", "openThread"])
-        for name in ("card.ts", "message.ts"):
-            self.assertEqual(re.findall(r"\bs\.(\w+)\(", self.files[name]), [], name)
-        # and no other sender: not the composer's, not a thread's, not the store's dispatch
-        for name, src in self.files.items():
-            code = re.sub(r"/\*.*?\*/|^\s*//[^\n]*", "", src, flags=re.S | re.M)
-            for bad in ("sendTo", "threadSend", "sendWithFiles", ".send(", "chat.send", "dispatch(", "getState("):
-                self.assertNotIn(bad, code, f"{name}: {bad}")
-            for line in re.findall(r'^import [^;]+ from "\.\./state/store";$', src, re.M):
-                names = {n.strip().removeprefix("type ") for n in line.split("{", 1)[1].split("}", 1)[0].split(",")}
-                self.assertLessEqual(names, {"selectSidebarBots", "useStore", "AppState", "chatTarget", "botNames", "HandoffItem", "Chat"}, name)
-
-    @staticmethod
-    def _effects(src: str) -> list[str]:
-        """The bodies of every useEffect and useLayoutEffect in `src`, up to their dependency list."""
-        return [part.split("}, [", 1)[0] for part in re.split(r"\buse(?:Layout)?Effect\(", src)[1:]]
-
-    def test_each_send_starts_from_a_press_never_from_an_effect(self) -> None:
-        # Give: one call, inside the card's give(), which only its button's click runs
-        users = sorted(p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*") if ".test." not in p.name and "handoffGive(" in p.read_text(encoding="utf-8"))
-        self.assertEqual(users, ["handoff/HandoffCard.tsx", "state/store.ts"])
-        card = self.files["HandoffCard.tsx"]
-        self.assertEqual(card.count("handoffGive("), 1)
-        self.assertIn("    await s.handoffGive(chat, item.id);", card.split("const give = async () => {", 1)[1].split("\n  };\n", 1)[0])
-        self.assertEqual(re.findall(r"\bgive\(\)", card), ["give()"])
-        self.assertIn("onClick={() => void give()}", card)
-        # Hand over: send() runs from the confirm button's click and the list's and note's Enter only (never a repeat)
-        act = self.files["HandoffAction.tsx"]
-        self.assertEqual(act.count("void send()"), 3)
-        self.assertEqual(act.count("if (!e.repeat) void send();"), 2)
-        self.assertIn('onClick={() => void send()} data-testid="handoff-confirm"', act)
-        for name, src in self.files.items():
-            for body in self._effects(src):
-                for bad in ("send(", "give(", "startTaskThread", "handoffGive"):
-                    self.assertNotIn(bad, body, f"{name}: an effect reaches {bad}")
-        # the store's reducer never sends either
-        reducer = self.store.split("export function reduce(", 1)[1].split("\n// ---- store", 1)[0]
-        for bad in ("handoffGive", "startTaskThread", "bridge.request"):
-            self.assertNotIn(bad, reducer)
-
-    def test_the_store_sends_through_thread_create_and_chat_send_only(self) -> None:
-        start = self._action("startTaskThread")
-        self.assertIn("const thread = await createThread(bot, title, from?.chat);", start)
-        self.assertIn("if (thread) await actions.threadSend(bot, thread, text);", start)
-        # no timer stops the card: Hermes starts a new thread's first turn only once that thread's agent is built
-        self.assertNotIn("setTimeout", start)
-        self.assertNotIn("bridge.request", start)
-        give = self._action("handoffGive")
-        # once: marked given (with the row that carries it) before anything goes, only a done card with an answer
-        self.assertIn('if (!card || card.phase !== "done" || card.given || !card.answer?.trim()) return;', give)
-        for want in ('dispatch({ type: "handoff.given", chat, id, row });', "holdIfBusy("):
-            self.assertIn(want, give)
-        self.assertLess(give.index('dispatch({ type: "handoff.given", chat, id, row });'), give.index("holdIfBusy("))
-        # plain text on both paths: the wire is the text, no skill token hoisted, no Reply chip taken, one chat.send
-        self.assertIn("if (holdIfBusy(chat, row, { text, wire: text }, { type: \"local.user\", bot: chat, id: row, text, now: now() })) return;", give)
-        self.assertEqual(re.findall(r'bridge\.request\("([\w.]+)"', give), ["chat.send"])
-        self.assertIn('bridge.request("chat.send", session ? { bot, session, text } : { bot, text })', give)
-        for bad in ("toWire", "replyTo", "reply_to", "skillNames", "actions.send", "sendTo", "runNow"):
-            self.assertNotIn(bad, give)
-        create = self.store.split("const createThread = async (", 1)[1].split("\n  };\n", 1)[0]
-        self.assertIn('threadReq("thread.create"', create)
-        self.assertIn('if (!stay) dispatch({ type: "ui.thread"', create)
-        send = self._action("threadSend")
-        self.assertEqual(re.findall(r'bridge\.request\("([\w.]+)"', send), ["chat.send"])
-        # no event of a thread ever sends: the reducer only moves the card
-        self.assertNotIn("handoffGive", self.store.split("export function reduce(", 1)[1].split("\n// ---- store", 1)[0])
-
-    def test_the_bridge_and_protocol_gained_no_op_and_peers_already_forward_both(self) -> None:
-        bridge = BRIDGE.read_text(encoding="utf-8")
-        ops = re.findall(r"def op_(\w+)\(", bridge)
-        self.assertFalse([o for o in ops if "hand" in o or "relay" in o], ops)
-        # the page's op tables name no such op either
-        for table in (UI_SRC / "lib" / "protocol.ts", UI_SRC / "threads" / "types.ts"):
-            names = re.findall(r'^\s+"([a-z_]+\.[\w.]+)": \{ params', table.read_text(encoding="utf-8"), re.M)
-            self.assertIn("thread.create" if table.name == "types.ts" else "chat.send", names)
-            self.assertFalse([n for n in names if "hand" in n or "relay" in n], names)
-        forward = bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
-        for op in ('"thread.create"', '"chat.send"'):
-            self.assertIn(op, forward)
-        self.assertIn('"chat.send"', bridge.split("PEER_SESSION_OPS = frozenset({", 1)[1].split("})", 1)[0])
-
-    def test_the_text_is_quoted_capped_and_the_note_one_line(self) -> None:
-        msg = self.files["message.ts"]
-        self.assertIn("export const ANSWER_CHARS = 6000;", msg)
-        self.assertIn(".split(/\\r\\n|[\\r\\n\\u2028\\u2029]/)", msg)
-        self.assertIn('.map((l) => (l ? `> ${l}` : ">"))', msg)
-        self.assertEqual(msg.count("const note = goalLine(f.note);"), 2)
-        self.assertIn("if (a.cut) parts.push(cutLine(a.cut));", msg)
-        # each text starts with a fixed lead, never with the note, the answer or a name, so none can start with `/`
-        self.assertEqual(
-            re.findall(r"const parts = \[`([^$`]*)\$\{", msg),
-            ["Handoff from omher: ", "Answer from "],
-        )
-        self.assertIn("if (note) parts.push(`Note: ${note}`);", msg)
-        self.assertIn("return `From ${printable(f.from, NAME)}: ", msg)
-
-    def test_a_mention_only_opens_the_picker(self) -> None:
-        act = self.files["HandoffAction.tsx"]
-        chips = act.split("function HandoffChips(", 1)[1].split("\nconst W = ", 1)[0]
-        self.assertIn("onClick={(e) => onPick(b.name, e.currentTarget)}", chips)
-        self.assertNotIn("startTaskThread", chips)
-        self.assertEqual(act.count("startTaskThread("), 1)
-        self.assertIn("const send = async () => {", act.split("function HandoffPopover(", 1)[1])
-
-    def test_the_card_lives_in_the_page_only(self) -> None:
-        resume = (UI_SRC / "app" / "resume.ts").read_text(encoding="utf-8")
-        self.assertNotIn("handoff", resume.lower())
-        self.assertIn("handoffs: {},", self.store)
-        for line in self.store.splitlines():
-            if "handoff" in line.lower():
-                self.assertNotIn("localStorage", line)
 
 
 class GithubMeReadOnly(unittest.TestCase):

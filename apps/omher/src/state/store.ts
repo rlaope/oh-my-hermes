@@ -14,8 +14,6 @@ import { getDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
-import { handoffFailed, handoffLost, handoffMoved, handoffOpened, handoffStep } from "../handoff/card";
-import { givenMessage } from "../handoff/message";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
   PlatformsRead,
@@ -319,28 +317,6 @@ export type ThreadRouteItem = {
   done?: "sent" | "kept";
   error?: string;
 };
-/** Where a handed-over answer's thread is (BOUNDARY rule 58): working, waiting on the person there, done (its answer
- *  came), stopped (its turn ended otherwise) or gone (the thread was removed). */
-export type HandoffPhase = "working" | "waiting" | "done" | "stopped" | "gone";
-/** "Handed to <bot>" under an answer the person handed to another bot: `thread` of `bot` and how its first turn went
- *  (src/handoff/card.ts). `answer`: that turn's answer once done; `given`: the person gave it back, the id of the row
- *  that carries it (cleared when that row is refused or deleted before it went out). Page only. */
-export type HandoffItem = {
-  kind: "handoff";
-  id: string;
-  ts: number;
-  bot: string;
-  thread: string;
-  phase: HandoffPhase;
-  answer?: string;
-  /** stopped: how the turn ended (`interrupted`, `ended`, `error`, or `done` with an error) and Hermes' error. */
-  outcome?: string;
-  error?: string;
-  /** stopped because the bridge connection dropped or the bot went offline: the thread's next read, or its turn
-   *  starting, settles it until the person sends a message of their own there (handoffMoved). */
-  lost?: boolean;
-  given?: string;
-};
 export type ChatItem =
   | MessageItem
   | ActivityItem
@@ -352,8 +328,7 @@ export type ChatItem =
   | SystemItem
   | BriefNoticeItem
   | ThreadLinkItem
-  | ThreadRouteItem
-  | HandoffItem;
+  | ThreadRouteItem;
 export type TimelineItem = ChatItem;
 
 export interface Chat {
@@ -486,8 +461,6 @@ export interface AppState {
   replyTo: Record<string, ReplyChip | null>;
   /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. */
   threads: Record<string, ThreadRow[]>;
-  /** Answers handed to another bot (rule 58): the target thread's chat key → the chat and id of its card. Never kept. */
-  handoffs: Record<string, { chat: string; id: string }>;
   ui: Ui;
 }
 
@@ -719,7 +692,6 @@ export function initialState(): AppState {
     models: {},
     replyTo: {},
     threads: {},
-    handoffs: {},
     ui: {
       panelOpen: false,
       panelTab: "details",
@@ -915,39 +887,6 @@ function lateStepEnd(chat: Chat, ev: EventOf<"tool.end">, now: number): Chat {
 function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppState {
   const chat = state.chats[bot] ?? emptyChat();
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
-}
-
-/** The handoff card `link` points at, changed by `fn`; the state as it was when that chat or card is not there. */
-function withHandoff(state: AppState, link: { chat: string; id: string }, fn: (h: HandoffItem) => HandoffItem): AppState {
-  const c = state.chats[link.chat];
-  const old = c?.items.find((i): i is HandoffItem => i.kind === "handoff" && i.id === link.id);
-  const next = old && fn(old);
-  if (!c || !old || next === old) return state;
-  return { ...state, chats: { ...state.chats, [link.chat]: withItems(c, c.items.map((i) => (i === old ? next! : i))) } };
-}
-
-/** The handoff cards of `chat` whose given row `unsent` says never went out (refused, or deleted from the waiting
- *  queue): Give can be pressed again. */
-function ungive(state: AppState, chat: string, unsent: (row: string) => boolean): AppState {
-  const c = state.chats[chat];
-  if (!c?.items.some((i) => i.kind === "handoff" && i.given && unsent(i.given))) return state;
-  const items = c.items.map((i) => (i.kind === "handoff" && i.given && unsent(i.given) ? (({ given: _g, ...h }) => h)(i) : i));
-  return { ...state, chats: { ...state.chats, [chat]: withItems(c, items) } };
-}
-
-/** Whether row `id` of chat `c` carries an answer Give sent back (rule 58): another bot's text, which goes only as
- *  the plain text Give made, so it is never put back in the message box (no Edit, no draft at a reload), where a send
- *  could hoist a `$skill` of it into a command. */
-export function givenRow(c: Chat | undefined, id: string): boolean {
-  return !!c?.items.some((i) => i.kind === "handoff" && i.given === id);
-}
-
-/** The thread-to-card links whose card is no longer there, or already says its thread is gone (nothing moves it). */
-function pruneHandoffs(state: AppState): AppState {
-  const live = Object.entries(state.handoffs).filter(([, l]) =>
-    state.chats[l.chat]?.items.some((i) => i.kind === "handoff" && i.id === l.id && i.phase !== "gone"),
-  );
-  return live.length === Object.keys(state.handoffs).length ? state : { ...state, handoffs: Object.fromEntries(live) };
 }
 
 /** The selected bot's chat the person has open: its open thread's (`fold:<bot>:<thread>`), else its main chat. */
@@ -1181,14 +1120,7 @@ export type Action =
   /** A link line or a route card under the main-chat answer `message` of `bot` (once per id). */
   | { type: "thread.note"; bot: string; message: string; item: ThreadLinkItem | ThreadRouteItem }
   /** The person answered a route card. */
-  | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string }
-  /** The answer `message` of chat `chat` was handed to `bot`'s new `thread` (rule 58): its card goes under the answer. */
-  | { type: "handoff.add"; chat: string; message: string; bot: string; thread: string; now: number }
-  /** The person gave that thread's answer back (one press, one message): `row`, the user row of `chat` carrying it. */
-  | { type: "handoff.given"; chat: string; id: string; row: string }
-  /** After a reload (resumeBoot.ts): the chats where an answer Give sent back still waited (heldGiven) say once that
-   *  the reload dropped it. */
-  | { type: "given.dropped"; given: Record<string, string>; now: number };
+  | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string };
 
 // ---- chats that are not a bot's main chat ------------------------------------------------------
 //
@@ -1604,11 +1536,7 @@ export function reduce(state: AppState, a: Action): AppState {
         const thread = !!session && !!state.threads[owner]?.some((r) => r.thread === session);
         chats[b] = isSessionChat(b) && !thread ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
-      // a card following a thread's turn stops with it; the thread's read after the reconnect settles it (rule 58)
-      return Object.values(state.handoffs).reduce(
-        (s, link) => withHandoff(s, link, (h) => handoffLost(h, tr("live.lost"))),
-        { ...state, conn: a.status, chats } as AppState,
-      );
+      return { ...state, conn: a.status, chats };
     }
     case "chat.failed":
       // read again (or tried): the steer queue no longer waits on a re-read that is not coming
@@ -1652,7 +1580,7 @@ export function reduce(state: AppState, a: Action): AppState {
         if (at < 0) at = c.items.length;
         else {
           at += 1;
-          while (at < c.items.length && ["threadLink", "threadRoute", "handoff"].includes(c.items[at].kind)) at += 1;
+          while (at < c.items.length && (c.items[at].kind === "threadLink" || c.items[at].kind === "threadRoute")) at += 1;
         }
         return withItems(c, [...c.items.slice(0, at), a.item, ...c.items.slice(at)]);
       });
@@ -1663,33 +1591,6 @@ export function reduce(state: AppState, a: Action): AppState {
           c.items.map((i) => (i.kind === "threadRoute" && i.id === a.id ? { ...i, done: a.done, error: a.error } : i)),
         ),
       );
-    case "handoff.add": {
-      const id = `handoff-${a.bot}-${a.thread}`;
-      const next = touchChat(state, a.chat, (c) => {
-        if (c.items.some((i) => i.id === id)) return c;
-        // the answer's own time: no time line between them, and a re-read of the chat keeps the card under it
-        const ts = c.items.find((i) => i.id === a.message)?.ts ?? a.now / 1000;
-        const item: HandoffItem = { kind: "handoff", id, ts, bot: a.bot, thread: a.thread, phase: "working" };
-        // right under the answer and the cards already under it, as thread.note places its lines
-        let at = c.items.findIndex((i) => i.id === a.message);
-        if (at < 0) at = c.items.length;
-        else {
-          at += 1;
-          while (at < c.items.length && ["threadLink", "threadRoute", "handoff"].includes(c.items[at].kind)) at += 1;
-        }
-        return withItems(c, [...c.items.slice(0, at), item, ...c.items.slice(at)]);
-      });
-      return { ...next, handoffs: { ...next.handoffs, [threadKey(a.bot, a.thread)]: { chat: a.chat, id } } };
-    }
-    case "handoff.given":
-      return withHandoff(state, { chat: a.chat, id: a.id }, (h) => (h.phase === "done" ? { ...h, given: a.row } : h));
-    case "given.dropped":
-      // in each chat of a bot still listed, one quiet line; the bot's name when it was known
-      return Object.entries(a.given).reduce((s, [key, name]) => {
-        if (!s.bots.some((b) => b.name === chatTarget(key, botNames(s)).bot)) return s;
-        const text = name ? tr("handoff.dropped", { bot: name }) : tr("handoff.droppedAny");
-        return reduce(s, { type: "system.note", bot: key, text, now: a.now });
-      }, state);
     case "thread.gone": {
       const list = state.threads[a.bot];
       const key = threadKey(a.bot, a.thread);
@@ -1698,30 +1599,22 @@ export function reduce(state: AppState, a: Action): AppState {
       delete chats[key];
       const { [key]: _gone, ...unread } = state.unread;
       const open = state.selectedBot === a.bot && state.ui.thread === a.thread;
-      const out = {
+      return {
         ...state,
         chats,
         unread,
         threads: { ...state.threads, [a.bot]: (list ?? []).filter((r) => r.thread !== a.thread) },
         ui: open ? { ...state.ui, thread: null } : state.ui,
       };
-      // a card that handed an answer to this thread now says the thread is gone; its link, and those of cards this
-      // thread's chat held, go
-      const link = state.handoffs[key];
-      return pruneHandoffs(link ? withHandoff(out, link, (h) => ({ ...h, phase: "gone" })) : out);
     }
     case "watch.missed":
       return a.count > 0 && a.bot !== state.selectedBot
         ? { ...state, unread: { ...state.unread, [a.bot]: (state.unread[a.bot] ?? 0) + a.count } }
         : state;
-    case "chat.opened": {
-      const next = touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since), openError: null }));
-      // a thread an answer was handed to, read again: its turn may have ended with no event to say so (rule 58)
-      const link = next.handoffs[a.bot];
-      return link ? withHandoff(next, link, (h) => handoffOpened(h, next.chats[a.bot])) : next;
-    }
-    case "local.user": {
-      const added = touchChat(state, a.bot, (c0) => {
+    case "chat.opened":
+      return touchChat(state, a.bot, (c) => ({ ...applyOpened(c, a.res, a.now, a.bot, a.since), openError: null }));
+    case "local.user":
+      return touchChat(state, a.bot, (c0) => {
         // the running turn's answer stays above this message (answerSlot) when it is held (it goes out after the
         // turn, so the answer never covers it) or typed once the answer already shows; one steered in joins the
         // turn, so the answer and the live dots come under it, as in a messenger
@@ -1744,10 +1637,6 @@ export function reduce(state: AppState, a: Action): AppState {
         const queued = a.held ? { ...next, queue: [...(c.queue ?? []), a.id] } : next;
         return a.held && a.steer ? liveBeside(queued, a.id, 1) : queued;
       });
-      // the person's own message into a thread an answer was handed to, after the handed one (rule 58)
-      const link = state.handoffs[a.bot];
-      return link && state.chats[a.bot]?.items.some((i) => i.kind === "user") ? withHandoff(added, link, handoffMoved) : added;
-    }
     case "reply.set":
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "chat.lost":
@@ -1757,51 +1646,24 @@ export function reduce(state: AppState, a: Action): AppState {
       if (a.paused && state.chats[a.bot])
         return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, waiting: true } : i))));
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => markRead(c, a.id, a.now)) : state;
-    case "send.failed": {
-      const next = touchChat(state, a.bot, (c) => ({
+    case "send.failed":
+      return touchChat(state, a.bot, (c) => ({
         ...withItems(
           c,
           c.items.map((i) => (i.kind === "user" && i.id === a.id ? (({ readAt: _r, ...m }) => ({ ...m, error: a.error }))(i) : i)),
         ),
         ...(c.pendingTurn === a.id ? { pendingTurn: null } : {}),
       }));
-      // a refused Give is not given; a refused first send into a handed thread stops its card (rule 58)
-      const link = next.handoffs[a.bot];
-      const failed = link ? withHandoff(next, link, (h) => handoffFailed(h, next.chats[a.bot], a.error)) : next;
-      return ungive(failed, a.bot, (row) => row === a.id);
-    }
-    case "queue.drop": {
-      if (!state.chats[a.bot]) return state;
-      const next = touchChat(state, a.bot, (c) => reduceQueue(c, a));
-      // a Give whose own row this deleted before it went out is not given (rule 58); any other card's row is not
-      // looked at: a sent one is replaced by Hermes' copy when the chat is read again, and stays given. A row whose
-      // steer got no answer stays given when deleted too: Hermes may have it already, and a second Give would send it
-      // twice
-      const had = (c: Chat, row: string) => c.items.some((i) => i.kind === "user" && i.id === row);
-      const unknown = (c: Chat, row: string) => c.items.some((i) => i.kind === "user" && i.id === row && i.steerUnknown);
-      const before = state.chats[a.bot];
-      return ungive(next, a.bot, (row) => row === a.id && had(before, row) && !unknown(before, row) && !had(next.chats[a.bot], row));
-    }
     case "queue.take":
     case "queue.front":
+    case "queue.drop":
     case "queue.steering":
     case "queue.steered":
     case "queue.resend":
     case "queue.idle":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => reduceQueue(c, a)) : state;
-    case "event": {
-      const next = reduceEvent(state, a.ev, a.now);
-      // the bot an answer was handed to went offline: its gateway dropped, and for a thread whose turn had not started
-      // the bridge sends nothing else, so its cards stop as a dropped connection stops them (rule 58)
-      if (a.ev.event === "bot.status" && a.ev.status === "offline") {
-        const bot = a.ev.bot;
-        return Object.values(next.handoffs).reduce((s, link) => withHandoff(s, link, (h) => (h.bot === bot ? handoffLost(h, "") : h)), next);
-      }
-      // an event of a thread an answer was handed to moves that answer's card (rule 58)
-      const key = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
-      const link = next.handoffs[key];
-      return link ? withHandoff(next, link, (h) => handoffStep(h, a.ev, next.chats[key])) : next;
-    }
+    case "event":
+      return reduceEvent(state, a.ev, a.now);
     case "approval.resolved":
       return touchChat(state, a.bot, (c) =>
         doneWaiting(
@@ -1943,8 +1805,7 @@ export function reduce(state: AppState, a: Action): AppState {
       delete chats[a.bot];
       // a removed thread's or replaced folder chat's unread goes with it (the Dock count sums every key)
       const { [a.bot]: _gone, ...unread } = state.unread;
-      // with its handoff cards, their links
-      return pruneHandoffs({ ...state, chats, unread });
+      return { ...state, chats, unread };
     }
     default:
       return state;
@@ -2121,32 +1982,16 @@ export function queueReady(state: AppState, bot: string): string | null {
 }
 
 /** The drafts to save before a reload or quit, with every chat's held messages (and unknown steers) put back in
- *  its box in queue order, above what was typed there: nothing typed is lost (files are not kept, only the text). A
- *  held answer Give sent back is not typed text and is not put back (givenRow): its card is gone after the reload, and
- *  the thread keeps that answer. */
+ *  its box in queue order, above what was typed there: nothing typed is lost (files are not kept, only the text). */
 export function heldDrafts(state: AppState, drafts: Record<string, string>): Record<string, string> {
   const out = { ...drafts };
   for (const [key, c] of Object.entries(state.chats)) {
     const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
-    const waiting = [...(c.queue ?? []), ...c.items.filter((i) => i.kind === "user" && i.steerUnknown).map((i) => i.id)].filter(
-      (id) => !givenRow(c, id),
-    );
+    const waiting = [...(c.queue ?? []), ...c.items.filter((i) => i.kind === "user" && i.steerUnknown).map((i) => i.id)];
     const texts = waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
     if (!texts.length) continue;
     const typed = out[key]?.trim();
     out[key] = [...texts, ...(typed ? [typed] : [])].join("\n");
-  }
-  return out;
-}
-
-/** The chats where an answer Give sent back still waits in the queue (rule 58), each with the name of the bot that
- *  answered ("" when the bot list no longer has it): a reload drops that row (heldDrafts), and the chat says so once
- *  after it (resumeBoot.ts). */
-export function heldGiven(state: AppState): Record<string, string> {
-  const out: Record<string, string> = {};
-  for (const [key, c] of Object.entries(state.chats)) {
-    const card = c.items.find((i): i is HandoffItem => i.kind === "handoff" && !!i.given && !!c.queue?.includes(i.given));
-    if (card) out[key] = state.bots.find((b) => b.name === card.bot)?.display_name ?? "";
   }
   return out;
 }
@@ -2321,13 +2166,8 @@ export interface Actions {
   openTasks(): void;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
-  /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. With
-   *  `from` (an answer handed to `bot`, rule 58) the person stays in chat `from.chat`, where a refusal is noted, and a
-   *  card under the answer `from.message` follows the thread. */
-  startTaskThread(bot: string, title: string, text: string, from?: { chat: string; message: string }): Promise<string | null>;
-  /** That card's Give to <bot>: the thread's answer goes once into the card's chat as the person's own message, as
-   *  plain text (`chat.send`; a running turn there takes it in, or the steer queue holds it, as a typed message). */
-  handoffGive(chat: string, id: string): Promise<void>;
+  /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
+  startTaskThread(bot: string, title: string, text: string): Promise<string | null>;
   /** Open `bot`'s main chat and send `text` there (the pages' "say it in words" box, Run now). */
   sendTo(bot: string, text: string): Promise<void>;
   /** The bot's own `cron.manage` through the bridge: pause, resume or remove one job, or add one. Rejects with
@@ -3101,9 +2941,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const threadOf = (ev: BridgeEvent) => (ev.session ? (state.threads[ev.bot] ?? []).find((r) => r.thread === ev.session) : undefined);
   let threadSeq = 0;
   // One thread.create, its row and chat opened; null (and a line where the person acted) when it is refused. A
-  // `title` (a task's) names the thread until Hermes gives it one. `stay`: the chat the person is in, which stays open
-  // and takes a refusal's line (an answer handed to another bot).
-  const createThread = async (bot: string, title?: string, stay?: string): Promise<string | null> => {
+  // `title` (a task's) names the thread until Hermes gives it one.
+  const createThread = async (bot: string, title?: string): Promise<string | null> => {
     try {
       const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
       const r = await threadReq("thread.create", title === undefined ? { bot, key } : { bot, key, title });
@@ -3111,12 +2950,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "thread.upsert", bot, row: { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 } });
       const ck = threadRoute(bot, row.thread);
       dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning }, now: now() });
-      if (!stay) dispatch({ type: "ui.thread", bot, thread: row.thread });
+      dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
     } catch (e) {
       fail(e);
-      if (stay) dispatch({ type: "system.note", bot: stay, text: tr("thread.newFailed", { error: errText(e) }), now: now() });
-      else threadNote(bot, tr("thread.newFailed", { error: errText(e) }));
+      threadNote(bot, tr("thread.newFailed", { error: errText(e) }));
       return null;
     }
   };
@@ -3393,8 +3231,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     queueEdit(id, which) {
       const bot = botArg(which);
       const p = bot ? heldRow(bot, id) : null;
-      // a given answer is not the person's text to edit: Delete it, or let it go as it is (rule 58)
-      if (!bot || !p || givenRow(state.chats[bot], id)) return;
+      if (!bot || !p) return;
       held.delete(id);
       dispatch({ type: "queue.drop", bot, id });
       const typed = getDraft(bot).trim();
@@ -3463,33 +3300,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
     tasksLinear: (bot) => bridge.request("tasks.linear", { bot }),
-    async startTaskThread(bot, title, text, from) {
-      const thread = await createThread(bot, title, from?.chat);
-      // the card first, so the thread's first events already move it
-      if (thread && from) dispatch({ type: "handoff.add", chat: from.chat, message: from.message, bot, thread, now: now() });
+    async startTaskThread(bot, title, text) {
+      const thread = await createThread(bot, title);
       if (thread) await actions.threadSend(bot, thread, text);
       return thread;
-    },
-    async handoffGive(chat, id) {
-      const card = state.chats[chat]?.items.find((i): i is HandoffItem => i.kind === "handoff" && i.id === id);
-      if (!card || card.phase !== "done" || card.given || !card.answer?.trim()) return;
-      const name = state.bots.find((b) => b.name === card.bot)?.display_name || card.bot;
-      const { bot, session } = chatTarget(chat, botNames(state));
-      const text = givenMessage(name, card.answer);
-      const row = `local-${++localSeq}`;
-      // marked first, with the row that carries it: a second press never sends a second message, and a row refused
-      // or deleted before it went out lets Give be pressed again
-      dispatch({ type: "handoff.given", chat, id, row });
-      // plain text in a main chat and a thread alike: the wire is the text (no skill token hoisted, no Reply chip
-      // taken), so nothing in the other bot's answer can become a command; a busy chat steers or holds it
-      if (holdIfBusy(chat, row, { text, wire: text }, { type: "local.user", bot: chat, id: row, text, now: now() })) return;
-      dispatch({ type: "local.user", bot: chat, id: row, text, now: now() });
-      try {
-        const r = await bridge.request("chat.send", session ? { bot, session, text } : { bot, text });
-        dispatch({ type: "send.ok", bot: chat, id: row, now: now(), paused: r?.paused });
-      } catch (e) {
-        dispatch({ type: "send.failed", bot: chat, id: row, error: errText(e) });
-      }
     },
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
     openApps: (bot) => dispatch({ type: "ui.apps", bot: bot ?? state.ui.appsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
