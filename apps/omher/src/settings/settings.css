@@ -155,6 +155,24 @@
 .st-dot.starting {
   background: var(--w4);
 }
+/* Settings › General › Updates: the last check's answer (or the update's state), then Check for updates. */
+.st-upd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+.st-upd-note {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.st-upd-note.err {
+  color: var(--danger);
+}
 .st-btn {
   height: 26px;
   padding: 0 10px;
@@ -205,6 +223,68 @@
 .st-nav-i svg {
   width: 13px;
   height: 13px;
+}
+
+/* the Settings search: the field tops the list; while it holds a query its results replace the list, each with the
+   page it is on beneath */
+.st-nav .st-q {
+  width: 100%;
+  flex: none;
+  margin-bottom: 10px;
+}
+.st-res {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.st-nav .st-res button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+.st-nav .st-res button[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--raise2);
+}
+.st-nav .st-res button:focus-visible {
+  outline: 1px solid var(--line-strong);
+  outline-offset: -1px;
+}
+.st-res-t,
+.st-res-w {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-res-w {
+  font-size: 10.5px;
+  color: var(--quiet);
+}
+.st-res-none {
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+/* the row a search result opened, lit for a moment */
+[data-search-hit] {
+  border-radius: var(--r-sm);
+  animation: st-hit 1.6s ease-out;
+}
+@keyframes st-hit {
+  0%,
+  35% {
+    background: color-mix(in srgb, var(--a2) 16%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-search-hit] {
+    animation: none;
+    background: color-mix(in srgb, var(--a2) 16%, transparent);
+  }
 }
 .st-dot.working {
   background: var(--g-accent);

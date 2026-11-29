@@ -143,10 +143,17 @@ test("a terminal link in a bot's answer is an omher chip with the session's mark
   await expect(chip.locator(".lk-term-omh")).toHaveCount(1);
   await expect(chip.getByTestId("term-row-mark")).toHaveAttribute("data-agent", "claude");
   expect(await chip.getAttribute("title")).toContain(link);
-  // live: output flowing is working, then it settles to waiting at its prompt
+  // live: steady output is working (one printed line alone is not: sessions/workSignal.ts), then it settles to
+  // waiting at its prompt
   const pty = (await page.evaluate((i) => (window as unknown as { __omherSessions: { ptyOf(id: string): number | null } }).__omherSessions.ptyOf(i), id))!;
-  await page.evaluate(([p]) => (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p!, "compiling…\r\n"), [pty] as const);
+  const steady = page.evaluate(async ([p]) => {
+    for (let n = 0; n < 12; n++) {
+      (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p!, `compiling crate ${n}…\r\n`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }, [pty] as const);
   await expect(chip).toHaveAttribute("data-state", "working");
+  await steady;
   await expect(chip).toHaveAttribute("data-state", "waiting", { timeout: 6000 });
   // a click opens the session's terminal
   await chip.click();

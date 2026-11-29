@@ -17,8 +17,9 @@ const CheckIcon = () => (
   </svg>
 );
 
-/** Copies `text` (a function: read when clicked, so a code block's text is never held twice). */
-export function CopyButton({ text, className, testId }: { text: () => string; className?: string; testId?: string }) {
+/** Copies `text` (a function: read when clicked, so a code block's text is never held twice). `holdMs`: how long it
+ *  says "Copied". */
+export function CopyButton({ text, className, testId, holdMs = 1400 }: { text: () => string; className?: string; testId?: string; holdMs?: number }) {
   const [done, setDone] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
   useEffect(() => () => void (timer.current && clearTimeout(timer.current)), []);
@@ -36,7 +37,7 @@ export function CopyButton({ text, className, testId }: { text: () => string; cl
           () => {
             setDone(true);
             if (timer.current) clearTimeout(timer.current);
-            timer.current = setTimeout(() => setDone(false), 1400);
+            timer.current = setTimeout(() => setDone(false), holdMs);
           },
           () => {},
         );

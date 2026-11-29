@@ -5379,6 +5379,14 @@ class TermLinkStatus(BridgeCase):
         many = " ".join(f"omher://terminal/{c * 10}" for c in "abcde")
         self.assertEqual(len(ob.term_link_blocks(many, home).split("\n")), ob.TERM_LINK_MAX)
 
+    def test_a_waiting_terminal_says_what_it_waits_for(self):
+        block = ob.term_link_block(self.LID, dict(self.STATUS, wait="permission"))
+        self.assertIn("state waiting for an approval; last line", block)
+        self.assertIn("state waiting for an answer;", ob.term_link_block(self.LID, dict(self.STATUS, wait="question")))
+        # any other word, or a wait on a state that is not waiting, adds nothing
+        self.assertIn("state waiting; last line", ob.term_link_block(self.LID, dict(self.STATUS, wait="rm -rf /")))
+        self.assertNotIn(" for an", ob.term_link_block(self.LID, dict(self.STATUS, state="working", wait="permission")))
+
     @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
     def test_a_linked_or_oversized_status_file_is_not_read(self):
         home = self._omher()

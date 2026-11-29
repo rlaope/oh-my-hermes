@@ -201,7 +201,8 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   npm/pnpm/bun globals, `%APPDATA%\npm`) with their official marks, the missing ones dimmed with their install line;
   the folder chip picks the folder (the last one used, else home; recent folders, Choose folder… or home), and picking
   an agent starts it at once. Rows are grouped by folder under its git branch; each card shows its status (a spinner
-  while output flows, a check or an x when the program ends), the mark of the CLI in the foreground (a Shell running
+  while the program works: it prints steadily or reports progress, while the echo of typing, an idle animation and a
+  once-a-second status line do not count; a check or an x when the program ends), the mark of the CLI in the foreground (a Shell running
   `codex` shows Codex's), its name and age, and on its second line the CLI and the last line it printed. ⌘⇧] and ⌘⇧[
   step through the terminals, and BOTS and TERMINALS scroll on their own. Up to four sessions share the view as a
   split: ⌘D / ⌘⇧D (Ctrl+Shift+D / Alt+Shift+D off macOS) splits with a new Shell, a row dragged onto the terminal

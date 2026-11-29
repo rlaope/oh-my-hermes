@@ -32,7 +32,28 @@ RULES = (
     # rule 11: terminal agents' permission and choice dialogs in Needs you, read off omher's own terminal buffer
     "omher reads the visible screen of a TERMINALS row whose foreground program is Claude Code or Codex, only after that"
     " row prints, to see whether the program is waiting on a permission or choice dialog,",
-    "The dialog stays in the terminal and the person answers it there; omher types nothing into it.",
+    # rule 11: answering a terminal agent's dialog from its Needs-you card (2026-11-28)
+    "A click on one of them (or its 1, 2, 3 key while the card has the focus) reads the screen again and acts only when"
+    " the menu there is the one the card showed (the same question, the same options and the same context the card"
+    " shows: the command or file it is about), with its cursor on the same option;",
+    "it then sends that terminal only the arrow keys from the cursor's option to the one clicked, in one write, and, once"
+    " the screen shows the cursor on the option clicked (within half a second), 150 ms later and only if that menu is"
+    " still on screen with its cursor on the option clicked and no key of the person's reached that terminal from the"
+    " moment its arrow keys went out, Enter;"
+    " otherwise it sends nothing more, and the card reads the menu again and says the answer was not sent.",
+    "Dismiss sends Esc where the dialog offers it.",
+    "omher sends nothing else for a dialog, never a digit, never without that click, and takes at most one click per 1.2"
+    " seconds.",
+    "are shown on the card but answered only in the terminal, and a dialog with any such option is an approval as a whole"
+    " (Claude Code's plan-mode exit asks \"Would you like to proceed?\"), and a dialog with an option about planning (a"
+    " plan-mode exit's \"No, keep planning\", whose plain \"Yes\" leaves plan mode) has none of its options answered"
+    " from the card, and neither has a question whose title or what it is about mentions a plan (\"Ready to code?\","
+    " \"Here is Claude's plan\"); an option the card cannot tell is once-only is treated the same way.",
+    # rule 11: only a positively once-only option is answered from the card (2026-11-29)
+    "Only an option the card recognises as once-only is answered from it: of an approval, a plain yes, no, proceed or"
+    " cancel, or one that says it is for this once; of a question, an option that is a plain choice.",
+    "any that mentions accepting, allowing, approving, always, a permission, a conversation, a session, a project, a"
+    " mode or planning, or begins \"Yes, and\" or \"Yes, clear\")",
     # rule 11: colour edits stay in omher's own record
     "the edits are kept in that same `omher.term` record, one set per app theme (dark, light), and are never written to"
     " another terminal app's settings or theme files.",
@@ -49,6 +70,28 @@ RULES = (
     "keyed by the row's checked link id or the pane's `panel-<n>` (digits only, never a path):",
     "No shell source is built from any element. Not as root, not on Windows, not for another uid, not when a reported"
     " cwd is gone.",
+    # rule 58: a TERMINALS Claude Code or Codex's own words about its state: one fixed read-only list, a bounded tail
+    "For a Claude Code row the shell runs one more fixed read-only command of the person's own CLI, `claude agents"
+    " --json`: the allow-listed `claude` as a session of it starts, nothing on stdin, stopped after 3 seconds,",
+    "at most once per Claude home per 4 seconds and shared by every row; nothing runs while no such row exists.",
+    "its last 32 KB, then 256 KB, then 2 MB when the smaller window holds no line that decides, and only when the"
+    " file's size or modification time changed since it was last read.",
+    "nothing is written to them, to the CLI's home or anywhere else, and omher sends nothing off the computer for it.",
+    "What `claude agents --json` itself does as it starts (Claude Code's own start-up work, which may reach the network"
+    " as it does whenever the person runs `claude`) is that CLI's, not omher's.",
+    # rule 58: a hung list never holds the poll; the list backs off while nothing moves (2026-11-29)
+    "is stopped together with every process it started (its own process group; on Windows a Job Object) and never"
+    " waited on, and one Claude home has one run at a time.",
+    "the page asks the list for it twice as long apart each time, up to once a minute, and again every 4 seconds once"
+    " it has; never while that row's screen shows a dialog (the screen tells then).",
+    "The page waits at most 8 seconds for the shell's answer and then goes on with what it sees itself, and sends no"
+    " second ask while one is out (for up to 30 seconds).",
+    "What leaves the shell is only the turn's state (`open`, `done` or `stopped`), an API error's kind (`limit`,"
+    " `auth`, `transient` or `other`) and its text on one line of at most 120 characters,",
+    # rule 34: the status file's wait kind and the last request's outcome, never the command, the dialog's or a prompt's
+    # text
+    "the kind of wait, `permission` or `question`, and what came of the bot's last request (below), and nothing else of"
+    " the terminal: never the command, the dialog's text or a prompt's text.",
     # rule 56: the CPU warning
     "It runs no program, kills nothing and sends nothing off the computer. Windows is not read.",
     # rule 42: the bot page's persona and memory, read-only, bounded, on the person's opening, kept in the app
@@ -68,15 +111,94 @@ RULES = (
     "For a bot on another computer (rule 31) the page asks that computer's own omher bridge over the same SSH link as the"
     " bot's other reads; that bridge reads the files there under this rule and sends them back over the link,",
     "that is the third writer to a terminal's pseudo-terminal (`typeAllowed`).",
+    # rules 11 and 34: a bot's allowed prompt lands where it was meant to, or does not land and says why (2026-11-28)
+    "Allow once types that one prompt and Enter, only into the program it was asked for and only once that terminal is"
+    " ready for it:",
+    "a prompt for a program that is no longer in front (another CLI, the shell after the agent exited, a new run, another"
+    " conversation) is refused, never typed.",
+    # rule 11: a conversation known when bound and unknown or different now is another one; a Shell row's prompt goes
+    # only to the shell's own prompt (2026-11-29)
+    "a conversation known when the request came that is unknown or different now (an exit and a start again, `/clear`,"
+    " `/new`, `/resume`) is another conversation;",
+    "where it cannot be known (any other CLI, or no answer by the time the request is answered) a conversation changed"
+    " inside the same run is not seen.",
+    "A request for a Shell row's shell is typed only into the shell's own prompt: it is refused when a program other"
+    " than the shell was in front when it came or is in front when it would be typed",
+    # rule 11: the shell itself, told from a program `exec` put in its place (2026-11-29)
+    "the shell itself is in front only when its own process leads the terminal's foreground process group and is at a"
+    " shell's prompt: it runs a shell named sh, bash, zsh, fish, dash, ksh, tcsh, csh, nu, pwsh or xonsh, or the program"
+    " omher started it with while its first argument still names that program or a shell (busybox runs whichever"
+    " program that argument names), for an interpreter the script it runs, and was told to run no command (`-c`, `-lc`,"
+    " `-Cc`, `--command`, `--command=…`) and given no script (an argument after it that is no option: `fish x.fish`,"
+    " `tcsh x.csh`), all read from that process's executable and command line, starting nothing, so a shell that `exec`"
+    " replaced with `ssh`, `tmux`, `psql` or `sh -c '…; …'` counts as a program other than the shell and one replaced"
+    " with `zsh` or `bash` as the shell;",
+    # rule 11: the limit of telling a prompt by the foreground group (2026-11-29, second pass A1)
+    "omher tells a shell's prompt from a command it runs only by the terminal's foreground process group, so a shell"
+    " that runs commands in its own group (job control turned off with `set +m` or `unsetopt monitor`, or a shell"
+    " without job control such as elvish) is not told apart from its prompt;",
+    # rule 71: a shell session's probe reads the command line of whatever is in front
+    "and for a shell session (rule 11) the command line of whatever program is in front (each read again while the"
+    " process is new and then at most every 5 seconds);",
+    "and it waits while that cannot be told (the foreground or that program cannot be read, by the watcher, which then"
+    " says so apart from `other`, or by the fresh look), never taking the shell to be alone, and a request that came"
+    " while it could not be told is judged by what is in front when it would be typed; on Windows, which has no"
+    " foreground"
+    " process group, any child process of the shell that is no console host counts as a program in front, a background"
+    " one too",
+    "it counts as seen only where it was not already on screen right before the paste",
+    "omher never clears the person's draft to make room.",
+    "its Claude Code or Codex reports itself waiting on an approval or a question, stopped by a usage limit or signed out"
+    " (rule 58; this only adds holds to what the screen shows),",
+    "It then pastes the prompt alone and presses Enter, as a write of its own, only once it sees the paste in the input"
+    " box (within 15 seconds);",
+    "it does not press Enter, the card says the prompt was pasted and not submitted, and nothing is retried by itself.",
+    "From the paste to the Enter the person's keys in that terminal (and a file dropped on it) are held and then sent"
+    " after the Enter in the order typed, once the Enter's write is done, for at most 20 seconds.",
+    # rule 11: a key typed while the hold's own writes are out waits behind them; text goes back only to a prompt seen
+    # the same; a key during the last look before the paste starts over (2026-11-29)
+    "A key typed while one of those writes is out is held as well and sent after it, never ahead of the keys held"
+    " before it, and none is sent once that terminal no longer takes input (closed into its undo window, its program"
+    " replaced, the computer's session ending): the rest is dropped.",
+    "(the same program at the same prompt, no dialog, Claude Code's or Codex's input box found on screen, a Shell row's"
+    " shell itself seen in front by a fresh look) only their text is sent,",
+    "A key the person types while omher's last look at the front before the paste is out (nothing holds keys yet)"
+    " starts the checks over, Send now or not.",
+    # rule 11: held keys are never replayed into what is there when the prompt is not submitted (2026-11-29)
+    "When the prompt is not submitted they are never sent into what is there then: after a dialog came up, the program"
+    " changed, the terminal stopped, something else was written to it or the 20 seconds ran out they are dropped;",
+    "an Enter of the person's is sent only after the prompt's own Enter, and the card says when keys typed meanwhile were"
+    " not sent.",
+    "Send now on the card skips the waits for the agent's turn, for the previous prompt and for the quiet after typing,"
+    " never a dialog on screen, a changed program, a draft or bracketed paste off with several lines.",
+    "a prompt of several lines for a program with bracketed paste off is refused, never typed line by line.",
+    "While a bot's allowed prompt waits to be typed into a TERMINALS row (above), omher also reads that row's visible"
+    " screen to decide when to type it:",
+    "That last is `last_request`: the request's own id (its inbox file's name), an outcome (waiting, typed, pasted and"
+    " not submitted, denied, refused), a reason code from a fixed list",
+    "a refusal or a denial is written at once, a wait's changing reason at most every 10 seconds, and the OMH tool hands"
+    " only a value of exactly that shape, and only to a caller that passes that request's id, which only the bot that"
+    " sent it got back from its `send`.",
+    # rule 34: what a holder of the link learns (2026-11-29)
+    "the person typing, a draft and an open composition are one code, `in_use`, so which of them is not told",
+    "it learns nothing of another bot's request. The file itself is readable by any process of the same user, which can"
+    " read the last request's outcome there whatever the tool hands on.",
+    # rule 11: a prompt the agent reads as a command is flagged, not refused
+    "says so on its card, under the prompt and before Allow; it is not refused.",
+    # rule 58: the tail is never waited on, and a link swapped in after the look is never followed (2026-11-29)
+    "opened without blocking and, on macOS and Linux, without following a link (`O_NOFOLLOW`), and read only when what"
+    " was opened is a regular file, so a FIFO put in its place is never waited on and a link put there after the look is"
+    " never followed)",
     # a Shell row puts back the CLI it had in front after a restart (2026-11-24): one fixed line, once, never over the person
-    "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth and last writer to a terminal's"
-    " pseudo-terminal)",
+    "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth writer to a terminal's"
+    " pseudo-terminal), the keys that answer a terminal agent's dialog when the person clicks one of its options on its"
+    " Needs-you card (below; `answerTermAsk`, the fifth and last writer)",
     "types one line and Enter, once: `claude --resume <id>`, `codex resume <id>` or `omh`, made only from that fixed"
     " program name and the checked UUID (`typeRestore`);",
     "a key, paste or dropped file of the person's, a bot's prompt typed there first, or anything but the shell in front"
     " (a CLI the person's rc started, OMH's own auto-resume among them) drops the line, which is then never typed.",
     "and a fresh look at that terminal's foreground (`session_shell_in_front`: only the session id goes out, only whether"
-    " the shell itself is in front comes back) finds the shell itself there,",
+    " the shell itself is in front, or that it cannot be told, comes back) finds the shell itself there,",
     "A Shell row whose Claude Code or Codex had no id yet, and any other Shell row that was running, comes back paused, as"
     " before.",
     "first for the foreground Claude Code process and, only when that has none, for the Claude Code processes under it,"
@@ -144,7 +266,8 @@ RULES = (
     " TERMINALS Shell row:"
     " `[$SHELL, -l]` when `$SHELL` is an absolute path to an executable file that `/etc/shells` lists,",
     "the page sends only a folder and a size (`shell_start`; for a TERMINALS Shell row also its shell id and its link id,"
-    " below), omher types nothing into it but a TERMINALS Shell row's one restore line (below), and the shell is stopped"
+    " below), omher types nothing into it but a TERMINALS Shell row's one restore line, a bot's prompt the person allowed"
+    " and the keys that answer a dialog from its Needs-you card (below), and the shell is stopped"
     " when its tab closes and when the app exits.",
     "omher also reads the messages of the subagent sessions of the bot's own runs from its `state.db` (read-only),",
     "A child named by an earlier read (`hermes:<id>`) is read only when it is a subagent session whose parent chain reaches"
@@ -207,6 +330,10 @@ RULES = (
     "The app starts the bridge as a child process and stops it when the app exits.",
     "A bridge that stops on its own after it was ready is started again, on a new port with a new token,",
     "A bridge the app stopped (quit, Retry) is never started again that way; one that stops while the installer runs is started when the installer ends.",
+    # the session end (session_end.rs): no revive while omher quits; a Windows logoff stops it after the page saved
+    "While omher is quitting or the computer's session is ending, a bridge that stops is not started again; on a Windows"
+    " logoff, restart or shutdown the app stops it once the page has saved, and starts it again only if that logoff is"
+    " cancelled or thirty minutes pass without it ending.",
     "The Python `omh` package never imports omher, and nothing under `src/` refers to `apps/omher`.",
     "omher writes to a Hermes profile only its display name (`profile.yaml` `display_name`) and its picture",
     "Outside Hermes, omher reads only the usage records coding CLIs write about themselves",
@@ -374,8 +501,32 @@ RULES = (
     "reads only the first 8 KB of each `SKILL.md` and keeps only the `name` and `description` of its frontmatter,",
     "A picked skill reaches the bot as `/name` at the start of the text the person sends, through the same `chat.send`;",
     "omher updates itself only through Tauri's updater, and only from one fixed address:",
-    "It installs a build only when its signature matches the public key pinned in `tauri.conf.json`,"
-    " and only after the person presses the update button and confirms the restart; then it restarts omher.",
+    "It installs a build only when its signature matches the public key pinned in `tauri.conf.json`.",
+    # rule 20: found, downloaded on Download only, installed on Restart or at the person's quit, skipped per version
+    "only says that a newer version exists; nothing is downloaded until the person presses Download.",
+    "holds it in memory until it is installed or omher ends (about 10 MB on macOS, 8 MB on Windows, 90 MB for the"
+    " AppImage); omher writes it nowhere on disk. Cancel stops the download and leaves nothing behind,",
+    "one whose install may ask for an administrator's password (a macOS app the person cannot write, an MSI install)"
+    " installs only on Restart to update, never at quit; a macOS copy run from its disk image or under App Translocation"
+    " (a read-only volume) downloads nothing and says to move omher to Applications first; and a `.deb` or `.rpm`"
+    " install or an unknown layout downloads nothing and only names the new version with a link to its release page.",
+    "leaves `~/.omher/update-failed.json`, owner-only, holding only the version, a reason code and the error's first"
+    " line with the home folder masked;",
+    "On Windows that failure also starts omher again on the version it has, into what was saved, and nothing is"
+    " downloaded or installed by itself then.",
+    "It installs only the bytes the shell holds, never anything the page names, and only on the person's Restart to"
+    " update, after the confirm, with what is open saved first as the tray Quit saves it (rule 36: the resume snapshot"
+    " and every terminal's history, once, while the terminals still run;",
+    "or, after the person's Later, at their next explicit quit (rule 36), as the last step of the exit path after every"
+    " pty and the bridge have stopped, and on Windows without starting omher again.",
+    # rule 20: a Later update never installs as the operating system ends omher (session_end.rs `ended_by_os`)
+    "It never installs as the operating system ends omher (a logoff, restart or shutdown, or an installer closing"
+    " omher); the next launch downloads that version again and says so.",
+    # rule 20: the page's capability checks and does nothing else
+    "The page may only ask the updater whether a newer version exists (the `updater:allow-check` permission, nothing"
+    " that downloads or installs);",
+    "Skip this version is kept only on this computer, in the page's own storage, and hides that version and older ones"
+    " until a newer one is published; a manual check shows it anyway.",
     "For the Plans graph the bridge asks the person's own GitHub CLI for the state and check result of a pull request a"
     " plan node names",
     "with one fixed read: `gh pr view <number> -R <owner>/<repo> --json state,isDraft,mergedAt,url,statusCheckRollup,headRefOid`.",
@@ -462,6 +613,26 @@ RULES = (
     "It opens and reads no file, runs no program and deletes nothing. The page hears `disk-level`",
     "Quitting is always explicit: tray Quit, ⌘Q / the app menu Quit, or the updater's restart, and each goes through the"
     " one exit path that stops every pty and the bridge. If no tray icon can be made, the close quits.",
+    # the session end (session_end.rs): no new program and no automatic save from the start of a quit
+    "From the moment a quit begins (the tray Quit, ⌘Q, Restart to update), and from Windows' question whether the"
+    " session may end (logoff, restart, shutdown), omher starts no new program (every process the shell starts asks one"
+    " gate first, the system opener's included; the only programs started after it are the installer of an update the"
+    " person took, on Restart to update or at their own quit after Later, and omher's own relaunch after an update)",
+    "and for at most two minutes after a quit or thirty minutes while Windows' question is unanswered; the tray Quit,"
+    " Restart to update and Windows' question first stop those automatic saves, then ask the page to save both once,"
+    " while the terminals still run, and wait at most 3 s for it.",
+    "A terminal closed in that time keeps its history file unless the end is called off, which removes it.",
+    "While the session ends on Windows, omher's own programs start with the system's critical-error box turned off; the"
+    " programs the person runs in a terminal keep the default and their own dialogs.",
+    "omher also keeps where and how big the main window was, in one file, `~/.omher/window.json`, which only the desktop"
+    " shell writes:",
+    "and nothing about what the window shows. It is written owner-only (0600 on macOS and Linux) through a new temporary"
+    " file renamed into place,",
+    "The shell reads it once, to make the window: a missing file, a symlink, a file over 4096 bytes, bad JSON, another"
+    " version, a wrong type, an unknown key or a number out of range reads as no file, and the window opens as before.",
+    "The saved corner is used only when the window's centre lies on a display connected now;",
+    "On Windows, where each display has its own scale, a window that the window library would place on another display"
+    " from the saved corner is made hidden on the saved display, moved to the saved corner and then shown.",
     "omher holds one OS assertion against idle system sleep: `PreventUserIdleSystemSleep` on macOS, `ES_SYSTEM_REQUIRED`"
     " on Windows, nothing on Linux.",
     "It never prevents lid-close sleep or display sleep, needs no privilege, and the page sends edges only.",
@@ -732,6 +903,20 @@ RULES = (
     " over the link, and this computer checks it again (at most 5 MB, an image by its first bytes)",
     "omher shows no live view of the browser, because Hermes offers none: no stream of the page and no read of its"
     " address or title, so there is no Browser tab and no current-page line.",
+    # rule 57: a failed step's reason, from the event Hermes sent, masked, clipped, never stored
+    "When the `tool.complete` Hermes sends for a step of such a chat says the step failed (`is_error`), the bridge passes"
+    " on the end of the result text that same event carries, as that step's `tool.end` `error`, and asks Hermes for"
+    " nothing more.",
+    "masks secret-shaped text as the session view masks it (`mask_secrets`, over at most the last 64 KB of the result,"
+    " from a line start, on the text without its colour codes, and sends no colour codes when anything was masked), and"
+    " sends at most the last 400 lines and 16 KB.",
+    "A step that succeeded, a result with no text, and a browser or computer step (rule 53) carry none.",
+    "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
+    "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
+    " and keeps it in memory with the step, on the newest 20 failed steps of a chat only (an older one says its text is"
+    " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
+    "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
+    " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -864,7 +1049,8 @@ class DocPins(unittest.TestCase):
         # through the person's own `gh` / `glab`, a fixed read-only argv, no token; Linear only as a config check); 34: rule
         # 34 (a TERMINALS session's owner-only status file under ~/.omher/terminals and its inbox, which only shows rule
         # 11's card); 35: rule 35 (one free-space statistic of the home volume a minute, `disk-level`, deletes
-        # nothing); 36: rule 36 (the window's close hides to the tray, quitting stays explicit); 37: rule 37 (keep
+        # nothing); 36: rule 36 (the window's close hides to the tray, quitting stays explicit; the main window's frame in
+        # one shell-written ~/.omher/window.json, checked on read); 37: rule 37 (keep
         # awake: one idle-sleep assertion while agents work); 38: rule 38 (a program's OSC 52 copy to the clipboard,
         # copy only, never a read, off in Settings › Terminal); 39: rule 39 (a bot whose gateway went away without
         # omher restarting it is looked for through Hermes' own discovery, which starts nothing, and attached again
@@ -905,10 +1091,17 @@ class DocPins(unittest.TestCase):
         # 55: rule 55 (Program Resume: a Shell row's or bottom-panel shell's program asks with an OSC 7577 report
         # signed over a per-start token; records under ~/.omher/resume, 0700/0600; Resume runs it once through `omher --resume-exec`, each
         # element one argument, no shell); 56: rule 56 (CPU warning: the CPU time of the person's own processes every
-        # 5 s while the switch is on, no program run, nothing killed or sent).
+        # 5 s while the switch is on, no program run, nothing killed or sent);
+        # 57: rule 57 (a failed step's `tool.end` carries the masked end of the result Hermes' own `tool.complete` gave,
+        # at most 400 lines and 16 KB, none for a success, an empty result or a browser or computer step; a peer's is
+        # clipped and masked again; drawn as elements, kept in memory only; a step block's copy writes only its text).
+        # 58: rule 58 (a TERMINALS Claude Code or Codex's state from its own words: one fixed read-only
+        # `claude agents --json` per Claude home per 4 s, 3 s timeout, nothing on stdin; the tail of the row's own
+        # conversation file in 32 KB / 256 KB / 2 MB windows, read only on change; a state, a wait kind, a 120-character
+        # reason, a model name and an mtime leave the shell; nothing written or sent).
         # The rules stay numbered 1..n with no gap or repeat.
         rules = re.findall(r"^(\d+)\. ", DOC.read_text(encoding="utf-8"), re.M)
-        self.assertTrue(6 <= len(rules) <= 56, len(rules))
+        self.assertTrue(6 <= len(rules) <= 58, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
@@ -939,8 +1132,9 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         import json
 
         perms = json.loads(CAPABILITIES.read_text(encoding="utf-8"))["permissions"]
+        # the page only checks: `updater:default` would also let page script download and install by itself
         self.assertEqual(perms, ["core:default", "notification:default", "dialog:allow-open",
-                                 "updater:default", "process:allow-restart"])
+                                 "updater:allow-check", "process:allow-restart"])
 
     def test_only_the_sidebar_updater_module_imports_the_updater(self) -> None:
         users = sorted(
@@ -949,12 +1143,40 @@ class SignedSelfUpdateFromOneAddress(unittest.TestCase):
         )
         self.assertEqual(users, ["sidebar/updater.ts"])
         button = (UI_SRC / "sidebar" / "UpdateButton.tsx").read_text(encoding="utf-8")
-        # install runs only from the confirm's "Update and restart"; the button only opens the confirm, the timer
-        # only checks
-        self.assertEqual(button.count("update.install("), 1)
-        self.assertEqual(button.count("void install("), 1)
-        self.assertIn("onConfirm={() => {\n            setAsking(false);\n            void install(update);", button)
-        self.assertIn("onClick={() => setAsking(true)}", button)
+        flow = (UI_SRC / "sidebar" / "updateFlow.ts").read_text(encoding="utf-8")
+        updater = (UI_SRC / "sidebar" / "updater.ts").read_text(encoding="utf-8")
+        # install runs only from the confirm's "Update and restart" (the controller's restart), after the save;
+        # Download only downloads, the timer and Check for updates only check
+        self.assertEqual(button.count("ctl.restart()"), 2)  # the confirm, and Restart again on the waiting card
+        self.assertIn("onConfirm={() => {\n            setAsking(false);\n            ctl.restart();", button)
+        self.assertNotIn(".install(", button)
+        self.assertEqual(flow.count("installAndRestart("), 1)
+        self.assertNotIn(".install(", flow)
+        self.assertEqual(updater.count("await update.install();"), 1)
+        # what is open is saved before the install, by the shell's start of the quit (session_end.rs), on every system
+        self.assertNotIn("saveAndHold", updater)
+        shell_install = (SHELL / "updates.rs").read_text(encoding="utf-8").split("pub async fn update_install(", 1)[1]
+        self.assertLess(shell_install.index("crate::session_end::quit_and_save(&ask)"),
+                        shell_install.index(".install(&held.bytes)"), "what is open is saved before the install")
+        # the page asks the shell for the download, the install and the quit-time install; nothing else installs
+        self.assertEqual(sorted(set(re.findall(r'"(update_[a-z_]+)"', updater))),
+                         ["update_at_quit", "update_cancel", "update_download", "update_failed", "update_held", "update_install",
+                          "update_mode"])
+        self.assertNotIn("downloadAndInstall", updater)
+        # the shell: only updates.rs downloads or installs, and the exit path installs only after its cleanup
+        updates = (SHELL / "updates.rs").read_text(encoding="utf-8")
+        updates = updates[:updates.index("#[cfg(test)]")]
+        self.assertEqual(updates.count(".download("), 1)
+        self.assertEqual(updates.count(".install(&"), 2)
+        for p in SHELL.glob("*.rs"):
+            if p.name != "updates.rs":
+                src = p.read_text(encoding="utf-8")
+                self.assertNotIn("tauri_plugin_updater::Update", src, p.name)
+                self.assertNotIn(".install_inner", src, p.name)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        exit_arm = lib[lib.index("if let RunEvent::Exit = event {"):]
+        self.assertLess(exit_arm.index("quit_cleanup(handle);"),
+                        exit_arm.index("updates.install_at_quit(session_end::ended_by_os());"))
 
 
 class TheOneInstaller(unittest.TestCase):
@@ -996,9 +1218,10 @@ class TheOneInstaller(unittest.TestCase):
         # runs the person's own `gh` / `glab` with a fixed read-only argv (rule 33); claude_usage.rs is the status line
         # relay, which runs the person's own Claude Code status line command as Claude Code would (rule 17);
         # program_resume.rs `exec_command` runs, under `omher --resume-exec`, a program a TERMINALS Shell row's program
-        # asked to be restarted, each element one argument and no shell (rule 55).
+        # asked to be restarted, each element one argument and no shell (rule 55); agent_state.rs runs the allow-listed
+        # `claude agents --json`, read-only, for a TERMINALS row's state (rule 58).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -1901,8 +2124,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # folder_open.rs opens the system terminal in a session's folder with no command (rule 30); peers.rs starts the
         # person's own `ssh` with a fixed argv (rule 31); tasks.rs runs `gh` / `glab` read-only (rule 33);
         # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17);
-        # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # program_resume.rs runs a Shell row's resumed program under `omher --resume-exec`, no shell (rule 55);
+        # agent_state.rs runs `claude agents --json` read-only for a TERMINALS row's state (rule 58).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "hermes_auth.rs": 1, "peers.rs": 1, "program_resume.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -2279,12 +2503,12 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         sign-in argv), in hermes_auth.rs (rule 23's terminal), in folder_open.rs (rule 30's terminal in a session's
         folder), in peers.rs (rule 31's `ssh`), in tasks.rs (rule 33's read-only `gh` / `glab`) and in claude_usage.rs
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
-        55's `omher --resume-exec`, a Shell row's resumed program with each element one argument); `spawn_command`
-        only in sessions.rs."""
+        55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
+        (rule 58's read-only `claude agents --json`); `spawn_command` only in sessions.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -2641,8 +2865,10 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
         self.assertIn("login_expires_at: if logged_in { iso_time(s.login_expires_at) } else { None },", accounts)
 
     def test_a_retried_restart_only_restarts(self) -> None:
-        button = self._read("src", "sidebar", "UpdateButton.tsx")
-        self.assertIn("if (installedUpdate.current === update) return restart(update);", button)
+        # Restart again, and the button after the waiting card's Later, only relaunch: the install already ran
+        flow = self._read("src", "sidebar", "updateFlow.ts")
+        self.assertIn('if (m.k === "waiting" || m.k === "installed") {\n        set({ t: "restart" });\n'
+                      "        stopWait = relaunchOrWait(host, deps.save, stuck);\n        return;", flow)
 
     def test_cpu_watch_reads_cpu_time_and_runs_nothing(self) -> None:
         cpu = self._read("src-tauri", "src", "cpu.rs")
@@ -2651,6 +2877,47 @@ class TerminalAgentsLoginCpuResumePins(unittest.TestCase):
             self.assertIn(word, prod, word)
         for word in ("Command::new", "kill(", "TcpStream", "reqwest"):
             self.assertNotIn(word, prod, word)
+
+    def test_terminal_agent_state_runs_one_fixed_read_and_writes_nothing(self) -> None:
+        # rule 58: `claude agents --json` (the allow-listed claude, nothing on stdin, a 3 s stop, a 4 s cache per home)
+        # and the conversation file's tail in three bounded windows; nothing written, nothing sent
+        state = self._read("src-tauri", "src", "agent_state.rs").split("#[cfg(test)]", 1)[0]
+        self.assertEqual(state.count("Command::new("), 1)
+        self.assertIn('cmd.args(rest).arg("agents").arg("--json").stdin(Stdio::null())', state)
+        self.assertIn('crate::sessions::launch_for("claude")', state)
+        self.assertIn("pub const LIST_KEEP: Duration = Duration::from_secs(4);", state)
+        self.assertIn("pub const LIST_TIMEOUT: Duration = Duration::from_secs(3);", state)
+        self.assertIn("pub const TAIL_WINDOWS: [u64; 3] = [32 * 1024, 256 * 1024, 2 * 1024 * 1024];", state)
+        self.assertIn("pub const REASON_MAX: usize = 120;", state)
+        self.assertIn("crate::past_chats::inside(root, &found)", state)
+        # a run that hangs or leaves a process holding its output is stopped with all it started, never waited on
+        self.assertIn("cmd.process_group(0);", state)
+        self.assertIn("let tree = crate::sessions::ProcessTree::adopt(&child);", state)
+        self.assertIn("let Ok(out) = rx.recv_timeout(left) else {", state)
+        self.assertNotIn(".join()", state)
+        # opened read-only (a non-blocking open for the tail, its handle a regular file), never for writing
+        for word in ("fs::write", ".write(true)", ".append(true)", ".create(true)", ".truncate(", "remove_file", "create_dir", "rename(", "TcpStream", "reqwest", "spawn_command", '"-c"', '"/c"'):
+            self.assertNotIn(word, state, word)
+        # (S7) the tail's open neither blocks nor follows a link swapped in after the look by path
+        self.assertIn("open.custom_flags(libc::O_NONBLOCK | libc::O_NOFOLLOW);", state)
+        self.assertIn("let meta = f.metadata().ok().filter(|m| m.is_file())?;", state)
+        # (S8) a list run that panics leaves its home free: a drop guard clears `running`
+        self.assertIn("let mut running = Running(Some(home));", state)
+        self.assertIn("memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner).running.remove(home);", state)
+        lib = self._read("src-tauri", "src", "lib.rs")
+        self.assertIn("async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {", lib)
+        # the status file's wait kind is one of two words, and only with `waiting`
+        share = self._read("src-tauri", "src", "term_share.rs").split("#[cfg(test)]", 1)[0]
+        self.assertIn('pub const WAITS: [&str; 2] = ["permission", "question"];', share)
+        self.assertIn('if s.wait.as_deref().is_some_and(|w| s.state != "waiting" || !WAITS.contains(&w)) {', share)
+        # (rule 34) the person's own use of a terminal is one code; a request's outcome goes only to its id's holder
+        self.assertIn('"", "person", "closed", "in_use", "dialog",', share)
+        for word in ('"typing"', '"draft"', '"composing"'):
+            self.assertNotIn(word, share.split("pub const REASONS", 1)[1].split("];", 1)[0], word)
+        page = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
+        self.assertIn('IN_USE.includes(st.hold) ? "in_use" : st.hold', page)
+        tool = (ROOT / "src" / "plugin_bundle" / "omh" / "tools" / "omher_terminal_tool.py").read_text(encoding="utf-8")
+        self.assertIn('if last is not None and isinstance(rid, str) and rid == last["id"]:', tool)
 
     def test_program_resume_token_and_exec(self) -> None:
         sessions = self._read("src-tauri", "src", "sessions.rs")
@@ -2758,11 +3025,123 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         drop = self.ui.split("const dropOnTerminal = async", 1)[1].split("\n  };\n", 1)[0]
         self.assertIn("shellQuote(await host.saveFile(id, f.name, await f.read()), windows)", drop)
         # xterm's own typing, the dropped path, (rule 11) a bot's prompt the person allowed on its card
-        # (`typeAllowed`), and a Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY
-        # (the agent host, or the Shell row's login-shell host)
-        self.assertEqual(self.ui.count("io.write("), 4)
+        # (`typeAllowed`: its paste, and its Enter and the person's held keys through the key hold it makes), and a
+        # Shell row's restore line after a restart (`typeRestore`), through the terminal's PTY (the agent host, or the
+        # Shell row's login-shell host)
+        self.assertEqual(self.ui.count("io.write("), 6)
+        # (rule 11) the keys that answer a terminal agent's dialog on the person's click on its Needs-you card: one
+        # writer, arrow keys (menuKeys), Enter or Esc, after the screen is read again and only for the same menu
+        answer = self.ui.split("const answerTermAsk = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertEqual(answer.count("io.write("), 1)
+        for needle in ("if (!now.ask || !now.menu || now.menu.key !== menuKey) return reread(false);",
+                       "if (at - (answeredAt.get(id) ?? -Infinity) < ANSWER_GAP_MS) return false;",
+                       "!onceOnly(now.ask.kind, m.options[pick]!, m.options, [m.title, ...m.context])",
+                       'await send("\\x1b");', 'await send("\\r");',
+                       "const arrows = send(menuKeys(m.cursor, pick, app));\n        typed = t.rev;\n        await arrows;",
+                       "if (!(await cursorOn(pick))) return same() ? reread(true) : false;",
+                       "typed = t.rev;",
+                       "if (!same() || t.rev !== typed || !again || again.shape !== m.shape || again.cursor !== pick) return same() ? reread(true) : false;"):
+            self.assertIn(needle, answer, needle)
+        # (N2) the menu is compared by what it is about too: its context goes into its shape, and so into its key
+        menu = (UI_SRC / "sessions" / "term" / "screenAsk.ts").read_text(encoding="utf-8")
+        self.assertIn("const shape = [...context, title, ...options.map(", menu)
+        self.assertIn("key: `${shape}\\n@${cursor}`, shape", menu)
+        # (S3) a plan-mode exit has no option answered from the card
+        self.assertIn("if ([o, ...all].some((x) => PLAN.test(x.label) || PLAN.test(x.note))) return false;", menu)
+        # (A5) a question whose title or context mentions a plan has no option answered from the card; the card's
+        # options are judged by the same title and context
+        self.assertIn("const PLAN_ABOUT = /\\bplan\\b|\\bready to code\\b/i;", menu)
+        self.assertIn("if (!approve && about.some((l) => PLAN_ABOUT.test(l))) return false;", menu)
+        self.assertIn("once: onceOnly(kind, o, m.options, [m.title, ...m.context])", self.ui)
+        self.assertEqual(answer.count("send("), 3)  # Esc, the arrow keys, Enter
+        # Enter only after the last arrow key was seen to move the cursor, on the same menu with its cursor on the pick
+        self.assertLess(answer.index("const arrows = send(menuKeys("), answer.index('await send("\\r");'))
+        self.assertIn("export const ANSWER_STEP_MS = 500;", self.ui)
+        self.assertIn("export const ANSWER_ENTER_MS = 150;", self.ui)
+        self.assertIn("export const ANSWER_GAP_MS = 1_200;", self.ui)
+        keys = (UI_SRC / "sessions" / "term" / "screenAsk.ts").read_text(encoding="utf-8").split("export function menuKeys(", 1)[1].split("\n}\n", 1)[0]
+        self.assertIn('const key = n > 0 ? (app ? "\\x1bOB" : "\\x1b[B") : app ? "\\x1bOA" : "\\x1b[A";', keys)
+        # called only from the Needs-you card
+        callers = sorted({p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
+                          if not p.name.endswith((".test.ts", ".test.tsx")) and "answerTermAsk(" in p.read_text(encoding="utf-8")})
+        self.assertEqual(callers, ["sidebar/Needs.tsx"])
         allowed = self.ui.split("const typeAllowed = async", 1)[1].split("\n  };\n", 1)[0]
-        self.assertEqual(allowed.count("io.write("), 1)
+        self.assertEqual(allowed.count("io.write("), 2)
+        self.assertIn("t.keyHold = createKeyHold((d) => t.io.write(pty, d),", allowed)
+        # the paste is written alone; Enter is its own write, made only by the key hold's end, in this order before the
+        # held keys
+        self.assertIn("return t.io.write(pty, bracketed ? `\\x1b[200~${text}\\x1b[201~` : text)", allowed)
+        self.assertNotIn("\\r`", allowed)
+        self.assertIn("if (!bracketed && text.includes(\"\\n\")) return none;", allowed)
+        # a terminal that no longer takes input gets nothing, whatever the part: no Enter, no held key
+        self.assertIn('const how = live() ? part : "drop";', allowed)
+        deliver = (UI_SRC / "sessions" / "termDeliver.ts").read_text(encoding="utf-8")
+        hold = deliver.split("export function createKeyHold(", 1)[1].split("\n}\n", 1)[0]
+        # Enter, then the held keys only once Enter's write resolved; text replays only safeText's part; the cap drops
+        self.assertIn('await write("\\r");', hold)
+        drain = "for (let held = takeAll(); held; held = takeAll()) {"
+        self.assertLess(hold.index('await write("\\r");'), hold.index(drain))
+        # (N4) the hold takes keys until its last write is done: it ends only after the drain loop
+        self.assertLess(hold.index(drain), hold.rindex("keys = null;"))
+        self.assertIn('const s = cut ? { keep: "", cut: held } : safeText(held);', hold)
+        # (A4) every drain write first asks whether the terminal may still be typed into; the page's says no once it
+        # closed, was replaced or the session is ending
+        self.assertLess(hold.index("if (!open()) {"), hold.index("await write(send);"))
+        self.assertIn("const open = () => terms.get(id) === t && t.hostId === pty && !t.closed && !t.held && !sessionEnding();", allowed)
+        self.assertIn("HOLD_MAX_MS, open);", allowed)
+        self.assertIn('if (how === "drop") {', hold)
+        self.assertIn("return { ok: true, dropped: !!held };", hold)
+        self.assertNotIn("end(false)", hold)
+        # (rule 11) a Shell row's prompt goes only to the shell's own prompt: another program in front when the request
+        # came or now refuses it; a fresh look right before the paste and before the Enter; never assumed alone
+        self.assertIn('const otherInFront = (bound: Front, now: Front) => bound.agent === SHELL && ((!!bound.other && !bound.unsure) || (!!now.other && !now.unsure));', deliver)
+        self.assertIn('if (otherInFront(bound, look.front)) return { refuse: "other" };', deliver)
+        self.assertIn('if (otherInFront(bound, look.front)) return "other";', deliver)
+        self.assertIn('if (f?.other !== false) return { hold: "front" };', deliver)
+        self.assertIn('if (step === "enter" && j.bound.agent === SHELL) {', deliver)
+        self.assertIn("return !!a.conv && a.conv !== b.conv;", deliver)
+        # (rule 11, N1) the shell itself: its own process leads the group and still runs a shell, by the program omher
+        # started or by a name on the doc's list; what cannot be read is never the shell alone
+        fg = (SHELL / "fg.rs").read_text(encoding="utf-8")
+        names = re.search(r'pub const SHELL_NAMES: \[&str; \d+\] = \[([^\]]*)\];', fg)
+        self.assertIsNotNone(names)
+        listed = [n.strip().strip('"') for n in names.group(1).split(",")]
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn("it runs a shell named " + ", ".join(listed[:-1]) + " or " + listed[-1] + ", or the program", doc)
+        self.assertNotIn("elvish", listed)
+        self.assertIn("if argv.iter().skip(1).any(|a| runs_a_command(a)) {\n        return false;", fg)
+        # a long option that starts with --command, a cluster of up to 8 letters with a lower-case c, and any
+        # argument that is no option (a script) take a shell off its prompt
+        self.assertIn('return long.starts_with("command");', fg)
+        self.assertIn("let cluster = (1..=8).contains(&flags.len()) && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains('c');", fg)
+        self.assertIn("if rest.iter().any(|a| !a.starts_with('-')) {\n        return false;", fg)
+        self.assertIn("Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))", fg)
+        self.assertIn("if self.pid != f || !self.argv_ok {\n            return None;", fg)
+        rs = (SHELL / "sessions.rs").read_text(encoding="utf-8")
+        self.assertIn("pub fn shell_in_front(&self, id: u32) -> Option<bool> {", rs)
+        # (A2) the watcher's "cannot tell" goes out apart from `other`, and the delivery waits on it
+        self.assertIn("let (other, unsure) = (seen.unwrap_or(true), seen.is_none());", rs)
+        self.assertIn('if (unsureNow(bound, look.front)) return { hold: "front" };', deliver)
+        self.assertEqual(rs.count("self.mark_shell(id, argv0.as_ref());"), 2)
+        # a shell session's probe reads the command line of whatever is in front, in the watcher and the fresh look
+        self.assertIn("w.probe.argv_always = shell.is_some();", rs)
+        self.assertIn("probe.argv_always = true;", rs)
+        front = self.ui.split("const deliverFront = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn("await getShellHost().shellInFront(pty)", front)
+        self.assertIn("return alone === null ? {} : { other: !alone };", front)
+        self.assertIn("...(agent === SHELL && act.fgOther ? { other: true, ...(act.fgUnsure ? { unsure: true } : {}) } : {})", self.ui)
+        commit = deliver.split("const withhold = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn('io.release(j.session, text ? "text" : "drop")', commit)
+        # (S4, S5) the text goes back only where the same prompt is seen: the box found, a Shell row's shell in front
+        unseen = deliver.split("const unseen = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertIn('if (look.screen().shown === null) return withhold(j, "no_echo");', unseen)
+        self.assertIn('if (f?.other !== false) return withhold(j, "no_echo");', unseen)
+        self.assertIn('return withhold(j, "no_echo", true);', unseen)
+        self.assertIn('if (step === "no_echo") return unseen(j, look!, rev, waited, before);', deliver)
+        # (S6) a key typed while the last look before the paste is out starts the checks over
+        self.assertIn("if (look && look.rev !== typed) {", deliver)
+        # every key goes either to the program or to the hold: onData asks the hold first
+        self.assertIn("if (tt.keyHold?.take(d)) return;", self.ui)
         # the restore line is one fixed program name and a checked UUID (fgResume.ts), typed once, never over the
         # person and never into a CLI in front (a fresh look at the foreground first): called only from startTerm's
         # readiness wait
@@ -2786,8 +3165,8 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
                        'return cli === "claude" ? `claude --resume ${id}` : `codex resume ${id}`;'):
             self.assertIn(needle, line)
         self.assertIn("const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;", fg)
-        # typeAllowed is called from one place only: termShare.ts's `type`, reached by the card's Allow (or Resume and
-        # send) on that request's own card; its false (nothing typed) keeps the card
+        # typeAllowed is called from one place only: termShare.ts's delivery (termDeliver.ts), started by the card's
+        # Allow (or Resume and send) on that request's own card
         callers = []
         for path in sorted((UI_SRC).rglob("*.ts*")):
             if path.name.endswith((".test.ts", ".test.tsx")):
@@ -2795,8 +3174,16 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
             for line in path.read_text(encoding="utf-8").splitlines():
                 if "typeAllowed(" in line and "const typeAllowed" not in line:
                     callers.append((path.relative_to(UI_SRC).as_posix(), line.strip()))
-        self.assertEqual(callers, [("sessions/termShare.ts",
-                                    "const type = (r: PendingRequest) => sessions().typeAllowed(r.sessionId, cleanPrompt(r.prompt));")])
+        self.assertEqual(callers, [
+            ("sessions/termShare.ts", 'paste: async (id, prompt) => (await sessions().typeAllowed(id, "paste", cleanPrompt(prompt))).rev,'),
+            ("sessions/termShare.ts", 'enter: async (id) => sessions().typeAllowed(id, "enter").then((r) => ({ ok: r.rev !== null, dropped: r.dropped })),'),
+            ("sessions/termShare.ts", 'release: async (id, how) => (await sessions().typeAllowed(id, how)).dropped,'),
+        ])
+        # the delivery starts only from an answer on the request's own card
+        share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
+        self.assertEqual(share.count("deliver.allow("), 2)
+        answer = share.split("const answer = async (", 1)[1].split("\n  };\n", 1)[0]
+        self.assertEqual(answer.count("deliver.allow("), 2)
         # files go to chat agents only: an oh-my-hermes session's composer has no onSendFiles
         self.assertIn('onSendFiles={takesFiles ? (t, files) => getSessions().sendFiles(rec.id, t, files) : undefined}', self.view)
         self.assertIn("=== \"chat\";", self.view.split("const takesFiles", 1)[1].split("\n", 1)[0])
@@ -3857,13 +4244,14 @@ class TerminalLinksAndBotRequests(unittest.TestCase):
         # the sender name is self-reported, so nothing may stand in for the person's Allow on each request's own card
         share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
         card = (UI_SRC / "sessions" / "TermShareCard.tsx").read_text(encoding="utf-8")
-        self.assertIn('const answer = async (key: string, choice: "deny" | "once" | "resume") => {', share)
+        self.assertIn('const answer = async (key: string, choice: "deny" | "once" | "resume" | "now" | "dismiss") => {', share)
         for bad in ("granted", "grantKey", '"session"'):
             self.assertNotIn(bad, share, bad)
             self.assertNotIn(bad, card, bad)
         # a request that arrives only ever becomes a card: arrive() types nothing
         arrive = share.split("const arrive = (reqs: ShareRequest[]) => {", 1)[1].split("\n  };\n", 1)[0]
         self.assertNotIn("type(", arrive)
+        self.assertNotIn("deliver.allow(", arrive)
         for lang in ("en", "ja", "ko", "zh"):
             self.assertNotIn('"tshare.thisSession"', (UI_SRC / "i18n" / f"{lang}.ts").read_text(encoding="utf-8"), lang)
 
@@ -4054,11 +4442,14 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
             self.assertNotIn(key, step, key)
         main = ast.unparse(self.fns["_main_event"])
         self.assertIn("extra['action'] = computer_step(args)[0]", main)
-        # a tool's end carries its id, name, outcome and time: never its result (a capture's screenshot is in it)
+        # a tool's end carries its id, name, outcome and time: never its result (a capture's screenshot is in it); the
+        # one more part, `**step_error(tool, p)`, is rule 57's failed-step text, which a computer step never carries
         ends = [c for c in ast.walk(self.fns["_main_event"]) if isinstance(c, ast.Call) and ast.unparse(c.func) == "out"
                 and c.args and isinstance(c.args[0], ast.Constant) and c.args[0].value == "tool.end"]
         self.assertEqual(len(ends), 1)
-        self.assertEqual({k.arg for k in ends[0].keywords}, {"tool_id", "name", "ok", "ms"})
+        self.assertEqual({k.arg for k in ends[0].keywords}, {"tool_id", "name", "ok", "ms", None})
+        self.assertEqual([ast.unparse(k.value) for k in ends[0].keywords if k.arg is None], ["step_error(tool, p)"])
+        self.assertIn("browser_quiet(tool) or tool == COMPUTER_TOOL", ast.unparse(self.fns["step_error"]))
         # a read-only session view drops what was typed and the whole result (a screenshot, the screen's field text)
         self.assertIn("shown, res = (computer_args(shown), '')", ast.unparse(self.fns["hermes_read"]))
         # a subagent's computer_use step carries no line: Hermes' fallback preview of it is the typed text
@@ -4069,6 +4460,77 @@ class ComputerUseThroughHermesOwnCommands(unittest.TestCase):
         page = (UI_SRC / "chat" / "activity" / "computerSteps.ts").read_text(encoding="utf-8")
         for bad in (".text", ".value", ".keys", "args"):
             self.assertNotIn(bad, page, bad)
+
+
+class FailedStepErrors(unittest.TestCase):
+    """Rule 57: a failed step's `tool.end` carries the masked, clipped end of the result Hermes' own `tool.complete`
+    gave the bridge, nothing for a step that succeeded or a browser or computer step; a peer's is checked again here;
+    the page draws it as elements and keeps it in memory only."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def _const(self, name: str):
+        node = next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(getattr(t, "id", "") == name for t in n.targets))
+        return ast.literal_eval(node)
+
+    def test_the_caps_are_the_documented_ones(self) -> None:
+        self.assertEqual((self._const("STEP_ERROR_LINES"), self._const("STEP_ERROR_BYTES"), self._const("STEP_ERROR_SCAN")),
+                         (400, 16384, 65536))
+
+    def test_only_a_failed_step_that_is_no_browser_or_computer_step_carries_its_result(self) -> None:
+        body = self._body("step_error")
+        self.assertTrue(body.startswith("if not p.get('is_error') or browser_quiet(tool) or tool == COMPUTER_TOOL:\n"
+                                        "    return {}"), body)
+        # the text comes from the event's own `result`, nothing else is read for it
+        self.assertIn("raw = _step_error_text(p.get('result'))", body)
+        self.assertNotIn("await", body)
+        # masked before it is clipped, with every other escape removed, as the text without its colour codes (and
+        # then sent without them when anything was masked); the session view's step text is masked the same way
+        self.assertIn("_step_error_mask(", self._body("step_error_clip"))
+        self.assertIn("mask_coloured(kept)", self._body("_step_error_mask"))
+        coloured = self._body("mask_coloured")
+        self.assertIn("plain = _PAGE_CTRL.sub('', _ANY_ESC.sub('', text))", coloured)
+        self.assertIn("return masked if masked != plain else mask_secrets(text)", coloured)
+        self.assertIn("mask_coloured(", self._body("_ns_clip"))
+        # the scan window counts bytes and starts at a character
+        self.assertIn("raw[-STEP_ERROR_SCAN:].decode('utf-8', 'ignore')", self._body("step_error_clip"))
+        # the one producer is the chat event handler's `tool.end`; a peer's goes through peer_step_end
+        callers = sorted(n for n, f in self.fns.items() if n != "step_error"
+                         and any(isinstance(c, ast.Name) and c.id == "step_error" for c in ast.walk(f)))
+        self.assertEqual(callers, ["_main_event"])
+        self.assertIn("**step_error(tool, p))", self._body("_main_event"))
+        self.assertIn("fields = peer_step_end(fields)", self.src)
+        peer = self._body("peer_step_end")
+        self.assertIn("(not browser_quiet(tool)) and (tool != COMPUTER_TOOL)", peer)
+        self.assertIn("step_error_clip(err)", peer)
+
+    def test_the_page_keeps_the_text_of_the_newest_20_failed_steps_of_a_chat(self) -> None:
+        store = (UI_SRC / "state" / "store.ts").read_text(encoding="utf-8")
+        self.assertIn("export const ERRORS_KEPT = 20;", store)
+        self.assertIn("return err.error ? keptErrors(next) : next;", store)
+
+    def test_copy_writes_the_whole_text_also_what_a_fold_hides(self) -> None:
+        step = (UI_SRC / "chat" / "activity" / "StepText.tsx").read_text(encoding="utf-8")
+        # every parsed span, not the folded `shown` ones; under Raw the text as it came
+        self.assertIn('const plain = () => parsed.spans.map((s) => s.text).join("");', step)
+        self.assertIn("text={() => (raw ? text : plain())}", step)
+
+    def test_the_page_draws_it_as_elements_and_keeps_it_in_memory(self) -> None:
+        act = UI_SRC / "chat" / "activity"
+        for f in (act / "StepText.tsx", act / "Activity.slot.tsx", UI_SRC / "lib" / "ansi.ts"):
+            text = f.read_text(encoding="utf-8")
+            self.assertNotIn("dangerouslySetInnerHTML", text, f)
+            self.assertNotIn("innerHTML", text, f)
+            self.assertNotIn("localStorage", text, f)
 
 
 class BrowserStepsAndTheirScreenshots(unittest.TestCase):
@@ -4165,10 +4627,11 @@ class BrowserStepsAndTheirScreenshots(unittest.TestCase):
         again = self._body("peer_shot")
         self.assertIn("raw = base64.b64decode(data, validate=True)", again)
         self.assertIn("if len(raw) > SHOT_MAX or mime is None:", again)
-        # a tool's end still carries its id, name, outcome and time; the capture goes in a `tool.shot` of its own
+        # a tool's end still carries its id, name, outcome and time (and rule 57's `**step_error`, none for a browser or
+        # computer step); the capture goes in a `tool.shot` of its own
         outs = {c.args[0].value: {k.arg for k in c.keywords} for c in ast.walk(self.fns["_main_event"])
                 if isinstance(c, ast.Call) and ast.unparse(c.func) == "out" and c.args and isinstance(c.args[0], ast.Constant)}
-        self.assertEqual(outs["tool.end"], {"tool_id", "name", "ok", "ms"})
+        self.assertEqual(outs["tool.end"], {"tool_id", "name", "ok", "ms", None})
         self.assertEqual(outs["tool.shot"], {"tool_id", None})  # `**shot`: read_step_shot's mime and data_base64
 
     def test_no_code_params_or_typed_text_on_any_path(self) -> None:
@@ -4244,6 +4707,47 @@ class DiskTrayAndKeepAwake(unittest.TestCase):
         self.assertIn("api.prevent_close()", tray)
         self.assertIn("OnClose::Hide", tray)
         self.assertIn("Item::Quit => app.exit(0)", tray)
+        # the quit's save and gate (session_end.rs): asked on every exit request, armed before the teardown starts
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("if session_end::exit_requested(handle, *code) {", lib)
+        exit_arm = lib.split("RunEvent::Exit = event {", 1)[1].split("shell.sessions.close_all();", 1)[0]
+        self.assertIn("session_end::exiting();", exit_arm)
+        end = (SHELL / "session_end.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn("pub const TTL: Duration = Duration::from_secs(120);", end)
+        self.assertIn("pub const OS_TTL: Duration = Duration::from_secs(30 * 60);", end)
+        self.assertIn("pub const SAVE_WAIT: Duration = Duration::from_secs(3);", end)
+        bridge = (SHELL / "bridge.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn("if g.held || g.ending {", bridge)
+
+    def test_the_window_frame_is_one_checked_file_only_the_shell_writes(self) -> None:
+        import json
+
+        state = (SHELL / "window_state.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertIn('home.join(".omher").join("window.json")', state)
+        self.assertIn("pub const MAX_FILE: u64 = 4096;", state)
+        self.assertIn("#[serde(deny_unknown_fields)]", state)
+        self.assertIn("symlink_metadata(&path)", state)
+        self.assertIn(".take(MAX_FILE + 1)", state)
+        self.assertIn("open.mode(0o600);", state)
+        self.assertIn("open.write(true).create_new(true);", state)
+        self.assertIn("std::fs::rename(&tmp, &path)", state)
+        # the only file write is that rename of its own temp file; it runs nothing and deletes nothing else
+        for bad in ("Command::new(", "remove_dir", "fs::write("):
+            self.assertNotIn(bad, state, bad)
+        # every removal is of its own temp file
+        self.assertEqual(state.count("std::fs::remove_file("), state.count("std::fs::remove_file(&tmp)"))
+        # no other shell module names the file
+        others = [p.name for p in SHELL.glob("*.rs") if p.name != "window_state.rs"
+                  and "window.json" in p.read_text(encoding="utf-8")]
+        self.assertEqual(others, [])
+        # the window is made by the shell from the saved frame, not by the config and moved afterwards
+        conf = json.loads(TAURI_CONF.read_text(encoding="utf-8"))
+        self.assertEqual([w.get("create") for w in conf["app"]["windows"]], [False])
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("window_state::make_main(app.handle(), user_home().ok())?;", lib)
+        # its close saves the frame before tray.rs hides the window
+        self.assertIn("window_state::window_event(window, event);\n            tray::window_event(window, event);", lib)
+        self.assertIn("RunEvent::ExitRequested { .. } | RunEvent::Exit = event {\n            window_state::flush(handle);", lib)
 
     def test_keep_awake_is_an_idle_sleep_assertion_released_on_quit(self) -> None:
         power = (SHELL / "power.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]

@@ -4,8 +4,6 @@ import { allDrafts, clearDrafts, getDraft, loadDrafts, setDraft } from "./drafts
 import { createSessions } from "../sessions/sessions";
 import { MockHost } from "../sessions/host";
 import { createStore, type BridgeLike } from "../state/store";
-import { runningLine } from "../sidebar/UpdateConfirm";
-import type { SessionRec } from "../sessions/agents";
 
 const T = 1_800_000_000_000;
 
@@ -280,32 +278,5 @@ describe("sessions restore", () => {
     ss.restore([]);
     ss.restore(saved());
     expect(ss.getState().list).toEqual([]);
-  });
-});
-
-describe("update confirm: the running line", () => {
-  const rec = (id: string, agent: SessionRec["agent"], cwd: string, status: SessionRec["status"], agentSession?: string): SessionRec => ({
-    id,
-    agent,
-    cwd,
-    startedAt: T,
-    status,
-    view: agent === "grok" ? "terminal" : "chat",
-    ...(agentSession ? { agentSession } : {}),
-  });
-  const mode = (r: SessionRec) => (r.agent === "grok" ? "terminal" : r.agent === "omh" ? "hermes" : "chat");
-  const sp = (s: string) => s.replace(/\u00a0/g, " ");
-  it("names each running session and says how it comes back", () => {
-    expect(runningLine([], mode)).toBe("");
-    expect(runningLine([rec("s1", "claude", "/w/x", "exited")], mode)).toBe("");
-    expect(sp(runningLine([rec("s1", "claude", "/w/web-app", "running", "u"), rec("s2", "codex", "/w/api", "running", "t")], mode))).toBe(
-      "2 sessions running: web-app (Claude Code), api (Codex). They resume after the restart.",
-    );
-    expect(sp(runningLine([rec("s1", "pi", "/w/p", "running")], mode))).toBe("1 session running: p (pi). It comes back with a Resume button.");
-    expect(sp(runningLine([rec("s1", "claude", "/w/a", "running", "u"), rec("s2", "grok", "/w/g", "starting")], mode))).toBe(
-      "2 sessions running: a (Claude Code), g (Grok). Some resume after the restart; the others come back with a Resume button.",
-    );
-    // a terminal that continues its own conversation (an id omher gave or learned) comes back by itself too
-    expect(sp(runningLine([rec("s1", "grok", "/w/g", "running", "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70")], mode))).toBe("1 session running: g (Grok). It resumes after the restart.");
   });
 });

@@ -4671,6 +4671,24 @@ def _claude_fold(s: dict, raw: bytes) -> None:
             s["notes"].setdefault(att["taskId"], {"state": state, "text": "", "ended": ts})
 
 
+def _claude_ended_tasks(o: dict) -> set[str]:
+    """The task ids and tool call ids a transcript line says ended: each `<task-notification>` block in its text (its
+    `task-id` and `tool-use-id`, with a status that ends the task) and a `task_status` attachment's `taskId`."""
+    att = o.get("attachment") if isinstance(o.get("attachment"), dict) else {}
+    msg = o.get("message") if isinstance(o.get("message"), dict) else {}
+    names: set[str] = set()
+    blob = "\n".join(_texts(msg.get("content")) + _texts(o.get("content")) + _texts(att.get("prompt")))
+    for block in _NOTE.findall(blob):
+        tags: dict[str, str] = {}
+        for k, v in _NOTE_TAG.findall(block):
+            tags.setdefault(k, v.strip())
+        if _NOTE_STATE.get(tags.get("status", "")):
+            names |= {tags.get("task-id", ""), tags.get("tool-use-id", "")}
+    if att.get("type") == "task_status" and _NOTE_STATE.get(str(att.get("status") or "")) and isinstance(att.get("taskId"), str):
+        names.add(att["taskId"])
+    return names - {""}
+
+
 _TOOLS_USED = re.compile(r"<tools-used-before-summary>.*?</tools-used-before-summary>", re.S)
 
 
@@ -5312,8 +5330,27 @@ def mask_secrets(text: str) -> str:
     return _SECRET_ASSIGNED.sub(lambda m: m.group(1) + "=" + SECRET_MASK, _SECRET.sub(SECRET_MASK, text))
 
 
+# any escape sequence (a colour code, a cursor move, a title, a link, a C1 CSI) and a lone ESC, as the page reads past
+# them (src/lib/ansi.ts): a string sequence ends at its terminator or the next ESC, and one with neither is only its
+# introducer, its text read on; an unfinished CSI goes as far as it was read; then the control characters it drops
+_ANY_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]?|\][^\x07\x1b]*(?:\x07|\x1b\\|(?=\x1b))|[PX^_][^\x1b]*(?:\x1b\\|(?=\x1b))"
+                      r"|[ -/]*[0-~])?|\x9b[0-?]*[ -/]*[@-~]?")
+_PAGE_CTRL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def mask_coloured(text: str) -> str:
+    """`mask_secrets` for text the page draws with its colour codes (rule 57's error, the session view's step input and
+    result): masked as the text without its escape sequences, so a code before or inside a token (`grep --color`'s
+    `\\x1b[01;31m\\x1b[K`) cannot hide it. When that masked anything, the masked plain text is what is sent, with no
+    codes at all; only text that needed no masking keeps its codes (masked once more as it came, for a token inside an
+    escape sequence itself)."""
+    plain = _PAGE_CTRL.sub("", _ANY_ESC.sub("", text))
+    masked = mask_secrets(plain)
+    return masked if masked != plain else mask_secrets(text)
+
+
 def _ns_clip(text, n: int = NS_CLIP) -> str:
-    s = mask_secrets(str(text or ""))
+    s = mask_coloured(str(text or ""))
     b = s.encode("utf-8")
     if len(b) <= n:
         return s
@@ -5328,6 +5365,14 @@ def _ns_args(raw) -> str:
         return _ns_clip(json.dumps(json.loads(raw), indent=2, ensure_ascii=False))
     except (TypeError, ValueError):
         return _ns_clip(raw)
+
+
+def _claude_fresh(path: Path) -> bool:
+    """A CLI transcript that moved within CLI_STALE: its session may still be at work."""
+    try:
+        return time.time() - path.stat().st_mtime <= CLI_STALE
+    except OSError:
+        return False
 
 
 def _ns_ok(result: str) -> bool:
@@ -5597,11 +5642,21 @@ class NodeSessions:
         """A transcript's chat items: what the person and the agent said, the agent's tool calls, and quiet status
         items (`interrupted`, `compacted`, `api_error`) for what happened to the session; nothing the harness wrote
         into a user turn shows as the person's words. Side-chain lines are skipped in a session's own transcript; a
-        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation."""
+        subagent's file (`…/subagents/agent-*.jsonl`) is all side chain, so there they are the conversation.
+
+        Work the agent left running in the background is counted too: a Bash call started with `run_in_background`
+        (its result names a `backgroundTaskId`) or an Agent call that launched in the background (`async_launched`, its
+        `agentId`) is one job until a `<task-notification>` (or a `task_status` attachment) that names its task id or
+        its tool call says it ended, counted once per task id. While any is left, the items end with one `background`
+        status item (`n` jobs): the view's line after the turn ("waiting on 2 background jobs"); once the transcript
+        has not moved for CLI_STALE it is a `background_quiet` item instead ("2 background jobs had not reported when
+        the session went quiet"), since a job whose notice never came is never known to have ended."""
         items: list[dict] = []
         calls: dict[str, dict] = {}
         info = {"model": "", "started": None, "ended": None, "cwd": ""}
         own = path.parent.name != "subagents"
+        # background jobs still out: each the ids that name it (its task or agent id, its tool call's id)
+        jobs: list[set[str]] = []
 
         def status(code: str, ts) -> None:  # an interrupt or a compaction shows once, however many lines say it
             last = items[-1] if items else {}
@@ -5628,6 +5683,9 @@ class NodeSessions:
                     continue
                 if not isinstance(o, dict) or (own and o.get("isSidechain") is True):
                     continue
+                if jobs and (b"<task-notification>" in raw or b'"task_status"' in raw):
+                    done = _claude_ended_tasks(o)
+                    jobs[:] = [j for j in jobs if not (j & done)]
                 if o.get("type") == "system":
                     ts = _iso_ts(o.get("timestamp"))
                     if o.get("subtype") == "compact_boundary":
@@ -5666,12 +5724,28 @@ class NodeSessions:
                         items.append(step)
                         calls[step["_id"]] = step
                     elif kind == "tool_result":
-                        step = calls.get(str(part.get("tool_use_id") or ""))
+                        tid = str(part.get("tool_use_id") or "")
+                        tur = o.get("toolUseResult") if isinstance(o.get("toolUseResult"), dict) else {}
+                        bg = tur.get("backgroundTaskId") if isinstance(tur.get("backgroundTaskId"), str) else (
+                            tur.get("agentId") if tur.get("status") == "async_launched" and isinstance(tur.get("agentId"), str) else None)
+                        if bg and part.get("is_error") is not True:
+                            # one job per task id: a line whose parts share its `toolUseResult` names it once
+                            same = next((j for j in jobs if bg in j), None)
+                            if same is None:
+                                jobs.append({bg, tid} - {""})
+                            elif tid:
+                                same.add(tid)
+                        step = calls.get(tid)
                         if step is not None:
                             res = part.get("content")
                             step["result"] = _ns_clip("\n".join(_texts(res)) if not isinstance(res, str) else res)
                             step["ok"] = part.get("is_error") is not True
                     # `thinking` / `redacted_thinking` parts are never read
+        if jobs and own:
+            # only while the transcript still moves; a session gone quiet says what never reported instead, since a
+            # job whose notice never came (the CLI was killed, a `--resume` copied the launch) never ends here
+            code = "background" if _claude_fresh(path) else "background_quiet"
+            items.append({"type": "status", "code": code, "n": len(jobs), "ts": info["ended"]})
         return items, info
 
     def claude_read(self, path: Path, ref: str, parent_name: str = "") -> dict:
@@ -5705,8 +5779,10 @@ class NodeSessions:
                     rel = f"{path.parent.name}/{path.stem}/{aid}"
                     out.append({"type": "child", "ref": f"claude-sub:{rel}", "kind": "claude", "goal": _one_line(goal, 200),
                                 "summary": _one_line(it["result"], 300), "state": "done" if it["result"] else "running"})
+        # background work still out keeps the view looking (it polls a running session) while the transcript moves
+        bg = bool(out) and out[-1].get("code") == "background"
         return _ns_finish("claude", out, ref=ref, model=info["model"], parent=parent_name, started=info["started"],
-                          ended=info["ended"], cwd=info["cwd"])
+                          ended=info["ended"], cwd=info["cwd"], state="running" if bg and _claude_fresh(path) else None)
 
     @staticmethod
     def _claude_head(path: Path) -> tuple[str, float | None]:
@@ -6585,6 +6661,121 @@ def peer_shot(fields: dict) -> dict | None:
     if len(raw) > SHOT_MAX or mime is None:
         return None
     return {"tool_id": tool_id, "mime": mime, "data_base64": data, **({"session": session} if session is not None else {})}
+
+
+# Why a step failed (rule 57). A failed step's `tool.end` carries the end of what Hermes' own `tool.complete` gave the
+# bridge for it: the gateway's `result` (gateway/run_turn_progress.py `_tool_complete_payload`: the result text, at most
+# Hermes' event cap, and `is_error`, the executor's verdict). Nothing is asked of Hermes for it. Only the last
+# STEP_ERROR_LINES lines and at most STEP_ERROR_BYTES bytes go to the page, masked by `mask_coloured` first; a step that
+# succeeded, a browser or computer step (rule 53: their results never leave the bridge) and a step whose result has no
+# text carry none. The page keeps it in memory with the step; omher writes it nowhere.
+STEP_ERROR_LINES = 400
+STEP_ERROR_BYTES = 16384
+# what is masked before the tail is cut: the last bytes of the result (cut at a character), from a line start, so a
+# token is never cut in two first; the lines right after that start that look like the later pieces of a token wrapped
+# over lines (at most STEP_ERROR_PIECES, the masker's own limit) go too, as their first piece was cut off
+STEP_ERROR_SCAN = 65536
+STEP_ERROR_PIECES = 4
+_STEP_ERROR_PIECE = re.compile(r"[ \t]?[A-Za-z0-9_-]+(?:[ \t][A-Za-z0-9_-]+)*[ \t]?")
+# the fields of a JSON result that say what went wrong, in the order they are shown: a denied approval's one human
+# sentence, a terminal command's own output, then the error (Hermes' truncated result keeps its text under `error`)
+_STEP_ERROR_KEYS = ("user_summary", "output", "stderr", "error", "message")
+_STEP_ERROR_CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1a\x1c-\x1f\x7f]")
+# a colour code (SGR) stays for the page to render; every other escape sequence (cursor moves, titles, links) goes
+_STEP_ERROR_SGR = re.compile(r"(\x1b\[[0-9;:]*m)")
+_STEP_ERROR_ESC = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|[ -/]*[0-~])")
+
+
+def _step_error_mask(text: str) -> str:
+    """The text with every escape sequence but a colour code and every control character but tab and newline removed,
+    then masked by `mask_coloured`: as plain text, sent without its colour codes when anything was masked."""
+    parts = _STEP_ERROR_SGR.split(text)
+    kept = "".join(part if i % 2 else _STEP_ERROR_CTRL.sub("", _STEP_ERROR_ESC.sub("", part)).replace("\x1b", "")
+                   for i, part in enumerate(parts))
+    return mask_coloured(kept)
+
+
+def _step_error_text(result) -> str:
+    """The text of a failed step's result: its known error fields when it is a JSON object, else the text itself."""
+    data = result
+    if isinstance(result, str):
+        try:
+            data = json.loads(result)
+        except ValueError:
+            return result
+    if isinstance(data, dict):
+        parts = []
+        for key in _STEP_ERROR_KEYS:
+            v = data.get(key)
+            if isinstance(v, dict):
+                v = v.get("message") if isinstance(v.get("message"), str) else json.dumps(v, ensure_ascii=False)
+            if isinstance(v, str) and v.strip() and v.strip() not in parts:
+                parts.append(v.strip())
+        if parts or any(k in data for k in _STEP_ERROR_KEYS):
+            return "\n".join(parts)
+        return result if isinstance(result, str) else json.dumps(data, ensure_ascii=False)
+    if isinstance(data, str):
+        return data
+    return result if isinstance(result, str) else ""
+
+
+def step_error_clip(text: str) -> tuple[str, bool]:
+    """The tail of a step's error text as the page gets it: carriage-return overwrites resolved as a terminal shows
+    them, every escape sequence but a colour code and every control character but tab and newline removed, masked over at
+    most the last STEP_ERROR_SCAN bytes, then the last STEP_ERROR_LINES lines within STEP_ERROR_BYTES bytes, cut only at
+    a line start. Returns (text, cut)."""
+    cut = False
+    raw = text.encode("utf-8")
+    if len(raw) > STEP_ERROR_SCAN:
+        text, cut = raw[-STEP_ERROR_SCAN:].decode("utf-8", "ignore"), True
+        rest = text.split("\n", 1)[1].split("\n") if "\n" in text else []
+        drop = 0
+        while drop < min(STEP_ERROR_PIECES, len(rest) - 1) and _STEP_ERROR_PIECE.fullmatch(
+                _ANY_ESC.sub("", rest[drop]).rsplit("\r", 1)[-1]):
+            drop += 1
+        text = "\n".join(rest[drop:])
+    lines = [ln.rsplit("\r", 1)[-1] for ln in text.replace("\r\n", "\n").split("\n")]
+    text = _step_error_mask("\n".join(lines)).strip("\n")
+    lines = text.split("\n")
+    if len(lines) > STEP_ERROR_LINES:
+        lines, cut = lines[-STEP_ERROR_LINES:], True
+    kept: list[str] = []
+    size = 0
+    for ln in reversed(lines):
+        size += len(ln.encode("utf-8")) + (1 if kept else 0)
+        if size > STEP_ERROR_BYTES:
+            cut = True
+            break
+        kept.append(ln)
+    return "\n".join(reversed(kept)).strip("\n"), cut
+
+
+def step_error(tool: str, p: dict) -> dict:
+    """The `error` (and `error_cut`) fields of a failed step's `tool.end`, from its `tool.complete` payload `p`; empty
+    for a step that succeeded, a browser or computer step, or a result with no text."""
+    if not p.get("is_error") or browser_quiet(tool) or tool == COMPUTER_TOOL:
+        return {}
+    raw = _step_error_text(p.get("result"))
+    if not isinstance(raw, str) or not raw.strip():
+        return {}
+    text, cut = step_error_clip(raw)
+    if not text.strip():
+        return {}
+    return {"error": text, **({"error_cut": True} if cut else {})}
+
+
+def peer_step_end(fields: dict) -> dict:
+    """A `tool.end` another computer's bridge sent (rule 31's link): its error text only on a failed step, as text,
+    clipped and masked again here under the same caps."""
+    out = {k: v for k, v in fields.items() if k not in ("error", "error_cut")}
+    err, tool = fields.get("error"), str(fields.get("name") or "")
+    if fields.get("ok") is False and isinstance(err, str) and err.strip() and not browser_quiet(tool) and tool != COMPUTER_TOOL:
+        text, cut = step_error_clip(err)
+        if text.strip():
+            out["error"] = text
+            if cut or fields.get("error_cut") is True:
+                out["error_cut"] = True
+    return out
 
 
 def tool_detail(tool: str, args: dict, context: str, n: int = 160) -> str:
@@ -7522,6 +7713,10 @@ def term_link_block(lid: str, status: dict | None) -> str:
         v = _one_line(status.get(key) or "", 120)
         if v:
             parts.append(f"{label} {v}")
+    # what a waiting terminal waits for, when its CLI says: only one of the two words omher writes
+    wait = status.get("wait")
+    if status.get("state") == "waiting" and wait in ("permission", "question"):
+        parts[-1] += f" for {'an approval' if wait == 'permission' else 'an answer'}"
     last = _one_line(status.get("last_line") or "", 200)
     if last:
         parts.append(f"last line: {last}")
@@ -8469,9 +8664,11 @@ class Bridge:
             dur = p.get("duration_s")
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
-            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it
+            # the step's end first: the screenshot is extra, and the end never waits on it or is lost to it; a failed
+            # step's end carries the clipped, masked end of its result (rule 57)
             await out("tool.end", tool_id=tool_id, name=tool,
-                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0)
+                      ok=not p.get("is_error"), ms=int(round(dur * 1000)) if isinstance(dur, (int, float)) else 0,
+                      **step_error(tool, p))
             # rule 53: the capture Hermes names is read now, within this event, so before the next frame (and before the
             # turn's end) and before a later capture is likely to overwrite it; the path comes only from this event
             if tool in SHOT_TOOLS and isinstance(p.get("image_path"), str) and not p.get("is_error"):
@@ -10858,6 +11055,8 @@ class Bridge:
             fields = peer_shot(fields)
             if fields is None:
                 return
+        elif event == "tool.end":  # rule 57: a failed step's error text, clipped and masked again here
+            fields = peer_step_end(fields)
         await self.emit(event, f"{link.peer}:{bot}", **fields)
 
     async def _peer_turns_end(self, link: PeerLink, reason: str) -> None:

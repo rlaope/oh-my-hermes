@@ -123,6 +123,68 @@ fn real_path(p: &str) -> Option<String> {
     std::fs::canonicalize(p).ok().map(|r| r.to_string_lossy().into_owned())
 }
 
+/// Shells by program name: a process that runs one of these is a shell, from whatever folder (`exec zsh` after a
+/// Homebrew install, `exec bash`). Each gives a command it runs its own foreground process group (job control), which
+/// is how its prompt is told from what it runs; elvish has none, so it counts only as the program a session started.
+pub const SHELL_NAMES: [&str; 11] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "pwsh", "xonsh"];
+
+/// The shell a session started: its real path, and the name it was started by (`argv[0]`'s file name as spawned, which
+/// a multi-call program such as busybox goes by).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellProgram {
+    pub path: std::path::PathBuf,
+    pub name: String,
+}
+
+/// Whether `arg` tells a shell to run a command rather than read its prompt: `-c`, or a cluster of up to 8 short flags
+/// of either case with a lower-case `c` in it (`-lc`, `-ic`, `-Cc`; bash's `-C` alone is noclobber), a long option
+/// that starts with `--command` (`--command`, fish's `--command=…`, nu's `--commands`), or PowerShell's `-Command`,
+/// `-EncodedCommand` and `-File`.
+fn runs_a_command(arg: &str) -> bool {
+    if let Some(long) = arg.strip_prefix("--") {
+        return long.starts_with("command");
+    }
+    let Some(flags) = arg.strip_prefix('-') else { return false };
+    let cluster = (1..=8).contains(&flags.len()) && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains('c');
+    cluster || ["command", "encodedcommand", "file"].iter().any(|w| flags.eq_ignore_ascii_case(w))
+}
+
+/// Whether `name` (a program's file name, or a login shell's `argv[0]` with its leading `-`) names a shell.
+pub fn shell_by_name(name: &str) -> bool {
+    let n = stem(name.strip_prefix('-').unwrap_or(name));
+    SHELL_NAMES.iter().any(|s| s.eq_ignore_ascii_case(n))
+}
+
+/// Whether a process that runs `exe` with command line `argv` is a shell's prompt: the program it runs (the script an
+/// interpreter runs, by its real path through `real`, else `exe`; the ` (deleted)` Linux adds to a file an update
+/// replaced taken off) is a shell by name, or `shell.path`, the program the session started, while `argv[0]` (its
+/// leading `-` taken off) names that program as it was started or a shell (busybox found by its path runs whichever
+/// program `argv[0]` names: `vi` is no shell). A shell told to run a command (`-c`, `-lc`: [`runs_a_command`]) or
+/// given a script is not at its prompt: any argument after the program (after the script, for an interpreter that runs
+/// one) that is no option is taken for a script, whichever shell it is (`fish x.fish`, `tcsh x.csh`, `nu x.nu`), so an
+/// option's value (`zsh -o vi`) reads as one too and fails closed.
+pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str], shell: &ShellProgram, real: R) -> bool {
+    if argv.iter().skip(1).any(|a| runs_a_command(a)) {
+        return false;
+    }
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+    let (program, rest) = match script_of(exe, argv) {
+        Some(script) => {
+            let after = argv.iter().skip(1).position(|a| *a == script).map_or(argv.len(), |i| i + 2);
+            (real(script).unwrap_or_else(|| script.to_string()), &argv[after.min(argv.len())..])
+        }
+        None => (exe.to_string(), argv.get(1..).unwrap_or(&[])),
+    };
+    if rest.iter().any(|a| !a.starts_with('-')) {
+        return false;
+    }
+    if shell_by_name(file_name(&program)) {
+        return true;
+    }
+    let arg0 = argv.first().map(|a| file_name(a.strip_prefix('-').unwrap_or(a)));
+    Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reading a process (no shelling out; buffers kept between ticks)
 // ---------------------------------------------------------------------------------------------
@@ -135,6 +197,17 @@ pub struct Probe {
     exe: Vec<u8>,
     args: Vec<u8>,
     last: Option<&'static str>,
+    /// unix: `args` is the command line read for `pid`; false when it was not read (a program that is no interpreter,
+    /// unless `argv_always`) or the read failed
+    #[cfg(unix)]
+    argv_ok: bool,
+    /// unix: read the command line of whatever program is in front, not only an interpreter's (a shell session, to
+    /// tell its prompt from a command it was told to run: [`Probe::other`])
+    #[cfg(unix)]
+    pub argv_always: bool,
+    /// Windows: the last look found a child process under the session's program ([`Probe::other`])
+    #[cfg(windows)]
+    child: bool,
     #[cfg(unix)]
     scratch: Vec<u8>,
     #[cfg(unix)]
@@ -200,17 +273,19 @@ impl Probe {
         let exe_str = String::from_utf8_lossy(exe);
         let interp = is_interpreter(stem(file_name(&exe_str)));
         // an interpreter's command line can change under the same pid and program (`sh -c '…; exec ./claude'`): read
-        // again while it is new, then every few seconds ([`ArgvClock`]); otherwise the one kept stands
-        let args_ok = if !interp {
+        // again while it is new, then every few seconds ([`ArgvClock`]); otherwise the one kept stands. A shell
+        // session's probe reads any program's this way.
+        let args_ok = if !interp && !self.argv_always {
             self.scratch.clear();
-            true
+            false
         } else if self.argv.due(pid, parent_pid(pid), self.pid == pid && self.exe == exe, now) {
             read(pid, &mut self.scratch)
         } else {
             self.scratch.clone_from(&self.args);
-            true
+            self.argv_ok
         };
         if self.pid == pid && self.exe == exe && self.args == self.scratch {
+            self.argv_ok = args_ok;
             return self.last;
         }
         let agent = if interp && args_ok {
@@ -224,6 +299,7 @@ impl Probe {
         self.exe.clear();
         self.exe.extend_from_slice(exe);
         std::mem::swap(&mut self.args, &mut self.scratch);
+        self.argv_ok = args_ok;
         self.last = agent;
         agent
     }
@@ -329,9 +405,64 @@ fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
 impl Probe {
     pub fn agent(&mut self, root: u32) -> Option<&'static str> {
         let _ = (&self.exe, &self.args, self.pid);
-        self.last = win::agent_under(root);
+        (self.last, self.child) = win::look(root);
         self.last
     }
+
+    /// Whether a program other than the session's own runs in front of it, as the last [`Probe::agent`] found it: the
+    /// session's program has a child process (Windows has no foreground process group; a shell's command is its child,
+    /// and no program replaces a process there as `exec` does, so `shell` is not needed).
+    pub fn other(&self, _fg: Option<u32>, _own: Option<u32>, _shell: Option<&ShellProgram>) -> Option<bool> {
+        Some(self.child)
+    }
+}
+
+#[cfg(unix)]
+impl Probe {
+    /// Whether a program other than the session's own runs in front of it: the terminal's foreground process group
+    /// leader `fg` is not the session's program `own` (a shell with job control, as every interactive one is, gives
+    /// each command its own group and hands it the terminal). For a shell session (`shell`: the program it started)
+    /// also when the leader is the shell's own process but is not at a shell's prompt now: `exec ssh host`, `exec tmux
+    /// attach` or `exec psql` keep the shell's pid and its group, and `exec sh -c '…; …'` runs its commands in its own
+    /// group ([`is_shell_process`], over what the last [`Probe::agent`] of `fg` read with `argv_always` set: its
+    /// executable and its command line, nothing more). A shell with job control turned off (`set +m`) runs commands
+    /// in its own group too and is not told from its prompt. `None`: it cannot be told (a shell session whose
+    /// foreground, own pid, program or command line could not be read), never "the shell alone".
+    pub fn other(&self, fg: Option<u32>, own: Option<u32>, shell: Option<&ShellProgram>) -> Option<bool> {
+        let (Some(f), Some(o)) = (fg, own) else { return if shell.is_some() { None } else { Some(false) } };
+        if f != o {
+            return Some(true);
+        }
+        let Some(shell) = shell else { return Some(false) };
+        if self.pid != f || !self.argv_ok {
+            return None;
+        }
+        let exe = String::from_utf8_lossy(&self.exe);
+        let argv: Vec<String> = self.args.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        Some(!is_shell_process(&exe, &argv, shell, real_path))
+    }
+}
+
+/// Whether `root` (a session's program) has a child process now, by `all` ((pid, parent) pairs) and `image` (a
+/// process's image path and creation time): a command its shell runs. A console host (`conhost.exe`,
+/// `OpenConsole.exe`) is no command, and a process created before `root` is no child of it (its own parent ended and
+/// the pid went to `root`, as Windows reuses pids). One whose image cannot be read (another user's, an elevated one)
+/// counts: it runs all the same.
+#[cfg(any(windows, test))]
+fn has_child(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(String, u64)>) -> bool {
+    let born = image(root).map(|(_, t)| t);
+    all.iter().any(|&(pid, parent)| {
+        parent == root
+            && pid != root
+            && match image(pid) {
+                Some((path, t)) => {
+                    let name = stem(file_name(&path)).to_ascii_lowercase();
+                    name != "conhost" && name != "openconsole" && born.is_none_or(|b| t >= b)
+                }
+                None => true,
+            }
+    })
 }
 
 /// The agent a terminal runs, from its process tree: `root` (the session's program, itself included) and every
@@ -447,8 +578,10 @@ mod win {
         }
     }
 
-    pub(super) fn agent_under(root: u32) -> Option<&'static str> {
-        super::outermost_agent(root, &processes(), image)
+    /// The agent under `root` and whether `root` has a child, from one look at the process table.
+    pub(super) fn look(root: u32) -> (Option<&'static str>, bool) {
+        let all = processes();
+        (super::outermost_agent(root, &all, image), super::has_child(root, &all, image))
     }
 }
 
@@ -494,6 +627,29 @@ pub fn codex_conversation(fg: u32, home: &Path) -> Option<String> {
 #[cfg(windows)]
 pub fn codex_conversation(_fg: u32, _home: &Path) -> Option<String> {
     None
+}
+
+/// `fg` and the processes under it, nearest first (breadth first, at most [`TREE_MAX`]): where a terminal's Claude
+/// Code may be, for matching it to Claude Code's own list of its sessions (agent_state.rs). Windows lists no children
+/// here: only `fg` (the session's own program).
+#[cfg(unix)]
+pub fn tree(fg: u32) -> Vec<u32> {
+    let mut tree = vec![fg];
+    let mut i = 0;
+    while i < tree.len() && tree.len() < TREE_MAX {
+        for c in children(tree[i]) {
+            if tree.len() < TREE_MAX && !tree.contains(&c) {
+                tree.push(c);
+            }
+        }
+        i += 1;
+    }
+    tree
+}
+
+#[cfg(windows)]
+pub fn tree(fg: u32) -> Vec<u32> {
+    vec![fg]
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -873,6 +1029,178 @@ mod tests {
         for e in &ACP_LIST {
             assert_eq!(agent_for_exe(e.agent.program), Some(e.agent.id), "{}", e.agent.id);
         }
+    }
+
+    /// Whether the Windows probe finds a command under `root` in a fake process tree: (pid, parent, image, time).
+    fn child(root: u32, procs: &[(u32, u32, &str, u64)]) -> bool {
+        let all: Vec<(u32, u32)> = procs.iter().map(|(p, parent, _, _)| (*p, *parent)).collect();
+        has_child(root, &all, |pid| procs.iter().find(|(p, ..)| *p == pid).filter(|(_, _, exe, _)| !exe.is_empty()).map(|(_, _, exe, t)| (exe.to_string(), *t)))
+    }
+
+    #[test]
+    fn a_command_under_the_shell_is_another_program_in_front() {
+        const CARGO: &str = "C:\\Users\\me\\.cargo\\bin\\cargo.exe";
+        const CONHOST: &str = "C:\\Windows\\System32\\conhost.exe";
+        // the shell at its prompt: nothing under it, or only its console host
+        assert!(!child(10, &[(10, 1, CMD, 100)]));
+        assert!(!child(10, &[(10, 1, CMD, 100), (11, 10, CONHOST, 101)]));
+        // a build it runs
+        assert!(child(10, &[(10, 1, CMD, 100), (12, 10, CARGO, 105)]));
+        // a process older than the shell whose parent pid is the shell's reused one is not its child
+        assert!(!child(10, &[(10, 1, CMD, 100), (13, 10, CARGO, 50)]));
+        // one whose image cannot be read runs all the same
+        assert!(child(10, &[(10, 1, CMD, 100), (14, 10, "", 0)]));
+        // a grandchild alone is not looked for: its parent is the child
+        assert!(!child(10, &[(10, 1, CMD, 100), (15, 99, CARGO, 105)]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_another_program_is_a_foreground_leader_that_is_not_the_session_program() {
+        let p = Probe::default();
+        assert_eq!(p.other(Some(40), Some(40), None), Some(false));
+        assert_eq!(p.other(Some(41), Some(40), None), Some(true));
+        assert_eq!(p.other(None, Some(40), None), Some(false));
+        assert_eq!(p.other(Some(41), None, None), Some(false));
+        // a shell session: another group leader is another program; its own process not read (or unreadable), or no
+        // foreground at all, cannot be told, never "the shell alone"
+        let zsh = sp("/bin/zsh", "zsh");
+        let zsh = Some(&zsh);
+        assert_eq!(p.other(Some(41), Some(40), zsh), Some(true));
+        assert_eq!(p.other(Some(40), Some(40), zsh), None);
+        assert_eq!(p.other(None, Some(40), zsh), None);
+        assert_eq!(p.other(Some(40), None, zsh), None);
+    }
+
+    /// The shell a session started, as [`ShellProgram`] records it.
+    fn sp(path: &str, name: &str) -> ShellProgram {
+        ShellProgram { path: path.into(), name: name.into() }
+    }
+
+    /// The shell itself in front, told by what its process runs (confirm review N1): the program omher started, or a
+    /// shell by name, plain or as a login shell (`-zsh`); `exec zsh` and `exec bash` are still a shell; `exec ssh`,
+    /// `exec tmux`, `exec psql`, `exec python` and a script a shell runs are not.
+    #[test]
+    fn a_shell_is_known_by_its_program_or_a_shell_name_and_nothing_else_is() {
+        let zsh = &sp("/bin/zsh", "zsh");
+        let none = |_: &str| None;
+        assert!(is_shell_process("/bin/zsh", &["/bin/zsh", "-l"], zsh, none));
+        assert!(is_shell_process("/bin/zsh", &["-zsh"], zsh, none));
+        assert!(is_shell_process("/opt/homebrew/Cellar/zsh/5.9/bin/zsh", &["zsh"], &sp("/bin/bash", "bash"), none));
+        assert!(is_shell_process("/usr/bin/bash", &["bash", "--login", "-i"], zsh, none));
+        for name in SHELL_NAMES {
+            assert!(shell_by_name(name), "{name}");
+            assert!(shell_by_name(&format!("-{name}")), "{name}");
+        }
+        assert!(shell_by_name("pwsh.exe") && shell_by_name("BASH"));
+        assert!(!shell_by_name("shasum") && !shell_by_name("bashful") && !shell_by_name("-") && !shell_by_name(""));
+        // Linux: a shell whose file an update replaced
+        assert!(is_shell_process("/usr/bin/zsh (deleted)", &["-zsh"], &sp("/usr/bin/zsh", "zsh"), none));
+        // the program omher started, by its real path, whatever its name (a shell under a name of the person's)
+        let mine = &sp("/opt/tools/myshell", "myshell");
+        assert!(is_shell_process("/opt/tools/myshell", &["/opt/tools/myshell", "-l"], mine, none));
+        assert!(is_shell_process("/opt/tools/myshell", &["-myshell"], mine, none));
+        // an interpreted shell is its script: xonsh under python, by name or by the script's real path
+        assert!(is_shell_process("/usr/bin/python3.12", &["python3", "/home/u/.local/bin/xonsh", "--login"], &sp("/opt/x", "x"), none));
+        assert!(is_shell_process("/usr/bin/python3.12", &["python3", "/usr/local/bin/xsh"], &sp("/opt/xonsh/xsh", "python3"), |s| (s == "/usr/local/bin/xsh").then(|| "/opt/xonsh/xsh".to_string())));
+        // what `exec` can put in the shell's place that is no shell
+        for (exe, argv) in [
+            ("/usr/bin/ssh", vec!["ssh", "host"]),
+            ("/opt/homebrew/bin/tmux", vec!["tmux", "attach"]),
+            ("/usr/bin/psql", vec!["psql"]),
+            ("/usr/bin/python3", vec!["python3"]),
+            ("/usr/local/bin/claude", vec!["claude"]),
+        ] {
+            assert!(!is_shell_process(exe, &argv, zsh, none), "{exe}");
+        }
+        // a shell running a script runs that script, not its prompt
+        assert!(!is_shell_process("/bin/bash", &["bash", "./repl.sh"], &sp("/bin/bash", "bash"), none));
+    }
+
+    /// A shell told to run a command is not at its prompt, and a multi-call program found by the recorded path runs
+    /// whichever program its argv[0] names (second pass A1).
+    #[test]
+    fn a_shell_running_a_command_or_busybox_running_another_program_is_not_the_shell() {
+        let none = |_: &str| None;
+        let zsh = &sp("/bin/zsh", "zsh");
+        for argv in [vec!["sh", "-c", "ssh host; echo bye"], vec!["bash", "-lc", "psql; :"], vec!["zsh", "-ic", "x; y"], vec!["fish", "--command", "ssh h"], vec!["pwsh", "-Command", "ssh h"], vec!["pwsh", "-File", "x.ps1"]] {
+            let exe = format!("/bin/{}", argv[0]);
+            assert!(!is_shell_process(&exe, &argv, zsh, none), "{argv:?}");
+        }
+        // what a login or interactive shell is started with is no command
+        for flag in ["-l", "-i", "--login", "-li", "-o", "-NoLogo", "-f"] {
+            assert!(!runs_a_command(flag), "{flag}");
+        }
+        // busybox, the program the session started (as `sh`), runs whichever program argv[0] names
+        let busybox = &sp("/bin/busybox", "sh");
+        assert!(!is_shell_process("/bin/busybox", &["vi", "notes.txt"], busybox, none));
+        assert!(!is_shell_process("/bin/busybox", &[], busybox, none), "no argv[0]: not told to be the shell");
+        assert!(is_shell_process("/bin/busybox", &["-sh"], busybox, none));
+        assert!(is_shell_process("/bin/busybox", &["/bin/sh", "-l"], busybox, none));
+        // elvish has no job control: never a shell by name (a session that started it still has it by its path)
+        assert!(!SHELL_NAMES.contains(&"elvish"));
+        assert!(is_shell_process("/opt/elvish", &["/opt/elvish"], &sp("/opt/elvish", "elvish"), none));
+        assert!(!is_shell_process("/opt/elvish", &["elvish"], zsh, none));
+    }
+
+    /// Every form a shell is told to run a command in, and a script given to any shell, is not its prompt; what a login
+    /// or interactive shell is started with still is (final check of A1).
+    #[test]
+    fn every_command_form_and_a_script_for_any_shell_is_not_the_prompt() {
+        let none = |_: &str| None;
+        let zsh = &sp("/bin/zsh", "zsh");
+        for argv in [
+            vec!["fish", "--command=ssh host; echo"],
+            vec!["fish", "--command", "ssh host"],
+            vec!["nu", "--commands", "ls"],
+            vec!["bash", "-Cc", "ssh host; echo"],
+            vec!["zsh", "-Fc", "ssh host; echo"],
+            vec!["bash", "-xvliemc", "ssh host; echo"],
+        ] {
+            assert!(!is_shell_process(&format!("/bin/{}", argv[0]), &argv, zsh, none), "{argv:?}");
+        }
+        for flag in ["-l", "-i", "--login", "-li", "-C", "-NoLogo", "-f", "-NoProfile", "-Interactive", "--commandline-off"] {
+            let command = flag.starts_with("--command");
+            assert_eq!(runs_a_command(flag), command, "{flag}");
+            if !command {
+                assert!(is_shell_process("/bin/zsh", &["zsh", flag], zsh, none), "{flag}");
+            }
+        }
+        // a script given to a shell that is no interpreter here, by name or by the recorded path
+        for (exe, argv) in [("/bin/fish", vec!["fish", "x.fish"]), ("/bin/tcsh", vec!["tcsh", "x.csh"]), ("/usr/bin/nu", vec!["nu", "x.nu"]), ("/opt/xonsh", vec!["xonsh", "x.xsh"])] {
+            assert!(!is_shell_process(exe, &argv, zsh, none), "{argv:?}");
+        }
+        let mine = &sp("/opt/tools/myshell", "myshell");
+        assert!(!is_shell_process("/opt/tools/myshell", &["myshell", "job.sh"], mine, none));
+        assert!(!is_shell_process("/usr/bin/python3", &["python3", "/home/u/.local/bin/xonsh", "x.xsh"], zsh, none));
+        assert!(is_shell_process("/usr/bin/python3", &["python3", "/home/u/.local/bin/xonsh", "--login"], zsh, none));
+        // an option's value reads as a script: it fails closed, which omher's own `[$SHELL, -l]` never meets
+        assert!(!is_shell_process("/bin/zsh", &["zsh", "-o", "vi"], zsh, none));
+        assert!(is_shell_process("/bin/tcsh", &["-tcsh"], zsh, none));
+    }
+
+    /// The probe tells this process (a test binary) from a shell, and a process it could not read cannot be told.
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_tells_the_shell_from_what_runs_in_its_process() {
+        let me = std::process::id();
+        let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+        let mine = ShellProgram { path: exe.clone(), name: file_name(&std::env::args().next().unwrap()).to_string() };
+        // without its command line it cannot be told
+        let mut p = Probe::default();
+        let _ = p.agent(me);
+        assert_eq!(p.other(Some(me), Some(me), Some(&mine)), None);
+        let mut p = Probe { argv_always: true, ..Probe::default() };
+        let _ = p.agent(me);
+        assert_eq!(p.other(Some(me), Some(me), Some(&sp("/bin/zsh", "zsh"))), Some(true));
+        // the recorded program, at its "prompt" only while the runner gave it no argument that is no option (a test
+        // filter reads as a script): the probe read its real command line
+        let at_prompt = std::env::args().skip(1).all(|a| a.starts_with('-'));
+        assert_eq!(p.other(Some(me), Some(me), Some(&mine)), Some(!at_prompt));
+        // a pid nobody has: its program cannot be read
+        let mut q = Probe { argv_always: true, ..Probe::default() };
+        let _ = q.agent(0x7fff_fff0);
+        assert_eq!(q.other(Some(0x7fff_fff0), Some(0x7fff_fff0), Some(&mine)), None);
     }
 
     /// The Windows probe's choice over a fake process tree: (pid, parent, image, creation time).

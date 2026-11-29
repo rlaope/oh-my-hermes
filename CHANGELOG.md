@@ -4,6 +4,129 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a terminal agent's row says what it is really doing.** A TERMINALS row running Claude Code or Codex used
+  to read "working" while output flowed and "waiting" otherwise, and after a bell omher could not tell a finished turn
+  from a question. Now the row, its split card cell, its collapsed folder, the session header and Needs you follow
+  the CLI's own words: Claude Code's list of its sessions (`claude agents --json`, read-only, at most once per Claude
+  home every 4 s and less often while a row stays quiet, only while such a row runs; one that hangs is stopped with
+  everything it started after 3 s and never holds up the other rows) and the end of the conversation file the row
+  holds (read only when it changed). The row is working (the spinner), waiting for an approval or an answer (the amber needs-you mark, and the
+  wait joins Needs you even when the dialog cannot be read off the screen), done (the quiet green check), limited
+  ("Limited until Nov 30 at 5pm" on its second line, the reset time kept), signed out ("Signed out: sign in again")
+  or stopped on an error (the CLI's own words). The screen's dialogs still decide where the CLI says nothing, and
+  output that means work can still show it working; for 4 s after Enter the turn counts as started, a turn with no
+  sign of life for 6 s counts as over, and "done" waits 5 s. Notifications: a wait only the CLI's words reveal rings
+  once, as a dialog does; a finished turn, a limit, a lost login, an error and a retry ring nothing new. The update
+  prompt names a row waiting on a dialog as waiting. The status file bots read keeps its states and says what a
+  waiting terminal waits for (`permission` or `question`, never the command). A Claude Code or Codex row's model,
+  read from its conversation, is kept with the session so the account switch's model-scoped limits count TERMINALS
+  sessions too. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rules 34 and 58;
+  `apps/omher/src-tauri/src/agent_state.rs`, `apps/omher/src/sessions/agentState.ts`)
+
+- **omher: search in Settings.** A field at the top of the Settings list finds pages and the settings on them (a
+  Terminal font row, Notifications, a bot's Persona, a keyboard shortcut) by their names and by extra words in your
+  language and in English ("dark mode", "글꼴", "clipboard"). Spaces and letter case do not matter, so "다크 모드" and
+  "다크모드" find the same row. While it holds a query its results replace the list, best match first: the exact name,
+  then names that start with or hold the query, then matches through the page name, then through the extra words.
+  Arrow keys move through them and Enter opens one, which scrolls to its row and lights it for a moment; Escape
+  clears the field; ⌘F (Ctrl+F) jumps to it while Settings is in use, never from a terminal or the chat. Only rows
+  this computer shows are offered (Option as Meta on macOS only, Change server in server mode only). The Bots page
+  keeps its own filter. Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/src/settings/search.ts`)
+
+- **omher: the window opens where and how big it was left.** omher remembers the main window's position, size and
+  whether it was maximised (and full screen, on Windows and Linux) and opens that way next time, made at that spot
+  rather than opened at the default and moved, so a size meant for a large display is not cut to the built-in one
+  (on Windows with displays at different scales it is made hidden on the saved display and moved into place first).
+  The spot is used only when the window's centre is on a display that is connected now; otherwise the size is kept,
+  fitted to the main display, and the window is centred there. Sizes are kept in logical pixels, so moving between a
+  Retina and a non-Retina display neither shrinks nor grows the window. It is saved half a second after a move or
+  resize ends and when the window closes, hides or omher quits; a minimised window is not saved, and a maximised one
+  un-maximises to the frame it had before. On Wayland the compositor places the window and only its size is kept. A
+  missing, damaged or odd file opens the default window. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 36; `apps/omher/src-tauri/src/window_state.rs`)
+
+- **omher: answer a terminal agent's dialog from Needs you.** When Claude Code or Codex in a TERMINALS row stops on a
+  permission dialog or a numbered question, its Needs-you entry now shows the dialog's title, what it is about (the
+  command or file) and its options. Click an option, or press 1, 2 or 3 with the entry focused, and omher moves the
+  agent's cursor to it with the arrow keys and presses Enter only once the screen shows the cursor there and only
+  while the dialog on screen is still the one the entry showed (the same command or file, question and options) with
+  its cursor on your choice and you pressed no key in that terminal meanwhile; if the dialog changed first nothing is
+  sent and the entry shows what is there now, and if a key did not land the entry says the answer was
+  not sent. Dismiss presses Esc where the dialog offers it. Only a plain yes, no, proceed or cancel (or a question's
+  plain choices) is answered from the entry: options that would change the agent's own rules or mode ("always allow",
+  "don't ask again", auto-accepting edits, "for this conversation", switching to auto mode) or that need you to type
+  are shown but answered in the terminal, and a dialog with any of them counts as an approval; Claude Code's plan-mode
+  exit is answered only in the terminal, its plain "Yes" too. A second click within a second is ignored. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sessions/term/screenAsk.ts`, `apps/omher/src/sidebar/Needs.tsx`)
+
+- **omher: a bot's allowed prompt lands where it was meant to, or does not land and says why.** Allow once on a
+  bot's request used to type the prompt and Enter in one go, whatever the terminal showed: into Claude Code's
+  permission dialog (where that Enter picks "Yes"), its folder-trust dialog (where it picks "No, exit"), the middle of
+  your own sentence, a shell after the agent quit, or a turn still running. Now the prompt waits until the terminal is
+  ready, and the card says why it waits: a dialog or menu is on screen, the agent is working or still taking the last
+  prompt, you typed in the last 3 seconds, you are composing text, or the input box is not empty. It goes only into the
+  program the request was raised for; if that program has gone (the agent quit to its shell, another one started, it
+  moved to another conversation) the card says so and nothing is typed. In a Shell row it goes only to the shell's own
+  prompt: while `ssh`, `psql`, `python` or any other command runs in front, or has taken the shell's place (`exec ssh
+  host`, `exec tmux`, `exec sh -c '…'`), it is refused, and while omher cannot tell what is there it waits. A shell with
+  job control turned off runs commands where its prompt is, so omher cannot tell them apart. The prompt is pasted alone,
+  and Enter follows as its own keystroke only once the paste shows in the input box (text that was on screen before
+  does not count); if it never shows, or the terminal changed in between, Enter is not pressed and the card says the
+  prompt was pasted but not submitted. Keys you type between the paste and the Enter wait and follow it, in order;
+  when the prompt is not submitted they are never sent into a dialog or another program that came up meanwhile, and
+  the card says so. A prompt of several lines is refused where the program has bracketed paste off rather than run line by
+  line. Send now types it without waiting for the agent's turn or your typing to end, never past a dialog. A long prompt
+  must be read to its end before Allow can be pressed, a terminal holds at most three waiting requests, and one the
+  same as a waiting one is not shown twice. The bot's status file now says what came of its last request (waiting,
+  typed, pasted, denied or refused, with a reason code; never the prompt), so it stops asking again. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rules 11 and 34;
+  `apps/omher/src/sessions/termDeliver.ts`, `apps/omher/src/sessions/term/inputBox.ts`)
+
+- **omher: a terminal reads as working only when it works.** Any output used to light a TERMINALS row's spinner, the
+  split card's working edge and its "busy for" time, the status file bots read and keep awake: the echo of your own
+  typing, a redraw when focus moved, the braille stars Codex scatters while it waits and a status line redrawing its
+  clock every second all counted, and held the computer awake. Now output counts only when it draws words (not just
+  escape codes, spaces or braille), keeps coming for most of a second within the last few seconds, is not the echo of
+  a key you pressed in the last second and a half, and is either a log printing new lines or faster than a clock. A
+  build printing steadily still reads as working; a command that prints one line and exits does not flap. A program's
+  own progress report still counts on its own. Ideas from 2rami/kasaterm (MIT), code written fresh.
+  (`docs/OMHER-BOUNDARY.md` rule 37; `apps/omher/src/sessions/workSignal.ts`)
+
+- **omher: take an update when it suits you.** "Update to 1.2.5" now opens Download, Later and Skip this version;
+  nothing downloads by itself. A download shows its MB and percent and can be cancelled; once it is downloaded and
+  verified the button reads "Restart to update", which asks first as before. Later instead installs it when you quit
+  omher, after every terminal and the bridge have stopped (a window close that only hides omher does not count, and
+  neither does the computer logging off, restarting or shutting down: the next launch downloads it again). A macOS
+  copy run from its disk image says to move omher to Applications first.
+  Skip this version is kept on this computer until a newer one comes out. Settings › General has Check for updates,
+  as does the macOS app menu: it says "omher is up to date" or what it found, or why the check failed; while an
+  update is downloading, downloaded or installed and waiting for the restart it is off and says that instead. A failed
+  download or install says why in one line, with Retry and a link to the release page, and the first launch after an
+  update says "Updated to <version>". An update no longer loses what was open: Restart to update saves the open rows
+  and every terminal's history first, as the tray's Quit does, on every system; on Windows the installer used to end
+  omher before the save. The page can only check for an update; downloading and installing are the shell's. Ideas from 2rami/kasaterm (MIT), code
+  written fresh. (`docs/OMHER-BOUNDARY.md` rule 20; `apps/omher/src/sidebar/updateFlow.ts`,
+  `apps/omher/src-tauri/src/updates.rs`)
+
+- **omher: the update prompt names only work a restart would break, and keeps it current.** It used to list every
+  running session, idle or not. Now it names agents that are working, agents waiting on you (an open approval or
+  question, a bot's request to type into a terminal), sessions with work in the background, and a Shell that runs a
+  command (a build in a plain shell counts; Claude Code or Codex sitting idle at its own prompt does not), in one line
+  ("Working: claude in api/ and 2 more") with how they come back. It looks again every 2 seconds while open. While
+  anything is named the button reads "Restart anyway" in amber, and keeps it until the prompt closes, so it never
+  changes under the pointer; with nothing named the prompt is as before. Ideas from
+  2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rule 11; `apps/omher/src/sidebar/restartRisk.ts`,
+  `apps/omher/src-tauri/src/fg.rs`)
+
+- **omher: a Claude Code session's chat says when its background work is still running.** In the Plans session view a
+  turn that ended while a command it started with `run_in_background`, or a subagent it launched in the background,
+  still ran read as all done. Now the chat ends on one dim line, "Turn ended · waiting on 2 background jobs", for as
+  long as any is left; the view keeps looking while they run, and the line goes when the last one's notice arrives.
+  A session that went quiet with jobs that never reported (its CLI was killed, say) says "2 background jobs had not
+  reported when the session went quiet" instead of waiting on them.
+  Ideas from 2rami/kasaterm (MIT), code written fresh. (`apps/omher/bridge/omher_bridge.py` `_claude_items`,
+  `apps/omher/src/harness/session.ts`)
+
 - **omher: two Antigravity terminals in one folder each come back to their own conversation.** A TERMINALS
   Antigravity row learned its conversation from Antigravity's per-folder cache, so with two rows in the same folder
   neither was ever asked, and both started a new conversation after an update. A row now learns the conversation file
@@ -34,6 +157,36 @@ All notable changes will be documented here.
   and never fetch a partial clone's missing objects. (`docs/OMHER-BOUNDARY.md` rule 10;
   `apps/omher/src/harness/session.ts`, `apps/omher/src/chat/activity/diffLines.ts`; code written fresh)
 
+- **omher: a failed step says why, and an opened step can be copied, coloured and read raw.** In a bot's chat a step
+  that failed has a red edge and an "error" chip, and when Hermes' own result for it had text, a click opens an Error
+  block with its first 3 lines and "+N lines" for the rest. The bridge takes that text from the event Hermes already
+  sends, masks secret-shaped text in it (also a token with colour codes inside it, and then the text comes without
+  its colours) and keeps only its last 400 lines and 16 KB; a step that worked and a browser
+  or computer step carry none, and omher keeps it in memory only, for the newest 20 failed steps of a chat. Every opened block (that error, and a session view's
+  input and result) has a copy button that copies all of its text, also the lines a folded error hides, and says
+  "Copied" for a moment, draws a program's colour codes in the theme's
+  own 16 colours (256 colours and truecolor too, made lighter or darker where they would not read on the theme, with
+  bold, dim, italic and underline) and drops every other escape
+  code, and a Raw toggle shows the text as it came. (`docs/OMHER-BOUNDARY.md` rule 57;
+  `apps/omher/src/lib/ansi.ts`, `apps/omher/src/chat/activity/StepText.tsx`; ideas from 2rami/kasaterm (MIT), code
+  written fresh)
+
+- **omher: code blocks in a chat are coloured by their language.** A fenced block in TypeScript, TSX, JavaScript,
+  JSX, JSON, Python, Rust, Go, shell, YAML, TOML, HTML, CSS, SQL, a diff or Markdown (also written `py`, `sh`, `zsh`,
+  `yml`, `rs` and the other usual short names) draws its keywords, strings, numbers and comments in the theme's own
+  colours in both themes; any other language, and a block over 20,000 characters, stays plain. The highlighter is
+  refractor 5.0.0 (MIT, Prism's grammars), loaded with each language only when a block of it is first shown, so a
+  chat's first paint does not wait for it; a bot's answer shows a code block once its closing fence arrives, and it is
+  coloured then. (`apps/omher/src/chat/parts/highlight.tsx`, `apps/omher/THIRD_PARTY_NOTICES.md`; ideas from
+  2rami/kasaterm (MIT), code written fresh)
+
+- **omher: move between your own messages in a long chat.** In a bot's main chat and its threads, with the chat (not
+  the message box) focused, Alt+ArrowUp and Alt+ArrowDown (⌥↑ ⌥↓ on macOS) bring your previous or next message to the
+  middle of the view and light it for a moment; at the first or the last nothing moves. In the message box the same
+  keys still recall your earlier prompts. While you read back, two small arrows at the top left of the chat do the same,
+  and Settings › General lists the shortcut. (`apps/omher/src/chat/parts/ownNav.ts`; ideas from 2rami/kasaterm (MIT),
+  code written fresh)
+
 - **omher: a link to another computer that keeps dying backs off, and says what happened.** A remote bridge that
   printed its ready line and died right after was retried every 2 seconds forever, running the remote script each
   time, because any connect started the count again. Now only a link that stayed up 30 seconds does: a link that
@@ -46,6 +199,21 @@ All notable changes will be documented here.
   `Port` name the same place, unless a jump host, proxy or other route-changing key makes the same address another
   computer), and the card warns when the host is this computer (`localhost`, a 127.x address, `::1` in any spelling,
   or this computer's own name). Remote-only mode's link backs off the same way. Code written fresh. (`docs/OMHER-BOUNDARY.md` rule 31; `apps/omher/src-tauri/src/peers.rs`)
+
+- **omher: terminals come back after a Windows logoff, restart or shutdown.** Windows kills the programs in omher's
+  terminals before omher itself, so the next automatic save recorded them as ended, and after the reboot they came
+  back ended instead of resuming. Now, when Windows asks whether the session may end, omher saves what comes back
+  (the open rows and each terminal's history) at once, while the programs still run, waiting at most 3 seconds, and
+  then writes no automatic save until it exits; a cancelled logoff turns saving back on with one save, and nothing
+  stays stopped longer than thirty minutes while Windows waits on the person, or two minutes after a quit. The tray's
+  Quit and Restart to update save the same way first. While omher quits it starts no new program (Tasks and account
+  reads, Claude Code's session list, peer reconnects, the bridge's restart, links and files handed to the system) and
+  the terminal rows' agent state stops updating, so Windows no longer shows "The application was unable to start
+  correctly (0xc0000142)" boxes during a logoff, and such a box is suppressed for omher's own programs while the
+  session ends (the programs in a terminal keep their own dialogs). On a logoff the bridge is stopped
+  after the save and started again only if the logoff is cancelled. The Windows paths have not yet been run on
+  Windows. Ideas from 2rami/kasaterm (MIT), code written fresh. (`docs/OMHER-BOUNDARY.md` rules 7 and 36;
+  `apps/omher/src-tauri/src/session_end.rs`, `apps/omher/src/app/sessionEnd.ts`)
 
 - **omher: the account auto-switch moves before the limit, and only to an account with room.** Settings › Accounts has
   a "Switch at" level under Auto-switch, 90% unless changed (80 to 100 in steps of 5; 100 waits for the limit as

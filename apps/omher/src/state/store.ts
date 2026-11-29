@@ -91,6 +91,12 @@ export interface Step {
   diff?: DiffFile[];
   /** Read back from a record with no later timestamp (a child's session): its length is unknown, none is shown. */
   untimed?: boolean;
+  /** A failed step's reason (rule 57): the end of its result, masked and clipped by the bridge; in memory only.
+   *  `errorCut`: earlier text was left out. */
+  error?: string;
+  errorCut?: boolean;
+  /** The step's `error` was dropped: only the newest ERRORS_KEPT failed steps of a chat keep theirs. */
+  errorDropped?: boolean;
 }
 
 export interface Turn {
@@ -864,6 +870,33 @@ function lateStepEnd(chat: Chat, ev: EventOf<"tool.end">, now: number): Chat {
   }));
 }
 
+/** How many failed steps of one chat keep their error text (rule 57), the newest each time. Each is at most 16 KB
+ *  (the bridge's STEP_ERROR_BYTES), so one chat holds at most 20 × 16 KB = 320 KB of it however long it runs: enough
+ *  for the last few turns that went wrong (a turn that fails rarely fails more than a handful of steps), while an
+ *  older step says its text is no longer kept. */
+export const ERRORS_KEPT = 20;
+
+/** The chat with `error` dropped from every failed step but the newest ERRORS_KEPT (in item order, then step order);
+ *  a step that lost it is marked `errorDropped`. */
+export function keptErrors(chat: Chat): Chat {
+  const failed: [string, string][] = [];
+  for (const i of chat.items) if (i.kind === "activity") for (const s of i.turn.steps) if (s.error !== undefined) failed.push([i.id, s.id]);
+  if (failed.length <= ERRORS_KEPT) return chat;
+  const drop = new Map<string, Set<string>>();
+  for (const [turn, step] of failed.slice(0, failed.length - ERRORS_KEPT)) drop.set(turn, (drop.get(turn) ?? new Set()).add(step));
+  let next = chat;
+  for (const [turn, ids] of drop)
+    next = patchTurnById(next, turn, (t) => ({
+      ...t,
+      steps: t.steps.map((s) => (ids.has(s.id) ? (({ error: _e, errorCut: _c, ...rest }) => ({ ...rest, errorDropped: true }))(s) : s)),
+    }));
+  return next;
+}
+
+/** A failed step's reason as its end gave it (rule 57): text only, on a failed step only. */
+const stepError = (ev: EventOf<"tool.end">): Pick<Step, "error" | "errorCut"> =>
+  !ev.ok && typeof ev.error === "string" && ev.error.trim() ? { error: ev.error, ...(ev.error_cut === true ? { errorCut: true } : {}) } : {};
+
 function touchChat(state: AppState, bot: string, fn: (c: Chat) => Chat): AppState {
   const chat = state.chats[bot] ?? emptyChat();
   return { ...state, chats: { ...state.chats, [bot]: fn(chat) } };
@@ -1261,12 +1294,13 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
       // a tool step ended: Hermes hands what was steered in to the model with its result
       return touchChat(state, bot, (c0) => {
         const c = c0.steeredUnread ? consumeSteers({ ...c0, steeredUnread: undefined }, c0.steeredUnread) : c0;
-        return c.turn?.steps.some((s) => s.id === ev.tool_id)
-          ? patchTurn(c, (t) => ({
-              ...t,
-              steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok } : s)),
-            }))
-          : lateStepEnd(c, ev, now);
+        if (!c.turn?.steps.some((s) => s.id === ev.tool_id)) return lateStepEnd(c, ev, now);
+        const err = stepError(ev);
+        const next = patchTurn(c, (t) => ({
+          ...t,
+          steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok, ...err } : s)),
+        }));
+        return err.error ? keptErrors(next) : next;
       });
     case "tool.shot": {
       // only a step of the turn running in this chat; the bytes stay in memory (rule 53)

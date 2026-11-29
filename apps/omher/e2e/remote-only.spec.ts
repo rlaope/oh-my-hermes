@@ -73,8 +73,12 @@ async function stub(page: Page, start: Start) {
       };
       if (start.update)
         w.__omherUpdateHost = {
-          check: async () => ({ version: start.update, install: async () => {} }),
+          check: async () => ({ version: start.update, download: async () => {}, cancel: async () => {}, install: async () => {}, later: async () => {} }),
           relaunch: async () => {},
+          held: async () => null,
+          version: async () => "1.0.0",
+          mode: async () => "full",
+          failed: async () => null,
         };
     },
     { start, url: URL_ },
@@ -255,6 +259,9 @@ test("the update button shows on the gate, so a person stuck there can update in
   await expect(upd).toHaveText("Update to 9.9.9");
   await page.getByTestId("gate-choice-remote").click();
   await expect(upd).toBeVisible();
+  await upd.click();
+  await page.getByTestId("gate-update").getByTestId("update-download").click();
+  await expect(upd).toHaveText("Restart to update");
   await upd.click();
   await expect(page.getByTestId("update-confirm")).toBeVisible();
 });

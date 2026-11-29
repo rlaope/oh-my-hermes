@@ -1,4 +1,5 @@
 mod accounts;
+mod agent_state;
 mod acp_agents;
 mod acp_chat;
 mod agent_chat;
@@ -23,6 +24,7 @@ mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
 mod remote;
+mod session_end;
 mod session_files;
 mod sessions;
 mod setup;
@@ -33,7 +35,9 @@ mod term_link;
 mod term_share;
 mod this_host;
 mod tray;
+mod updates;
 mod voice;
+mod window_state;
 
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -96,6 +100,8 @@ async fn open_external(url: String) -> Result<(), String> {
 /// The system opener for an address. On Linux it goes through `appimage::open`, which hands a link to
 /// `xdg-open` without the AppImage's bundled-library environment (a plain install is unaffected).
 fn system_open_url(url: &str) -> Result<(), String> {
+    // `open` on macOS and the handler ShellExecute starts on Windows are programs too (session_end.rs)
+    session_end::may_start()?;
     #[cfg(target_os = "linux")]
     {
         appimage::open(url)
@@ -227,7 +233,7 @@ async fn install_engine(shell: State<'_, Shell>, on_event: Channel<InstallEvent>
     outcome
 }
 
-fn user_home() -> Result<PathBuf, String> {
+pub(crate) fn user_home() -> Result<PathBuf, String> {
     std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
@@ -458,13 +464,16 @@ async fn shells_available(shell: State<'_, Shell>) -> Result<Vec<sessions::Shell
 /// was last looked at is looked at on the next wake, an idle one every `sessions::FG_IDLE_TICKS` wakes (5 s).
 const FOREGROUND_EVERY: Duration = Duration::from_secs(1);
 
-/// The page hears `session-fg` `{id, agent}` when the agent CLI in the foreground of terminal session `id` changes:
-/// its id (`claude`, `codex`, … the ids of src/ui/AgentIcon.tsx) or null (a shell or any other program). Nothing is
-/// sent while it stays the same; a session starts at null, and one that ends goes back to null (`fg.rs`).
+/// The page hears `session-fg` `{id, agent, other}` when the agent CLI in the foreground of terminal session `id`
+/// changes: its id (`claude`, `codex`, … the ids of src/ui/AgentIcon.tsx) or null (a shell or any other program), and
+/// whether any program other than the session's own is in front (`other`: a command its shell runs; no name of it is
+/// sent), and `unsure`: a shell session whose front could not be read (`other` is true with it, so every reader but a
+/// bot's prompt treats it as a command; that prompt waits on it). Nothing is sent while all stay the same; a session
+/// starts at null, false and false, and one that ends goes back to them (`fg.rs`).
 fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
     let app = app.clone();
-    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent| {
-        let _ = app.emit("session-fg", SessionFg { id, agent });
+    sessions.watch_foreground(id, FOREGROUND_EVERY, move |agent, other, unsure| {
+        let _ = app.emit("session-fg", SessionFg { id, agent, other, unsure });
     });
 }
 
@@ -473,6 +482,8 @@ fn watch_foreground(sessions: &Arc<Sessions>, app: &AppHandle, id: u32) {
 struct SessionFg {
     id: u32,
     agent: Option<&'static str>,
+    other: bool,
+    unsure: bool,
 }
 
 /// A started terminal-panel shell: its session id and the folder it started in.
@@ -524,9 +535,11 @@ fn host_name() -> String {
     this_host::name()
 }
 
-/// Keystrokes (and pastes) from the terminal view into session `id`.
+/// Keystrokes (and pastes) from the terminal view into session `id`. Not `async`: Tauri runs a plain command on the
+/// main thread in the order the page called it, so two writes in flight to one terminal reach its queue in that order
+/// (an async one runs on a pool, where a later write can overtake an earlier one).
 #[tauri::command]
-async fn session_write(shell: State<'_, Shell>, id: u32, data: String) -> Result<(), String> {
+fn session_write(shell: State<'_, Shell>, id: u32, data: String) -> Result<(), String> {
     shell.sessions.write(id, data.as_bytes())
 }
 
@@ -860,6 +873,8 @@ async fn chat_close_all(shell: State<'_, Shell>) -> Result<(), String> {
 #[tauri::command]
 async fn open_media(shell: State<'_, Shell>, path: String, reveal: Option<bool>) -> Result<(), String> {
     let path = media_target(&path, |p| shell.bridge.served_media(p))?;
+    // the system opener starts a program (`open`, the file's app, Explorer): not while omher quits (session_end.rs)
+    session_end::may_start()?;
     if reveal.unwrap_or(false) {
         tauri_plugin_opener::reveal_item_in_dir(&path).map_err(|e| e.to_string())
     } else {
@@ -965,10 +980,11 @@ async fn agy_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<Str
         .map_err(|e| e.to_string())?
 }
 
-/// Whether the shell of terminal session `id` is itself in its foreground now (a fresh look): a Shell row's restore
-/// line is typed only then (rule 11). The page sends only the session id; only true or false comes back.
+/// Whether the shell of terminal session `id` is itself in its foreground now (a fresh look, [`sessions::Sessions::shell_in_front`]):
+/// a Shell row's restore line and a bot's prompt are typed only then (rule 11). The page sends only the session id;
+/// only true, false or null (it cannot be told) comes back.
 #[tauri::command]
-async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<bool, String> {
+async fn session_shell_in_front(shell: State<'_, Shell>, id: u32) -> Result<Option<bool>, String> {
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || sessions.shell_in_front(id)).await.map_err(|e| e.to_string())
 }
@@ -982,6 +998,23 @@ async fn claude_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<
     tauri::async_runtime::spawn_blocking(move || Ok(sessions.claude_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c))))
         .await
         .map_err(|e| e.to_string())?
+}
+
+/// What the Claude Code or Codex in front of each asked TERMINALS row is doing, from the CLI's own words (rule 58):
+/// Claude Code's list of its sessions (`claude agents --json`, at most once per Claude home per 4 s) and the tail of
+/// the row's own conversation file, both in the home of the account that row's session runs with. The page sends
+/// only pty ids, the CLI's name, the conversation id it holds and whether the list may be asked; a status word, a
+/// wait kind, the turn's state, an error's kind and text (120 characters), a question flag, a model name and the
+/// file's mtime come back.
+#[tauri::command]
+async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Result<Vec<agent_state::Facts>, String> {
+    let sessions = shell.sessions.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        Ok(agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Whether the file of a TERMINALS Claude Code or Codex session's own conversation `id` exists, asked before the
@@ -1173,14 +1206,14 @@ async fn remote_status(shell: State<'_, Shell>) -> Result<remote::RemoteStatus, 
     Ok(shell.remote.status())
 }
 
-/// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
-/// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
 /// `omher --resume-exec <launch file>` (Program Resume, typed at a restored Shell row's first prompt): runs the
 /// program a launch file names in place of this process, each element one argument. No app start-up happens.
 pub fn resume_exec(args: &[std::ffi::OsString]) -> Option<i32> {
     program_resume::resume_exec(args, user_home().ok())
 }
 
+/// `omher --statusline-relay <account>` (a TERMINALS Claude Code's status line, `claude_usage.rs`): records the usage
+/// Claude Code reports, runs the person's own status line and returns its exit code. No app start-up happens.
 pub fn statusline_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     if args.get(1)?.to_str()? != claude_usage::RELAY_FLAG {
         return None;
@@ -1212,17 +1245,23 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
-        // In-app updates: the UI checks the fixed GitHub endpoint in tauri.conf.json and installs only a
-        // build signed with the key whose public half is pinned there; process restarts into it.
+        // In-app updates: the UI checks the fixed GitHub endpoint in tauri.conf.json; updates.rs downloads and holds a
+        // build signed with the key whose public half is pinned there and installs it on Restart or at Quit.
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .on_menu_event(|app, event| {
             if app_menu::is_close(event.id().as_ref()) {
                 let _ = app.emit(app_menu::CLOSE_EVENT, ());
+            } else if app_menu::is_check_updates(event.id().as_ref()) {
+                let _ = app.emit(app_menu::CHECK_UPDATES_EVENT, ());
             }
         })
-        // the window's close hides it while Settings › General says so (tray.rs)
-        .on_window_event(tray::window_event)
+        // the main window's frame is saved as it moves (window_state.rs), and its close first saves it, then hides
+        // it while Settings › General says so (tray.rs)
+        .on_window_event(|window, event| {
+            window_state::window_event(window, event);
+            tray::window_event(window, event);
+        })
         .invoke_handler(tauri::generate_handler![
             bridge_url,
             bridge_status,
@@ -1282,6 +1321,7 @@ pub fn run() {
             session_open_terminal,
             past_chats_list,
             conversation_state,
+            agent_state,
             codex_conversation,
             claude_conversation,
             agy_conversation,
@@ -1309,9 +1349,20 @@ pub fn run() {
             window_prefs,
             term_link::term_link_take,
             disk::disk_watch,
-            cpu::cpu_watch
+            cpu::cpu_watch,
+            updates::update_download,
+            updates::update_cancel,
+            updates::update_at_quit,
+            updates::update_held,
+            updates::update_install,
+            updates::update_mode,
+            updates::update_failed,
+            session_end::session_end_state,
+            session_end::session_end_saved
         ])
         .setup(|app| {
+            // the main window, made at the frame it was left at (tauri.conf.json does not make it: window_state.rs)
+            window_state::make_main(app.handle(), user_home().ok())?;
             // Linux: WebKitGTK's media capture is off until the webview's `enable-media-stream` is on (rule 54)
             #[cfg(target_os = "linux")]
             if let Some(w) = app.get_webview_window("main") {
@@ -1345,6 +1396,7 @@ pub fn run() {
             app.manage(cpu::Cpu::start(app.handle().clone()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
+            app.manage(updates::Updates::new(updates::this_mode()));
             app.manage(power::Power::start());
             if let Err(e) = tray::build(app.handle()) {
                 // no tray (a Linux desktop without one): the close quits, as before
@@ -1378,6 +1430,12 @@ pub fn run() {
                 sessions: Sessions::new(),
                 chats: ChatSessions::new(),
             });
+            // Windows: the end-session query and its cancel, which Tauri does not report (session_end.rs)
+            #[cfg(windows)]
+            session_end::listen(app.handle().clone());
+            // macOS: a logout, restart or shutdown the person asked for (session_end.rs)
+            #[cfg(target_os = "macos")]
+            session_end::listen();
             Ok(())
         })
         .build(tauri::generate_context!())
@@ -1389,24 +1447,47 @@ pub fn run() {
         if let RunEvent::Reopen { .. } = event {
             tray::show_main(handle);
         }
+        // quitting saves the main window's frame once more (window_state.rs)
+        if let RunEvent::ExitRequested { .. } | RunEvent::Exit = event {
+            window_state::flush(handle);
+        }
+        // a quit: the page saves first (tray Quit) and nothing new starts from here on (session_end.rs)
+        if let RunEvent::ExitRequested { code, api, .. } = &event {
+            if session_end::exit_requested(handle, *code) {
+                api.prevent_exit();
+            }
+        }
         if let RunEvent::Exit = event {
-            if let Some(power) = handle.try_state::<power::Power>() {
-                power.quit();
-            }
-            if let Some(shell) = handle.try_state::<Shell>() {
-                shell.sessions.close_all();
-                shell.chats.close_all();
-                shell.logins.cancel_all();
-                shell.peers.stop_all();
-                shell.remote.stop();
-                shell.bridge.stop();
-            }
-            // the sessions are gone: so are the status files bots read
-            if let Ok(home) = user_home() {
-                let _ = term_share::prune(&home, &[]);
+            quit_cleanup(handle);
+            // last, now that no pty and no bridge runs: the update the person chose Later for (updates.rs), and only at
+            // the person's own quit, never as the operating system ends the session (session_end.rs)
+            if let Some(updates) = handle.try_state::<updates::Updates>() {
+                updates.install_at_quit(session_end::ended_by_os());
             }
         }
     });
+}
+
+/// What every quit does (rule 36): stop every pty, chat, sign-in, peer link and the bridge. The exit path runs it, and
+/// so does Restart to update on Windows, where the updater's install ends the process inside its own call.
+pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
+    // nothing new starts during the teardown, on every path that ends here (session_end.rs)
+    session_end::exiting();
+    if let Some(power) = handle.try_state::<power::Power>() {
+        power.quit();
+    }
+    if let Some(shell) = handle.try_state::<Shell>() {
+        shell.sessions.close_all();
+        shell.chats.close_all();
+        shell.logins.cancel_all();
+        shell.peers.stop_all();
+        shell.remote.stop();
+        shell.bridge.stop();
+    }
+    // the sessions are gone: so are the status files bots read
+    if let Ok(home) = user_home() {
+        let _ = term_share::prune(&home, &[]);
+    }
 }
 
 #[cfg(test)]

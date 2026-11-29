@@ -1421,6 +1421,8 @@ const NS_SESSIONS = {
       { type: "status", code: "api_error", text: "Overloaded", status: 529, retry: 3, retries: 10, ts: now() - 190 },
       { type: "status", code: "compacted", ts: now() - 180 },
       { type: "assistant", text: "Both pages use the tokens now." },
+      // the turn ended with a command it started with run_in_background still out (bridge `_claude_items`)
+      { type: "status", code: "background", n: 1, ts: now() - 170 },
     ],
   }),
 };
@@ -2805,6 +2807,8 @@ function startTurn(bot, text, folder) {
   if (text.startsWith("/delegate")) return scriptDelegate(bot);
   if (text.startsWith("/browser")) return scriptBrowser(bot);
   if (text.startsWith("/diff")) return scriptDiff(bot);
+  if (text.startsWith("/failmany")) return scriptFailMany(bot);
+  if (text.startsWith("/fail")) return scriptFail(bot);
   if (peerAsk(text)) return scriptPeer(bot, text);
   scriptNormal(bot, text);
 }
@@ -3004,6 +3008,43 @@ function scriptDiff(bot) {
     [220, () => say(bot, "Fixed sub and added mul.")],
     [300, () => endTurn(bot, "done")],
   ]);
+}
+
+// `/fail`: a command that fails, and the end the bridge sends for it (rule 57): the masked, clipped end of Hermes'
+// result as `error`, with colour codes, more lines than a closed step shows, and a cut mark; then a read that worked
+// (no error on its end) and a failed step whose result had no text (no `error`).
+function scriptFail(bot) {
+  const out = [
+    "\x1b[1mvite v7.1.0\x1b[22m building for production...",
+    "transforming (42) src/main.tsx",
+    "\x1b[31merror\x1b[39m TS2322: Type 'string' is not assignable to type 'number'.",
+    "  src/calc.ts:12:5",
+    "\x1b[38;5;208mwarning\x1b[0m 1 chunk is larger than 500 kB",
+    "  VITE_MODE was read from .env",
+    "\x1b[2K\x1b[1;31mBuild failed in 1.2s\x1b[0m",
+  ].join("\n");
+  schedule(bot, [
+    [80, () => ev(bot, "tool.start", { tool_id: "fl1", name: "terminal", detail: "pnpm build" })],
+    [200, () => ev(bot, "tool.end", { tool_id: "fl1", name: "terminal", ok: false, ms: 2140, error: out, error_cut: true })],
+    [240, () => ev(bot, "tool.start", { tool_id: "fl2", name: "read_file", detail: "src/calc.ts" })],
+    [280, () => ev(bot, "tool.end", { tool_id: "fl2", name: "read_file", ok: true, ms: 40 })],
+    [320, () => ev(bot, "tool.start", { tool_id: "fl3", name: "terminal", detail: "pnpm lint" })],
+    [360, () => ev(bot, "tool.end", { tool_id: "fl3", name: "terminal", ok: false, ms: 40 })],
+    [420, () => say(bot, "The build fails on a type error in src/calc.ts.")],
+    [500, () => endTurn(bot, "done")],
+  ]);
+}
+
+// `/failmany`: 22 failed steps, each with its own error: the page keeps the text of the newest 20 only (ERRORS_KEPT)
+function scriptFailMany(bot) {
+  const steps = [];
+  for (let i = 0; i < 22; i++) {
+    steps.push([60 + i * 20, () => ev(bot, "tool.start", { tool_id: `fm${i}`, name: "terminal", detail: `make part${i}` })]);
+    steps.push([70 + i * 20, () => ev(bot, "tool.end", { tool_id: `fm${i}`, name: "terminal", ok: false, ms: 5, error: `part${i} failed` })]);
+  }
+  steps.push([600, () => say(bot, "Every part failed.")]);
+  steps.push([640, () => endTurn(bot, "done")]);
+  schedule(bot, steps);
 }
 
 function scriptDelegate(bot) {

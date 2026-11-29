@@ -69,9 +69,10 @@ export interface ShellHost {
   /** The shells this computer offers for a Shell terminal, the default first. */
   shells(): Promise<ShellInfo[]>;
   write(id: number, data: string): Promise<void>;
-  /** Whether shell `id` is itself in its terminal's foreground now, nothing it started in front: a fresh look by the
-   *  shell (`session_shell_in_front`), not the last `session-fg`. */
-  shellInFront(id: number): Promise<boolean>;
+  /** Whether shell `id` is itself in its terminal's foreground now, nothing it started in front and no program `exec`
+   *  put in its place: a fresh look by the shell (`session_shell_in_front`), not the last `session-fg`. Null: it cannot
+   *  be told, which is never the shell alone. */
+  shellInFront(id: number): Promise<boolean | null>;
   /** The terminal has drawn `bytes` more of shell `id`'s output (the PTY's output credit). */
   ack(id: number, bytes: number): void;
   resize(id: number, cols: number, rows: number): Promise<void>;
@@ -116,7 +117,7 @@ class TauriShellHost implements ShellHost {
   }
   async shellInFront(id: number) {
     const { invoke } = await this.core();
-    return invoke<boolean>("session_shell_in_front", { id });
+    return invoke<boolean | null>("session_shell_in_front", { id });
   }
   /** Drawn bytes not yet sent, by shell: one `session_ack` per shell for everything drawn in the same task. A failed
    *  call puts its bytes back so they ride on the next one. */

@@ -13,7 +13,8 @@ import { agentDef, folderName, isShell, termStatus, tildePath, type SessionRec }
 import { paneHarness, type PaneHarness } from "./paneHarness";
 import { pickTitle } from "./titles";
 import { TermRowMark, fgName } from "./TermRowMark";
-import { useTermFace, termActs } from "./termActivity";
+import { flowing, useTermFace, termActs } from "./termActivity";
+import { useAgentState } from "./agentState";
 import { usePendingRequests } from "./termShare";
 import { useSessions } from "./sessions";
 
@@ -54,8 +55,10 @@ function useLiveState(rec: SessionRec): { key: Key; cls: string } | null {
   const running = rec.status === "running" && !rec.paused;
   const { act, now } = useTermFace(rec.id, rec.startedAt, running);
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id);
+  // what its Claude Code or Codex says it does (agentState.ts), as the header and the row read it
+  const agentSt = useAgentState(rec.id);
   if (!running) return null;
-  const st = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, lastOut: act.progress ? now : act.lastOut }, ss.unseen[rec.id], now);
+  const st = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowing(act, now) }, ss.unseen[rec.id], agentSt);
   return st === "busy" ? { key: "ss.working", cls: "busy" } : st === "bell" ? { key: "ss.needsYou", cls: "needs" } : { key: "ss.ready", cls: "idle" };
 }
 

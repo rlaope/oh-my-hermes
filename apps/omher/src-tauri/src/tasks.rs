@@ -757,6 +757,7 @@ pub fn run_env(exe: &Path, argv: &[String], keep: bool, env: &[(&str, &str)], un
 /// `run_env`, with `inherited` set first as if omher itself had been started with it (gh_me.rs's tests: an inherited
 /// token without touching this process's environment), so `unset` takes it out as it would the real one.
 pub(crate) fn run_full(exe: &Path, argv: &[String], keep: bool, inherited: &[(&str, &str)], env: &[(&str, &str)], unset: &[&str]) -> Result<Ran, String> {
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let out = || if keep { Stdio::piped() } else { Stdio::null() };
     let mut cmd = Command::new(exe);
     cmd.args(argv)

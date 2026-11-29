@@ -2,7 +2,7 @@
 // dialog in the same row replaces it, a row's ask leaves on clear, the setting off keeps them out and clears them, and
 // picking one (`jumpToAsk` with its `term:` key) opens that row through the hook SESSIONS sets.
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { clearTermAsk, hasTermAsk, setTermAsk, termAskKey, termAsks } from "./termAsks";
+import { clearTermAsk, hasTermAsk, screenAskOf, setTermAsk, termAskKey, termAsks } from "./termAsks";
 import { resetTermSettings, writeTermSettings } from "./term/settings";
 import { getStore, setTermAskOpen } from "../state/store";
 
@@ -29,6 +29,37 @@ describe("termAsks", () => {
     expect(setTermAsk("s1", { ...dialog, title: "Edit notes.md" })).toBe(true);
     expect(termAsks()).toHaveLength(1);
     expect(termAsks()[0].id).not.toBe(was);
+  });
+
+  it("a wait the CLI's words tell of: the screen's dialog is the same ask, and the words never replace the dialog", () => {
+    const words = { agent: "claude", kind: "approve" as const, title: "Waiting for your approval", options: [], name: dialog.name, from: "state" as const };
+    expect(setTermAsk("s1", words)).toBe(true);
+    expect(screenAskOf("s1")).toBeNull();
+    const was = termAsks()[0];
+    // the screen then reads the dialog: its words and options, the same ask (no second notification)
+    expect(setTermAsk("s1", dialog)).toBe(false);
+    expect(termAsks()[0]).toMatchObject({ id: was.id, ts: was.ts, title: dialog.title, from: "screen" });
+    expect(screenAskOf("s1")).toBe("approve");
+    expect(setTermAsk("s1", words)).toBe(false);
+    expect(termAsks()[0].from).toBe("screen");
+    // each source clears only its own
+    clearTermAsk("s1", "state");
+    expect(hasTermAsk("s1")).toBe(true);
+    clearTermAsk("s1", "screen");
+    expect(hasTermAsk("s1")).toBe(false);
+  });
+
+  it("a state ask has no options; the screen's same dialog keeps its id and gains them; a moved cursor updates in place", () => {
+    const menu = (cursor: number) => ({ key: `m@${cursor}`, cursor, esc: true, options: [{ n: 1, label: "Yes", note: "", once: true }, { n: 2, label: "No", note: "", once: true }] });
+    expect(setTermAsk("s1", { ...dialog, from: "state", title: "Waiting for your approval", options: [] })).toBe(true);
+    const id = termAsks()[0]!.id;
+    expect(termAsks()[0]!.menu).toBeUndefined();
+    // read off the screen: no second ring, the same ask, now with its options
+    expect(setTermAsk("s1", { ...dialog, menu: menu(0), context: ["touch probe.txt"] })).toBe(false);
+    expect(termAsks()[0]).toMatchObject({ id, from: "screen", menu: menu(0), context: ["touch probe.txt"] });
+    // the person moved the cursor in the terminal
+    expect(setTermAsk("s1", { ...dialog, menu: menu(1), context: ["touch probe.txt"] })).toBe(false);
+    expect(termAsks()[0]).toMatchObject({ id, menu: menu(1) });
   });
 
   it("leaves when its row clears it, oldest first among the rest", () => {

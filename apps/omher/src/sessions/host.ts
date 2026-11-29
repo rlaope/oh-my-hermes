@@ -14,6 +14,7 @@ import { steersOf } from "./controls";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { CpuHog, CpuState } from "../lib/cpu";
 import type { ImportApp, ImportProfile } from "./term/import";
+import type { ShellFacts } from "./agentState";
 
 /** What the person did in a chat. Mirrors `Input` in src-tauri/src/agent_chat.rs. `images`: saved copies
  *  (`saveFile`) of attached pictures, for the agent's own image input. */
@@ -135,6 +136,10 @@ export interface SessionHost extends HistoryHost {
    *  the conversation file that process keeps open in the user's Antigravity folder, or null while it holds none (rule
    *  11; only the id comes back). */
   agyConversation?(id: number): Promise<string | null>;
+  /** What the Claude Code or Codex in front of each asked terminal (its pty) is doing, from the CLI's own words (rule
+   *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
+   *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
+  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
@@ -296,6 +301,10 @@ export class TauriHost implements SessionHost {
   async agyConversation(id: number) {
     const { invoke } = await this.core();
     return invoke<string | null>("agy_conversation", { id });
+  }
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]) {
+    const { invoke } = await this.core();
+    return invoke<ShellFacts[]>("agent_state", { asks });
   }
   async badge(count: number) {
     const { invoke } = await this.core();
@@ -536,6 +545,10 @@ type MockGlobals = {
   /** e2e: the conversation of the Claude Code or Codex a test runs in a Shell row's pty (pty id -> UUID), as the shell
    *  reads it from the CLI in that terminal's foreground */
   __omherMockFgOwn?: Record<number, string>;
+  /** e2e: what the shell would find for a terminal's CLI (agent_state.rs), by pty id; `changedAt` -1 = now */
+  __omherMockAgentFacts?: Record<number, Omit<ShellFacts, "pty">>;
+  /** e2e: every agent-state ask the page sent */
+  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean }[][];
   /** e2e: the Dock / taskbar count omher last set */
   __omherBadge?: number;
   /** e2e: the mock's copy of omher's custom-agents file (`agents` of `~/.omher/custom-agents.json`, as written) */
@@ -557,6 +570,14 @@ type MockGlobals = {
   /** e2e: Settings › Accounts accounts whose folder is gone: a conversation of one is `unknown`, and a CLI started
    *  as one runs in another home, where it finds none of its conversations */
   __omherMockGoneAccounts?: string[];
+  /** e2e: the mock programs draw nothing of what they are sent (the test prints it when it wants) */
+  __omherMockNoEcho?: boolean;
+  /** e2e: the menu a test drew in pty `pty` (its options' screen rows and the column of their cursor mark, 1-based,
+   *  the option the mark is on, and whether the program set application cursor keys): the mock program moves the
+   *  mark on the arrow keys of that mode, as Claude Code does; null forgets it */
+  __omherMockMenu?: (pty: number, m: { rows: number[]; col: number; at: number; app: boolean } | null) => void;
+  /** e2e: a write with arrow keys in it resolves this many ms after the mock program took them, as a slow IPC does */
+  __omherMockSlowArrows?: number;
   /** e2e: how long the mock's Codex takes to refuse a conversation it cannot continue, after it set up its screen
    *  (30 ms unless told) */
   __omherMockCodexRefuseMs?: number;
@@ -579,7 +600,7 @@ const MOCK_PAST: PastChat[] = [
 export class MockHost implements SessionHost {
   readonly kind = "mock" as const;
   private next = 0;
-  private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
+  private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string; menu?: { rows: number[]; col: number; at: number; app: boolean } }>();
   /** The Claude Code conversations the mock's terminals named (`--session-id`), by id: their folder, and the first
    *  line typed in them once one was (Claude Code writes a conversation on its first message). In this page's storage,
    *  so they outlive a reload as Claude Code's files outlive omher (`__omherMockClaudeConvs`). */
@@ -772,6 +793,10 @@ export class MockHost implements SessionHost {
     };
     this.live.set(id, { agent, line: "", out, exit: onExit, ...(conv ? { conv } : {}) });
     mockPtyOut(id, out);
+    this.g.__omherMockMenu ??= (pty, m) => {
+      const s = this.live.get(pty);
+      if (s) s.menu = m ? { ...m, rows: [...m.rows] } : undefined;
+    };
     setTimeout(() => {
       // a continued Claude Code shows the conversation so far (its first message) above the prompt
       const before = agent === "claude" && resume && convs[resume]?.text ? `> ${convs[resume].text}\r\n\r\n` : "";
@@ -799,7 +824,24 @@ export class MockHost implements SessionHost {
     this.log({ op: "write", id, data });
     const s = this.live.get(id);
     if (!s) throw new Error("no such session");
-    for (const ch of data) {
+    // the arrow keys move a program's own cursor: a menu a test drew (`__omherMockMenu`) moves its mark one option per
+    // key of the cursor mode the program set (the other mode's keys are not arrows to it); otherwise nothing is drawn
+    const m = s.menu;
+    if (m) {
+      // eslint-disable-next-line no-control-regex
+      for (const k of data.match(/\x1b[[O][AB]/g) ?? []) {
+        if ((k[1] === "O") !== m.app) continue;
+        const to = m.at + (k[2] === "B" ? 1 : -1);
+        if (to < 0 || to >= m.rows.length) continue;
+        s.out(`\x1b7\x1b[${m.rows[m.at]};${m.col}H \x1b[${m.rows[to]};${m.col}H❯\x1b8`);
+        m.at = to;
+      }
+    }
+    const slow = this.g.__omherMockSlowArrows;
+    // eslint-disable-next-line no-control-regex
+    if (slow && /\x1b[[O][AB]/.test(data)) await new Promise((r) => setTimeout(r, slow));
+    // eslint-disable-next-line no-control-regex
+    for (const ch of data.replace(/\x1b[[O][ABCD]/g, "")) {
       if (ch === "\r") {
         const line = s.line.trim();
         s.line = "";
@@ -850,7 +892,9 @@ export class MockHost implements SessionHost {
         }
       } else if (ch >= " ") {
         s.line += ch;
-        s.out(ch);
+        // `__omherMockNoEcho` (e2e): the program draws what it was sent only when the test prints it, as a freshly
+        // started Claude Code that draws its first paste late
+        if (!this.g.__omherMockNoEcho) s.out(ch);
       }
     }
   }
@@ -1009,8 +1053,24 @@ export class MockHost implements SessionHost {
   /** As the shell: the conversation of the Claude Code a test runs in Shell pty `id` (`__omherMockFgOwn[id]`). */
   async claudeConversation(id: number) {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "claude", pty: id });
-    if (this.live.has(id)) return null;
+    // a Claude Code row's own program: the conversation it was started with (a test may name another, as after
+    // `/clear`); any other program of the mock's: none
+    const s = this.live.get(id);
+    if (s) return s.agent === "claude" ? (this.g.__omherMockFgOwn?.[id] ?? s.conv ?? null) : null;
     return this.g.__omherMockFgOwn?.[id] ?? null;
+  }
+  /** As the shell (agent_state.rs): what a test says the CLI in pty `id` is doing (`__omherMockAgentFacts`), and
+   *  nothing for a pty it says nothing of. */
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean }[]): Promise<ShellFacts[]> {
+    (this.g.__omherAgentStateAsks ??= []).push(asks);
+    const told = this.g.__omherMockAgentFacts ?? {};
+    const now = Date.now();
+    return asks.flatMap((a) => {
+      const f = told[a.pty];
+      if (!f) return [];
+      const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt } : f.tail;
+      return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), tail }];
+    });
   }
   /** As the shell: the conversation the Antigravity running in pty `id` holds open (`__omherMockAgyOwn[id]`, set by the
    *  test as that process opens it), and nothing once that program ended or is not Antigravity. */

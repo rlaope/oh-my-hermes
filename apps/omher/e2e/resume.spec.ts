@@ -23,9 +23,16 @@ async function mock(op: string): Promise<void> {
 
 type Call = { op: string; agent?: string; cwd?: string; resume?: string; account?: string };
 const sessionCalls = (page: Page) => page.evaluate(() => ((window as unknown as { __omherSessionCalls?: Call[] }).__omherSessionCalls ?? []));
+/** Found → Download → Ready, where the button opens the confirm. */
+async function toReady(page: Page) {
+  await page.getByTestId("update-btn").click();
+  await page.getByTestId("update-download").click();
+  await expect(page.getByTestId("update-btn")).toHaveText("Restart to update");
+}
 const updCalls = (page: Page) => page.evaluate(() => (window as unknown as { __updCalls: string[] }).__updCalls);
 
-/** The updater stand-in (announces 0.2.3; install waits for `__updGo()`) and the folder the picker returns. */
+/** The updater stand-in (announces 0.2.3; the download finishes at once, the install waits for `__updGo()`) and the
+ *  folder the picker returns. */
 async function setup(page: Page, folders: string[] = []) {
   await page.addInitScript((folders: string[]) => {
     const w = window as unknown as Record<string, unknown>;
@@ -39,16 +46,25 @@ async function setup(page: Page, folders: string[] = []) {
         calls.push("check");
         return {
           version: "0.2.3",
-          install: async (onProgress: (p: { done: number; total: number | null }) => void) => {
+          download: async (onProgress: (p: { done: number; total: number | null }) => void) => {
+            calls.push("download");
+            onProgress({ done: 1000, total: 1000 });
+          },
+          cancel: async () => {},
+          install: async () => {
             calls.push("install");
-            onProgress({ done: 300, total: 1000 });
             await gate;
           },
+          later: async () => {},
         };
       },
       relaunch: async () => {
         calls.push("relaunch");
       },
+      held: async () => null,
+      version: async () => "0.2.2",
+      mode: async () => "full",
+      failed: async () => null,
     };
     w.__omherMockAgents = ["claude", "codex", "omh", "pi", "grok", "omp", "agy"];
     // the next folder the native picker "returns" (one per session started)
@@ -121,10 +137,8 @@ for (const theme of ["dark", "light"] as const) {
       await expect(dlg).toBeVisible();
       await expect(dlg.getByRole("heading")).toHaveText("Update to 0.2.3?");
       await expect(dlg).toContainText("omher will restart. Your chats, panels and sessions pick up where you left off.");
-      // each "folder (Agent)" is kept on one line (no-break spaces)
-      expect((await page.getByTestId("update-running").textContent())!.replace(/\u00a0/g, " ")).toBe(
-        "2 sessions running: api (Codex), web-app (Claude Code). They resume after the restart.",
-      );
+      // both sit at their prompts: a restart breaks nothing, so nothing is named
+      await expect(page.getByTestId("update-risk")).toHaveCount(0);
       await expect(dlg).toHaveAttribute("aria-modal", "true");
       // keyboard: the primary has the focus, Tab stays inside, Esc closes and gives the focus back
       await expect(page.getByTestId("update-go")).toBeFocused();
@@ -162,9 +176,9 @@ for (const theme of ["dark", "light"] as const) {
       await btn.click();
       await page.keyboard.press("Enter");
       await expect(page.getByTestId("update-progress")).toHaveText("Updating 30%");
-      expect(await updCalls(page)).toEqual(["check", "install"]);
+      expect(await updCalls(page)).toEqual(["check", "download", "install"]);
       await page.evaluate(() => (window as unknown as { __updGo: () => void }).__updGo());
-      await expect.poll(() => updCalls(page)).toEqual(["check", "install", "relaunch"]);
+      await expect.poll(() => updCalls(page)).toEqual(["check", "download", "install", "relaunch"]);
       // right before the restart the snapshot holds what was open
       const snap = await saved(page);
       expect(snap).toMatchObject({ v: 1, bot: "kami", drafts: { kami: "draft before the update" } });
@@ -180,9 +194,10 @@ test.use({ colorScheme: "dark" });
 
 test("no session running: the confirm has no sessions line", async ({ page }) => {
   await setup(page);
+  await toReady(page);
   await page.getByTestId("update-btn").click();
   await expect(page.getByTestId("update-confirm")).toBeVisible();
-  await expect(page.getByTestId("update-running")).toHaveCount(0);
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
 });
 
 test("after a restart: the bot, its draft and the open panel come back", async ({ page }) => {
@@ -346,8 +361,9 @@ test.skip("a New session chat that never started comes back as a draft after a r
   expect((await sessionCalls(page)).filter((c) => c.op !== "reset" && !c.op.startsWith("file."))).toEqual([]);
   expect((await sessionCalls(page)).filter((c) => c.op === "file.prune")).toEqual([expect.objectContaining({ keep: ["s1"] })]);
   // the update confirm does not count it as running
+  await toReady(page);
   await page.getByTestId("update-btn").click();
-  await expect(page.getByTestId("update-running")).toHaveCount(0);
+  await expect(page.getByTestId("update-risk")).toHaveCount(0);
   await page.keyboard.press("Escape");
   // it is still a draft: the first message starts it there, with that text
   await page.getByTestId("composer").press("Enter");

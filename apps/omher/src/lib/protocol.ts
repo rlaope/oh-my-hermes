@@ -939,7 +939,10 @@ export type BridgeEvent =
       /** computer_use only: Hermes' action (click, capture, type…); `detail` is then the app, never what is typed. */
       action?: string;
     })
-  | (EventBase & { event: "tool.end"; tool_id: string; name: string; ok: boolean; ms: number })
+  /** `error`: a failed step's reason, the end of its result as Hermes gave it, masked and clipped by the bridge to its
+   *  last 400 lines and 16 KB (BOUNDARY rule 57; `error_cut` when earlier text was left out). Never on a step that
+   *  succeeded, nor on a browser or computer step. */
+  | (EventBase & { event: "tool.end"; tool_id: string; name: string; ok: boolean; ms: number; error?: string; error_cut?: boolean })
   /** The screenshot a browser_exec or computer_use step captured (BOUNDARY rule 53): read by the bridge from the file
    *  Hermes named, when the step ended. `mime` is what its first bytes say. Kept in memory only (SHOTS_KEPT a chat). */
   | (EventBase & { event: "tool.shot"; tool_id: string; mime: string; data_base64: string })
