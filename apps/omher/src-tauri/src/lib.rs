@@ -478,7 +478,8 @@ async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u1
     let remote_active = shell.remote.active();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
-        let ssh = std::ffi::OsString::from("ssh");
+        // one `ssh`, by its absolute path, for the look and the start (rterm::ssh_here)
+        let ssh = rterm::ssh_here()?.into_os_string();
         let args = rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?;
         let argv: Vec<std::ffi::OsString> = std::iter::once(ssh).chain(args.into_iter().map(Into::into)).collect();
         sessions.spawn(argv, &home, None, &[], cols, rows, move |ev| match ev {
@@ -495,11 +496,12 @@ async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u1
 }
 
 /// "End the session" of a row on another computer, after the person confirmed it: `tmux kill-session` on that row's
-/// session there, through rterm.rs's fixed argv (rule 68). Only `on` and the link id cross from the page.
+/// session there, through rterm.rs's fixed argv (rule 68). Only `on` and the link id cross from the page. `true`: it
+/// ended; `false`: there was no such session there.
 #[tauri::command]
-async fn rterm_end(shell: State<'_, Shell>, on: String, link: String) -> Result<(), String> {
+async fn rterm_end(shell: State<'_, Shell>, on: String, link: String) -> Result<bool, String> {
     let remote_active = shell.remote.active();
-    tauri::async_runtime::spawn_blocking(move || rterm::end(std::ffi::OsStr::new("ssh"), &user_home()?, remote_active, &on, &link, rterm::END_WAIT))
+    tauri::async_runtime::spawn_blocking(move || rterm::end(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &link, rterm::LOOK_WAIT, rterm::END_WAIT))
         .await
         .map_err(|e| e.to_string())?
 }

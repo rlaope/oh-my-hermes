@@ -52,7 +52,7 @@ import type { Account, AccountCli, AccountGroup } from "../lib/protocol";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { accountForNewSessions } from "../settings/accounts/rules";
 import { CloseToasts } from "./CloseToasts";
-import { askEndRemote, RemoteEndAsk, RemoteTermItems, remoteStateLine } from "./RemoteTerm";
+import { askEndRemote, RemoteEndAsk, RemoteTermItems, remoteStateLine, useRemoteTick } from "./RemoteTerm";
 import { isRemote } from "./rterm";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 
@@ -133,6 +133,8 @@ export function SessionsHeader() {
       </span>
       <TermLinkGone />
       <CloseToasts />
+      {/* End session's question for a row on another computer (rule 68): here, so it outlives the row it closes */}
+      <RemoteEndAsk />
     </div>
   );
 }
@@ -1055,7 +1057,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             index={gi}
             all={all.map((x) => x.cwd)}
             added={isAddedFolder(folders, g.cwd)}
-            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null && !isRemote(r)).length }}
+            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
             flowIds={shut ? members.filter((r) => (r.status === "running" || r.status === "starting") && !isNews(ss.unseen[r.id])).map((r) => r.id) : NO_IDS}
             agentWork={agentWorking(members.filter((r) => r.status === "running" || r.status === "starting").map((r) => agentStateOf(r.id)))}
           />
@@ -1080,7 +1082,6 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
         </div>
         );
       })}
-      <RemoteEndAsk />
     </nav>
   );
 }
@@ -1652,12 +1653,14 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;
   // a row on another computer (rule 68): the shell mark, no CLI of its own, its connection on line 2
   const remoteRow = isRemote(rec);
-  const markAgent = remoteRow ? null : termMarkAgent(rec);
+  const markAgent = termMarkAgent(rec);
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
   // its state's reason ("Limited until 9pm", "Signed out: sign in again", an error) takes the last line's place
   if (why) activity.line = why;
-  const link = remoteRow ? remoteStateLine(rec, now) : "";
+  // its connection on line 2; while it waits, the countdown steps every second (useRemoteTick)
+  const tick = useRemoteTick(remoteRow && rec.remote?.state === "waiting");
+  const link = remoteRow ? remoteStateLine(rec, Math.max(now, tick)) : "";
   if (link) activity.line = link;
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
@@ -1668,7 +1671,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const actions = termItems(rec);
   // Hand to <bot> opens its card at the menu's place (a split card's cells do the same); every other item is the
   // shared row action
-  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu) : termRowAct(rec, a, () => setEditing(true), onClose));
+  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu, opener) : termRowAct(rec, a, () => setEditing(true), onClose));
   // the row's face: the keyboard goes back to it when its menu or Hand card closes
   const opener = () => wrap.current?.querySelector<HTMLElement>(".ss-open") ?? null;
   const endEdit = (name: string | null | undefined) => {

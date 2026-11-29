@@ -53,6 +53,12 @@ pub const EXTRA_OPTIONS: [&str; 6] = [
 pub const TMUX_DIRS: &str = "/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin";
 /// The remote command's exit code when tmux is not on the other computer.
 pub const NO_TMUX: u32 = 97;
+/// End session's exit code when tmux there has no session of that name (or no server): nothing to end. Its own code,
+/// since 1 is also what a login shell that cannot run the script gives (`/bin/false`, nologin, no `sh`).
+pub const NO_SESSION: u32 = 98;
+/// What only OpenSSH 8.7 and later know. Older `ssh` refuses an unknown `-o` keyword, so these are set at the start
+/// only when the look shows this `ssh` knows them ([`knows_later_keys`]); an older one's config cannot set them.
+pub const LATER_OPTIONS: [&str; 3] = ["ForkAfterAuthentication=no", "SessionType=default", "StdinNull=no"];
 /// How long `ssh -G` may take (forward.rs's own wait).
 pub const LOOK_WAIT: Duration = crate::forward::CONFIG_WAIT;
 /// How long "End the session" may take, connect included.
@@ -99,21 +105,63 @@ pub fn parse_on(on: &str) -> Option<On> {
 }
 
 /// The one script the other computer's `sh` runs, with only the checked id put in: `tmux` on the `PATH` or in
-/// [`TMUX_DIRS`], else exit [`NO_TMUX`]; then `exec` the tmux command `tmux` names, with the id in it.
-fn script(id: &str, tmux: &str) -> Option<String> {
-    valid_id(id).then(|| format!("PATH=\"$PATH:{TMUX_DIRS}\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; exec {tmux}"))
+/// [`TMUX_DIRS`], else exit [`NO_TMUX`]; then `then`, fixed words with the id in them.
+fn script(id: &str, then: &str) -> Option<String> {
+    valid_id(id).then(|| format!("PATH=\"$PATH:{TMUX_DIRS}\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; {then}"))
 }
 
 /// The remote command that opens the row: attach to `omher-<id>`, or create it (`new-session -A`: "The -A flag makes
 /// new-session behave like attach-session if session-name already exists", tmux(1)). `None` for an id that is not one.
 pub fn attach_command(id: &str) -> Option<String> {
-    script(id, &format!("tmux new-session -A -s {SESSION_PREFIX}{id}")).map(|s| format!("sh -c {}", sh_quote(&s)))
+    script(id, &format!("exec tmux new-session -A -s {SESSION_PREFIX}{id}")).map(|s| format!("sh -c {}", sh_quote(&s)))
 }
 
 /// The remote command that ends it: `kill-session` on the exact name ("If the session name is prefixed with an '=',
-/// only an exact match is accepted", tmux(1)), so no other session whose name starts the same is touched.
+/// only an exact match is accepted", tmux(1)), so no other session whose name starts the same is touched; when tmux
+/// has no such session, exit [`NO_SESSION`] instead (`has-session`: "Report an error and exit with 1 if the specified
+/// session does not exist").
 pub fn end_command(id: &str) -> Option<String> {
-    script(id, &format!("tmux kill-session -t ={SESSION_PREFIX}{id}")).map(|s| format!("sh -c {}", sh_quote(&s)))
+    let name = format!("={SESSION_PREFIX}{id}");
+    script(id, &format!("tmux has-session -t {name} 2>/dev/null || exit {NO_SESSION}; exec tmux kill-session -t {name}")).map(|s| format!("sh -c {}", sh_quote(&s)))
+}
+
+/// Whether `ssh -G`'s output shows this `ssh` knows the keys of [`LATER_OPTIONS`] (it prints each with its value).
+pub fn knows_later_keys(text: &str) -> bool {
+    text.lines().any(|l| {
+        let k = l.trim().split(char::is_whitespace).next().unwrap_or("").to_ascii_lowercase();
+        matches!(k.as_str(), "forkafterauthentication" | "sessiontype" | "stdinnull")
+    })
+}
+
+/// `args` (a start's or End session's) with [`LATER_OPTIONS`] after the fixed options.
+pub fn with_later(args: &[String]) -> Vec<String> {
+    let at = 2 * (SSH_OPTIONS.len() + EXTRA_OPTIONS.len());
+    let mut a = args[..at.min(args.len())].to_vec();
+    for o in LATER_OPTIONS {
+        a.push("-o".into());
+        a.push(o.into());
+    }
+    a.extend_from_slice(&args[at.min(args.len())..]);
+    a
+}
+
+/// The `ssh` this computer runs for these rows: the first `ssh` (`ssh.exe` on Windows) in an absolute folder of
+/// `path`, as an absolute path, so the look, the start and End session all run that one file (Rust's own search puts
+/// the application folder and System32 first on Windows, the pseudo-terminal's search `PATH`).
+pub fn find_ssh<X: Fn(&Path) -> bool>(path: Option<&str>, os: crate::bridge::Os, is_program: X) -> Option<std::path::PathBuf> {
+    let (sep, name) = if os == crate::bridge::Os::Windows { (';', "ssh.exe") } else { (':', "ssh") };
+    path?
+        .split(sep)
+        .map(|d| Path::new(d.trim()))
+        .filter(|d| d.is_absolute())
+        .map(|d| d.join(name))
+        .find(|p| is_program(p))
+}
+
+/// [`find_ssh`] on this computer's `PATH`, or why not.
+pub fn ssh_here() -> Result<std::path::PathBuf, String> {
+    let path = std::env::var("PATH").ok();
+    find_ssh(path.as_deref(), crate::bridge::Os::current(), crate::sessions::is_program_file).ok_or_else(|| "ssh is not on this computer".to_string())
 }
 
 fn options(a: &mut Vec<String>) {
@@ -246,14 +294,36 @@ pub fn target(home: &Path, remote_active: bool, on: &str) -> Result<(String, Opt
     }
 }
 
-/// What "End the session" came to, from the remote command's exit code: done (0), nothing to end there (1: tmux
-/// found no such session, or no tmux server runs), no tmux, or `ssh`'s own failure with its last line.
-pub fn end_outcome(code: Option<i32>, last: &str) -> Result<(), String> {
+/// What "End the session" came to, from the remote command's exit code: `true`, ended (0); `false`, nothing to end
+/// there ([`NO_SESSION`]: tmux has no such session, or no tmux server runs); no tmux; `ssh`'s own failure (255, a
+/// signal) with its last line; and any other code, the script could not run there (1 from `/bin/false`, a nologin
+/// shell or no `sh`), with its code and last line.
+pub fn end_outcome(code: Option<i32>, last: &str) -> Result<bool, String> {
     match code {
-        Some(0) | Some(1) => Ok(()),
+        Some(0) => Ok(true),
+        Some(c) if c == NO_SESSION as i32 => Ok(false),
         Some(c) if c == NO_TMUX as i32 => Err("tmux is not on that computer".into()),
-        _ => Err(crate::forward::failure_line(&[last.to_string()], "ssh could not reach that computer")),
+        Some(255) | None => Err(crate::forward::failure_line(&[last.to_string()], "ssh could not reach that computer")),
+        Some(c) => Err(crate::forward::failure_line(&[last.to_string()], &format!("the command could not run on that computer (exit {c})"))),
     }
+}
+
+/// The look for `args`, and the args the start then takes: refused for what [`config_refusal`] names; when this `ssh`
+/// knows [`LATER_OPTIONS`]' keys they are added and the very words of the start are looked at once more.
+fn looked(program: &OsStr, args: Vec<String>, wait: Duration) -> Result<Vec<String>, String> {
+    let config = crate::forward::read_config(program, &look_args(&args), wait)?;
+    if let Some(why) = config_refusal(&config) {
+        return Err(why);
+    }
+    if !knows_later_keys(&config) {
+        return Ok(args);
+    }
+    let args = with_later(&args);
+    let config = crate::forward::read_config(program, &look_args(&args), wait)?;
+    if let Some(why) = config_refusal(&config) {
+        return Err(why);
+    }
+    Ok(args)
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -270,25 +340,19 @@ pub fn prepare(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: 
     }
     let (host, port) = target(home, remote_active, on)?;
     let args = start_args(&host, port, id).ok_or("not a host omher can use")?;
-    let config = crate::forward::read_config(program, &look_args(&args), wait)?;
-    if let Some(why) = config_refusal(&config) {
-        return Err(why);
-    }
-    Ok(args)
+    looked(program, args, wait)
 }
 
-/// "End the session" of row `id` on `on`, on the person's own click: the look, then `ssh` with [`end_args`] (fixed
-/// argv, no shell, nothing on stdin, its own process group, at most `wait`, only its last error line kept).
-pub fn end(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str, wait: Duration) -> Result<(), String> {
+/// "End the session" of row `id` on `on`, on the person's own click: the look (at most `look_wait`), then `ssh` with
+/// [`end_args`] (fixed argv, no shell, nothing on stdin, its own process group, at most `wait`, only its last error line
+/// kept).
+pub fn end(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str, look_wait: Duration, wait: Duration) -> Result<bool, String> {
     if !valid_id(id) {
         return Err("not a session id omher made".into());
     }
     let (host, port) = target(home, remote_active, on)?;
     let args = end_args(&host, port, id).ok_or("not a host omher can use")?;
-    let config = crate::forward::read_config(program, &look_args(&args), LOOK_WAIT.min(wait))?;
-    if let Some(why) = config_refusal(&config) {
-        return Err(why);
-    }
+    let args = looked(program, args, look_wait)?;
     let (code, last) = run_end(program, &args, wait)?;
     end_outcome(code, &last)
 }
@@ -364,13 +428,16 @@ mod tests {
     }
 
     const ID: &str = "abcd2345wx";
+    /// The wait a test gives a stand-in that answers: long enough for a loaded machine (several builds at once, a slow
+    /// runner), so only the tests about a timeout meet one, and those make the stand-in block for certain.
+    const ANSWERS: Duration = Duration::from_secs(60);
     const OPTS: [&str; 26] = [
         "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes", "-o", "ServerAliveInterval=5", "-o",
         "ServerAliveCountMax=3", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
         "-o", "PermitLocalCommand=no", "-o", "ClearAllForwardings=yes", "-o", "Tunnel=no", "-o", "RemoteCommand=none",
     ];
     const ATTACH: &str = "sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux >/dev/null 2>&1 || exit 97; exec tmux new-session -A -s omher-abcd2345wx'";
-    const KILL: &str = "sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux >/dev/null 2>&1 || exit 97; exec tmux kill-session -t =omher-abcd2345wx'";
+    const KILL: &str = "sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux >/dev/null 2>&1 || exit 97; tmux has-session -t =omher-abcd2345wx 2>/dev/null || exit 98; exec tmux kill-session -t =omher-abcd2345wx'";
 
     #[test]
     fn the_id_is_ten_characters_of_lowercase_base32_and_nothing_else() {
@@ -490,9 +557,14 @@ localcommand echo hi\nforwardagent no\nproxycommand ssh -W %h:%p jump\n";
 
     #[test]
     fn the_end_says_what_came_of_it() {
-        assert_eq!(end_outcome(Some(0), ""), Ok(()));
+        assert_eq!(end_outcome(Some(0), ""), Ok(true));
+        // tmux there has no such session (or no server): nothing to end, and the page says so
+        assert_eq!(end_outcome(Some(98), ""), Ok(false));
         // no such session there, or no tmux server: nothing to end
-        assert_eq!(end_outcome(Some(1), "can't find session: omher-abcd2345wx"), Ok(()));
+        // 1 is a shell that could not run the script there (`/bin/false`, nologin, no `sh`): never "ended"
+        assert_eq!(end_outcome(Some(1), "This account is currently not available."), Err("This account is currently not available.".into()));
+        assert_eq!(end_outcome(Some(1), ""), Err("the command could not run on that computer (exit 1)".into()));
+        assert_eq!(end_outcome(Some(126), ""), Err("the command could not run on that computer (exit 126)".into()));
         assert_eq!(end_outcome(Some(97), ""), Err("tmux is not on that computer".into()));
         assert_eq!(end_outcome(Some(255), "demo@mini: Permission denied (publickey)."), Err("demo@mini: Permission denied (publickey).".into()));
         assert_eq!(end_outcome(None, ""), Err("ssh could not reach that computer".into()));
@@ -531,7 +603,8 @@ if [ "$1" = "-G" ]; then
     *gfail*) echo "ssh: Could not resolve hostname gfail: nodename nor servname provided" >&2; exit 255;;
     *ghang*) exec sleep 60;;
   esac
-  echo "host $host"; echo "tunnel false"; echo "forkafterauthentication no"; echo "sessiontype default"; echo "stdinnull no"
+  echo "host $host"; echo "tunnel false"
+  case "$host" in *@old) ;; *) echo "forkafterauthentication no"; echo "sessiontype default"; echo "stdinnull no";; esac
   case "$host" in
     *@fork) echo "forkafterauthentication yes";;
     *@sess) echo "sessiontype none";;
@@ -546,6 +619,7 @@ case "$host" in
   *@end0) exit 0;;
   *@end1) echo "can't find session: omher-x" >&2; exit 1;;
   *@end97) exit 97;;
+  *@end98) exit 98;;
   *@denied) echo "demo@denied: Permission denied (publickey)." >&2; exit 255;;
   *@hang) exec sleep 60;;
 esac
@@ -589,14 +663,61 @@ exit 0
     fn the_look_runs_with_every_word_of_the_start_and_a_clean_config_passes() {
         let (dir, prog) = fake_ssh("look");
         let home = home_with(&dir, &[("mini", "demo@mini")]);
-        let args = prepare(prog.as_os_str(), &home, false, "mini", ID, LOOK_WAIT).unwrap();
-        assert_eq!(args, start_args("demo@mini", None, ID).unwrap());
+        let args = prepare(prog.as_os_str(), &home, false, "mini", ID, ANSWERS).unwrap();
+        // this ssh prints ForkAfterAuthentication, SessionType and StdinNull, so it knows them: the start sets them too
+        for o in ["ForkAfterAuthentication=no", "SessionType=default", "StdinNull=no"] {
+            assert!(args.iter().any(|a| a == o), "{o}: {args:?}");
+        }
         let looks = written(&dir, "g");
-        assert_eq!(looks.len(), 1);
-        assert_eq!(looks[0], look_args(&args));
+        // looked at again with the very words of the start
+        assert_eq!(looks.len(), 2);
+        assert!(looks.iter().any(|l| *l == look_args(&args)));
         // the start itself is not run here: it is the terminal's (sessions.rs)
         assert!(written(&dir, "run").is_empty());
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_ssh_that_does_not_know_the_later_keys_starts_without_them_after_one_look() {
+        let (dir, prog) = fake_ssh("old");
+        let home = home_with(&dir, &[("mini", "demo@old")]);
+        let args = prepare(prog.as_os_str(), &home, false, "mini", ID, ANSWERS).unwrap();
+        assert_eq!(args, start_args("demo@old", None, ID).unwrap());
+        let looks = written(&dir, "g");
+        assert_eq!(looks, vec![look_args(&args)]);
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn the_later_options_go_after_the_fixed_ones_and_nowhere_else() {
+        let a = start_args("demo@mini", Some(2222), ID).unwrap();
+        let b = with_later(&a);
+        let mut want = s(&OPTS);
+        want.extend(s(&["-o", "ForkAfterAuthentication=no", "-o", "SessionType=default", "-o", "StdinNull=no", "-t", "-x", "-a", "-p", "2222", "--", "demo@mini", ATTACH]));
+        assert_eq!(b, want);
+        assert!(knows_later_keys("host mini\nforkafterauthentication no\n"));
+        assert!(knows_later_keys("host mini\nSessionType default\n"));
+        assert!(!knows_later_keys("host mini\ntunnel false\nforwardagent no\n"));
+    }
+
+    #[test]
+    fn ssh_is_found_once_on_the_path_as_an_absolute_file() {
+        use crate::bridge::Os;
+        let has = |set: &'static [&'static str]| move |p: &Path| set.iter().any(|x| Path::new(x) == p);
+        assert_eq!(find_ssh(Some("/opt/x/bin:/usr/bin:/bin"), Os::Unix, has(&["/usr/bin/ssh", "/bin/ssh"])), Some("/usr/bin/ssh".into()));
+        // relative and empty folders are never searched
+        assert_eq!(find_ssh(Some("bin::./x:/usr/bin"), Os::Unix, has(&["bin/ssh", "./x/ssh", "/usr/bin/ssh"])), Some("/usr/bin/ssh".into()));
+        assert_eq!(find_ssh(Some("bin"), Os::Unix, has(&["bin/ssh"])), None);
+        assert_eq!(find_ssh(None, Os::Unix, has(&["/usr/bin/ssh"])), None);
+        // Windows: the PATH order decides, not System32 first; only `ssh.exe`
+        #[cfg(windows)]
+        {
+            let p = "C:\\Program Files\\Git\\usr\\bin;C:\\Windows\\System32\\OpenSSH";
+            assert_eq!(find_ssh(Some(p), Os::Windows, has(&["C:\\Program Files\\Git\\usr\\bin\\ssh.exe", "C:\\Windows\\System32\\OpenSSH\\ssh.exe"])), Some("C:\\Program Files\\Git\\usr\\bin\\ssh.exe".into()));
+        }
+        #[cfg(not(windows))]
+        assert_eq!(find_ssh(Some("/a;/b"), Os::Windows, has(&["/a/ssh", "/b/ssh.exe"])), Some("/b/ssh.exe".into()));
     }
 
     #[cfg(unix)]
@@ -611,19 +732,19 @@ exit 0
             ("lf", "LocalForward 9001 [10.0.0.5]:22"),
             ("rc", "RemoteCommand uptime"),
         ] {
-            let err = prepare(prog.as_os_str(), &home, false, id, ID, LOOK_WAIT).unwrap_err();
+            let err = prepare(prog.as_os_str(), &home, false, id, ID, ANSWERS).unwrap_err();
             assert!(err.starts_with(&format!("your ssh config for this computer sets {set};")), "{id}: {err}");
             // the end is refused by the same look before its ssh runs
-            let err = end(prog.as_os_str(), &home, false, id, ID, END_WAIT).unwrap_err();
+            let err = end(prog.as_os_str(), &home, false, id, ID, ANSWERS, ANSWERS).unwrap_err();
             assert!(err.starts_with(&format!("your ssh config for this computer sets {set};")), "{id}: {err}");
         }
-        assert_eq!(prepare(prog.as_os_str(), &home, false, "gfail", ID, LOOK_WAIT).unwrap_err(), "ssh: Could not resolve hostname gfail: nodename nor servname provided");
+        assert_eq!(prepare(prog.as_os_str(), &home, false, "gfail", ID, ANSWERS).unwrap_err(), "ssh: Could not resolve hostname gfail: nodename nor servname provided");
         assert_eq!(prepare(prog.as_os_str(), &home, false, "ghang", ID, Duration::from_millis(300)).unwrap_err(), "ssh -G did not answer within 300 ms");
         // a bad id or an unknown computer runs not even the look
         let before = written(&dir, "g").len();
-        assert!(prepare(prog.as_os_str(), &home, false, "mini", "x'; reboot", LOOK_WAIT).is_err());
-        assert!(prepare(prog.as_os_str(), &home, false, "nobody", ID, LOOK_WAIT).is_err());
-        assert!(prepare(prog.as_os_str(), &home, true, "fork", ID, LOOK_WAIT).is_err());
+        assert!(prepare(prog.as_os_str(), &home, false, "mini", "x'; reboot", ANSWERS).is_err());
+        assert!(prepare(prog.as_os_str(), &home, false, "nobody", ID, ANSWERS).is_err());
+        assert!(prepare(prog.as_os_str(), &home, true, "fork", ID, ANSWERS).is_err());
         assert_eq!(written(&dir, "g").len(), before);
         assert!(written(&dir, "run").is_empty());
         let _ = std::fs::remove_dir_all(dir);
@@ -633,15 +754,18 @@ exit 0
     #[test]
     fn the_end_runs_its_fixed_argv_and_says_what_came_of_it() {
         let (dir, prog) = fake_ssh("end");
-        let home = home_with(&dir, &[("a", "demo@end0"), ("b", "demo@end1"), ("c", "demo@end97"), ("d", "demo@denied"), ("e", "demo@hang")]);
-        assert_eq!(end(prog.as_os_str(), &home, false, "a", ID, END_WAIT), Ok(()));
-        assert_eq!(end(prog.as_os_str(), &home, false, "b", ID, END_WAIT), Ok(()));
-        assert_eq!(end(prog.as_os_str(), &home, false, "c", ID, END_WAIT), Err("tmux is not on that computer".into()));
-        assert_eq!(end(prog.as_os_str(), &home, false, "d", ID, END_WAIT), Err("demo@denied: Permission denied (publickey).".into()));
-        assert_eq!(end(prog.as_os_str(), &home, false, "e", ID, Duration::from_millis(400)), Err("that computer did not answer in time".into()));
+        let home = home_with(&dir, &[("a", "demo@end0"), ("b", "demo@end1"), ("c", "demo@end97"), ("d", "demo@denied"), ("e", "demo@hang"), ("f", "demo@end98")]);
+        assert_eq!(end(prog.as_os_str(), &home, false, "a", ID, ANSWERS, ANSWERS), Ok(true));
+        assert_eq!(end(prog.as_os_str(), &home, false, "f", ID, ANSWERS, ANSWERS), Ok(false));
+        // exit 1 is what a shell that could not run the script gives (`/bin/false`, nologin, no `sh`): not "ended"
+        assert!(end(prog.as_os_str(), &home, false, "b", ID, ANSWERS, ANSWERS).is_err());
+        assert_eq!(end(prog.as_os_str(), &home, false, "c", ID, ANSWERS, ANSWERS), Err("tmux is not on that computer".into()));
+        assert_eq!(end(prog.as_os_str(), &home, false, "d", ID, ANSWERS, ANSWERS), Err("demo@denied: Permission denied (publickey).".into()));
+        assert_eq!(end(prog.as_os_str(), &home, false, "e", ID, ANSWERS, Duration::from_millis(400)), Err("that computer did not answer in time".into()));
         let runs = written(&dir, "run");
-        assert_eq!(runs.len(), 5);
-        assert!(runs.iter().any(|r| *r == end_args("demo@end0", None, ID).unwrap()));
+        assert_eq!(runs.len(), 6);
+        // this ssh knows the later keys: End session sets them too
+        assert!(runs.iter().any(|r| *r == with_later(&end_args("demo@end0", None, ID).unwrap())));
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -702,7 +826,7 @@ exit 0
         let sessions = || String::from_utf8_lossy(&tmux(&["list-sessions", "-F", "#{session_name}"]).stdout).lines().map(String::from).collect::<Vec<_>>();
         let attached = || String::from_utf8_lossy(&tmux(&["list-clients", "-F", "#{session_name}"]).stdout).lines().count();
         let wait_for = |what: &dyn Fn() -> bool| {
-            let until = Instant::now() + Duration::from_secs(10);
+            let until = Instant::now() + Duration::from_secs(30);
             while Instant::now() < until && !what() {
                 thread::sleep(Duration::from_millis(50));
             }
@@ -731,9 +855,10 @@ exit 0
         let st = Command::new("/bin/sh").arg("-c").arg(inner(&end_command(ID).unwrap())).env("TMUX_TMPDIR", &tmpdir).env("PATH", &path).env_remove("TMUX").status().unwrap();
         assert!(st.success(), "{st:?} {:?}", sessions());
         assert_eq!(sessions(), vec![format!("{SESSION_PREFIX}{ID}x")]);
-        // a second end finds nothing to end (exit 1, which end_outcome takes as done)
+        // a second end finds nothing to end: its own exit code, not "ended"
         let st = Command::new("/bin/sh").arg("-c").arg(inner(&end_command(ID).unwrap())).env("TMUX_TMPDIR", &tmpdir).env("PATH", &path).env_remove("TMUX").status().unwrap();
-        assert_eq!(end_outcome(st.code(), ""), Ok(()));
+        assert_eq!(st.code(), Some(NO_SESSION as i32));
+        assert_eq!(end_outcome(st.code(), ""), Ok(false));
         drop(_server);
         let _ = std::fs::remove_dir_all(dir);
     }

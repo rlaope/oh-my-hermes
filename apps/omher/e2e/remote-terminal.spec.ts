@@ -190,3 +190,144 @@ test("the switch is a row of Settings › Terminal, on by default, and search fi
   await expect(row.locator("xpath=preceding-sibling::*[1]")).toHaveAttribute("data-testid", "term-file-links-row");
   await expect(page.getByTestId("term-remote-terms").locator('[aria-checked="true"], [aria-pressed="true"], .on').first()).toContainText("On");
 });
+
+test("End session that finds no such session there closes the row and says nothing was ended", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermEndNone = ["mini"]));
+  await row.click({ button: "right" });
+  await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
+  await page.getByTestId("rterm-end-yes").click();
+  await expect(row).toHaveCount(0);
+  const card = page.getByTestId("rterm-end-confirm");
+  await expect(card.getByTestId("rterm-end-text")).toHaveText("There was no tmux session for this terminal on Mac mini, so nothing was ended there.");
+  await expect(card.getByTestId("rterm-end-yes")).toHaveCount(0);
+  await card.getByTestId("rterm-end-cancel").click();
+  await expect(card).toHaveCount(0);
+});
+
+// ---- review fixes ---------------------------------------------------------------------------------------------------
+
+test("a file dropped or pasted on the row is not saved and no path of this computer is typed there", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-remote", "connected");
+  const dt = await page.evaluateHandle(() => {
+    const d = new DataTransfer();
+    d.items.add(new File(["hello"], "notes.txt", { type: "text/plain" }));
+    return d;
+  });
+  const screenEl = page.locator('[data-testid="terminal"] .xterm-screen');
+  await screenEl.dispatchEvent("dragenter", { dataTransfer: dt });
+  await screenEl.dispatchEvent("dragover", { dataTransfer: dt });
+  await screenEl.dispatchEvent("drop", { dataTransfer: dt });
+  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').evaluate((el) => {
+    const d = new DataTransfer();
+    d.items.add(new File(["clip"], "pasted.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await expect(screen(page)).toContainText("Files cannot be dropped or pasted on a terminal on another computer");
+  await page.waitForTimeout(300);
+  const all = await calls(page);
+  expect(all.filter((c) => c.op === "file.save")).toHaveLength(0);
+  expect(all.filter((c) => c.op === "write" && /session-files|notes\.txt|pasted\.png/.test(c.data ?? ""))).toHaveLength(0);
+});
+
+test("Shift+Enter in the row is a plain Enter, not an agent's new-line key", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-remote", "connected");
+  await page.locator('[data-testid="terminal"] .xterm-helper-textarea').focus();
+  await page.keyboard.press("Shift+Enter");
+  await expect.poll(async () => (await calls(page)).filter((c) => c.op === "write").map((c) => c.data)).toContain("\r");
+  expect((await calls(page)).some((c) => c.op === "write" && c.data === "\x1b\r")).toBe(false);
+});
+
+test("a refused start shows its reason on the row", async ({ page }) => {
+  const why = "your ssh config for this computer sets ForkAfterAuthentication yes; omher opens a terminal there only for a host whose config adds no forward, tunnel, fork, remote command or session type of its own";
+  await open(page);
+  await page.evaluate((w) => ((window as unknown as Record<string, unknown>).__omherMockRtermRefuse = { mini: w }), why);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "refused");
+  await expect(row.getByTestId("term-line")).toHaveText(why);
+});
+
+test("a row whose computer is gone after a restart comes back paused saying so, and starts nothing", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  await expect(page.getByTestId(`session-${id}`)).toHaveAttribute("data-remote", "connected");
+  await expect.poll(() => page.evaluate(() => localStorage.getItem("omher.resume") ?? "")).toContain('"on":"mini"');
+  // Remote machines no longer has it when omher starts again
+  await page.evaluate(() => localStorage.setItem("omher.mockPeers", "[]"));
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toBeVisible();
+  const back = page.getByTestId(`session-${id}`);
+  await back.locator(".ss-open").click();
+  await expect(back).toHaveAttribute("data-remote", "refused");
+  await expect(back.getByTestId("term-line")).toHaveText("Mac mini is no longer under Remote machines, so this terminal is not started.");
+  expect((await list(page)).find((r) => r.id === id)?.paused).toBe(true);
+  expect(await rterm(page, "rterm.start")).toHaveLength(0);
+});
+
+test("the reconnect countdown steps, and End session during a wait leaves no try behind", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  // from now on the mock ssh cannot connect: waits of 1, 2, then 4 seconds
+  await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermExit = { mini: 255 }));
+  await typeLine(page, "after 10 exit 255");
+  // the fourth wait is 8 seconds: its countdown is read three times, a little over a second apart, and must go down
+  await expect(row.getByTestId("term-line")).toContainText("try 4", { timeout: 15_000 });
+  const secs: number[] = [];
+  for (let i = 0; i < 3; i++) {
+    if (i) await page.waitForTimeout(1100);
+    secs.push(Number(/Reconnecting in (\d+) s · try 4/.exec((await row.getByTestId("term-line").textContent()) ?? "")?.[1]));
+  }
+  expect(secs[1]).toBeLessThan(secs[0]!);
+  expect(secs[2]).toBeLessThan(secs[1]!);
+});
+
+test("End session while a try waits leaves no try behind, even when the wait runs out before End answers", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  await page.evaluate(() => {
+    const w = window as unknown as Record<string, unknown>;
+    w.__omherMockRtermExit = { mini: 255 };
+    // End takes longer than the 2-second wait it meets
+    w.__omherMockRtermEndMs = 4000;
+  });
+  await typeLine(page, "after 10 exit 255");
+  await expect(row.getByTestId("term-line")).toContainText("try 2", { timeout: 10_000 });
+  const before = (await rterm(page, "rterm.start")).length;
+  await row.click({ button: "right" });
+  await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
+  await page.getByTestId("rterm-end-yes").click();
+  await expect(row).toHaveCount(0, { timeout: 10_000 });
+  await page.waitForTimeout(3000);
+  expect((await rterm(page, "rterm.start")).length).toBe(before);
+});
+
+test("the End card keeps the keyboard: Esc after an error closes it and the row gets the focus back", async ({ page }) => {
+  await open(page);
+  const id = await onMini(page);
+  const row = page.getByTestId(`session-${id}`);
+  await expect(row).toHaveAttribute("data-remote", "connected");
+  await page.evaluate(() => ((window as unknown as Record<string, unknown>).__omherMockRtermEndFail = { mini: "demo@mini: Permission denied (publickey)." }));
+  await row.click({ button: "right" });
+  await page.getByTestId("session-row-menu").getByTestId("session-remote-end").click();
+  await page.getByTestId("rterm-end-yes").click();
+  const card = page.getByTestId("rterm-end-confirm");
+  await expect(card.getByTestId("rterm-end-text")).toHaveText("demo@mini: Permission denied (publickey).");
+  await expect(card.getByTestId("rterm-end-cancel")).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(card).toHaveCount(0);
+  await expect(row.locator(".ss-open")).toBeFocused();
+  // the row stays
+  await expect(row).toHaveCount(1);
+});

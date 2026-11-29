@@ -103,8 +103,9 @@ export interface SessionHost extends HistoryHost {
    *  shell, which takes the host from its own files and refuses with a reason; then it is written, acknowledged,
    *  resized and closed as any terminal. */
   rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<number>;
-  /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed. */
-  rtermEnd?(on: string, link: string): Promise<void>;
+  /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed:
+   *  true when it ended, false when there was no such session there. */
+  rtermEnd?(on: string, link: string): Promise<boolean>;
   /** A TERMINALS row whose program kept running across Restart to update (rule 69, kept.ts): attach it to that program.
    *  Only its link id goes to the shell, which answers once, for a row it took back from its keeper, with the session
    *  id and the size the terminal had; nothing is started. Then it is written, acknowledged, resized and closed as any
@@ -244,7 +245,7 @@ export class TauriHost implements SessionHost {
   }
   async rtermEnd(on: string, link: string) {
     const { invoke } = await this.core();
-    await invoke("rterm_end", { on, link });
+    return invoke<boolean>("rterm_end", { on, link });
   }
   async keptAttach(link: string, remote: boolean, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
     const { invoke, Channel } = await this.core();
@@ -629,6 +630,10 @@ type MockGlobals = {
   /** e2e: what the program of each kept row printed while omher restarted (rule 69), by link id: the mock shell takes it
    *  back for `window.__OMHER_KEPT__`'s rows only, once, and hands this on first */
   __omherMockKept?: Record<string, string>;
+  /** e2e: how long the mock End session takes to answer (ms) */
+  __omherMockRtermEndMs?: number;
+  /** e2e: computers whose tmux has no session of the row's name: End session finds nothing to end there */
+  __omherMockRtermEndNone?: string[];
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
   __omherMockMissing?: AgentId[];
   /** e2e: folders that no longer exist: a terminal started in one is refused, as the shell refuses it (`not a folder`) */
@@ -1024,8 +1029,11 @@ export class MockHost implements SessionHost {
   }
   async rtermEnd(on: string, link: string) {
     this.log({ op: "rterm.end", on, link });
+    // as a real End session takes its connect and the kill
+    if (this.g.__omherMockRtermEndMs) await new Promise((r) => setTimeout(r, this.g.__omherMockRtermEndMs));
     const refusal = this.g.__omherMockRtermEndFail?.[on];
     if (refusal) throw new Error(refusal);
+    return !this.g.__omherMockRtermEndNone?.includes(on);
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------

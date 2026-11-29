@@ -142,8 +142,8 @@ RULES = (
     " ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o PermitLocalCommand=no -o"
     " GatewayPorts=no -N -T -x -L 127.0.0.1:<local>:127.0.0.1:<port> [-L [::1]:<local>:127.0.0.1:<port>] [-p <port>] --"
     " <host>`, nothing on stdin, the second `-L` only when this computer has `::1`.",
-    "omher never starts a remote (`-R`) or dynamic (`-D`) forward, a remote command, or a forward for a link that does"
-    " not apply, and a config that would add one is refused as above.",
+    "For a forward, omher never starts a remote (`-R`) or dynamic (`-D`) forward, a remote command, or a forward for a"
+    " link that does not apply, and a config that would add one is refused as above.",
     "omher waits at most 12 seconds for `<local>` to take a connection, then opens one connection to it, writes nothing"
     " on it, waits at most 0.7 seconds, and checks 0.3 seconds later that `ssh` still runs:",
     "the last line `ssh` wrote with secret-shaped text masked, clipped to 300 characters.",
@@ -1126,8 +1126,11 @@ RULES = (
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
     " all of it, also the lines a folded error does not show, without its colour codes (as it came under Raw).",
     # rule 60: file paths in terminal output: one hovered path stat'ed, opened or only revealed on a modified click
-    "A file path printed in a terminal (a TERMINALS row or a bottom-panel terminal) can be opened by the person, and"
-    " nothing in it is ever run.",
+    "A file path printed in a terminal (a TERMINALS row, except one on another computer (rule 68), or a bottom-panel"
+    " terminal) can be opened by the person, and nothing in it is ever run.",
+    # rule 61, and rule 68's row is not one whose ports are read
+    "A TERMINALS row (except one on another computer, rule 68) shows the TCP ports that the processes started in its"
+    " terminal listen on,",
     "Only for the one path under the pointer, and only while the person hovers it, the page sends the shell that"
     " terminal's pty id, the path's text and that folder (`term_path_probe`), waits at most 2 seconds, sends that"
     " terminal no second ask while one is out (once it is answered, it asks about the path hovered meanwhile, if any),"
@@ -7087,10 +7090,24 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         " while omher runs on this computer, or the server of remote-only mode (rule 47), while it runs on that server.",
         "Settings › Terminal \"Terminals on other computers\" (on by default) turns this off, and then the menu offers none,"
         " a saved such row comes back paused and is not started (Resume and Restart say why), and nothing else changes.",
-        "with a fixed argv: `ssh -o BatchMode=yes -o ConnectTimeout=10 -o ExitOnForwardFailure=yes -o ServerAliveInterval=5"
-        " -o ServerAliveCountMax=3 -o ControlMaster=no -o ControlPath=none -o ForwardAgent=no -o ForwardX11=no -o"
-        " PermitLocalCommand=no -o ClearAllForwardings=yes -o Tunnel=no -o RemoteCommand=none -t -x -a [-p <port>] --"
-        " <host> \"sh -c '<script>'\"`,",
+        "with a fixed argv, its `ssh` the first `ssh` (`ssh.exe` on Windows) in an absolute folder of `PATH`, found once and"
+        " run by that absolute path for the look, the start and End session alike: `ssh -o BatchMode=yes -o ConnectTimeout=10"
+        " -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ControlMaster=no -o"
+        " ControlPath=none -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no -o ClearAllForwardings=yes -o"
+        " Tunnel=no -o RemoteCommand=none [-o ForkAfterAuthentication=no -o SessionType=default -o StdinNull=no] -t -x -a"
+        " [-p <port>] -- <host> \"sh -c '<script>'\"`,",
+        "the last three are set at the start too, by the bracketed options, when the look's output names them (so this"
+        " `ssh` knows them), and then the start's very words are looked at once more;",
+        "`BatchMode` is not passed on to the `ssh` a `ProxyJump` or `ProxyCommand` of the person's config starts, which may"
+        " ask for its password or passphrase in the row: what the person types there goes to that program as any key does,"
+        " omher keeps none of it, and the input trace (rule 65) records only its kinds and counts.",
+        "`tmux has-session -t =omher-<link id> 2>/dev/null || exit 98; exec tmux kill-session -t =omher-<link id>`",
+        "when it ends with 0 the row closes; with 98 (tmux there has no such session) the row closes and the card says"
+        " nothing was ended; with anything else (1 is what a login shell that cannot run the script gives) the row stays"
+        " and says why.",
+        "On that computer the tmux session is that computer's: any process of that account there, a Hermes bot on it"
+        " included, can read it or type into it as tmux lets any process, and it stays after Close; that is outside what"
+        " omher controls.",
         "`PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux"
         " >/dev/null 2>&1 || exit 97; exec tmux new-session -A -s omher-<link id>`",
         "Nothing typed by anyone and nothing a bot says reaches that argv, and the program gets the terminal variables every"
@@ -7105,7 +7122,11 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         "When tmux is not on that computer, the script exits with 97 and runs nothing else: the row ends saying tmux is"
         " needed there and is not started again",
         "after 1, 2, 4, 8, 16, 32 and then 60 seconds",
-        "and after 10 starts in a row that each ran less than 30 seconds it stops trying and offers Reconnect;",
+        "and after 10 starts in a row that each ran less than 30 seconds it stops trying and offers Restart;",
+        "No try starts once the row is closed, while it waits to be undone, while its End session runs, while the session"
+        " ends (rule 36) or after omher quits; a try that meets the session's end ends the row, for Restart.",
+        "a file dropped or pasted on it is not saved and no path is typed into it, and the row says why; no restore line or"
+        " dialog answer is typed into it; it is a plain terminal for keys (Shift+Enter is Enter);",
         "Closing such a row detaches:",
         "exec tmux kill-session -t =omher-<link id>`",
         "a bot's request to type into it (rule 11) gets no card and is refused with the reason `ssh`,",
@@ -7134,10 +7155,14 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertIn('"ControlMaster=no",\n    "ControlPath=none",\n];', (SHELL / "peers.rs").read_text(encoding="utf-8").replace("\r\n", "\n"))
         self.assertIn('pub const TMUX_DIRS: &str = "/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin";', self.rs)
         self.assertIn("pub const NO_TMUX: u32 = 97;", self.rs)
-        self.assertIn('valid_id(id).then(|| format!("PATH=\\"$PATH:{TMUX_DIRS}\\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; exec {tmux}"))',
+        self.assertIn('valid_id(id).then(|| format!("PATH=\\"$PATH:{TMUX_DIRS}\\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; {then}"))',
                       self._fn(self.rs, "fn script("))
-        self.assertIn('script(id, &format!("tmux new-session -A -s {SESSION_PREFIX}{id}"))', self._fn(self.rs, "pub fn attach_command("))
-        self.assertIn('script(id, &format!("tmux kill-session -t ={SESSION_PREFIX}{id}"))', self._fn(self.rs, "pub fn end_command("))
+        self.assertIn('script(id, &format!("exec tmux new-session -A -s {SESSION_PREFIX}{id}"))', self._fn(self.rs, "pub fn attach_command("))
+        self.assertIn('script(id, &format!("tmux has-session -t {name} 2>/dev/null || exit {NO_SESSION}; exec tmux kill-session -t {name}"))',
+                      self._fn(self.rs, "pub fn end_command("))
+        self.assertIn("pub const NO_SESSION: u32 = 98;", self.rs)
+        later = re.search(r"pub const LATER_OPTIONS: \[&str; 3\] = \[(.*?)\];", self.rs, re.S).group(1)
+        self.assertEqual(re.findall(r'"([^"]+)"', later), ["ForkAfterAuthentication=no", "SessionType=default", "StdinNull=no"])
         self.assertIn("id.len() == ID_LEN && id.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))", self._fn(self.rs, "pub fn valid_id("))
         start = self._fn(self.rs, "pub fn start_args(")
         self.assertIn("if !valid_host(host) || !valid_port(port) {", start)
@@ -7156,9 +7181,14 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         for fn in ("pub fn prepare(", "pub fn end("):
             body = self._fn(self.rs, fn)
             self.assertLess(body.index("if !valid_id(id) {"), body.index("target(home, remote_active, on)?"))
-            self.assertLess(body.index("crate::forward::read_config(program, &look_args(&args)"), body.index("config_refusal(&config)"))
+            self.assertIn("looked(program, args,", body)
+        looked = self._fn(self.rs, "fn looked(")
+        # the look, its refusal, and when this ssh knows the later keys, the start with them looked at once more
+        self.assertEqual(looked.count("crate::forward::read_config(program, &look_args(&args), wait)?"), 2)
+        self.assertEqual(looked.count("if let Some(why) = config_refusal(&config) {"), 2)
+        self.assertLess(looked.index("if !knows_later_keys(&config) {"), looked.index("let args = with_later(&args);"))
         end = self._fn(self.rs, "pub fn end(")
-        self.assertLess(end.index("config_refusal(&config)"), end.index("run_end(program, &args, wait)"))
+        self.assertLess(end.index("looked(program, args,"), end.index("run_end(program, &args, wait)"))
         run = self._fn(self.rs, "fn run_end(")
         self.assertIn("crate::session_end::may_start()?;", run)
         self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());", run)
@@ -7171,7 +7201,11 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         sig = re.search(r"async fn rterm_start\((.*?)\) -> ", self.lib, re.S).group(1)
         self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"shell", "on", "link", "cols", "rows", "on_data", "on_exit"})
         body = self._fn(self.lib, "async fn rterm_start(")
+        # one `ssh`, found once by its absolute path, for the look and the start, and for End session (review S6)
+        self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", body)
         self.assertIn("rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?", body)
+        self.assertIn("std::iter::once(ssh).chain(", body)
+        self.assertIn("rterm::end(rterm::ssh_here()?.as_os_str(),", self._fn(self.lib, "async fn rterm_end("))
         self.assertIn("sessions.spawn(argv, &home, None, &[], cols, rows,", body)
         self.assertNotIn("watch_foreground", body)
         end = re.search(r"async fn rterm_end\((.*?)\) -> ", self.lib, re.S).group(1)
@@ -7185,14 +7219,23 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertIn("    remoteTerms: bool(o.remoteTerms, d.remoteTerms),\n", settings)
         host = read("sessions/host.ts")
         self.assertIn('return invoke<number>("rterm_start", { on, link, cols, rows, onData: data, onExit: exit });', host)
-        self.assertIn('await invoke("rterm_end", { on, link });', host)
+        self.assertIn('return invoke<boolean>("rterm_end", { on, link });', host)
         share = read("sessions/termShare.ts")
         self.assertIn('if (isRemote(rec)) {\n        note(r.link, r.id, "refused", "ssh");\n        continue;\n      }', share)
         deliver = read("sessions/termDeliver.ts")
         self.assertIn('if (bound.agent === RTERM || look.front.agent === RTERM) return { refuse: "other" };', deliver)
         sessions = read("sessions/sessions.ts")
         self.assertIn("if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;", sessions)
-        self.assertIn("if (terms.get(id) !== t || t.run !== run || t.held || sessionEnding() || !rec(id)) return;", sessions)
+        self.assertIn("if (terms.get(id) !== t || t.run !== run || t.held || remoteEnding.has(id) || !rec(id)) return;", sessions)
+        self.assertIn('if (sessionEnding()) return patchRec(id, { status: "exited", exitCode: null, remote: { state: "stopped" } });', sessions)
+        # nothing omher makes is typed into such a row, and nothing is saved here for it (review M1)
+        for guard in ("if (!t || t.hostId === null || t.closed || t.held || isRemote(rec(id))) return;",
+                      "if (!t || !r || t.hostId === null || t.closed || t.held || t.keyHold?.holding() || isRemote(r)) return false;",
+                      "if (pty === null || !still() || isRemote(rec(id))) return dropRestore(id, t);",
+                      "if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;"):
+            self.assertIn(guard, sessions)
+        drop = sessions.split("  const dropOnTerminal = ", 1)[1]
+        self.assertLess(drop.index("if (isRemote(rec(id))) {"), drop.index("host.saveFile("))
         rterm = read("sessions/rterm.ts")
         for line in ("export const HEALTHY_MS = 30_000;", "export const MAX_TRIES = 10;", "export const FIRST_WAIT_MS = 1_000;",
                      "export const MAX_WAIT_MS = 60_000;", "export const NO_TMUX = 97;", "export const SSH_FAILED = 255;"):
