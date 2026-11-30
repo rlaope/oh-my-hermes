@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: images and files go into a bot's thread.** Pasting an image (or using + or a drop) in a thread did
+  nothing: the thread's composer took no files, and the bridge staged every file in the bot's main chat. A thread now
+  takes them as the main chat does; each is attached in that thread's own Hermes session and is good only for that
+  thread's next message, so it can never land in another chat. A failed attach still sends nothing. On a server
+  (remote-only mode) a thread offers no file, as the main chat does. (`apps/omher/bridge/omher_bridge.py`,
+  `src/state/store.ts`, `src/threads/ThreadChat.tsx`)
+
 - **omher: an Antigravity terminal keeps learning its conversation after `agy` updates itself.** agy 1.5.20
   updates itself while it runs: it moves its running program to `agy.<digits>.old` and then deletes it, so macOS names
   no program for that process any more, the row was no longer taken for Antigravity, and its conversation id was never
