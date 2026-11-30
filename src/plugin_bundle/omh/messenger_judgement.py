@@ -18,7 +18,9 @@ Three seams, all in the gateway process:
 3. `transform_llm_output` (`judged_reply`) turns a ``[SHUTUP]`` reply from a
    kept turn into Hermes' ``[SILENT]``, mutes the thread, and schedules the 🫡
    reaction on the gateway's event loop through Hermes' own
-   ``agent.async_utils.safe_schedule_threadsafe``. A ``[SILENT]`` the model wrote
+   ``agent.async_utils.safe_schedule_threadsafe``. A turn that ran a tool first
+   (`pre_tool_call` calls `note_tool_call`) was working on a request, so its
+   ``[SHUTUP]`` is silent but never mutes. A ``[SILENT]`` the model wrote
    itself goes to Hermes, clean. A real answer is never dropped or altered: a
    token closing it is removed, with no mute, and one inside a sentence, a code
    block or a list stays, so it can show.
@@ -61,6 +63,10 @@ ROOM_LIMIT = 256
 ROOM_TTL_SECONDS = 15 * 60
 TURN_LIMIT = 256
 TURN_TTL_SECONDS = 60 * 60
+# Tools a turn may run and still be a "be quiet" answer: saving a note about it is not work on a request.
+QUIET_TURN_TOOLS = frozenset({"memory", "omh_remember", "omh_memory"})
+# The marker a `[SHUTUP]` leaves in the skip log when the turn had worked first and so did not mute.
+NOT_MUTED_AFTER_WORK = "[SHUTUP] not_muted_after_work"
 _TOKEN_LENGTH_CAP = 64
 _ACKNOWLEDGEMENT_CHARS = 60
 _CODE_OR_LINK_MARKS = frozenset('=`"[]()<>{}')
@@ -100,15 +106,21 @@ _STATE_HOLDER = "_omh_messenger_judgement_state"
 
 
 def _shared_state() -> types.SimpleNamespace:
-    candidate = types.SimpleNamespace(lock=threading.Lock(), rooms=OrderedDict(), turns=OrderedDict())
+    candidate = types.SimpleNamespace(lock=threading.Lock(), rooms=OrderedDict(), turns=OrderedDict(),
+                                      worked=OrderedDict())
     holder = sys.modules.setdefault(_STATE_HOLDER, types.ModuleType(_STATE_HOLDER))
-    return holder.__dict__.setdefault("state", candidate)
+    state = holder.__dict__.setdefault("state", candidate)
+    # A copy loaded before `worked` existed (a plugin reload in a running gateway) shares a state without it.
+    if not hasattr(state, "worked"):
+        state.worked = OrderedDict()
+    return state
 
 
 _state = _shared_state()
 _lock = _state.lock
 _rooms: OrderedDict[str, Room] = _state.rooms
 _turns: OrderedDict[str, Room] = _state.turns
+_worked: OrderedDict[str, float] = _state.worked
 
 
 # --- the room ---------------------------------------------------------------------
@@ -218,14 +230,32 @@ def turn_instruction(turn_id: object, room_key: str, *, now: float | None = None
     return instruction(room.mode, room.addressed)
 
 
-def _take_turn(turn_id: object, now: float) -> Room | None:
+def note_tool_call(turn_id: object, tool_name: object, *, now: float | None = None) -> None:
+    """Record that a kept turn ran a tool other than a note-saving one (`QUIET_TURN_TOOLS`).
+
+    "Be quiet" needs no work to answer. A turn that read, ran or wrote something was working on a
+    request, so a `[SHUTUP]` it ends with is the model misreading that request, not the person
+    asking for quiet: `judged_reply` then sends `[SILENT]` without muting the thread.
+    """
+    if not isinstance(turn_id, str) or not turn_id or str(tool_name or "") in QUIET_TURN_TOOLS:
+        return
+    with _lock:
+        if turn_id in _turns and turn_id not in _worked:
+            _worked[turn_id] = time.time() if now is None else now
+            while len(_worked) > TURN_LIMIT:
+                _worked.popitem(last=False)
+
+
+def _take_turn(turn_id: object, now: float) -> tuple[Room | None, bool]:
+    """The kept turn's room, and whether the turn ran a tool (`note_tool_call`)."""
     if not isinstance(turn_id, str) or not turn_id:
-        return None
+        return None, False
     with _lock:
         room = _turns.pop(turn_id, None)
+        worked = _worked.pop(turn_id, None) is not None
     if room is None or now - room.noted > TURN_TTL_SECONDS:
-        return None
-    return room
+        return None, False
+    return room, worked
 
 
 # --- the reply ----------------------------------------------------------------------
@@ -402,11 +432,12 @@ def judged_reply(turn_id: object, response_text: object, *, now: float | None = 
     exactly, ``[SILENT]`` when it was wrapped. An answer with a token at its edge
     is not handled and comes back without it, unless what is left is a marker by
     `_remainder_marker`: then it is handled as one, as ``[SHUTUP]`` when one came
-    off the edge. So the caller is never given what Hermes would read as silence
+    off the edge. A ``[SHUTUP]`` from a turn that ran a tool (`note_tool_call`)
+    is handled as ``[SILENT]`` with no mute and no reaction. So the caller is never given what Hermes would read as silence
     to add to. Every other reply is ``(False, None)``.
     """
     tick = time.time() if now is None else now
-    room = _take_turn(turn_id, tick)
+    room, worked = _take_turn(turn_id, tick)
     if room is None or not isinstance(response_text, str):
         return False, None
     marker = reply_marker(response_text)
@@ -418,11 +449,13 @@ def judged_reply(turn_id: object, response_text: object, *, now: float | None = 
     if marker is None and answer.strip():
         return False, (answer if answer != response_text else None)
     shutup = marker == SHUTUP_TOKEN
+    # A turn that worked before answering `[SHUTUP]` misread a request: stay silent this once, never mute.
+    mute = shutup and not worked
     try:
-        if shutup and room.mute(tick):
+        if mute and room.mute(tick):
             _schedule(room.react, room.loop)
         if room.log is not None:
-            room.log(marker or SILENT_TOKEN, tick)
+            room.log(NOT_MUTED_AFTER_WORK if shutup and worked else (marker or SILENT_TOKEN), tick)
     except Exception as exc:  # health: allow BLE001 -- the room allows silence; a failed log, mute or reaction must not send the raw token
         _LOG.info("omh messenger judgement side effect failed: %s", type(exc).__name__)
     if not shutup and _hermes_silence(response_text):
