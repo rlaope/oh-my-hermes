@@ -711,6 +711,20 @@ All notable changes will be documented here.
   could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
   a log line only. The threads note tells the bot to end its turn right after writing the blocks.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
+- **omher: Settings › Accounts shows the subscriptions each bot's Hermes rotates, and which path its Claude takes.**
+  A new section, "Subscriptions your bots use", lists per bot the credentials in its Hermes credential pool, read
+  from one fixed `hermes -p <bot> auth list`: each row with Hermes' in-use mark, priority, source and its status in
+  words ("5-hour limit · back at 18:00", "Sign in again"). Hermes' notes, its external-logins notice and an
+  interrupted update's recovery lines are dropped, and anything token-shaped is removed before a row leaves the
+  bridge. Add opens a terminal with Hermes' own `hermes -p <bot> auth add <provider> --type oauth` (anthropic,
+  openai-codex, nous, xai-oauth; Claude shows that it needs Max with extra usage) or `--type api-key`. Reset and
+  Remove (after a confirm) run `hermes -p <bot> auth reset|remove` with no terminal. A row set in the environment
+  has no Remove. On a server the list is the server's and there is no Add, Reset or Remove. A Claude row per bot
+  joins Claude Code's logins, CLIProxyAPI's and the bot's Hermes anthropic rows. A route line says whether the bot
+  goes through CLIProxyAPI ("Hermes pool not used") or Hermes' own pool. Below Hermes 0.23.5, one line says what the
+  update changes for a Claude account whose limit is spent. BOUNDARY rule 72. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/settings/accounts/BotPools.tsx`, `apps/omher/src/settings/accounts/pool.ts`,
+  `apps/omher/src-tauri/src/hermes_auth.rs`, `docs/OMHER-BOUNDARY.md`)
 
 ## 5.0.1 - 2026-11-26
 

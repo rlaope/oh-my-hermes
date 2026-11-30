@@ -4033,6 +4033,183 @@ def fallback_chain(profile_dir: Path) -> dict:
     return {"chain": chain, "editable": editable}
 
 
+# ---------------------------------------------------------------- a bot's credential pool (BOUNDARY rule 72)
+# The subscriptions Hermes itself rotates for a bot: one fixed `hermes -p <bot> auth list` (Hermes has no `--json` for
+# it), run as rule 41 runs Hermes' commands, read line by line. Only a provider header (`<provider> (<k> credentials):`),
+# a row (`  #<n>  <label> <auth_type> id=<id> priority=<p> <source>[ <status>] [←]`) and a free-tier line
+# (`<provider>: <label>` over its indented hint) are kept; every other line (Hermes' notes, the external-logins notice,
+# an interrupted update's recovery lines, blanks) is dropped. Every kept field is cleaned of control characters and of
+# anything token-shaped before it leaves the bridge. Adding, resetting and removing run in the desktop shell
+# (hermes_auth.rs), never here.
+POOL_TIMEOUT = 10.0         # seconds `hermes auth list` may take
+POOL_FIELD_MAX = 120        # characters of one kept field
+POOL_ROWS_MAX = 64          # rows kept per provider
+POOL_PROVIDERS_MAX = 64     # providers kept
+_POOL_HEADER = re.compile(r"(?P<provider>[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}) \((?P<k>\d{1,4}) credentials?\):")
+_POOL_ROW = re.compile(r"  #(?P<n>\d{1,4})  (?P<label>.*?) +(?P<auth>[a-z_]{2,20}) +id=(?P<id>\S{1,64}) "
+                       r"priority=(?P<priority>-?\d{1,6}) (?P<source>\S{1,200})(?P<rest>.*)")
+_POOL_FREE = re.compile(r"(?P<provider>[a-z0-9][a-z0-9_-]{0,40}): (?P<label>\S.{0,200})")
+_POOL_NOT_FREE = frozenset({"note", "warning", "error", "hint", "tip", "info"})
+_POOL_ENTRY_ID = re.compile(r"[A-Za-z0-9]{6,31}")  # Hermes' own ids are 6 hex; a short number would read as an index
+# a key or token wherever it sits in a field: `sk-…`, a JWT (`eyJ…`), or any run of 32 or more base64/hex characters
+_POOL_TOKEN = re.compile(r"(?<![A-Za-z0-9])(?:sk-|eyJ)[A-Za-z0-9._~+/=-]*|[A-Za-z0-9+/=_-]{32,}")
+_POOL_LEFT = re.compile(r"\((?P<wait>(?:\d{1,6}[dhms] ?){1,2}) left\)$")
+_POOL_UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def pool_text(value, n: int = POOL_FIELD_MAX) -> str:
+    """One kept field: one line, no control or escape characters, nothing token-shaped, clipped."""
+    text = _platform_text(value, 4 * n) if isinstance(value, str) else ""
+    text = " ".join(_POOL_TOKEN.sub("", text).split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def _pool_status(text: str, now: float) -> dict:
+    """A row's status from Hermes' `_format_exhausted_status` text: `ok` (none), `dead` (`auth failed`, or `(re-auth
+    may be required)`), `exhausted` (`rate-limited` / `exhausted`, with the wait Hermes printed as `retry_at_text` and
+    `retry_at`), else `unknown`; `reason` is Hermes' head text, cleaned."""
+    if not text:
+        return {"status": "ok"}
+    if text.endswith("(re-auth may be required)") or text.startswith("auth failed"):
+        return {"status": "dead", "reason": pool_text(text.removesuffix("(re-auth may be required)"))}
+    if text.startswith(("rate-limited", "exhausted")):
+        out: dict = {"status": "exhausted"}
+        m = _POOL_LEFT.search(text)
+        if m:
+            wait = m.group("wait").strip()
+            secs = sum(int(v) * _POOL_UNITS[u] for v, u in re.findall(r"(\d+)([dhms])", wait))
+            out.update(retry_at_text=wait, retry_at=now + secs)
+            text = text[: m.start()]
+        elif text.endswith("(ready to retry)"):
+            out.update(retry_at_text="0s", retry_at=now)
+            text = text.removesuffix("(ready to retry)")
+        out["reason"] = pool_text(text)
+        return out
+    return {"status": "unknown", "reason": pool_text(text)}
+
+
+def parse_auth_list(output: str, now: float | None = None) -> dict:
+    """`hermes auth list` as `{providers: [{id, credentials: [...]}], free: [{id, label}]}`. A row counts only under a
+    header; any other line is dropped. Each row: `n`, `label`, `auth_type`, `entry_id` (\"\" unless Hermes' plain
+    alphanumeric id), `priority`, `source`, `status`, `current`, and `reason` / `retry_at_text` / `retry_at` when its
+    status says so. Two rows of one account cannot be told apart without their tokens, so nothing is merged."""
+    now = time.time() if now is None else now
+    lines = _ANSI.sub("", output or "").replace("\r\n", "\n").split("\n")
+    providers: list[dict] = []
+    free: list[dict] = []
+    block: dict | None = None
+    for i, line in enumerate(lines):
+        line = line.rstrip()
+        head = _POOL_HEADER.fullmatch(line)
+        if head:
+            pid = pool_text(head.group("provider"), 80)
+            block = {"id": pid, "credentials": []} if pid and len(providers) < POOL_PROVIDERS_MAX else None
+            if block is not None:
+                providers.append(block)
+            continue
+        row = _POOL_ROW.fullmatch(line)
+        if row:
+            if block is None or len(block["credentials"]) >= POOL_ROWS_MAX:
+                continue
+            rest = row.group("rest").rstrip()
+            current = rest.endswith("←")
+            rest = rest.removesuffix("←").strip()
+            entry_id = row.group("id")
+            block["credentials"].append({
+                "n": int(row.group("n")), "label": pool_text(row.group("label").strip()),
+                "auth_type": pool_text(row.group("auth"), 20),
+                "entry_id": entry_id if _POOL_ENTRY_ID.fullmatch(entry_id) else "",
+                "priority": int(row.group("priority")), "source": pool_text(row.group("source")),
+                "current": current, **_pool_status(rest, now)})
+            continue
+        if line.startswith((" ", "\t")) or not line:
+            continue  # an indented line that is no row (a hint, a recovery line), or a blank one
+        block = None
+        fm = _POOL_FREE.fullmatch(line)
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if fm and fm.group("provider") not in _POOL_NOT_FREE and nxt.startswith("  ") and not nxt.lstrip().startswith("#"):
+            pid, label = pool_text(fm.group("provider"), 41), pool_text(fm.group("label"))
+            if pid and len(free) < POOL_PROVIDERS_MAX:
+                free.append({"id": pid, "label": label})
+    return {"providers": providers, "free": free}
+
+
+def pool_list_argv(hermes: str, bot: str) -> list[str]:
+    """`hermes -p <bot> auth list` as a fixed argv; the profile is checked here and is one argv element. `-p` always:
+    without it Hermes follows its sticky `active_profile` file."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    return [hermes, "-p", bot, "auth", "list"]
+
+
+def run_hermes_pool_list(hermes: str, bot: str, home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 72: one `hermes -p <bot> auth list` (pool_list_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(pool_list_argv(hermes, bot), home, timeout)
+
+
+def hermes_version() -> str:
+    """The version of the Hermes this bridge runs on (`hermes_cli.__version__`, as `hello` reads it), digits only."""
+    version = ""
+    with contextlib.suppress(Exception):
+        import hermes_cli
+        version = str(hermes_cli.__version__)
+    m = re.match(r"\d{1,4}\.\d{1,4}\.\d{1,4}", version)
+    return m.group(0) if m else ""
+
+
+def cpa_port(user_home: Path) -> int | None:
+    """The port a local CLIProxyAPI listens on, as its `config.yaml` names it (`server.port`, or the older top-level
+    `port`): a number only, parsed fresh and the rest dropped at once; None when it names none. Only compared with a
+    bot's base_url (`via_cpa`), never dialed."""
+    path = user_home / ".cli-proxy-api" / "config.yaml"
+    try:
+        cfg = _yaml_safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
+    except Exception:  # noqa: BLE001 - a config that does not parse names no port
+        cfg = None
+    if not isinstance(cfg, dict):
+        return None
+    server = cfg.get("server")
+    port = server.get("port") if isinstance(server, dict) else None
+    port = port if port is not None else cfg.get("port")
+    cfg.clear()
+    return port if isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536 else None
+
+
+def via_cpa(profile_dir: Path, provider: str, user_home: Path) -> bool:
+    """Whether the bot's *provider* reaches a local CLIProxyAPI: its base_url (`model.base_url` when `model.provider`
+    is this provider, `providers.<provider>.base_url`, or a `custom_providers` entry of that name) is a loopback address
+    on the port CLIProxyAPI's own config names (`cpa_port`) while CLIProxyAPI's logins are listed (rule 18). Only this
+    yes/no leaves the bridge; no address, port, key or other field."""
+    if not provider or cpa_count(user_home) == 0:
+        return False
+    want = cpa_port(user_home)
+    if want is None:
+        return False
+    cfg = _load_yaml(profile_dir / "config.yaml")
+    urls = []
+    model = cfg.get("model")
+    if isinstance(model, dict) and str(model.get("provider") or "").strip() == provider:
+        urls.append(model.get("base_url"))
+    named = cfg.get("providers")
+    if isinstance(named, dict) and isinstance(named.get(provider), dict):
+        urls.append(named[provider].get("base_url"))
+    custom = cfg.get("custom_providers")
+    for e in custom if isinstance(custom, list) else []:
+        if isinstance(e, dict) and str(e.get("name") or "").strip() == provider:
+            urls.append(e.get("base_url"))
+    for url in urls:
+        if not isinstance(url, str):
+            continue
+        try:
+            parts = urlsplit(url.strip())
+            port = parts.port
+        except ValueError:
+            continue
+        if parts.scheme in ("http", "https") and parts.hostname in ("127.0.0.1", "localhost", "::1") and port == want:
+            return True
+    return False
+
+
 # ---------------------------------------------------------------- voice (BOUNDARY rule 54)
 # The bridge's one HTTP use: Hermes' own `POST /api/audio/transcribe` and `POST /api/audio/speak`, served by the same
 # gateway process the bot's chat is attached to, on that gateway's own loopback listener (`api_origin`, which Hermes'
@@ -8481,6 +8658,8 @@ PEER_REFUSED = {
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
+    # rule 72: a bot's credential pool is read by that computer's Hermes
+    "accounts.pool": "A bot's subscriptions are read on the computer it runs on; {label}'s bots run on another one.",
 }
 
 
@@ -9242,6 +9421,7 @@ class Bridge:
             "accounts.list": self.op_accounts_list, "accounts.add": self.op_accounts_add,
             "accounts.remove": self.op_accounts_remove, "accounts.set_active": self.op_accounts_set_active,
             "accounts.label": self.op_accounts_label, "accounts.discard": self.op_accounts_discard,
+            "accounts.pool": self.op_accounts_pool,
             "automations.list": self.op_automations_list, "automations.add": self.op_automations_add,
             "automations.pause": self.op_automations_pause, "automations.resume": self.op_automations_resume,
             "automations.remove": self.op_automations_remove,
@@ -11952,6 +12132,23 @@ class Bridge:
 
     async def op_fallback_get(self, p) -> dict:
         return await self._fallback_read(self._profile_bot(p))
+
+    async def op_accounts_pool(self, p) -> dict:
+        """Rule 72: a bot's credential pool, Hermes' own `hermes -p <bot> auth list` read line by line (parse_auth_list),
+        with the Hermes version and whether the bot's provider is a local CLIProxyAPI (`via_cpa`). The page sends only
+        the bot; the profile comes from the bridge's own bot list. Nothing is written and nothing else runs."""
+        bot = self._profile_bot(p)
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        code, output = await asyncio.to_thread(run_hermes_pool_list, hermes, bot["name"], self.home, POOL_TIMEOUT)
+        version = await asyncio.to_thread(hermes_version)
+        cpa = await asyncio.to_thread(via_cpa, bot["path"], bot["provider"], Path.home())
+        out = {"bot": bot["name"], "provider": pool_text(bot["provider"], 80), "via_cpa": cpa, "version": version}
+        if code != 0:
+            why = "Hermes did not answer in time" if code is None else pool_text(hermes_said(output), 300)
+            return {**out, "providers": [], "free": [], "error": why or "Hermes could not list the credentials"}
+        return {**out, **parse_auth_list(output)}
 
     async def op_fallback_set(self, p) -> dict:
         """Set a bot's backup models: `hermes -p <bot> config set fallback_providers <list>`, then the chain read back.
