@@ -240,6 +240,13 @@ All notable changes will be documented here.
   could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
   a log line only. The threads note tells the bot to end its turn right after writing the blocks.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
+- **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
+  "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
+  later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
+  a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
+  quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
+  reaction so the person can see why no answer comes.
+
 - **omher: Settings › Accounts shows the subscriptions each bot's Hermes rotates, and which path its Claude takes.**
   A new section, "Subscriptions your bots use", lists per bot the credentials in its Hermes credential pool, read
   from one fixed `hermes -p <bot> auth list`: each row with Hermes' in-use mark, priority, source and its status in
@@ -282,13 +289,6 @@ All notable changes will be documented here.
   reads the board only through `hermes kanban list|show --json` and never opens Hermes' board file. Needs Hermes
   0.23.5; an older Hermes shows a note and nothing is run. (`docs/OMHER-BOUNDARY.md` rule 73; `apps/omher/src/items/`,
   `apps/omher/bridge/omher_bridge.py`)
-
-- **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
-  "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
-  later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
-  a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
-  quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
-  reaction so the person can see why no answer comes.
 
 ## 5.0.1 - 2026-11-26
 
