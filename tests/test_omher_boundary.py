@@ -545,7 +545,8 @@ RULES = (
     "deletes only `~/.omher/accounts/<cli>/<id>/`. An account switch never stops a running session.",
     "Besides rule 21's one GitHub CLI read, rule 24's one `hermes -p <bot> cron create` for the briefing, the Hermes"
     " commands of rules 29, 41, 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes computer-use`"
-    " and `hermes tools enable|disable computer_use`) and 71 (`hermes config set fallback_providers`), and the"
+    " and `hermes tools enable|disable computer_use`), 71 (`hermes config set fallback_providers`) and 73 (`hermes kanban"
+    " list|show|comment|unblock`), and the"
     " read-only `omh` of rules 43 and 44, the only program the bridge runs is `git`, for reads (`worktree list`,"
     " `rev-parse`, `status`,",
     # rule 10: no inherited git redirection reaches a read, and a read never fetches (_git's env, _GIT_REDIRECT)
@@ -851,9 +852,10 @@ RULES = (
     "There are six exceptions. The first two are a bot's automations and plugins, which omher changes only by asking"
     " that bot's own gateway (rules 24 and 25); omher writes no file of either itself, with one exception of its own:",
     "never signals a process (the exceptions are its own runs past their time, stopped through `_stop_run`, which only"
-    " two functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
+    " three functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
     " rule 52's computer-use runs and rule 71's `hermes config set` run,"
-    " and `run_omh_read`, for rule 43's and rule 44's `omh` reads), never calls a service manager",
+    " `run_omh_read`, for rule 43's and rule 44's `omh` reads, and `run_hermes_kanban`, for rule 73's `hermes kanban`"
+    " runs), never calls a service manager",
     "The fourth is a new bot (rule 44): on the person's press, Hermes' own `hermes -p default profile create <name>"
     " --no-alias` makes a new profile with its folder and files; omher writes none of them, and it changes no profile"
     " that already exists.",
@@ -1549,8 +1551,17 @@ class DocPins(unittest.TestCase):
         # and model only, and set through one fixed `hermes -p <bot> config set fallback_providers <flow list>` on a
         # press, a list written in Hermes' config never rewritten; Hermes' `fallback` status kept as one row in that
         # chat; a peer bot and a server refused).
-        self.assertTrue(6 <= len(rules) <= 71, len(rules))
-        self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
+        # 73: rule 73 (a bot's Hermes Kanban items: `hermes -p <bot> kanban list|show --json` read, the person's own
+        # `kanban comment --author user <id> -- <text>` and `kanban unblock <id>`, one fixed argv each through
+        # run_hermes_kanban; Hermes 0.23.5 or newer; never kanban.db; a peer bot refused).
+        nums = [int(n) for n in rules]
+        self.assertTrue(6 <= max(nums) <= 73, nums)
+        want = list(range(1, max(nums) + 1))
+        # 72 is the pool lane's rule (feature/omher-pool, run ppi): until that branch merges, this one has 73 without
+        # it. The integrate node drops this exception once 72 is in.
+        if 72 not in nums:
+            want.remove(72)
+        self.assertEqual(nums, want)
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
         context = CONTEXT.read_text(encoding="utf-8")
@@ -2458,11 +2469,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                          ["['git', *pre, *args]",
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
-                          "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
+                          "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
-        # (MessagingPlatformsThroughOmh) and rule 62's capped read of the argv _git built (_git_capped,
-        # FolderGitStateIsOneHardenedRead)
+        # (MessagingPlatformsThroughOmh), rule 62's capped read of the argv _git built (_git_capped,
+        # FolderGitStateIsOneHardenedRead) and rule 73's kanban_argv (KanbanItemsThroughHermesOwnCli)
         for host in ("slack.com/api", "discord.com/api", "api.telegram.org", "hooks.slack.com"):
             self.assertNotIn(host, self.source)
         hermes_send = [fn.name for fn in ast.walk(self.tree) if isinstance(fn, ast.FunctionDef)
@@ -4086,7 +4097,7 @@ class RestartOneBotOnAPress(unittest.TestCase):
         # `_stop_run`: the stop of its own rule 41, 44, 52 or 71 Hermes run past its time (`_run_hermes_argv`) and rule
         # 43's of its own `omh` read (`run_omh_read`)
         rest = self.src
-        for own in ("_run_hermes_argv", "run_omh_read", "_stop_run"):
+        for own in ("_run_hermes_argv", "run_omh_read", "run_hermes_kanban", "_stop_run"):  # run_hermes_kanban: rule 73
             rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_windows_kill_tree"]), "")  # rule 49
         # rule 62: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
@@ -4094,7 +4105,7 @@ class RestartOneBotOnAPress(unittest.TestCase):
         for word in ("Popen", "os.kill", "send_signal", "killpg", "launchctl", "systemctl", "schtasks", "os.system"):
             self.assertNotIn(word, rest, word)
         self.assertNotIn("Popen", ast.get_source_segment(self.src, self.fns["_stop_run"]))
-        for own in ("_run_hermes_argv", "run_omh_read"):
+        for own in ("_run_hermes_argv", "run_omh_read", "run_hermes_kanban"):
             self.assertNotIn("kill", ast.get_source_segment(self.src, self.fns[own]).replace("_stop_run", ""), own)
         callers = [n for n, f in self.fns.items() if n != "run_hermes_restart"
                    and any(isinstance(c, ast.Name) and c.id == "run_hermes_restart" for c in ast.walk(f))]
@@ -4580,7 +4591,8 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         # rule 71: a bot's backup models are set on the computer it runs on
         self.assertEqual(re.findall(r'^    "([a-z.]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
-                          "voice.info", "voice.transcribe", "voice.speak", "fallback.get", "fallback.set"])
+                          "voice.info", "voice.transcribe", "voice.speak", "fallback.get", "fallback.set",
+                          "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock"])  # rule 73
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -5906,7 +5918,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         stop = self._body("_stop_run")
         self.assertIn("os.killpg(proc.pid, signal.SIGKILL)", stop)
         self.assertIn("proc.wait(timeout=MCP_STOP_WAIT)", stop)
-        self.assertEqual(sorted(self._callers("_stop_run")), ["_run_hermes_argv", "run_omh_read"])  # rules 41/44 and 43
+        self.assertEqual(sorted(self._callers("_stop_run")), ["_run_hermes_argv", "run_hermes_kanban", "run_omh_read"])  # rules 41/44, 73 and 43
         self.assertEqual(ast.literal_eval(self._const("MCP_TIMEOUT")), {"install": 300.0, "login": 330.0, "remove": 60.0})
         self.assertEqual(self._callers("run_hermes_mcp"), ["_apps_run"])
 
@@ -6235,6 +6247,119 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
                 if ".test." not in p.name and '"bots.platforms"' in p.read_text(encoding="utf-8")]
         # lib/remoteOps.ts is rule 47's audit table: it names every op and sends none, keeping no answer
         self.assertEqual(sorted(hits), ["lib/protocol.ts", "lib/remoteOps.ts", "state/store.ts"])
+
+
+class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
+    """Rule 73: a bot's Hermes Kanban tasks are read through `hermes -p <bot> kanban list|show --json`, and the only
+    writes are the person's own `kanban comment` and `kanban unblock`, each one fixed argv from kanban_argv run by
+    run_hermes_kanban; the board file is never opened."""
+
+    RULE_73 = (
+        "73. A bot's ongoing work shows as items in Tasks › Items: the tasks Hermes keeps on its Kanban board for that"
+        " bot, read only through Hermes' own command and never from Hermes' board file (`kanban.db`), which omher never"
+        " opens.",
+        "`hermes -p <bot> kanban list --assignee <bot> --json` (`kanban.list`)",
+        "`hermes -p <bot> kanban show <task id> --json` (`kanban.show`)",
+        "Comment runs `hermes -p <bot> kanban comment --author user <task id> -- <text>` (`kanban.comment`) and"
+        " Unblock, shown on a blocked task only, runs `hermes -p <bot> kanban unblock <task id>` (`kanban.unblock`).",
+        "stopped with `_stop_run` after 10 seconds, and an answer over 1 MB refused.",
+        "`t_` and 8 lowercase hex digits (`^t_[0-9a-f]{8}$`, Hermes' `_new_task_id`)",
+        "1 to 4000 characters, passed as one argument after `--`, so neither Hermes' early `-p` scan nor its parser"
+        " reads any of it as an option.",
+        "Hermes older than 0.23.5 (the page's `hello`, and the bridge's own import of it) runs none of them:",
+        "never a workspace path, a claim lock, a worker id or a run's other metadata.",
+        "omher asks no one about its state, which reads as unknown.",
+        "(rule 31: the four ops are refused for it)",
+    )
+
+    def setUp(self) -> None:
+        self.src = BRIDGE.read_text(encoding="utf-8")
+        self.tree = ast.parse(self.src)
+        self.fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        body = fn.body[1:] if isinstance(fn.body[0], ast.Expr) and isinstance(fn.body[0].value, ast.Constant) else fn.body
+        return ast.unparse(ast.Module(body=body, type_ignores=[]))
+
+    def _callers(self, name: str) -> list[str]:
+        return sorted(n for n, f in self.fns.items() if n != name
+                      and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(f)))
+
+    def test_the_doc_states_rule_73(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_73:
+            self.assertIn(_flat(sentence), text)
+
+    def test_four_fixed_argvs_and_one_runner(self) -> None:
+        argv = self._body("kanban_argv")
+        self.assertIn("PROFILE_ID.fullmatch(bot)", argv)
+        self.assertIn("head = [hermes, '-p', bot, 'kanban']", argv)
+        for line in ("return [*head, 'list', '--assignee', bot, '--json']",
+                     "return [*head, 'show', kanban_task_id(task), '--json']",
+                     "return [*head, 'unblock', kanban_task_id(task)]",
+                     "return [*head, 'comment', '--author', 'user', kanban_task_id(task), '--', text]"):
+            self.assertIn(line, argv)
+        self.assertEqual(argv.count("return [*head"), 4)
+        self.assertIn("len(text) > KANBAN_COMMENT_MAX", argv)
+        self.assertIn("KANBAN_TASK_ID = re.compile(r\"t_[0-9a-f]{8}\")", self.src)
+        self.assertIn("KANBAN_COMMENT_MAX = 4000", self.src)
+        self.assertIn("KANBAN_TIMEOUT = 10.0", self.src)
+        self.assertIn("KANBAN_OUTPUT_MAX = 1 << 20", self.src)
+        self.assertIn("KANBAN_MIN_VERSION = (0, 23, 5)", self.src)
+        # the only list naming `kanban` is kanban_argv's; only _kanban_run builds one, and only it runs the runner
+        lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
+                 and any(isinstance(c, ast.Constant) and c.value == "kanban" for c in lst.elts)}
+        self.assertEqual(lists, {"kanban_argv"})
+        self.assertEqual(self._callers("kanban_argv"), ["_kanban_run"])
+        self.assertEqual(self._callers("run_hermes_kanban"), ["_kanban_run"])
+        run = self._body("run_hermes_kanban")
+        self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **kw)", run)
+        self.assertIn("_stop_run(proc)", run)
+        self.assertIn("kw = {'start_new_session': True}", run)
+        self.assertIn("not k.startswith('HERMES_KANBAN')", run)
+        self.assertIn("out.seek(0, os.SEEK_END) > KANBAN_OUTPUT_MAX", run)
+        self.assertNotIn("shell=", run)
+        self.assertNotIn("PIPE", run)
+
+    def test_writes_only_on_their_own_ops_and_old_hermes_runs_nothing(self) -> None:
+        verbs = {n: re.findall(r"self\._kanban_run\(bot\['name'\], '([a-z]+)'", self._body(n))
+                 for n in ("op_kanban_list", "op_kanban_show", "op_kanban_comment", "op_kanban_unblock")}
+        self.assertEqual(verbs, {"op_kanban_list": ["list", "show"], "op_kanban_show": ["show"],
+                                 "op_kanban_comment": ["comment"], "op_kanban_unblock": ["unblock"]})
+        users = sorted(n for n, f in self.fns.items() if any(isinstance(c, ast.Attribute) and c.attr == "_kanban_run"
+                                                             for c in ast.walk(f)))
+        self.assertEqual(users, sorted([*verbs, "wait_of"]))  # wait_of: op_kanban_list's own waiting-line read
+        self.assertIn("async def wait_of(", ast.get_source_segment(self.src, self.fns["op_kanban_list"]))
+        run = self._body("_kanban_run")
+        self.assertLess(run.index("self._kanban_hermes()"), run.index("run_hermes_kanban"))
+        self.assertIn("raise BridgeError('old_hermes'", self._body("_kanban_hermes"))
+        for op in verbs:
+            self.assertIn("self._profile_bot(p)", self._body(op))
+        refused = ast.literal_eval(next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                                        and any(getattr(t, "id", "") == "PEER_REFUSED" for t in n.targets)))
+        for op in ("kanban.list", "kanban.show", "kanban.comment", "kanban.unblock"):
+            self.assertIn(op, refused)
+
+    def test_the_board_file_is_never_named_and_the_page_asks_only_these_ops(self) -> None:
+        code = "\n".join(ln for ln in self.src.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertNotIn("kanban.db", code.replace('"kanban.db"', "").replace("`kanban.db`", "")
+                         .replace("omher never opens kanban.db", ""))
+        self.assertNotIn("kanban_db", code)
+        for rs in SHELL.rglob("*.rs"):
+            self.assertNotIn("kanban", rs.read_text(encoding="utf-8"), rs.name)
+        client = (UI_SRC / "items" / "client.ts").read_text(encoding="utf-8")
+        self.assertEqual(sorted(set(re.findall(r'request\("([a-z.]+)"', client))),
+                         ["kanban.comment", "kanban.list", "kanban.show", "kanban.unblock"])
+        hits = sorted(p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
+                      if ".test." not in p.name and '"kanban.comment"' in p.read_text(encoding="utf-8"))
+        self.assertEqual(hits, ["items/client.ts", "lib/remoteOps.ts"])
+        view = (UI_SRC / "items" / "ItemsView.tsx").read_text(encoding="utf-8")
+        self.assertEqual(view.count("kanbanComment("), 1)
+        self.assertEqual(view.count("kanbanUnblock("), 1)
+        self.assertIn('d.status === "blocked" && (', view)  # Unblock only on a blocked task
+        for bad in ("localStorage", "dangerouslySetInnerHTML", "console."):
+            self.assertNotIn(bad, view, bad)
 
 
 class StopRunEndsTheTreeOnWindows(unittest.TestCase):
