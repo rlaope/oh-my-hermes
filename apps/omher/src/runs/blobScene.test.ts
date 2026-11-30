@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { RunNode } from "../lib/runs";
 import {
   actsOf,
+  ASSIST_MS,
   AURA_MIN,
+  DIZZY_MS,
   FALLEN,
   GAP,
   MAX_BLOBS,
@@ -11,6 +13,7 @@ import {
   MAX_PARTICLES,
   NOTICE_BEAT,
   poseOf,
+  scaleOf,
   sceneHeight,
   sceneNodes,
   seeded,
@@ -126,16 +129,28 @@ describe("states", () => {
 
   it("a node that fails trips, falls with dust, and lies there", () => {
     const r = seeded(8);
-    let s = play(null, input([node("a", "running")]), 2000, r);
-    s = step(s, input([node("a", "failed", { falls: 1 })]), 16, r);
+    // a room without the aura, so nothing but the fall moves
+    const room = { free: 300 };
+    let s = play(null, input([node("a", "running")], room), 2000, r);
+    const failed = input([node("a", "failed", { falls: 1 })], room);
+    s = step(s, failed, 16, r);
     expect(blob(s, "n:a")!.act).toBe("trip");
     let dust = 0;
-    s = play(s, input([node("a", "failed", { falls: 1 })]), TRIP_MS + 100, r, (x) => (dust = Math.max(dust, x.particles.filter((p) => p.kind === "dust").length)));
-    expect(dust).toBeGreaterThan(0);
+    s = play(s, failed, TRIP_MS + 100, r, (x) => (dust = Math.max(dust, x.particles.filter((p) => p.kind === "dust").length)));
+    expect(dust).toBeGreaterThanOrEqual(4);
     const b = blob(s, "n:a")!;
     expect(b.act).toBe("down");
+    // flat on its face: a quarter turn, thin and long, X eyes for a beat
     expect(Math.abs(poseOf(b).rot)).toBeCloseTo(FALLEN, 2);
-    expect(poseOf(b).mark).toBe("sweat");
+    expect(poseOf(b).sx).toBeLessThan(0.7);
+    expect(poseOf(b).eyes).toBe("x");
+    // once the dust has settled, the rest of the beat is a timer, not frames
+    s = play(s, failed, 800, r);
+    expect(s.particles).toEqual([]);
+    expect(s.wake).toBeGreaterThan(0);
+    s = play(s, failed, DIZZY_MS, r);
+    expect(poseOf(blob(s, "n:a")!)).toMatchObject({ eyes: "squeeze", mark: "sweat" });
+    expect(s.wake).toBeNull();
   });
 
   it("a dag retry (attempt 1 settles as retry, attempt 2 opens, the node stays running): it falls, then a helper comes and helps it up", () => {
@@ -221,17 +236,55 @@ describe("states", () => {
     expect(blob(s, "n:b")).toBeUndefined();
   });
 
-  it("the aura follows the running nodes up to four, only when the room is large", () => {
+  it("the aura follows the running nodes (0.4 for one, full from four), only when the room is large", () => {
     const r = seeded(14);
     const many = (n: number) => Array.from({ length: n }, (_, i) => node(`n${i}`, "running"));
-    expect(play(null, input(many(1)), 100, r).auraGoal).toBe(0.25);
-    expect(play(null, input(many(3)), 100, r).auraGoal).toBe(0.75);
+    expect(play(null, input(many(1)), 100, r).auraGoal).toBeCloseTo(0.4);
+    expect(play(null, input(many(3)), 100, r).auraGoal).toBeCloseTo(0.8);
     expect(play(null, input(many(9)), 100, r).auraGoal).toBe(1);
     expect(play(null, input(many(3), { free: AURA_MIN - 1 }), 100, r).auraGoal).toBe(0);
     let motes = 0;
     play(null, input(many(3), { free: AURA_MIN - 1 }), 5000, r, (s) => (motes += s.particles.filter((p) => p.kind === "mote").length));
     expect(motes).toBe(0);
     expect(play(null, input([node("a", "waiting")]), 100, r).auraGoal).toBe(0);
+  });
+});
+
+describe("size and timing", () => {
+  it("blobs are 28-32px near the threshold and grow to 42-48px in a large room", () => {
+    const r = seeded(18);
+    const nodes = [node("a", "running"), node("b", "running"), node("c", "done", { ended: 1 })];
+    const small = step(null, input(nodes, { free: SHOW_MIN + 5 }), 0, r);
+    const large = step(null, input(nodes, { free: 700 }), 0, r);
+    for (const b of small.blobs) expect(b.size).toBeGreaterThanOrEqual(28), expect(b.size).toBeLessThanOrEqual(32.5);
+    for (const b of large.blobs) expect(b.size).toBeGreaterThanOrEqual(42), expect(b.size).toBeLessThanOrEqual(48);
+    expect(scaleOf(SHOW_MIN)).toBe(1);
+    expect(scaleOf(2000)).toBe(1.5);
+  });
+
+  it("a helper runs to the fallen one in about ASSIST_MS, however far away it was", () => {
+    for (const w of [320, 560]) {
+      const r = seeded(19);
+      // two running nodes at the two ends of the room
+      let s = play(null, input([node("a", "running"), node("b", "running")], { w }), 200, r);
+      s.blobs[0].x = 60;
+      s.blobs[0].goal = 60;
+      s.blobs[1].x = w - 60;
+      s.blobs[1].goal = w - 60;
+      s = play(s, input([node("a", "failed", { falls: 1 }), node("b", "running")], { w }), TRIP_MS + 50, r);
+      const again = input([node("a", "running", { attempts: 2, falls: 1 }), node("b", "running")], { w });
+      let start = -1;
+      let arrive = -1;
+      let t = 0;
+      s = play(s, again, 6000, r, (x) => {
+        t += 16;
+        const h = x.blobs.find((b) => b.aid === "n:a" && b.key !== "n:a");
+        if (h?.act === "assist" && start < 0) start = t;
+        if (h?.act === "push" && arrive < 0) arrive = t;
+      });
+      expect(start, `w ${w}`).toBeGreaterThan(0);
+      expect(arrive - start, `w ${w}`).toBeLessThanOrEqual(ASSIST_MS + 400);
+    }
   });
 });
 

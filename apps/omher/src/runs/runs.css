@@ -1158,7 +1158,42 @@
   display: none;
 }
 .bl-scene canvas {
+  position: relative;
   display: block;
   width: 100%;
   height: 100%;
+}
+/* the aura: a half ellipse of the avatars' lilac rising from the ground, faint (a fifth at most on the dark panel), on
+   its own layer; the scene sets its strength, size and place, and it breathes in CSS, so it costs no frame */
+.bl-aura {
+  position: absolute;
+  left: 0;
+  bottom: 6px;
+  pointer-events: none;
+  will-change: opacity, transform;
+}
+.bl-aura i {
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(farthest-side at 50% 100%, rgba(190, 121, 208, 0.19), rgba(190, 121, 208, 0.095) 50%, rgba(190, 121, 208, 0) 100%);
+  will-change: opacity;
+}
+.bl-aura.on i {
+  animation: bl-breathe 2.8s ease-in-out infinite alternate;
+}
+[data-theme="light"] .bl-aura i {
+  background: radial-gradient(farthest-side at 50% 100%, rgba(167, 124, 224, 0.15), rgba(167, 124, 224, 0.075) 50%, rgba(167, 124, 224, 0) 100%);
+}
+@keyframes bl-breathe {
+  from {
+    opacity: 0.86;
+  }
+  to {
+    opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .bl-aura.on i {
+    animation: none;
+  }
 }

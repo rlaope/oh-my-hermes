@@ -17,6 +17,7 @@ const FRAME_GAP = 15;
 export function PanelBlobs({ run }: { run: AgentRun }) {
   const ref = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
+  const glow = useRef<HTMLDivElement>(null);
   const nodes = useMemo(() => sceneNodes(run.nodes), [run.nodes]);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -26,10 +27,11 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
   useEffect(() => {
     const el = ref.current;
     const cv = canvas.current;
+    const aura = glow.current;
     const scroll = el?.closest<HTMLElement>(".pn-scroll");
     const content = el?.closest<HTMLElement>(".pn-body");
     const ctx = cv?.getContext("2d");
-    if (!el || !cv || !scroll || !content || !ctx) return;
+    if (!el || !cv || !aura || !scroll || !content || !ctx) return;
     const still = reducedMotion();
     const rand = seeded(hash(run.id));
     let scene: Scene | null = null;
@@ -56,9 +58,21 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       raf = 0;
       timer = undefined;
     };
+    // the aura: a CSS layer whose strength, size and place change only when the scene's do (its pulse is CSS)
+    const glowAt: Record<string, string> = {};
+    const glowSet = (k: "opacity" | "width" | "height" | "transform", v: string) => {
+      if (glowAt[k] !== v) aura.style[k] = glowAt[k] = v;
+    };
     const paint = (now = performance.now()) => {
       if (!scene) return;
       drawScene(ctx, scene, colours, dpr);
+      const rx = Math.round(Math.min(scene.w * 0.5, 280));
+      glowSet("opacity", scene.aura.toFixed(2));
+      // it breathes only while it shows
+      if (aura.classList.contains("on") !== scene.aura > 0) aura.classList.toggle("on", scene.aura > 0);
+      glowSet("width", `${rx * 2}px`);
+      glowSet("height", `${Math.round(scene.h * 0.85)}px`);
+      glowSet("transform", `translateX(${Math.round(scene.auraX - rx)}px)`);
       mark("tier", scene.tier);
       // what the scene is doing, for the specs: four times a second at most while it moves
       if (scene.wake === 0 && now - told < 250) return;
@@ -163,6 +177,9 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
 
   return (
     <div ref={ref} className="bl-scene" aria-hidden="true" data-testid="panel-blobs" data-tier="none" data-loop="off">
+      <div ref={glow} className="bl-aura" style={{ opacity: 0 }}>
+        <i />
+      </div>
       <canvas ref={canvas} />
     </div>
   );

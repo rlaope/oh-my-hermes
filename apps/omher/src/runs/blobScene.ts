@@ -26,8 +26,8 @@ export const SHOW_MIN = 200;
 export const AURA_MIN = 340;
 /** Clear room always kept between the content's last line and the top of the scene. */
 export const GAP = 64;
-/** The scene is never taller than this, however much room there is. */
-export const MAX_H = 280;
+/** The scene is never taller than this, however much room there is: the motes and the aura reach this high. */
+export const MAX_H = 440;
 /** Narrower than this, there is no scene. */
 export const MIN_W = 160;
 export const MAX_BLOBS = 6;
@@ -37,11 +37,15 @@ export const MAX_PARTICLES = 24;
 export const MAX_MOTES = 16;
 /** The aura's strength follows the running nodes up to this many. */
 export const AURA_LEVELS = 4;
+/** The aura's strength for n running nodes: 0.4 for one, up to 1 for AURA_LEVELS or more, 0 for none. */
+export const auraOf = (running: number) => (running <= 0 ? 0 : 0.4 + (0.6 * (Math.min(running, AURA_LEVELS) - 1)) / (AURA_LEVELS - 1));
 
 export type Tier = "none" | "blobs" | "aura";
 export const tierOf = (free: number, w = Infinity): Tier => (w < MIN_W || free < SHOW_MIN ? "none" : free >= AURA_MIN ? "aura" : "blobs");
 /** The scene's own height for a free height: 0 when it does not show. */
 export const sceneHeight = (free: number, w = Infinity) => (tierOf(free, w) === "none" ? 0 : Math.min(MAX_H, Math.floor(free - GAP)));
+/** How large the blobs are for the room: 1 (28-32px) at SHOW_MIN, growing to 1.5 (42-48px) from 520px of free height. */
+export const scaleOf = (free: number) => Math.min(1.5, Math.max(1, 1 + (free - SHOW_MIN) / 640));
 
 /** What the scene reads of a node. */
 export interface SceneNode {
@@ -106,8 +110,11 @@ export interface Blob {
   goal: number;
   /** 0 (back) to 2 (front): a little depth. */
   lane: number;
-  /** Body width, px (24-31). */
+  /** Body width, px: `base` (28-32) times the room's scale. */
   size: number;
+  base: number;
+  /** px a hop carries it while it runs to help: set so it arrives in about ASSIST_MS. */
+  stride: number;
   /** Which of the four token colours. */
   tint: number;
   /** Gait phase, 0-1 per hop. */
@@ -164,14 +171,20 @@ export interface Scene {
   known: Record<string, Snap>;
   /** When the scene next changes by itself: 0 = every frame, n = in n ms, null = not until its input changes. */
   wake: number | null;
+  /** The blobs' scale for the room (scaleOf). */
+  scale: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------- timing
-/** One hop of a walk, and of a helper hurrying. */
+/** One hop of a walk, of a blob leaving, and of a helper's run. */
 export const HOP = 480;
 export const HOP_FAST = 280;
-const STEP = 9; // px a hop carries a walker (about 19px/s)
-const STEP_FAST = 15; // a helper hurrying, or a blob leaving (about 54px/s)
+export const HOP_RUN = 230;
+/** A helper's run takes about this long, whatever the distance (it never runs slower than STEP_FAST a hop). */
+export const ASSIST_MS = 1500;
+// px a hop carries a blob at scale 1 (they grow with the blob): a walker about 19px/s, one leaving about 54px/s
+const STEP = 9;
+const STEP_FAST = 15;
 export const TRIP_MS = 720;
 const TRIP_LAND = 440;
 /** The helper's beat: it stands still for NOTICE_BEAT ms before the "!" (the pause before it reacts). */
@@ -179,7 +192,11 @@ export const NOTICE_MS = 950;
 export const NOTICE_BEAT = 480;
 export const PUSH_MS = 1150;
 const PUSH_LIFT = 320;
-export const RISE_MS = 720;
+/** Being helped up: turning upright, then a bounce on landing. */
+export const RISE_MS = 900;
+const RISE_UP = 600;
+/** A fallen blob's eyes are X for this long, then squeezed shut with a sweat drop. */
+export const DIZZY_MS = 1400;
 export const BLUSH_MS = 2600;
 export const YAWN_MS = 1700;
 export const LOOK_MS = 1500;
@@ -187,10 +204,13 @@ const BLINK_MS = 130;
 const MARGIN = 22;
 /** Height of a body over its width. */
 export const TALL = 0.9;
-/** Where a falling blob turns: its front foot, as a share of its width from the centre. */
-export const PIVOT = 0.42;
-/** The angle it lies at, radians (about 83°). */
-export const FALLEN = 1.45;
+/** Where a falling blob turns: its front edge, as a share of its half-width. */
+export const PIVOT = 0.9;
+/** It lies flat on its face, a quarter turn over. */
+export const FALLEN = Math.PI / 2;
+/** Its body while it lies: thin across (now upright) and long along the ground, a flat pancake. */
+export const LIE_SX = 0.56;
+export const LIE_SY = 1.22;
 
 export type Rand = () => number;
 /** A small seeded source of numbers in [0, 1). */
@@ -221,8 +241,9 @@ const FAILED = (s: NodeState) => s === "failed" || s === "blocked";
 const keyOf = (node: string) => `n:${node}`;
 const IDLE = "idle";
 
-function newBlob(key: string, node: string | null, role: Role, act: Act, x: number, r: Rand): Blob {
+function newBlob(key: string, node: string | null, role: Role, act: Act, x: number, r: Rand, scale = 1): Blob {
   const h = hash(key);
+  const base = 28 + ((h >>> 3) % 5);
   return {
     key,
     node,
@@ -233,7 +254,9 @@ function newBlob(key: string, node: string | null, role: Role, act: Act, x: numb
     dir: r() < 0.5 ? -1 : 1,
     goal: x,
     lane: h % 3,
-    size: 24 + (h >>> 3) % 8,
+    size: base * scale,
+    base,
+    stride: 0,
     tint: (h >>> 7) % 4,
     phase: 0,
     wait: Infinity,
@@ -246,7 +269,12 @@ function newBlob(key: string, node: string | null, role: Role, act: Act, x: numb
 
 const bodyH = (b: Pick<Blob, "size">) => b.size * TALL;
 /** Where a walker may go: far enough from the edges that a fall forward stays inside the scene. */
-const roam = (w: number) => [MARGIN + 30, Math.max(MARGIN + 31, w - MARGIN - 30)] as const;
+const roam = (w: number, size = 32) => {
+  const m = MARGIN + size * 1.4;
+  return [m, Math.max(m + 1, w - m)] as const;
+};
+/** Its size over a 28px blob's: hops and steps grow with it. */
+const kOf = (b: Pick<Blob, "size">) => b.size / 28;
 
 /** The nodes the scene gives a blob, most important first, and how each one stands. */
 interface Want {
@@ -294,33 +322,34 @@ function empty(input: SceneInput, prev: Scene | null): Scene {
     moteIn: 0,
     known: snaps(input.nodes),
     wake: null,
+    scale: scaleOf(input.free),
   };
 }
 
 /** Evenly spread places for n blobs, with a little jitter (none when still). */
-function spread(n: number, w: number, r: Rand | null): number[] {
-  const [a, b] = roam(w);
+function spread(n: number, w: number, r: Rand | null, scale: number): number[] {
+  const [a, b] = roam(w, 32 * scale);
   return Array.from({ length: n }, (_, i) => clamp(a + ((b - a) * (i + 0.5)) / n + (r ? between(r, -12, 12) : 0), a, b));
 }
 
-function standing(want: Want, x: number, r: Rand, still: boolean): Blob {
+function standing(want: Want, x: number, r: Rand, still: boolean, scale: number): Blob {
   const n = want.node;
   if (want.kind === "worker") {
-    const b = newBlob(keyOf(n.id), n.id, "worker", "pause", x, r);
+    const b = newBlob(keyOf(n.id), n.id, "worker", "pause", x, r, scale);
     b.wait = still ? Infinity : between(r, 150, 900);
     return b;
   }
-  if (want.kind === "fallen") return newBlob(keyOf(n.id), n.id, "worker", "down", x, r);
-  if (want.kind === "parked") return newBlob(keyOf(n.id), n.id, "worker", "sit", x, r);
-  if (want.kind === "retrying") return newBlob(keyOf(n.id), n.id, "worker", "pause", x, r);
-  const b = newBlob(keyOf(n.id), n.id, "rest", "rest", x, r);
+  if (want.kind === "fallen") return newBlob(keyOf(n.id), n.id, "worker", "down", x, r, scale);
+  if (want.kind === "parked") return newBlob(keyOf(n.id), n.id, "worker", "sit", x, r, scale);
+  if (want.kind === "retrying") return newBlob(keyOf(n.id), n.id, "worker", "pause", x, r, scale);
+  const b = newBlob(keyOf(n.id), n.id, "rest", "rest", x, r, scale);
   b.happy = true;
   b.wait = still ? Infinity : between(r, 1500, 5000);
   return b;
 }
 
-function idleBlob(x: number, r: Rand, still: boolean): Blob {
-  const b = newBlob(IDLE, null, "rest", "rest", x, r);
+function idleBlob(x: number, r: Rand, still: boolean, scale: number): Blob {
+  const b = newBlob(IDLE, null, "rest", "rest", x, r, scale);
   b.wait = still ? Infinity : between(r, 1200, 4000);
   return b;
 }
@@ -333,12 +362,13 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null): Scene {
   const h = sceneHeight(input.free, input.w);
   const want = wanted(input.nodes, new Set());
   const n = Math.max(1, want.length);
-  const xs = spread(n, input.w, input.still ? null : r);
+  const scale = scaleOf(input.free);
+  const xs = spread(n, input.w, input.still ? null : r, scale);
   // a still scene faces every blob the same way and draws it from its state alone
-  const blobs = want.length ? want.map((w, i) => standing(w, xs[i], r, input.still)) : [idleBlob(xs[0], r, input.still)];
+  const blobs = want.length ? want.map((w, i) => standing(w, xs[i], r, input.still, scale)) : [idleBlob(xs[0], r, input.still, scale)];
   if (input.still) for (const b of blobs) b.dir = 1;
   const running = input.nodes.filter((x) => x.state === "running").length;
-  const goal = tier === "aura" ? Math.min(running, AURA_LEVELS) / AURA_LEVELS : 0;
+  const goal = tier === "aura" ? auraOf(running) : 0;
   const s: Scene = {
     w: input.w,
     h,
@@ -353,6 +383,7 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null): Scene {
     moteIn: between(r, 200, 700),
     known: snaps(input.nodes),
     wake: null,
+    scale,
   };
   s.wake = input.still ? null : wakeOf(s);
   return s;
@@ -365,15 +396,15 @@ function centre(blobs: Blob[], w: number): number {
 
 /** The footprint of a fallen blob along the ground: from its front foot to where its head lies. */
 export function lyingSpan(b: Pick<Blob, "x" | "dir" | "size">): [number, number] {
-  const pivot = b.x + b.dir * b.size * PIVOT;
-  const head = pivot + b.dir * bodyH(b);
+  const pivot = b.x + b.dir * (b.size / 2) * LIE_SX * PIVOT;
+  const head = pivot + b.dir * bodyH(b) * LIE_SY;
   return [Math.min(pivot, head), Math.max(pivot, head)];
 }
 /** Where a helper stands to lift a fallen blob: by its head or by its back, on the side the helper comes from (it never
  *  walks through the fallen one), or the other side when that one has no room. */
 function besideHead(helper: Blob, down: Blob, w: number): number {
-  const pivot = down.x + down.dir * down.size * PIVOT;
-  const head = pivot + down.dir * (bodyH(down) + helper.size / 2 + 1);
+  const pivot = down.x + down.dir * (down.size / 2) * LIE_SX * PIVOT;
+  const head = pivot + down.dir * (bodyH(down) * LIE_SY + helper.size / 2 + 1);
   const back = down.x - down.dir * (down.size / 2 + helper.size / 2 + 1);
   const [a, z] = lyingSpan(down);
   const [left, right] = head < back ? [head, back] : [back, head];
@@ -386,7 +417,7 @@ function besideHead(helper: Blob, down: Blob, w: number): number {
 /** Start a walk toward a new spot, 30-140px away, inside the roaming room: of a few tries, the one farthest from where
  *  the other blobs stand or are going, so two of them do not end up on top of each other. */
 function wander(b: Blob, s: Scene, r: Rand) {
-  const [a, z] = roam(s.w);
+  const [a, z] = roam(s.w, 32 * s.scale);
   const others = s.blobs.filter((o) => o !== b && o.act !== "leave").flatMap((o) => [o.x, o.goal]);
   const room = (x: number) => Math.min(Infinity, ...others.map((o) => Math.abs(o - x)));
   let goal = b.x;
@@ -408,16 +439,18 @@ function setAct(b: Blob, act: Act) {
   if (act === "walk" || act === "enter" || act === "leave" || act === "assist") b.phase = 0;
 }
 function leave(b: Blob, w: number) {
-  b.goal = b.x < w / 2 ? -40 : w + 40;
+  // out past its own width, where it is taken off the scene
+  b.goal = b.x < w / 2 ? -b.size - 20 : w + b.size + 20;
   b.dir = b.goal > b.x ? 1 : -1;
   b.aid = null;
   setAct(b, "leave");
 }
 function enterFrom(b: Blob, w: number, r: Rand, goal?: number) {
+  // the roaming room of a blob its size
   // toward a goal: in by the nearer edge
   const left = goal === undefined ? r() < 0.5 : goal < w / 2;
   b.x = left ? -b.size : w + b.size;
-  const [a, z] = roam(w);
+  const [a, z] = roam(w, b.size);
   b.goal = goal ?? clamp(left ? between(r, a, a + 120) : between(r, z - 120, z), a, z);
   b.dir = b.goal > b.x ? 1 : -1;
   setAct(b, "enter");
@@ -439,12 +472,15 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     t: prev.t + dt,
     blobs: prev.blobs.map((b) => ({ ...b })),
     particles: prev.particles.map((p) => ({ ...p })),
+    scale: scaleOf(input.free),
   };
+  // a room that grew or shrank: the blobs grow or shrink with it over half a second
+  for (const b of s.blobs) b.size += (b.base * s.scale - b.size) * Math.min(1, dt / 500);
   const byKey = () => new Map(s.blobs.map((b) => [b.key, b]));
   const nodes = new Map(input.nodes.map((n) => [n.id, n]));
   // a narrower panel: everyone stays inside it
   if (input.w !== prev.w) {
-    const [a, z] = roam(input.w);
+    const [a, z] = roam(input.w, 32 * s.scale);
     for (const b of s.blobs) if (b.act !== "leave" && b.act !== "enter") (b.x = clamp(b.x, a, z)), (b.goal = clamp(b.goal, a, z));
   }
 
@@ -495,29 +531,29 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
       idle.role = "worker";
       wander(idle, s, r);
     } else if (w.kind === "worker") {
-      const b = newBlob(key, w.node.id, "worker", "enter", 0, r);
+      const b = newBlob(key, w.node.id, "worker", "enter", 0, r, s.scale);
       enterFrom(b, s.w, r);
       s.blobs.push(b);
     } else if (w.kind === "fallen") {
-      const b = newBlob(key, w.node.id, "worker", "trip", free(s, r), r);
+      const b = newBlob(key, w.node.id, "worker", "trip", free(s, r), r, s.scale);
       // seen failed already (a slot came free): it lies there; just now: it falls
       if (was && FAILED(was.state)) b.act = "down";
       s.blobs.push(b);
     } else if (w.kind === "rest" && was && was.state !== "done") {
-      const b = newBlob(key, w.node.id, "rest", "blush", free(s, r), r);
+      const b = newBlob(key, w.node.id, "rest", "blush", free(s, r), r, s.scale);
       b.happy = true;
       s.blobs.push(b);
     } else if (w.kind === "rest") {
-      const b = newBlob(key, w.node.id, "rest", "enter", 0, r);
+      const b = newBlob(key, w.node.id, "rest", "enter", 0, r, s.scale);
       b.happy = true;
       enterFrom(b, s.w, r);
       s.blobs.push(b);
-    } else if (w.kind === "parked") s.blobs.push(newBlob(key, w.node.id, "worker", "sit", free(s, r), r));
+    } else if (w.kind === "parked") s.blobs.push(newBlob(key, w.node.id, "worker", "sit", free(s, r), r, s.scale));
     blobs = byKey();
   }
   // nobody: one idle blob comes in to rest
   if (!want.length && !s.blobs.some((b) => b.act !== "leave" && (b.role === "rest" || b.key === IDLE))) {
-    const b = newBlob(IDLE, null, "rest", "enter", 0, r);
+    const b = newBlob(IDLE, null, "rest", "enter", 0, r, s.scale);
     enterFrom(b, s.w, r);
     s.blobs.push(b);
   }
@@ -546,10 +582,10 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     let helper = fixer ?? near;
     if (!helper) {
       if (s.blobs.filter((b) => b.act !== "leave").length >= MAX_BLOBS) continue;
-      helper = newBlob(`h:${d.node}`, null, "helper", "enter", d.x < s.w / 2 ? -20 : s.w + 20, r);
+      helper = newBlob(`h:${d.node}`, null, "helper", "enter", d.x < s.w / 2 ? -20 : s.w + 20, r, s.scale);
       enterFrom(helper, s.w, r, besideHead(helper, d, s.w));
       s.blobs.push(helper);
-      helper.act = "assist";
+      run(helper, helper.goal);
     } else {
       helper.resume = helper.act === "walk" || helper.act === "enter" ? "pause" : helper.act === "yawn" || helper.act === "look" ? "rest" : helper.act;
       setAct(helper, "notice");
@@ -564,7 +600,7 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
   s.blobs = s.blobs.filter((b) => !(b.act === "leave" && (b.x < -b.size - 4 || b.x > s.w + b.size + 4)));
   particles(s, input, dt, r);
   const running = input.nodes.filter((n) => n.state === "running").length;
-  s.auraGoal = tier === "aura" ? Math.min(running, AURA_LEVELS) / AURA_LEVELS : 0;
+  s.auraGoal = tier === "aura" ? auraOf(running) : 0;
   const d = s.auraGoal - s.aura;
   s.aura = Math.abs(d) <= dt / 1400 ? s.auraGoal : s.aura + Math.sign(d) * (dt / 1400);
   s.auraX += (centre(s.blobs, s.w) - s.auraX) * Math.min(1, dt / 900);
@@ -576,7 +612,7 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
 /** A spot on the ground away from the other blobs, for a blob that appears where it is (a node that fell or finished
  *  between two reads). */
 function free(s: Scene, r: Rand): number {
-  const [a, z] = roam(s.w);
+  const [a, z] = roam(s.w, 32 * s.scale);
   let best = (a + z) / 2;
   let room = -1;
   for (let i = 0; i < 8; i++) {
@@ -623,21 +659,22 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
   }
   const node = b.node ? nodes.get(b.node) : undefined;
   const others = new Map(s.blobs.map((o) => [o.key, o]));
+  const k = kOf(b);
   switch (b.act) {
     case "walk":
-      if (walkTo(b, m, HOP, STEP)) {
+      if (walkTo(b, m, HOP, STEP * k)) {
         setAct(b, b.role === "worker" ? "pause" : "rest");
         b.wait = b.role === "worker" ? between(r, 600, 2200) : between(r, 3500, 9000);
       }
       break;
     case "enter":
-      if (walkTo(b, m, HOP, STEP * 1.4)) {
+      if (walkTo(b, m, HOP, STEP * 1.4 * k)) {
         setAct(b, b.role === "worker" ? "pause" : "rest");
         b.wait = b.role === "worker" ? between(r, 300, 1200) : between(r, 2500, 7000);
       }
       break;
     case "leave":
-      walkTo(b, m, HOP_FAST, STEP_FAST);
+      walkTo(b, m, HOP_FAST, STEP_FAST * k);
       break;
     case "pause":
       if (b.wait <= 0) {
@@ -653,7 +690,7 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
         else if (g < 0.66) setAct(b, "yawn");
         else if (!busy) {
           // a short shuffle to a nearby spot
-          const [a, z] = roam(s.w);
+          const [a, z] = roam(s.w, 32 * s.scale);
           b.goal = clamp(b.x + (r() < 0.5 ? -1 : 1) * between(r, 10, 34), a, z);
           b.dir = b.goal >= b.x ? 1 : -1;
           setAct(b, "walk");
@@ -669,23 +706,21 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       break;
     case "trip":
       if (b.at - dt < TRIP_LAND && b.at >= TRIP_LAND) dust(s, b, r);
-      if (b.at >= TRIP_MS) (setAct(b, "down"), (b.wait = Infinity));
+      // it lies there dizzy for a beat (a timer, not frames), then squeezes its eyes shut
+      if (b.at >= TRIP_MS) (setAct(b, "down"), (b.wait = DIZZY_MS));
       break;
     case "notice": {
       const d = b.aid ? others.get(b.aid) : undefined;
       if (!d) return finishHelp(b, s, r);
       b.dir = d.x >= b.x ? 1 : -1;
-      if (b.at >= NOTICE_MS) {
-        b.goal = besideHead(b, d, s.w);
-        setAct(b, "assist");
-      }
+      if (b.at >= NOTICE_MS) run(b, besideHead(b, d, s.w));
       break;
     }
     case "assist": {
       const d = b.aid ? others.get(b.aid) : undefined;
       if (!d) return finishHelp(b, s, r);
       b.goal = besideHead(b, d, s.w);
-      if (walkTo(b, m, HOP_FAST, STEP_FAST)) {
+      if (walkTo(b, m, HOP_RUN, b.stride)) {
         setAct(b, "push");
         const [a, z] = lyingSpan(d);
         b.dir = (a + z) / 2 >= b.x ? 1 : -1;
@@ -719,9 +754,19 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       if (b.at >= BLUSH_MS) (setAct(b, "rest"), (b.wait = between(r, 3000, 7000)));
       break;
     case "down":
+      if (b.wait <= 0) b.wait = Infinity;
+      break;
     case "sit":
       break;
   }
+}
+
+/** A helper runs to `goal`: strides long enough to get there in about ASSIST_MS, never shorter than a hurried step. */
+function run(b: Blob, goal: number) {
+  b.goal = goal;
+  b.dir = goal >= b.x ? 1 : -1;
+  b.stride = Math.max(STEP_FAST * kOf(b), Math.abs(goal - b.x) / (ASSIST_MS / HOP_RUN));
+  setAct(b, "assist");
 }
 
 const HELPING = new Set<Act>(["notice", "assist", "push"]);
@@ -756,11 +801,14 @@ function add(s: Scene, p: Particle) {
 }
 function dust(s: Scene, b: Blob, r: Rand) {
   const [a, z] = lyingSpan(b);
-  for (let i = 0; i < 3; i++)
-    add(s, { kind: "dust", x: between(r, a, z), y: 1, vx: between(r, -26, 26), vy: between(r, 10, 22), age: 0, life: between(r, 480, 700), r: between(r, 1.4, 2.4), s: r() * 6.28 });
+  const k = kOf(b);
+  for (let i = 0; i < 6; i++) {
+    const side = i % 2 ? 1 : -1;
+    add(s, { kind: "dust", x: side < 0 ? a + between(r, 0, 4) : z - between(r, 0, 4), y: 1, vx: side * between(r, 14, 40) * k, vy: between(r, 8, 24), age: 0, life: between(r, 450, 750), r: between(r, 1.8, 3.2) * k, s: r() * 6.28 });
+  }
 }
 function heart(s: Scene, b: Blob, r: Rand) {
-  add(s, { kind: "heart", x: b.x + b.dir * 6, y: bodyH(b) + 8, vx: between(r, -3, 3), vy: 20, age: 0, life: 1700, r: 3.4, s: r() * 6.28 });
+  add(s, { kind: "heart", x: b.x + b.dir * 6, y: bodyH(b) + 8, vx: between(r, -3, 3), vy: 24, age: 0, life: 1800, r: 3.4 * kOf(b), s: r() * 6.28 });
 }
 
 function particles(s: Scene, input: SceneInput, dt: number, r: Rand) {
@@ -781,7 +829,8 @@ function particles(s: Scene, input: SceneInput, dt: number, r: Rand) {
   const motes = s.particles.filter((p) => p.kind === "mote").length;
   if (s.moteIn <= 0 && motes < MAX_MOTES) {
     const b = workers[Math.floor(r() * workers.length)];
-    add(s, { kind: "mote", x: b.x + between(r, -18, 18), y: between(r, 6, 20), vx: between(r, -3, 3), vy: between(r, 34, 52), age: 0, life: between(r, 3600, 5200), r: between(r, 0.9, 2), s: r() * 6.28 });
+    // they rise through most of the room's height over their life, whatever its size
+    add(s, { kind: "mote", x: b.x + between(r, -20, 20) * kOf(b), y: between(r, 6, 20), vx: between(r, -3, 3), vy: s.h * between(r, 0.15, 0.21), age: 0, life: between(r, 3600, 5200), r: between(r, 1, 2.3), s: r() * 6.28 });
     s.moteIn = 1500 / Math.min(workers.length, AURA_LEVELS) + between(r, 0, 500);
   } else if (s.moteIn <= 0) s.moteIn = 400;
 }
@@ -798,15 +847,16 @@ function wakeOf(s: Scene): number | null {
 }
 
 // ---------------------------------------------------------------------------------------------------------- poses
-export type Eyes = "open" | "shut" | "happy" | "squeeze" | "wide" | "sleepy";
+export type Eyes = "open" | "shut" | "happy" | "squeeze" | "wide" | "sleepy" | "x";
 export type Mouth = "none" | "smile" | "yawn" | "o";
 export interface Pose {
   /** Lift off the ground, px. */
   lift: number;
   sx: number;
   sy: number;
-  /** Rotation, radians, about `pivot` (px from the centre along the ground). */
+  /** Rotation, radians, about `pivot`. */
   rot: number;
+  /** Where along the ground it turns, as a share of its (scaled) half-width from the centre: -1 to 1. */
   pivot: number;
   eyes: Eyes;
   /** Where the eyes look, -1 (left) to 1 (right). */
@@ -820,10 +870,11 @@ export interface Pose {
 const ease = (u: number) => u * u * (3 - 2 * u);
 const easeIn = (u: number) => u * u * u;
 const backOut = (u: number) => {
-  const c = 1.9;
+  const c = 1.7;
   return 1 + (c + 1) * Math.pow(u - 1, 3) + c * Math.pow(u - 1, 2);
 };
 const seg = (t: number, a: number, b: number) => clamp((t - a) / (b - a), 0, 1);
+const mix = (a: number, b: number, u: number) => a + (b - a) * u;
 
 /** A hop's squash and stretch: down before take-off, long in the air, flat on landing, a little wobble after. */
 function gait(p: number, height: number): Pick<Pose, "lift" | "sx" | "sy"> {
@@ -844,94 +895,119 @@ function gait(p: number, height: number): Pick<Pose, "lift" | "sx" | "sy"> {
   return { lift: 0, sx: 1 - 0.03 * Math.sin(u * Math.PI), sy: 1 + 0.035 * Math.sin(u * Math.PI) };
 }
 
+/** A hop in place of `height` px over [a, b] ms: squashed before, stretched in the air, squashed on landing. */
+function hopAt(t: number, a: number, b: number, height: number): Pick<Pose, "lift" | "sx" | "sy"> {
+  const u = seg(t, a, b);
+  if (u <= 0 || u >= 1) return { lift: 0, sx: 1, sy: 1 };
+  if (u < 0.15) {
+    const v = Math.sin((u / 0.15) * Math.PI);
+    return { lift: 0, sx: 1 + 0.12 * v, sy: 1 - 0.14 * v };
+  }
+  if (u < 0.85) {
+    const v = (u - 0.15) / 0.7;
+    const st = Math.abs(Math.cos(v * Math.PI)) * 0.1;
+    return { lift: Math.sin(v * Math.PI) * height, sx: 1 - st * 0.7, sy: 1 + st };
+  }
+  const v = Math.sin(((u - 0.85) / 0.15) * Math.PI);
+  return { lift: 0, sx: 1 + 0.13 * v, sy: 1 - 0.15 * v };
+}
+
 const STAND: Pose = { lift: 0, sx: 1, sy: 1, rot: 0, pivot: 0, eyes: "open", look: 0, mouth: "none", cheeks: 0, mark: "none" };
 
 /** How a blob is drawn this instant: everything the drawing needs, from its act and the time in it. */
 export function poseOf(b: Blob, still = false): Pose {
   const t = b.at;
+  const k = kOf(b);
   const blinking = b.blink < 0 && b.blink > -BLINK_MS;
-  const front = b.dir * b.size * PIVOT;
+  const front = b.dir * PIVOT;
   switch (b.act) {
     case "walk":
     case "enter":
     case "leave":
     case "assist": {
-      const fast = b.act === "assist" || b.act === "leave";
-      const g = gait(b.phase, fast ? 4.5 : 3.5);
+      const running = b.act === "assist";
+      const g = gait(b.phase, (running ? 5 : b.act === "leave" ? 4.5 : 3.5) * k);
       const air = b.phase > 0.18 && b.phase < 0.7 ? Math.sin(((b.phase - 0.18) / 0.52) * Math.PI) : 0;
-      return { ...STAND, ...g, rot: b.dir * (0.05 + (fast ? 0.07 : 0.03) * air), pivot: 0, eyes: blinking ? "shut" : b.act === "assist" ? "wide" : "open", look: b.dir * 0.7 };
+      // a run leans into it
+      const lean = running ? 0.14 + 0.06 * air : 0.05 + (b.act === "leave" ? 0.07 : 0.03) * air;
+      return { ...STAND, ...g, rot: b.dir * lean, eyes: blinking ? "shut" : running ? "wide" : "open", look: b.dir * 0.7 };
     }
     case "pause":
       return { ...STAND, look: still ? 0.35 : b.dir * 0.4 };
     case "trip": {
+      // a stumble forward, a fall on its face, a splat flat with a little bounce
       if (t < 140) {
         const u = ease(t / 140);
-        return { ...STAND, rot: b.dir * 0.3 * u, pivot: front, lift: 2 * Math.sin(u * Math.PI), eyes: "wide", look: b.dir, mouth: "o" };
+        return { ...STAND, rot: b.dir * 0.3 * u, pivot: front, lift: 2 * k * Math.sin(u * Math.PI), eyes: "wide", look: b.dir, mouth: "o" };
       }
       if (t < TRIP_LAND) {
         const u = easeIn((t - 140) / (TRIP_LAND - 140));
-        return { ...STAND, rot: b.dir * (0.3 + (FALLEN + 0.06 - 0.3) * u), pivot: front, eyes: "wide", look: b.dir, mouth: "o", sx: 0.96, sy: 1.05 };
+        return { ...STAND, rot: b.dir * mix(0.3, FALLEN + 0.06, u), pivot: front, eyes: "wide", look: b.dir, mouth: "o", sx: mix(1, 0.86, u), sy: mix(1, 1.06, u) };
       }
-      const u = (t - TRIP_LAND) / (TRIP_MS - TRIP_LAND);
-      const bounce = Math.sin(clamp(u, 0, 1) * Math.PI) * 0.12 * (1 - u);
-      const squash = Math.sin(clamp(u * 2, 0, 1) * Math.PI);
-      const flat = ease(clamp(u, 0, 1));
-      return { ...STAND, rot: b.dir * (FALLEN + 0.06 - 0.06 * flat - bounce), pivot: front, sx: 1 - 0.2 * flat - 0.1 * squash, sy: 1 + 0.08 * flat + 0.06 * squash, eyes: "squeeze", look: b.dir };
+      const u = seg(t, TRIP_LAND, TRIP_MS);
+      const flat = ease(u);
+      const splat = Math.sin(clamp(u * 2.2, 0, 1) * Math.PI);
+      const bounce = Math.sin(u * Math.PI) * 0.1 * (1 - u);
+      return {
+        ...STAND,
+        rot: b.dir * (FALLEN + 0.06 * (1 - flat) - bounce),
+        pivot: front,
+        sx: mix(0.86, LIE_SX, flat) - 0.08 * splat,
+        sy: mix(1.06, LIE_SY, flat) + 0.1 * splat,
+        eyes: "x",
+        look: 0,
+      };
     }
     case "down":
-      // flat on its face: thinner across (now upright) and a little longer along the ground
-      return { ...STAND, rot: b.dir * FALLEN, pivot: front, sx: 0.8, sy: 1.08, eyes: "squeeze", look: b.dir, mark: "sweat" };
+      // flat on its face: X eyes for a beat, then squeezed shut with a sweat drop (still: the X stays)
+      return {
+        ...STAND,
+        rot: b.dir * FALLEN,
+        pivot: front,
+        sx: LIE_SX,
+        sy: LIE_SY,
+        eyes: still || t < DIZZY_MS ? "x" : "squeeze",
+        look: 0,
+        mark: still || t >= DIZZY_MS ? "sweat" : "none",
+      };
     case "rise": {
-      const u = clamp(t / RISE_MS, 0, 1);
-      const k = backOut(u);
-      const land = seg(t, RISE_MS * 0.7, RISE_MS);
-      const squash = Math.sin(land * Math.PI) * 0.1;
-      const flat = 1 - ease(seg(t, 0, RISE_MS * 0.5));
-      return { ...STAND, rot: b.dir * FALLEN * (1 - k), pivot: front, sx: 1 - 0.2 * flat + squash, sy: 1 + 0.08 * flat - squash, eyes: u < 0.45 ? "squeeze" : "open", look: b.dir * 0.4 };
+      // turned back upright, then a bounce on landing
+      const u = seg(t, 0, RISE_UP);
+      const up = backOut(u);
+      const round = ease(seg(t, 0, RISE_UP * 0.6));
+      if (t < RISE_UP)
+        return { ...STAND, rot: b.dir * FALLEN * (1 - up), pivot: front, sx: mix(LIE_SX, 1, round), sy: mix(LIE_SY, 1, round), eyes: u < 0.4 ? "squeeze" : "open", look: b.dir * 0.4 };
+      return { ...STAND, ...hopAt(t, RISE_UP, RISE_MS, 9 * k), eyes: "happy", look: b.dir * 0.4 };
     }
     case "notice": {
       if (t < NOTICE_BEAT) return { ...STAND, look: b.dir * ease(t / NOTICE_BEAT) };
-      const u = seg(t, NOTICE_BEAT, NOTICE_BEAT + 300);
-      const hop = Math.sin(u * Math.PI);
-      return { ...STAND, lift: 5 * hop, sx: 1 - 0.06 * hop, sy: 1 + 0.08 * hop, eyes: "wide", look: b.dir, mark: "alert" };
+      const g = hopAt(t, NOTICE_BEAT, NOTICE_BEAT + 320, 6 * k);
+      return { ...STAND, ...g, eyes: "wide", look: b.dir, mark: "alert" };
     }
     case "push": {
       const lean = ease(seg(t, 0, PUSH_LIFT));
-      const release = seg(t, PUSH_MS - 260, PUSH_MS);
-      const hop = Math.sin(release * Math.PI);
-      const effort = t > PUSH_LIFT && t < PUSH_MS - 260 ? 0.025 * Math.sin(t / 45) : 0;
+      const release = seg(t, PUSH_MS - 280, PUSH_MS);
+      const effort = t > PUSH_LIFT && t < PUSH_MS - 280 ? 0.025 * Math.sin(t / 45) : 0;
+      const g = hopAt(t, PUSH_MS - 280, PUSH_MS, 6 * k);
       return {
         ...STAND,
         rot: b.dir * (0.24 * lean * (1 - release)),
         pivot: front,
-        sx: 1 + 0.08 * lean * (1 - release) + effort,
-        sy: 1 - 0.08 * lean * (1 - release),
-        lift: 5 * hop,
+        sx: (release > 0 ? g.sx : 1) + 0.08 * lean * (1 - release) + effort,
+        sy: (release > 0 ? g.sy : 1) - 0.08 * lean * (1 - release),
+        lift: g.lift,
         eyes: release > 0 ? "happy" : "squeeze",
         look: b.dir,
       };
     }
     case "blush": {
+      // two happy hops, the first high; cheeks come up and stay a while
       const cheeks = seg(t, 180, 600) * (1 - 0.6 * seg(t, BLUSH_MS - 500, BLUSH_MS));
-      if (t < 180) {
-        const u = Math.sin((t / 180) * Math.PI * 0.5);
-        return { ...STAND, sx: 1 + 0.12 * u, sy: 1 - 0.15 * u, eyes: "happy", mouth: "smile", cheeks };
-      }
-      if (t < 640) {
-        const u = (t - 180) / 460;
-        const st = Math.abs(Math.cos(u * Math.PI)) * 0.1;
-        return { ...STAND, lift: 9 * Math.sin(u * Math.PI), sx: 1 - st * 0.7, sy: 1 + st, eyes: "happy", mouth: "smile", cheeks };
-      }
-      if (t < 780) {
-        const u = Math.sin(((t - 640) / 140) * Math.PI);
-        return { ...STAND, sx: 1 + 0.13 * u, sy: 1 - 0.14 * u, eyes: "happy", mouth: "smile", cheeks };
-      }
-      if (t < 1120) {
-        const u = (t - 780) / 340;
-        return { ...STAND, lift: 4 * Math.sin(u * Math.PI), eyes: "happy", mouth: "smile", cheeks };
-      }
-      const sway = Math.sin((t - 1120) / 160) * 0.04 * (1 - seg(t, 1120, BLUSH_MS));
-      return { ...STAND, rot: sway, eyes: "happy", mouth: "smile", cheeks };
+      const face = { eyes: "happy" as const, mouth: "smile" as const, cheeks };
+      if (t < 760) return { ...STAND, ...hopAt(t, 0, 760, 16 * k), ...face };
+      if (t < 1180) return { ...STAND, ...hopAt(t, 760, 1180, 8 * k), ...face };
+      const sway = Math.sin((t - 1180) / 160) * 0.05 * (1 - seg(t, 1180, BLUSH_MS));
+      return { ...STAND, rot: sway, ...face };
     }
     case "rest":
       return still && b.happy
@@ -940,8 +1016,8 @@ export function poseOf(b: Blob, still = false): Pose {
     case "yawn": {
       const up = seg(t, 0, 320);
       const down = seg(t, 1250, YAWN_MS);
-      const k = ease(up) * (1 - ease(down));
-      return { ...STAND, sx: 1.05 - 0.09 * k, sy: 0.94 + 0.15 * k, eyes: t < 1250 ? "shut" : "sleepy", mouth: t > 260 && t < 1300 ? "yawn" : "none" };
+      const e = ease(up) * (1 - ease(down));
+      return { ...STAND, sx: 1.05 - 0.09 * e, sy: 0.94 + 0.15 * e, eyes: t < 1250 ? "shut" : "sleepy", mouth: t > 260 && t < 1300 ? "yawn" : "none" };
     }
     case "look": {
       const l = t < 420 ? -ease(t / 420) : t < 950 ? -1 + 2 * ease((t - 420) / 530) : 1 - ease(clamp((t - 950) / 550, 0, 1));

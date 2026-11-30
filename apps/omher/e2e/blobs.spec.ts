@@ -82,7 +82,8 @@ test("a plan that fills the panel has no scene, and the aura goes first as it fi
   await expect(scene(page)).toHaveAttribute("data-tier", "aura");
   const many = (n: number): PlanNode[] => Array.from({ length: n }, (_, i) => [`n${i}`, i === 0 ? "running" : "waiting"]);
   const tiers: string[] = [];
-  for (const n of [3, 6, 9, 12, 15]) {
+  // one node at a time: a row of boxes takes about as much room as the band where the blobs show without the aura
+  for (let n = 2; n <= 15; n++) {
     await setPlan(many(n));
     await reread(page);
     await expect(page.getByTestId("run-node")).toHaveCount(n);
