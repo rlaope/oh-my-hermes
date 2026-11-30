@@ -682,6 +682,13 @@ All notable changes will be documented here.
   answer" after a deadline instead of hiding as sent. With a Korean input method, the Enter after a syllable is
   committed sends; only the Enter that commits it is held. (`apps/omher/src/state/store.ts`, `apps/omher/src/lib/ime.ts`,
   `apps/omher/src/chat/parts/Bubble.tsx`)
+- **omher: "Send there" on a "Send this to <thread>?" card reaches a thread you have not opened since omher started.**
+  The bridge sends only to a thread connected in this run, and the card sent without opening the thread, so a thread
+  that was only in the sidebar list (an idle one after omher started again) refused it (`not_found: no such folder chat`)
+  and nothing moved. The card now opens the thread first, as a click on its row does, and sends the message once after
+  the open lands; a thread already open is not opened again. When the open fails the message is not sent, the card says
+  the thread could not be opened and to press again, and the button stays; pressing several times sends once. Closes
+  #3280. (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/ThreadNotes.tsx`, `apps/omher/src/i18n/*.ts`)
 
 ## 5.0.1 - 2026-11-26
 

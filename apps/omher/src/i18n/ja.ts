@@ -2099,6 +2099,7 @@ export const ja: Record<Key, string> = {
   "thread.routeSent": "{title} に送りました",
   "thread.routeKept": "ここに残しました",
   "thread.routeYours": "あなたのメッセージ",
+  "thread.routeOpenFailed": "スレッドを開けなかったため送信していません · {error}。もう一度押すと再試行します。",
   "harness.working": "作業中: {who}",
   "harness.trail": "現在の場所",
   "harness.openChat": "チャットで開く",
