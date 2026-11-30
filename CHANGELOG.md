@@ -431,6 +431,23 @@ All notable changes will be documented here.
   provider at its limit says so, from Settings › Accounts' pool read ("waiting on usage limit · back at 18:00").
   (`docs/OMHER-BOUNDARY.md` rule 74; `apps/omher/src/items/`,
   `apps/omher/bridge/omher_bridge.py`)
+- **omher: assign a Slack or Discord channel to a bot.** A bot's Where to reply now leads with Assign a channel: pick a
+  channel the bot's own sessions saw (labelled as seen before) or paste a Slack or Discord channel link (ids read from
+  the link, nothing fetched), and the app already connected on this computer that receives it; the preview says the
+  bot handles new messages there and replies appear as that app, not a new @name. A channel another bot holds is never
+  taken silently (the button becomes Replace and names it), and Remove takes away only a route omher made, never the
+  app or its sign-in. Hermes 0.23.5 has no atomic one-route add or remove, so the bridge compares before it writes: it
+  reads the list again with `hermes -p default config get gateway.profile_routes --json`, refuses when it changed since
+  the page read it ("reload"), changes exactly one entry and writes the whole list with `hermes -p default config set
+  gateway.profile_routes <json>`, then reads it back (Saved, or Not saved with Hermes' words). A write between that read
+  and the set is not caught: the window is one Hermes command. Saved is not active: the page says it applies once the
+  gateway serving the app restarts and offers Restart now behind a confirm that names every bot on that gateway.
+  Polish: one line for the three caveats, Advanced as three numbered steps with one Restart and the bots it takes down
+  beside it, New bot's help names no logins. Fixes from the #3312 review: a retired `multiplex_profiles: false` no
+  longer reads as routes off, a null top-level `profile_routes` no longer hides the gateway list, and BOUNDARY rule 10
+  now lists every Hermes command the bridge runs (rule 76's delete was missing). New rule 78; rules 9, 10, 29 and 75
+  updated.
+  (`apps/omher/src/bots`, `apps/omher/src/platforms`, `apps/omher/bridge/omher_bridge.py`)
 
 ## 5.0.1 - 2026-11-26
 

@@ -26,6 +26,7 @@ const SCREEN: Key = "cu.offRemote";
 const VOICE: Key = "voice.offRemote";
 const BACKUP: Key = "backup.offRemote";
 const DELETE: Key = "del.offRemote";
+const ROUTES: Key = "wr.offRemote";
 
 /** The audit: each op, the field that could carry this computer, and whether it goes to a server. */
 export const REMOTE_OPS: Record<PageOp, OpRule> = {
@@ -94,6 +95,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "bots.delete": { send: "never", key: DELETE, why: "a bot is deleted on the computer it runs on (rule 76)" },
   "bots.kanban_board": ok("no fields"),
   "bots.routes": ok("bot name only; a read"),
+  // rule 78: a route is written into the config of the computer whose gateway serves the bot, never from here
+  "bots.routes_set": { send: "never", key: ROUTES, why: "runs `hermes config set gateway.profile_routes` on the computer the bot runs on" },
   "skills.list": ok("bot name only"),
   "commands.list": ok("bot name only"),
   "links.places": ok("bot name only"),

@@ -397,10 +397,13 @@ export interface AppSkill {
 }
 /** What one `hermes -p <bot> mcp install|login|remove <name>` came to, read back from the bot's files; a run that did
  *  not work carries Hermes' own words (`line`). */
-/** One Hermes multiplex route that sends a shared app's chats to a bot (Hermes' gateway/profile_routing.py): the
- *  platform, the profile whose app receives them (`owner`, `default` when the route names none) and the place, each id
- *  as Hermes matches it, null when the route leaves it out; `also` names the other bots the same place routes to. */
+/** One Hermes multiplex route that sends a shared app's chats to a bot (Hermes' gateway/profile_routing.py): its place
+ *  in the stored list (`index`), the platform, the profile whose app receives them (`owner`, `default` when the route
+ *  names none) and the place, each id as Hermes matches it, null when the route leaves it out; `also` names the other
+ *  bots the same place routes to; `owned` marks a route omher made (`omher-<bot>-<platform>-<chat>`), the only kind it
+ *  offers to remove. */
 export interface BotRoute {
+  index: number;
   name: string;
   platform: string;
   profile: string;
@@ -411,14 +414,47 @@ export interface BotRoute {
   user: string | null;
   enabled: boolean;
   also: string[];
+  owned: boolean;
 }
 
-/** `bots.routes`: `ok`, `off` when the host does not multiplex (routes do not apply), `unreadable` when its config
- *  does not parse. `writes` is false: this Hermes gives omher no safe way to change a route. */
+/** Another bot's enabled Slack or Discord route, ids only: the page names a channel's current bot before a Replace. */
+export interface TakenRoute {
+  index: number;
+  profile: string;
+  platform: string;
+  owner: string;
+  guild: string | null;
+  chat: string | null;
+  thread: string | null;
+  user: string | null;
+}
+
+/** `bots.routes`: `ok`, `off` when the live host gateway runs standalone (`why`: Hermes' reason), `unreadable` when its
+ *  config does not parse. `editable` is false (with `blocked` saying why) when omher will not rewrite the stored list;
+ *  `base` is the digest of the list as read, which a change sends back so the bridge can refuse one made meanwhile. */
 export interface BotRoutes {
   state: "ok" | "off" | "unreadable";
+  why: string;
   routes: BotRoute[];
-  writes: false;
+  taken: TakenRoute[];
+  editable: boolean;
+  blocked: "" | "unreadable" | "top_level" | "not_list" | "values";
+  base: string | null;
+}
+
+/** `bots.routes_set`: Saved (read back equal; `note`: what Hermes said a running gateway did, if anything) or not, with
+ *  Hermes' own words; either way the routes as read after. */
+export type BotRoutesSet = BotRoutes & ({ outcome: "ok"; note: string } | { outcome: "failed"; line: string });
+
+export interface BotRoutesSetParams {
+  bot: string;
+  action: "add" | "remove" | "replace";
+  base: string;
+  platform?: "slack" | "discord";
+  owner?: string;
+  guild?: string | null;
+  chat?: string;
+  index?: number;
 }
 
 /** One of OMH's bot templates as Add bot's gallery shows it (`bots.templates`, from `omh profile bot-templates`). */
@@ -824,6 +860,9 @@ export interface OpMap {
   /** Where to reply: the host gateway's Slack and Discord routes (`gateway.profile_routes`) that send to this bot,
    *  read-only (BOUNDARY rule 75). */
   "bots.routes": { params: { bot: string }; result: BotRoutes };
+  /** Where to reply › Assign, Remove, Replace one route (rule 78): compare before write through Hermes' `config get`,
+   *  one entry changed, `config set`, read back. */
+  "bots.routes_set": { params: BotRoutesSetParams; result: BotRoutesSet };
   /** The bot's skills from its profile folder (read-only), sorted by name. */
   "skills.list": { params: { bot: string }; result: { skills: Skill[] } };
   /** The slash commands Hermes answers for this bot, from Hermes' own registry (read-only). */
