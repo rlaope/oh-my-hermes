@@ -214,6 +214,62 @@
 .card-line-d {
   color: var(--quiet);
 }
+/* an answered question: one "question → answer" line per question; a click shows the card as answered */
+.card-fold-w {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.line.card-fold {
+  height: auto;
+  min-height: 24px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+  max-width: 100%;
+}
+.card-qa {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 24px;
+  min-width: 0;
+}
+.card-qa-q {
+  min-width: 0;
+  flex: 0 1 auto;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-qa-to {
+  flex: none;
+  color: var(--quiet);
+}
+.card-qa-a {
+  min-width: 0;
+  flex: 0 1 auto;
+  color: var(--body);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-fold:hover .card-qa-q,
+.card-fold:focus-visible .card-qa-q {
+  color: var(--body);
+}
+.card-answered .iv-chips {
+  pointer-events: none;
+}
 /* A card that has focus (Needs-you strip, ⌘J, or a click) shows a gray ring; its number keys work then only. */
 .card:focus {
   outline: 0;

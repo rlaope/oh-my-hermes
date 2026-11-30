@@ -2715,4 +2715,13 @@ export const en = {
   "backup.offRemote": "omher uses a server: a bot's backup model is set on the computer it runs on, so not from here.",
   "backup.switched": "Hermes switched to a backup model",
   "backup.changed": "The backup models were changed elsewhere; this is the list as it is now.",
+  // Needs-you panel and folded question cards
+  "nd.tab": "Needs you",
+  "nd.empty": "No question from {name} waits for you.",
+  "nd.cardLabel": "Question from {name}",
+  "nd.sendNow": "Send now",
+  "card.noAnswer": "no answer",
+  "card.foldShow": "Show the question",
+  "card.foldHide": "Hide the question",
+  "ask.noLongerOpen": "this question is no longer open",
 };

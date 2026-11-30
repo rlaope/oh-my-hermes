@@ -2711,4 +2711,13 @@ export const ko: Record<Key, string> = {
   "backup.offRemote": "omher가 서버를 쓰는 중이에요. 봇의 예비 모델은 봇이 실행되는 컴퓨터에서 설정하므로 여기서는 바꾸지 않아요.",
   "backup.switched": "Hermes가 예비 모델로 전환했어요",
   "backup.changed": "예비 모델이 다른 곳에서 바뀌었어요. 지금 목록을 보여 드려요.",
+  // Needs-you panel and folded question cards
+  "nd.tab": "확인 필요",
+  "nd.empty": "{name} 봇이 기다리는 질문은 없어요.",
+  "nd.cardLabel": "{name} 봇의 질문",
+  "nd.sendNow": "지금 보내기",
+  "card.noAnswer": "답 없음",
+  "card.foldShow": "질문 펼치기",
+  "card.foldHide": "질문 접기",
+  "ask.noLongerOpen": "이 질문은 이제 열려 있지 않아요",
 };

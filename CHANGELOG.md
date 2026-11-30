@@ -711,6 +711,23 @@ All notable changes will be documented here.
   could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
   a log line only. The threads note tells the bot to end its turn right after writing the blocks.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
+- **omher: answer a bot's questions with one click from the right panel.** A new Needs you view in the right panel lists
+  the open questions of the bot you are looking at and of its threads, newest first. Each card shows the bot's face and
+  name, up to five lines of what the bot wrote just before asking, the question in bold, and its choices as rows. The
+  first choice is marked Recommended (Hermes' clarify puts it first). 1-4 answer the focused card, and Other… opens a
+  field where Enter sends. When several questions are asked, they come one line at a time. An answered line folds to
+  "✓ question → answer" with Change, and the last answer sends all of them in one `clarify.respond`. Send now sends the
+  lines with a pick and leaves the rest as no answer, which Hermes reads as skipped. An open panel turns to this view
+  when a new question arrives. A closed panel stays closed. The panel and the chat card share one answer state:
+  answering in one folds the other, and clicks in both places, or repeated clicks, send once. A question that was
+  withdrawn, timed out or ended with its turn leaves the panel, and a late click sends nothing and says it is no
+  longer open. An answered question in the chat now reads as one "question → answer" line per question. A click on
+  the line shows the answered card. Approval cards are unchanged. OMH's console choices line also tells the bot how
+  to ask: 2-5 lines of context first, then one question line under 140 characters ending in ?, then 2-4 choices with
+  the recommended one first. The line grows from 407 to 460 characters, and its re-ask variant from 255 to 287. The
+  per-turn context limits move to match, from 5977 to 6030 and from 7646 to 7699 on the fallback.
+  (`apps/omher/src/needs/*`, `apps/omher/src/chat/cards/*`, `apps/omher/src/state/store.ts`,
+  `src/plugin_bundle/omh/console_choices.py`, `src/plugin_bundle/omh/turn_budget.py`)
 
 ## 5.0.1 - 2026-11-26
 

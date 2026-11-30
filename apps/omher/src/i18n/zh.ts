@@ -2711,4 +2711,13 @@ export const zh: Record<Key, string> = {
   "backup.offRemote": "omher 正在使用服务器：机器人的备用模型在它运行的电脑上设置，所以这里不更改。",
   "backup.switched": "Hermes 已切换到备用模型",
   "backup.changed": "备用模型已在别处更改，这里显示的是现在的列表。",
+  // Needs-you panel and folded question cards
+  "nd.tab": "待你处理",
+  "nd.empty": "{name} 没有等你回答的问题。",
+  "nd.cardLabel": "来自 {name} 的问题",
+  "nd.sendNow": "立即发送",
+  "card.noAnswer": "未回答",
+  "card.foldShow": "展开问题",
+  "card.foldHide": "收起问题",
+  "ask.noLongerOpen": "这个问题已不再等待回答",
 };

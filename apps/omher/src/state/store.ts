@@ -73,7 +73,7 @@ import type {
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 
-export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs";
+export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
 
 // ---- view model types -----------------------------------------------------------------------
 
@@ -278,7 +278,21 @@ export type ClarifyItem = {
   /** Interview answers per question id (null = skipped). */
   answers?: ClarifyAnswers;
   expired?: AskExpiry;
+  /** An answer is on its way to the bridge, from the chat card or the Needs-you panel: both show it busy. */
+  sending?: boolean;
+  /** An interview's answers so far, the same in the chat card and the Needs-you panel: each question's pick, and the
+   *  questions the panel's steps closed (folded to "question → answer"). */
+  draft?: ClarifyDraft;
 };
+/** One question's pick: chosen labels plus an optional typed "Other" (chat/cards/answers.ts reads it back). */
+export interface ClarifyPick {
+  chosen: string[];
+  other: string;
+}
+export interface ClarifyDraft {
+  picks: Record<string, ClarifyPick>;
+  done: string[];
+}
 export type RoutineItem = {
   kind: "routine";
   id: string;
@@ -1286,6 +1300,8 @@ export type Action =
   | { type: "event"; ev: BridgeEvent; now: number }
   | { type: "approval.resolved"; bot: string; request_id: string; choice: ApprovalChoice }
   | { type: "clarify.resolved"; bot: string; request_id: string; answer: string; answers?: ClarifyAnswers }
+  | { type: "clarify.sending"; bot: string; request_id: string; on: boolean }
+  | { type: "clarify.draft"; bot: string; request_id: string; draft: ClarifyDraft }
   | { type: "elsewhere"; bot: string; sessions: Away[] }
   | { type: "routines"; bot: string; routines: Routine[] }
   | { type: "automations"; automations: Automation[] }
@@ -1969,6 +1985,26 @@ export function reduce(state: AppState, a: Action): AppState {
           ),
         ),
       );
+    case "clarify.draft":
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          c.items.map((i) => (i.kind === "clarify" && i.request_id === a.request_id && i.answer === undefined ? { ...i, draft: a.draft } : i)),
+        ),
+      );
+    case "clarify.sending":
+      if (!state.chats[a.bot]) return state;
+      return touchChat(state, a.bot, (c) =>
+        withItems(
+          c,
+          c.items.map((i) => {
+            if (i.kind !== "clarify" || i.request_id !== a.request_id) return i;
+            const { sending: _was, ...rest } = i;
+            return a.on ? { ...rest, sending: true } : rest;
+          }),
+        ),
+      );
     case "elsewhere":
       return {
         ...state,
@@ -2431,6 +2467,8 @@ export interface Actions {
   respondApproval(requestId: string, choice: ApprovalChoice, bot?: string): Promise<void>;
   /** A text answer for one question, or every answer of an interview at once (one `clarify.respond`). */
   respondClarify(requestId: string, answer: string | ClarifyAnswers, bot?: string): Promise<void>;
+  /** An interview's picks so far (shared by the chat card and the Needs-you panel). */
+  draftClarify(requestId: string, draft: ClarifyDraft, bot: string): void;
   loadElsewhere(bot?: string): Promise<void>;
   loadRoutines(bot?: string): Promise<void>;
   /** Re-read every bot's automations (files only; no gateway). */
@@ -2913,6 +2951,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   };
   const fail = (e: unknown) => dispatch({ type: "error", message: errText(e) });
   const botArg = (bot?: string) => bot ?? state.selectedBot;
+
+  /** The bridge (or the session's route) call behind respondClarify; the store marks the ask answered once it is taken. */
+  const clarifyOut = new Map<string, Promise<void>>();
+  const sendClarify = async (b: string, requestId: string, answer: string | ClarifyAnswers): Promise<void> => {
+    try {
+      const route = chatRoute(b);
+      const say = (x: string | ClarifyAnswers) =>
+        route
+          ? route.clarify(requestId, x)
+          : isSessionChat(b)
+            ? Promise.reject(new Error(tr("ask.sessionEnded")))
+            : bridge.request("clarify.respond", typeof x === "string" ? { bot: b, request_id: requestId, answer: x } : { bot: b, request_id: requestId, answers: x });
+      await say(answer);
+      if (typeof answer === "string") {
+        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
+        return;
+      }
+      const given = Object.values(answer).filter((v) => v !== null).length;
+      const total = Object.keys(answer).length;
+      const summary = tr("card.givenOfTotal", { given: String(given), n: String(total) });
+      dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
+    } catch (e) {
+      fail(e);
+    }
+  };
 
   const watchSeen = opts.watchSeen ?? localWatchSeen;
   /** The person saw `bot`'s automation answers up to now. */
@@ -3558,29 +3621,29 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     async respondClarify(requestId, answer, bot) {
       const b = botArg(bot);
       if (!b) return;
-      try {
-        const route = chatRoute(b);
-        const say = (x: string | ClarifyAnswers) =>
-          route
-            ? route.clarify(requestId, x)
-            : isSessionChat(b)
-              ? Promise.reject(new Error(tr("ask.sessionEnded")))
-              : bridge.request("clarify.respond", typeof x === "string" ? { bot: b, request_id: requestId, answer: x } : { bot: b, request_id: requestId, answers: x });
-        await say(answer);
-        if (typeof answer === "string") {
-          dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer });
-          return;
-        }
-        const given = Object.values(answer).filter((v) => v !== null).length;
-        const total = Object.keys(answer).length;
-        const summary = tr("card.givenOfTotal", { given: String(given), n: String(total) });
-        dispatch({ type: "clarify.resolved", bot: b, request_id: requestId, answer: summary, answers: answer });
-      } catch (e) {
-        fail(e);
+      // One send per ask, whichever place answers (the chat card or the Needs-you panel) and however often: a call
+      // while one is out waits for that one. An ask that is no longer open (answered, withdrawn, its turn over)
+      // sends nothing.
+      const key = `${b}\u0000${requestId}`;
+      const out = clarifyOut.get(key);
+      if (out) return out;
+      const items = state.chats[b]?.items ?? [];
+      const it = items.find((i): i is ClarifyItem => i.kind === "clarify" && i.request_id === requestId);
+      if (it?.answer !== undefined) return; // already answered (a click that landed after the answer went)
+      if (!it || !askOpen(items, it)) {
+        dispatch({ type: "error", message: tr("ask.noLongerOpen") });
+        return;
       }
+      const sent = sendClarify(b, requestId, answer).finally(() => {
+        clarifyOut.delete(key);
+        dispatch({ type: "clarify.sending", bot: b, request_id: requestId, on: false });
+      });
+      clarifyOut.set(key, sent);
+      dispatch({ type: "clarify.sending", bot: b, request_id: requestId, on: true });
+      return sent;
     },
-    loadElsewhere,
-    loadRoutines,
+    draftClarify: (requestId, draft, bot) => dispatch({ type: "clarify.draft", bot, request_id: requestId, draft }),
+    loadElsewhere,    loadRoutines,
     loadAutomations,
     loadPlatforms,
     loadModels,

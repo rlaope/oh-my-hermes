@@ -2711,4 +2711,13 @@ export const ja: Record<Key, string> = {
   "backup.offRemote": "omher はサーバーを使っています。ボットの予備モデルはボットが動いているコンピュータで設定するため、ここでは変更しません。",
   "backup.switched": "Hermes が予備モデルに切り替えました",
   "backup.changed": "予備モデルが別の場所で変更されました。いまの一覧を表示しています。",
+  // Needs-you panel and folded question cards
+  "nd.tab": "確認待ち",
+  "nd.empty": "{name} からの質問はありません。",
+  "nd.cardLabel": "{name} からの質問",
+  "nd.sendNow": "今すぐ送信",
+  "card.noAnswer": "回答なし",
+  "card.foldShow": "質問を表示",
+  "card.foldHide": "質問を閉じる",
+  "ask.noLongerOpen": "この質問はもう受け付けていません",
 };

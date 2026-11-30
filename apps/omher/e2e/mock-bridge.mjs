@@ -9,7 +9,8 @@
 // mock.cliTitle {agent, session, title, model?, started?} (the title, Claude Code's model and first line's time a CLI
 // wrote in its own session files), mock.shellRun {session, cwd, title, running?} (a Claude Code conversation typed in a
 // Shell row wrote its record with two subagents),
-// mock.ask {bot, kind: approval|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open),
+// mock.ask {bot, kind: approval|clarify|interview, timeout_ms?, context?} (raise an ask on any bot, e.g. one not open;
+// `context`: what the bot writes just before a clarify, streamed and then cut by the clarify tool call as Hermes does),
 // mock.demo (Kami's live "Docs dark mode" plan on top of his list, its nodes' PRs in mixed states; `--demo` seeds it
 // at start and on every reset), mock.botMade {bot, kind: routine|plugin} (the bot made an automation or installed a
 // plugin from its chat: the bridge's poll would emit routines.update + routine.added, or plugin.added + plugins.update),
@@ -2890,6 +2891,10 @@ const OPS = {
       ev(b.name, "turn.start");
     }
     const timeout = Number.isInteger(p.timeout_ms) && p.timeout_ms > 0 ? p.timeout_ms : 0;
+    if (kind !== "approval" && typeof p.context === "string" && p.context) {
+      ev(b.name, "delta", { text: p.context });
+      ev(b.name, "tool.start", { tool_id: nextId("tool"), name: "clarify", detail: "" });
+    }
     const request_id = kind === "approval" ? raiseApproval(b.name, timeout) : kind === "clarify" ? raiseClarify(b.name, timeout) : raiseInterview(b.name, timeout);
     return { request_id };
   },
