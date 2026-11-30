@@ -852,6 +852,9 @@ RULES = (
     " `hermes -p <bot> gateway setup` for the bot just made, only when the person picked a place to connect; the bot id"
     " is checked against Hermes' profile id rule `^[a-z0-9][a-z0-9_-]{0,63}$` and passed as one argument, and Hermes"
     " asks there which platform and for its bot token and stores both itself: omher never sees the token.",
+    "A bot's page offers the same terminal, with the same argv and checks, from its Messaging section's Connect for each"
+    " of Slack, Discord and Telegram that rule 43's read shows no row for, only for a bot on this computer and only on the"
+    " person's press;",
     "asks whether the bot can answer through Hermes' read-only `setup.runtime_check` on that bot's gateway (`bots.ready`).",
     "sets it through the same `chat.set_model` the model menu uses; it writes no config itself.",
     "The provider id is checked against `^[a-z0-9][a-z0-9_-]{0,40}$` and passed as one argument;",
