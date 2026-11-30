@@ -213,7 +213,10 @@ from .launch import (
     CLOSED_EXIT, ONBOARD_ENV, ONBOARD_LANG_ENV, PICK_SESSION_ENV, RELAUNCH_EXIT, RELAUNCH_FILE_ENV, RUNTIME_ENV, RUNTIME_OWN_VALUE,
     SESSION_FILE_ENV, UPDATED_ENV, UPDATED_PLAIN, UPDATED_PLAN, request_fallback, request_relaunch,
 )
-from .agent_view import AGENT_STEER_LEFT_UNANSWERED_NOTICE, STEER_SAY, TAIL_ANSWER_SECONDS, AgentViewMixin
+from .agent_view import (
+    AGENT_STEER_LEFT_UNANSWERED_NOTICE, STEER_SAY, TAIL_ANSWER_SECONDS, AgentViewMixin, pause_dag_run, resume_dag_run,
+    stop_dag_node,
+)
 from .aura import aura_ranges
 from .layout import Budget, choice_cap, is_tiny, slot_cap, tall_cap
 from .markdown import clean_text
@@ -2392,6 +2395,11 @@ class App(ModesMixin, AgentViewMixin):
         self.dag_end_due: dict[str, str] = {}  # run -> its end's title, printed when the turn ends (`_dag_moment`)
         self.read_dag_graph = dag_block.read_graph
         self.read_waiting_run = waiting_dag_run
+        # The person's pause, single-child stop and resume of a dag-ulw run: the run's record under the OMH home
+        # (`plugin_bundle/omh/dag_pause.py`), written before Hermes is asked to interrupt anything.
+        self.pause_dag_run = pause_dag_run
+        self.resume_dag_run = resume_dag_run
+        self.stop_dag_node = stop_dag_node
         self.composer = Composer()
         # Hermes' own input history: read once here, and every line the person sends appended (`history.py`).
         self.history_file = history_path(environ)
@@ -2450,6 +2458,8 @@ class App(ModesMixin, AgentViewMixin):
         self.chains_closing = False  # a server request arrived while it was open: its next read cancels it
         self.export_said = False  # EXPORT_NOTE has been said: the next /export runs
         self.interrupt_armed: str | None = None  # the agent a first `x` in the list asked about
+        self.pause_armed: str | None = None  # the dag run (`dag_tree.run_key`) a first `x` on its row asked about
+        self.pause_tallies: list[dict[str, Any]] = []  # pauses whose interrupts Hermes has not all answered yet
         self.agent_steer: str | None = None  # the agent `s` picked: the next line sent is its steer
         self.viewing: SubagentView | None = None  # the subagent whose session is on the main screen; None: main's
         self.view_opening: str | None = None  # the agent an open's read is out for; another Enter replaces it
@@ -4078,6 +4088,7 @@ class App(ModesMixin, AgentViewMixin):
                 self.transcript.close_command(call.command)
         if steers:
             self.transcript.add_notice(STEER_LOST_NOTICE.format(count=steers, s="" if steers == 1 else "s"), NOTICE_WARN)
+        self._pause_calls_lost()  # a pause is said even when its interrupts will never be answered
         self._settle_switch_held()
 
     # ── a restart onto the generation `omh update` installed ──
@@ -5611,7 +5622,7 @@ class App(ModesMixin, AgentViewMixin):
             if self.viewing is not None:
                 pass  # main's stop key: main's turn stops from the main screen only
             elif self._busy():
-                self._interrupt()
+                self._stop_turn()
             elif self.composer.text:
                 self.composer.record(self.composer.expanded(), sent=False)
                 self._set_composer("")
@@ -5920,7 +5931,7 @@ class App(ModesMixin, AgentViewMixin):
         if not self.composer.text and self._give_back_held(self._screen_owner()):
             return True  # what was held for its paste comes back, unsent
         if self._busy() and not self.composer.vim:  # the draft stays: Enter queues it, so Esc is the one-key stop
-            self._interrupt()
+            self._stop_turn()
             return True
         if not self.composer.text and self._busy():
             kind = ESCAPE_INTERRUPT
@@ -5935,7 +5946,7 @@ class App(ModesMixin, AgentViewMixin):
             self.composer.record(self.composer.expanded(), sent=False)  # a chip's text, not its label
             self._set_composer("")
         elif kind == ESCAPE_INTERRUPT:
-            self._interrupt()
+            self._stop_turn()
         else:
             self._rewind("")
         return True
@@ -6598,6 +6609,15 @@ class App(ModesMixin, AgentViewMixin):
             self._note_turn(TURN_STOPPED)
             self._request("session.interrupt", {"session_id": self.sid}, lambda result: None, self._on_interrupt_refused)
 
+    def _stop_turn(self) -> None:
+        """The person's stop key (Esc, Ctrl+C, the leader's `c`): `_interrupt`, and, the first time it asks Hermes,
+        a line saying what the stop did not reach. It stops the parent's turn only; the children an open dag-ulw run
+        has out go on, and the line says how many and where to pause them (`_say_children_running`)."""
+        asked = self.interrupting
+        self._interrupt()
+        if self.interrupting and not asked:
+            self._say_children_running()
+
     def _on_interrupt_refused(self, error: dict[str, Any]) -> bool:
         """Hermes did not stop the turn: the spinner comes back, and the refusal is said as any refused call is."""
         self.interrupting = self.command_cut_in = False
@@ -6622,7 +6642,7 @@ class App(ModesMixin, AgentViewMixin):
             return
         busy = self._busy() and self.viewing is None  # main's turn stops from the main screen only
         if busy:
-            self._interrupt()
+            self._stop_turn()
         self.exit_armed_at = now  # the info line says so until the second press can no longer come
         self.exit_armed_by_interrupt = busy
         self.dirty = True
@@ -8518,6 +8538,7 @@ class App(ModesMixin, AgentViewMixin):
         self._clear_roster()
         self.tree_folds, self.tree_run = {}, ""  # a run of the same name in the next session starts unfolded
         self.retired_run = None  # a run of the same name in the next session is drawn
+        self.pause_armed = None  # a pause asked of one session's run confirms nothing in the next
         self._adopt_session(result, fallback_stored)
         return declined
 

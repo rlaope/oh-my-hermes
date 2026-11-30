@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, typ
 import { clampPanel, panelDefaultWidth, panelKind, panelMax, readPanelWidths, savePanelWidth, setLivePanel, shownPanelWidth, type PanelKind } from "./panelWidth";
 import { getLiveSideWidth, onSideWidth } from "../sidebar/sidebarWidth";
 import { t } from "../i18n";
+import { beginResizeDrag } from "../terminal/resizeHold";
 
 const STEP = 16;
 
@@ -86,6 +87,8 @@ export function PanelResizer({ open, tab, max = false }: { open: boolean; tab: s
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
         start.current = { x: e.clientX, w: panelW(), kind };
+        // the terminal beside it follows on screen; its program hears the size once, when the edge is let go
+        beginResizeDrag();
         setDrag(Math.round(panelW()));
       }}
       onPointerMove={(e: PointerEvent<HTMLDivElement>) => {

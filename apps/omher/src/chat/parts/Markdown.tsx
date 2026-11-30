@@ -33,12 +33,13 @@ function fenced(children: ReactNode): { text: string; className?: string; lang?:
 }
 
 /** Bot markdown. Inside a MentionContext (the app), `@name` of a known bot opens that bot's chat. */
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, allowImages = true }: { text: string; allowImages?: boolean }) {
   const resolve = useMentions()?.resolve;
   const plugins = useMemo(() => (resolve ? [remarkGfm, remarkTermLinks, remarkObsidianLinks, [remarkMentions, { resolve }] as const] : plain), [resolve]);
   return (
     <ReactMarkdown
       remarkPlugins={plugins as typeof plain}
+      disallowedElements={allowImages ? undefined : ["img"]}
       urlTransform={keepTermLinks}
       components={{
         // a bare URL becomes a chip (service mark + short label); a link with its own text keeps it, after the mark

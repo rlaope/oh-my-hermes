@@ -24,9 +24,8 @@ import { termEnd } from "../sessions/agents";
 import { keyOrPaste, writePty, type Writer } from "../sessions/inputTrace";
 import { passiveReport } from "../sessions/termDeliver";
 import { forgetHistory, restoredText, trackHistory } from "../sessions/term/history";
+import { sizeSender, type SizeSender } from "./resizeHold";
 
-/** A size goes to the shell once it has held this long (a drag gives one per frame). */
-const RESIZE_SETTLE_MS = 32;
 /** Program Resume's line is typed once the shell is ready, as a TERMINALS Shell row's (sessions.ts): its output
  *  stopped this long, or this long after a prompt mark (OSC 133 `A`) with nothing printed since. */
 const RESTORE_QUIET_MS = 3_000;
@@ -59,7 +58,10 @@ interface PanelTerm {
   typed: boolean;
   /** files dropped on it were saved (removed with the pane) */
   saved: boolean;
-  settle: ReturnType<typeof setTimeout> | null;
+  /** its size to its shell: after a resize drag ends, or once a resize has settled (resizeHold.ts) */
+  size: SizeSender;
+  /** the size xterm last took, what `size` sends */
+  want: { cols: number; rows: number } | null;
   undo: () => void;
   /** the CLI in its shell's foreground (`session-fg`), null while the shell itself is in front */
   fg: string | null;
@@ -106,11 +108,8 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
       void writePty(host, p.id, d, panelTrace(() => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
     });
     term.onResize(({ cols, rows }) => {
-      if (p.settle !== null) clearTimeout(p.settle);
-      p.settle = setTimeout(() => {
-        p.settle = null;
-        if (p.id !== null && !p.ended) void host.resize(p.id, cols, rows).catch(() => undefined);
-      }, RESIZE_SETTLE_MS);
+      p.want = { cols, rows };
+      p.size.changed();
     });
     // The bell, and the notification escapes agents send instead (OSC 9 with a message, not a `9;<n>` report such as
     // the 9;4 progress bar; OSC 777 `notify`), ring as a TERMINALS terminal's do (sessions.ts): the tab's dot. Their
@@ -154,10 +153,15 @@ function create([{ Terminal }, { FitAddon }]: Xterm, key: number, want: string |
     typed: false,
     saved: false,
     fg: null,
-    settle: null,
+    // made just below, once there is a pane for it to tell
+    size: null as unknown as SizeSender,
+    want: null,
     undo: () => undefined,
   };
   terms.set(key, p);
+  p.size = sizeSender(() => {
+    if (p.id !== null && !p.ended && p.want) void host.resize(p.id, p.want.cols, p.want.rows).catch(() => undefined);
+  });
   // Shift+Enter makes a new line in the agent in front (engine-input.ts shiftEnterBytes)
   setTermAgent(el, () => (p.ended ? null : p.fg));
   // file paths in its output (rule 60)
@@ -302,6 +306,8 @@ export function attachTerm(key: number, want: string | null, box: HTMLElement, m
       pt.el.removeEventListener(CELLS_EVENT, cells);
       onVisible(pt.raw, false);
       if (pt.el.parentElement === box) box.removeChild(pt.el);
+      // taken off the page mid-drag: its shell hears its size now
+      pt.size.flush();
     };
   };
   void loadXterm().then((m) => {
@@ -339,7 +345,7 @@ export function disposeTerm(key: number): void {
   if (p.id !== null && !p.ended) void getShellHost().close(p.id).catch(() => undefined);
   if (p.saved && p.id !== null) void getHost().removeFiles(filesId(p.id)).catch(() => undefined);
   p.ended = true;
-  if (p.settle !== null) clearTimeout(p.settle);
+  p.size.cancel();
   const wasParked = isParked(p.raw);
   p.undo();
   p.fgOff?.();

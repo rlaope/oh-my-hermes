@@ -65,6 +65,30 @@ describe("activityText", () => {
 });
 
 describe("reducer: a full turn", () => {
+  it.each(["Tests passed.", ""])("settles a final that Hermes already previewed (%j)", (text) => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "progress", bot, id: "progress-1", text: "Checking tests.", already_streamed: false },
+      { event: "progress", bot, id: "progress-2", text: "Tests passed.", already_streamed: false },
+      { event: "message", bot, id: "final", text, settles_progress: true },
+      { event: "turn.end", bot, outcome: "done" },
+    ]);
+    expect(s.chats[bot].items.flatMap((i) => i.kind === "progress" || i.kind === "assistant" ? [[i.kind, i.text]] : []))
+      .toEqual([["progress", "Checking tests."], ["assistant", "Tests passed."]]);
+  });
+
+  it("does not infer a final from equal text or an ordinary empty completion", () => {
+    const bot = "kami";
+    const s = run(initialState(), [
+      { event: "turn.start", bot },
+      { event: "progress", bot, id: "progress-1", text: "Checking tests.", already_streamed: true },
+    ]);
+    const done: BridgeEvent = { event: "turn.end", bot, outcome: "done" };
+    expect(run(s, [done]).chats[bot].items.map((i) => i.kind)).toEqual(["activity", "progress"]);
+    expect(run(s, [{ event: "message", bot, id: "final", text: "Checking tests." }, done]).chats[bot].items.map((i) => i.kind))
+      .toEqual(["activity", "progress", "assistant"]);
+  });
   it("builds one activity with steps and the answer after it", () => {
     let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(), now: T0 - 1000 });
     s = reduce(s, { type: "local.user", bot: "kami", id: "local-1", text: "run it", now: T0 - 500 });
@@ -395,6 +419,18 @@ describe("read receipts and the steer reply", () => {
     expect(reply.length).toBe(140);
     expect(reply.endsWith("…")).toBe(true);
     expect(reply).not.toContain("second line");
+  });
+
+  it("sealing progress preserves the first words addressed to a steer", () => {
+    const s = run(steeredIn(), [
+      { event: "tool.start", bot, tool_id: "t1", name: "read", detail: "a" },
+      { event: "tool.end", bot, tool_id: "t1", name: "read", ok: true, ms: 1 },
+      { event: "delta", bot, text: "Keeping the old timeout.\n" },
+      { event: "progress", bot, id: "progress-steer", text: "Keeping the old timeout.", already_streamed: true },
+      { event: "tool.start", bot, tool_id: "t2", name: "terminal", detail: "pnpm test" },
+      { event: "message", bot, id: "final", text: "Tests passed." },
+    ], T0 + 2000);
+    expect(row(s, "A").steerReply).toBe("Keeping the old timeout.");
   });
 
   it("a steer the answer itself consumed (no tool step): the answer is its reply", () => {
@@ -1228,16 +1264,17 @@ describe("clarify keeps the words written before the question", () => {
 });
 
 describe("a reopened chat keeps the words before a question once", () => {
-  it("drops the live copy when the history carries the same row, and keeps it while the history lacks it", () => {
+  it.each([false, true])("drops the live copy when the history carries the same row (interim=%s)", (interim) => {
     const note = "적용 전에 이렇게 바뀝니다.\n\n1) 별칭 6개 추가";
     let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(), now: T0 - 1000 });
     s = run(s, [
       { event: "turn.start", bot: "kami" },
       { event: "delta", bot: "kami", text: note },
+      ...(interim ? [{ event: "progress", bot: "kami", id: "progress-ask", text: note, already_streamed: true } as const] : []),
       { event: "tool.start", bot: "kami", tool_id: "t-ask", name: "clarify", detail: "적용할까요?" },
       { event: "clarify.request", bot: "kami", request_id: "c-1", question: "적용할까요?" },
     ]);
-    const said = (x: AppState) => x.chats.kami.items.flatMap((i) => (i.kind === "assistant" ? [i.text] : []));
+    const said = (x: AppState) => x.chats.kami.items.flatMap((i) => (i.kind === "assistant" || i.kind === "progress" ? [i.text] : []));
     expect(said(s)).toEqual([note]);
     // an older bridge: the history has no such row, the live copy stays
     const old = reduce(s, { type: "chat.opened", bot: "kami", res: opened({ running: true }), now: T0 + 5000 });

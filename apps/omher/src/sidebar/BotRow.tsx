@@ -191,7 +191,7 @@ function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClo
           </button>
         );
       })}
-      {/* Delete bot… (BOUNDARY rule 75): last, after a separator, in red words; never for `default`, a bot on another
+      {/* Delete bot… (BOUNDARY rule 76): last, after a separator, in red words; never for `default`, a bot on another
           computer or on a server */}
       {onDelete && (
         <>

@@ -469,6 +469,25 @@ class ParentScopeGuardTests(unittest.TestCase):
                 # Settled, the node is no one's: the session is its own again.
                 self.assertIsNone(self.write(home, "src/api.py"))
 
+    def test_a_paused_run_does_not_hold_the_parent_to_a_check_it_cannot_settle(self) -> None:
+        """While the person holds the run, `settle` refuses the parent's check, so the guard must not keep the
+        parent's writes inside that check's scope: nothing the parent could do would release it. The resume binds
+        it again."""
+        from omh.plugin_bundle.omh import dag_pause
+
+        with homes() as home, patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):
+            slots_table(home)
+            call(action="define", run="feat", nodes=[PAIR[0], {**PAIR[-1], "read_only": True}], fast=True)
+            handoff(home, "feat", "build")
+            call(action="settle", run="feat", node="build", outcome="accepted")
+            self.assertIsNotNone(self.write(home, "src/api.py"), "the check is the parent's: its guard applies")
+            self.assertEqual(dag_pause.pause_run(home.omh, home.hermes, PARENT, "feat")["status"], "paused")
+            refused = call(action="settle", run="feat", node="check", outcome="blocked", reason="paused")
+            self.assertEqual((refused["status"], refused["reason"]), ("refused", "run_paused"), refused)
+            self.assertIsNone(self.write(home, "src/api.py"))
+            self.assertEqual(dag_pause.resume_run(home.omh, home.hermes, PARENT, "feat")["status"], "resumed")
+            self.assertIsNotNone(self.write(home, "src/api.py"), "resumed, the check is the parent's again")
+
     def test_a_plain_runs_parent_is_never_bound(self) -> None:
         """A run without `fast` keeps its parent unbound: its verify node is a child's."""
         with homes() as home, patch.dict(os.environ, {"TERMINAL_CWD": str(home.omh.parent)}):

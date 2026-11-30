@@ -46,7 +46,7 @@ import { useAccounts } from "../settings/accounts/useAccounts";
 import { t } from "../i18n";
 import { wireFileDrop, isWindows } from "../terminal/terms";
 import { isMac } from "../app/shortcuts";
-import { closeLone, leaveSplit, SplitView, splitWith, useSplit, useSplitKeys } from "./SplitView";
+import { closeLone, leaveSplit, pressPane, SplitView, splitWith, useSplit, useSplitKeys } from "./SplitView";
 import { getSplit, groupOf } from "./splitState";
 import { mergePartner, mergeTargetAt, pressToSplit } from "./splitDrag";
 import { isCopyLinkKey, LINK_COPIED_EVENT } from "./termLink";
@@ -980,6 +980,8 @@ export function SessionView() {
     const pname = p ? pickTitle(p, termFallbackName(p, ss.agents)).title : "";
     // a merge lands only while the partner the preview named is still the one (nothing changed under the drag)
     const still = () => !partner || mergePartner(getSessions().getState().list, getSessions().getState().agents, getSplit().groups, rec.id) === partner;
+    // in a split it is the focused pane's grip: the same targets as the grip and the card's cell (SplitView pressPane)
+    if (!partner) return pressPane(e, rec.id, { keepFocus: true });
     pressToSplit(e, rec.id, (d) => void (still() && splitWith(d.at, rec.id, d.side)), undefined, {
       keepFocus: true,
       // the preview goes at once when the partner it names is no longer the one (closed or moved under the drag)

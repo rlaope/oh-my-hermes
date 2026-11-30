@@ -4,6 +4,26 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a bot's progress notes show while it works.** When Hermes sends public commentary mid-turn ("Now I'll
+  run the tests"), a bot's main chat and its threads show it as a separate live note instead of dropping it; the final
+  reply still arrives on its own, an already-streamed note is not shown twice, and raw reasoning stays hidden. The notes
+  are not rebuilt when a chat is reopened. Thread blocks in such a note still open their threads (BOUNDARY rule 72).
+  (#3295 by @davidrobertson; `apps/omher/bridge/omher_bridge.py`, `src/state/store.ts`)
+
+- **TUI: pause a whole dag-ulw run, and resume it.** Esc stops the parent's turn only, so the children of a run went
+  on and there was no way to hold them short of cancelling the run for good. The dag tree's top row is now the run's
+  own: `x` twice there pauses the run (interrupts this run's children and no other's, and stops the parent's turn),
+  and `r` resumes it. A paused run hands nothing out, exports nothing, takes no repair or extend node, and is not
+  continued by a child's completion, a reopened session or the open-run nudge; only `r` moves it. Resuming runs just
+  the stopped nodes again, as fresh attempts with a fresh verify token that spend no repair cycle and no provider
+  fallback; accepted nodes and their files stay, the stopped child's partial handoff is set aside (never accepted,
+  never deleted), and the new brief tells the child to check what is already on disk before repeating a side effect.
+  `x` on one node's child records the same intent, so that stop is not read as a failure either; a stop the person did
+  not ask for (a timeout, a provider failure, an interrupt Hermes made) still takes the failure path. After Esc, a
+  line says how many children keep running and where to pause them. The pause notice counts what Hermes answered and
+  never claims a child has stopped. (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/dag_pause.py`,
+  `src/plugin_bundle/omh/tools/dag_tool.py`, `src/tui/agent_view.py`, `src/tui/dag_tree.py`)
+
 - **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
   replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
   (WinError 5/32). The call then answered `dag_store_unavailable`: "The dag run record could not be reached." It now
@@ -15,6 +35,31 @@ All notable changes will be documented here.
   them. Now, when exactly one of the bot's threads ran a turn since the bridge last looked and its main chat did not,
   the card shows in that thread. If the main chat also ran, or several threads did, it is not known which one made it,
   so the card stays in the main chat as before. (`apps/omher/bridge/omher_bridge.py`, `src/pages/ChatCards.tsx`)
+
+- **omher: a split's sidebar card rearranges the split by dragging its cells.** Pressing a cell and sliding it did
+  nothing unless it went all the way out onto a pane of the open terminal. The card is now a small map you can drag
+  in: a cell over another cell goes to that cell's nearest side, as a drop on its pane does, and a cell slid toward
+  an edge of the card (or just past it) goes along that whole side of the split, so the middle of three columns slid
+  down ends under the other two at full width. The drop shows on the card and, when the split is on screen, on the
+  main split at real size; Escape or letting go elsewhere changes nothing, and a split out of view is rearranged
+  without opening it. A pane's grip (and the header, the focused pane's grip) can be carried to the card the same
+  way, and a pane dragged by any of them onto the TERMINALS rows or the header of its folder leaves the split: its
+  row comes back where the line shows, or at the end of the folder, and stays there after a restart. The tooltips
+  say so. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`)
+
+- **omher: the split card no longer flickers while the sidebar is resized.** Its cells are laid out in the same frame
+  as the card's new width (they were a frame behind on every move), and a card held right where its cells gain room
+  for the title beside the mark keeps one text layout instead of swapping it on every move.
+  (`src/sessions/splitCard.ts` `cardText`, `src/sessions/SplitLayoutCard.tsx`)
+
+- **omher: a terminal's program hears its new size once per resize drag.** While the sidebar's edge, the side
+  panel's edge, a divider between panes or the bottom panel's edge is dragged, the terminal follows on screen and its
+  program is told the new size once, when the drag ends, instead of every few frames (a two-second drag told it 15
+  to 20 times, and a full-screen agent CLI cleared and repainted its screen each time). Until the drag ends the
+  program keeps its old size, so output it prints meanwhile that depends on the width (a progress bar, `ls` columns)
+  keeps the old width in the scrollback. A resize outside a drag (the window) is told once it has held still for
+  150 ms instead of 32 ms, and a terminal whose box changed while its program was starting tells it at once.
+  (`src/terminal/resizeHold.ts`, `src/sessions/sessions.ts`, `src/terminal/terms.ts`)
 
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
@@ -164,8 +209,8 @@ All notable changes will be documented here.
   of its page, names the bot and what goes (sessions, skills, scheduled jobs, connected messengers, folder), starts on
   the name field, keeps Delete <name> neutral and off until you type the exact name, cancels on Esc, and deletes
   through Hermes' own `hermes -p default profile delete -y <name>` (behind Show command); never `default`, a bot on
-  another computer, a bot whose own gateway runs or one at work. All bots gets a New bot button. BOUNDARY rule 74
-  covers the route read, rule 75 the delete, and rule 9 now counts seven exceptions. (`apps/omher/src/bots`,
+  another computer, a bot whose own gateway runs or one at work. All bots gets a New bot button. BOUNDARY rule 75
+  covers the route read, rule 76 the delete, and rule 9 now counts seven exceptions. (`apps/omher/src/bots`,
   `apps/omher/src/platforms`, `apps/omher/bridge/omher_bridge.py`)
 
 - **omher 1.2.4.** Bot fixes across threads, reconnects, SSH bots and Windows, terminals that come back by
@@ -261,7 +306,7 @@ All notable changes will be documented here.
   linked worker's model and tokens. It reuses `kanban_board_reader` (one SQL path with the HUD and
   `omh coding status`), opens the databases read-only, caps at 500 tasks and 1 MB, and says `no_board` or
   `needs_hermes` (with the minimum Hermes) instead of failing. omher reads it through one more fixed `OMH_READS` entry
-  (`bots.kanban_board`, BOUNDARY rule 76) with a typed client (`groupForBot`, `countsByStatus`); a parity test holds
+  (`bots.kanban_board`, BOUNDARY rule 77) with a typed client (`groupForBot`, `countsByStatus`); a parity test holds
   the TUI, `omh coding status` and omher to the same words. `omh_agent_board` now asks a durable create with no
   `completion_contract` or `Done means:` line to say what done looks like, and the skill asks every block to name what
   will unblock it. (`src/maintenance/kanban_board.py`, `apps/omher/src/lib/kanbanBoard.ts`)
@@ -323,13 +368,61 @@ All notable changes will be documented here.
   could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
   a log line only. The threads note tells the bot to end its turn right after writing the blocks.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
-
 - **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
   "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
   later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
   a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
   quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
   reaction so the person can see why no answer comes.
+
+- **omher: Settings › Accounts shows the subscriptions each bot's Hermes rotates, and which path its Claude takes.**
+  A new section, "Subscriptions your bots use", lists per bot the credentials in its Hermes credential pool, read
+  from one fixed `hermes -p <bot> auth list`: each row with Hermes' in-use mark, priority, source and its status in
+  words ("5-hour limit · back at 18:00", "Sign in again"; the window is named only from the plan window in Hermes'
+  reason, else "limit reached"). Hermes' notes, its external-logins notice and an
+  interrupted update's recovery lines are dropped, and anything token-shaped is removed before a row leaves the
+  bridge. Add opens a terminal with Hermes' own `hermes -p <bot> auth add <provider> --type oauth` (anthropic,
+  openai-codex, nous, xai-oauth; Claude shows that it needs Max with extra usage) or `--type api-key`. Reset and
+  Remove (after a confirm) run `hermes -p <bot> auth reset|remove` with no terminal; where Hermes is a Windows
+  `.cmd`/`.bat` shim they open in the same terminal as Add instead, never a hidden `cmd /c`. A row set in the environment
+  has no Remove. On a server the list is the server's and there is no Add, Reset or Remove. A Claude row per bot
+  joins Claude Code's logins, CLIProxyAPI's and the bot's Hermes anthropic rows. A route line says whether the bot
+  goes through CLIProxyAPI ("Hermes pool not used"), a Claude Code login Hermes borrows, or Hermes' own pool. Below Hermes 0.23.5, one line says what the
+  update changes for a Claude account whose limit is spent. BOUNDARY rule 73. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/settings/accounts/BotPools.tsx`, `apps/omher/src/settings/accounts/pool.ts`,
+  `apps/omher/src-tauri/src/hermes_auth.rs`, `docs/OMHER-BOUNDARY.md`)
+- **omher: answer a bot's questions with one click from the right panel.** A new Needs you view in the right panel lists
+  the open questions of the bot you are looking at and of its threads, newest first. Each card shows the bot's face and
+  name, up to five lines of what the bot wrote just before asking, the question in bold, and its choices as rows. The
+  first choice is marked Recommended (Hermes' clarify puts it first). 1-4 answer the focused card, and Other… opens a
+  field where Enter sends. When several questions are asked, they come one line at a time. An answered line folds to
+  "✓ question → answer" with Change, and the last answer sends all of them in one `clarify.respond`. Send now sends the
+  lines with a pick and leaves the rest as no answer, which Hermes reads as skipped. An open panel turns to this view
+  when a new question arrives. A closed panel stays closed. The panel and the chat card share one answer state:
+  answering in one folds both, and clicks in both places, or repeated clicks, send once. The panel keeps the bot's
+  last 10 answered questions folded under the open ones, and a click opens the chat at that card. A question that was
+  withdrawn, timed out or ended with its turn leaves the panel, and a late click sends nothing and says it is no
+  longer open. An answered question in the chat now reads as one "question → answer" line per question. A click on
+  the line shows the answered card. Approval cards are unchanged. OMH's console choices line also tells the bot how
+  to ask: 2-5 lines of context first, then one question line under 140 characters ending in ?, then 2-4 choices with
+  the recommended one first. The line grows from 407 to 460 characters, and its re-ask variant from 255 to 287. The
+  per-turn context limits move to match, from 5977 to 6030 and from 7646 to 7699 on the fallback.
+  (`apps/omher/src/needs/*`, `apps/omher/src/chat/cards/*`, `apps/omher/src/state/store.ts`,
+  `src/plugin_bundle/omh/console_choices.py`, `src/plugin_bundle/omh/turn_budget.py`)
+
+- **omher: a bot's Hermes Kanban tasks as items.** Tasks › Items lists the tasks Hermes keeps on its Kanban board for
+  the picked bot, grouped In progress, Needs you or waiting, Review, Ready and to do, and Done, with a spinner, check or
+  x for its state. A blocked or scheduled task says on one line what it waits on, in Hermes' own words ("CI on #3292").
+  Opening one shows its id, status, what done means (the task's body), its links (the pull request from its completion
+  contract or the PR its run published, with GitHub's mark, plus the tasks it waits for and the session it came from),
+  and its activity with times. A comment box sends your comment to the task, and a blocked task has Unblock; each is
+  one Hermes command on your click (`hermes kanban comment` / `unblock`), the comment passed as one argument. omher
+  reads the board only through `hermes kanban list|show --json` and never opens Hermes' board file. Needs Hermes
+  0.21.4: the reads were checked against Hermes 0.23.5's output, and the four commands and their output are unchanged
+  since 0.21.4; an older Hermes shows a note and nothing is run. A running task whose bot has every subscription of its
+  provider at its limit says so, from Settings › Accounts' pool read ("waiting on usage limit · back at 18:00").
+  (`docs/OMHER-BOUNDARY.md` rule 74; `apps/omher/src/items/`,
+  `apps/omher/bridge/omher_bridge.py`)
 
 ## 5.0.1 - 2026-11-26
 

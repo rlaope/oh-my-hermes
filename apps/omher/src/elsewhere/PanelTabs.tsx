@@ -11,9 +11,10 @@ import { rowMoving } from "./rowMotion";
 import { loadTrees } from "./trees";
 import { HandoverCard, handBots, type HandoverFrom } from "../handover/HandoverCard";
 import { SessionMenu, MENU_W_PX, menuHeight } from "../sessions/SessionsSection";
+import { NEEDS_ICON } from "../needs/NeedsTab";
 import "./panel.css";
 
-export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs";
+export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
 
 const TAB_KEY: Record<PanelTab, Key> = {
   details: "pn.details",
@@ -22,6 +23,7 @@ const TAB_KEY: Record<PanelTab, Key> = {
   worktrees: "pn.worktrees",
   diff: "pn.diff",
   runs: "plans.tab",
+  needs: "nd.tab",
 };
 /** The tabs in order; each label is read in the current language. */
 export const TABS: { id: PanelTab; readonly label: string }[] = (Object.keys(TAB_KEY) as PanelTab[]).map((id) => ({
@@ -73,6 +75,7 @@ export const TAB_ICON: Record<PanelTab, ReactElement> = {
       <path d="M7.5 12c4.5 0 4.5-6 9-6M7.5 12c4.5 0 4.5 6 9 6" />
     </svg>
   ),
+  needs: NEEDS_ICON,
 };
 
 /** The tab row's maximise / restore control: the panel grows in place to every pixel right of the sidebar and

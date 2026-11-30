@@ -129,7 +129,7 @@ test("approval: Allow once runs it and collapses to 'Allowed once'", async ({ pa
   ]);
 });
 
-test("clarify: choose an answer -> clarify.respond sent, card collapses to 'Answered: …'", async ({ page }) => {
+test("clarify: choose an answer -> clarify.respond sent, card folds to 'question → answer'", async ({ page }) => {
   await open(page);
   await send(page, "/clarify");
   const tl = page.getByTestId("timeline");
@@ -138,7 +138,7 @@ test("clarify: choose an answer -> clarify.respond sent, card collapses to 'Answ
   await expect(card.getByRole("button", { name: "production" })).toBeVisible();
   await page.screenshot({ path: join(SHOTS, "cards-clarify-dark.png") });
   await card.getByRole("button", { name: "staging" }).click();
-  await expect(tl.getByTestId("card-line")).toHaveText(/Answered: staging/);
+  await expect(tl.getByTestId("card-line")).toHaveText("✓Which environment should I deploy to?→staging");
   await expect(tl.getByTestId("card-clarify")).toHaveCount(0);
   expect(await calls("clarify.respond")).toEqual([
     expect.objectContaining({ params: expect.objectContaining({ bot: "kami", answer: "staging" }) }),
@@ -216,7 +216,7 @@ test("clarify: the last number opens Other…, digits typed in its field stay te
   await page.keyboard.type("v2 on 3");
   await expect(field).toHaveValue("v2 on 3");
   await field.press("Enter");
-  await expect(page.getByTestId("card-line")).toHaveText(/Answered: v2 on 3/);
+  await expect(page.getByTestId("card-line")).toHaveText("✓Which environment should I deploy to?→v2 on 3");
   expect(await calls("clarify.respond")).toEqual([
     expect.objectContaining({ params: expect.objectContaining({ answer: "v2 on 3" }) }),
   ]);
@@ -268,7 +268,7 @@ test("clarify without choices: small input answers it", async ({ page }) => {
   await expect(card.getByRole("button", { name: "staging" })).toHaveCount(0);
   await card.getByLabel("Your answer").fill("release/0.1");
   await card.getByLabel("Your answer").press("Enter");
-  await expect(tl.getByTestId("card-line")).toHaveText(/Answered: release\/0\.1/);
+  await expect(tl.getByTestId("card-line")).toHaveText("✓Which branch name?→release/0.1");
   expect(await calls("clarify.respond")).toEqual([
     expect.objectContaining({ params: expect.objectContaining({ bot: "kami", answer: "release/0.1" }) }),
   ]);

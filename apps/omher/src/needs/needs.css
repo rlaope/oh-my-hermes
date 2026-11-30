@@ -1,0 +1,187 @@
+/* Right panel › Needs you: one card per open question, newest first. Same tokens as the chat cards; no gradient. */
+.nd {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 10px 12px 16px;
+}
+.nd-note {
+  font-size: 11.5px;
+  color: var(--danger);
+}
+.nd-card {
+  background: var(--raise);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 10px 11px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12px;
+  outline: 0;
+}
+[data-theme="light"] .nd-card {
+  border-color: var(--line-strong);
+}
+.nd-card:focus-within {
+  border-color: var(--line-strong);
+  box-shadow: 0 0 0 2px var(--line);
+}
+.nd-head {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.nd-head .ui-av {
+  flex: none;
+}
+.nd-name {
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.nd-from {
+  min-width: 0;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nd-time {
+  margin-left: auto;
+  flex: none;
+  color: var(--quiet);
+  font-size: 11px;
+}
+/* the bot's words before the question: at most 5 lines, as written */
+.nd-ctx {
+  color: var(--body);
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-line-clamp: 5;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.nd-line {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.nd-q {
+  color: var(--ink);
+  font-weight: 700;
+  font-size: 12.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+.nd-next {
+  align-self: flex-start;
+}
+.nd-steps {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+/* an answered line: muted, one line, "✓ question → answer", Change at its end */
+.nd-done {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  color: var(--muted);
+}
+.nd-ok {
+  flex: none;
+  width: 12px;
+  text-align: left;
+  font-size: 11px;
+  color: var(--quiet);
+}
+.nd-done-t {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.nd-done-a {
+  color: var(--body);
+}
+.nd-done-a.none,
+.card-qa-a.none {
+  color: var(--quiet);
+  font-style: italic;
+}
+.nd-change {
+  flex: none;
+  background: none;
+  border: 0;
+  padding: 0 2px;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--muted);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.nd-change:not(:disabled):hover {
+  color: var(--ink);
+}
+/* a line not reached yet: its question, quiet */
+.nd-later {
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.nd-n {
+  display: inline-grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  border-radius: 4px;
+  background: var(--raise2);
+  color: var(--muted);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.nd-acts {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.nd-count {
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.nd-now {
+  margin-left: auto;
+}
+/* an answered question of this app run, under the open ones: folded as the chat card folds; a click opens it there */
+.nd-answered {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 6px 11px;
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--r);
+  font: inherit;
+  font-size: 12px;
+  text-align: left;
+  cursor: pointer;
+}
+.nd-answered:hover,
+.nd-answered:focus-visible {
+  border-color: var(--line);
+  outline: 0;
+}

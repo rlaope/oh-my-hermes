@@ -1,4 +1,4 @@
-// A bot's page › Where to reply (BOUNDARY rule 74 for the read, rule 23 for the terminal, rule 29 for Restart).
+// A bot's page › Where to reply (BOUNDARY rule 75 for the read, rule 23 for the terminal, rule 29 for Restart).
 // - The routes: the host gateway's Slack and Discord routes (`gateway.profile_routes`, Hermes' multiplex routing) that
 //   send a shared app's new messages to this bot, read-only through `bots.routes`, one line each: the place (channel
 //   names from the bot's own sessions, labelled as names seen before, never a full channel list), which profile's app

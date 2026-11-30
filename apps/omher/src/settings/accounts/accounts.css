@@ -405,3 +405,47 @@
   width: 10px;
   height: 10px;
 }
+/* Subscriptions your bots use (BotPools.tsx): one block per bot, its route line beside the name */
+.acc-pool {
+  margin-top: 12px;
+}
+.acc-pool-h {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 0 0 6px var(--acc-in);
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.acc-pool-h b {
+  font-weight: 600;
+}
+.acc-pool-p {
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 4px;
+}
+.acc-pool-st.exhausted {
+  color: var(--usage-amber);
+}
+.acc-pool-st.dead {
+  color: var(--usage-red);
+}
+.acc-pool-kind {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 11px;
+}
+.acc-pool-note,
+.acc-pool-ver {
+  margin-left: var(--acc-text);
+}
+/* the Add menu anchors under its button */
+.acc-pool .acc-foot {
+  position: relative;
+}
+/* its own section class: the CLI groups' `.acc-g` count stays the CLIs' and GitHub's */
+.acc-pools {
+  margin-top: 20px;
+}

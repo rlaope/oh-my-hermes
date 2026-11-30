@@ -276,7 +276,12 @@ test("interview: three questions in one card, answers go back in one clarify.res
   await page.screenshot({ path: join(SHOTS, "T12-interview-dark.png"), animations: "disabled" });
 
   await submit.click();
-  await expect(page.getByTestId("timeline").getByTestId("card-line")).toHaveText(/Answered: 2 of 3/);
+  // the answered card folds to one "question → answer" line per question (a skipped one reads no answer)
+  await expect(page.getByTestId("timeline").getByTestId("card-qa")).toHaveText([
+    "✓Who is the release note for?→Both",
+    "✓Which sections should it have?→Highlights, Fixes, Upgrade notes",
+    "–Anything to leave out?→no answer",
+  ]);
   const responds = await calls("clarify.respond");
   expect(responds).toHaveLength(1);
   expect(responds[0].params).toEqual({

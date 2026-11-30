@@ -96,7 +96,7 @@ export function faceSeed(): FaceSeed | null {
   return seedMem;
 }
 
-/** Take a deleted bot out of the faces written down (Delete bot, rule 75): a new bot of that name draws again. */
+/** Take a deleted bot out of the faces written down (Delete bot, rule 76): a new bot of that name draws again. */
 export function forgetFace(bot: string): void {
   const seed = faceSeed();
   if (!seed || !(bot in seed)) return;

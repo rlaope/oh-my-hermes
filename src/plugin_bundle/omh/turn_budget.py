@@ -165,7 +165,12 @@ ROLE_CONTEXT_CHAR_LIMIT = 2600
 # out, measured alone by the new `clarify_timed_out` scenario (374 fenced),
 # under `all_surfaces`. Re-derived from the producer.
 # 6041 -> 5977: the delegation prompt rule drops its rationale tail (-64) in the coding-core audit round.
-PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 5977
+# 5977 -> 6030 (2026-11-30): the console choices line gains the ask shape
+# omher's Needs-you panel draws (2-5 context lines, one question line under
+# 140 characters ending in ?, the recommended choice first): 407 -> 460
+# (+53), on the same console first turn. Its re-ask variant grows 255 -> 287
+# (+32), still under `all_surfaces`. Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 6030
 # The same scenario set on the fallback: a session the awareness section did
 # not render for (a restart resume, a legacy id-rotating compaction, a refused
 # section, an older host) still gets the primer in the fenced context, so its
@@ -203,7 +208,9 @@ PRE_LLM_CALL_CONTEXT_CHAR_LIMIT = 5977
 # 7529 -> 7646: the primer's reply line gains its mid-turn steer sentence
 # (+117), and it rides the fenced context on this fallback. The section-host
 # limit above does not move. Re-derived from the producer.
-PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7646
+# 7646 -> 7699 (2026-11-30): the same ask-shape rule in the console choices
+# line (+53). Re-derived from the producer.
+PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT = 7699
 
 SLOT_LIMITS: dict[str, int] = {
     "primer": AWARENESS_PRIMER_CONTEXT_CHAR_LIMIT,

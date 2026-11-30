@@ -56,17 +56,21 @@ CLARIFY_TOOL: Final = "clarify"
 
 # The choice shape is the one the OMH TUI draws as a label with a dim description
 # under it (`tui/prompts.py`, `CHOICE_DESCRIPTION`); the context goes in the
-# reply text before the call, so the picker's question stays one sentence.
+# reply text before the call, so the picker's question stays one line. The ask
+# shape (2-5 context lines, one question line under 140 characters ending in
+# ?, 2-4 choices, recommended first) is the one omher's Needs-you panel shows:
+# the context above the question, the first choice marked Recommended.
 CONSOLE_CHOICES_LINE: Final = (
     "[OMH Console Choices] Where a reply would stop for the person to pick between named options or approve an "
     f"action you will not take without their answer, and {native_tool_presence_clause(CLARIFY_TOOL)}, use "
-    "clarify, not a prose list: context in your reply first, a one-sentence question, 2-4 choices as "
-    "`label — short clause`, recommended first. A closing offer of optional further work stays prose."
+    "clarify, not a prose list: 2-5 lines of context in your reply first, then one question line under 140 "
+    "characters ending in ?, 2-4 choices as `label — short clause`, the recommended one first. A closing offer of "
+    "optional further work stays prose."
 )
 TIMED_OUT_LINE: Final = (
     "[OMH Console Choices] Your last clarify timed out before the person answered. If their message leaves "
-    "that choice open, ask it again through clarify (one short question, 2-4 choices written "
-    "`label — one short clause`, recommended first), not a prose list."
+    "that choice open, ask it again through clarify (one question line under 140 characters ending in ?, 2-4 "
+    "choices written `label — one short clause`, recommended first), not a prose list."
 )
 
 

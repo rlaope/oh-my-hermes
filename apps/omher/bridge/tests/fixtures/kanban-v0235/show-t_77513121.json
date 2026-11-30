@@ -1,0 +1,92 @@
+{
+  "task": {
+    "id": "t_77513121",
+    "title": "Pin BOUNDARY rule 73",
+    "body": "Done means: rule 73 documented and pinned by tests.",
+    "assignee": "default",
+    "status": "done",
+    "priority": 0,
+    "tenant": null,
+    "workspace_kind": "scratch",
+    "workspace_path": "/var/folders/45/9gtdct614mz4rplqs209nykm0000gn/T/kb-items.mTsjGb/kanban/workspaces/t_77513121",
+    "branch_name": null,
+    "project_id": null,
+    "created_by": "user",
+    "created_at": 1796021436,
+    "started_at": 1796021442,
+    "completed_at": 1796021442,
+    "result": "Rule 73 added",
+    "skills": [],
+    "max_runtime_seconds": null,
+    "max_retries": null,
+    "model_override": null,
+    "provider_override": null,
+    "session_id": null,
+    "workflow_template_id": null,
+    "current_step_key": null,
+    "completion_contract": "local-only",
+    "last_failure_error": null
+  },
+  "latest_summary": "Rule 73 added",
+  "parents": [],
+  "children": [],
+  "comments": [],
+  "events": [
+    {
+      "kind": "created",
+      "payload": {
+        "assignee": "default",
+        "status": "ready",
+        "parents": [],
+        "creator_task_id": null,
+        "tenant": null,
+        "workspace_kind": "scratch",
+        "workspace_path": null,
+        "branch_name": null,
+        "project_id": null,
+        "skills": null,
+        "goal_mode": null,
+        "model_override": null,
+        "provider_override": null
+      },
+      "created_at": 1796021436,
+      "run_id": null
+    },
+    {
+      "kind": "claimed",
+      "payload": {
+        "lock": "demo-host:4242",
+        "expires": 1796022342,
+        "run_id": 4
+      },
+      "created_at": 1796021442,
+      "run_id": 4
+    },
+    {
+      "kind": "completed",
+      "payload": {
+        "result_len": 13,
+        "summary": "Rule 73 added"
+      },
+      "created_at": 1796021442,
+      "run_id": 4
+    }
+  ],
+  "runs": [
+    {
+      "id": 4,
+      "profile": "default",
+      "step_key": null,
+      "status": "done",
+      "outcome": "completed",
+      "summary": "Rule 73 added",
+      "error": null,
+      "metadata": {
+        "published_pr": "https://github.com/rlaope/oh-my-hermes/pull/3290"
+      },
+      "worker_pid": null,
+      "started_at": 1796021442,
+      "ended_at": 1796021442
+    }
+  ]
+}

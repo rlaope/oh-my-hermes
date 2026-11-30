@@ -6,18 +6,20 @@
 // focused cell), a soft accent edge breathes slowly when it rang unseen (news, not a warning), a danger edge after an
 // error. The motion is CSS keyframes on SVG strokes sized from a ResizeObserver: no
 // per-frame script, and under reduced motion nothing moves. A grip under the card sets its height, kept with the
-// split (splitState mapH).
+// split (splitState mapH). A cell drags (splitDrag.ts cardTargetAt): onto another cell's side to move that pane there,
+// toward an edge of the card to lay it along that whole side of the split, or out onto the open terminal; the
+// preview shows on the card and on the main split when that split is on screen.
 //
 // Each cell subscribes to its own session's activity (useTermFace, as a TERMINALS row does), so one terminal's output
 // re-renders its cell only, never the card, the other cells or the list.
-import { memo, useEffect, useLayoutEffect, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { t } from "../i18n";
 import { termActivity, termFallbackName, termMarkAgent, termStatus, splitPaneName, type AgentInfo, type SessionRec, type Unseen } from "./agents";
 import { TermRowMark } from "./TermRowMark";
-import { focusSplitPane, splitWith } from "./SplitView";
-import { pressToSplit } from "./splitDrag";
+import { focusSplitPane, pressPane } from "./SplitView";
 import { groupSessions, setMapHeight, type SplitGroup } from "./splitState";
-import { CARD_MAX_H, CARD_MIN_H, cardText, cellBoxes, cellState, clampCardHeight, defaultCardHeight, elapsedLabel, GRIP_STEP, type CellState, type CellText } from "./splitCard";
+import { CARD_MAX_H, CARD_MIN_H, cardText, type CardLook, cellBoxes, cellState, clampCardHeight, defaultCardHeight, elapsedLabel, GRIP_STEP, type CellState, type CellText } from "./splitCard";
 import { usePendingRequests } from "./termShare";
 import { countRender, flowing, useTermFace } from "./termActivity";
 import { stateLine, useAgentState } from "./agentState";
@@ -49,7 +51,7 @@ const inRect = (w: number, h: number, inset: number, r = 6) => ({ x: inset, y: i
 /** One pane's cell, `x` from the inline start (the right in a right-to-left document, as the main split's row mirrors
  *  there). Memoised on primitives: a card re-render (a drag of the grip, another cell's state) passes the same
  *  values and skips it. */
-const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focused, agents, unseen, ticking, onClose, kit }: { rec: SessionRec; x: number; y: number; w: number; h: number; text: CellText; lines: boolean; focused: boolean; agents: AgentInfo[] | null; unseen?: Unseen; ticking: boolean; lang: string; onClose: (rec: SessionRec) => void; kit: RowMenuKit }) {
+const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focused, agents, unseen, ticking, hint, onClose, kit }: { rec: SessionRec; x: number; y: number; w: number; h: number; text: CellText; lines: boolean; focused: boolean; agents: AgentInfo[] | null; unseen?: Unseen; ticking: boolean; lang: string; hint: string; onClose: (rec: SessionRec) => void; kit: RowMenuKit }) {
   countRender(`cell:${rec.id}`);
   const [editing, setEditing] = useState(false);
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
@@ -106,9 +108,10 @@ const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focuse
       data-focused={focused ? "true" : "false"}
       data-text={text}
       onPointerDown={(e) => {
-        // a cell dragged onto the open terminal moves that pane there, as its row did (a press that stays put clicks)
+        // a cell dragged onto another cell's side, toward an edge of the card, or onto the open terminal moves that
+        // pane there; onto its folder's rows it leaves the split (splitDrag.ts); a press that stays put clicks
         if (editing || (e.target as Element).closest("[role=menu], [role=separator]")) return;
-        pressToSplit(e, rec.id, (d) => splitWith(d.at, rec.id, d.side));
+        pressPane(e, rec.id);
       }}
       onContextMenu={(e) => {
         if (editing) return;
@@ -132,7 +135,7 @@ const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focuse
       {editing ? (
         <div className={`sc-open sc-editing ${text}`}>{body}</div>
       ) : (
-        <button type="button" className={`sc-open ${text}`} aria-label={t("split.mapFocus", { name })} aria-current={focused ? "true" : undefined} title={line ? `${title.title}\n${line}` : title.title} onClick={() => focusSplitPane(rec.id)}>
+        <button type="button" className={`sc-open ${text}`} aria-label={t("split.mapFocus", { name })} aria-current={focused ? "true" : undefined} aria-describedby={hint} title={[title.title, line, t("split.cardDrag")].filter(Boolean).join("\n")} onClick={() => focusSplitPane(rec.id)}>
           {body}
         </button>
       )}
@@ -152,6 +155,8 @@ const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focuse
 export function SplitCard({ group, current, list, agents, unseen, ticking, lang, onClose, kit }: { group: SplitGroup; current: string | null; list: readonly SessionRec[]; agents: AgentInfo[] | null; unseen: Record<string, Unseen>; ticking: boolean; lang: string; onClose: (rec: SessionRec) => void; kit: RowMenuKit }) {
   const ids = groupSessions(group);
   const away = !current || !ids.includes(current);
+  // every cell's accessible description: what dragging it does (its tooltip says the same)
+  const hint = useId();
   const map = useRef<HTMLDivElement>(null);
   const [mapW, setMapW] = useState(0);
   // the map's drawn height: its own (saved, dragged or default) unless the TERMINALS list caps it to fit (edgeFade's
@@ -160,7 +165,10 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
   const [drag, setDrag] = useState<number | null>(null);
   const saved = group.mapH ?? defaultCardHeight(group.layout);
   const mapH = drag ?? saved;
-  // the map's width from its own box: cells, their text layout and their edges are sized in px from it
+  // the map's width from its own box: cells, their text layout and their edges are sized in px from it. A size the
+  // observer reports is drawn in that same frame (flushSync: its callback runs after layout, before paint); a plain
+  // state update would paint the map at its new width with the cells still at the old one, a frame behind on every
+  // move of the sidebar's edge
   useLayoutEffect(() => {
     const el = map.current;
     if (!el) return;
@@ -170,7 +178,7 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
       setDrawnH(Math.round(r.height));
     };
     read();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => flushSync(read)) : null;
     ro?.observe(el);
     return () => ro?.disconnect();
   }, []);
@@ -227,8 +235,13 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
     set(next);
   };
   const boxes = mapW > 0 ? cellBoxes(group.layout, mapW, drawnH > 0 ? drawnH : mapH) : [];
-  // one text layout for every cell, from what the smallest one holds
-  const look = cardText(boxes);
+  // one text layout for every cell, from what the smallest one holds; the one it has now is kept until the cells are
+  // clearly past a threshold (splitCard TEXT_HYSTERESIS), so a resize held at a threshold does not swap it every move
+  const had = useRef<CardLook | null>(null);
+  const look = cardText(boxes, had.current);
+  useEffect(() => {
+    if (boxes.length) had.current = look;
+  });
   return (
     <div className="split-card" role="group" aria-label={t("split.card", { n: ids.length })} data-testid="split-card" data-panes={ids.length} data-away={away ? "true" : undefined} data-map-h={mapH}>
       <div ref={map} className="sc-map" style={{ height: `max(${CARD_MIN_H}px, min(${mapH}px, var(--sc-cap, ${mapH}px)))` }}>
@@ -236,9 +249,12 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
           const rec = list.find((r) => r.id === b.id);
           // a pane whose session just went (the prune runs after this render) draws nothing
           if (!rec) return null;
-          return <SplitCell key={b.id} rec={rec} x={b.x} y={b.y} w={b.w} h={b.h} text={look.text} lines={look.lines} focused={current === b.id} agents={agents} unseen={unseen[b.id]} ticking={ticking} lang={lang} onClose={onClose} kit={kit} />;
+          return <SplitCell key={b.id} rec={rec} x={b.x} y={b.y} w={b.w} h={b.h} text={look.text} lines={look.lines} focused={current === b.id} agents={agents} unseen={unseen[b.id]} ticking={ticking} lang={lang} hint={hint} onClose={onClose} kit={kit} />;
         })}
       </div>
+      <span id={hint} hidden>
+        {t("split.cardDrag")}
+      </span>
       <div
         className={`sc-grip${drag !== null ? " on" : ""}`}
         role="separator"

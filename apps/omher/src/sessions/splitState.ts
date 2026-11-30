@@ -9,7 +9,7 @@
 // when the session list says so (SplitView prunes), and a split left with one pane ends.
 import { useSyncExternalStore } from "react";
 import { clampCardHeight } from "./splitCard";
-import { equalize, MAX_PANES, neighbor, panesOf, parseLayout, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout, type PaneKey } from "../terminal/layout";
+import { equalize, MAX_PANES, moveToEdge, neighbor, panesOf, parseLayout, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type FocusDir, type Layout, type PaneKey } from "../terminal/layout";
 
 export interface SplitGroup {
   layout: Layout;
@@ -104,7 +104,16 @@ export const moveIn = (groups: SplitGroup[], id: string, dir: FocusDir): SplitGr
     return to === null ? g : { layout: swapPanes(g.layout, paneOf(id)!, to), ...keepH(g) };
   });
 
-export const ratioIn = (groups: SplitGroup[], id: string, path: string, ratio: number): SplitGroup[] => inGroup(groups, id, (g) => ({ ...g, layout: setRatioAt(g.layout, path, ratio) }));
+/** `id`'s pane moved to the `side` edge of its whole split (layout.ts moveToEdge). The same list when it already is
+ *  that side or is in no split; otherwise a zoomed split shows every pane again, as a move does. */
+export function edgeIn(groups: SplitGroup[], id: string, side: FocusDir): SplitGroup[] {
+  const g = groupOf(groups, id);
+  if (!g) return groups;
+  const layout = moveToEdge(g.layout, paneOf(id)!, side);
+  return layout === g.layout ? groups : groups.map((x) => (x === g ? { layout, ...keepH(x) } : x));
+}
+
+export const ratioIn =(groups: SplitGroup[], id: string, path: string, ratio: number): SplitGroup[] => inGroup(groups, id, (g) => ({ ...g, layout: setRatioAt(g.layout, path, ratio) }));
 export const equalizeIn = (groups: SplitGroup[], id: string): SplitGroup[] => inGroup(groups, id, (g) => ({ ...g, layout: equalize(g.layout) }));
 export const zoomIn = (groups: SplitGroup[], id: string, on?: boolean): SplitGroup[] => inGroup(groups, id, (g) => ({ ...g, zoom: on ?? !g.zoom }));
 /** The split holding `id` with its card's map height set (clamped), or back to the default when `h` is null. */

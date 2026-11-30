@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent, type PointerEvent } from "react";
 import { getLivePanel, onPanelLayout } from "../app/panelWidth";
 import { t } from "../i18n";
+import { beginResizeDrag } from "../terminal/resizeHold";
 import { clampSide, readSideWidth, saveSideWidth, setLiveSideWidth, shownSideWidth, SIDE_DEFAULT, SIDE_MIN, sideMax } from "./sidebarWidth";
 
 const STEP = 16;
@@ -72,6 +73,8 @@ export function SidebarResizer() {
           /* synthetic or detached pointer */
         }
         el("window")?.classList.add("side-dragging");
+        // the terminals follow the edge on screen; their programs hear the size once, when it is let go
+        beginResizeDrag();
         const x0 = e.clientX;
         const w0 = el("sidebar")?.getBoundingClientRect().width ?? current;
         let last = Math.round(w0);

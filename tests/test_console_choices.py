@@ -72,6 +72,10 @@ class LineTests(unittest.TestCase):
         # Only where the reply stops for a pick or an approval it needs: a courtesy offer is left as it is.
         self.assertIn("approve an action you will not take without their answer", CONSOLE_CHOICES_LINE)
         self.assertIn("A closing offer of optional further work stays prose.", CONSOLE_CHOICES_LINE)
+        # The ask shape omher's Needs-you panel draws: context first, one short question line, recommended first.
+        self.assertIn("2-5 lines of context in your reply first, then one question line under 140 characters ending "
+                      "in ?, 2-4 choices as `label — short clause`, the recommended one first.", CONSOLE_CHOICES_LINE)
+        self.assertIn("one question line under 140 characters ending in ?", TIMED_OUT_LINE)
 
     def test_a_messaging_platform_gets_nothing(self) -> None:
         for platform in MESSAGING:
