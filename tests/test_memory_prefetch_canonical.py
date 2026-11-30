@@ -46,7 +46,10 @@ from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider, RecallStatu
 from omh.workflows import memory
 
 NOW = datetime(2026, 9, 11, tzinfo=timezone.utc)
-CAPTURED_AT = "2026-09-01T00:00:00Z"
+# A record captured ten days before the real clock: the live provider (Hermes' own turns) judges records against
+# the real time, and a fixed date ages past the 90-day review cadence (it did on 2026-11-30). Tests that pass
+# their own clock (NOW) still name a fixed capture date where the order matters.
+CAPTURED_AT = (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 SESSION = "session-a"
 GLOBAL = {"kind": "user-global", "ref": "default"}
 PROJECT = {"kind": "project", "ref": PROJECT_IDENTITY}
