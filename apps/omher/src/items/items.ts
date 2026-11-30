@@ -2,6 +2,7 @@
 // `hermes -p <bot> kanban list|show --json`. Pure helpers here: grouping, the status mark, "Done means", the PR chip
 // and the one waiting line. Nothing here talks to the bridge (client.ts does).
 import type { Key } from "../i18n";
+import { poolWaitFor } from "../settings/accounts/poolWait";
 
 export type KanbanStatus = "triage" | "todo" | "scheduled" | "ready" | "running" | "blocked" | "review" | "done" | "archived";
 
@@ -125,10 +126,10 @@ export function doneMeans(t: Pick<KanbanTask, "body">): string {
 /** The PR chip's label: `owner/repo#n`. */
 export const prLabel = (pr: KanbanPr) => `${pr.repo}#${pr.number}`;
 
-/** Pool lane hook (plan U4): the waiting text of a bot whose provider's credential pool is spent, e.g. "waiting on
- *  usage limit · back at 18:00". Returns null until the integrate node wires it to the pool lane's store data. */
-export function poolWaitText(_bot: string): string | null {
-  return null;
+/** The waiting text of a bot whose provider's credential pool is spent, e.g. "waiting on usage limit · back at 18:00",
+ *  from the bot's last `accounts.pool` read (rule 72; settings/accounts/poolWait.ts); null when none says so. */
+export function poolWaitText(bot: string): string | null {
+  return poolWaitFor(bot);
 }
 
 /** The one waiting line under an item: Hermes' block or schedule reason; for a running item, the pool's word. */

@@ -58,7 +58,7 @@ test("lists kami's items grouped by status, with the waiting lines and status ma
   const blocked = page.getByTestId("items-group-blocked");
   await expect(blocked.getByTestId("items-row-t_97b871c5").getByTestId("items-wait")).toHaveText("CI on #3292");
   await expect(blocked.getByTestId("items-row-t_b9942ebd").getByTestId("items-wait")).toHaveText("after the 18:00 quota reset");
-  // a running item shows no pool line until the pool lane is wired (poolWaitText returns null)
+  // kami reaches Claude through CLIProxyAPI, so its Hermes pool says nothing about the running item
   await expect(page.getByTestId("items-row-t_f278fe85").getByTestId("items-wait")).toHaveCount(0);
   expect((await kanbanCalls()).map((c) => c.op)).toEqual(["kanban.list"]);
   await shot(page, "items-list.png");
@@ -121,4 +121,23 @@ test("Hermes older than 0.23.5: the view says so and lists nothing", async ({ pa
   await expect(page.getByTestId("items-list")).toHaveCount(0);
   // the one list the page asked was refused by the bridge before Hermes ran; nothing else is asked
   expect((await kanbanCalls()).map((c) => c.op)).toEqual(["kanban.list"]);
+});
+
+test("a running item says it waits on a spent subscription, from the bot's accounts.pool read (rule 72)", async ({ page }) => {
+  const back = Math.floor(Date.now() / 1000) + 2 * 3600;
+  const row = (n: number, entry_id: string, retry_at: number) =>
+    ({ n, label: `claude-max-${n}`, auth_type: "oauth", entry_id, priority: n - 1, source: "hermes_pkce", status: "exhausted", reason: "usage_limit (429)", retry_at_text: "2h", retry_at, current: n === 1 });
+  await mock("mock.pool", { bot: "kami", read: { provider: "anthropic", via_cpa: false, version: "0.23.5", providers: [{ id: "anthropic", credentials: [row(1, "a1b2c3", back), row(2, "d4e5f6", back + 3600)] }], free: [] } });
+  await openItems(page);
+  const at = await page.evaluate((ts) => { const d = new Date(ts * 1000); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; }, back);
+  const wait = page.getByTestId("items-row-t_f278fe85").getByTestId("items-wait");
+  await expect(wait).toContainText("waiting on usage limit · back at");
+  await expect(wait).toContainText(at);
+  // Hermes' own block reason still wins on a blocked item
+  await expect(page.getByTestId("items-row-t_97b871c5").getByTestId("items-wait")).toHaveText("CI on #3292");
+  const calls = ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === "accounts.pool");
+  expect(calls.map((c) => c.params)).toEqual([{ bot: "kami" }]);
+  await page.getByTestId("items-row-t_f278fe85").click();
+  await expect(page.getByTestId("items-page")).toContainText("waiting on usage limit · back at");
+  await shot(page, "items-pool-wait.png");
 });

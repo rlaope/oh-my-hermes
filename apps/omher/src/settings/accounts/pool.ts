@@ -84,6 +84,20 @@ export function statusWords(c: PoolCredential, provider: string, now: number): s
   return c.reason || t("pool.unknown");
 }
 
+/** Tasks › Items' line for a running item (rule 73 reading rule 72's pool): "waiting on usage limit · back at 18:00"
+ *  when every credential of the bot's own provider is spent (Hermes rotates while one still works) and at least one
+ *  says when it is back; the soonest one is named. Null for a bot through CLIProxyAPI (Hermes' pool is not used). */
+export function poolWaitWords(read: PoolRead | null | undefined, now: number): string | null {
+  if (!read || read.via_cpa || read.error) return null;
+  const creds = read.providers.find((p) => p.id === read.provider)?.credentials ?? [];
+  if (creds.length === 0 || creds.some((c) => c.status === "ok")) return null;
+  const spent = creds.filter((c) => c.status === "exhausted" && (c.retry_at !== undefined || c.retry_at_text));
+  if (spent.length === 0) return null;
+  const timed = spent.filter((c) => c.retry_at !== undefined).sort((a, b) => a.retry_at! - b.retry_at!);
+  if (timed.length > 0) return timed[0].retry_at! <= now ? t("items.poolReady") : t("items.poolBackAt", { at: clock(timed[0].retry_at!, now) });
+  return t("items.poolLeft", { left: spent[0].retry_at_text! });
+}
+
 /** Where the credential came from, in words. */
 export function sourceWords(source: string): string {
   if (source === "env" || source.startsWith("env:")) return t("pool.src.env");

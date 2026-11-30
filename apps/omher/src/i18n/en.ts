@@ -2810,4 +2810,7 @@ export const en = {
   "items.commentPh": "Add a comment for the bot",
   "items.prState": "state unknown",
   "items.prUnknown": "omher does not ask GitHub about this pull request; it opens in the browser.",
+  "items.poolBackAt": "waiting on usage limit · back at {at}",
+  "items.poolLeft": "waiting on usage limit · {left} left",
+  "items.poolReady": "waiting on usage limit · ready again",
 };

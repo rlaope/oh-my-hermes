@@ -2806,4 +2806,7 @@ export const zh: Record<Key, string> = {
   "items.commentPh": "给机器人留言",
   "items.prState": "状态未知",
   "items.prUnknown": "omher 不会向 GitHub 查询此拉取请求的状态;点击后在浏览器中打开。",
+  "items.poolBackAt": "等待额度恢复 · {at} 恢复",
+  "items.poolLeft": "等待额度恢复 · 还需 {left}",
+  "items.poolReady": "等待额度恢复 · 已可重试",
 };

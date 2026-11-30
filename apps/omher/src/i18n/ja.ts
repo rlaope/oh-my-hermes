@@ -2806,4 +2806,7 @@ export const ja: Record<Key, string> = {
   "items.commentPh": "ボットへのコメント",
   "items.prState": "状態不明",
   "items.prUnknown": "omher はこのプルリクエストの状態を GitHub に問い合わせません。ブラウザーで開きます。",
+  "items.poolBackAt": "利用上限で待機中 · {at} に復帰",
+  "items.poolLeft": "利用上限で待機中 · 残り {left}",
+  "items.poolReady": "利用上限で待機中 · 再開可能",
 };

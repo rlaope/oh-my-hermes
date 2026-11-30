@@ -2806,4 +2806,7 @@ export const ko: Record<Key, string> = {
   "items.commentPh": "봇에게 남길 댓글",
   "items.prState": "상태 알 수 없음",
   "items.prUnknown": "omher는 이 PR 상태를 GitHub에 묻지 않아요. 누르면 브라우저에서 열려요.",
+  "items.poolBackAt": "사용 한도 대기 · {at}부터 다시 사용",
+  "items.poolLeft": "사용 한도 대기 · {left} 남음",
+  "items.poolReady": "사용 한도 대기 · 다시 사용 가능",
 };

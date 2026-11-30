@@ -29,6 +29,7 @@ import {
   type PoolRead,
 } from "./pool";
 import { poolHost } from "./poolHost";
+import { notePool } from "./poolWait";
 
 const errText = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
 
@@ -43,7 +44,10 @@ export function BotPools({ groups }: { groups: AccountGroup[] | null }) {
   const names = bots.map((b) => b.name).join(",");
   const read = (b: { request: (op: "accounts.pool", p: { bot: string }) => Promise<PoolRead> }, bot: string) =>
     b.request("accounts.pool", { bot }).then(
-      (r) => setReads((m) => ({ ...m, [bot]: r })),
+      (r) => {
+        notePool(r);
+        setReads((m) => ({ ...m, [bot]: r }));
+      },
       (e: unknown) => setReads((m) => ({ ...m, [bot]: { failed: errText(e) } })),
     );
   const load = (bot: string) => withBridge((b) => read(b, bot)).catch((e: unknown) => setReads((m) => ({ ...m, [bot]: { failed: errText(e) } })));

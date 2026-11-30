@@ -14,6 +14,8 @@ import { BotChip } from "../pages/kit";
 import { openExternal } from "../lib/openExternal";
 import { shortTime } from "../app/time";
 import { kanbanComment, kanbanList, kanbanShow, kanbanUnblock } from "./client";
+import { withBridge } from "../addbot/bots";
+import { notePool } from "../settings/accounts/poolWait";
 import { COMMENT_MAX, doneMeans, GROUP_KEY, grouped, kanbanVersionOk, markOf, prLabel, STATUS_KEY, waitingLine, type KanbanDetail, type KanbanStatus, type KanbanTask } from "./items";
 import "./items.css";
 
@@ -75,7 +77,11 @@ export function ItemsView() {
     if (!bot || old) return;
     setErr(null);
     try {
-      setTasks(await kanbanList(bot.name));
+      const list = await kanbanList(bot.name);
+      // a running item may wait on a spent subscription: read the bot's pool (rule 72) once, before the list shows
+      if (list.some((r) => r.status === "running"))
+        await withBridge((b) => b.request("accounts.pool", { bot: bot.name })).then(notePool, () => undefined);
+      setTasks(list);
     } catch (e) {
       setTasks(null);
       if (isOld(e)) setRefused(true);
