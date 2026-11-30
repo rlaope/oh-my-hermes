@@ -1,10 +1,10 @@
-// The cards in a bot's main chat for what the bot made there itself: an automation (`routine.added`, a new job id in
+// The cards in a bot's chat (its main chat, or the thread whose turn made it) for what the bot made there itself: an automation (`routine.added`, a new job id in
 // its jobs.json) or a plugin (`plugin.added`, a new folder in its plugins/). Each is the same item the Automations
 // or Plugins page lists; omher keeps no copy of its own. Their actions are the pages' own: a chat message, the
 // bot's `cron.manage remove`, its `plugins.manage toggle`.
 import { useState } from "react";
 import type { Automation } from "../lib/protocol";
-import { useStore, type PluginAddedItem, type RoutineAddedItem } from "../state/store";
+import { botNames, chatTarget, useStore, type PluginAddedItem, type RoutineAddedItem } from "../state/store";
 import { t } from "../i18n";
 import { RunOnce } from "./RunOnce";
 import { Avatar, SourceIcon } from "../ui";
@@ -14,8 +14,10 @@ import { ClockIcon, PlugIcon } from "./icons";
 import { errorLine, nextWords, toSec } from "./kit";
 import { scheduleWords } from "./schedule";
 
-export function RoutineAddedCard({ bot, item }: { bot: string; item: RoutineAddedItem }) {
+export function RoutineAddedCard({ bot: key, item }: { bot: string; item: RoutineAddedItem }) {
   const s = useStore();
+  // in a thread the chat key is `fold:<bot>:<thread>`: the automation is the bot's
+  const bot = chatTarget(key, botNames(s)).bot;
   const [state, setState] = useState<"idle" | "confirm" | "busy" | "undone">("idle");
   const [err, setErr] = useState<string | null>(null);
   const botName = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
@@ -91,8 +93,10 @@ export function RoutineAddedCard({ bot, item }: { bot: string; item: RoutineAdde
   );
 }
 
-export function PluginAddedCard({ bot, item }: { bot: string; item: PluginAddedItem }) {
+export function PluginAddedCard({ bot: key, item }: { bot: string; item: PluginAddedItem }) {
   const s = useStore();
+  // in a thread the chat key is `fold:<bot>:<thread>`: the plugin is the bot's
+  const bot = chatTarget(key, botNames(s)).bot;
   const [off, setOff] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const botName = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
