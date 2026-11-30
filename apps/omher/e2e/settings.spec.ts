@@ -206,7 +206,7 @@ test("settings opens and closes; theme Light sets data-theme; bot and provider p
   // open threads; e2e/bot-page.spec.ts), then Profile, Model, Work
   await page.getByTestId("settings-nav-bot-friren").click();
   const body = page.getByTestId("settings-page-bot-friren");
-  await expect(body.locator(".st-gh")).toHaveText(["Messaging", "Role and speech style", /^Persona/, "Memory", /^Automations/, "Elsewhere", "Open threads", "Profile", "Model", "Work"]);
+  await expect(body.locator(".st-gh")).toHaveText(["Messaging", "Where to reply", "Role and speech style", /^Persona/, "Memory", /^Automations/, "Elsewhere", "Open threads", "Profile", "Model", "Work"]);
   await expect(body).toContainText("Sonnet 5.5");
   await expect(body).toContainText("medium");
   await expect(body).toContainText("friren");
@@ -268,7 +268,7 @@ test("add bot: lists the profiles not in the list; Add attaches one, re-reads bo
   await page.getByTestId("addbot-tab-here").click();
   const pop = page.getByTestId("addbot");
   await expect(pop).toBeVisible();
-  await expect(pop.locator(".ab-h")).toHaveText("Add a bot");
+  await expect(pop.locator(".ab-h")).toHaveText("On this computer");
   for (const name of ["Friren", "Hermes"]) await expect(pop.getByText(name, { exact: true })).toBeVisible();
   // OMH's own runtime profile is never offered
   await expect(page.getByTestId("addbot-omh-tui")).toHaveCount(0);

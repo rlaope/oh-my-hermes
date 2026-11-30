@@ -6,7 +6,7 @@
 // says it cannot tell.
 import type { Bot, PlatformState, PlatformsRead } from "../lib/protocol";
 import { useStore } from "../state/store";
-import { t, tx, type Key } from "../i18n";
+import { listText, t, tx, type Key } from "../i18n";
 import { Spinner } from "../ui";
 import { openExternal } from "../lib/openExternal";
 import { CopyButton } from "../chat/parts/Copy";
@@ -17,32 +17,69 @@ import { useState } from "react";
 import { openGatewaySetup } from "../addbot/connectHost";
 import { gatewaySetupCmd } from "../addbot/templates";
 import "../bots/bots.css";
+import { RestartAction, RestartLine } from "../sidebar/RestartLine";
+import { useMates } from "../sidebar/restart";
 
-/** The messengers New bot offers; each one this bot has no row for gets Connect (plan B3). */
-const CONNECTABLE = ["slack", "discord", "telegram"] as const;
+/** Each platform's own page for making an app (or a Telegram bot): opened only on a press, under rule 22. */
+export const APP_PAGES = {
+  slack: "https://api.slack.com/apps?new_app=1",
+  discord: DISCORD_PORTAL,
+  telegram: "https://t.me/BotFather",
+} as const;
+type Place = keyof typeof APP_PAGES;
+const PLACES = Object.keys(APP_PAGES) as Place[];
 
-/** Connect: the person's own terminal runs Hermes' `hermes -p <bot> gateway setup` (rules 23 and 44, the same opener
- *  as New bot's); Hermes asks there which platform and for its token. omher sees no token and runs nothing else; with
- *  no terminal to open, the page shows the command. Only for a bot on this computer. */
-export function ConnectRow({ bot, have }: { bot: string; have: readonly string[] }) {
-  const [shown, setShown] = useState(false);
+/** Advanced › its own app, one short row per platform in order: Make the app (that platform's own page), Enter the
+ *  token in the terminal (the person's own terminal runs Hermes' `hermes -p <bot> gateway setup`, rules 23 and 44's
+ *  opener; Hermes asks for the token there and keeps it in the bot's own settings, omher never sees it; with no terminal
+ *  to open, the command is shown), Restart the bot (rule 29's Restart, which first names every bot on that gateway).
+ *  Each row's state is rule 43's read-only platform state for this bot. Only for a bot on this computer. */
+export function ConnectSteps({ bot }: { bot: Bot }) {
+  const read = useStore().platforms;
   const [opened, setOpened] = useState(false);
-  const missing = CONNECTABLE.filter((p) => !have.includes(p));
-  if (!missing.length) return null;
-  const open = async () => {
-    const ok = await openGatewaySetup(bot);
+  const [shown, setShown] = useState(false);
+  // Restart restarts the gateway process that serves this bot: name every other bot that goes down with it first
+  const mates = useMates(bot.name);
+  if (bot.host) return null;
+  const r = botRead(read, bot.name);
+  const state = (p: Place) => {
+    if (!r.available) return t("pf.cs.unknown");
+    const row = r.entry?.platforms.find((x) => x.platform === p);
+    return !row ? t("pf.cs.not") : row.status === "connected" ? t("pf.cs.yes") : statusWords(row);
+  };
+  const terminal = async () => {
+    const ok = await openGatewaySetup(bot.name);
     setOpened(ok);
     setShown(!ok);
   };
   return (
     <div className="pf-add" data-testid="pf-connect">
-      {missing.map((p) => (
-        <button key={p} type="button" className="st-btn" data-testid={`pf-connect-${p}`} onClick={() => void open()}>
-          {t("pf.connect", { place: platformName(p) })}
-        </button>
-      ))}
+      <ul className="cs-list">
+        {PLACES.map((p) => (
+          <li key={p} className="cs-row" data-testid={`pf-connect-${p}`}>
+            <b className="cs-p">{platformName(p)}</b>
+            <span className="cs-st" data-testid={`pf-connect-state-${p}`}>
+              {state(p)}
+            </span>
+            <span className="cs-acts">
+              <button type="button" className="st-btn" data-testid={`pf-make-${p}`} onClick={() => void openExternal(APP_PAGES[p])}>
+                {t(p === "telegram" ? "pf.cs.makeBot" : "pf.cs.makeApp")}
+              </button>
+              <button type="button" className="st-btn" data-testid={`pf-token-${p}`} onClick={() => void terminal()}>
+                {t("pf.cs.token")}
+              </button>
+              <RestartAction bot={bot} label={t("pf.cs.restart")} testId={`pf-restart-${p}`} />
+            </span>
+          </li>
+        ))}
+      </ul>
+      <p className="bp-note">{t("pf.cs.tokenWhere")}</p>
+      <p className="bp-note" data-testid="pf-restart-scope">
+        {mates.length ? t("pf.cs.restartWith", { name: bot.display_name, list: listText(mates.map((m) => m.display_name)) }) : t("pf.cs.restartAlone", { name: bot.display_name })}
+      </p>
       {opened && <span data-testid="pf-connect-opened">{t("pf.connectOpened")}</span>}
-      {shown && <span data-testid="pf-connect-run">{tx("pf.connectRun", { cmd: <code>{gatewaySetupCmd(bot)}</code> })}</span>}
+      {shown && <span data-testid="pf-connect-run">{tx("pf.connectRun", { cmd: <code>{gatewaySetupCmd(bot.name)}</code> })}</span>}
+      <RestartLine bot={bot} testId="pf-restart-line" />
     </div>
   );
 }
@@ -122,7 +159,6 @@ export function PlatformsBody({ bot, read }: { bot: Bot; read: PlatformsRead | n
             ))}
           </ul>
         )}
-        {r.available && !blind && !there && !bot.host && <ConnectRow bot={bot.name} have={rows.map((p) => p.platform)} />}
         {r.available && <p className="bp-note pf-source">{there ? t("pf.sourcePeer", { label }) : t("pf.source")}</p>}
       </div>
     </>

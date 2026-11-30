@@ -56,6 +56,7 @@ export function DeleteBotDialog({ bot, onClose }: { bot: Bot; onClose: () => voi
       (r) => live && setInfo(r),
       () => live && setInfo(null),
     );
+    // the keyboard starts on the name field, never on Delete
     field.current?.focus();
     return () => {
       live = false;
@@ -91,6 +92,7 @@ export function DeleteBotDialog({ bot, onClose }: { bot: Bot; onClose: () => voi
   const folder = profileFolder(s.hello?.hermes.home, bot.name);
   const ok = confirmMatches(typed, bot.name) && !block && !busy;
 
+  const count = (n: number | undefined) => (n === undefined ? "—" : n.toLocaleString());
   const go = async () => {
     if (!ok) return;
     setBusy(true);
@@ -111,14 +113,17 @@ export function DeleteBotDialog({ bot, onClose }: { bot: Bot; onClose: () => voi
     }
   };
 
-  const count = (n: number | undefined) => (n === undefined ? "—" : n.toLocaleString());
   return createPortal(
     <div className="upd-veil" data-testid="delete-veil" onMouseDown={(e) => e.target === e.currentTarget && !busy && onClose()}>
       <div ref={box} className="upd-dlg del-dlg" role="dialog" aria-modal="true" aria-labelledby="del-dlg-t" data-testid="delete-dialog">
         <h2 id="del-dlg-t" className="upd-dlg-t">
           {t("del.title", { name: bot.display_name })}
         </h2>
-        <p className="del-intro">{t("del.intro")}</p>
+        <p className="del-intro" data-testid="delete-intro">
+          {info && info.sessions !== undefined && info.skills !== undefined
+            ? t("del.intro", { name: bot.display_name, sessions: count(info.sessions), skills: count(info.skills) })
+            : t("del.introPlain", { name: bot.display_name })}
+        </p>
         {info === undefined ? (
           <div className="del-facts">
             <Spinner size={12} label={t("id.loading")} />
@@ -166,7 +171,10 @@ export function DeleteBotDialog({ bot, onClose }: { bot: Bot; onClose: () => voi
             if (e.key === "Enter" && !e.nativeEvent.isComposing) void go();
           }}
         />
-        <p className="del-cmd">{tx("del.runs", { cmd: <code>{deleteCmd(bot.name)}</code> })}</p>
+        <details className="del-cmd" data-testid="delete-cmd">
+          <summary>{t("del.showCmd")}</summary>
+          <p>{tx("del.runs", { cmd: <code>{deleteCmd(bot.name)}</code> })}</p>
+        </details>
         {err && (
           <p className="del-err" role="alert" data-testid="delete-error">
             {err}
@@ -176,8 +184,8 @@ export function DeleteBotDialog({ bot, onClose }: { bot: Bot; onClose: () => voi
           <button type="button" className="upd-dlg-btn" onClick={onClose} disabled={busy} data-testid="delete-cancel">
             {t("del.cancel")}
           </button>
-          <button type="button" className="upd-dlg-btn del-go" onClick={() => void go()} disabled={!ok} data-testid="delete-go">
-            {busy ? t("del.deleting") : t("del.go")}
+          <button type="button" className={`upd-dlg-btn del-go${ok ? " armed" : ""}`} onClick={() => void go()} disabled={!ok} data-testid="delete-go">
+            {busy ? t("del.deleting") : t("del.go", { name: bot.display_name })}
           </button>
         </div>
       </div>

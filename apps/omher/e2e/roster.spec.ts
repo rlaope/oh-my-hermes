@@ -55,7 +55,7 @@ test("fresh start: only the default bot; + lists the others; Add brings Friren i
   await page.getByRole("button", { name: "Add a bot" }).click();
   await page.getByTestId("addbot-tab-here").click();
   const pop = page.getByTestId("addbot");
-  await expect(pop.locator(".ab-h")).toHaveText("Add a bot");
+  await expect(pop.locator(".ab-h")).toHaveText("On this computer");
   // kami and friren; OMH's own runtime profile (omh-tui) is never offered
   await expect(pop.locator(".ab-row")).toHaveCount(2);
   await expect(page.getByTestId("addbot-default")).toHaveCount(0);
@@ -95,7 +95,7 @@ test("resume saved Kami: Kami alone; Remove from list puts a bot back under +; t
   // the last bot: Remove from list is there but disabled, with a reason
   await page.getByTestId("bot-kami").click({ button: "right" });
   const menu = page.getByTestId("row-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Pin to top", "Edit bot", /^Restart/, "Remove from list"]);
+  await expect(menu.getByRole("menuitem")).toHaveText([/^New thread · /, "Pin to top", "Edit bot", /^Restart/, "Remove from list", "Delete bot…"]);
   const remove = page.getByTestId("row-remove");
   await expect(remove).toHaveAttribute("aria-disabled", "true");
   await expect(remove).toHaveAttribute("title", "The last bot in the list stays");
@@ -132,7 +132,7 @@ test("+ with every bot already listed says so in one line, with where to make an
   await page.getByTestId("addbot-tab-here").click();
   const empty = page.getByTestId("addbot-empty");
   await expect(empty).toContainText("Every bot on this computer is already here.");
-  await expect(empty).toContainText("Make another on the New tab");
+  await expect(empty).toContainText("Make another with New bot below");
   await expect(page.getByTestId("addbot-new-open")).toBeVisible();
   await expect(page.getByTestId("addbot").locator(".ab-row")).toHaveCount(0);
 });

@@ -76,16 +76,16 @@ All notable changes will be documented here.
   sent at the turn's end. (#3267 by @brixtonpham; `src/tui/slash.py`)
 
 - **omher: make a bot in one screen, 10 new faces, and an Add-bot list that fits the window.** The sidebar `+`
-  (or ⌘⇧N, Ctrl+Shift+N elsewhere) now opens New bot first, with "On this computer" and "Connect over SSH" as tabs.
-  One screen takes a picture (14 built-in faces or an upload), a name with the Hermes id it gets, a role (one of
-  OMH's bot templates or a line of your own, which goes to Hermes' `--description`), a speech style, where to connect
-  it (Slack, Discord or Telegram open your own terminal on `hermes -p <bot> gateway setup`; omher never sees the
-  token), and shared or separate logins (`--isolated-auth`). Nothing is made before Create; then the bot gets one
-  message with its role and style and writes them into its own SOUL.md. "Create and make another" keeps everything
-  but the name and moves to the next unused face. Ten new default faces follow the first four, and every bot that
-  already existed keeps its face. The list of other profiles no longer runs past the window: it scrolls inside the
-  popover, gets a search past 8 profiles, folds profiles sharing a prefix ("h2h5 · 14"), and leaves out OMH's own
-  `omh-tui`. BOUNDARY rules 23 and 44 name the new terminal form and the two optional create flags.
+  (or ⌘⇧N, Ctrl+Shift+N elsewhere) now opens New bot as a dialog centred in the window, with "On this computer" and
+  "Connect over SSH" in its footer. It asks only for a picture (14 built-in faces or Upload a picture), a name with
+  the Hermes id it gets, a role (one of OMH's bot templates or a line of your own, which goes to Hermes'
+  `--description`) and a speech style; a new bot shares the main bot's logins (Hermes' default), and connecting it
+  to Slack, Discord or Telegram lives on its own page. Nothing is made before Create; then the bot gets one message
+  with its role and style and writes them into its own SOUL.md. "Create and make another" keeps role and style and
+  moves to the next unused face. Ten new default faces follow the first four, and every bot that already existed
+  keeps its face. The list of other profiles no longer runs past the window: it scrolls inside the popover, gets a
+  search past 8 profiles, folds profiles sharing a prefix ("h2h5 · 14"), and leaves out OMH's own `omh-tui`. Helper
+  text in both reaches 4.5:1 contrast. BOUNDARY rules 23 and 44 name the terminal form and the create flags.
   (`apps/omher/src/addbot`, `apps/omher/bridge/omher_bridge.py`, `apps/omher/src-tauri/src/hermes_auth.rs`)
 - **omher 1.2.5.** Terminal agents you can follow and answer from Needs you, terminals on another computer and across
   restarts, bot-to-bot messages, voice, a GitHub dashboard, and Settings search.
@@ -119,14 +119,21 @@ All notable changes will be documented here.
 
 - **omher: change, finish or delete a bot after it is made.** A bot's page (Settings › Bots › the bot) now shows its
   role (Hermes' profile description) and speech style with Change, which sends the bot one message asking it to update
-  its own SOUL.md and description; omher writes nothing. Each messenger the bot has no row for gets Connect, which
-  opens your terminal on `hermes -p <bot> gateway setup`. A New bot step that did not go through (picture, first
-  message, connect, template) stays on the bot's page as one line with Retry and Forget instead of being lost. Delete
-  bot…, the last item of a bot's menu and of its page, first lists what goes (sessions, skills, scheduled jobs,
-  connected messengers, folder) and deletes only after you type the bot's name, through Hermes' own
-  `hermes -p default profile delete -y <name>`; never `default`, a bot on another computer, a bot whose own gateway
-  runs or one at work. All bots gets a New bot button. BOUNDARY rule 75 covers the delete, and rule 9 now counts
-  seven exceptions. (`apps/omher/src/bots`, `apps/omher/bridge/omher_bridge.py`)
+  its own SOUL.md and description; omher writes nothing. Where to reply lists, read-only, the Slack and Discord
+  channels the host's multiplexing gateway routes to the bot (Hermes' `gateway.profile_routes`), which app the
+  replies appear as, and any other bot the same place routes to; channel names are the ones the bot's own sessions
+  saw, not a live channel list. Assigning a channel from omher is not built: Hermes 0.23.5 has no command that adds
+  one route without rewriting the whole list, and no readback of the routes a running gateway applies, and the page
+  says so. Under Advanced: its own app, each of Slack, Discord and Telegram has Make the app, Enter the token in the
+  terminal (`hermes -p <bot> gateway setup`; omher never sees the token) and Restart the bot, which first names the
+  bots that restart with it. A New bot step that did not go through (picture, first message, template) stays on the
+  bot's page as one line with Retry and Forget instead of being lost. Delete bot…, the last item of a bot's menu and
+  of its page, names the bot and what goes (sessions, skills, scheduled jobs, connected messengers, folder), starts on
+  the name field, keeps Delete <name> neutral and off until you type the exact name, cancels on Esc, and deletes
+  through Hermes' own `hermes -p default profile delete -y <name>` (behind Show command); never `default`, a bot on
+  another computer, a bot whose own gateway runs or one at work. All bots gets a New bot button. BOUNDARY rule 74
+  covers the route read, rule 75 the delete, and rule 9 now counts seven exceptions. (`apps/omher/src/bots`,
+  `apps/omher/src/platforms`, `apps/omher/bridge/omher_bridge.py`)
 
 - **omher 1.2.4.** Bot fixes across threads, reconnects, SSH bots and Windows, terminals that come back by
   themselves after a restart, and links that open whole.

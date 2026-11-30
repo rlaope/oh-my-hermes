@@ -1,10 +1,11 @@
-// Add bot and New bot (plan B0-B5), against the mock bridge. B0: with 30 profiles outside the list in a 1280x600
-// window, the popover stays inside the window, its list scrolls inside it and SSH stays visible and works; a search
-// narrows the list, same-prefix profiles fold into one group row, and OMH's own runtime profile is never listed.
-// B1/B2: the sidebar `+` (and ⌘⇧N / Ctrl+Shift+N) opens New first, one screen; Create with a role, a style and no
-// connect sends exactly one `bots.create` (name, description, isolated_auth only when set) and exactly one first
-// message; "Create and make another" keeps role, style, connect and logins and picks the next face; a double click
-// creates once; Connect opens the stand-in terminal once with the bot's id. Screenshots dark and light.
+// Add bot and New bot (plan B0-B5 and the owner's notes of 2026-11-30), against the mock bridge. B0: with 30 profiles
+// outside the list in a 1280x600 window, the "On this computer" popover stays inside the window, its list scrolls inside
+// it and SSH stays visible and works; a search narrows the list, same-prefix profiles fold into one group row, and OMH's
+// own runtime profile is never listed. B1/B2: the sidebar `+` (and ⌘⇧N / Ctrl+Shift+N) opens New bot as a centred
+// dialog with only picture, name, role and speech style (no Logins, no Connect); Create sends exactly one `bots.create`
+// (name, and description only when set; never isolated_auth) and exactly one first message, and opens no terminal;
+// "Create and make another" keeps role and style and picks the next face; a double click creates once. Screenshots
+// dark and light at 1280x800 and 1024x700.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -43,8 +44,38 @@ async function openPopover(page: Page, tab: "new" | "here" = "here") {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   await page.getByRole("button", { name: "Add a bot" }).click();
-  await expect(page.getByTestId("addbot")).toBeVisible();
-  if (tab === "here") await page.getByTestId("addbot-tab-here").click();
+  await expect(page.getByTestId("addbot-new")).toBeVisible();
+  if (tab === "here") {
+    await page.getByTestId("addbot-tab-here").click();
+    await expect(page.getByTestId("addbot-list")).toBeVisible();
+  }
+}
+
+/** The ratio of two CSS colours' relative luminance (WCAG), computed in the page. */
+async function contrast(page: Page, selector: string): Promise<number[]> {
+  return page.evaluate((sel) => {
+    const lum = (c: string) => {
+      const m = c.match(/[\d.]+/g)!.map(Number);
+      const [r, g, b] = m.slice(0, 3).map((v) => {
+        const x = v / 255;
+        return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+      });
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    };
+    const bgOf = (el: Element | null): string => {
+      for (let e = el; e; e = e.parentElement) {
+        const c = getComputedStyle(e).backgroundColor;
+        if (c && !c.startsWith("rgba(")) return c;
+      }
+      return "rgb(255, 255, 255)";
+    };
+    return [...document.querySelectorAll(sel)].map((el) => {
+      const a = lum(getComputedStyle(el).color);
+      const b = lum(bgOf(el));
+      const r = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+      return r;
+    });
+  }, selector);
 }
 
 test.beforeEach(async () => {
@@ -67,6 +98,12 @@ test.describe("B0: the Add-bot popover fits the window", () => {
     const ssh = page.getByTestId("addbot-ssh");
     await expect(ssh).toBeInViewport({ ratio: 1 });
     await expect(page.getByTestId("addbot-new-open")).toBeInViewport({ ratio: 1 });
+    // a scrolled list starts a few px below a divider, never sliced hard under the search field
+    const list0 = page.getByTestId("addbot-list");
+    expect(await list0.evaluate((el) => parseFloat(getComputedStyle(el).paddingTop))).toBeGreaterThanOrEqual(4);
+    expect(await list0.evaluate((el) => getComputedStyle(el).borderTopWidth)).toBe("1px");
+    // helper text and the model labels reach 4.5:1 (the default scheme here; dark and light below)
+    for (const r of await contrast(page, ".ab-pop .ab-s, .ab-pop .ab-h, .ab-pop .ab-hint")) expect(r).toBeGreaterThanOrEqual(4.5);
     // the last row of the list scrolls into view inside the popover, still inside the window
     const last = page.getByTestId("addbot-list").locator(".ab-row").last();
     await last.scrollIntoViewIfNeeded();
@@ -76,8 +113,13 @@ test.describe("B0: the Add-bot popover fits the window", () => {
     const { scroll, client } = await list.evaluate((el) => ({ scroll: el.scrollHeight, client: el.clientHeight }));
     expect(scroll).toBeGreaterThan(client);
     mkdirSync(SHOTS, { recursive: true });
+    await page.emulateMedia({ colorScheme: "dark" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "dark");
+    for (const r of await contrast(page, ".ab-pop .ab-s, .ab-pop .ab-h, .ab-pop .ab-hint")) expect(r).toBeGreaterThanOrEqual(4.5);
     await page.screenshot({ path: join(SHOTS, "addbot-30-popover-dark.png"), animations: "disabled" });
     await page.emulateMedia({ colorScheme: "light" });
+    await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+    for (const r of await contrast(page, ".ab-pop .ab-s, .ab-pop .ab-h, .ab-pop .ab-hint")) expect(r).toBeGreaterThanOrEqual(4.5);
     await page.screenshot({ path: join(SHOTS, "addbot-30-popover-light.png"), animations: "disabled" });
     await ssh.click();
     await expect(page.getByTestId("peer-card")).toBeVisible();
@@ -117,12 +159,13 @@ test.describe("B0: the Add-bot popover fits the window", () => {
     await expect(page.getByTestId("bot-h2h5-glm-van")).toHaveAttribute("aria-current", "true");
   });
 
-  test("the New screen fits a 600px window too: its body scrolls and Create stays on screen", async ({ page }) => {
+  test("New bot fits a 600px window too: its body scrolls and Create stays pinned on screen", async ({ page }) => {
     await openPopover(page, "new");
-    const box = (await page.locator(".ui-pop.ab-pop").boundingBox())!;
-    expect(box.y + box.height).toBeLessThanOrEqual(600);
+    const box = (await page.locator(".nb-dlg").boundingBox())!;
+    expect(box.y).toBeGreaterThanOrEqual(24 - 1);
+    expect(box.y + box.height).toBeLessThanOrEqual(600 - 24 + 1);
     await expect(page.getByTestId("addbot-create")).toBeInViewport({ ratio: 1 });
-    await expect(page.getByTestId("addbot-new-open")).toBeInViewport({ ratio: 1 });
+    await expect(page.getByTestId("addbot-tab-here")).toBeInViewport({ ratio: 1 });
   });
 
   test("a short list has no search field", async ({ page }) => {
@@ -136,13 +179,29 @@ test.describe("B0: the Add-bot popover fits the window", () => {
 
 const firstSends = async () => (await calls("chat.send")).map((c) => [c.params.bot, c.params.text]);
 
-test.describe("B1/B2: New bot first, one screen", () => {
-  test("the + opens New first; ⌘⇧N / Ctrl+Shift+N opens it too; 14 faces and Upload are offered", async ({ page }) => {
+test.describe("B1/B2: New bot first, one centred dialog", () => {
+  test("the + opens the dialog; ⌘⇧N / Ctrl+Shift+N opens it too; 14 faces and an Upload tile; only picture, name, role, style", async ({ page }) => {
     await openPopover(page, "new");
-    await expect(page.getByTestId("addbot-new-open")).toHaveAttribute("aria-selected", "true");
-    await expect(page.getByTestId("addbot-new")).toBeVisible();
+    const dlg = page.locator(".nb-dlg");
+    await expect(dlg).toHaveAttribute("role", "dialog");
+    await expect(dlg).toHaveAttribute("aria-modal", "true");
     await expect(page.getByTestId("addbot-faces").locator(".nb-face")).toHaveCount(15);
-    await expect(page.getByTestId("addbot-upload")).toBeVisible();
+    // Upload is a tile like the faces, with an icon and a name, not a bare glyph
+    const up = page.getByTestId("addbot-upload");
+    await expect(up).toHaveAttribute("aria-label", "Upload a picture");
+    await expect(up).toHaveAttribute("title", "Upload a picture");
+    await expect(up.locator("svg")).toHaveCount(1);
+    const tile = await page.getByTestId("addbot-face-blob").boundingBox();
+    const upBox = await up.boundingBox();
+    expect(Math.round(upBox!.width)).toBe(Math.round(tile!.width));
+    expect(Math.round(upBox!.height)).toBe(Math.round(tile!.height));
+    // nothing but picture, name, role and speech style (owner, 2026-11-30): no Logins and no Connect row
+    for (const gone of ["addbot-logins-shared", "addbot-logins-separate", "addbot-connect-none", "addbot-connect-slack"])
+      await expect(page.getByTestId(gone), gone).toHaveCount(0);
+    await expect(page.getByTestId("addbot-new").locator(".nb-sec")).toHaveText(["Picture", "Name", "Role", "Speech style"]);
+    // the four style chips stay on one row
+    const tops = await page.getByTestId("addbot-styles").locator(".nb-chip").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+    expect(new Set(tops).size).toBe(1);
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("addbot")).toHaveCount(0);
     await page.locator("body").click({ position: { x: 700, y: 400 } });
@@ -162,7 +221,19 @@ test.describe("B1/B2: New bot first, one screen", () => {
     expect(await calls("bots.create")).toEqual([]);
   });
 
-  test("Create with role, style and no connect sends one create and one message; the picked face is saved", async ({ page }) => {
+  test("a code chip followed by punctuation sits right against it, and the Logins wording says main bot", async ({ page }) => {
+    await openPopover(page, "new");
+    const hints = page.getByTestId("addbot-new").locator(".ab-hint");
+    // the chip has no right padding, so `profile create`. reads as one word with its full stop
+    const pad = await page.getByTestId("addbot-new").locator(".ab-hint code").first().evaluate((el) => getComputedStyle(el).paddingRight);
+    expect(pad).toBe("0px");
+    await expect(hints.filter({ hasText: "hermes profile create" })).toHaveText(/hermes profile create\. /);
+    await expect(page.getByTestId("addbot-mirror")).toContainText("copies the main bot's API keys");
+    await expect(page.getByTestId("addbot-new")).not.toContainText("main profile");
+    for (const r of await contrast(page, ".nb-dlg .ab-hint, .nb-dlg .nb-sec")) expect(r).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test("Create with role and style sends one create (no isolated_auth) and one message, opens no terminal; the face is saved", async ({ page }) => {
     await page.addInitScript(() => {
       (window as any).__gw = [];
       (window as any).__omherGatewaySetupHost = { open: async (bot: string) => void (window as any).__gw.push(bot) };
@@ -174,13 +245,10 @@ test.describe("B1/B2: New bot first, one screen", () => {
     await page.getByTestId("addbot-face-pudding").click();
     await page.getByTestId("addbot-role").fill("Watches deploys\nand `pages` me /usage");
     await page.getByTestId("addbot-style-polite").click();
-    await page.getByTestId("addbot-logins-separate").click();
-    await expect(page.getByTestId("addbot-mirror")).toContainText("--isolated-auth");
     await page.getByTestId("addbot-create").click();
     await expect(page.getByTestId("addbot-done")).toContainText("ops-bot is made and its chat is open; it writes down its role and style");
-    expect((await calls("bots.create")).map((c) => c.params)).toEqual([
-      { name: "ops-bot", description: "Watches deploys and `pages` me /usage", isolated_auth: true },
-    ]);
+    await expect(page.getByTestId("addbot-reply-note")).toContainText("Where to reply");
+    expect((await calls("bots.create")).map((c) => c.params)).toEqual([{ name: "ops-bot", description: "Watches deploys and `pages` me /usage" }]);
     await expect.poll(firstSends).toEqual([
       [
         "ops-bot",
@@ -188,12 +256,11 @@ test.describe("B1/B2: New bot first, one screen", () => {
           "write Korean). Write both into your SOUL.md with your own tools, then greet me and ask what to work on first.",
       ],
     ]);
-    // the picked face differs from the name's own: written once through the bot's picture path, as a PNG; picking the
-    // name's own face writes nothing (the next test)
+    // the picked face differs from the name's own: written once through the bot's picture path, as a PNG
     const pics = await calls("bots.set_avatar");
     expect(pics.map((c) => c.params.bot)).toEqual(["ops-bot"]);
     expect(String(pics[0].params.data)).toMatch(/^data:image\/png;base64,/);
-    // connect none: no terminal
+    // no terminal after create: connecting lives on the bot's page
     expect(await page.evaluate(() => (window as any).__gw)).toEqual([]);
     await expect(page.getByTestId("bot-ops-bot")).toHaveAttribute("aria-current", "true");
   });
@@ -231,17 +298,11 @@ test.describe("B1/B2: New bot first, one screen", () => {
     ]);
   });
 
-  test("Create and make another keeps role, style, connect and logins, clears the name and picks the next face", async ({ page }) => {
-    await page.addInitScript(() => {
-      (window as any).__gw = [];
-      (window as any).__omherGatewaySetupHost = { open: async (bot: string) => void (window as any).__gw.push(bot) };
-    });
+  test("Create and make another keeps role and style, clears the name and picks the next face", async ({ page }) => {
     await openPopover(page, "new");
     await page.getByTestId("addbot-name").fill("help-1");
     await page.getByTestId("addbot-role").fill("Answers support mail");
     await page.getByTestId("addbot-style-casual").click();
-    await page.getByTestId("addbot-connect-slack").click();
-    await page.getByTestId("addbot-logins-separate").click();
     const faceBefore = await page.getByTestId("addbot-faces").locator(".nb-face.on").getAttribute("data-testid");
     await page.getByTestId("addbot-create-another").click();
     await expect(page.getByTestId("addbot-made")).toContainText("help-1 is made");
@@ -249,23 +310,17 @@ test.describe("B1/B2: New bot first, one screen", () => {
     await expect(page.getByTestId("addbot-name")).toBeFocused();
     await expect(page.getByTestId("addbot-role")).toHaveValue("Answers support mail");
     await expect(page.getByTestId("addbot-style-casual")).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("addbot-connect-slack")).toHaveAttribute("aria-checked", "true");
-    await expect(page.getByTestId("addbot-logins-separate")).toHaveAttribute("aria-checked", "true");
     const faceAfter = await page.getByTestId("addbot-faces").locator(".nb-face.on").getAttribute("data-testid");
     expect(faceAfter).not.toBe(faceBefore);
-    // the bot joined the list without leaving the screen; its connect terminal opened once, for it alone
     await expect(page.getByTestId("bot-help-1")).toBeVisible();
-    expect(await page.evaluate(() => (window as any).__gw)).toEqual(["help-1"]);
     await page.getByTestId("addbot-name").fill("help-2");
     await page.getByTestId("addbot-create").click();
     await expect(page.getByTestId("addbot-done")).toBeVisible();
-    await expect(page.getByTestId("addbot-connect-note")).toContainText("Pick Slack there");
     expect((await calls("bots.create")).map((c) => c.params)).toEqual([
-      { name: "help-1", description: "Answers support mail", isolated_auth: true },
-      { name: "help-2", description: "Answers support mail", isolated_auth: true },
+      { name: "help-1", description: "Answers support mail" },
+      { name: "help-2", description: "Answers support mail" },
     ]);
     expect((await firstSends()).map(([b]) => b)).toEqual(["help-1", "help-2"]);
-    expect(await page.evaluate(() => (window as any).__gw)).toEqual(["help-1", "help-2"]);
   });
 
   test("a double click and two Enters create once", async ({ page }) => {
@@ -286,26 +341,33 @@ test.describe("B1/B2: New bot first, one screen", () => {
     expect((await calls("bots.create")).filter((c) => c.params.name === "twice-bot").length).toBe(1);
   });
 
-  test("connect without a desktop terminal shows the one command to run", async ({ page }) => {
-    await openPopover(page, "new");
-    await page.getByTestId("addbot-name").fill("tg-bot");
-    await page.getByTestId("addbot-connect-telegram").click();
-    await page.getByTestId("addbot-create").click();
-    await expect(page.getByTestId("addbot-connect-note").locator("code")).toHaveText("hermes -p tg-bot gateway setup");
-  });
-
-  for (const scheme of ["dark", "light"] as const) {
-    test(`screenshot: the New bot screen, ${scheme}`, async ({ page }) => {
-      await page.emulateMedia({ colorScheme: scheme });
-      await openPopover(page, "new");
-      await page.getByTestId("addbot-name").fill("ops-bot");
-      await page.getByTestId("addbot-role").fill("Watches deploys and pages me");
-      await page.getByTestId("addbot-style-polite").click();
-      await page.getByTestId("addbot-connect-slack").click();
-      await page.getByTestId("addbot-face-cloud").click();
-      await page.getByTestId("addbot-new").locator(".nb-sec").first().click();
-      mkdirSync(SHOTS, { recursive: true });
-      await page.screenshot({ path: join(SHOTS, `addbot-new-${scheme}.png`), animations: "disabled" });
-    });
+  for (const size of [
+    { width: 1280, height: 800 },
+    { width: 1024, height: 700 },
+  ]) {
+    for (const scheme of ["dark", "light"] as const) {
+      test(`screenshot: the New bot dialog, ${scheme}, ${size.width}x${size.height}`, async ({ page }) => {
+        await page.setViewportSize(size);
+        await page.emulateMedia({ colorScheme: scheme });
+        await openPopover(page, "new");
+        await page.getByTestId("addbot-name").fill("ops-bot");
+        await page.getByTestId("addbot-role").fill("Watches deploys and pages me");
+        await page.getByTestId("addbot-style-polite").click();
+        await page.getByTestId("addbot-face-cloud").click();
+        await page.locator("#nb-dlg-t").click();
+        // centred, min(760px, 100vw - 48px) wide, inside the window, Create on screen
+        const box = (await page.locator(".nb-dlg").boundingBox())!;
+        expect(Math.round(box.width)).toBe(Math.min(760, size.width - 48));
+        expect(Math.abs(box.x + box.width / 2 - size.width / 2)).toBeLessThanOrEqual(1);
+        expect(box.y + box.height).toBeLessThanOrEqual(size.height - 24 + 1);
+        await expect(page.getByTestId("addbot-create")).toBeInViewport({ ratio: 1 });
+        // the picture column on the left, the fields on the right
+        const pic = (await page.locator(".nb-pic").boundingBox())!;
+        const fields = (await page.locator(".nb-fields").boundingBox())!;
+        expect(pic.x + pic.width).toBeLessThan(fields.x);
+        mkdirSync(SHOTS, { recursive: true });
+        await page.screenshot({ path: join(SHOTS, `addbot-new-${scheme}-${size.width}x${size.height}.png`), animations: "disabled" });
+      });
+    }
   }
 });

@@ -18,14 +18,13 @@ describe("the role line Hermes gets as --description", () => {
     expect(checkLine("Reviews PRs")).toBe("ok");
   });
 
-  it("bots.create params for every combination: the name, the role only when set, isolated_auth only when separate", () => {
-    expect(createParams("pr-bot", "", false)).toEqual({ name: "pr-bot" });
-    expect(createParams("pr-bot", "", true)).toEqual({ name: "pr-bot", isolated_auth: true });
-    expect(createParams("pr-bot", " Reviews\nPRs ", false)).toEqual({ name: "pr-bot", description: "Reviews PRs" });
-    expect(createParams("pr-bot", "Reviews PRs", true)).toEqual({ name: "pr-bot", description: "Reviews PRs", isolated_auth: true });
-    expect(() => createParams("pr-bot", "-x", false)).toThrow();
-    expect(() => createParams("pr-bot", "x".repeat(201), false)).toThrow();
-    expect(() => createParams("pr-bot", " \n- leading after a break", false)).toThrow();
+  it("bots.create params: the name, the role only when set, and never isolated_auth (logins stay shared)", () => {
+    expect(createParams("pr-bot", "")).toEqual({ name: "pr-bot" });
+    expect(createParams("pr-bot", " Reviews\nPRs ")).toEqual({ name: "pr-bot", description: "Reviews PRs" });
+    for (const p of [createParams("pr-bot", ""), createParams("pr-bot", "Reviews PRs")]) expect("isolated_auth" in p).toBe(false);
+    expect(() => createParams("pr-bot", "-x")).toThrow();
+    expect(() => createParams("pr-bot", "x".repeat(201))).toThrow();
+    expect(() => createParams("pr-bot", " \n- leading after a break")).toThrow();
   });
 });
 

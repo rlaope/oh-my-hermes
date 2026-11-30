@@ -167,10 +167,21 @@
   outline: 0;
   border-color: var(--muted);
 }
+/* the command: behind "Show command", one chip that never breaks mid-chip */
 .del-cmd {
-  margin: 6px 0 0;
+  margin: 8px 0 0;
   font-size: 11.5px;
   color: var(--muted);
+}
+.del-cmd summary {
+  cursor: pointer;
+  width: max-content;
+}
+.del-cmd p {
+  margin: 4px 0 0;
+}
+.del-cmd code {
+  white-space: nowrap;
 }
 .del-err {
   margin: 6px 0 0;
@@ -178,12 +189,19 @@
   font-size: 12px;
   white-space: pre-wrap;
 }
-.upd-dlg-btn.del-go {
-  color: var(--danger);
-}
+/* Delete: neutral and off until the exact name is typed, then a solid danger fill */
 .upd-dlg-btn.del-go:disabled {
-  opacity: 0.45;
+  color: var(--muted);
   cursor: default;
+}
+.upd-dlg-btn.del-go.armed {
+  background: var(--danger);
+  color: var(--bg);
+  box-shadow: none;
+}
+.upd-dlg-btn.del-go.armed:hover {
+  color: var(--bg);
+  opacity: 0.9;
 }
 
 /* the row menu's Delete bot: last, after a rule, red words */
@@ -209,4 +227,90 @@
 /* All bots: New bot at the top */
 .bots-new {
   margin-left: auto;
+}
+
+/* Where to reply (WhereToReply.tsx): one line per route; Advanced: its own app, one row per platform */
+.wr-list,
+.cs-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.cs-list {
+  gap: 0;
+}
+.wr-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.wr-place {
+  color: var(--body);
+}
+.wr-via {
+  font-size: 12px;
+  color: var(--muted);
+}
+.wr-via::before {
+  content: "· ";
+}
+/* other bots on the same place: said plainly, not as an error (Hermes picks the most specific route) */
+.wr-warn {
+  flex-basis: 100%;
+  font-size: 12px;
+  color: var(--body);
+}
+.wr-blocked {
+  color: var(--body);
+}
+.wr-adv {
+  margin-top: 8px;
+}
+.wr-adv > summary {
+  cursor: pointer;
+  font-size: 12px;
+  color: var(--body);
+  width: max-content;
+}
+/* one grid per row so the state and the three steps line up across Slack, Discord and Telegram */
+.cs-list > .cs-row {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 1fr);
+  grid-template-areas: "p acts" "st acts";
+  align-items: center;
+  gap: 0 12px;
+  padding: 10px 0;
+}
+.cs-list > .cs-row > .cs-p {
+  grid-area: p;
+}
+.cs-list > .cs-row > .cs-st {
+  grid-area: st;
+}
+.cs-list > .cs-row > .cs-acts {
+  grid-area: acts;
+}
+.cs-list > .cs-row + .cs-row {
+  border-top: 1px solid var(--line-strong);
+}
+.cs-p {
+  color: var(--ink);
+}
+.cs-st {
+  font-size: 12px;
+  color: var(--body);
+}
+.cs-acts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.del-cmd[open] > p {
+  padding-left: 12px;
 }

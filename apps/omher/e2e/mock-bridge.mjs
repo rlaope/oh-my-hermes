@@ -704,6 +704,18 @@ let noSkills;
 let botPageFail;
 // Each bot's messaging platforms as the bridge's PlatformStates answers (mock.platforms {available?, bots?}).
 let platformsRead;
+// Where to reply (bots.routes, rule 74): the host's gateway.profile_routes as the bridge keeps each route; mock.routes
+// {routes, state} replaces them
+let routes, routesState;
+const ROUTE = (o) => ({ name: "", platform: "slack", owner: "default", guild: null, chat: null, thread: null, user: null, enabled: true, ...o });
+const ROUTES_SEED = () => [
+  // kami answers #lab through its own Slack app and #cron through the main bot's Discord app, which OMH TUI shares;
+  // friren's route to #cron is turned off
+  ROUTE({ name: "kami-lab", platform: "slack", profile: "kami", owner: "kami", guild: "T0000000001", chat: "C0000000003" }),
+  ROUTE({ name: "kami-cron", platform: "discord", profile: "kami", owner: "default", guild: "1100000000000000001", chat: "1100000000000000010" }),
+  ROUTE({ name: "omh-cron", platform: "discord", profile: "omh-tui", owner: "default", guild: "1100000000000000001", chat: "1100000000000000010" }),
+  ROUTE({ name: "friren-cron", platform: "discord", profile: "friren", owner: "default", guild: "1100000000000000001", chat: "1100000000000000010", enabled: false }),
+];
 // What each attached computer's bridge answered for its bots (mock.peerPlatforms), the same for every peer.
 let peerPlatformsRead;
 // As OMH reports them: every profile of the Hermes home, most with no messaging platform.
@@ -1046,6 +1058,8 @@ function reset() {
   createNext = null;
   botPageFail = new Set();
   platformsRead = PLATFORMS_SEED();
+  routes = ROUTES_SEED();
+  routesState = "ok";
   peerPlatformsRead = null; // null: every peer bot with no platform, its logs read
   linearMcp = new Map();
   appState = new Map([["kami:linear", "installed"], ["kami:figma", "needs_signin"], ["kami:datadog", "disabled"]]);
@@ -1894,6 +1908,18 @@ const OPS = {
     const seed = b.host ? remotePage : (BOT_PAGE_SEED[b.name] ?? (() => ({ soul: pageFile("SOUL.md", "missing"), memory: [memTarget("memory", "MEMORY.md", "missing", [], 2200), memTarget("user", "USER.md", "missing", [], 1375)] })));
     return seed();
   },
+  // Where to reply (rule 74): the host's routes to this bot, as the bridge's bot_routes reads them (mock.routes)
+  "bots.routes": (p) => {
+    const b = needBot(p);
+    if (routesState !== "ok") return { state: routesState, routes: [], writes: false };
+    const mine = routes.filter((r) => r.profile === b.name);
+    const at = (r) => [r.platform, r.owner, r.guild, r.chat, r.thread, r.user].join("|");
+    return {
+      state: "ok",
+      writes: false,
+      routes: mine.map((r) => ({ ...r, also: [...new Set(routes.filter((o) => o.profile !== b.name && o.enabled && at(o) === at(r)).map((o) => o.profile))].sort() })),
+    };
+  },
   // the Hermes Kanban board (rule 76): the bridge's checked answer, from the same fixture the vitest pins
   "bots.kanban_board": () => ({ omh: "ok", board: structuredClone(KANBAN_BOARD) }),
   "bots.templates": () =>
@@ -2727,6 +2753,11 @@ const OPS = {
     const b = needBot(p);
     if (p.server) linearMcp.set(b.name, String(p.server));
     else linearMcp.delete(b.name);
+    return {};
+  },
+  "mock.routes": (p) => {
+    if (Array.isArray(p.routes)) routes = p.routes.map(ROUTE);
+    routesState = typeof p.state === "string" ? p.state : "ok";
     return {};
   },
   "mock.platforms": (p) => {

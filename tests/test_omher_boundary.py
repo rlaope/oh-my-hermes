@@ -556,8 +556,9 @@ RULES = (
     " (`GIT_ALLOW_PROTOCOL` empty).",
     # rule 44: a new bot through Hermes' own profile create, on a press, the name by Hermes' rule, and OMH's templates
     "omher makes a new bot only when the person presses Create under the sidebar `+` › New bot, and only through Hermes'"
-    " own command: one fixed argv, `hermes -p default profile create <name> --no-alias`, with only two optional flags,"
-    " `--isolated-auth` when the person picks Separate logins and `--description <role>` when they wrote a role,",
+    " own command: one fixed argv, `hermes -p default profile create <name> --no-alias`, with only two optional flags"
+    " the bridge takes, `--isolated-auth` and `--description <role>`; New bot sends only the role (when the person wrote"
+    " one), never `--isolated-auth`, so a new bot shares the main bot's logins (Hermes' default),",
     "The role is the one line the person typed (control characters and line breaks refused, at most 200 characters,"
     " never starting with `-`), checked again by the bridge and passed as one argument after `--description`; no other"
     " flag of Hermes' create is ever passed, never `--clone`, `--clone-all`, `--clone-from` or `--clone-channels` (two"
@@ -575,7 +576,7 @@ RULES = (
     " anything of that name is already under `profiles/`, before anything runs; it is one argument.",
     "one at a time, stopped with that group after 330 seconds, Hermes' own 300 seconds for a create it runs through"
     " the default profile's gateway plus 30; that stop does not reach a create the gateway is running.",
-    "above Create the page says the new bot copies the main profile's API keys and model and shares its logins.",
+    "above Create the page says the new bot copies the main bot's API keys and model and shares its logins.",
     "omher counts the bot made only when Hermes exited 0, printed its own `Profile '<name>' created at` line",
     "A run that was stopped, or that left the folder or a `profiles/.<name>.staging-<pid>` folder without that finish,"
     " is could not confirm: the page names what may exist and the command to check, `hermes profile list` (never run by"
@@ -848,13 +849,12 @@ RULES = (
     " checks, only when the person picks one; any other id is refused (`anthropic` too: Hermes' Claude sign-in answers"
     " only on Claude Max with purchased extra-usage credits, so an Anthropic key goes through \"Add key\"), and the"
     " terminal runs nothing else.",
-    "New bot's Connect (Slack, Discord or Telegram, rule 44) may open the same terminal running exactly"
-    " `hermes -p <bot> gateway setup` for the bot just made, only when the person picked a place to connect; the bot id"
-    " is checked against Hermes' profile id rule `^[a-z0-9][a-z0-9_-]{0,63}$` and passed as one argument, and Hermes"
-    " asks there which platform and for its bot token and stores both itself: omher never sees the token.",
-    "A bot's page offers the same terminal, with the same argv and checks, from its Messaging section's Connect for each"
-    " of Slack, Discord and Telegram that rule 43's read shows no row for, only for a bot on this computer and only on the"
-    " person's press;",
+    "A bot's page (Settings › Bots › the bot, Where to reply › Advanced: its own app) may open the same terminal running"
+    " exactly `hermes -p <bot> gateway setup`, from Enter the token in the terminal on its Slack, Discord or Telegram row,"
+    " only for a bot on this computer and only on the person's press; the bot id is checked against Hermes' profile id"
+    " rule `^[a-z0-9][a-z0-9_-]{0,63}$` and passed as one argument, and Hermes asks there which platform and for its bot"
+    " token and stores both itself: omher never sees the token.",
+    "New bot opens no terminal:",
     "asks whether the bot can answer through Hermes' read-only `setup.runtime_check` on that bot's gateway (`bots.ready`).",
     "sets it through the same `chat.set_model` the model menu uses; it writes no config itself.",
     "The provider id is checked against `^[a-z0-9][a-z0-9_-]{0,40}$` and passed as one argument;",
@@ -1087,6 +1087,16 @@ RULES = (
     # rule 71: a bot's backup models, Hermes' own fallback chain, read from one key and set through one `config set`
     "The sixth is a bot's backup models (rule 71): on the person's press, Hermes' own `hermes -p <bot> config set"
     " fallback_providers <list>` writes that profile's `config.yaml` `fallback_providers`; omher itself writes none of it.",
+    # rule 74: where a bot replies, the host's multiplex routes to it, read-only; no route written (Hermes has no safe
+    # one-route write or readback)
+    "74. A bot's page (Settings › Bots › the bot) shows Where to reply: the Slack and Discord routes of Hermes'"
+    " multiplexing gateway that send a shared app's new messages to this bot, read-only.",
+    "no `.env` or token is opened for it.",
+    "omher writes no route: Hermes 0.23.5 has no command that adds or removes one route without rewriting the whole list"
+    " (`hermes config set gateway.profile_routes` replaces it with no compare-and-swap) and no readback of the routes the"
+    " gateway applies, and omher never edits Hermes' config itself,",
+    "Restart the bot (rule 29's Restart; the page first names every bot on the gateway that restarts with it)",
+    "`bots.routes` takes only the bot's name, from the bridge's own list, is never forwarded to another computer's bridge",
     # rule 75: deleting a bot, only on the person's typed confirmation, only through Hermes' own delete
     "The seventh is deleting a bot (rule 75): on the person's typed confirmation, Hermes' own `hermes -p default profile"
     " delete -y <name>` removes that profile with its folder and files; omher itself removes none of them.",
@@ -1577,13 +1587,15 @@ class DocPins(unittest.TestCase):
         # 76: rule 76 (the Hermes Kanban board, every task, through OMH's own read-only `omh hermes kanban`: one more
         # fixed `OMH_READS` entry under rule 43's runner; checked, clipped fields only, never a body, comment or log;
         # nothing on the board changed; never forwarded to a peer).
-        # Rules 72 and 73 are taken by the ppi run building beside this one, and 74 by this run's channel routing;
-        # until they merge this branch numbers 1-71, 75 and 76, and once they do the numbering is whole again.
+        # 74: rule 74 (Where to reply: the host's Slack and Discord multiplex routes to a bot, read-only through
+        # `bots.routes`; no route written, the Hermes blocker said on the page; Advanced: its own app).
+        # Rules 72 and 73 are taken by the ppi run building beside this one (PR #3306); until it merges this branch
+        # numbers 1-71 and 74-76, and once it does the numbering is whole again.
         numbers = [int(n) for n in rules]
         self.assertTrue(6 <= len(rules) <= 76, len(rules))
         self.assertEqual(numbers, sorted(set(numbers)))
-        self.assertEqual([n for n in numbers if n <= 71 or n >= 75], [*range(1, 72), 75, 76])
-        self.assertLessEqual(set(numbers) - {*range(1, 72), 75, 76}, {72, 73, 74})
+        self.assertEqual([n for n in numbers if n <= 71 or n >= 74], [*range(1, 72), 74, 75, 76])
+        self.assertLessEqual(set(numbers) - {*range(1, 72), 74, 75, 76}, {72, 73})
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
         context = CONTEXT.read_text(encoding="utf-8")
@@ -4644,10 +4656,12 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
     def test_the_bridge_refuses_this_computers_ops_and_probes_read_only(self) -> None:
         refused = self.bridge.split("PEER_REFUSED = {", 1)[1].split("\n}\n", 1)[0]
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
-        # rule 71: a bot's backup models are set on the computer it runs on; rule 75: a bot is deleted there too
+        # rule 71: a bot's backup models are set on the computer it runs on; rule 75: a bot is deleted there too; rule
+        # 74: its routes are read there
         self.assertEqual(re.findall(r'^    "([a-z.]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
-                          "voice.info", "voice.transcribe", "voice.speak", "fallback.get", "fallback.set", "bots.delete"])
+                          "voice.info", "voice.transcribe", "voice.speak", "fallback.get", "fallback.set", "bots.delete",
+                          "bots.routes"])
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -6818,9 +6832,12 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         self.assertIn('export const OMH_PROFILES: readonly string[] = ["omh-tui"];', ts)
         # the page says, before Create, that the new bot takes the main bot's keys, sign-ins and model
         en = (ROOT / "apps" / "omher" / "src" / "i18n" / "en.ts").read_text(encoding="utf-8")
-        self.assertIn('"ab.mirror": "The new bot copies the main profile\'s API keys and model and shares its logins (Hermes\' default).",', en)
+        self.assertIn('"ab.mirror": "The new bot copies the main bot\'s API keys and model and shares its logins (Hermes\' default).",', en)
         newbot = (self.ADDBOT / "NewBot.tsx").read_text(encoding="utf-8")
-        self.assertIn('{separate ? t("nb.separateHint") : t("ab.mirror")}', newbot)
+        self.assertIn('{t("ab.mirror")}', newbot)
+        # owner, 2026-11-30: the dialog has no Logins and no Connect row, never sends isolated_auth, opens no terminal
+        for gone in ("isolated_auth", "separate", "openGatewaySetup", "nb.logins", "nb.connect\"", "addbot-logins", "addbot-connect-"):
+            self.assertNotIn(gone, newbot, gone)
         # one send in the whole Add bot code, sendOnce; a template's line only after rule 19's skill read shows the skill
         sends = {p.name: p.read_text(encoding="utf-8").count("sendTo(") for p in self.ADDBOT.glob("*.ts*")
                  if ".test." not in p.name}
@@ -6840,9 +6857,10 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         self.assertIn("if (template && skill) applied = await applyTemplate(bot, template, text);\n      else {", newbot)
         ts = (self.ADDBOT / "templates.ts").read_text(encoding="utf-8")
         self.assertIn("parts.push(`Your role: ${quoted(r)}.`);", ts)
-        # bots.create carries the name, the role line and Separate logins only
-        self.assertIn('b.request("bots.create", createParams(name, roleLine, separate))', newbot)
-        self.assertIn("...(separate ? { isolated_auth: true as const } : {})", ts)
+        # bots.create carries the name and the role line only
+        self.assertIn('b.request("bots.create", createParams(name, roleLine))', newbot)
+        self.assertIn("return { name, ...(line ? { description: line } : {}) };", ts)
+        self.assertNotIn("isolated_auth: true", ts)
 
 
 class DeleteBotThroughHermesOwnDelete(unittest.TestCase):

@@ -93,6 +93,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "bots.create": ok("a name the person typed"),
   "bots.delete": { send: "never", key: DELETE, why: "a bot is deleted on the computer it runs on (rule 75)" },
   "bots.kanban_board": ok("no fields"),
+  "bots.routes": ok("bot name only; a read"),
   "skills.list": ok("bot name only"),
   "commands.list": ok("bot name only"),
   "links.places": ok("bot name only"),

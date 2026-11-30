@@ -1,4 +1,5 @@
-// The bot page's sections under its picture and name: its messaging platforms (BOUNDARY rule 43), Persona
+// The bot page's sections under its picture and name: its messaging platforms (BOUNDARY rule 43), where it replies
+// (rule 74, read-only, with Advanced: its own app), Persona
 // (`SOUL.md`), Memory (Hermes' built-in targets), its Automations, where else it is talking, and its open threads. Persona and memory are files of the bot's own profile,
 // read through `bots.page` when the page opens and on Read again (BOUNDARY rule 42); a bot on another computer is read
 // there by its own bridge. Nothing here writes: Edit opens the bot's main chat with a request in the composer, and
@@ -22,6 +23,7 @@ import { PlatformsSection } from "../platforms/PlatformSection";
 import { PendingTemplate } from "../addbot/PendingTemplate";
 import { BotTraits, PendingSteps } from "../bots/BotEdits";
 import { DeleteBotDialog, useDeleteBlock } from "../bots/DeleteBot";
+import { WhereToReply } from "../bots/WhereToReply";
 import { useBotInfo } from "./BotIdentity";
 
 const AUTO_STATUS = { ok: "bp.autoOk", failed: "bp.autoFailed", never: "bp.autoNever", paused: "bp.autoPaused" } as const;
@@ -74,6 +76,7 @@ export function BotSections({ bot }: { bot: Bot }) {
       <PendingSteps bot={bot} />
 
       <PlatformsSection bot={bot} />
+      <WhereToReply bot={bot} />
       <BotTraits bot={bot} role={info?.description} />
 
       <div className="st-gh">{t("bp.persona")}</div>

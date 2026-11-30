@@ -397,6 +397,30 @@ export interface AppSkill {
 }
 /** What one `hermes -p <bot> mcp install|login|remove <name>` came to, read back from the bot's files; a run that did
  *  not work carries Hermes' own words (`line`). */
+/** One Hermes multiplex route that sends a shared app's chats to a bot (Hermes' gateway/profile_routing.py): the
+ *  platform, the profile whose app receives them (`owner`, `default` when the route names none) and the place, each id
+ *  as Hermes matches it, null when the route leaves it out; `also` names the other bots the same place routes to. */
+export interface BotRoute {
+  name: string;
+  platform: string;
+  profile: string;
+  owner: string;
+  guild: string | null;
+  chat: string | null;
+  thread: string | null;
+  user: string | null;
+  enabled: boolean;
+  also: string[];
+}
+
+/** `bots.routes`: `ok`, `off` when the host does not multiplex (routes do not apply), `unreadable` when its config
+ *  does not parse. `writes` is false: this Hermes gives omher no safe way to change a route. */
+export interface BotRoutes {
+  state: "ok" | "off" | "unreadable";
+  routes: BotRoute[];
+  writes: false;
+}
+
 /** One of OMH's bot templates as Add bot's gallery shows it (`bots.templates`, from `omh profile bot-templates`). */
 export interface BotTemplate {
   id: string;
@@ -797,6 +821,9 @@ export interface OpMap {
   /** The Hermes Kanban board, every task: OMH's read-only `omh hermes kanban` through rule 43's runner (BOUNDARY
    *  rule 76). Takes nothing from the page. */
   "bots.kanban_board": { params: Record<string, never>; result: KanbanBoardRead };
+  /** Where to reply: the host gateway's Slack and Discord routes (`gateway.profile_routes`) that send to this bot,
+   *  read-only (BOUNDARY rule 74). */
+  "bots.routes": { params: { bot: string }; result: BotRoutes };
   /** The bot's skills from its profile folder (read-only), sorted by name. */
   "skills.list": { params: { bot: string }; result: { skills: Skill[] } };
   /** The slash commands Hermes answers for this bot, from Hermes' own registry (read-only). */

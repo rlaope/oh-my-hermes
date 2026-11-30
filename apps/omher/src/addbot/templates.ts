@@ -102,15 +102,16 @@ export function firstMessage(template: string, role: string, style: Style | null
   return template ? [applyMessage(template), rest].filter(Boolean).join(" ") : rest;
 }
 
-/** What Create sends as `bots.create`: the name, and only when set the role line and Separate logins. */
-export function createParams(name: string, role: string, separate: boolean): { name: string; description?: string; isolated_auth?: true } {
+/** What Create sends as `bots.create`: the name, and the role line only when set. New bot never sends `isolated_auth`
+ *  (owner, 2026-11-30: logins stay shared); the bridge still takes and checks it. */
+export function createParams(name: string, role: string): { name: string; description?: string } {
   const line = oneLine(role);
   const check = checkLine(line);
   if (check === "long" || check === "dash") throw new Error(`not a role line Hermes takes: ${check}`);
-  return { name, ...(line ? { description: line } : {}), ...(separate ? { isolated_auth: true as const } : {}) };
+  return { name, ...(line ? { description: line } : {}) };
 }
 
-/** Where a new bot is connected after Create: Hermes' own `hermes -p <bot> gateway setup` asks which and for its token. */
+/** The messengers a bot's page can connect it to through Hermes' own `hermes -p <bot> gateway setup` (its own app). */
 export const CONNECTS = ["none", "slack", "discord", "telegram"] as const;
 export type Connect = (typeof CONNECTS)[number];
 /** The command the connect terminal runs, shown when no terminal can be opened (a plain browser, a server). */
