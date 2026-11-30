@@ -263,14 +263,16 @@ All notable changes will be documented here.
 - **omher: Settings › Accounts shows the subscriptions each bot's Hermes rotates, and which path its Claude takes.**
   A new section, "Subscriptions your bots use", lists per bot the credentials in its Hermes credential pool, read
   from one fixed `hermes -p <bot> auth list`: each row with Hermes' in-use mark, priority, source and its status in
-  words ("5-hour limit · back at 18:00", "Sign in again"). Hermes' notes, its external-logins notice and an
+  words ("5-hour limit · back at 18:00", "Sign in again"; the window is named only from the plan window in Hermes'
+  reason, else "limit reached"). Hermes' notes, its external-logins notice and an
   interrupted update's recovery lines are dropped, and anything token-shaped is removed before a row leaves the
   bridge. Add opens a terminal with Hermes' own `hermes -p <bot> auth add <provider> --type oauth` (anthropic,
   openai-codex, nous, xai-oauth; Claude shows that it needs Max with extra usage) or `--type api-key`. Reset and
-  Remove (after a confirm) run `hermes -p <bot> auth reset|remove` with no terminal. A row set in the environment
+  Remove (after a confirm) run `hermes -p <bot> auth reset|remove` with no terminal; where Hermes is a Windows
+  `.cmd`/`.bat` shim they open in the same terminal as Add instead, never a hidden `cmd /c`. A row set in the environment
   has no Remove. On a server the list is the server's and there is no Add, Reset or Remove. A Claude row per bot
   joins Claude Code's logins, CLIProxyAPI's and the bot's Hermes anthropic rows. A route line says whether the bot
-  goes through CLIProxyAPI ("Hermes pool not used") or Hermes' own pool. Below Hermes 0.23.5, one line says what the
+  goes through CLIProxyAPI ("Hermes pool not used"), a Claude Code login Hermes borrows, or Hermes' own pool. Below Hermes 0.23.5, one line says what the
   update changes for a Claude account whose limit is spent. BOUNDARY rule 72. (`apps/omher/bridge/omher_bridge.py`,
   `apps/omher/src/settings/accounts/BotPools.tsx`, `apps/omher/src/settings/accounts/pool.ts`,
   `apps/omher/src-tauri/src/hermes_auth.rs`, `docs/OMHER-BOUNDARY.md`)
@@ -282,7 +284,8 @@ All notable changes will be documented here.
   "✓ question → answer" with Change, and the last answer sends all of them in one `clarify.respond`. Send now sends the
   lines with a pick and leaves the rest as no answer, which Hermes reads as skipped. An open panel turns to this view
   when a new question arrives. A closed panel stays closed. The panel and the chat card share one answer state:
-  answering in one folds the other, and clicks in both places, or repeated clicks, send once. A question that was
+  answering in one folds both, and clicks in both places, or repeated clicks, send once. The panel keeps the bot's
+  last 10 answered questions folded under the open ones, and a click opens the chat at that card. A question that was
   withdrawn, timed out or ended with its turn leaves the panel, and a late click sends nothing and says it is no
   longer open. An answered question in the chat now reads as one "question → answer" line per question. A click on
   the line shows the answered card. Approval cards are unchanged. OMH's console choices line also tells the bot how
