@@ -1532,14 +1532,14 @@ def list_dag_history(
     if not session_id:
         return {
             "status": "unavailable", "error": "no_session", "omh_home": omh_root,
-            "canonical_root": "", "session_id": "", "runs": [], "truncated": False,
+            "canonical_root": "", "session_id": "", "runs": [], "runs_truncated": False,
         }
     moment = time.time() if now is None else now
     connection, canonical_root, segments, seg_error = _history_segments(Path(hermes_home), session_id)
     if seg_error:
         return {
             "status": "unavailable", "error": seg_error, "omh_home": omh_root,
-            "canonical_root": "", "session_id": session_id, "runs": [], "truncated": False,
+            "canonical_root": "", "session_id": session_id, "runs": [], "runs_truncated": False,
         }
     try:
         seg_truncated = False
@@ -1563,7 +1563,7 @@ def list_dag_history(
         if not segment_runs and segment_errors:
             return {
                 "status": "unavailable", "error": segment_errors[0], "omh_home": omh_root,
-                "canonical_root": canonical_root, "session_id": session_id, "runs": [], "truncated": False,
+                "canonical_root": canonical_root, "session_id": session_id, "runs": [], "runs_truncated": False,
             }
         choices: list[dict[str, Any]] = []
         for owner_session_id, record in segment_runs:
@@ -1600,12 +1600,12 @@ def list_dag_history(
             "canonical_root": canonical_root,
             "session_id": session_id,
             "runs": choices[:cap],
-            "truncated": truncated,
+            "runs_truncated": truncated,
         }
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
         return {
             "status": "unavailable", "error": f"unreadable:{type(error).__name__}", "omh_home": omh_root,
-            "canonical_root": canonical_root, "session_id": session_id, "runs": [], "truncated": False,
+            "canonical_root": canonical_root, "session_id": session_id, "runs": [], "runs_truncated": False,
         }
     finally:
         if connection is not None:
