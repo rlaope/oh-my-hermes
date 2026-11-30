@@ -37,6 +37,7 @@ from .pager import Pager
 from .panels import dag_page_lines
 from .style import TRUECOLOR, Line, Span
 from .theme import Theme
+from .width import truncate_line
 
 if TYPE_CHECKING:
     from .dag_history import DagHistorySnapshot, DagRunPin
@@ -162,6 +163,15 @@ class DagPager(Pager):
             self._saved_missing = None
             self._drawn = None
         return True
+
+    def nothing_to_show(self) -> bool:
+        """True while the pager holds no live graph, no saved or last-seen run, no pin and no open picker: what an
+        empty history leaves, which `/dag` reports in one line instead of an empty full screen."""
+        hud = self.payload()
+        graph = hud.get("delegation_graph") if isinstance(hud, Mapping) else None
+        live = isinstance(graph, Mapping) and graph.get("status") in ("active", "settled")
+        return not (live or self._live is not None or self._picker or self._evidence or self._user_pinned
+                    or self._runs or self._saved_graph is not None or self._saved_last_seen is not None)
 
     def _has_runs_picker(self) -> bool:
         return bool(self._runs) or self.history_enabled
@@ -431,8 +441,9 @@ class DagPager(Pager):
                 age = f"{elapsed_text(max(0.0, now - updated))} ago" if updated > 0 else ""
                 nodes = int(data.get("nodes") or 0)
                 pinned_mark = " *" if self._user_pinned and pins_match(pin, self._pinned) else ""
-                text = f"{pointer}{glyph} {name} ({run_id}) {tag} · {nodes}n · {owner[:16]} · {age}{pinned_mark}"
-            lines.append((Span(text[: max(1, cols)], style),))
+                # State and age lead: a long or wide (CJK) name is what the cut takes, never the state.
+                text = f"{pointer}{glyph} {tag} · {age}{pinned_mark} · {name} ({run_id}) · {nodes}n · {owner[:16]}"
+            lines.append(truncate_line((Span(text, style),), max(1, cols)))
         self.lines = lines
 
     def _draw(self, cols: int, theme: Theme) -> None:

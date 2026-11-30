@@ -409,14 +409,60 @@ class DagHistoryAppTests(unittest.TestCase):
             rows = "\n".join(screen(app))
             self.assertIn("Unavailable", rows)
             self.assertNotIn("Kept node", rows)
-            # Empty state
+            # Empty state: no live graph and no saved run is the one-line notice, as before history; no pager stays open
             app._on_input(Key(CHAR, "q"))
             mode[0] = "empty"
             send(app, "/dag")
+            self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager is None)[1]))
+            said = [getattr(block, "text", "") for block in app.transcript.blocks]
+            self.assertIn("No delegation graph: this session has no recent delegated work.", said)
+        finally:
+            if app.dag_history_reader is not None:
+                app.dag_history_reader.close()
+
+    def test_empty_history_with_live_graph_keeps_the_pager(self) -> None:
+        def fake_list(_omh, _hermes, session_id):
+            return {"status": "ok", "error": "", "omh_home": "/tmp/omh", "canonical_root": "/tmp/hermes",
+                    "session_id": session_id, "runs": [], "truncated": False}
+
+        def fake_build(*_a, **_kw):
+            raise AssertionError("an empty history builds no graph")
+
+        app, _client = self._make_history_app(list_runs=fake_list, build_graph=fake_build, rows=40, cols=100)
+        try:
+            live = _saved_graph("r-live", "sess-1", status="active", title="Live node")
+            with_hud(app, live)
+            send(app, "/dag")
             self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._history_status == "empty")[1]))
-            rows = "\n".join(screen(app))
-            self.assertIn("Empty", rows)
-            self.assertNotIn("Unavailable", rows)
+            self.assertIsInstance(app.pager, DagPager)
+            self.assertIn("Live node", "\n".join(screen(app)))
+        finally:
+            if app.dag_history_reader is not None:
+                app.dag_history_reader.close()
+
+    def test_runs_picker_keeps_state_and_age_when_a_wide_name_is_cut(self) -> None:
+        from omh.tui.width import cell_width
+
+        def fake_list(_omh, _hermes, session_id):
+            return {"status": "ok", "error": "", "omh_home": "/tmp/omh", "canonical_root": "/tmp/hermes",
+                    "session_id": session_id, "truncated": False,
+                    "runs": [_run_entry("flex-edit", "sess-1", name="열린 문서 자유 편집 (한글) 긴 이름", state="cancelled",
+                                        updated_at=100.0, ledger_pruned=True)]}
+
+        def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
+            return _saved_graph(run_id, owner_session_id, status="settled")
+
+        app, _client = self._make_history_app(list_runs=fake_list, build_graph=fake_build, rows=20, cols=60,
+                                              clock=lambda: 100.0 + 7200)
+        try:
+            with_hud(app, None)
+            send(app, "/dag")
+            self.assertTrue(_wait_until(lambda: (app._take_dag_history(), app.pager._saved_graph is not None)[1]))
+            rows = press(app, Key(CHAR, "h"))
+            row = next(line for line in rows if "flex-edit" in line or "열린" in line)
+            self.assertIn("[cancelled] [pruned >24h]", row)
+            self.assertIn("2h 00m ago", row)
+            self.assertLessEqual(cell_width(row), 60)
         finally:
             if app.dag_history_reader is not None:
                 app.dag_history_reader.close()

@@ -408,6 +408,9 @@ from .whats_new import is_due as whats_new_due, read_shown, record_shown, whats_
 from .width import cell_width, clusters, line_width, truncate, truncate_left, truncate_line
 from ..version import __version__
 
+# What `/dag` says, in one line and without opening the pager, when there is neither a live graph nor a saved run.
+NO_DELEGATION_GRAPH = "No delegation graph: this session has no recent delegated work."
+
 if TYPE_CHECKING:
     from .bot_board import BoardReader, Gateway
     from .dag_history import DagHistoryReader
@@ -9439,7 +9442,7 @@ class App(ModesMixin, AgentViewMixin):
         history_enabled = context_valid(ctx)
         if not has_live and not history_enabled:
             # /dag has no echo: during a turn this waits under what runs
-            self.transcript.add_aside(NoticeBlock("No delegation graph: this session has no recent delegated work."))
+            self.transcript.add_aside(NoticeBlock(NO_DELEGATION_GRAPH))
             return
         from .dag_evidence import read_handoff
 
@@ -9493,6 +9496,11 @@ class App(ModesMixin, AgentViewMixin):
                 and snapshot.context.hermes_home == (self.environ.get("HERMES_HOME") or "")
             ):
                 if self.pager.take_history(snapshot):
+                    self.dirty = True
+                if snapshot.status == "empty" and self.pager.nothing_to_show():
+                    # No live graph and no saved run: `/dag` says so in one line, as it did before history.
+                    self._leave_pager()
+                    self.transcript.add_aside(NoticeBlock(NO_DELEGATION_GRAPH))
                     self.dirty = True
 
     def _stop_dag_history_reader(self) -> None:
