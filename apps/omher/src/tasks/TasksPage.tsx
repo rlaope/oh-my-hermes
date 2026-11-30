@@ -21,6 +21,7 @@ import { setFilter, setKind, setPage, setRepo, setRepoAccount, setScope, setSour
 import { accountsOnHost, detectAccounts, pickRepoAccount, useMeData } from "./me";
 import { MeView, AccountDot } from "./MeView";
 import { DashView } from "./DashView";
+import { ItemsView } from "../items/ItemsView";
 import { SourceMark, IssueMark } from "./marks";
 import { firstMessage, threadTitle } from "./message";
 import { SOURCE_NAME } from "./TasksBar";
@@ -243,9 +244,9 @@ export function TasksPage() {
       <header className="head pg-head tk-head" data-testid="header">
         <span className="head-title">{t("tasks.title")}</span>
         <div className="tk-seg tk-scope" role="group" aria-label={t("tasks.scope")}>
-          {(["repo", "me", "gh"] as const).map((sc) => (
+          {(["repo", "me", "gh", "items"] as const).map((sc) => (
             <button key={sc} type="button" className={tk.scope === sc ? "on" : undefined} aria-pressed={tk.scope === sc} onClick={() => setScope(sc)} data-testid={`tasks-scope-${sc}`}>
-              {sc === "repo" ? t("tasks.scope.repo") : sc === "me" ? t("tasks.scope.me") : t("tasks.scope.gh")}
+              {sc === "repo" ? t("tasks.scope.repo") : sc === "me" ? t("tasks.scope.me") : sc === "gh" ? t("tasks.scope.gh") : t("tasks.scope.items")}
             </button>
           ))}
         </div>
@@ -270,7 +271,9 @@ export function TasksPage() {
           </IconButton>
         </div>
       </header>
-      {tk.scope === "me" ? (
+      {tk.scope === "items" ? (
+        <ItemsView />
+      ) : tk.scope === "me" ? (
         <MeView />
       ) : tk.scope === "gh" ? (
         <DashView />

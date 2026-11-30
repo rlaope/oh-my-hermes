@@ -1,0 +1,147 @@
+/* Tasks › Items (src/items/ItemsView.tsx): Hermes Kanban tasks on the Tasks page's list and drawer styles. */
+.it-group + .it-group {
+  margin-top: 6px;
+}
+.it-gh {
+  padding: 8px 14px 2px;
+  margin: 0;
+}
+.it-gh span {
+  margin-left: 4px;
+  color: var(--quiet);
+}
+.it-row-t {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+}
+.it-wait {
+  font-size: 11.5px;
+  color: #d39b2a;
+}
+[data-theme="light"] .it-wait {
+  color: #a36d0c;
+}
+.it-row-pr {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.it-ro {
+  font-size: 11.5px;
+  color: var(--quiet);
+}
+.it-mark {
+  display: inline-block;
+  flex: none;
+  color: var(--muted);
+}
+.it-mark[data-mark="check"] {
+  color: var(--ok);
+}
+.it-mark[data-mark="x"] {
+  color: var(--danger);
+}
+.it-mark[data-mark="you"] {
+  color: var(--accent);
+}
+.it-mark[data-mark="wait"] {
+  color: #d39b2a;
+}
+.it-spin {
+  width: 11px;
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid rgba(211, 155, 42, 0.3);
+  border-top-color: #d39b2a;
+  animation: spin 0.9s linear infinite;
+}
+.it-pad {
+  padding: 14px;
+}
+.it-waitline {
+  margin: -2px 14px 8px;
+  font-size: 12px;
+  color: #d39b2a;
+}
+[data-theme="light"] .it-waitline {
+  color: #a36d0c;
+}
+.it-primary {
+  background: var(--ink);
+  color: var(--bg);
+}
+.it-text {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  color: var(--body);
+}
+.it-result {
+  margin-top: 6px;
+  color: var(--muted);
+}
+.it-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.it-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-soft);
+  font-size: 12px;
+  color: var(--body);
+  background: transparent;
+}
+button.it-chip:hover {
+  background: var(--raise2);
+}
+.it-chip-q {
+  color: var(--quiet);
+}
+.it-act {
+  display: grid;
+  grid-template-columns: 48px auto 1fr;
+  gap: 8px;
+  padding: 3px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+.it-act-k {
+  color: var(--body);
+}
+.it-cmt .it-act-t {
+  color: var(--ink);
+  white-space: pre-wrap;
+}
+.it-act-t {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.it-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.it-compose textarea {
+  resize: vertical;
+  min-height: 44px;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line-soft);
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+}
+.it-compose button {
+  align-self: flex-end;
+}
