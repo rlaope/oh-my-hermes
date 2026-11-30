@@ -138,6 +138,7 @@ test("a running item says it waits on a spent subscription, from the bot's accou
   const calls = ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === "accounts.pool");
   expect(calls.map((c) => c.params)).toEqual([{ bot: "kami" }]);
   await page.getByTestId("items-row-t_f278fe85").click();
-  await expect(page.getByTestId("items-page")).toContainText("waiting on usage limit · back at");
+  // the pool's line already says "waiting on": no "Waiting on:" before it
+  await expect(page.getByTestId("items-page-wait")).toHaveText(`waiting on usage limit · back at ${at}`);
   await shot(page, "items-pool-wait.png");
 });

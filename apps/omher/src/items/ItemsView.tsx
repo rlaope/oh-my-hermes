@@ -233,7 +233,7 @@ function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: string; task
           </h2>
           {wait && (
             <div className="it-waitline" data-testid="items-page-wait">
-              {t("items.waitsOn", { what: wait })}
+              {d.status === "running" ? wait : t("items.waitsOn", { what: wait })}
             </div>
           )}
           {d.status === "blocked" && (
