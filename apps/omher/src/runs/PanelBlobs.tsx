@@ -2,11 +2,12 @@
 // content, never over it. This component only measures the room, follows the run's nodes and draws. It shows only
 // when the free height under the content reaches SHOW_MIN, and does no work while the window is hidden, while the
 // scene is scrolled or folded out of view, or while the scene has nothing to move: one animation frame loop at most,
-// a timer for the next idle gesture, or nothing. With reduced motion it draws one still scene. Nothing is sent,
-// read or written: the run comes from the panel, the colours from the app's tokens.
+// a timer for the next idle gesture, or nothing. With reduced motion it draws one still scene; reduced motion turned on
+// or off, or a screen of another pixel density, is followed while it shows. Nothing is sent, read or written: the run
+// comes from the panel, the colours from the app's tokens.
 import { useEffect, useMemo, useRef } from "react";
 import type { AgentRun } from "../lib/runs";
-import { actsOf, hash, sceneHeight, sceneNodes, seeded, step, tierOf, type Scene } from "./blobScene";
+import { actsOf, hash, sceneHeight, sceneNodes, seeded, step, tierOf, type Scene, type Tier } from "./blobScene";
 import { drawScene, readColours } from "./blobDraw";
 import { reducedMotion } from "./format";
 
@@ -32,10 +33,10 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
     const content = el?.closest<HTMLElement>(".pn-body");
     const ctx = cv?.getContext("2d");
     if (!el || !cv || !aura || !scroll || !content || !ctx) return;
-    const still = reducedMotion();
+    let still = reducedMotion();
     const rand = seeded(hash(run.id));
     let scene: Scene | null = null;
-    let room = { w: 0, free: 0, h: -1 };
+    let room = { w: 0, free: 0, h: -1, tier: "none" as Tier };
     let colours = readColours(el);
     let dpr = 1;
     let raf = 0;
@@ -57,6 +58,12 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       if (timer) clearTimeout(timer);
       raf = 0;
       timer = undefined;
+    };
+    // stopped from outside (hidden window, out of view): the next step back counts no time from before
+    const park = () => {
+      halt();
+      last = 0;
+      mark("loop", "off");
     };
     // the aura: a CSS layer whose strength, size and place change only when the scene's do (its pulse is CSS)
     const glowAt: Record<string, string> = {};
@@ -104,11 +111,12 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
         mark("loop", "timer");
       }
     };
+    const input = () => ({ nodes: nodesRef.current, w: room.w, free: room.free, still });
     const frame = (now: number) => {
       raf = 0;
       const dt = last ? now - last : 0;
       last = now;
-      scene = step(scene, { nodes: nodesRef.current, w: room.w, free: room.free, still }, dt, rand);
+      scene = step(scene, input(), dt, rand);
       paint(now);
       schedule();
     };
@@ -120,44 +128,68 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       raf = requestAnimationFrame(frame);
     };
 
-    const measure = () => {
+    const measure = (force = false) => {
       const w = scroll.clientWidth;
       // the scene is out of the flow (absolute), so the content's height is the content alone
       const free = scroll.clientHeight - content.offsetHeight;
-      const h = sceneHeight(free, w);
-      const tier = tierOf(free, w);
-      if (h !== room.h || w !== room.w) {
-        dpr = Math.min(2, window.devicePixelRatio || 1);
-        el.style.height = `${h}px`;
-        cv.width = Math.round(w * dpr);
-        cv.height = Math.round(h * dpr);
-      }
+      // the same threshold-with-hysteresis the scene uses, from the tier the room had
+      const tier = tierOf(free, w, room.tier);
+      const h = sceneHeight(free, w, tier);
       // the attribute hides the scene in the same frame the content grew, before the next step clears it
       mark("tier", tier);
-      if (room.w === w && room.free === free && room.h === h) return;
-      room = { w, free, h };
+      if (!force && room.w === w && room.free === free && room.h === h) return;
+      const resized = force || h !== room.h || w !== room.w;
+      room = { w, free, h, tier };
+      if (resized) {
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+        el.style.height = `${h}px`;
+        // a canvas given a new size is cleared at once: step (no time passes) and draw it again now, in this same
+        // frame, so a resize never shows a blank scene
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+        if (scene) {
+          scene = step(scene, input(), 0, rand);
+          paint();
+        }
+      }
       kick.current();
     };
     measure();
-    const ro = new ResizeObserver(measure);
+    const ro = new ResizeObserver(() => measure());
     ro.observe(scroll);
     ro.observe(content);
     const io = new IntersectionObserver((es) => {
       inView = es.some((e) => e.isIntersecting);
       if (inView) kick.current();
-      else halt();
+      else park();
     });
     io.observe(el);
     const onVis = () => {
       shown = document.visibilityState !== "hidden";
       if (shown) kick.current();
-      else {
-        halt();
-        last = 0;
-        mark("loop", "off");
-      }
+      else park();
     };
     document.addEventListener("visibilitychange", onVis);
+    // reduced motion turned on or off while the scene shows: the scene is laid out again, still or moving
+    const motion = typeof window.matchMedia === "function" ? window.matchMedia("(prefers-reduced-motion: reduce)") : null;
+    const onMotion = () => {
+      still = !!motion?.matches;
+      kick.current();
+    };
+    motion?.addEventListener("change", onMotion);
+    // the window moved to a screen of another pixel density: the canvas is sized again. The query is for the density
+    // it has now, so it is made again after each change.
+    let density: MediaQueryList | null = null;
+    const onDensity = () => {
+      measure(true);
+      watchDensity();
+    };
+    const watchDensity = () => {
+      density?.removeEventListener("change", onDensity);
+      density = typeof window.matchMedia === "function" ? window.matchMedia(`(resolution: ${window.devicePixelRatio || 1}dppx)`) : null;
+      density?.addEventListener("change", onDensity);
+    };
+    watchDensity();
     // the theme and the colour set live on <html>: a change repaints in the new tokens
     const mo = new MutationObserver(() => {
       colours = readColours(el);
@@ -172,6 +204,8 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       io.disconnect();
       mo.disconnect();
       document.removeEventListener("visibilitychange", onVis);
+      motion?.removeEventListener("change", onMotion);
+      density?.removeEventListener("change", onDensity);
     };
   }, [run.id]);
 

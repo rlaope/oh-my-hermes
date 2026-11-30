@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
-import type { RunNode } from "../lib/runs";
+import type { RunAttempt, RunNode } from "../lib/runs";
 import {
   actsOf,
   ASSIST_MS,
+  NOTICE_MS,
   RUN_STRIDE,
   AURA_MIN,
   DIZZY_MS,
+  DOWN_MAX,
+  FALL_OUTCOMES,
+  HYST,
+  MAX_DT,
   FALLEN,
   GAP,
   MAX_BLOBS,
@@ -151,7 +156,8 @@ describe("states", () => {
     expect(s.wake).toBeGreaterThan(0);
     s = play(s, failed, DIZZY_MS, r);
     expect(poseOf(blob(s, "n:a")!)).toMatchObject({ eyes: "squeeze", mark: "sweat" });
-    expect(s.wake).toBeNull();
+    // then it lies until DOWN_MAX on a timer, no frames
+    expect(s.wake).toBeGreaterThan(0);
   });
 
   it("a dag retry (attempt 1 settles as retry, attempt 2 opens, the node stays running): it falls, then a helper comes and helps it up", () => {
@@ -248,6 +254,188 @@ describe("states", () => {
     play(null, input(many(3), { free: AURA_MIN - 1 }), 5000, r, (s) => (motes += s.particles.filter((p) => p.kind === "mote").length));
     expect(motes).toBe(0);
     expect(play(null, input([node("a", "waiting")]), 100, r).auraGoal).toBe(0);
+  });
+});
+
+/** Steps until `until` holds (or `ms` passes); returns the scene and the ms it took (-1: never). */
+function playUntil(s: Scene, inp: SceneInput, ms: number, r: () => number, until: (s: Scene) => boolean): [Scene, number] {
+  for (let t = 0; t < ms; t += 16) {
+    s = step(s, inp, 16, r);
+    if (until(s)) return [s, t + 16];
+  }
+  return [s, -1];
+}
+/** The longest a fallen blob can lie: DOWN_MAX, or, when a helper set off just before it, that help to the lift
+ *  (the notice, a run of at most about 2.3s, the push before the lift). */
+const DOWN_BOUND = DOWN_MAX + NOTICE_MS + 2300 + 400;
+/** A blob's longest unbroken stretch lying down, ms, over a run of the scene. */
+function longestDown(s: Scene, inputs: (t: number) => SceneInput, ms: number, r: () => number): number {
+  const since = new Map<string, number>();
+  let worst = 0;
+  for (let t = 0; t < ms; t += 16) {
+    s = step(s, inputs(t), 16, r);
+    const down = new Set(s.blobs.filter((b) => b.act === "down").map((b) => b.key));
+    for (const k of down) if (!since.has(k)) since.set(k, t);
+    for (const [k, t0] of since) {
+      if (!down.has(k)) since.delete(k);
+      else worst = Math.max(worst, t - t0);
+    }
+  }
+  return worst;
+}
+
+describe("no blob lies there for good", () => {
+  const fell = (nodes: SceneNode[], r: () => number) => {
+    let s = play(null, input([node("a", "running"), ...nodes.slice(1)]), 1000, r);
+    s = play(s, input(nodes), TRIP_MS + 100, r);
+    expect(blob(s, "n:a")!.act).toBe("down");
+    return s;
+  };
+
+  it("a fall then its node cancelled: it gets up and goes, and nothing is scheduled after", () => {
+    const r = seeded(40);
+    let s = fell([node("a", "failed", { falls: 1 })], r);
+    const cancelled = input([node("a", "cancelled", { falls: 1 })]);
+    const seen = new Set<string>();
+    [s] = playUntil(s, cancelled, 8000, r, (x) => (x.blobs.forEach((b) => seen.add(`${b.key}:${b.act}`)), !blob(x, "n:a")));
+    expect(seen.has("n:a:rise") && seen.has("n:a:leave")).toBe(true);
+    expect(blob(s, "n:a")).toBeUndefined();
+    s = play(s, cancelled, 8000, r);
+    expect(s.wake).not.toBe(0);
+  });
+
+  it("a fall then its node sent back to wait with no rerun: it gets up by itself by DOWN_MAX and stands waiting", () => {
+    const r = seeded(41);
+    let s = fell([node("a", "running", { attempts: 1, falls: 1 })].map((n) => ({ ...n, state: "waiting" as const })), r);
+    const waiting = input([node("a", "waiting", { attempts: 1, falls: 1 })]);
+    let took: number;
+    [s, took] = playUntil(s, waiting, DOWN_MAX + 2000, r, (x) => blob(x, "n:a")!.act === "rise");
+    expect(took).toBeGreaterThan(0);
+    s = play(s, waiting, 2000, r);
+    expect(blob(s, "n:a")!.act).toBe("pause");
+    expect(s.wake).toBeNull();
+    // and when it does run again, it walks
+    s = play(s, input([node("a", "running", { attempts: 2, falls: 1 })]), 3000, r);
+    expect(["walk", "pause"]).toContain(blob(s, "n:a")!.act);
+  });
+
+  it("a node failed for good: down, up by itself after DOWN_MAX, then it sits sadly and nothing moves", () => {
+    const r = seeded(42);
+    let s = fell([node("a", "failed", { falls: 1 })], r);
+    s = play(s, input([node("a", "failed", { falls: 1 })]), DOWN_MAX + 1500, r);
+    const b = blob(s, "n:a")!;
+    expect(b.act).toBe("mope");
+    expect(poseOf(b)).toMatchObject({ eyes: "sad", mouth: "frown" });
+    expect(s.wake).toBeNull();
+    // seen failed on first sight (laid out): the same way out
+    let t = step(null, input([node("z", "failed", { falls: 1 })], { free: 300 }), 0, r);
+    expect(t.wake).toBeGreaterThan(0);
+    t = play(t, input([node("z", "failed", { falls: 1 })], { free: 300 }), DOWN_MAX + 1500, r);
+    expect(blob(t, "n:z")!.act).toBe("mope");
+  });
+
+  it("a helper that lets go (its own node fell on the way) leaves the fallen one a way out", () => {
+    const r = seeded(43);
+    let s = fell([node("a", "failed", { falls: 1 }), node("b", "running")], r);
+    const again = input([node("a", "running", { attempts: 2, falls: 1 }), node("b", "running")]);
+    [s] = playUntil(s, again, 3000, r, (x) => blob(x, "n:b")?.act === "assist");
+    // the helper's node fails mid-run
+    const both = input([node("a", "running", { attempts: 2, falls: 1 }), node("b", "failed", { falls: 1 })]);
+    s = play(s, both, 200, r);
+    expect(blob(s, "n:a")!.aid).not.toBe("n:b");
+    const worst = longestDown(s, () => both, 20_000, r);
+    expect(worst).toBeLessThanOrEqual(DOWN_BOUND);
+  });
+
+  it("whatever the nodes do, no blob lies down longer than DOWN_MAX, or the help already on its way", () => {
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const r = seeded(100 + seed);
+      const pick = seeded(200 + seed);
+      const states: SceneNode["state"][] = ["running", "running", "failed", "done", "waiting", "parked", "cancelled", "blocked"];
+      const nodes = ["a", "b", "c"].map((id) => node(id, "running"));
+      let next = 0;
+      const inputs = (t: number) => {
+        if (t >= next) {
+          next = t + 1500 + pick() * 4000;
+          const n = nodes[Math.floor(pick() * nodes.length)];
+          const st = states[Math.floor(pick() * states.length)];
+          n.state = st;
+          if (st === "failed" || st === "blocked" || (st === "waiting" && pick() < 0.5)) n.falls += 1;
+          if (st === "running") n.attempts += 1;
+        }
+        return input(nodes.map((n) => ({ ...n })));
+      };
+      const s = step(null, inputs(0), 0, r);
+      expect(longestDown(s, inputs, 90_000, r), `seed ${seed}`).toBeLessThanOrEqual(DOWN_BOUND);
+    }
+  });
+});
+
+describe("real outcomes", () => {
+  const rn = (state: RunNode["state"], attempts: RunAttempt[]): RunNode => ({ id: "p", label: "p", deps: [], layer: 0, state, attempts });
+  it("the falls are the outcomes the run adapters turn into a failed, blocked or retried node, and nothing else", () => {
+    for (const o of ["retry", "failed", "blocked", "error", "timeout", "stalled", "no result"]) expect(FALL_OUTCOMES.has(o), o).toBe(true);
+    for (const o of ["parked", "cancelled", "interrupted", "stopped", "accepted", "completed", "open", "running"]) expect(FALL_OUTCOMES.has(o), o).toBe(false);
+  });
+  it("a dag node going from running to parked sits; it never trips", () => {
+    const r = seeded(44);
+    const running = sceneNodes([rn("running", [{ n: 1, outcome: "open" }])]);
+    const parked = sceneNodes([rn("parked", [{ n: 1, outcome: "parked" }])]);
+    expect(parked[0].falls).toBe(0);
+    let s = play(null, input(running), 1500, r);
+    let tripped = false;
+    s = play(s, input(parked), 10_000, r, (x) => (tripped ||= x.blobs.some((b) => b.act === "trip" || b.act === "down")));
+    expect(tripped).toBe(false);
+    expect(blob(s, "n:p")!.act).toBe("sit");
+  });
+});
+
+describe("robustness", () => {
+  it("a time jump moves the scene by at most MAX_DT and leaves nothing broken", () => {
+    const r = seeded(45);
+    let s = play(null, input([node("a", "running"), node("b", "failed", { falls: 1 })]), 1000, r);
+    const t0 = s.t;
+    s = step(s, input([node("a", "running"), node("b", "failed", { falls: 1 })]), 1e12, r);
+    expect(s.t - t0).toBe(MAX_DT);
+    for (const b of s.blobs) {
+      expect(Number.isFinite(b.x) && Number.isFinite(b.size)).toBe(true);
+      expect(b.x).toBeGreaterThan(-3 * b.size);
+      expect(b.x).toBeLessThan(440 + 3 * b.size);
+    }
+    for (const p of s.particles) expect(Number.isFinite(p.x) && Number.isFinite(p.y)).toBe(true);
+    // a negative or broken dt moves nothing
+    const u = step(s, input([node("a", "running"), node("b", "failed", { falls: 1 })]), Number.NaN, r);
+    expect(u.t).toBe(s.t);
+  });
+
+  it("a node that disappears from the run: its blob goes, a fallen one getting up first", () => {
+    const r = seeded(46);
+    let s = play(null, input([node("a", "running"), node("b", "running")]), 1000, r);
+    s = play(s, input([node("a", "failed", { falls: 1 }), node("b", "running")]), TRIP_MS + 100, r);
+    const seen = new Set<string>();
+    [s] = playUntil(s, input([node("b", "running")]), 8000, r, (x) => (x.blobs.forEach((b) => seen.add(`${b.key}:${b.act}`)), !blob(x, "n:a")));
+    expect(seen.has("n:a:rise")).toBe(true);
+    expect(blob(s, "n:a")).toBeUndefined();
+  });
+
+  it("a room hovering about a threshold does not flicker the scene or the aura", () => {
+    for (const [lo, hi] of [
+      [195, 204],
+      [335, 344],
+    ]) {
+      const r = seeded(47);
+      let s = step(null, input([node("a", "running")], { free: hi }), 0, r);
+      let flips = 0;
+      let last = s.tier;
+      for (let i = 0; i < 300; i++) {
+        const free = lo + ((i * 7) % (hi - lo + 1));
+        s = step(s, input([node("a", "running")], { free }), 16, r);
+        if (s.tier !== last) flips++;
+        last = s.tier;
+      }
+      expect(flips, `${lo}-${hi}`).toBeLessThanOrEqual(1);
+      expect(HYST).toBeGreaterThan(hi - lo - 1);
+    }
   });
 });
 
@@ -363,6 +551,14 @@ describe("caps", () => {
       blobs = Math.max(blobs, x.blobs.length);
       parts = Math.max(parts, x.particles.length);
     });
+    // six running nodes cancelled at once: they leave, and nothing new comes in until they are out
+    const six = Array.from({ length: 6 }, (_, i) => node(`c${i}`, "running"));
+    let t = play(null, input(six), 3000, r);
+    t = play(t, input(six.map((n) => ({ ...n, state: "cancelled" as const }))), 10_000, r, (x) => (blobs = Math.max(blobs, x.blobs.length)));
+    // and six that fall with nobody free: no helper squeezes in past the cap
+    let u = play(null, input(six), 3000, r);
+    u = play(u, input(six.map((n) => ({ ...n, state: "failed" as const, falls: 1 }))), 2000, r, (x) => (blobs = Math.max(blobs, x.blobs.length)));
+    play(u, input(six.map((n) => ({ ...n, attempts: 2, falls: 1 }))), 15_000, r, (x) => (blobs = Math.max(blobs, x.blobs.length)));
     expect(blobs).toBeLessThanOrEqual(MAX_BLOBS);
     expect(motes).toBeLessThanOrEqual(MAX_MOTES);
     expect(parts).toBeLessThanOrEqual(MAX_PARTICLES);

@@ -271,6 +271,17 @@ function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, 
         ctx.stroke();
         break;
       }
+      case "sad": {
+        // small eyes a little low, under brows raised toward the middle
+        ctx.beginPath();
+        ctx.ellipse(ex, ey + ry * 0.25, rx * 0.85, ry * 0.8, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.lineWidth = Math.max(1, W * 0.04);
+        begin(ctx, ex + side * rx * 1.1, ey - ry * 0.95);
+        ctx.lineTo(ex - side * rx * 1.0, ey - ry * 1.55);
+        ctx.stroke();
+        break;
+      }
       case "sleepy":
         ctx.beginPath();
         ctx.ellipse(ex, ey + ry * 0.2, rx, ry * 0.55, 0, 0, Math.PI);
@@ -313,6 +324,12 @@ function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, 
       ctx.beginPath();
       ctx.ellipse(mx, my + W * 0.01, W * 0.065, W * 0.09, 0, 0, Math.PI * 2);
       ctx.fill();
+      break;
+    case "frown":
+      ctx.lineWidth = Math.max(1.1, W * 0.045);
+      begin(ctx, mx - W * 0.06, my + W * 0.035);
+      ctx.quadraticCurveTo(mx, my - W * 0.035, mx + W * 0.06, my + W * 0.035);
+      ctx.stroke();
       break;
     case "o":
       ctx.beginPath();

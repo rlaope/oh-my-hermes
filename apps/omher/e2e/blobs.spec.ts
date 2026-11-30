@@ -203,3 +203,104 @@ test("a node fails (it trips and lies there), is retried (another blob helps it 
   await expect(scene(page)).toHaveAttribute("data-acts", /blush:n:write/);
   await expect(scene(page)).toHaveAttribute("data-acts", /rest:n:write/, { timeout: 6000 });
 });
+
+/** The canvas's painted pixels, read at the moment a resize is observed (after the scene's own observer). */
+const paintedOnResize = (page: Page) =>
+  page.evaluate(() => {
+    const cv = document.querySelector<HTMLCanvasElement>('[data-testid="panel-blobs"] canvas')!;
+    const seen: number[] = [];
+    (window as unknown as { __painted: number[] }).__painted = seen;
+    new ResizeObserver(() => {
+      const d = cv.getContext("2d")!.getImageData(0, 0, cv.width, cv.height).data;
+      let n = 0;
+      for (let i = 3; i < d.length; i += 4) if (d[i]) n++;
+      seen.push(n);
+    }).observe(cv.closest(".pn-scroll")!);
+  });
+const canvasNow = (page: Page) => page.evaluate(() => document.querySelector<HTMLCanvasElement>('[data-testid="panel-blobs"] canvas')!.toDataURL());
+
+test("out of view: the loop stops and nothing is drawn; back in view it starts again", async ({ page }) => {
+  await setPlan([["a", "running"], ["b", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+  // the panel moved off the window (as a scroll or a slide would): the scene is not in view
+  await page.evaluate(() => (document.querySelector<HTMLElement>('[data-testid="details-panel"]')!.style.transform = "translateY(2000px)"));
+  await expect(scene(page)).toHaveAttribute("data-loop", "off");
+  const a = await canvasNow(page);
+  await page.waitForTimeout(1200);
+  expect(await canvasNow(page)).toBe(a);
+  await page.evaluate(() => (document.querySelector<HTMLElement>('[data-testid="details-panel"]')!.style.transform = ""));
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+});
+
+test("no scene in the maximised panel (the full view); it comes back when the panel is restored", async ({ page }) => {
+  await setPlan([["a", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveCount(1);
+  await page.getByTestId("graph-expand").click();
+  await expect(page.getByTestId("graph-expand")).toHaveAttribute("aria-pressed", "true");
+  await expect(scene(page)).toHaveCount(0);
+  await page.getByTestId("graph-expand").click();
+  await expect(scene(page)).toHaveAttribute("data-tier", /aura|blobs/);
+});
+
+test("a window resize keeps the scene: the same blobs, and the canvas never blank at the moment it resizes", async ({ page }) => {
+  await setPlan([["a", "running"], ["b", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-blobs", "2");
+  await paintedOnResize(page);
+  for (const [w, h] of [
+    [1280, 780],
+    [1360, 800],
+    [1280, 820],
+  ]) {
+    await page.setViewportSize({ width: w, height: h });
+    await page.waitForTimeout(250);
+  }
+  const painted = await page.evaluate(() => (window as unknown as { __painted: number[] }).__painted);
+  expect(painted.length).toBeGreaterThan(1);
+  for (const n of painted) expect(n, JSON.stringify(painted)).toBeGreaterThan(0);
+  await expect(scene(page)).toHaveAttribute("data-blobs", "2");
+  await expect(scene(page)).toHaveAttribute("data-acts", /n:a/);
+});
+
+test("a stored look from before the switch (no blobs field) means on", async ({ page }) => {
+  await page.addInitScript(() => localStorage.setItem("omher.look", JSON.stringify({ palette: "ocean", bubbles: "soft", text: "small" })));
+  await setPlan([["a", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-tier", /aura|blobs/);
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "true");
+});
+
+test("turning the switch off while the scene shows stops it at once, with no reload", async ({ page }) => {
+  await setPlan([["a", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+  await page.evaluate(() => ((window as unknown as { __loaded: boolean }).__loaded = true));
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  await page.getByTestId("look-blobs").click();
+  await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "false");
+  await expect(scene(page)).toHaveCount(0);
+  await page.getByRole("button", { name: "Close settings" }).click();
+  await expect(page.locator(`[data-testid="run-graph-box"][data-run="${BLOB_RUN}"]`)).toBeVisible();
+  await expect(scene(page)).toHaveCount(0);
+  // the same page all along
+  expect(await page.evaluate(() => (window as unknown as { __loaded?: boolean }).__loaded)).toBe(true);
+});
+
+test("reduced motion turned on while the scene moves: it stands still at once", async ({ page }) => {
+  await setPlan([["a", "running"], ["b", "failed"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(scene(page)).toHaveAttribute("data-loop", "off");
+  await expect(scene(page)).toHaveAttribute("data-acts", /down:n:b/);
+  const a = await canvasNow(page);
+  await page.waitForTimeout(1000);
+  expect(await canvasNow(page)).toBe(a);
+  await page.emulateMedia({ reducedMotion: "no-preference" });
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+});

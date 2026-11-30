@@ -177,7 +177,8 @@ export interface DagRecord {
   updated_at?: number;
 }
 
-const OUTCOME_STATE: Record<string, NodeState> = {
+/** A dag attempt's settled outcome -> the node's state (the bridge's `_OUTCOME_STATE` is the same table). */
+export const OUTCOME_STATE: Record<string, NodeState> = {
   accepted: "done",
   failed: "failed",
   blocked: "blocked",
@@ -352,7 +353,8 @@ export interface Delegation {
   }[];
 }
 
-const TASK_STATE: Record<string, NodeState> = {
+/** A delegate task's status (its one attempt's outcome) -> the node's state (the bridge's `_TASK_STATE`). */
+export const TASK_STATE: Record<string, NodeState> = {
   running: "running",
   completed: "done",
   failed: "failed",

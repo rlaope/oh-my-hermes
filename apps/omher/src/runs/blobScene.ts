@@ -16,7 +16,7 @@
 //                             (capped at AURA_LEVELS)
 // Nothing here is invented: a blob without a node is only the idle one, or a helper that comes for a retry when no
 // other blob is free to.
-import type { NodeState, RunNode } from "../lib/runs";
+import { OUTCOME_STATE, TASK_STATE, type NodeState, type RunNode } from "../lib/runs";
 
 /** Free height (px) under the panel's content from which the scene shows: GAP of clear room under the content plus
  *  the 136px the tallest beat needs (a helper's "!" over a hop, or a heart rising from a blush, over a 30px blob). */
@@ -54,9 +54,18 @@ const apart = (i: number, j: number) => Math.hypot(...MEAN[i].map((v, k) => v - 
 export const auraOf = (running: number) => (running <= 0 ? 0 : 0.4 + (0.6 * (Math.min(running, AURA_LEVELS) - 1)) / (AURA_LEVELS - 1));
 
 export type Tier = "none" | "blobs" | "aura";
-export const tierOf = (free: number, w = Infinity): Tier => (w < MIN_W || free < SHOW_MIN ? "none" : free >= AURA_MIN ? "aura" : "blobs");
+/** Once shown, the scene (and the aura) stay until the room is this much under their threshold, so a room that
+ *  hovers about a threshold does not make them flicker. */
+export const HYST = 10;
+/** The tier for a free height, given the tier the room had: it takes SHOW_MIN (AURA_MIN) to come, and the room has to
+ *  fall HYST under it to go. */
+export function tierOf(free: number, w = Infinity, prev: Tier = "none"): Tier {
+  if (w < MIN_W) return "none";
+  if (free < (prev === "none" ? SHOW_MIN : SHOW_MIN - HYST)) return "none";
+  return free >= (prev === "aura" ? AURA_MIN - HYST : AURA_MIN) ? "aura" : "blobs";
+}
 /** The scene's own height for a free height: 0 when it does not show. */
-export const sceneHeight = (free: number, w = Infinity) => (tierOf(free, w) === "none" ? 0 : Math.min(MAX_H, Math.floor(free - GAP)));
+export const sceneHeight = (free: number, w = Infinity, tier: Tier = tierOf(free, w)) => (tier === "none" ? 0 : Math.min(MAX_H, Math.floor(free - GAP)));
 /** How large the blobs are for the room: 1 (28-32px) at SHOW_MIN, growing to 1.5 (42-48px) from 520px of free height. */
 export const scaleOf = (free: number) => Math.min(1.5, Math.max(1, 1 + (free - SHOW_MIN) / 640));
 
@@ -72,13 +81,25 @@ export interface SceneNode {
   ended?: number;
 }
 
-const ACCEPTED = new Set(["accepted", "completed", "done", "ok", "success", "succeeded"]);
+/** The settled outcomes that are a fall: those the run adapters (lib/runs.ts) turn into a failed or blocked node, or
+ *  into one sent back to wait for a retry. A dag's `failed`, `blocked` and `retry`; a delegate task's `failed`,
+ *  `error`, `timeout` and `stalled`; and the bridge's `no result`, a CLI sub-run it marks failed. Never `parked`,
+ *  `cancelled`, `interrupted` or `stopped`: those are not falls. */
+export const FALL_OUTCOMES: ReadonlySet<string> = new Set([
+  ...Object.entries(OUTCOME_STATE)
+    .filter(([, st]) => st === "failed" || st === "blocked" || st === "waiting")
+    .map(([o]) => o),
+  ...Object.entries(TASK_STATE)
+    .filter(([, st]) => st === "failed" || st === "blocked")
+    .map(([o]) => o),
+  "no result",
+]);
 export function sceneNodes(nodes: RunNode[]): SceneNode[] {
   return nodes.map((n) => ({
     id: n.id,
     state: n.state,
     attempts: n.attempts.length,
-    falls: n.attempts.filter((a) => a.outcome !== "open" && !ACCEPTED.has(a.outcome)).length,
+    falls: n.attempts.filter((a) => FALL_OUTCOMES.has(a.outcome)).length,
     ...(n.repairOf ? { repairOf: n.repairOf } : {}),
     ...(n.ended !== undefined ? { ended: n.ended } : {}),
   }));
@@ -108,7 +129,8 @@ export type Act =
   | "rest" // resting (finished, or idle)
   | "yawn"
   | "look" // looking around
-  | "sit"; // parked
+  | "sit" // parked
+  | "mope"; // its node failed and nothing came for it: got up by itself, sits sadly
 export type Role = "worker" | "rest" | "helper";
 
 export interface Blob {
@@ -215,6 +237,11 @@ export const RISE_MS = 900;
 const RISE_UP = 600;
 /** A fallen blob's eyes are X for this long, then squeezed shut with a sweat drop. */
 export const DIZZY_MS = 1400;
+/** A fallen blob no help has reached by then gets up by itself: no blob lies there for good. */
+export const DOWN_MAX = 9000;
+/** The most time one step moves the scene, whatever the caller passes (a laptop waking, a stalled tab): longer than
+ *  any wait the scene sets, so a timer that woke it still fires. */
+export const MAX_DT = 12_000;
 export const BLUSH_MS = 2600;
 export const YAWN_MS = 1700;
 export const LOOK_MS = 1500;
@@ -333,6 +360,8 @@ function wanted(nodes: SceneNode[], keep: Set<string>, has: Set<string> = new Se
   for (const n of [...nodes].filter((n) => FAILED(n.state) && !repaired(n)).sort(byEnd)) out.push({ node: n, kind: "fallen" });
   // a node whose blob is down or being helped up stays until that is over, whatever its state says meanwhile
   for (const n of nodes) if (!out.some((w) => w.node === n) && keep.has(keyOf(n.id))) out.push({ node: n, kind: "retrying" });
+  // and a node sent back to wait after a fall keeps its blob, standing, until it runs again
+  for (const n of nodes) if (!out.some((w) => w.node === n) && n.state === "waiting" && n.falls > 0 && has.has(keyOf(n.id))) out.push({ node: n, kind: "retrying" });
   for (const n of nodes) if (n.state === "parked") out.push({ node: n, kind: "parked" });
   const done = nodes.filter((n) => n.state === "done" || (FAILED(n.state) && repaired(n))).sort(byEnd);
   for (const n of done.slice(0, MAX_RESTING)) if (!out.some((w) => w.node === n)) out.push({ node: n, kind: "rest" });
@@ -380,7 +409,12 @@ function standing(want: Want, x: number, r: Rand, still: boolean, scale: number)
     b.wait = still ? Infinity : between(r, 150, 900);
     return b;
   }
-  if (want.kind === "fallen") return newBlob(keyOf(n.id), n.id, "worker", "down", x, r, scale);
+  if (want.kind === "fallen") {
+    // it lies there; in a moving scene its timer runs from now (the X beat, then up by itself at DOWN_MAX)
+    const b = newBlob(keyOf(n.id), n.id, "worker", "down", x, r, scale);
+    b.wait = still ? Infinity : DIZZY_MS;
+    return b;
+  }
   if (want.kind === "parked") return newBlob(keyOf(n.id), n.id, "worker", "sit", x, r, scale);
   if (want.kind === "retrying") return newBlob(keyOf(n.id), n.id, "worker", "pause", x, r, scale);
   const b = newBlob(keyOf(n.id), n.id, "rest", "rest", x, r, scale);
@@ -396,11 +430,10 @@ function idleBlob(x: number, r: Rand, still: boolean, scale: number): Blob {
 }
 
 /** The scene laid out from the nodes alone: where a scene starts, and the whole of a still one. */
-function placed(input: SceneInput, rand: Rand, prev: Scene | null): Scene {
+function placed(input: SceneInput, rand: Rand, prev: Scene | null, tier: Tier): Scene {
   // a still scene takes nothing from the random source: it is the same scene every time it is laid out
   const r: Rand = input.still ? () => 0.5 : rand;
-  const tier = tierOf(input.free, input.w);
-  const h = sceneHeight(input.free, input.w);
+  const h = sceneHeight(input.free, input.w, tier);
   const want = wanted(input.nodes, new Set());
   const n = Math.max(1, want.length);
   const scale = scaleOf(input.free);
@@ -500,16 +533,18 @@ function enterFrom(b: Blob, w: number, r: Rand, goal?: number) {
 
 /** One step of the scene. `dt` is the ms since the previous step (0 for the first). */
 export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand): Scene {
-  const tier = tierOf(input.free, input.w);
+  // whatever the caller passes, time moves forward by at most MAX_DT in one step
+  dt = Math.min(MAX_DT, Math.max(0, Number.isFinite(dt) ? dt : 0));
+  const tier = tierOf(input.free, input.w, prev?.tier ?? "none");
   if (tier === "none") return empty(input, prev);
   // a still scene is the nodes laid out; a scene that just got room (or just changed between still and moving)
   // starts from the nodes as they are, with no beats for what happened before it was on screen
-  if (input.still || !prev || prev.tier === "none" || prev.still) return placed(input, r, prev);
+  if (input.still || !prev || prev.tier === "none" || prev.still) return placed(input, r, prev, tier);
 
   const s: Scene = {
     ...prev,
     w: input.w,
-    h: sceneHeight(input.free, input.w),
+    h: sceneHeight(input.free, input.w, tier),
     tier,
     t: prev.t + dt,
     blobs: prev.blobs.map((b) => ({ ...b })),
@@ -546,7 +581,7 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     } else if (n.state === "parked" && b.act !== "down" && b.act !== "trip") {
       setAct(b, "sit");
       b.wait = Infinity;
-    } else if (n.state === "running" && (b.act === "sit" || b.act === "rest" || b.act === "pause")) {
+    } else if (n.state === "running" && (b.act === "sit" || b.act === "rest" || b.act === "pause" || b.act === "mope")) {
       b.role = "worker";
       b.happy = false;
       wander(b, s, r);
@@ -554,7 +589,11 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
   }
 
   // ---- who has a blob now
-  const keep = new Set(s.blobs.filter((b) => b.node && (b.act === "down" || b.act === "trip" || b.act === "rise" || b.aid)).map((b) => b.key));
+  // a fallen blob, or one being helped up, keeps its place whatever its node says meanwhile, unless its node was
+  // cancelled: then it gets up and goes
+  const keep = new Set(
+    s.blobs.filter((b) => b.node && nodes.get(b.node)?.state !== "cancelled" && (b.act === "down" || b.act === "trip" || b.act === "rise" || b.aid)).map((b) => b.key),
+  );
   const helpers = s.blobs.filter((b) => b.role === "helper").length;
   const want = wanted(input.nodes, keep, new Set(s.blobs.map((b) => b.key))).slice(0, MAX_BLOBS - helpers);
   const wantKeys = new Set(want.map((w) => keyOf(w.node.id)));
@@ -594,7 +633,7 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     blobs = byKey();
   }
   // nobody: one idle blob comes in to rest
-  if (!want.length && !s.blobs.some((b) => b.act !== "leave" && (b.role === "rest" || b.key === IDLE))) {
+  if (!want.length && s.blobs.length < MAX_BLOBS && !s.blobs.some((b) => b.act !== "leave" && (b.role === "rest" || b.key === IDLE))) {
     const b = newBlob(IDLE, null, "rest", "enter", 0, r, s.scale);
     enterFrom(b, s.w, r);
     spawn(s, b);
@@ -623,7 +662,8 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
       .sort((a, b) => Math.abs(a.x - d.x) - Math.abs(b.x - d.x))[0];
     let helper = fixer ?? near;
     if (!helper) {
-      if (s.blobs.filter((b) => b.act !== "leave").length >= MAX_BLOBS) continue;
+      // a helper waits for room too: blobs on their way out count until they are out
+      if (s.blobs.length >= MAX_BLOBS) continue;
       helper = newBlob(`h:${d.node}`, null, "helper", "enter", d.x < s.w / 2 ? -20 : s.w + 20, r, s.scale);
       enterFrom(helper, s.w, r, besideHead(helper, d, s.w));
       spawn(s, helper);
@@ -778,14 +818,23 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
     case "rise":
       if (b.at >= RISE_MS) {
         b.aid = null;
-        if (node?.state === "done") {
+        if (!node || node.state === "cancelled") leave(b, s.w);
+        else if (node.state === "done") {
           b.role = "rest";
           b.happy = true;
           setAct(b, "blush");
-        } else if (node?.state === "running") {
+        } else if (node.state === "running") {
           setAct(b, "pause");
           b.wait = between(r, 250, 600);
+        } else if (FAILED(node.state)) {
+          // failed, and nothing came for it: it sits there sadly until its node runs again
+          setAct(b, "mope");
+          b.wait = Infinity;
+        } else if (node.state === "parked") {
+          setAct(b, "sit");
+          b.wait = Infinity;
         } else {
+          // waiting for its retry: it stands and waits
           setAct(b, "pause");
           b.wait = Infinity;
         }
@@ -796,9 +845,21 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       if (b.at >= BLUSH_MS) (setAct(b, "rest"), (b.wait = between(r, 3000, 7000)));
       break;
     case "down":
-      if (b.wait <= 0) b.wait = Infinity;
+      // its node was cancelled or is gone: it gets up at once and goes
+      if (!b.aid && (!node || node.state === "cancelled")) {
+        setAct(b, "rise");
+        break;
+      }
+      if (b.wait > 0 && b.wait !== Infinity) break;
+      // help on its way: it waits for it (a helper that lets go clears this, and the timer comes back)
+      if (b.aid) b.wait = Infinity;
+      // the X beat, then it lies until DOWN_MAX, then it gets up by itself
+      else if (b.at < DIZZY_MS) b.wait = DIZZY_MS - b.at;
+      else if (b.at < DOWN_MAX) b.wait = DOWN_MAX - b.at;
+      else setAct(b, "rise");
       break;
     case "sit":
+    case "mope":
       break;
   }
 }
@@ -900,8 +961,8 @@ function wakeOf(s: Scene): number | null {
 }
 
 // ---------------------------------------------------------------------------------------------------------- poses
-export type Eyes = "open" | "shut" | "happy" | "squeeze" | "wide" | "sleepy" | "x";
-export type Mouth = "none" | "smile" | "yawn" | "o";
+export type Eyes = "open" | "shut" | "happy" | "squeeze" | "wide" | "sleepy" | "x" | "sad";
+export type Mouth = "none" | "smile" | "yawn" | "o" | "frown";
 export interface Pose {
   /** Lift off the ground, px. */
   lift: number;
@@ -1079,6 +1140,9 @@ export function poseOf(b: Blob, still = false): Pose {
     }
     case "sit":
       return { ...STAND, sx: 1.1, sy: 0.86, eyes: "sleepy" };
+    case "mope":
+      // slumped, worried brows, a small frown
+      return { ...STAND, sx: 1.12, sy: 0.82, eyes: "sad", mouth: "frown" };
   }
 }
 
