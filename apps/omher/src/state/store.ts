@@ -568,6 +568,8 @@ export interface Look {
   palette: Palette;
   bubbles: BubbleStyle;
   text: TextSize;
+  /** The Plans panel's blobs in the empty room under a short plan (runs/PanelBlobs.tsx). On unless turned off. */
+  blobs: boolean;
 }
 export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose"];
 export interface Ui {
@@ -782,7 +784,7 @@ const emptyChat = (): Chat => ({
   turnSeq: 0,
 });
 
-const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small" };
+const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true };
 
 function readLook(): Look {
   try {
@@ -792,6 +794,7 @@ function readLook(): Look {
       palette: PALETTES.includes(v.palette as Palette) ? (v.palette as Palette) : DEFAULT_LOOK.palette,
       bubbles: BUBBLE_STYLES.includes(v.bubbles as BubbleStyle) ? (v.bubbles as BubbleStyle) : "soft",
       text: v.text === "medium" || v.text === "large" ? v.text : "small",
+      blobs: v.blobs !== false,
     };
   } catch {
     return { ...DEFAULT_LOOK };

@@ -1,7 +1,9 @@
-// Settings > General > Appearance: theme, colour set, bubble style and text size, with a live preview.
+// Settings > General > Appearance: theme, colour set, bubble style, text size and the Plans panel's blobs, with a live
+// preview.
 // The choices only change how omher looks on this computer (saved in localStorage); nothing goes to Hermes.
 import { useStore, PALETTES, BUBBLE_STYLES, type BubbleStyle, type Palette, type TextSize, type Theme } from "../state/store";
 import { Seg } from "../chat/model/Seg";
+import { Toggle } from "../pages/kit";
 import { t, tx, type Key } from "../i18n";
 
 // OMH is the brand's own set and keeps its name in every language
@@ -113,6 +115,15 @@ export function Appearance() {
               onChange={(v) => s.setLook({ text: v as TextSize })}
               testId="text-seg"
             />
+          </div>
+        </div>
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("look.blobs")}</b>
+            <span>{t("look.blobsHint")}</span>
+          </div>
+          <div className="st-v">
+            <Toggle on={look.blobs} label={t("look.blobs")} onChange={(on) => s.setLook({ blobs: on })} testId="look-blobs" />
           </div>
         </div>
       </div>

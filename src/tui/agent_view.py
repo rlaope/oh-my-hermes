@@ -18,7 +18,13 @@ the person sends there goes to it, Esc or the list's `main` row goes back, and
 where Hermes refuses the read the agent's log opens in the pager instead. In a
 dag run Down gives the keys to the tree
 instead (`_tree_key`): its rows fold and unfold, and Enter, `x` and `s` act
-on the highlighted node's child as the list's keys do. The log is
+on the highlighted node's child as the list's keys do. The tree's top row is
+the run's own: `x` there (once a second `x` confirms) pauses the whole run and
+`r` resumes it (`_run_key_action`). A pause is the person's and is recorded
+before anything is interrupted (`plugin_bundle/omh/dag_pause.py`, the one
+write this module makes outside Hermes' gateway): the run's record names the
+children to stop, the TUI asks Hermes to interrupt exactly those with
+`subagent.interrupt`, and the parent's turn is stopped as Esc stops it. The log is
 read-only: `subagent.tail` is asked for the open agent while it runs, at most
 every `TAIL_POLL_SECONDS`, and no more once `TAIL_MISSES_BEFORE_STOP` answers
 in a row had no tail, until that agent sends a frame; nothing is sent to a
@@ -54,7 +60,7 @@ from .background import tool_call
 from .keys import BUTTON_LEFT, CHAR, DOWN, ENTER, ESCAPE, LEFT, RIGHT, UP, Key, Mouse, Paste, list_nav_step
 from .layout import Budget, agent_view_cap, is_tiny, max_height
 from ..plugin_bundle.omh.hud_text import compact_count, elapsed_text
-from .dag_tree import TreeState, bound_node, run_key, tree_lines
+from .dag_tree import RUN_KEY, TreeState, bound_node, run_key, tree_lines
 from .panels import (
     RUNNING_NODE_STATES, agent_view_count, agent_view_keep, dag_run_summary, graph_is_dag, panel_lines,
 )
@@ -74,6 +80,11 @@ from .transcript import (
     AGENT_CANCELLED, AGENT_FAILED, AGENT_FINISHED, AGENT_INTERRUPTED, NOTICE_WARN, STEER_QUEUED, STEER_REFUSED,
     AgentDoneBlock, NoticeBlock, SteerBlock, Transcript, as_text,
 )
+from .turn_ends import TURN_STOPPED
+
+# The prompt `r` sends once the run's record is resumed: the word the TUI already sends to go on with a run
+# (`App.AUTO_CONTINUE_TEXT`), as the person would type it.
+RESUME_PROMPT = "continue"
 
 # The list Down opens (the agent view's rows, `layout.agent_view_cap` of them; a longer roster scrolls), and one
 # agent's log in the pager.
@@ -89,6 +100,23 @@ TREE_HINTS = (
     TREE_HINT, "←/→ fold · ⏎ view · x interrupt · s steer · esc back", "←/→ fold · x interrupt · s steer · esc back",
     "←/→ fold · esc back",
 )
+# The run's own row (the tree's top one, `dag_tree.RUN_KEY`): its keys, longest first, while the run goes on and
+# while the person holds it.
+RUN_HINT = "↑↓ select · x pause run · r resume · esc back"
+RUN_HINTS = (RUN_HINT, "x pause run · r resume · esc back", "x pause run · esc back")
+RUN_PAUSED_HINT = "↑↓ select · r resume run · x interrupt its children again · esc back"
+RUN_PAUSED_HINTS = (RUN_PAUSED_HINT, "r resume run · x interrupt again · esc back", "r resume run · esc back")
+# What the info line says once `x` asked on the run's row, longest first.
+PAUSE_CONFIRMS = (
+    "x again pauses run {name}: interrupts its children and stops this turn · any other key cancels",
+    "x again pauses run {name} · any other key cancels", "x again pauses run {name}", "x again pauses",
+)
+PAUSE_AGAIN_CONFIRMS = (
+    "x again interrupts the children run {name} still has · any other key cancels",
+    "x again interrupts run {name}'s children", "x again interrupts",
+)
+# The info line's chip while the person holds the run and the tree does not have the keys, longest first.
+PAUSED_CHIPS = ("run paused · ↓ then r resumes", "run paused · ↓ r", "run paused")
 # The fewest rows a tree takes the keys in: its highlight between a count above and one below. Under it Down opens the
 # agent list in the view's rows, as it did before the tree.
 MIN_TREE_ROWS = 3
@@ -122,6 +150,34 @@ AGENT_STEER_LEFT_UNANSWERED_NOTICE = (
     "Its text is back in the composer and was not sent to this one."
 )
 AGENT_INTERRUPTED_NOTICE = "Interrupted {name}."
+# The same for a dag node's child whose stop the run recorded as the person's (`dag_pause.stop_node`).
+AGENT_NODE_STOPPED_NOTICE = "Interrupted {name}. Once it has stopped, r on the run row runs its node again."
+AGENT_STOP_UNRECORDED_NOTICE = (
+    "The run could not record that you stopped {name} ({reason}), so it will read its stop as a failure."
+)
+# A pause, said once every interrupt it asked for was answered (or at once with none to ask). `{asked}` says what
+# Hermes answered, never that a child has stopped: taking the request is all an answer says.
+RUN_PAUSED_NOTICE = (
+    "Paused dag run {name}: {asked}. Nothing more of it is handed out; r on the run row resumes it, and the "
+    "stopped nodes then run again."
+)
+RUN_PAUSED_KEPT = " A child Hermes did not interrupt keeps running; x on the run row asks again."
+RUN_NO_CHILD = "no child of it was running"
+RUN_NOT_PAUSED_NOTICE = "Run {name} was not paused: {say} Nothing was interrupted."
+RUN_RESUMED_NOTICE = "Resumed dag run {name}: {redo}.{stopping}"
+RUN_NOT_RESUMED_NOTICE = "Run {name} was not resumed: {say}"
+RUN_STILL_STOPPING = " {count} {children} not reported {its} stop yet; press r again once the tree shows {them} stopped."
+# After Esc stopped the parent's turn while children of an open run still run.
+CHILDREN_RUNNING_NOTICE = (
+    "{count} {children} of dag run {name} {keep} running. To pause them all: ↓ into the tree, ↑ to its top row "
+    "(the run row), x twice. A prompt you send goes on with the run."
+)
+# What the control answers with when there is no home or stored session to record under.
+NO_STORE_SAY = "There is no OMH home or stored session to record it under."
+# A pause with no live session: its children could not be asked to stop, so it is not recorded either.
+NO_SESSION_SAY = "There is no live Hermes session to interrupt its children through."
+# Why an interrupt a pause asked for was never answered: the gateway that held it is gone.
+INTERRUPT_LOST = "Hermes went away before it answered"
 AGENT_ALREADY_DONE_NOTICE = "{name} had already finished."
 AGENT_INTERRUPT_REFUSED_NOTICE = "Hermes did not interrupt {name}: {reason}."
 # A refused agent steer's row says what became of its text (`transcript.SteerBlock`'s outcome), with Hermes' reason
@@ -154,6 +210,50 @@ def _nearest_shown(state: TreeState, key: str, before: TreeState | None = None) 
     while key and key not in state.order:
         key = parents.get(key, "")
     return key or state.first
+
+
+def _no_store() -> dict[str, Any]:
+    return {"status": "refused", "reason": "no_store", "say": NO_STORE_SAY}
+
+
+def pause_dag_run(omh_home: str | None, hermes_home: str | None, session: str, run: str,
+                  also: Mapping[str, Sequence[str]]) -> Mapping[str, Any]:
+    """Record the person's pause of `run` (`dag_pause.pause_run`); refused with no home or session to record under,
+    so nothing is ever read or written in a home this TUI was not started on."""
+    from ..plugin_bundle.omh.dag_pause import pause_run
+
+    if not omh_home or not hermes_home or not session:
+        return _no_store()
+    return pause_run(omh_home, hermes_home, session, run, also=also)
+
+
+def stop_dag_node(omh_home: str | None, hermes_home: str | None, session: str, run: str, node: str,
+                  subagent_id: str) -> Mapping[str, Any]:
+    """Record that the person asked to stop one node's child (`dag_pause.stop_node`)."""
+    from ..plugin_bundle.omh.dag_pause import stop_node
+
+    if not omh_home or not hermes_home or not session:
+        return _no_store()
+    return stop_node(omh_home, hermes_home, session, run, node, subagent_id)
+
+
+def resume_dag_run(omh_home: str | None, hermes_home: str | None, session: str, run: str) -> Mapping[str, Any]:
+    """Record the person's resume of `run` (`dag_pause.resume_run`)."""
+    from ..plugin_bundle.omh.dag_pause import resume_run
+
+    if not omh_home or not hermes_home or not session:
+        return _no_store()
+    return resume_run(omh_home, hermes_home, session, run)
+
+
+def graph_run(graph: Mapping[str, Any]) -> str:
+    """The one dag-ulw run `graph` draws, by its id; "" when it draws none, or more than one."""
+    key = run_key(graph)
+    return key[2:] if key.startswith("d:") and " " not in key and ":" not in key[2:] else ""
+
+
+def _plural(count: int, one: str, many: str) -> str:
+    return one if count == 1 else many
 
 
 class AgentViewMixin:
@@ -304,7 +404,24 @@ class AgentViewMixin:
         armed = self.roster.agents.get(self.interrupt_armed or "")
         if armed is not None and agents.get(self.tree_selected or "") == armed.subagent_id:
             return tuple(form.format(name=armed.name) for form in INTERRUPT_CONFIRMS), self.theme.warn
+        graph = self._dag_graph() if self.tree_selected == RUN_KEY else None
+        if graph is not None and graph_run(graph):  # the run's own keys, where they act: one run, by its id
+            paused = graph.get("dag_paused") is True
+            if self.pause_armed is not None and self.pause_armed == run_key(graph):
+                forms = PAUSE_AGAIN_CONFIRMS if paused else PAUSE_CONFIRMS
+                return tuple(form.format(name=self._run_name(graph)) for form in forms), self.theme.warn
+            return (RUN_PAUSED_HINTS if paused else RUN_HINTS), self.theme.hint
         return TREE_HINTS, self.theme.hint
+
+    def _dag_graph(self) -> Mapping[str, Any] | None:
+        """The conversation's dag run as the HUD last read it, or None when its graph is not one."""
+        payload = self.hud.payload if self.hud is not None else None
+        if not isinstance(payload, Mapping) or payload.get("error") or not graph_is_dag(payload):
+            return None
+        return payload["delegation_graph"]
+
+    def _run_name(self, graph: Mapping[str, Any]) -> str:
+        return " ".join(as_text(graph.get("name")).split()) or graph_run(graph) or "dag"
 
     def _tree_key(self, event: Key | Paste) -> bool:
         """The dag tree's keys; True when the tree took the key, which it does with every key while it has them.
@@ -319,7 +436,10 @@ class AgentViewMixin:
         tree: leaving the log comes back to it), and `x` (once a second `x`
         confirms) and `s` interrupt and steer it as the agent list's keys
         do (`_agent_action`); on any other row they do nothing, so a key
-        has one meaning wherever the highlight is. Esc, `q` or Ctrl+C
+        has one meaning wherever the highlight is. The top row is the run's
+        own: `x` there asks, and a second `x` pauses the whole run, and `r`
+        resumes it (`_run_key_action`); a paused run's tree opens on that
+        row. Esc, `q` or Ctrl+C
         leaves, and so does an Alt chord in the legacy encoding, which is
         then read as it would have been (`_agent_list_key`); any other key
         does nothing. A fold is kept in `tree_folds` and wins over the
@@ -340,9 +460,14 @@ class AgentViewMixin:
         if self.tree_selected is None:
             if state is None or self.composer.text or self._menu_rows() or not self._tree_available():
                 return False
-            self.tree_selected = state.first
+            # No question outlives the keys leaving the tree: an `x` asked before does not confirm one asked now.
+            self.interrupt_armed = self.pause_armed = None
+            graph = self._dag_graph()
+            held = graph is not None and graph.get("dag_paused") is True and RUN_KEY in state.order
+            self.tree_selected = RUN_KEY if held else state.first  # a paused run opens on the row `r` resumes it from
             return True
         armed, self.interrupt_armed = self.interrupt_armed, None  # any key ends a question it did not answer
+        armed_run, self.pause_armed = self.pause_armed, None
         if state is None:  # no tree is drawn now (the run is over, or the graph left the HUD): the keys go back
             self.tree_selected = None
             return True
@@ -373,6 +498,8 @@ class AgentViewMixin:
         elif name == ENTER:
             if agent is not None:
                 self._open_agent(agent)
+        elif key == RUN_KEY and action in ("x", "r"):
+            self._run_key_action(action, armed_run)
         elif action in ("x", "s"):
             if agent is not None:
                 self._agent_action(action, agent, armed)
@@ -460,6 +587,12 @@ class AgentViewMixin:
                           and node.get("state") in RUNNING_NODE_STATES)
             gone = dag_run_summary(graph) or self._run_gone(graph)
             count = f"{running:,} agent{'' if running == 1 else 's'}" if running and not gone else ""
+            if graph.get("dag_paused") is True and not gone:
+                # The person holds the run: the line says so, and the keys that resume it, while the tree lacks them.
+                opens = self._tree_available() and not self.composer.text and not self._menu_rows()
+                held = next((form for form in (PAUSED_CHIPS if opens else PAUSED_CHIPS[-1:])
+                             if cell_width(form) <= room), "")
+                return (Span(held, self.theme.warn),) if held else ()
         else:
             count = self.roster.count_text()
         if not count and not graph_is_dag(payload):
@@ -592,18 +725,208 @@ class AgentViewMixin:
             self.interrupt_armed = subagent_id
 
     def _interrupt_agent(self, subagent_id: str, name: str) -> None:
+        """Ask Hermes to interrupt one agent. For a dag node's child the run records first that the person asked
+        (`_record_node_stop`), so its stop is not read as a failure; Hermes' answer says it took the request, or that
+        the agent had already finished, never that it has stopped."""
         if not self.sid:
             return
+        taken = AGENT_NODE_STOPPED_NOTICE if self._record_node_stop(subagent_id, name) else AGENT_INTERRUPTED_NOTICE
         self._request(
             "subagent.interrupt",
             {"session_id": self.sid, "subagent_id": subagent_id},
             lambda result: self.transcript.add_aside(NoticeBlock(
-                (AGENT_INTERRUPTED_NOTICE if result.get("found") is True else AGENT_ALREADY_DONE_NOTICE).format(name=name)
+                (taken if result.get("found") is True else AGENT_ALREADY_DONE_NOTICE).format(name=name)
             )),
             lambda error: self._agent_refused(
                 AGENT_INTERRUPT_REFUSED_NOTICE.format(name=name, reason=(as_text(error.get("message")) or "refused").rstrip("."))
             ),
         )
+
+    def _record_node_stop(self, subagent_id: str, name: str) -> bool:
+        """Record in the open dag run that the person asked to stop this child of one of its nodes; True when it is
+        recorded. An agent no node of the drawn run is bound to records nothing and says nothing; a child whose ask
+        could not be recorded is said, since the run will then read its stop as a failure."""
+        graph = self._dag_graph()
+        agent = self.roster.agents.get(subagent_id)
+        run = graph_run(graph) if graph is not None else ""
+        if graph is None or agent is None or not run or not agent.dag_node.startswith(f"d:{run}:"):
+            return False
+        node = agent.dag_node.rpartition(":")[2]
+        result = self.stop_dag_node(self.environ.get("OMH_HOME") or None, self.environ.get("HERMES_HOME") or None,
+                                    self.stored_id, run, node, subagent_id)
+        if as_text(result.get("status")) == "recorded":
+            return True
+        reason = (as_text(result.get("say")) or as_text(result.get("reason")) or "refused").rstrip(".")
+        self.transcript.add_aside(NoticeBlock(AGENT_STOP_UNRECORDED_NOTICE.format(name=name, reason=reason), NOTICE_WARN))
+        return False
+
+    # ── the run's own row: pause and resume ──
+
+    def _run_agents(self, graph: Mapping[str, Any], run: str) -> dict[str, list[str]]:
+        """The roster's agents of `run` that have not finished, by the node each is bound to: the children the
+        ledger may not hold yet (one still queued), which the pause names so their stop can be told from a failure.
+        Another run's agents and helpers beside the run are never in it."""
+        found: dict[str, list[str]] = {}
+        prefix = f"d:{run}:"
+        for agent in self.roster.agents.values():
+            if agent.status not in FINISHED_STATUSES and agent.dag_node.startswith(prefix):
+                found.setdefault(agent.dag_node[len(prefix):], []).append(agent.subagent_id)
+        return found
+
+    def _run_key_action(self, action: str, armed_run: str | None) -> None:
+        """`x` on the run's row asks, and a second `x` for the same run pauses it; `r` resumes it.
+
+        The question is the run's: one asked of a run the HUD has since replaced confirms nothing, and the `x`
+        that finds another run asks again.
+        """
+        graph = self._dag_graph()
+        run = graph_run(graph) if graph is not None else ""
+        if graph is None or not run:
+            return
+        if action == "r":
+            self._resume_run(graph, run)
+        elif armed_run == run_key(graph):
+            self._pause_run(graph, run)
+        else:
+            self.pause_armed = run_key(graph)
+
+    def _pause_run(self, graph: Mapping[str, Any], run: str) -> None:
+        """Pause `run`: record it, then interrupt the children the record names, then stop the parent's turn.
+
+        In that order. The record comes first (`dag_pause.pause_run`): it gates every hand-out and names who was
+        asked to stop, and when it cannot be written nothing is interrupted, since a child stopped with no record
+        would read as a failure and spend a repair. The children are the record's own list (this run's ledger
+        children and the roster's unfinished ones it was given), never another run's. Then the parent: a running turn
+        is stopped as Esc stops it; with none running Hermes is still told, so its own latch keeps a child's
+        completion from opening a turn until the person next sends something.
+        """
+        name = self._run_name(graph)
+        if not self.sid:
+            # Nothing could be asked to stop, so nothing is recorded: a recorded ask no interrupt follows would read
+            # a later stop of that child as the person's.
+            self.transcript.add_aside(NoticeBlock(RUN_NOT_PAUSED_NOTICE.format(name=name, say=NO_SESSION_SAY),
+                                                  NOTICE_WARN))
+            return
+        result = self.pause_dag_run(self.environ.get("OMH_HOME") or None, self.environ.get("HERMES_HOME") or None,
+                                    self.stored_id, run, self._run_agents(graph, run))
+        if as_text(result.get("status")) != "paused":
+            say = as_text(result.get("say")) or as_text(result.get("reason")) or "the record refused it."
+            self.transcript.add_aside(NoticeBlock(RUN_NOT_PAUSED_NOTICE.format(name=name, say=say), NOTICE_WARN))
+            return
+        listed = result.get("children")
+        children = [as_text(item.get("subagent_id")) for item in listed if isinstance(item, Mapping)] \
+            if isinstance(listed, list) else []
+        children = [child for child in dict.fromkeys(children) if child]
+        # The pause itself stops the parent's turn. `x` again on a run already paused only reaches the children it
+        # still has: a turn running then is one the person started since, and it is theirs.
+        if result.get("already") is not True and self._busy():
+            self._interrupt()
+        if not self._busy() and not self.interrupting:
+            # No turn runs (none did, or only a prompt not sent yet was stopped): Hermes is told all the same, so
+            # its latch keeps a child's completion from opening a turn.
+            self._note_turn(TURN_STOPPED)
+            self._request("session.interrupt", {"session_id": self.sid}, lambda result: None, lambda error: True)
+        tally = {"name": name, "left": len(children), "taken": 0, "gone": 0, "refused": []}
+        if not children:
+            self._say_paused(tally)
+            return
+        self.pause_tallies.append(tally)
+        for child in children:
+            self._ask_pause_interrupt(child, tally)
+
+    def _ask_pause_interrupt(self, subagent_id: str, tally: dict[str, Any]) -> None:
+        """One `subagent.interrupt` of a pause; its answer, refusal or silence is counted, and the last one says the
+        pause (`_say_paused`)."""
+
+        def counted(key: str, reason: str = "") -> None:
+            if tally["left"] <= 0:
+                return  # already said (`_pause_calls_lost`): a late answer changes nothing the person was told
+            if key == "refused":
+                tally["refused"].append(reason)
+            else:
+                tally[key] += 1
+            tally["left"] -= 1
+            if tally["left"] == 0:
+                self._say_paused(tally)
+
+        def refused(error: Mapping[str, Any]) -> bool:
+            counted("refused", (as_text(error.get("message")) or "refused").rstrip("."))
+            return True
+
+        sent = self._request(
+            "subagent.interrupt", {"session_id": self.sid, "subagent_id": subagent_id},
+            lambda result: counted("taken" if result.get("found") is True else "gone"), refused,
+            lambda _seconds: counted("refused", "Hermes did not answer"),
+        )
+        if sent is None:
+            counted("refused", "it was not sent")
+
+    def _pause_calls_lost(self) -> None:
+        """The gateway went away with interrupts of a pause unanswered: each open pause is said now, its unanswered
+        children counted as not interrupted, since no answer for them can come."""
+        tallies, self.pause_tallies = self.pause_tallies, []
+        for tally in tallies:
+            if tally["left"] > 0:
+                tally["refused"].extend([INTERRUPT_LOST] * tally["left"])
+                tally["left"] = 0
+                self._say_paused(tally)
+
+    def _say_paused(self, tally: Mapping[str, Any]) -> None:
+        self.pause_tallies = [item for item in self.pause_tallies if item is not tally]
+        taken, gone, refused = tally["taken"], tally["gone"], list(tally["refused"])
+        parts = []
+        if taken:
+            parts.append(f"Hermes took the interrupt for {taken} {_plural(taken, 'child', 'children')}")
+        if gone:
+            parts.append(f"{gone} had already finished")
+        if refused:
+            reasons = ", ".join(dict.fromkeys(refused))
+            parts.append(f"{len(refused)} {_plural(len(refused), 'was', 'were')} not interrupted ({reasons})")
+        text = RUN_PAUSED_NOTICE.format(name=tally["name"], asked=", ".join(parts) or RUN_NO_CHILD)
+        self.transcript.add_aside(NoticeBlock(text + (RUN_PAUSED_KEPT if refused else ""),
+                                              NOTICE_WARN if refused else ""))
+        self.dirty = True
+
+    def _resume_run(self, graph: Mapping[str, Any], run: str) -> None:
+        """Resume `run`: record it (`dag_pause.resume_run`), then send the prompt that goes on with it, as typed and
+        queued behind a running turn as any prompt is. A resume the record refused sends nothing."""
+        name = self._run_name(graph)
+        result = self.resume_dag_run(self.environ.get("OMH_HOME") or None, self.environ.get("HERMES_HOME") or None,
+                                     self.stored_id, run)
+        if as_text(result.get("status")) != "resumed":
+            say = as_text(result.get("say")) or as_text(result.get("reason")) or "the record refused it."
+            level = "" if as_text(result.get("reason")) == "nothing_to_resume" else NOTICE_WARN
+            self.transcript.add_aside(NoticeBlock(RUN_NOT_RESUMED_NOTICE.format(name=name, say=say), level))
+            return
+        redo = len(result.get("redo") or ())
+        waiting = len(result.get("stopping") or ())
+        said = (f"{redo} stopped {_plural(redo, 'node runs', 'nodes run')} again as "
+                f"{_plural(redo, 'a fresh attempt', 'fresh attempts')}" if redo else "no node had been stopped")
+        stopping = RUN_STILL_STOPPING.format(
+            count=waiting, children=_plural(waiting, "child has", "children have"), its=_plural(waiting, "its", "their"),
+            them=_plural(waiting, "it", "them")) if waiting else ""
+        self.transcript.add_aside(NoticeBlock(RUN_RESUMED_NOTICE.format(name=name, redo=said, stopping=stopping)))
+        self.tree_selected = None  # the composer has the keys again, as after any prompt
+        self._send_prompt(RESUME_PROMPT)
+
+    def _say_children_running(self) -> None:
+        """After Esc stopped the parent's turn: how many children of the open dag run go on, and how to pause them.
+        Said only when children do run; a paused run's are already being stopped."""
+        graph = self._dag_graph()
+        if graph is None or graph.get("dag_paused") is True or dag_run_summary(graph) or self._run_gone(graph):
+            return
+        lanes = graph.get("nodes") if isinstance(graph.get("nodes"), list) else []
+        run = graph_run(graph)
+        # A node counts once: the graph reads it as running, or the roster holds an unfinished child of it (one
+        # Hermes has queued runs too, once a slot frees).
+        out = {as_text(node.get("id")) for node in lanes if isinstance(node, Mapping) and node.get("kind") != "root"
+               and node.get("outside_dag") is not True and node.get("state") in RUNNING_NODE_STATES}
+        out |= {f"d:{run}:{node}" for node in self._run_agents(graph, run)} if run else set()
+        running = len(out)
+        if running:
+            self.transcript.add_aside(NoticeBlock(CHILDREN_RUNNING_NOTICE.format(
+                count=running, children=_plural(running, "child", "children"), name=self._run_name(graph),
+                keep=_plural(running, "keeps", "keep"))))
 
     def _agent_refused(self, notice: str) -> bool:
         self.transcript.add_aside(NoticeBlock(notice, NOTICE_WARN))
