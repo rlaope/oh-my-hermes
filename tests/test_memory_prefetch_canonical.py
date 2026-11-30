@@ -49,7 +49,7 @@ NOW = datetime(2026, 9, 11, tzinfo=timezone.utc)
 # Fixed, ten days before NOW. `approve` gives its records the longest review cadence, so this date does not
 # age out on the real clock. A capture date that follows the real clock would: the clock-parity check below
 # recalls 400 days after NOW under the default 90-day cadence and expects every record stale, which stops
-# being true once the real date passes 2027-07-29.
+# being true from 2027-07-29.
 CAPTURED_AT = "2026-09-01T00:00:00Z"
 SESSION = "session-a"
 GLOBAL = {"kind": "user-global", "ref": "default"}
