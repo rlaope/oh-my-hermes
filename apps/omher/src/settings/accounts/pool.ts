@@ -66,6 +66,10 @@ export function addCommand(bot: string, provider: string): string {
   return `hermes -p ${bot} auth add ${provider} --type ${isOauthProvider(provider) ? "oauth" : "api-key"}`;
 }
 
+/** Reset's and Remove's commands as typed, for the note when they open in the system terminal (a Windows shim). */
+export const resetCommand = (bot: string, provider: string): string => `hermes -p ${bot} auth reset ${provider}`;
+export const removeCommand = (bot: string, provider: string, entry: string): string => `hermes -p ${bot} auth remove ${provider} ${entry}`;
+
 /** Whether the page may hand these ids to the shell (it checks them again). */
 export const validIds = (bot: string, provider: string): boolean => PROFILE_ID.test(bot) && PROVIDER_ID.test(provider);
 

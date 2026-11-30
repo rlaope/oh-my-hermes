@@ -36,8 +36,9 @@ function installHost() {
   };
   w.__omherPoolHost = {
     add: async (bot: string, provider: string, oauth: boolean) => void w.__pool.calls.push(["add", bot, provider, oauth]),
-    reset: async (bot: string, provider: string) => (w.__pool.calls.push(["reset", bot, provider]), true),
-    remove: async (bot: string, provider: string, entry: string) => (w.__pool.calls.push(["remove", bot, provider, entry]), true),
+    // `__poolShim`: the shell found a Windows hermes.cmd and opened the command in the system terminal (null)
+    reset: async (bot: string, provider: string) => (w.__pool.calls.push(["reset", bot, provider]), w.__poolShim ? null : true),
+    remove: async (bot: string, provider: string, entry: string) => (w.__pool.calls.push(["remove", bot, provider, entry]), w.__poolShim ? null : true),
   };
 }
 
@@ -124,6 +125,24 @@ test("a Claude Code login Hermes borrows is named in the route; a mixed pool cou
   await expect(page.getByTestId("pool-friren").getByTestId("pool-route")).toHaveText("Friren → anthropic · Hermes pool: 2 (1 from Claude Code)");
   // CLIProxyAPI's line stays
   await expect(page.getByTestId("pool-kami").getByTestId("pool-route")).toHaveText("Kami → claude-proxy (CLIProxyAPI, 5 logins, it rotates them) · Hermes pool not used");
+});
+
+test("a Windows hermes.cmd: Reset and Remove open in the system terminal and the page says so", async ({ page }) => {
+  await page.addInitScript(() => ((window as any).__poolShim = true));
+  await openAccounts(page);
+  const spent = rowOf(page, "default", "anthropic", "claude-max-a");
+  await spent.getByTestId("pool-menu").click();
+  await page.getByTestId("pool-reset").click();
+  const note = page.getByTestId("pool-default").getByTestId("pool-note");
+  await expect(note).toHaveAttribute("data-kind", "opened");
+  await expect(note.getByTestId("pool-cmd")).toHaveText("hermes -p default auth reset anthropic");
+  await expect(note).toContainText("Terminal opened with");
+  const manual = rowOf(page, "kami", "openrouter", "openrouter-stealth");
+  await manual.getByTestId("pool-menu").click();
+  await page.getByTestId("pool-remove").click();
+  await page.getByTestId("pool-kami").getByTestId("pool-remove-yes").click();
+  await expect(page.getByTestId("pool-kami").getByTestId("pool-note").getByTestId("pool-cmd")).toHaveText("hermes -p kami auth remove openrouter c386fc");
+  expect(await calls(page)).toEqual([["reset", "default", "anthropic"], ["remove", "kami", "openrouter", "c386fc"]]);
 });
 
 test("an env row says set in environment and has no Remove; a manual row's Remove asks first", async ({ page }) => {

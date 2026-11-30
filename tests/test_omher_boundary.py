@@ -1131,6 +1131,9 @@ RULES = (
     " remove <provider> <entry id>`, both in the desktop shell with no terminal (`hermes_pool_reset`,"
     " `hermes_pool_remove`: no shell, nothing on stdin, stdout and stderr discarded, stopped after 30 seconds), and only"
     " whether Hermes exited 0 comes back.",
+    "Where the Hermes found is a Windows `.cmd` or `.bat` shim, which only cmd.exe runs, Reset and Remove never go"
+    " through a hidden `cmd /c`: they open in the same system terminal Add uses (rule 23), where the person sees the"
+    " command run, and the page says so with the command (`pool_run`).",
     # rules 18 and 72: CLIProxyAPI's config has one reader, which keeps the auth dir and the port only
     "its `config.yaml` is read by one function only (`cpa_config`), which takes from it the `auth-dir` and the port it"
     " listens on (each checked: a path string, a number from 1 to 65535) and nothing else, clearing what it parsed at"
@@ -5320,6 +5323,10 @@ class CredentialPoolThroughHermesOwnAuth(unittest.TestCase):
         self.assertIn(".stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())", run)
         self.assertIn("crate::session_end::may_start()?;", run)
         self.assertNotIn("Stdio::piped", run)
+        # no hidden shell: a Windows shim opens the system terminal Add uses (rule 23), never `cmd.exe /c`
+        self.assertNotIn("cmd.exe", run)
+        self.assertNotIn('"/c"', run)
+        self.assertIn("PoolRun::Terminal => return open_terminal(args)", run)
         for name in ("hermes_pool_add", "hermes_pool_reset", "hermes_pool_remove"):
             fn = self.rust[self.rust.index(f"async fn {name}("):]
             fn = fn[: fn.index("\n}\n")]

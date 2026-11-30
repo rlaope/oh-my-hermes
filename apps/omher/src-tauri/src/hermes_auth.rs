@@ -136,27 +136,45 @@ pub fn pool_remove_args(profile: &str, provider: &str, entry: &str) -> Result<Ve
     Ok(a)
 }
 
-/// Run one of the checked pool argv (`pool_reset_args`, `pool_remove_args`) with no terminal: no shell, nothing on
-/// stdin, nothing read back (Hermes' words can name a credential), stopped after `POOL_RUN_SECS`. Ok(true) when
-/// Hermes exited 0.
-fn run_pool(args: &[String]) -> Result<bool, String> {
+/// How a reset or remove runs for the resolved `hermes`: the program itself with the checked argv and no terminal, or,
+/// for a Windows `.cmd` / `.bat` shim (which only cmd.exe can run), the system terminal Add opens (rule 23), where the
+/// person sees the command run. Never a hidden `cmd /c`. Takes the OS so every branch is tested on any host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PoolRun {
+    Direct { program: PathBuf, argv: Vec<OsString> },
+    Terminal,
+}
+
+pub fn pool_run(os: Os, hermes: &Path, args: &[String]) -> PoolRun {
+    let shim = os == Os::Windows && hermes.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if shim {
+        return PoolRun::Terminal;
+    }
+    PoolRun::Direct { program: hermes.to_path_buf(), argv: args.iter().map(OsString::from).collect() }
+}
+
+/// Run one of the checked pool argv (`pool_reset_args`, `pool_remove_args`): with no terminal (no shell, nothing on
+/// stdin, nothing read back since Hermes' words can name a credential, stopped after `POOL_RUN_SECS`), Ok(Some(true))
+/// when Hermes exited 0; for a Windows shim in the system terminal instead (`pool_run`), Ok(None): the page says the
+/// command runs there.
+fn run_pool(args: &[String]) -> Result<Option<bool>, String> {
     crate::session_end::may_start()?;
     let os = Os::current();
     let dirs = search_dirs(&host_env, os);
     let hermes = resolve("hermes", &dirs, is_program, os).ok_or("Hermes is not on this computer")?;
-    // a Windows `hermes.cmd` shim runs through cmd.exe; every argument is a checked id, none of cmd.exe's characters
-    let shim = os == Os::Windows && hermes.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd"));
-    let (program, head): (PathBuf, Vec<OsString>) =
-        if shim { (PathBuf::from("cmd.exe"), vec!["/c".into(), hermes.into_os_string()]) } else { (hermes, vec![]) };
+    let (program, argv) = match pool_run(os, &hermes, args) {
+        PoolRun::Terminal => return open_terminal(args).map(|()| None),
+        PoolRun::Direct { program, argv } => (program, argv),
+    };
     let mut cmd = Command::new(&program);
-    cmd.args(head).args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.args(argv).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     crate::bridge::no_console_window(&mut cmd);
     crate::appimage::host_env(&mut cmd);
     let mut child = cmd.spawn().map_err(|e| format!("could not start Hermes: {e}"))?;
     let start = std::time::Instant::now();
     loop {
         if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
-            return Ok(st.success());
+            return Ok(Some(st.success()));
         }
         if start.elapsed() > std::time::Duration::from_secs(POOL_RUN_SECS) {
             let _ = child.kill();
@@ -175,16 +193,18 @@ pub(crate) async fn hermes_pool_add(shell: tauri::State<'_, crate::Shell>, profi
     tauri::async_runtime::spawn_blocking(move || open_pool_add(&profile, &provider, oauth)).await.map_err(|e| e.to_string())?
 }
 
-/// … › Reset (rule 72): `hermes -p <profile> auth reset <provider>`, no terminal; only whether it worked comes back.
+/// … › Reset (rule 72): `hermes -p <profile> auth reset <provider>`, no terminal; only whether it worked comes back
+/// (null: a Windows shim, run in the system terminal instead, `pool_run`).
 #[tauri::command]
-pub(crate) async fn hermes_pool_reset(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String) -> Result<bool, String> {
+pub(crate) async fn hermes_pool_reset(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String) -> Result<Option<bool>, String> {
     crate::refuse_local_hermes_in_remote(&shell.remote)?;
     tauri::async_runtime::spawn_blocking(move || run_pool(&pool_reset_args(&profile, &provider)?)).await.map_err(|e| e.to_string())?
 }
 
-/// … › Remove, after the page's confirm (rule 72): `hermes -p <profile> auth remove <provider> <entry id>`, no terminal.
+/// … › Remove, after the page's confirm (rule 72): `hermes -p <profile> auth remove <provider> <entry id>`, no terminal
+/// (a Windows shim: the system terminal, as Reset).
 #[tauri::command]
-pub(crate) async fn hermes_pool_remove(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String, entry: String) -> Result<bool, String> {
+pub(crate) async fn hermes_pool_remove(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String, entry: String) -> Result<Option<bool>, String> {
     crate::refuse_local_hermes_in_remote(&shell.remote)?;
     tauri::async_runtime::spawn_blocking(move || run_pool(&pool_remove_args(&profile, &provider, &entry)?)).await.map_err(|e| e.to_string())?
 }
@@ -371,6 +391,35 @@ mod tests {
             command_body(Path::new("/Users/k k/.local/bin/hermes"), &args),
             "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/.local/bin/hermes' '-p' 'kami' 'auth' 'add' 'anthropic' '--type' 'oauth'\n"
         );
+    }
+
+    #[test]
+    fn a_windows_shim_runs_reset_and_remove_in_the_system_terminal_never_a_hidden_cmd() {
+        let args = pool_reset_args("kami", "anthropic").unwrap();
+        let rm = pool_remove_args("kami", "openrouter", "c386fc").unwrap();
+        for shim in [r"C:\Users\k\AppData\Local\hermes\bin\hermes.cmd", r"C:\h\HERMES.CMD", r"C:\h\hermes.bat", r"C:\h\hermes.Bat"] {
+            assert_eq!(pool_run(Os::Windows, Path::new(shim), &args), PoolRun::Terminal, "{shim}");
+            assert_eq!(pool_run(Os::Windows, Path::new(shim), &rm), PoolRun::Terminal, "{shim}");
+        }
+        // the terminal it opens is Add's (rule 23): the same launcher, the same fixed argv after the shim
+        let shim = Path::new(r"C:\h\hermes.cmd");
+        let tail: Vec<OsString> = std::iter::once(shim.as_os_str().to_owned()).chain(args.iter().map(OsString::from)).collect();
+        let win = launchers_for(Desk::Windows, shim, &args, None).unwrap();
+        assert_eq!(win.len(), 1);
+        assert_eq!(&win[0].1[win[0].1.len() - tail.len()..], tail.as_slice());
+        // any other Hermes runs itself, with only the checked argv: no cmd.exe, no /c
+        for (os, h) in [(Os::Windows, r"C:\h\hermes.exe"), (Os::Unix, "/usr/local/bin/hermes"), (Os::Unix, "/opt/hermes.cmd")] {
+            let PoolRun::Direct { program, argv } = pool_run(os, Path::new(h), &args) else { panic!("{h} would open a terminal") };
+            assert_eq!(program, PathBuf::from(h));
+            assert_eq!(argv, args.iter().map(OsString::from).collect::<Vec<_>>());
+            assert!(!argv.iter().any(|a| a == "/c" || a.to_string_lossy().eq_ignore_ascii_case("cmd.exe")), "{h}");
+        }
+        let src = include_str!("hermes_auth.rs").replace("\r\n", "\n");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        let run = &src[src.find("fn run_pool(").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
+        assert!(!run.contains("cmd.exe") && !run.contains("\"/c\""), "run_pool builds a shell");
+        assert!(run.contains("PoolRun::Terminal => return open_terminal(args)"));
     }
 
     #[test]

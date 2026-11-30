@@ -2,7 +2,8 @@
 // Hermes rotates (`hermes -p <bot> auth list`, read by the bridge: `accounts.pool`), a Claude summary that joins
 // Claude Code's own logins, CLIProxyAPI's (rule 18) and the bot's Hermes `anthropic` rows, and one line saying which
 // path the bot's Claude takes. Add opens the system terminal with Hermes' own `auth add`; Reset and Remove run Hermes'
-// own `auth reset` / `auth remove` through the desktop shell's fixed argv (poolHost.ts). On a server (rule 47) the list
+// own `auth reset` / `auth remove` through the desktop shell's fixed argv (poolHost.ts; where Hermes is a Windows shim
+// they open in the same system terminal as Add, and the note says so). On a server (rule 47) the list
 // is the server's and nothing here runs: no Add, Reset or Remove.
 import { useEffect, useState } from "react";
 import type { AccountGroup } from "../../lib/protocol";
@@ -20,6 +21,8 @@ import {
   isEnvRow,
   isOauthProvider,
   needsUpdate,
+  removeCommand,
+  resetCommand,
   routeLine,
   sourceWords,
   statusWords,
@@ -133,11 +136,12 @@ function BotPool({
       (e: unknown) => setNote({ kind: "error", text: `${claude}${errText(e)}`, cmd }),
     );
   };
-  const run = async (fn: () => Promise<boolean>, done: string) => {
+  // null: the shell opened it in the system terminal (Hermes is a Windows shim), so the note says it runs there
+  const run = async (fn: () => Promise<boolean | null>, done: string, cmd: string) => {
     setBusy(true);
     try {
       const ok = await fn();
-      setNote({ kind: ok ? "ok" : "error", text: ok ? done : t("pool.runFailed") });
+      setNote(ok === null ? { kind: "opened", text: "", cmd } : { kind: ok ? "ok" : "error", text: ok ? done : t("pool.runFailed") });
     } catch (e) {
       setNote({ kind: "error", text: errText(e) });
     } finally {
@@ -204,7 +208,7 @@ function BotPool({
                       label={t("acc.actionsFor", { name: c.label || `#${c.n}` })}
                       items={[
                         ...(c.status !== "ok" && host
-                          ? [{ label: t("pool.reset"), testId: "pool-reset", on: () => void run(() => host.reset(bot, p.id), t("pool.resetDone")), disabled: busy }]
+                          ? [{ label: t("pool.reset"), testId: "pool-reset", on: () => void run(() => host.reset(bot, p.id), t("pool.resetDone"), resetCommand(bot, p.id)), disabled: busy }]
                           : []),
                         ...(canRemove(c) && host ? [{ label: t("acc.remove"), testId: "pool-remove", on: () => setConfirm({ provider: p.id, c }), danger: true }] : []),
                       ]}
@@ -246,7 +250,7 @@ function BotPool({
             onClick={() => {
               const { provider, c } = confirm;
               setConfirm(null);
-              if (host) void run(() => host.remove(bot, provider, c.entry_id), t("pool.removed"));
+              if (host) void run(() => host.remove(bot, provider, c.entry_id), t("pool.removed"), removeCommand(bot, provider, c.entry_id));
             }}
           >
             {t("acc.removeBtn")}
