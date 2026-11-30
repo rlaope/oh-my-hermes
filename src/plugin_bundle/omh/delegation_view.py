@@ -951,6 +951,9 @@ def _details(
             where.append(Segment(f"{charset.separator}{group}", "more"))
         if tail:
             where.append(Segment(f"{charset.separator}session {tail}", "more"))
+        telemetry = clean_text(node.get("child_telemetry"))
+        if telemetry and telemetry.lower() != clean_text(node.get("status")).lower():
+            where.append(Segment(f"{charset.separator}{telemetry}", "more"))
         lines.append(_fit_pieces([Segment(deeper, ""), *where], width, charset))
     return lines
 

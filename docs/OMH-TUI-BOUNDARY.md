@@ -312,13 +312,20 @@ reply), running and failed nodes open, layers set apart by blank rows, folded
 to fit the view's cap before a count row cuts it; Down gives the tree the keys
 (the arrows and Space fold), and a new turn keeps the open run's lanes in the
 roster. A run that is over leaves the view as the turn that ended it ends (the
-owner's call of 2026-10-26); its end print in the transcript and `/dag` keep
-its graph. In `/dag`, `e` opens the highlighted DAG node’s evidence and returns to
-the graph; `r` refreshes evidence. The pager reads only that node’s bounded local
-handoff from the current stored session’s DAG record. It never searches another
-ledger, follows symlinks, opens a link, reads a remote backend, sends a prompt, or
-changes a run. The terminal renders a static A2UI v1 Basic Catalog subset
-(`Card`, `Column`, `Text`, `Divider`) with inert Markdown fallback.
+owner's call of 2026-10-26); its end print stays in the transcript.
+
+In `/dag`, `h` opens Runs. The history reader checks local DAG records across
+verified segments of the current conversation on a background thread. Selecting
+a run pins its owner segment and run ID. If the record is missing or unreadable,
+the pager does not substitute another run. Saved graphs remain browsable after
+the live HUD entry expires; missing child telemetry is labeled separately.
+
+`e` opens the highlighted node’s evidence and returns to the graph; `r` refreshes
+the current view. Evidence reads a bounded local handoff for the selected node
+from its owning DAG record. For a saved run, the owner segment must belong to
+the current conversation. The pager does not open links, read a remote backend,
+send prompts, or change runs. The terminal renders a static A2UI v1 Basic Catalog
+subset (`Card`, `Column`, `Text`, `Divider`) with inert Markdown fallback.
 
 Two keys in the agent list, and in the tree on the highlighted node's
 child, act on that agent, and only on the person's keypress: `x` interrupts it

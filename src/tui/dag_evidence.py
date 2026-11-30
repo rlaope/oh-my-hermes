@@ -75,40 +75,65 @@ def _inert_links(text: str) -> str:
     return "".join(out)
 
 
-def selected_node(payload: object, selected: str) -> Mapping[str, Any] | None:
-    """Only an actual DAG node in the active session-scoped HUD is eligible."""
+def selected_node(
+    payload: object,
+    selected: str,
+    *,
+    allow_settled: bool = False,
+) -> Mapping[str, Any] | None:
+    """Return the selected node only when it belongs to an exact session DAG view."""
     graph = payload.get("delegation_graph") if isinstance(payload, Mapping) else None
-    if not isinstance(graph, Mapping) or graph.get("scope") != "session" or graph.get("status") != "active":
+    if not isinstance(graph, Mapping) or graph.get("scope") != "session":
+        return None
+    status = graph.get("status")
+    if status != "active" and not (allow_settled and status == "settled"):
         return None
     match = _NODE.fullmatch(selected)
     nodes = graph.get("nodes")
-    if match is None or not isinstance(nodes, list):
+    if match is None or not isinstance(nodes, (list, tuple)):
+        return None
+    if graph.get("dag_run") and match[1] != graph.get("dag_run"):
         return None
     return next((node for node in nodes if isinstance(node, Mapping) and node.get("id") == selected
                  and node.get("dag_node") == match[2] and not node.get("outside_dag")), None)
 
 
-def read_handoff(home: str | Path | None, stored: str, selected: str) -> str:
-    """Read one exact local handoff, never another ledger or a remote backend."""
+def read_handoff(
+    home: str | Path | None,
+    stored: str,
+    selected: str,
+    *,
+    owner_session_id: str = "",
+    hermes_home: str | Path | None = None,
+) -> str:
+    """Read one exact local handoff from the authenticated owning segment, never a foreign ledger or remote backend."""
     match = _NODE.fullmatch(selected)
     if not stored or match is None:
         return ""
     run, node = match.groups()
+    target = owner_session_id or stored
     # On demand: `dag_pager` imports this module with the TUI, and the TUI keeps the plugin's runtime
     # readers out of a session until they are used (`HudReaderImportTests`).
     from ..plugin_bundle.omh import dag_run
 
     try:
+        if target != stored:
+            if not hermes_home:
+                return ""
+            from ..plugin_bundle.omh.delegation_graph import graph_segments
+
+            if target not in graph_segments(Path(hermes_home).expanduser(), stored):
+                return ""
         root = Path(home).expanduser() if home else runtime_paths.default_omh_home()
-        with open_regular_read(dag_run.record_path(root, stored, run)) as fd:
+        with open_regular_read(dag_run.record_path(root, target, run)) as fd:
             record = json.loads(read_bounded(fd, dag_run.MAX_RECORD_BYTES))
         if (not isinstance(record, dict) or record.get("schema_version") != dag_run.DAG_SCHEMA_VERSION
-                or record.get("run") != run or record.get("session_id") != stored or record.get("handoff_root")):
+                or record.get("run") != run or record.get("session_id") != target or record.get("handoff_root")):
             return ""
         nodes = record.get("nodes")
         if not isinstance(nodes, list) or sum(isinstance(row, dict) and row.get("id") == node for row in nodes) != 1:
             return ""
-        with open_regular_read(dag_run.handoff_path(root, stored, run, node)) as fd:
+        with open_regular_read(dag_run.handoff_path(root, target, run, node)) as fd:
             raw = os.read(fd, HANDOFF_BYTES + 1)
     except (OSError, ValueError, RecursionError, SecureFileError):
         return ""
