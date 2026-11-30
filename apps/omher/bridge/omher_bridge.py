@@ -8577,13 +8577,14 @@ def thread_name(title: str) -> str:
 THREAD_HINT_HEAD = "[omher] Open threads:"
 # Both rules show the block written on one line (fence, JSON, fence), the shape the model then copies. Shown inline
 # without saying so, it often put the JSON on the opening fence line and closed the fence on the next line;
-# split_blocks accepts that shape as well. Sizes: SPLIT 284 + ROUTE 174 characters; the note with no open thread
-# is 312, with one open thread at most ~640; past that thread_hint shortens last lines and drops the oldest rows to
-# stay under THREAD_HINT_MAX.
+# split_blocks accepts that shape as well. The rule also says to end the turn right after the blocks: work done in
+# main after them is work the thread should have done (the bridge acts on blocks in any answer of the turn).
+# Sizes: SPLIT 321 + ROUTE 174 characters; the note with no open thread is 349, with one open thread at most ~670;
+# past that thread_hint shortens last lines and drops the oldest rows to stay under THREAD_HINT_MAX.
 THREAD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
                      "part, written on one line as ```omher-thread {\"title\": \"...\", \"task\": \"...\"}``` "
-                     "(max 3), and a one-line note; omher opens a thread for each. Answer simple questions "
-                     "directly, with no block.")
+                     "(max 3) and a one-line note, then end your turn with no tool call; omher opens a thread for "
+                     "each. Answer simple questions directly, with no block.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
 THREAD_HINT_MAX = 900  # characters of the whole note
@@ -8968,6 +8969,16 @@ class Conn:
         self.threads: dict[str, dict] = {}  # threads `thread.list` found (stored id -> row): what `thread.open` takes
         self.threads_shown = False  # an app that shows threads read them: main-chat turns carry the threads note
         self.split_done: set[str] = set()  # answers whose thread blocks were acted on (never twice)
+        # the main-chat turn's blocks, read from every answer of the turn, not only its final text (`_split_answer`):
+        # the answer being streamed, the stream offsets already read (a replayed frame is read once), the blocks acted
+        # on this turn (SPLIT_MAX per turn; the same block in two answers opens one thread), the turn's first route
+        # (sent at the turn's end, only when the turn opened no thread), the turn's tag and its answers so far
+        self.split_said = ""
+        self.split_marks: dict[tuple[str, int], int] = {}
+        self.split_keys: set[str] = set()
+        self.split_route: tuple[str, dict] | None = None
+        self.split_tag = ""
+        self.split_n = 0
         self.lost_turns: dict[str, int] = {}  # main-chat turns Hermes lost in a restart (pending_turns): id -> generation
         self.queued_seen: dict[str, float] = {}  # queued main-chat admission id -> when this bridge first saw it
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
@@ -9443,6 +9454,8 @@ class Bridge:
     async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None) -> None:
         t = chat or conn
         t.in_turn = False
+        if chat is None:
+            conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
@@ -9469,6 +9482,8 @@ class Bridge:
                     while len(t.woken) > BOT_ACKED_MAX:
                         t.woken.pop(next(iter(t.woken)))
                 await self._wake_notice(conn, chat, params, p)
+                if chat is None:  # a new turn (also after a dropped one that never ended): its own blocks only
+                    conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
             await self._begin_turn(conn, chat)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
@@ -9492,6 +9507,8 @@ class Bridge:
                 await out("thinking")
         elif typ == "tool.start":
             await self._begin_turn(conn, chat)
+            if chat is None:
+                self._split_flush(conn)  # the answer before a tool call is an answer of the turn too
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
             context = p.get("context") if isinstance(p.get("context"), str) else ""
@@ -9568,26 +9585,43 @@ class Bridge:
             text = p.get("text")
             if isinstance(text, str) and text:
                 await self._begin_turn(conn, chat)
+                if chat is None:
+                    self._split_take(conn, p, text)
                 await out("delta", text=text)
+            elif text is None and chat is None:
+                self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
+        elif typ == "message.interim" and chat is None:
+            # an answer Hermes hands over whole mid-turn (already_streamed: its deltas came before)
+            self._split_flush(conn)
+            text = p.get("text")
+            if isinstance(text, str) and not p.get("already_streamed"):
+                conn.split_said = text
+                self._split_flush(conn)
         elif typ == "message.complete":
-            text = p.get("text") if isinstance(p.get("text"), str) else ""
+            # Hermes' canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream
+            # was the delivery): the final answer is then the one streamed since the last boundary
+            raw = p.get("text")
+            text = raw if isinstance(raw, str) else ""
             turn = p.get("persisted_turn") if isinstance(p.get("persisted_turn"), dict) else {}
             mid = turn.get("final_assistant_row_id") or p.get("admission_id") or uuid.uuid4().hex
             status = p.get("status")
-            creates, route = [], None
-            if chat is None and status not in ("interrupted", "error") and "omher-thread" in text:
-                creates, route, text = split_blocks(text)
-                if route and creates:
-                    route = None  # a turn that opens threads does not also move the message
-            elif chat is not None and chat.kind == "thread" and text.strip():
+            if chat is None:
+                said = raw if isinstance(raw, str) else conn.split_said
+                conn.split_said = ""
+                if status not in ("interrupted", "error") and "omher-thread" in said:
+                    creates, route, shown = split_blocks(said)
+                    if isinstance(raw, str):
+                        text = shown
+                    self._split_answer(conn, str(mid), creates, route)
+                if status not in ("interrupted", "error") and conn.split_route and not conn.split_keys:
+                    rid, route = conn.split_route  # a turn that opens threads does not also move the message
+                    self._spawn(self._split_effects(conn, rid, [], route))
+            elif chat.kind == "thread" and text.strip():
                 chat.last = [ln for ln in text.strip().splitlines() if ln.strip()][-1]
                 chat.last_at = time.time()
             if text.strip():
                 watch = await self._watch_tag(conn, turn) if chat is None else None
                 await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}))
-            if (creates or route) and str(mid) not in conn.split_done:
-                conn.split_done.add(str(mid))
-                self._spawn(self._split_effects(conn, str(mid), creates, route))
             if status == "interrupted":
                 await self._end_turn(conn, "interrupted", chat=chat)
             elif status == "error":
@@ -10685,11 +10719,53 @@ class Bridge:
         r = conn.threads.get(tid)
         return thread_name(r.get("title") or "") if r is not None else None
 
+    def _split_take(self, conn: Conn, p: dict, text: str) -> None:
+        """One streamed piece of the main chat's answer, kept for its blocks. A frame Hermes sends again (a reconnect
+        replay with the same ``turn_id``/``segment`` and an ``offset`` already read) is read once."""
+        tid, seg, off = p.get("turn_id"), p.get("segment"), p.get("offset")
+        if isinstance(tid, str) and type(seg) is int and type(off) is int:
+            end = conn.split_marks.get((tid, seg), 0)
+            if off < end:
+                return
+            conn.split_marks[(tid, seg)] = off + len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+            while len(conn.split_marks) > 64:
+                conn.split_marks.pop(next(iter(conn.split_marks)))
+        conn.split_said += text
+
+    def _split_flush(self, conn: Conn) -> None:
+        """The answer streamed so far ended (a tool call, Hermes' segment boundary, an interim answer): its blocks."""
+        said, conn.split_said = conn.split_said, ""
+        if "omher-thread" in said:
+            conn.split_tag = conn.split_tag or uuid.uuid4().hex[:12]
+            conn.split_n += 1
+            creates, route, _ = split_blocks(said)
+            self._split_answer(conn, f"turn-{conn.split_tag}-{conn.split_n}", creates, route)
+
+    def _split_answer(self, conn: Conn, aid: str, creates: list[dict], route: dict | None) -> None:
+        """One answer's blocks, once per answer id. Threads open at once, at most SPLIT_MAX per turn, a block the
+        turn already acted on (the final text repeating a streamed answer) never again. A route waits for the turn's
+        end and goes only when the turn opened no thread; the turn's first route counts."""
+        if aid in conn.split_done:
+            return
+        conn.split_done.add(aid)
+        fresh = []
+        for block in creates:
+            key = json.dumps(block, sort_keys=True, ensure_ascii=False)
+            if key not in conn.split_keys and len(conn.split_keys) < SPLIT_MAX:
+                conn.split_keys.add(key)
+                fresh.append(block)
+        if route and not creates and conn.split_route is None:
+            conn.split_route = (aid, route)
+        if fresh:
+            self._spawn(self._split_effects(conn, aid, fresh, None))
+
     async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None) -> None:
         """What a main-chat answer's blocks do. Each ``omher-thread`` block: a thread made for it, its task sent
         there, and one `thread.split` event (the app's link line). A route block to an open thread: one
         `thread.route` event (the app's "Send this to …?" card); nothing is sent until the person presses Send there.
-        A route never creates a thread; one to an id that is not an open thread is ignored."""
+        A route never creates a thread; one to an id that is not an open thread is ignored. A thread that could not
+        be made, or whose task could not be sent, is told to the person: one `thread.split_failed` event (the main
+        chat's error line) with the block's title, the step that failed and Hermes' reason."""
         if route is not None:
             title = self._thread_title(conn, route["thread"])
             if title is not None:
@@ -10697,13 +10773,18 @@ class Bridge:
             return
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
         for n, block in enumerate(creates):
+            stage, tid = "create", ""
             try:
                 made = await self.op_thread_create({"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}"})
                 tid = made["thread"]
                 await self.emit("thread.split", conn.name, thread=tid, title=made["title"] or block["title"], message=mid)
+                stage = "send"
                 await self.op_chat_send({"bot": conn.name, "session": tid, "text": block["task"]})
-            except Exception:
+            except Exception as e:
                 log.exception("opening a thread from the bot's answer failed")
+                await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage=stage,
+                                error=mask_secrets(_one_line(str(e) or type(e).__name__, 200)),
+                                **({"thread": tid} if tid else {}))
 
     async def op_thread_remove(self, p) -> dict:
         """Take a thread out of the bot's list: interrupt it when it runs, withdraw the asks it holds, then archive it

@@ -689,6 +689,14 @@ All notable changes will be documented here.
   the open lands; a thread already open is not opened again. When the open fails the message is not sent, the card says
   the thread could not be opened and to press again, and the button stays; pressing several times sends once. Closes
   #3280. (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/ThreadNotes.tsx`, `apps/omher/src/i18n/*.ts`)
+- **omher: threads the bot asks for open again.** The bot's ```omher-thread``` blocks opened no thread in the main
+  chat. Hermes ends a turn it streamed to omher with an empty final text (the stream already carried the answer), and
+  the bridge read blocks only from that final text. It now reads them from every answer of the turn as it streams:
+  the answer before a tool call, the one a mid-turn message continued, and the last one. Each answer is acted on once,
+  at most three threads per turn, and a route block still only asks when the turn opened no thread. A thread that
+  could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
+  a log line only. The threads note tells the bot to end its turn right after writing the blocks.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
 
 ## 5.0.1 - 2026-11-26
 
