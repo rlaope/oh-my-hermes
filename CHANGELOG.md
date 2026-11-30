@@ -165,6 +165,53 @@ All notable changes will be documented here.
   normal run with `fast_ineligible:<reasons>` in its lint, and a non-fast graph that qualifies gets `fast_eligible`.
   `settle settles=[...]` closes accepted, failed or blocked nodes together, all-or-nothing: an item refused writes nothing.
   (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/skills/dag_ulw_skill.py`)
+
+- **omher: the right panel opens on TERMINALS and shows what runs in the focused pane.** The terminal header has the
+  panel button (⌘. / Ctrl+., which on Windows and Linux now works with the keyboard in a terminal too while it is in
+  legacy keyboard mode, where xterm sends nothing for it; a program that turned the Kitty keyboard protocol on gets
+  the key), and the panel follows the focused pane when you click it, step to it with the
+  keyboard or pick its box in the split map. A Shell row with `claude` (or `codex`) typed in it is read as that harness:
+  its mark and name, the conversation's own title, the folder, the program, the model from Claude Code's transcript,
+  how long it has run, Working / Needs you / Ready, and its subagents as a graph from its own record. A plain shell shows
+  its folder, program and running time; nothing the harness's files did not give is shown. A resumed conversation is
+  read by its own id, so subagents it started weeks ago still show, and each re-read takes the lines its transcript
+  gained since, so new subagents and their ends appear. `cli.title` also returns Claude Code's model id and
+  the time of the transcript's first line, from that line's own top-level fields only (rule 16).
+  (`apps/omher/src/sessions/SessionDetails.tsx`, `apps/omher/src/sessions/paneHarness.ts`,
+  `apps/omher/bridge/omher_bridge.py`)
+- **omher: a message to a bot goes out after the Mac wakes from sleep.** Sleep drops the link to the bridge, and the
+  chat is read again when it comes back; when that re-read was lost (the link flapped again), the chat held every message
+  typed afterwards, so Enter and Send seemed to do nothing. A message typed there now reads the chat again itself and
+  goes out, and while it waits for that read its bubble says why. A message held behind a turn whose end never arrived
+  (the socket stayed up) no longer waits for good: after a few quiet seconds the chat is read again, and when Hermes runs
+  nothing it goes out; a re-read with no reply is given up after 20 s and tried again later, and a reconnect and that
+  re-read never read the same chat twice at once. A steer that gets no reply is marked "might already be in the
+  answer" after a deadline instead of hiding as sent. With a Korean input method, the Enter after a syllable is
+  committed sends; only the Enter that commits it is held. (`apps/omher/src/state/store.ts`, `apps/omher/src/lib/ime.ts`,
+  `apps/omher/src/chat/parts/Bubble.tsx`)
+- **omher: "Send there" on a "Send this to <thread>?" card reaches a thread you have not opened since omher started.**
+  The bridge sends only to a thread connected in this run, and the card sent without opening the thread, so a thread
+  that was only in the sidebar list (an idle one after omher started again) refused it (`not_found: no such folder chat`)
+  and nothing moved. The card now opens the thread first, as a click on its row does, and sends the message once after
+  the open lands; a thread already open is not opened again. When the open fails the message is not sent, the card says
+  the thread could not be opened and to press again, and the button stays; pressing several times sends once. Closes
+  #3280. (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/ThreadNotes.tsx`, `apps/omher/src/i18n/*.ts`)
+- **omher: threads the bot asks for open again.** The bot's ```omher-thread``` blocks opened no thread in the main
+  chat. Hermes ends a turn it streamed to omher with an empty final text (the stream already carried the answer), and
+  the bridge read blocks only from that final text. It now reads them from every answer of the turn as it streams:
+  the answer before a tool call, the one a mid-turn message continued, and the last one. Each answer is acted on once,
+  at most three threads per turn, and a route block still only asks when the turn opened no thread. A thread that
+  could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
+  a log line only. The threads note tells the bot to end its turn right after writing the blocks.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
+
+- **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
+  "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
+  later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
+  a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
+  quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
+  reaction so the person can see why no answer comes.
+
 ## 5.0.1 - 2026-11-26
 
 - **TUI: session picker shows conversations rather than background runs.** On a shared Hermes gateway, `/sessions` and
