@@ -36,14 +36,29 @@ export const STACK_LINE_H = 56;
 /** From this width the title fits beside the 16 px mark: \"Claude Code\" (about 69 px at 11 px) and the cell's padding. */
 export const BESIDE_MIN_W = 120;
 
+/** How far past a threshold a card that is being resized must go before it takes the roomier layout: a card that has a
+ *  layout keeps it until its cells are past the threshold by this much, so a hand holding the sidebar's edge (or the
+ *  grip) right at a threshold does not swap the layout on every move. Going back to the tighter layout is at the
+ *  threshold itself, so nothing is ever drawn in less room than it needs. */
+export const TEXT_HYSTERESIS = 6;
+
+export interface CardLook {
+  text: CellText;
+  lines: boolean;
+}
+
 /** One layout for a whole card, from what its smallest cell can hold, so a card never mixes layouts (a stacked tall
- *  cell beside short cells read as two designs); `lines`: whether every cell shows its last line. */
-export function cardText(cells: readonly { w: number; h: number }[]): { text: CellText; lines: boolean } {
+ *  cell beside short cells read as two designs); `lines`: whether every cell shows its last line. `was`: the layout the
+ *  card has now, if any; it takes a roomier one only TEXT_HYSTERESIS px past the threshold. */
+export function cardText(cells: readonly { w: number; h: number }[], was?: CardLook | null): CardLook {
   if (!cells.length) return { text: "beside", lines: true };
   const minH = Math.min(...cells.map((c) => c.h));
-  if (minH < STACK_MIN_H) return { text: "line", lines: false };
-  if (cells.every((c) => c.w >= BESIDE_MIN_W)) return { text: "beside", lines: true };
-  return { text: "stack", lines: minH >= STACK_LINE_H };
+  const minW = Math.min(...cells.map((c) => c.w));
+  // the room a roomier layout needs: its threshold, or past it by the margin when the card has the tighter one now
+  const need = (at: number, tighter: boolean) => at + (tighter ? TEXT_HYSTERESIS : 0);
+  if (minH < need(STACK_MIN_H, was?.text === "line")) return { text: "line", lines: false };
+  if (minW >= need(BESIDE_MIN_W, was?.text === "stack")) return { text: "beside", lines: true };
+  return { text: "stack", lines: minH >= need(STACK_LINE_H, was?.text === "stack" && !was.lines) };
 }
 
 /** The layout one w×h cell would take on its own. */

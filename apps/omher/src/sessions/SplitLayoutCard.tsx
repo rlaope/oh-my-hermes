@@ -13,13 +13,14 @@
 // Each cell subscribes to its own session's activity (useTermFace, as a TERMINALS row does), so one terminal's output
 // re-renders its cell only, never the card, the other cells or the list.
 import { memo, useEffect, useId, useLayoutEffect, useReducer, useRef, useState, type ComponentType, type KeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { flushSync } from "react-dom";
 import { t } from "../i18n";
 import { termActivity, termFallbackName, termMarkAgent, termStatus, splitPaneName, type AgentInfo, type SessionRec, type Unseen } from "./agents";
 import { TermRowMark } from "./TermRowMark";
 import { dropFromCard, focusSplitPane } from "./SplitView";
 import { cardTargetAt, pressToSplit } from "./splitDrag";
 import { groupSessions, setMapHeight, type SplitGroup } from "./splitState";
-import { CARD_MAX_H, CARD_MIN_H, cardText, cellBoxes, cellState, clampCardHeight, defaultCardHeight, elapsedLabel, GRIP_STEP, type CellState, type CellText } from "./splitCard";
+import { CARD_MAX_H, CARD_MIN_H, cardText, type CardLook, cellBoxes, cellState, clampCardHeight, defaultCardHeight, elapsedLabel, GRIP_STEP, type CellState, type CellText } from "./splitCard";
 import { usePendingRequests } from "./termShare";
 import { countRender, flowing, useTermFace } from "./termActivity";
 import { stateLine, useAgentState } from "./agentState";
@@ -165,7 +166,10 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
   const [drag, setDrag] = useState<number | null>(null);
   const saved = group.mapH ?? defaultCardHeight(group.layout);
   const mapH = drag ?? saved;
-  // the map's width from its own box: cells, their text layout and their edges are sized in px from it
+  // the map's width from its own box: cells, their text layout and their edges are sized in px from it. A size the
+  // observer reports is drawn in that same frame (flushSync: its callback runs after layout, before paint); a plain
+  // state update would paint the map at its new width with the cells still at the old one, a frame behind on every
+  // move of the sidebar's edge
   useLayoutEffect(() => {
     const el = map.current;
     if (!el) return;
@@ -175,7 +179,7 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
       setDrawnH(Math.round(r.height));
     };
     read();
-    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(read) : null;
+    const ro = typeof ResizeObserver === "function" ? new ResizeObserver(() => flushSync(read)) : null;
     ro?.observe(el);
     return () => ro?.disconnect();
   }, []);
@@ -232,8 +236,13 @@ export function SplitCard({ group, current, list, agents, unseen, ticking, lang,
     set(next);
   };
   const boxes = mapW > 0 ? cellBoxes(group.layout, mapW, drawnH > 0 ? drawnH : mapH) : [];
-  // one text layout for every cell, from what the smallest one holds
-  const look = cardText(boxes);
+  // one text layout for every cell, from what the smallest one holds; the one it has now is kept until the cells are
+  // clearly past a threshold (splitCard TEXT_HYSTERESIS), so a resize held at a threshold does not swap it every move
+  const had = useRef<CardLook | null>(null);
+  const look = cardText(boxes, had.current);
+  useEffect(() => {
+    if (boxes.length) had.current = look;
+  });
   return (
     <div className="split-card" role="group" aria-label={t("split.card", { n: ids.length })} data-testid="split-card" data-panes={ids.length} data-away={away ? "true" : undefined} data-map-h={mapH}>
       <div ref={map} className="sc-map" style={{ height: `max(${CARD_MIN_H}px, min(${mapH}px, var(--sc-cap, ${mapH}px)))` }}>

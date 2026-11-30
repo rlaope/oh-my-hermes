@@ -10,8 +10,11 @@ All notable changes will be documented here.
   an edge of the card (or just past it) goes along that whole side of the split, so the middle of three columns slid
   down ends under the other two at full width. The drop shows on the card and, when the split is on screen, on the
   main split at real size; Escape or letting go elsewhere changes nothing, and a split out of view is rearranged
-  without opening it. The cell's tooltip and accessible description say so. (`src/sessions/splitDrag.ts`
-  `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`)
+  without opening it. The cell's tooltip and accessible description say so. Resizing the sidebar no longer makes the
+  card flicker: its cells are laid out in the same frame as the card's new width (they were a frame behind on every
+  move), and a card held right where its cells gain room for the title beside the mark keeps one text layout instead
+  of swapping it on every move. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`,
+  `src/sessions/splitCard.ts` `cardText`)
 
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,

@@ -672,3 +672,84 @@ test("a split out of view is rearranged from its card where it is, and a full sp
   // e's own row is still a row: it never went into the split
   await expect(page.getByTestId(`session-${e}`)).toBeVisible();
 });
+
+/** Drag the sidebar's right edge by `dx` px in `n` moves, a frame apart, as a hand does. */
+async function dragSidebar(page: Page, dx: number, n: number, hold = false) {
+  const r = (await page.getByTestId("sidebar-resizer").boundingBox())!;
+  const [x, y] = [r.x + r.width / 2, r.y + 200];
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  for (let i = 1; i <= n; i++) {
+    await page.mouse.move(x + (dx * i) / n, y);
+    await page.waitForTimeout(16);
+  }
+  if (!hold) await page.mouse.up();
+  return { x: x + dx, y };
+}
+
+test("the sidebar resized: the cells fill the card in the very frame its width changes, never a frame behind it", async ({ page }) => {
+  const warned: string[] = [];
+  page.on("console", (m) => {
+    if ((m.type() === "error" || m.type() === "warning") && /flushSync/.test(m.text())) warned.push(m.text());
+  });
+  await openApp(page);
+  const [a, b, c] = await sessions(page, ["/w/a", "/w/b", "/w/c"]);
+  await threeColumns(page, [a, b, c]);
+  // an observer made after the card's runs after it in the same frame, before that frame is painted: what it reads
+  // is what the frame shows (the card's right edge against its last cell's)
+  await page.evaluate(() => {
+    const w = window as unknown as { __gaps: number[] };
+    w.__gaps = [];
+    const map = document.querySelector(".sc-map")!;
+    new ResizeObserver(() => {
+      const right = Math.max(...[...document.querySelectorAll('[data-testid="split-cell"]')].map((e) => e.getBoundingClientRect().right));
+      w.__gaps.push(Math.round((map.getBoundingClientRect().right - right) * 10) / 10);
+    }).observe(map);
+  });
+  await dragSidebar(page, 120, 30);
+  await dragSidebar(page, -160, 40);
+  const gaps = await page.evaluate(() => (window as unknown as { __gaps: number[] }).__gaps);
+  expect(gaps.length).toBeGreaterThan(30);
+  // the 1 px half-gap at the card's edge, every frame (it was the last move's width off, 4 px and more)
+  expect(gaps.filter((g) => Math.abs(g - 1) > 0.6), JSON.stringify(gaps)).toEqual([]);
+  // drawing in the observer's frame is not a render React warns about
+  expect(warned).toEqual([]);
+});
+
+test("the sidebar wobbled where the cells just got room for the title beside the mark: the card's text layout changes once, not on every move", async ({ page }) => {
+  await page.setViewportSize({ width: 1600, height: 820 });
+  await openApp(page);
+  const [a, b, c] = await sessions(page, ["/w/a", "/w/b", "/w/c"]);
+  await threeColumns(page, [a, b, c]);
+  await expect(cell(page, a)).toHaveAttribute("data-text", "stack");
+  // widen a px at a time until the layout turns, then wobble 3 px either way there as a hand holding the edge does
+  const r = (await page.getByTestId("sidebar-resizer").boundingBox())!;
+  const [x0, y] = [r.x + r.width / 2, r.y + 200];
+  await page.mouse.move(x0, y);
+  await page.mouse.down();
+  let x = x0;
+  while ((await cell(page, a).getAttribute("data-text")) === "stack" && x < x0 + 260) {
+    x += 2;
+    await page.mouse.move(x, y);
+    await page.waitForTimeout(16);
+  }
+  expect(await cell(page, a).getAttribute("data-text")).toBe("beside");
+  await page.evaluate(() => {
+    const w = window as unknown as { __flips: number };
+    w.__flips = 0;
+    new MutationObserver((m) => (w.__flips += m.length)).observe(document.querySelector(".sc-map")!, { subtree: true, attributeFilter: ["data-text"] });
+  });
+  for (let i = 0; i < 24; i++) {
+    await page.mouse.move(x + (i % 2 ? 3 : -3), y);
+    await page.waitForTimeout(16);
+  }
+  expect(await page.evaluate(() => (window as unknown as { __flips: number }).__flips)).toBe(0);
+  // well narrower it is stacked again, once
+  for (let i = 1; i <= 10; i++) {
+    await page.mouse.move(x - 4 * i, y);
+    await page.waitForTimeout(16);
+  }
+  await page.mouse.up();
+  await expect(cell(page, a)).toHaveAttribute("data-text", "stack");
+  expect(await page.evaluate(() => (window as unknown as { __flips: number }).__flips)).toBe(3);
+});
