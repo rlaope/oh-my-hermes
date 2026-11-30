@@ -220,5 +220,68 @@ class Op(unittest.TestCase):
         self.assertFalse(ob.via_cpa(prof, "claude-proxy", self.user))
 
 
+class CpaConfig(unittest.TestCase):
+    """Rules 18 and 72: `cpa_config` is the one reader of CLIProxyAPI's `config.yaml`; it keeps only `auth_dir` and
+    `port` and clears what it parsed, so a key stored in that file never leaves it."""
+
+    MARK = "synthetic-review-marker"
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.user = Path(self._tmp.name)
+        self.cpa = self.user / ".cli-proxy-api"
+        self.cpa.mkdir()
+
+    def read(self, text: str):
+        (self.cpa / "config.yaml").write_text(text, encoding="utf-8")
+        parsed: list = []
+        real = ob._yaml_safe_load
+
+        def keep(t):
+            parsed.append(real(t))
+            return parsed[-1]
+
+        with mock.patch.object(ob, "_yaml_safe_load", side_effect=keep), self.assertNoLogs(level="DEBUG"):
+            out = ob.cpa_config(self.user)
+        return out, parsed
+
+    def test_a_config_with_api_keys_yields_only_auth_dir_and_port(self):
+        out, parsed = self.read(f"server: {{port: 8317}}\nauth-dir: ~/cpa-auth\napi-keys: [{self.MARK}]\n"
+                                f"management:\n  secret-key: {self.MARK}\n")
+        self.assertEqual(out, {"auth_dir": self.user / "cpa-auth", "port": 8317})
+        self.assertNotIn(self.MARK, json.dumps(out, default=str))
+        self.assertEqual(parsed, [{}])  # parsed once, then cleared: nothing else is held
+        self.assertNotIn(str(self.cpa / "config.yaml"), ob._YAML_CACHE)  # never through the shared cache
+
+    def test_each_value_is_checked(self):
+        cases = [
+            ("oauth:\n  auth-dir: /srv/cpa\nport: 9000\n", {"auth_dir": Path("/srv/cpa"), "port": 9000}),
+            ("port: true\nauth-dir: 7\n", {"auth_dir": self.cpa, "port": None}),
+            ("server: {port: 70000}\n", {"auth_dir": self.cpa, "port": None}),
+            ("server: {port: '8317'}\n", {"auth_dir": self.cpa, "port": None}),
+            ("- not a mapping\n", {"auth_dir": self.cpa, "port": None}),
+            ("key: [unclosed\n", {"auth_dir": self.cpa, "port": None}),
+        ]
+        for text, want in cases:
+            self.assertEqual(self.read(text)[0], want, text)
+        (self.cpa / "config.yaml").unlink()
+        self.assertEqual(ob.cpa_config(self.user), {"auth_dir": None, "port": None})
+
+    def test_it_is_the_only_reader(self):
+        src = (HERE.parent / "omher_bridge.py").read_text(encoding="utf-8")
+        self.assertEqual(src.count('".cli-proxy-api" / "config.yaml"'), 1)
+        self.assertNotIn("def cpa_port", src)
+        (self.cpa / "config.yaml").write_text(f"port: 8317\napi-keys: [{self.MARK}]\n", encoding="utf-8")
+        (self.cpa / "claude-a@example.com.json").write_text("{}", encoding="utf-8")
+        with mock.patch.object(ob, "cpa_config", wraps=ob.cpa_config) as spy:
+            self.assertEqual(ob.cpa_names(self.user), ["claude-a@example.com.json"])
+            prof = self.user / "prof"
+            prof.mkdir()
+            (prof / "config.yaml").write_text("model:\n  provider: p\n  base_url: http://127.0.0.1:8317/v1\n", encoding="utf-8")
+            self.assertTrue(ob.via_cpa(prof, "p", self.user))
+        self.assertEqual(spy.call_count, 2)  # one read per question asked, each through cpa_config
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -1131,6 +1131,11 @@ RULES = (
     " remove <provider> <entry id>`, both in the desktop shell with no terminal (`hermes_pool_reset`,"
     " `hermes_pool_remove`: no shell, nothing on stdin, stdout and stderr discarded, stopped after 30 seconds), and only"
     " whether Hermes exited 0 comes back.",
+    # rules 18 and 72: CLIProxyAPI's config has one reader, which keeps the auth dir and the port only
+    "its `config.yaml` is read by one function only (`cpa_config`), which takes from it the `auth-dir` and the port it"
+    " listens on (each checked: a path string, a number from 1 to 65535) and nothing else, clearing what it parsed at"
+    " once, so no other field (a key, a management secret) is kept, returned or logged:",
+    "on the port rule 18's `cpa_config` reads from CLIProxyAPI's config,",
     # rule 72: the limit window only from Hermes' reason; a borrowed Claude Code login is named in the route
     "the limit's window is named only from the plan window Hermes' reason carries (`five_hour` is the 5-hour limit,"
     " `seven_day` and a family window such as `seven_day_opus` the weekly limit), never guessed from the time left, else"

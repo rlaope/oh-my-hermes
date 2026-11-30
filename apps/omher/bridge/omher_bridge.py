@@ -4329,33 +4329,16 @@ def hermes_version() -> str:
     return m.group(0) if m else ""
 
 
-def cpa_port(user_home: Path) -> int | None:
-    """The port a local CLIProxyAPI listens on, as its `config.yaml` names it (`server.port`, or the older top-level
-    `port`): a number only, parsed fresh and the rest dropped at once; None when it names none. Only compared with a
-    bot's base_url (`via_cpa`), never dialed."""
-    path = user_home / ".cli-proxy-api" / "config.yaml"
-    try:
-        cfg = _yaml_safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
-    except Exception:  # noqa: BLE001 - a config that does not parse names no port
-        cfg = None
-    if not isinstance(cfg, dict):
-        return None
-    server = cfg.get("server")
-    port = server.get("port") if isinstance(server, dict) else None
-    port = port if port is not None else cfg.get("port")
-    cfg.clear()
-    return port if isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536 else None
-
-
 def via_cpa(profile_dir: Path, provider: str, user_home: Path) -> bool:
     """Whether the bot's *provider* reaches a local CLIProxyAPI: its base_url (`model.base_url` when `model.provider`
     is this provider, `providers.<provider>.base_url`, or a `custom_providers` entry of that name) is a loopback address
-    on the port CLIProxyAPI's own config names (`cpa_port`) while CLIProxyAPI's logins are listed (rule 18). Only this
+    on the port CLIProxyAPI's own config names (`cpa_config`) while CLIProxyAPI's logins are listed (rule 18). Only this
     yes/no leaves the bridge; no address, port, key or other field."""
-    if not provider or cpa_count(user_home) == 0:
+    if not provider:
         return False
-    want = cpa_port(user_home)
-    if want is None:
+    cpa = cpa_config(user_home)
+    want = cpa["port"]
+    if want is None or not _cpa_names_in(cpa["auth_dir"]):
         return False
     cfg = _load_yaml(profile_dir / "config.yaml")
     urls = []
@@ -6844,21 +6827,46 @@ def omher_accounts_root(user_home: Path | None = None) -> Path:
     return (Path(user_home) if user_home else Path.home()) / ".omher" / "accounts"
 
 
-def cpa_names(user_home: Path) -> list[str]:
-    """The Claude auth file NAMES a local CLIProxyAPI holds (`claude-*.json` in its `auth-dir`), sorted. No
-    auth file is opened: the names are listed, and the config only gives `auth-dir`."""
-    if not (user_home / ".cli-proxy-api" / "config.yaml").is_file():
-        return []
-    cfg = _load_yaml(user_home / ".cli-proxy-api" / "config.yaml")
-    oauth = cfg.get("oauth") if isinstance(cfg.get("oauth"), dict) else {}
-    auth_dir = oauth.get("auth-dir") or cfg.get("auth-dir") or "~/.cli-proxy-api"
-    auth_dir = auth_dir if isinstance(auth_dir, str) else "~/.cli-proxy-api"
-    cfg.clear()
-    auth = Path(auth_dir.replace("~", str(user_home), 1) if auth_dir.startswith("~") else auth_dir)
+def cpa_config(user_home: Path) -> dict:
+    """The one reader of a local CLIProxyAPI's `config.yaml` (rules 18 and 72): `{auth_dir, port}` and nothing else.
+    `auth_dir` is where its auth files sit (`oauth.auth-dir` or `auth-dir`, a path string, `~` meaning this home;
+    else `~/.cli-proxy-api`), None when there is no config; `port` is what it listens on (`server.port` or the older
+    top-level `port`, 1-65535), None when it names none. The file is parsed fresh, never through `_load_yaml`'s cache,
+    the two values are taken and the parsed mapping is cleared at once: no other field is kept, returned or logged."""
+    path = user_home / ".cli-proxy-api" / "config.yaml"
+    if not path.is_file():
+        return {"auth_dir": None, "port": None}
     try:
-        return sorted(p.name for p in auth.iterdir() if _CPA_FILE.match(p.name)) if auth.is_dir() else []
+        cfg = _yaml_safe_load(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a config that does not parse names nothing; its text is not logged
+        cfg = None
+    cfg = cfg if isinstance(cfg, dict) else {}
+    oauth = cfg.get("oauth")
+    auth_dir = (oauth.get("auth-dir") if isinstance(oauth, dict) else None) or cfg.get("auth-dir")
+    server = cfg.get("server")
+    port = server.get("port") if isinstance(server, dict) else None
+    port = port if port is not None else cfg.get("port")
+    cfg.clear()
+    if not isinstance(auth_dir, str) or not auth_dir.strip() or "\0" in auth_dir or len(auth_dir) > 4096:
+        auth_dir = "~/.cli-proxy-api"
+    auth_dir = auth_dir.strip()
+    auth = Path(auth_dir.replace("~", str(user_home), 1) if auth_dir.startswith("~") else auth_dir)
+    port = port if isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536 else None
+    return {"auth_dir": auth, "port": port}
+
+
+def _cpa_names_in(auth: Path | None) -> list[str]:
+    """The `claude-*.json` NAMES in CLIProxyAPI's auth dir, sorted; no file is opened."""
+    try:
+        return sorted(p.name for p in auth.iterdir() if _CPA_FILE.match(p.name)) if auth and auth.is_dir() else []
     except OSError:
         return []
+
+
+def cpa_names(user_home: Path) -> list[str]:
+    """The Claude auth file NAMES a local CLIProxyAPI holds (`claude-*.json` in its `auth-dir`), sorted. No
+    auth file is opened: the names are listed, and the config gives only `auth-dir` and the port (`cpa_config`)."""
+    return _cpa_names_in(cpa_config(user_home)["auth_dir"])
 
 
 def cpa_count(user_home: Path) -> int:
