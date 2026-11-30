@@ -4,6 +4,17 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: Plugins shows a bot's list at once on a revisit, and says what a slow first read waits for.** Installed
+  and Built-in used to sit on "Loading…" every time the page opened or the bot changed, while Hermes listed the
+  bot's plugins (which can include attaching to or starting its gateway). The page now keeps each bot's last list in
+  memory while omher runs (nothing is written to disk), shows it at once and reads it again behind a quiet
+  "Refreshing…". A bot with no known list says, after 2 s, whether its gateway is starting, not connected yet, or
+  Hermes is still listing, with the seconds so far. A failed read is a failure with Retry and keeps the last list on
+  screen, instead of reading as "no plugins"; the page reads again by itself, once, when the bot comes online or the
+  bridge reconnects. No bot yet and a bridge still connecting each say so. One install from a bot's chat is one read,
+  and a bot never has two reads running at once. (`apps/omher/src/pages/pluginLists.ts`,
+  `apps/omher/src/pages/Plugins.tsx`)
+
 - **omher: continue a Claude Code conversation on another computer.** A running TERMINALS Claude Code row's menu
   offers "Continue on another computer…" while a Remote machine is connected. omher first makes sure the row really
   holds that conversation (the one it started it with, and Claude Code's own list of its sessions), then checks that

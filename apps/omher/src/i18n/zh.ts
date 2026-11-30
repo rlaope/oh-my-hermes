@@ -322,6 +322,12 @@ export const zh: Record<Key, string> = {
   "plug.noMatch": "目录中没有匹配的插件。",
   "plug.showing": "显示 {total} 个中的 {n} 个",
   "plug.loading": "加载中…",
+  "plug.wait.starting": "{bot} 的网关正在启动。启动后 Hermes 会列出它的插件。",
+  "plug.wait.offline": "尚未连接到 {bot} 的网关。omher 正在连接，可能需要先启动网关。",
+  "plug.wait.hermes": "正在等待 Hermes 列出 {bot} 的插件。",
+  "plug.waited": "已等待 {n} 秒",
+  "plug.refreshing": "正在刷新…",
+  "plug.retry": "重试",
   // the install sheet
   "plug.sheet.title": "安装 {name}？",
   "plug.sheet.titleDone": "{name} 已安装",

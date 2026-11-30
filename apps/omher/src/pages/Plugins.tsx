@@ -1,15 +1,16 @@
 // Plugins: one bot's plugins (its own `plugins.manage list`), the curated catalog (the profile's catalog cache file,
 // read-only) and Hermes' built-in ones. Install is catalog-only and always inspect → confirm → install with the
 // inspected pin; toggle, update and remove are `plugins.manage` too (BOUNDARY rule 25). No Git URL install.
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { isTopDialog } from "../lib/topDialog";
-import type { Bot, CatalogEntry, CatalogResult, InspectResult, PluginRow } from "../lib/protocol";
-import { useStore } from "../state/store";
+import type { Bot, BotStatus, CatalogEntry, CatalogResult, InspectResult, PluginRow } from "../lib/protocol";
+import { getStore, useStore } from "../state/store";
 import { t, type Key } from "../i18n";
 import { Avatar, Popover, SearchIcon } from "../ui";
 import { AskBox, BotChip, errorLine, PageHead, Toggle } from "./kit";
 import { CategoryIcon, DotsIcon } from "./icons";
 import { PluginLoad } from "./PluginLoad";
+import { createPluginLists } from "./pluginLists";
 
 type Tab = "installed" | "browse" | "builtin";
 const CATEGORIES = ["automation", "tools", "memory", "voice", "web", "desktop", "models", "platform", "general"] as const;
@@ -19,6 +20,18 @@ const tierWord = (tier: string) => (TIERS.has(tier) ? t(`plug.tier.${tier}` as K
 const catWord = (c: string) => ((CATEGORIES as readonly string[]).includes(c) ? t(`plug.cat.${c}` as Key) : c);
 const toolsWord = (n: number) => (n === 1 ? t("plug.tool1") : t("plug.tools", { n }));
 const hooksWord = (n: number) => (n === 1 ? t("plug.hook1") : t("plug.hooks", { n }));
+
+// every bot's last list, for as long as this page (the app window) lives
+const lists = createPluginLists((bot) => getStore().actions.pluginsList(bot));
+/** A first read says what it waits for after this long. A warm `plugins.list` took 0.65 to 0.9 s when measured
+ *  (Hermes parses its whole catalog on each one); 2 s keeps that ordinary wait on the plain "Loading…". */
+const WAIT_HINT_MS = 2000;
+const waitWhy = (status: BotStatus | undefined, bot: string) =>
+  status === "starting"
+    ? t("plug.wait.starting", { bot })
+    : status === "online"
+      ? t("plug.wait.hermes", { bot })
+      : t("plug.wait.offline", { bot });
 
 /** "4 tools · 1 hook" for a card's chips; a messaging platform says so. */
 export function addsOf(p: { tools: number; hooks: number; category: string }): string[] {
@@ -36,7 +49,6 @@ export function PluginsPage() {
   const [tab, setTab] = useState<Tab>("installed");
   const [askBot, setAskBot] = useState<string | null>(null);
   const [text, setText] = useState("");
-  const [rows, setRows] = useState<PluginRow[] | null>(null);
   const [catalog, setCatalog] = useState<CatalogResult | null>(null);
   const [query, setQuery] = useState("");
   const [category, setCategory] = useState("");
@@ -48,33 +60,49 @@ export function PluginsPage() {
   const askTo = bots.find((b) => b.name === askBot) ?? scope;
   const scopeName = scope?.name;
 
-  const reload = useCallback(async () => {
-    if (!scopeName) return;
-    try {
-      setRows(await s.pluginsList(scopeName));
-      setErr(null);
-    } catch (e) {
-      setRows([]);
-      setErr(errorLine(e, bots.find((b) => b.name === scopeName)?.display_name ?? scopeName));
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopeName]);
+  const open = s.conn === "open";
+  const list = useSyncExternalStore(lists.subscribe, () => lists.get(scopeName ?? ""));
+  const rows = list.rows;
 
+  // shown (first open, revisit, another bot, bots arriving, the bridge back): read, unless a read already runs
   useEffect(() => {
-    setRows(null);
     setNote(null);
-    void reload();
-  }, [reload]);
+    if (scopeName && open) lists.show(scopeName);
+  }, [scopeName, open]);
 
-  // the bot installed something from its chat: re-read
+  // the bot came online after a failed read: try once more (each change of status is one try, never a loop)
+  const status = scope?.status;
+  useEffect(() => {
+    if (scopeName && open && status === "online") lists.retry(scopeName);
+  }, [scopeName, open, status]);
+
+  // the bot installed something from its chat: re-read once for the burst of events one change sends (only the bot
+  // shown: another bot's list is read when it is shown, so no event here attaches to or starts its gateway)
   useEffect(
     () =>
       s.onBridgeEvent((ev) => {
-        if ((ev.event === "plugins.update" || ev.event === "plugin.added") && ev.bot === scopeName) void reload();
+        if ((ev.event === "plugins.update" || ev.event === "plugin.added") && ev.bot === scopeName) lists.changed(ev.bot);
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scopeName, reload],
+    [scopeName],
   );
+
+  // the first read's wait, in whole seconds, while it runs
+  const [clock, setClock] = useState(() => Date.now());
+  const waiting = rows === null && list.since !== null;
+  useEffect(() => {
+    if (!waiting) return;
+    setClock(Date.now());
+    const h = setInterval(() => setClock(Date.now()), 500);
+    return () => clearInterval(h);
+  }, [waiting, list.since]);
+  const waited = waiting ? Math.max(0, clock - list.since!) : 0;
+  // a failed read reads as a failure, never as an empty list; while the bridge is away the page says that instead
+  const failed = list.failed && list.since === null && open;
+
+  const reload = () => {
+    if (scopeName) lists.reread(scopeName);
+  };
 
   useEffect(() => {
     if (!scopeName) return;
@@ -114,7 +142,7 @@ export function PluginsPage() {
     } catch (e) {
       setErr(errorLine(e, scope?.display_name ?? ""));
     }
-    await reload();
+    reload();
   };
 
   const tabs: [Tab, string, number | null][] = [
@@ -142,22 +170,39 @@ export function PluginsPage() {
       <div className="pg-body">
         <div className="pg-scroll">
           <AskBox bots={bots} bot={askTo} onBot={setAskBot} value={text} onChange={setText} placeholder={t("plug.placeholder")} onSend={send} />
-          <div className="pl-tabs" role="tablist" data-testid="plug-tabs">
-            {tabs.map(([id, label, n]) => (
-              <button
-                key={id}
-                type="button"
-                role="tab"
-                aria-selected={tab === id}
-                className={tab === id ? "on" : undefined}
-                onClick={() => setTab(id)}
-                data-testid={`plug-tab-${id}`}
-              >
-                {label}
-                {n !== null && <small>{n.toLocaleString()}</small>}
-              </button>
-            ))}
+          <div className="pl-tabwrap">
+            <div className="pl-tabs" role="tablist" data-testid="plug-tabs">
+              {tabs.map(([id, label, n]) => (
+                <button
+                  key={id}
+                  type="button"
+                  role="tab"
+                  aria-selected={tab === id}
+                  className={tab === id ? "on" : undefined}
+                  onClick={() => setTab(id)}
+                  data-testid={`plug-tab-${id}`}
+                >
+                  {label}
+                  {n !== null && <small>{n.toLocaleString()}</small>}
+                </button>
+              ))}
+            </div>
+            {rows !== null && (list.since !== null || !open) && (
+              <span className="pl-refresh" data-testid="plug-refreshing">
+                {open ? t("plug.refreshing") : t("chat.connecting")}
+              </span>
+            )}
           </div>
+          {failed && scope && (
+            <div className="pl-listerr" data-testid="plug-list-error">
+              <p className="pg-err" role="alert">
+                {errorLine(list.error, scope.display_name)}
+              </p>
+              <button type="button" className="pg-btn" onClick={reload} data-testid="plug-retry">
+                {t("plug.retry")}
+              </button>
+            </div>
+          )}
           {err && (
             <p className="pg-err" role="alert" data-testid="page-error">
               {err}
@@ -186,7 +231,26 @@ export function PluginsPage() {
               onDetails={setSheet}
             />
           ) : rows === null ? (
-            <div className="pg-empty">{t("plug.loading")}</div>
+            failed ? null : (
+              <div className="pg-empty" data-testid="plug-loading">
+                <span role="status">
+                  {!scope
+                    ? open
+                      ? t("chat.noBotsHint")
+                      : t("chat.connecting")
+                    : !open
+                      ? t("chat.connecting")
+                      : waited >= WAIT_HINT_MS
+                        ? waitWhy(scope.status, scope.display_name)
+                        : t("plug.loading")}
+                </span>
+                {scope && open && waited >= WAIT_HINT_MS && (
+                  <span className="pl-quiet" data-testid="plug-waited">
+                    {t("plug.waited", { n: Math.floor(waited / 1000) })}
+                  </span>
+                )}
+              </div>
+            )
           ) : (tab === "installed" ? own : builtin).length === 0 ? (
             <div className="pg-empty" data-testid="plug-empty">
               <b>{tab === "installed" ? t("plug.emptyInstalled", { bot: scope?.display_name ?? "" }) : t("plug.emptyBuiltin")}</b>
@@ -233,7 +297,7 @@ export function PluginsPage() {
           bot={scope}
           onClose={() => setSheet(null)}
           onInstalled={() => {
-            void reload();
+            reload();
           }}
         />
       )}
