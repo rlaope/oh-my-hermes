@@ -1,0 +1,111 @@
+{
+  "read": {
+    "board": {
+      "board": "default",
+      "boards": [
+        "default"
+      ],
+      "dispatcher_presence": "observed",
+      "hermes_version_ok": true,
+      "min": "0.23.5",
+      "selection_capped": false,
+      "state": "ok",
+      "tasks": [
+        {
+          "assignee": "kami",
+          "children": [],
+          "completed_at": 1799999940,
+          "contract": null,
+          "created_at": 1799999800,
+          "evidence": "reported done",
+          "id": "t_par00004",
+          "lane": "done",
+          "parents": [],
+          "retry_pending": false,
+          "runs": 1,
+          "started_at": null,
+          "status": "done",
+          "title": "Plan it",
+          "updated_at": 1799999940,
+          "worker": null
+        },
+        {
+          "assignee": "friren",
+          "children": [],
+          "completed_at": null,
+          "contract": null,
+          "created_at": 1799999700,
+          "evidence": "not run",
+          "id": "t_par00003",
+          "lane": "queued",
+          "parents": [],
+          "retry_pending": false,
+          "runs": 0,
+          "started_at": null,
+          "status": "ready",
+          "title": "Write the notes",
+          "updated_at": 1799999700,
+          "worker": null
+        },
+        {
+          "assignee": "kami",
+          "block_kind": "needs_input",
+          "block_reason": "CI on #3300",
+          "block_reason_source": "blocked",
+          "children": [],
+          "completed_at": null,
+          "contract": null,
+          "created_at": 1799999600,
+          "evidence": "blocked",
+          "id": "t_par00002",
+          "lane": "blocked",
+          "parents": [],
+          "retry_pending": false,
+          "runs": 1,
+          "started_at": null,
+          "status": "blocked",
+          "title": "Wait on CI",
+          "updated_at": 1799999900,
+          "worker": null
+        },
+        {
+          "assignee": "kami",
+          "children": [],
+          "completed_at": null,
+          "contract": null,
+          "created_at": 1799999500,
+          "evidence": "running",
+          "id": "t_par00001",
+          "lane": "running",
+          "parents": [],
+          "retry_pending": false,
+          "runs": 1,
+          "started_at": 1799999700,
+          "status": "running",
+          "title": "Build the board read",
+          "updated_at": 1799999998,
+          "worker": null
+        }
+      ]
+    },
+    "omh": "ok"
+  },
+  "words": {
+    "t_par00001": {
+      "evidence": "running",
+      "status": "running"
+    },
+    "t_par00002": {
+      "evidence": "blocked",
+      "status": "blocked"
+    },
+    "t_par00003": {
+      "evidence": "not run",
+      "status": "ready"
+    },
+    "t_par00004": {
+      "evidence": "reported done",
+      "status": "done"
+    }
+  }
+}

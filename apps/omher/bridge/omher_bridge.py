@@ -1380,8 +1380,9 @@ PLATFORMS_TTL = 30.0
 PLATFORMS_TTL_MISS = 120.0
 # The read-only `omh` JSON commands the bridge may run, each a fixed argv after `omh --hermes-home <Hermes root>`.
 # This table is the whole list: an entry needs a boundary rule of its own (`platforms`: rule 43; `bot_templates`:
-# rule 44).
-OMH_READS = {"platforms": ("hermes", "platforms"), "bot_templates": ("profile", "bot-templates", "--json")}
+# rule 44; `kanban_board`: rule 76).
+OMH_READS = {"platforms": ("hermes", "platforms"), "bot_templates": ("profile", "bot-templates", "--json"),
+             "kanban_board": ("hermes", "kanban")}
 OMH_READ_TIMEOUT = 20.0  # a read still running then is stopped (`_stop_run`)
 OMH_READ_OUTPUT_MAX = 1 << 20  # what it prints, at most; a longer answer is refused, not cut
 PLATFORMS_SCHEMA = "omh_bot_platforms/v1"
@@ -3661,6 +3662,113 @@ def bot_template_rows(out: str | None) -> list[dict] | None:
             or not isinstance(payload.get("templates"), list):
         return None
     return [row for t in payload["templates"][:TEMPLATES_MAX] if (row := _template_row(t))]
+
+
+# ---------------------------------------------------------------- the Kanban board (OMH's whole-board read, rule 76)
+# One more OMH_READS entry under rule 43's runner: `omh --hermes-home <root> hermes kanban` (`omh_kanban_board/v1`),
+# the current board's every task. omher keeps only the fields below, each checked and clipped, never logs or stores
+# them, and runs nothing from them: no Hermes kanban command, no board write.
+KANBAN_BOARD_SCHEMA = "omh_kanban_board/v1"
+KANBAN_STATES = frozenset({"ok", "no_board", "needs_hermes", "unreadable", "refused"})
+KANBAN_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done", "archived")
+KANBAN_LANES = frozenset({"queued", "running", "stale", "blocked", "done"})
+# OMH's evidence words (`omh.evidence.labels`); a row with any other word is read as `not run`.
+KANBAN_EVIDENCE = frozenset({"not run", "running", "reported done", "verified", "failed", "blocked", "cancelled"})
+KANBAN_PRESENCE = frozenset({"observed", "not_observed", "unknown"})
+KANBAN_TASK_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+KANBAN_WORD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+KANBAN_REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
+KANBAN_PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,8}")
+KANBAN_TASKS_MAX = 500
+KANBAN_TEXT_MAX = {"title": 160, "block_reason": 300}
+
+
+def _kanban_int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 1 << 53 else None
+
+
+def _kanban_contract(c) -> dict | None:
+    if not isinstance(c, dict):
+        return None
+    url = c.get("pr_url") if isinstance(c.get("pr_url"), str) and KANBAN_PR_URL.fullmatch(c["pr_url"]) else ""
+    kind = c.get("kind") if c.get("kind") in ("local", "repo", "pr", "unknown") else "unknown"
+    return {
+        "kind": "pr" if url else ("unknown" if kind == "pr" else kind),
+        "repo": c["repo"] if isinstance(c.get("repo"), str) and KANBAN_REPO.fullmatch(c["repo"]) else "",
+        "pr_url": url,
+        "pr_number": _kanban_int(c.get("pr_number")) if url else None,
+        "ci": c["ci"] if isinstance(c.get("ci"), str) and KANBAN_WORD.fullmatch(c["ci"]) else "",
+    }
+
+
+def _kanban_worker(w) -> dict | None:
+    if not isinstance(w, dict):
+        return None
+    out = {"model": _platform_text(w.get("model"), 80), "effort": _platform_text(w.get("effort"), 20),
+           **{k: _kanban_int(w.get(k)) or 0 for k in ("tokens", "turns", "tools")}}
+    cost = w.get("cost_usd")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost < 1e6:
+        out["cost_usd"] = float(cost)
+    return out
+
+
+def _kanban_task(t) -> dict | None:
+    """One task as the board shows it, or None for a row that is not one."""
+    if not isinstance(t, dict) or not isinstance(t.get("id"), str) or not KANBAN_TASK_ID.fullmatch(t["id"]):
+        return None
+    ids = lambda v: [i for i in v if isinstance(i, str) and KANBAN_TASK_ID.fullmatch(i)][:64] \
+        if isinstance(v, list) else []  # noqa: E731
+    word = lambda v: v if isinstance(v, str) and KANBAN_WORD.fullmatch(v) else ""  # noqa: E731
+    assignee = t.get("assignee")
+    row = {
+        "id": t["id"],
+        "title": _platform_text(t.get("title"), KANBAN_TEXT_MAX["title"]),
+        "status": t["status"] if t.get("status") in KANBAN_STATUSES else "unknown",
+        "lane": t["lane"] if t.get("lane") in KANBAN_LANES else "queued",
+        "evidence": t["evidence"] if t.get("evidence") in KANBAN_EVIDENCE else "not run",
+        # a bot is matched by its profile name, so only a name a profile can have is kept
+        "assignee": assignee if isinstance(assignee, str) and PROFILE_ID.fullmatch(assignee) else "",
+        "parents": ids(t.get("parents")), "children": ids(t.get("children")),
+        **{k: _kanban_int(t.get(k)) for k in ("created_at", "updated_at", "started_at", "completed_at")},
+        "runs": _kanban_int(t.get("runs")) or 0,
+        "retry_pending": t.get("retry_pending") is True,
+        "contract": _kanban_contract(t.get("contract")),
+        "worker": _kanban_worker(t.get("worker")),
+    }
+    if isinstance(t.get("block_reason"), str):
+        row["block_reason"] = _platform_text(t["block_reason"], KANBAN_TEXT_MAX["block_reason"])
+        row["block_reason_source"] = word(t.get("block_reason_source"))
+        row["block_kind"] = word(t.get("block_kind"))
+    return row
+
+
+def kanban_board_rows(out: str | None) -> dict | None:
+    """`omh hermes kanban`'s answer, kept field by field, or None when it is not that answer (no answer, an `omh` from
+    before the board read, anything else)."""
+    if not out or len(out) > OMH_READ_OUTPUT_MAX:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("schema_version") != KANBAN_BOARD_SCHEMA \
+            or data.get("state") not in KANBAN_STATES or not isinstance(data.get("tasks"), list):
+        return None
+    tasks = [row for t in data["tasks"][:KANBAN_TASKS_MAX] if (row := _kanban_task(t))]
+    boards = data.get("boards") if isinstance(data.get("boards"), list) else []
+    board = data.get("board")
+    return {
+        "state": data["state"],
+        "board": board if isinstance(board, str) and PROFILE_ID.fullmatch(board) else "",
+        "boards": [b for b in boards if isinstance(b, str) and PROFILE_ID.fullmatch(b)][:64],
+        "hermes_version_ok": data.get("hermes_version_ok") is not False,
+        "min": data["min"] if isinstance(data.get("min"), str) and re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}",
+                                                                                data["min"]) else "",
+        "dispatcher_presence": data["dispatcher_presence"] if data.get("dispatcher_presence") in KANBAN_PRESENCE
+        else "unknown",
+        "selection_capped": data.get("selection_capped") is True,
+        "tasks": tasks,
+    }
 
 
 class PrStates:
@@ -9228,6 +9336,7 @@ class Bridge:
             "bots.set_avatar": self.op_bots_set_avatar, "bots.info": self.op_bots_info,
             "bots.page": self.op_bots_page, "bots.platforms": self.op_bots_platforms,
             "bots.templates": self.op_bots_templates, "bots.create": self.op_bots_create,
+            "bots.kanban_board": self.op_bots_kanban_board,
             "skills.list": self.op_skills_list, "commands.list": self.op_commands_list, "links.places": self.op_links_places, "tasks.linear": self.op_tasks_linear,
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
@@ -11335,6 +11444,17 @@ class Bridge:
             return {"omh": "missing", "templates": []}
         rows = bot_template_rows(await asyncio.to_thread(run_omh_read, omh, self.home, "bot_templates"))
         return {"omh": "ok", "templates": rows} if rows is not None else {"omh": "unavailable", "templates": []}
+
+    async def op_bots_kanban_board(self, p) -> dict:
+        """The current Hermes Kanban board, every task: OMH's whole-board read through rule 43's runner, its
+        `kanban_board` read (rule 76). Takes nothing from the page. `missing` when no `omh` is on this computer,
+        `unavailable` when it gave no board answer (an `omh` from before the board read, an error, a timeout); the
+        board's own state (`no_board`, `needs_hermes`, ...) is under `board`."""
+        omh = omh_path()
+        if not omh:
+            return {"omh": "missing", "board": None}
+        board = kanban_board_rows(await asyncio.to_thread(run_omh_read, omh, self.home, "kanban_board"))
+        return {"omh": "ok", "board": board} if board is not None else {"omh": "unavailable", "board": None}
 
     async def op_bots_create(self, p) -> dict:
         """Add bot › Create: one `hermes -p default profile create <name> --no-alias` on this computer (rule 44). The name is
