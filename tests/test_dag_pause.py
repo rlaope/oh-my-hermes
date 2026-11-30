@@ -392,7 +392,10 @@ class ResumeTests(PauseTestCase):
                          if task["goal"].endswith(f"[dag:{RUN}/b]"))
             self.assertIn("The person stopped", brief)
             self.assertIn("git status --short -- src/b.py", brief)
-            self.assertIn(str(aside), brief)
+            # The brief names the set-aside report by its file; the directory is spelled as the store resolved it (on
+            # Windows a temp path can come back as its 8.3 short name), so only the name and the sentence are pinned.
+            self.assertIn("Its partial report is at ", brief)
+            self.assertIn(f"{aside.name}: read it for what was done, not as a result.", brief)
             self.assertIn("do not repeat a side effect", brief)
             record = record_of(home)
             self.assertEqual(record["repairs"], {})
