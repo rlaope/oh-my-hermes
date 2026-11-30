@@ -46,6 +46,9 @@ from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider, RecallStatu
 from omh.workflows import memory
 
 NOW = datetime(2026, 9, 11, tzinfo=timezone.utc)
+# Ten days before NOW, for the tests that pass their own clock: a capture date that moves with the real clock
+# lands after NOW, and the 400-day clock-parity check stops finding these records stale (from 2027-07-29).
+# A test that recalls on the real clock captures with `approve_live` instead.
 CAPTURED_AT = "2026-09-01T00:00:00Z"
 SESSION = "session-a"
 GLOBAL = {"kind": "user-global", "ref": "default"}

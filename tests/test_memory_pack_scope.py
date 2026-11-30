@@ -9,6 +9,7 @@ the default project pack carried every session's thread records.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -20,14 +21,14 @@ from _local_package import load_local_package
 
 load_local_package()
 
-from memory_recall_fixture import days_from_today
 from project_identity_fixture import PROJECT_IDENTITY, memory_paths as resolve_paths
 
 from omh.workflows import memory
 from omh.workflows.memory import build_handoff_context_pack
 
-# Relative to the wall clock, because every pack here is built on the wall clock: see `days_from_today`.
-CAPTURED_AT = days_from_today(-10)
+# Captured ten days before the real clock: the pack builder judges records against the real time, and a fixed
+# date ages past the 90-day review cadence (it did on 2026-11-30, failing every pack test).
+CAPTURED_AT = (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 SESSION = "session-a"
 OTHER_SESSION = "session-b"
 
