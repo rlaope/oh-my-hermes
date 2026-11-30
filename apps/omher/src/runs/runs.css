@@ -3,8 +3,9 @@
    Rules: a node is a thin outline on the page with one 2px state line on its left edge. No fill, gradient or glow on
    a node, a line or a header, and no shadow on a node at rest (a soft one only under the pointer or while it is
    dragged). Everything is in the app's own font; monospace is for code and paths only. 6px radii, 12-14px text,
-   selection is gray. The only motion is the boxes appearing one by one, a slow dash on the last stretch into a
-   running node, and a box answering the pointer in 120ms. */
+   selection is gray. The graph's only motion is the boxes appearing one by one, a slow dash on the last stretch into a
+   running node, and a box answering the pointer in 120ms; the blobs under a short plan are apart from it (the end of
+   this file). */
 /* the Plans panel is 460px, and up to 560px of what the window has beyond a 480px chat: three boxes to a row need
    that to say "Opus 5.5 · high" on one line */
 .window.panel-open:has(.pn-wide[data-tab="runs"]) {
@@ -1133,4 +1134,150 @@
 }
 .rn-empty > :first-child {
   color: var(--body);
+}
+
+/* ---------------------------------------------------------------- blobs (PanelBlobs.tsx) */
+/* the scene lies in the scroll box's empty room, under everything in it: the box (given .bl-room by the component) is
+   its containing block and its own stacking context, so the canvas (z-index -1) paints over the panel's background and
+   under the content. It is out of the flow and only as tall as the room left under the content, so it never pushes,
+   covers or scrolls anything. */
+.pn-scroll.bl-room {
+  position: relative;
+  isolation: isolate;
+}
+.bl-scene {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.bl-scene[data-tier="none"] {
+  display: none;
+}
+.bl-scene canvas {
+  position: relative;
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* the aura: a half ellipse of the avatars' lilac rising from the ground, faint (a fifth at most on the dark panel), on
+   its own layer; the scene sets its strength, size and place, and it breathes in CSS, so it costs no frame */
+.bl-aura {
+  position: absolute;
+  left: 0;
+  bottom: 6px;
+  pointer-events: none;
+  /* the swell widens it from the ground up */
+  transform-origin: 50% 100%;
+  will-change: opacity, transform;
+}
+.bl-aura span,
+.bl-aura i {
+  position: absolute;
+  inset: 0;
+}
+.bl-aura i {
+  transition: opacity 1.6s ease;
+}
+.bl-aura i.warm {
+  background: radial-gradient(farthest-side at 50% 100%, rgba(190, 121, 208, 0.19), rgba(190, 121, 208, 0.095) 50%, rgba(190, 121, 208, 0) 100%);
+}
+/* a plan that ended in a failure: the aura cools toward the periwinkle end of the palette, at a lower alpha; no red */
+.bl-aura i.cool {
+  opacity: 0;
+  background: radial-gradient(farthest-side at 50% 100%, rgba(143, 127, 240, 0.15), rgba(110, 160, 232, 0.07) 50%, rgba(110, 160, 232, 0) 100%);
+}
+.bl-aura.cool i.warm {
+  opacity: 0;
+}
+.bl-aura.cool i.cool {
+  opacity: 1;
+}
+.bl-aura.on span {
+  animation: bl-breathe 2.8s ease-in-out infinite alternate;
+  will-change: opacity;
+}
+/* the pale panel shows every 8-bit step of a faint gradient, so on the light theme the falloff eases (no kink for the
+   eye to read as a ring) and a fine static grain in the mask dithers the steps; this also holds in a GIF's palette */
+[data-theme="light"] .bl-aura i {
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1.5 0.05'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1.5 0.05'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
+  -webkit-mask-size: 128px 128px;
+  mask-size: 128px 128px;
+}
+[data-theme="light"] .bl-aura i.warm {
+  background: radial-gradient(farthest-side at 50% 100%, rgba(167, 124, 224, 0.1875) 0%, rgba(167, 124, 224, 0.1822) 10%, rgba(167, 124, 224, 0.168) 20%, rgba(167, 124, 224, 0.147) 30%, rgba(167, 124, 224, 0.1215) 40%, rgba(167, 124, 224, 0.0937) 50%, rgba(167, 124, 224, 0.066) 60%, rgba(167, 124, 224, 0.0405) 70%, rgba(167, 124, 224, 0.0195) 80%, rgba(167, 124, 224, 0.0053) 90%, rgba(167, 124, 224, 0) 100%);
+}
+[data-theme="light"] .bl-aura i.cool {
+  background: radial-gradient(farthest-side at 50% 100%, rgba(120, 130, 230, 0.15) 0%, rgba(115, 136, 229, 0.1458) 10%, rgba(110, 142, 228, 0.1344) 20%, rgba(105, 148, 227, 0.1176) 30%, rgba(100, 154, 226, 0.0972) 40%, rgba(95, 160, 225, 0.075) 50%, rgba(95, 160, 225, 0.0528) 60%, rgba(95, 160, 225, 0.0324) 70%, rgba(95, 160, 225, 0.0156) 80%, rgba(95, 160, 225, 0.0042) 90%, rgba(95, 160, 225, 0) 100%);
+}
+@keyframes bl-breathe {
+  from {
+    opacity: 0.86;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* the finished nodes' lights: a soft glowing dot with a falloff in the aura's colours, no outline; placed (and faded)
+   by the scene, breathing a few percent over several seconds on its own phase */
+.bl-lights {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.bl-light {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+}
+.bl-light::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  animation: bl-glow calc(var(--bd, 5000ms) / 2) ease-in-out var(--bp, 0ms) infinite alternate;
+  will-change: opacity;
+}
+.bl-light.t0::before {
+  background: radial-gradient(circle closest-side, rgba(250, 236, 255, 0.95) 0 13%, rgba(214, 164, 232, 0.72) 22%, rgba(190, 121, 208, 0.3) 42%, rgba(190, 121, 208, 0.1) 68%, rgba(190, 121, 208, 0) 100%);
+}
+.bl-light.t1::before {
+  background: radial-gradient(circle closest-side, rgba(255, 238, 248, 0.95) 0 13%, rgba(246, 168, 216, 0.72) 22%, rgba(240, 124, 196, 0.3) 42%, rgba(240, 124, 196, 0.1) 68%, rgba(240, 124, 196, 0) 100%);
+}
+/* on the light panel a light still glows: a white core in a pale tinted halo with a deeper rim, and a faint coloured
+   shadow under it, so it reads as a lit point on the pale page and not as an ink dot */
+[data-theme="light"] .bl-light.t0::before {
+  background: radial-gradient(circle closest-side, #fff 0 15%, rgba(246, 232, 252, 0.98) 22%, rgba(214, 164, 232, 0.78) 33%, rgba(190, 121, 208, 0.42) 46%, rgba(190, 121, 208, 0.16) 68%, rgba(190, 121, 208, 0) 100%);
+  filter: drop-shadow(0 1.5px 2px rgba(120, 60, 170, 0.3));
+}
+[data-theme="light"] .bl-light.t1::before {
+  background: radial-gradient(circle closest-side, #fff 0 15%, rgba(255, 234, 246, 0.98) 22%, rgba(246, 168, 216, 0.78) 33%, rgba(240, 124, 196, 0.42) 46%, rgba(240, 124, 196, 0.16) 68%, rgba(240, 124, 196, 0) 100%);
+  filter: drop-shadow(0 1.5px 2px rgba(170, 50, 120, 0.28));
+}
+@keyframes bl-glow {
+  from {
+    opacity: 0.93;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* stopped (hidden window, out of view): the CSS layers stop breathing too */
+.bl-scene.parked .bl-aura span,
+.bl-scene.parked .bl-light::before {
+  animation-play-state: paused;
+}
+@media (prefers-reduced-motion: reduce) {
+  .bl-aura.on span,
+  .bl-light::before {
+    animation: none;
+  }
+  .bl-aura i {
+    transition: none;
+  }
 }
