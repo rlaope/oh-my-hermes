@@ -1204,7 +1204,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     // a row of Hermes' queue as the last read showed it (`q-<admission>`, or still waiting): this read says it again
     // (still waiting, or run and now in the transcript under its own id), so the old copy goes, even when its turn
     // already started and it reads "Read"
-    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-"))) return false;
+    // `s-<admission>`: the person's message of the turn that had just started, before Hermes saved it; the same holds
+    if (i.kind === "user" && (i.waiting || i.id.startsWith("q-") || i.id.startsWith("s-"))) return false;
     return i.ts >= lastServerTs;
   });
   let next: Chat = {
