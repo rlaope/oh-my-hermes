@@ -545,8 +545,9 @@ RULES = (
     "deletes only `~/.omher/accounts/<cli>/<id>/`. An account switch never stops a running session.",
     "Besides rule 21's one GitHub CLI read, rule 24's one `hermes -p <bot> cron create` for the briefing, the Hermes"
     " commands of rules 29, 41, 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes computer-use`"
-    " and `hermes tools enable|disable computer_use`) and 71 (`hermes config set fallback_providers`), and the"
-    " read-only `omh` of rules 43 and 44, the only program the bridge runs is `git`, for reads (`worktree list`,"
+    " and `hermes tools enable|disable computer_use`), 71 (`hermes config set fallback_providers`), 73 (`hermes"
+    " auth list`) and 74 (`hermes kanban list|show|comment|unblock`), and the read-only `omh` of rules 43 and 44, the"
+    " only program the bridge runs is `git`, for reads (`worktree list`,"
     " `rev-parse`, `status`,",
     # rule 10: no inherited git redirection reaches a read, and a read never fetches (_git's env, _GIT_REDIRECT)
     "Each read runs without the git redirection omher may have inherited (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,"
@@ -851,9 +852,10 @@ RULES = (
     "There are six exceptions. The first two are a bot's automations and plugins, which omher changes only by asking"
     " that bot's own gateway (rules 24 and 25); omher writes no file of either itself, with one exception of its own:",
     "never signals a process (the exceptions are its own runs past their time, stopped through `_stop_run`, which only"
-    " two functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
-    " rule 52's computer-use runs and rule 71's `hermes config set` run,"
-    " and `run_omh_read`, for rule 43's and rule 44's `omh` reads), never calls a service manager",
+    " three functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
+    " rule 52's computer-use runs, rule 71's `hermes config set` run and rule 73's `hermes auth list` read,"
+    " `run_omh_read`, for rule 43's and rule 44's `omh` reads, and `run_hermes_kanban`, for rule 74's `hermes kanban`"
+    " runs), never calls a service manager",
     "The fourth is a new bot (rule 44): on the person's press, Hermes' own `hermes -p default profile create <name>"
     " --no-alias` makes a new profile with its folder and files; omher writes none of them, and it changes no profile"
     " that already exists.",
@@ -1107,6 +1109,49 @@ RULES = (
     " remote-only mode (rule 47: the page's filter refuses both on a server):",
     "omher never runs `hermes fallback` (it needs a terminal), never sets `fallback_model` or any other key, never writes"
     " a provider's key, address or API mode, and never tries a backup model itself.",
+    # rule 18 points at rule 73; rule 73: a bot's Hermes credential pool, read by one `auth list`, changed by Hermes' own
+    # `auth add` (a terminal), `auth reset` and `auth remove` (no terminal) on a press
+    "The subscriptions each bot's own Hermes rotates (its credential pool) are listed below these, by rule 73, through"
+    " Hermes' own commands only.",
+    "73. Settings › Accounts also shows, under Subscriptions your bots use, the credentials each bot's own Hermes rotates"
+    " (its credential pool), and changes them only through Hermes' own commands, only when the person presses Add, Reset"
+    " or Remove;",
+    "To show them the bridge runs one fixed argv per bot of this computer, `hermes -p <bot> auth list` (`accounts.pool`),"
+    " when the page opens and after a press, built by `pool_list_argv` and run as rule 41 runs Hermes' commands"
+    " (`_run_hermes_argv`: no shell, nothing on stdin, output read to 256 KB), stopped after 10 seconds;",
+    "every other line (Hermes' notes, its external-logins notice, an interrupted update's recovery lines, blanks) is"
+    " dropped, and a row outside a header is dropped.",
+    "anything token-shaped in it (`sk-…`, `eyJ…`, or any run of 32 or more base64 or hex characters) is removed before it"
+    " leaves the bridge, so a label that holds a key reaches the page empty;",
+    "Two rows of one account cannot be told apart without their tokens, so nothing is merged.",
+    "Add opens the person's own system terminal, as rule 23 does, running exactly `hermes -p <bot> auth add <provider>"
+    " --type oauth` for `anthropic`, `openai-codex`, `nous` and `xai-oauth` (a fixed list the desktop shell checks:"
+    " `POOL_OAUTH`) and `hermes -p <bot> auth add <provider> --type api-key` for any other provider;",
+    "Reset runs `hermes -p <bot> auth reset <provider>` and Remove, after the person confirms, `hermes -p <bot> auth"
+    " remove <provider> <entry id>`, both in the desktop shell with no terminal (`hermes_pool_reset`,"
+    " `hermes_pool_remove`: no shell, nothing on stdin, stdout and stderr discarded, stopped after 30 seconds), and only"
+    " whether Hermes exited 0 comes back.",
+    "Where the Hermes found is a Windows `.cmd` or `.bat` shim, which only cmd.exe runs, Reset and Remove never go"
+    " through a hidden `cmd /c`: they open in the same system terminal Add uses (rule 23), where the person sees the"
+    " command run, and the page says so with the command (`pool_run`).",
+    # rules 18 and 73: CLIProxyAPI's config has one reader, which keeps the auth dir and the port only
+    "its `config.yaml` is read by one function only (`cpa_config`), which takes from it the `auth-dir` and the port it"
+    " listens on (each checked: a path string, a number from 1 to 65535) and nothing else, clearing what it parsed at"
+    " once, so no other field (a key, a management secret) is kept, returned or logged:",
+    "on the port rule 18's `cpa_config` reads from CLIProxyAPI's config,",
+    # rule 73: the limit window only from Hermes' reason; a borrowed Claude Code login is named in the route
+    "the limit's window is named only from the plan window Hermes' reason carries (`five_hour` is the 5-hour limit,"
+    " `seven_day` and a family window such as `seven_day_opus` the weekly limit), never guessed from the time left, else"
+    " it reads `limit reached · back at 18:00`;",
+    "`kami → anthropic · Claude Code login (borrowed by Hermes)` when the bot's `anthropic` row in use, or every one, has"
+    " the source `claude_code`; `· Hermes pool: 3 (1 from Claude Code)` for a pool that mixes them;",
+    "A row whose source is an environment variable (`env:`) says set in environment and has no Remove, since Hermes"
+    " cannot remove it.",
+    "Each of the three commands asks rule 47's refusal first, so on a server the section shows the server's list (its"
+    " bridge runs `auth list` there) with no Add, Reset or Remove, and a bot on another computer (rule 31) is refused"
+    " (`accounts.pool`).",
+    "omher never reads Hermes' `auth.json`, never asks for, accepts, reads or shows a key or token, and writes no Hermes"
+    " file itself: Hermes' own commands write its pool.",
     # rule 13 names the one other file the page shows: a step's screenshot, under rule 53
     "or when Hermes names it as the screenshot of a browser or computer step under rule 53's limits; the desktop app"
     " opens only a file the bridge just served through `media.read`.",
@@ -1550,7 +1595,14 @@ class DocPins(unittest.TestCase):
         # press, a list written in Hermes' config never rewritten; Hermes' `fallback` status kept as one row in that
         # chat; a peer bot and a server refused).
         # 72: public Hermes interim text on the existing chat subscription, not reasoning or a final reply.
-        self.assertTrue(6 <= len(rules) <= 72, len(rules))
+        # 73: rule 73 (a bot's Hermes credential pool in Settings › Accounts: one fixed `hermes -p <bot> auth list` read
+        # line by line, notes dropped, token-shaped text removed; Add opens Hermes' own `auth add` in a terminal, Reset
+        # and Remove run `auth reset` / `auth remove` with no terminal; an env row has no Remove; a server and a peer
+        # bot get no Add, Reset or Remove).
+        # 74: rule 74 (a bot's Hermes Kanban items: `hermes -p <bot> kanban list|show --json` read, the person's own
+        # `kanban comment --author user <id> -- <text>` and `kanban unblock <id>`, one fixed argv each through
+        # run_hermes_kanban; Hermes 0.21.4 or newer; never kanban.db; a peer bot refused).
+        self.assertTrue(6 <= len(rules) <= 74, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -1759,7 +1811,8 @@ class TheOneInstaller(unittest.TestCase):
         # Production code only. bridge.rs starts the bridge with Hermes' Python; setup.rs runs the fixed
         # installer; agent_chat.rs starts a chat session's allow-listed agent (rule 11); accounts.rs runs the
         # CLIs' fixed status / sign-in argv (rule 18); hermes_auth.rs opens the system terminal with
-        # `hermes auth add <id> --type api-key` (rule 23); dsh_chat.rs runs a DSH chat's message through DeepSeek
+        # `hermes auth add <id> --type api-key` (rule 23) and runs rule 73's `hermes -p <bot> auth reset|remove` with no
+        # terminal; dsh_chat.rs runs a DSH chat's message through DeepSeek
         # Harness's headless profile (rule 11); folder_open.rs opens the person's own system terminal in a session's
         # folder with no command (rule 30); peers.rs starts the person's own `ssh` with a fixed argv (rule 31); tasks.rs
         # runs the person's own `gh` / `glab` with a fixed read-only argv (rule 33); claude_usage.rs is the status line
@@ -1774,7 +1827,7 @@ class TheOneInstaller(unittest.TestCase):
         # keeper, omher's own binary as `omher --terminal-keeper` with only `HOME`, for Restart to update (rule 69);
         # conv_move.rs runs the check's and the copy's fixed `ssh` when a conversation moves to another computer (rule 70).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2469,11 +2522,11 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
                          ["['git', *pre, *args]",
                           "[_windows_taskkill(), '/T', '/F', '/PID', str(int(pid))]",  # rule 49, pinned in StopRunEndsTheTreeOnWindows
                           "[gh, 'pr', 'view', str(number), '-R', repo, '--json', 'state,isDraft,mergedAt,url,statusCheckRollup,headRefOid']",
-                          "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
+                          "argv", "argv", "argv", "argv", "argv", "argv"])  # argv: rule 29's restart_argv (RestartOneBotOnAPress),
         # rule 24's brief_create_argv (`hermes -p <bot> cron create`, pinned in bridge/tests/test_brief_setup.py), rule
         # 41's mcp_argv (AppsThroughTheBotsOwnHermes), rule 43's omh_read_argv over OMH_READS
-        # (MessagingPlatformsThroughOmh) and rule 62's capped read of the argv _git built (_git_capped,
-        # FolderGitStateIsOneHardenedRead)
+        # (MessagingPlatformsThroughOmh), rule 62's capped read of the argv _git built (_git_capped,
+        # FolderGitStateIsOneHardenedRead) and rule 74's kanban_argv (KanbanItemsThroughHermesOwnCli)
         for host in ("slack.com/api", "discord.com/api", "api.telegram.org", "hooks.slack.com"):
             self.assertNotIn(host, self.source)
         hermes_send = [fn.name for fn in ast.walk(self.tree) if isinstance(fn, ast.FunctionDef)
@@ -2779,7 +2832,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
                 spawns[path.name] = n
         # bridge.rs starts the bridge with Hermes' Python; accounts.rs runs the CLIs' fixed status / sign-in argv;
         # agent_chat.rs starts an allow-listed agent in its structured mode (rule 11); hermes_auth.rs opens the
-        # system terminal for `hermes auth add` (rule 23); dsh_chat.rs runs DeepSeek Harness's headless profile (rule 11);
+        # system terminal for `hermes auth add` (rules 23 and 73) and runs rule 73's `auth reset|remove`; dsh_chat.rs runs DeepSeek Harness's headless profile (rule 11);
         # folder_open.rs opens the system terminal in a session's folder with no command (rule 30); peers.rs starts the
         # person's own `ssh` with a fixed argv (rule 31); tasks.rs runs `gh` / `glab` read-only (rule 33);
         # claude_usage.rs runs the person's own Claude Code status line command through the relay (rule 17);
@@ -2789,7 +2842,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
         # conversation's check and copy `ssh` (rule 70).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 1, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -3374,9 +3427,13 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         # `open` checks the id before anything else, and every launcher argv comes from `launchers`
         open_fn = self.prod[self.prod.index("pub fn open("):]
         open_fn = open_fn[: open_fn.index("\n}\n")]
-        self.assertTrue(open_fn.split("{\n", 1)[1].lstrip().startswith("form_args(form, provider)?;"))
-        self.assertEqual(self.prod.count("Command::new("), 1)
-        self.assertIn("for (program, argv) in launchers(desk, &hermes, form, provider, file.as_deref())?", open_fn)
+        self.assertTrue(open_fn.split("{\n", 1)[1].lstrip().startswith("let args = form_args(form, provider)?;"))
+        self.assertIn("open_terminal(&args)", open_fn)
+        # two process starts: the terminal (rules 23 and 73's Add) and rule 73's terminal-less reset/remove runner
+        self.assertEqual(self.prod.count("Command::new("), 2)
+        term = self.prod[self.prod.index("fn open_terminal("):]
+        term = term[: term.index("\n}\n")]
+        self.assertIn("for (program, argv) in launchers_for(desk, &hermes, args, file.as_deref())?", term)
         # both argv forms come from form_args, nowhere else
         form = self.prod[self.prod.index("pub fn form_args"):]
         form = form[: form.index("\n}\n")]
@@ -4106,7 +4163,7 @@ class RestartOneBotOnAPress(unittest.TestCase):
         # `_stop_run`: the stop of its own rule 41, 44, 52 or 71 Hermes run past its time (`_run_hermes_argv`) and rule
         # 43's of its own `omh` read (`run_omh_read`)
         rest = self.src
-        for own in ("_run_hermes_argv", "run_omh_read", "_stop_run"):
+        for own in ("_run_hermes_argv", "run_omh_read", "run_hermes_kanban", "_stop_run"):  # run_hermes_kanban: rule 74
             rest = rest.replace(ast.get_source_segment(self.src, self.fns[own]), "")
         rest = rest.replace(ast.get_source_segment(self.src, self.fns["_windows_kill_tree"]), "")  # rule 49
         # rule 62: the git read _git built, stopped past its output cap or its time (FolderGitStateIsOneHardenedRead)
@@ -4114,7 +4171,7 @@ class RestartOneBotOnAPress(unittest.TestCase):
         for word in ("Popen", "os.kill", "send_signal", "killpg", "launchctl", "systemctl", "schtasks", "os.system"):
             self.assertNotIn(word, rest, word)
         self.assertNotIn("Popen", ast.get_source_segment(self.src, self.fns["_stop_run"]))
-        for own in ("_run_hermes_argv", "run_omh_read"):
+        for own in ("_run_hermes_argv", "run_omh_read", "run_hermes_kanban"):
             self.assertNotIn("kill", ast.get_source_segment(self.src, self.fns[own]).replace("_stop_run", ""), own)
         callers = [n for n, f in self.fns.items() if n != "run_hermes_restart"
                    and any(isinstance(c, ast.Name) and c.id == "run_hermes_restart" for c in ast.walk(f))]
@@ -4597,10 +4654,11 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
     def test_the_bridge_refuses_this_computers_ops_and_probes_read_only(self) -> None:
         refused = self.bridge.split("PEER_REFUSED = {", 1)[1].split("\n}\n", 1)[0]
         # rule 52: a peer bot's computer use would act on that computer's screen; rule 54: voice is for a bot here only;
-        # rule 71: a bot's backup models are set on the computer it runs on
+        # rule 71: a bot's backup models are set on the computer it runs on; rule 73: its credential pool is read there
         self.assertEqual(re.findall(r'^    "([a-z.]+)":', refused, re.M),
                          ["folder.open", "folder.close", "folder.resume", "bots.restart", "computer.bot", "computer.toggle",
-                          "voice.info", "voice.transcribe", "voice.speak", "fallback.get", "fallback.set"])
+                          "voice.info", "voice.transcribe", "voice.speak", "fallback.get", "fallback.set", "accounts.pool",
+                          "kanban.list", "kanban.show", "kanban.comment", "kanban.unblock"])  # rule 74
         forward = self.bridge.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0]
         for op in ("folder.open", "folder.close", "folder.resume", "bots.restart", "accounts.list", "sessions.start", "usage.read"):
             self.assertNotIn(f'"{op}"', forward, op)
@@ -5188,6 +5246,123 @@ class TerminalLinksAndBotRequests(unittest.TestCase):
         self.assertIn("window_close,", (SHELL / "lib.rs").read_text(encoding="utf-8"))
         split = (UI_SRC / "sessions" / "splitState.ts").read_text(encoding="utf-8")
         self.assertIn('export const SPLITS_KEY = "omher.splits";', split)
+
+
+class CredentialPoolThroughHermesOwnAuth(unittest.TestCase):
+    """Rule 73: a bot's Hermes credential pool is read by one fixed `hermes -p <bot> auth list` through rule 41's runner,
+    parsed line by line with every non-row line dropped and token-shaped text removed; Add, Reset and Remove are the
+    desktop shell's fixed `auth add|reset|remove` forms, each refused on a server first; an env row has no Remove."""
+
+    HERMES_AUTH = SHELL / "hermes_auth.rs"
+    UI = UI_SRC / "settings" / "accounts"
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.src = BRIDGE.read_text(encoding="utf-8")
+        cls.tree = ast.parse(cls.src)
+        cls.fns = {f.name: f for f in ast.walk(cls.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+        cls.rust = cls.HERMES_AUTH.read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        return ast.unparse(ast.Module(body=fn.body[1:] if ast.get_docstring(fn) else fn.body, type_ignores=[]))
+
+    def _callers(self, name: str) -> list[str]:
+        return sorted(n for n, f in self.fns.items() if n != name
+                      and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(f)))
+
+    def test_the_read_is_one_fixed_argv_through_rule_41s_runner(self) -> None:
+        body = self._body("pool_list_argv")
+        self.assertIn("PROFILE_ID.fullmatch(bot)", body)
+        self.assertIn("return [hermes, '-p', bot, 'auth', 'list']", body)
+        # the only list naming `auth` is pool_list_argv's
+        lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
+                 and any(isinstance(c, ast.Constant) and c.value == "auth" for c in lst.elts)}
+        self.assertEqual(lists, {"pool_list_argv"})
+        self.assertEqual(self._callers("pool_list_argv"), ["run_hermes_pool_list"])
+        self.assertEqual(self._body("run_hermes_pool_list"), "return _run_hermes_argv(pool_list_argv(hermes, bot), home, timeout)")
+        self.assertEqual(self._callers("run_hermes_pool_list"), ["op_accounts_pool"])
+        op = self._body("op_accounts_pool")
+        self.assertIn("bot = self._profile_bot(p)", op)
+        self.assertIn("run_hermes_pool_list, hermes, bot['name'], self.home, POOL_TIMEOUT", op)
+        self.assertIn("parse_auth_list(output)", op)
+        self.assertIn("POOL_TIMEOUT = 10.0", self.src)
+        self.assertIn("MCP_OUTPUT_MAX = 256 * 1024", self.src)
+        for word in ("auth.json", "credential_pool", "open(", "write"):
+            self.assertNotIn(word, op, word)
+
+    def test_only_rows_leave_the_bridge_and_never_a_token(self) -> None:
+        import importlib.util
+        import json
+        import sys
+        spec = importlib.util.spec_from_file_location("omher_bridge_pool", BRIDGE)
+        ob = importlib.util.module_from_spec(spec)
+        sys.modules["omher_bridge_pool"] = ob
+        spec.loader.exec_module(ob)
+        out = ob.parse_auth_list(
+            "→ Restarting gateway(s) paused by an interrupted `hermes update`...\n"
+            "note: anthropic: consolidated a forked OAuth grant\n"
+            "anthropic (2 credentials):\n"
+            "  #1  sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA api_key id=9f8e7d priority=0 manual ←\n"
+            "  #2  eyJhbGciOiJIUzI1NiJ9.e30.c2ln oauth   id=a1b2c3 priority=1 hermes_pkce auth failed (re-auth may be required)\n"
+            "External CLI logins (Codex CLI, Claude Code) are not adopted: auth.adopt_external_logins is false.\n", 0.0)
+        text = json.dumps(out)
+        for bad in ("sk-", "eyJ", "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", "Restarting", "note", "External CLI"):
+            self.assertNotIn(bad, text, bad)
+        self.assertEqual([c["status"] for c in out["providers"][0]["credentials"]], ["ok", "dead"])
+        self.assertIn("accounts.pool", ob.PEER_REFUSED)
+
+    def test_the_shell_forms_are_fixed_and_refused_on_a_server(self) -> None:
+        self.assertIn('pub const POOL_OAUTH: [&str; 4] = ["anthropic", "openai-codex", "nous", "xai-oauth"];', self.rust)
+        add = self.rust[self.rust.index("pub fn pool_add_args"):]
+        add = add[: add.index("\n}\n")]
+        self.assertIn("if oauth && !POOL_OAUTH.contains(&provider)", add)
+        self.assertIn('a.extend(["add".into(), provider.into(), "--type".into(), if oauth { "oauth" } else { "api-key" }.into()]);', add)
+        head = self.rust[self.rust.index("fn pool_head"):]
+        head = head[: head.index("\n}\n")]
+        self.assertIn("if !valid_profile(profile)", head)
+        self.assertIn("if !valid_provider(provider)", head)
+        self.assertIn('Ok(vec!["-p".into(), profile.into(), "auth".into()])', head)
+        self.assertIn('a.extend(["reset".into(), provider.into()]);', self.rust)
+        self.assertIn('a.extend(["remove".into(), provider.into(), entry.into()]);', self.rust)
+        self.assertIn("(6..=31).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric())", self.rust)
+        run = self.rust[self.rust.index("fn run_pool("):]
+        run = run[: run.index("\n}\n")]
+        self.assertIn(".stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null())", run)
+        self.assertIn("crate::session_end::may_start()?;", run)
+        self.assertNotIn("Stdio::piped", run)
+        # no hidden shell: a Windows shim opens the system terminal Add uses (rule 23), never `cmd.exe /c`
+        self.assertNotIn("cmd.exe", run)
+        self.assertNotIn('"/c"', run)
+        self.assertIn("PoolRun::Terminal => return open_terminal(args)", run)
+        for name in ("hermes_pool_add", "hermes_pool_reset", "hermes_pool_remove"):
+            fn = self.rust[self.rust.index(f"async fn {name}("):]
+            fn = fn[: fn.index("\n}\n")]
+            self.assertLess(fn.index("crate::refuse_local_hermes_in_remote(&shell.remote)?;"), fn.index("spawn_blocking"), name)
+        lib = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        for name in ("hermes_pool_add", "hermes_pool_reset", "hermes_pool_remove"):
+            self.assertIn(f"hermes_auth::{name},", lib)
+
+    def test_the_page_offers_no_remove_for_env_rows_and_nothing_on_a_server(self) -> None:
+        pool = (self.UI / "pool.ts").read_text(encoding="utf-8")
+        self.assertIn('export const isEnvRow = (c: PoolCredential): boolean => c.source.startsWith("env:") || c.source === "env";', pool)
+        self.assertIn("export const canRemove = (c: PoolCredential): boolean => !isEnvRow(c) && ENTRY_ID.test(c.entry_id);", pool)
+        self.assertIn('export const POOL_OAUTH = ["anthropic", "openai-codex", "nous", "xai-oauth"] as const;', pool)
+        page = (self.UI / "BotPools.tsx").read_text(encoding="utf-8")
+        self.assertIn('const remote = useServerMode().mode === "remote";', page)
+        self.assertIn("{!remote && pool && <AddMenu", page)
+        self.assertIn("...(canRemove(c) && host ?", page)
+        self.assertIn("{remote ? (", page)
+        host = (self.UI / "poolHost.ts").read_text(encoding="utf-8")
+        for cmd in ("hermes_pool_add", "hermes_pool_reset", "hermes_pool_remove"):
+            self.assertIn('invoke<', host)
+            self.assertIn(f'"{cmd}"', host)
+        for path in (self.UI / "BotPools.tsx", self.UI / "pool.ts", self.UI / "poolHost.ts"):
+            text = path.read_text(encoding="utf-8")
+            for bad in ('type="password"', "api_key=", "apiKey", "clipboard.read", "localStorage", "<input"):
+                self.assertNotIn(bad, text, f"{path.name}: {bad}")
+        ops = (UI_SRC / "lib" / "remoteOps.ts").read_text(encoding="utf-8")
+        self.assertIn('"accounts.pool": ok(', ops)
 
 
 class BackupModelThroughHermesOwnConfigSet(unittest.TestCase):
@@ -5909,10 +6084,11 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
 
     def test_one_run_with_no_shell_nothing_on_stdin_and_a_timeout(self) -> None:
         self.assertEqual(self._body("run_hermes_mcp"), "return _run_hermes_argv(mcp_argv(hermes, bot, verb, name), home, timeout)")
-        # the runner rule 44's profile create, rule 52's computer-use commands and rule 71's config set share: it takes
-        # only an argv one of the four checked builders made
+        # the runner rule 44's profile create, rule 52's computer-use commands, rule 71's config set and rule 73's auth
+        # list share: it takes only an argv one of the five checked builders made
         self.assertEqual(self._callers("_run_hermes_argv"),
-                         ["run_hermes_computer", "run_hermes_fallback", "run_hermes_mcp", "run_hermes_profile_create"])
+                         ["run_hermes_computer", "run_hermes_fallback", "run_hermes_mcp", "run_hermes_pool_list",
+                          "run_hermes_profile_create"])
         body = self._body("_run_hermes_argv")
         self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT, env=env, **kw)", body)
         self.assertIn("k not in _GATEWAY_MARKERS and k != 'HERMES_TUI_GATEWAY_URL'", body)
@@ -5926,7 +6102,7 @@ class AppsThroughTheBotsOwnHermes(unittest.TestCase):
         stop = self._body("_stop_run")
         self.assertIn("os.killpg(proc.pid, signal.SIGKILL)", stop)
         self.assertIn("proc.wait(timeout=MCP_STOP_WAIT)", stop)
-        self.assertEqual(sorted(self._callers("_stop_run")), ["_run_hermes_argv", "run_omh_read"])  # rules 41/44 and 43
+        self.assertEqual(sorted(self._callers("_stop_run")), ["_run_hermes_argv", "run_hermes_kanban", "run_omh_read"])  # rules 41/44, 74 and 43
         self.assertEqual(ast.literal_eval(self._const("MCP_TIMEOUT")), {"install": 300.0, "login": 330.0, "remove": 60.0})
         self.assertEqual(self._callers("run_hermes_mcp"), ["_apps_run"])
 
@@ -6255,6 +6431,121 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
                 if ".test." not in p.name and '"bots.platforms"' in p.read_text(encoding="utf-8")]
         # lib/remoteOps.ts is rule 47's audit table: it names every op and sends none, keeping no answer
         self.assertEqual(sorted(hits), ["lib/protocol.ts", "lib/remoteOps.ts", "state/store.ts"])
+
+
+class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
+    """Rule 74: a bot's Hermes Kanban tasks are read through `hermes -p <bot> kanban list|show --json`, and the only
+    writes are the person's own `kanban comment` and `kanban unblock`, each one fixed argv from kanban_argv run by
+    run_hermes_kanban; the board file is never opened."""
+
+    RULE_73 = (
+        "74. A bot's ongoing work shows as items in Tasks › Items: the tasks Hermes keeps on its Kanban board for that"
+        " bot, read only through Hermes' own command and never from Hermes' board file (`kanban.db`), which omher never"
+        " opens.",
+        "`hermes -p <bot> kanban list --assignee <bot> --json` (`kanban.list`)",
+        "`hermes -p <bot> kanban show <task id> --json` (`kanban.show`)",
+        "Comment runs `hermes -p <bot> kanban comment --author user <task id> -- <text>` (`kanban.comment`) and"
+        " Unblock, shown on a blocked task only, runs `hermes -p <bot> kanban unblock <task id>` (`kanban.unblock`).",
+        "stopped with `_stop_run` after 10 seconds, and an answer over 1 MB refused.",
+        "`t_` and 8 lowercase hex digits (`^t_[0-9a-f]{8}$`, Hermes' `_new_task_id`)",
+        "1 to 4000 characters, passed as one argument after `--`, so neither Hermes' early `-p` scan nor its parser"
+        " reads any of it as an option.",
+        "Hermes older than 0.21.4 (the page's `hello`, and the bridge's own import of it) runs none of them:",
+        "the four commands and their `--json` output are unchanged since 0.21.4.",
+        "never a workspace path, a claim lock, a worker id or a run's other metadata.",
+        "omher asks no one about its state, which reads as unknown.",
+        "(rule 31: the four ops are refused for it)",
+        "A running item shows `poolWaitText`'s line while its bot's subscription waits on a usage limit",
+    )
+
+    def setUp(self) -> None:
+        self.src = BRIDGE.read_text(encoding="utf-8")
+        self.tree = ast.parse(self.src)
+        self.fns = {f.name: f for f in ast.walk(self.tree) if isinstance(f, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _body(self, name: str) -> str:
+        fn = self.fns[name]
+        body = fn.body[1:] if isinstance(fn.body[0], ast.Expr) and isinstance(fn.body[0].value, ast.Constant) else fn.body
+        return ast.unparse(ast.Module(body=body, type_ignores=[]))
+
+    def _callers(self, name: str) -> list[str]:
+        return sorted(n for n, f in self.fns.items() if n != name
+                      and any(isinstance(c, ast.Name) and c.id == name for c in ast.walk(f)))
+
+    def test_the_doc_states_rule_73(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_73:
+            self.assertIn(_flat(sentence), text)
+
+    def test_four_fixed_argvs_and_one_runner(self) -> None:
+        argv = self._body("kanban_argv")
+        self.assertIn("PROFILE_ID.fullmatch(bot)", argv)
+        self.assertIn("head = [hermes, '-p', bot, 'kanban']", argv)
+        for line in ("return [*head, 'list', '--assignee', bot, '--json']",
+                     "return [*head, 'show', kanban_task_id(task), '--json']",
+                     "return [*head, 'unblock', kanban_task_id(task)]",
+                     "return [*head, 'comment', '--author', 'user', kanban_task_id(task), '--', text]"):
+            self.assertIn(line, argv)
+        self.assertEqual(argv.count("return [*head"), 4)
+        self.assertIn("len(text) > KANBAN_COMMENT_MAX", argv)
+        self.assertIn("KANBAN_TASK_ID = re.compile(r\"t_[0-9a-f]{8}\")", self.src)
+        self.assertIn("KANBAN_COMMENT_MAX = 4000", self.src)
+        self.assertIn("KANBAN_TIMEOUT = 10.0", self.src)
+        self.assertIn("KANBAN_OUTPUT_MAX = 1 << 20", self.src)
+        self.assertIn("KANBAN_MIN_VERSION = (0, 21, 4)", self.src)
+        # the only list naming `kanban` is kanban_argv's; only _kanban_run builds one, and only it runs the runner
+        lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
+                 and any(isinstance(c, ast.Constant) and c.value == "kanban" for c in lst.elts)}
+        self.assertEqual(lists, {"kanban_argv"})
+        self.assertEqual(self._callers("kanban_argv"), ["_kanban_run"])
+        self.assertEqual(self._callers("run_hermes_kanban"), ["_kanban_run"])
+        run = self._body("run_hermes_kanban")
+        self.assertIn("proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **kw)", run)
+        self.assertIn("_stop_run(proc)", run)
+        self.assertIn("kw = {'start_new_session': True}", run)
+        self.assertIn("not k.startswith('HERMES_KANBAN')", run)
+        self.assertIn("out.seek(0, os.SEEK_END) > KANBAN_OUTPUT_MAX", run)
+        self.assertNotIn("shell=", run)
+        self.assertNotIn("PIPE", run)
+
+    def test_writes_only_on_their_own_ops_and_old_hermes_runs_nothing(self) -> None:
+        verbs = {n: re.findall(r"self\._kanban_run\(bot\['name'\], '([a-z]+)'", self._body(n))
+                 for n in ("op_kanban_list", "op_kanban_show", "op_kanban_comment", "op_kanban_unblock")}
+        self.assertEqual(verbs, {"op_kanban_list": ["list", "show"], "op_kanban_show": ["show"],
+                                 "op_kanban_comment": ["comment"], "op_kanban_unblock": ["unblock"]})
+        users = sorted(n for n, f in self.fns.items() if any(isinstance(c, ast.Attribute) and c.attr == "_kanban_run"
+                                                             for c in ast.walk(f)))
+        self.assertEqual(users, sorted([*verbs, "wait_of"]))  # wait_of: op_kanban_list's own waiting-line read
+        self.assertIn("async def wait_of(", ast.get_source_segment(self.src, self.fns["op_kanban_list"]))
+        run = self._body("_kanban_run")
+        self.assertLess(run.index("self._kanban_hermes()"), run.index("run_hermes_kanban"))
+        self.assertIn("raise BridgeError('old_hermes'", self._body("_kanban_hermes"))
+        for op in verbs:
+            self.assertIn("self._profile_bot(p)", self._body(op))
+        refused = ast.literal_eval(next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                                        and any(getattr(t, "id", "") == "PEER_REFUSED" for t in n.targets)))
+        for op in ("kanban.list", "kanban.show", "kanban.comment", "kanban.unblock"):
+            self.assertIn(op, refused)
+
+    def test_the_board_file_is_never_named_and_the_page_asks_only_these_ops(self) -> None:
+        code = "\n".join(ln for ln in self.src.splitlines() if not ln.lstrip().startswith("#"))
+        self.assertNotIn("kanban.db", code.replace('"kanban.db"', "").replace("`kanban.db`", "")
+                         .replace("omher never opens kanban.db", ""))
+        self.assertNotIn("kanban_db", code)
+        for rs in SHELL.rglob("*.rs"):
+            self.assertNotIn("kanban", rs.read_text(encoding="utf-8"), rs.name)
+        client = (UI_SRC / "items" / "client.ts").read_text(encoding="utf-8")
+        self.assertEqual(sorted(set(re.findall(r'request\("([a-z.]+)"', client))),
+                         ["kanban.comment", "kanban.list", "kanban.show", "kanban.unblock"])
+        hits = sorted(p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.ts*")
+                      if ".test." not in p.name and '"kanban.comment"' in p.read_text(encoding="utf-8"))
+        self.assertEqual(hits, ["items/client.ts", "lib/remoteOps.ts"])
+        view = (UI_SRC / "items" / "ItemsView.tsx").read_text(encoding="utf-8")
+        self.assertEqual(view.count("kanbanComment("), 1)
+        self.assertEqual(view.count("kanbanUnblock("), 1)
+        self.assertIn('d.status === "blocked" && (', view)  # Unblock only on a blocked task
+        for bad in ("localStorage", "dangerouslySetInnerHTML", "console."):
+            self.assertNotIn(bad, view, bad)
 
 
 class StopRunEndsTheTreeOnWindows(unittest.TestCase):

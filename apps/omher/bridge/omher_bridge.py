@@ -3536,6 +3536,176 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
     return code, text
 
 
+# ---------------------------------------------------------------- Hermes Kanban items (BOUNDARY rule 74)
+# A bot's ongoing work as Hermes keeps it on its Kanban board, read through Hermes' own `kanban list|show --json` (the
+# JSON `hermes_cli/kanban_output.py` `_task_to_dict` and `kanban.py` `_cmd_show` print). omher never opens kanban.db.
+# The only writes are the person's own: one comment (`kanban comment`) and one unblock (`kanban unblock`) per click.
+KANBAN_TASK_ID = re.compile(r"t_[0-9a-f]{8}")   # Hermes' `_new_task_id`: "t_" + secrets.token_hex(4)
+KANBAN_TIMEOUT = 10.0                            # seconds one `hermes kanban` run may take
+KANBAN_OUTPUT_MAX = 1 << 20                      # bytes of its output read; more is refused
+KANBAN_COMMENT_MAX = 4000                        # characters of one comment the person types
+KANBAN_MIN_VERSION = (0, 21, 4)                  # reads checked against 0.23.5; the commands are unchanged since 0.21.4
+KANBAN_WAIT_SHOWS = 6                            # blocked or scheduled tasks whose waiting line a list reads
+KANBAN_STATUSES = frozenset({"triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done", "archived"})
+KANBAN_TEXT = 4000                               # characters of a body, result or comment passed on
+KANBAN_LINE = 300                                # characters of a one-line field
+KANBAN_EVENTS = 60                               # newest events passed on
+KANBAN_PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,6})")
+
+
+def kanban_task_id(task) -> str:
+    if not isinstance(task, str) or not KANBAN_TASK_ID.fullmatch(task):
+        raise ValueError(f"not a Hermes Kanban task id: {task!r}")
+    return task
+
+
+def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text: str | None = None) -> list[str]:
+    """One of the four `hermes -p <bot> kanban ...` argvs omher runs. The profile and the task id are checked here and
+    are one argv element each; the comment text is one element after `--`, so neither Hermes' early `-p` scan nor its
+    argparse reads it as an option. `-p` always: without it Hermes follows its sticky `active_profile` file."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    head = [hermes, "-p", bot, "kanban"]
+    if verb == "list":
+        return [*head, "list", "--assignee", bot, "--json"]
+    if verb == "show":
+        return [*head, "show", kanban_task_id(task), "--json"]
+    if verb == "unblock":
+        return [*head, "unblock", kanban_task_id(task)]
+    if verb == "comment":
+        if not isinstance(text, str) or not text.strip() or len(text) > KANBAN_COMMENT_MAX:
+            raise ValueError(f"a comment is text of 1 to {KANBAN_COMMENT_MAX} characters")
+        return [*head, "comment", "--author", "user", kanban_task_id(task), "--", text]
+    raise ValueError(f"not a kanban verb omher runs: {verb!r}")
+
+
+def run_hermes_kanban(argv: list[str], home: Path, timeout: float = KANBAN_TIMEOUT) -> tuple[int | None, str, str]:
+    """Run one kanban_argv: (exit code, stdout, the end of stderr). The code is None when it ran past *timeout* (stopped
+    with `_stop_run`) or printed more than KANBAN_OUTPUT_MAX. No shell, nothing on stdin, the Hermes root as
+    HERMES_HOME, none of the gateway's markers or the kanban worker variables, its own session or process group, the
+    output in temporary files so nothing it leaves running holds the run open."""
+    import tempfile
+    env = {k: v for k, v in os.environ.items()
+           if k not in _GATEWAY_MARKERS and k != "HERMES_TUI_GATEWAY_URL" and not k.startswith("HERMES_KANBAN")}
+    env.update(HERMES_HOME=str(home), PYTHONIOENCODING="utf-8", NO_COLOR="1")
+    if os.name == "nt":
+        kw = {"creationflags": 0x08000000 | 0x00000200}  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw = {"start_new_session": True}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **kw)
+        except OSError as e:
+            return -1, "", f"Hermes could not be started: {e}"
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_run(proc)
+            return None, "", f"Hermes did not answer in {int(timeout)} seconds."
+        if out.seek(0, os.SEEK_END) > KANBAN_OUTPUT_MAX:
+            return None, "", "Hermes printed more than omher reads."
+        out.seek(0)
+        size = err.seek(0, os.SEEK_END)
+        err.seek(max(0, size - 4096))
+        return code, out.read().decode("utf-8", errors="replace"), err.read().decode("utf-8", errors="replace")
+
+
+def kanban_version_ok(version) -> bool:
+    """Hermes 0.21.4 or newer; an unknown version (no stamp, `0.0.0`) is let through and Hermes answers for itself."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", str(version or ""))
+    if not m:
+        return True
+    v = tuple(int(x) for x in m.groups())
+    return v == (0, 0, 0) or v >= KANBAN_MIN_VERSION
+
+
+def _kanban_text(value, n: int = KANBAN_LINE) -> str:
+    """A field as the page may show it: control characters and escapes dropped, secrets masked, clipped."""
+    if not isinstance(value, str):
+        return ""
+    text = mask_secrets(_PAGE_CTRL.sub("", _ANY_ESC.sub("", value.replace("\r\n", "\n"))).strip())  # keeps \t and \n
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def _kanban_ts(value) -> int | None:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def kanban_pr(contract, runs) -> dict | None:
+    """The task's pull request: its completion contract when that is a PR address, else the newest run's
+    `metadata.published_pr`. {url, repo, number}; no state is asked (the page says it is unknown)."""
+    urls = [contract] + [((r or {}).get("metadata") or {}).get("published_pr") for r in reversed(runs or [])
+                         if isinstance(r, dict) and isinstance(r.get("metadata"), dict)]
+    for url in urls:
+        m = KANBAN_PR.fullmatch(url) if isinstance(url, str) else None
+        if m:
+            return {"url": url, "repo": m.group(1), "number": int(m.group(2))}
+    return None
+
+
+def kanban_task(raw) -> dict | None:
+    """One `_task_to_dict` row, kept field by field; None when it is not one."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not KANBAN_TASK_ID.fullmatch(raw["id"]):
+        return None
+    status = raw.get("status") if raw.get("status") in KANBAN_STATUSES else "todo"
+    contract = raw.get("completion_contract")
+    return {
+        "id": raw["id"], "title": _kanban_text(raw.get("title")) or raw["id"], "status": status,
+        "assignee": _kanban_text(raw.get("assignee"), 64), "body": _kanban_text(raw.get("body"), KANBAN_TEXT),
+        "result": _kanban_text(raw.get("result"), KANBAN_TEXT),
+        "created_at": _kanban_ts(raw.get("created_at")), "started_at": _kanban_ts(raw.get("started_at")),
+        "completed_at": _kanban_ts(raw.get("completed_at")),
+        "session_id": _kanban_text(raw.get("session_id"), 128) or None,
+        "error": _kanban_text(raw.get("last_failure_error")) or None,
+        "pr": kanban_pr(contract, []),
+    }
+
+
+def kanban_list(out: str) -> list[dict]:
+    """`kanban list --json`: a JSON array of task rows."""
+    data = json.loads(out)
+    if not isinstance(data, list):
+        raise ValueError("kanban list did not print a list")
+    return [t for t in (kanban_task(r) for r in data) if t]
+
+
+def kanban_waiting(events) -> str | None:
+    """What a blocked or scheduled task waits on: the reason of its newest `blocked` or `scheduled` event."""
+    for e in reversed(events if isinstance(events, list) else []):
+        if isinstance(e, dict) and e.get("kind") in ("blocked", "scheduled", "unblocked"):
+            if e.get("kind") == "unblocked":
+                return None
+            reason = (e.get("payload") or {}).get("reason") if isinstance(e.get("payload"), dict) else None
+            return _kanban_text(reason) or None
+    return None
+
+
+def _kanban_event(e) -> dict | None:
+    if not isinstance(e, dict) or not isinstance(e.get("kind"), str):
+        return None
+    payload = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+    # one line per event: the words Hermes put in it, never a lock, pid or path
+    line = next((_kanban_text(payload.get(k)) for k in ("reason", "summary", "author") if isinstance(payload.get(k), str)), "")
+    return {"kind": _kanban_text(e["kind"], 40), "line": line, "at": _kanban_ts(e.get("created_at"))}
+
+
+def kanban_show(out: str) -> dict:
+    """`kanban show <id> --json`: the task plus its links, comments, events (oldest first) and waiting line."""
+    data = json.loads(out)
+    task = kanban_task(data.get("task")) if isinstance(data, dict) else None
+    if task is None:
+        raise ValueError("kanban show did not print a task")
+    runs = data.get("runs") if isinstance(data.get("runs"), list) else []
+    task["pr"] = kanban_pr((data["task"] or {}).get("completion_contract"), runs)
+    ids = lambda k: [x for x in (data.get(k) or []) if isinstance(x, str) and KANBAN_TASK_ID.fullmatch(x)][:32]  # noqa: E731
+    events = [ev for ev in (_kanban_event(e) for e in (data.get("events") or [])) if ev][-KANBAN_EVENTS:]
+    comments = [{"author": _kanban_text(c.get("author"), 64), "body": _kanban_text(c.get("body"), KANBAN_TEXT),
+                 "at": _kanban_ts(c.get("created_at"))} for c in (data.get("comments") or []) if isinstance(c, dict)][-KANBAN_EVENTS:]
+    return {**task, "summary": _kanban_text(data.get("latest_summary"), KANBAN_TEXT) or None,
+            "parents": ids("parents"), "children": ids("children"), "comments": comments, "events": events,
+            "waiting": kanban_waiting(data.get("events")) if task["status"] in ("blocked", "scheduled") else None}
+
+
 # ---------------------------------------------------------------- new bots (Add bot › Create, BOUNDARY rule 44)
 # A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`: `-p default` so the new profile
 # copies the main profile's keys and model (Hermes' own default for a new profile) whatever Hermes' sticky
@@ -4033,6 +4203,166 @@ def fallback_chain(profile_dir: Path) -> dict:
         except ValueError:
             editable = False
     return {"chain": chain, "editable": editable}
+
+
+# ---------------------------------------------------------------- a bot's credential pool (BOUNDARY rule 73)
+# The subscriptions Hermes itself rotates for a bot: one fixed `hermes -p <bot> auth list` (Hermes has no `--json` for
+# it), run as rule 41 runs Hermes' commands, read line by line. Only a provider header (`<provider> (<k> credentials):`),
+# a row (`  #<n>  <label> <auth_type> id=<id> priority=<p> <source>[ <status>] [←]`) and a free-tier line
+# (`<provider>: <label>` over its indented hint) are kept; every other line (Hermes' notes, the external-logins notice,
+# an interrupted update's recovery lines, blanks) is dropped. Every kept field is cleaned of control characters and of
+# anything token-shaped before it leaves the bridge. Adding, resetting and removing run in the desktop shell
+# (hermes_auth.rs), never here.
+POOL_TIMEOUT = 10.0         # seconds `hermes auth list` may take
+POOL_FIELD_MAX = 120        # characters of one kept field
+POOL_ROWS_MAX = 64          # rows kept per provider
+POOL_PROVIDERS_MAX = 64     # providers kept
+_POOL_HEADER = re.compile(r"(?P<provider>[A-Za-z0-9][A-Za-z0-9_.:-]{0,79}) \((?P<k>\d{1,4}) credentials?\):")
+_POOL_ROW = re.compile(r"  #(?P<n>\d{1,4})  (?P<label>.*?) +(?P<auth>[a-z_]{2,20}) +id=(?P<id>\S{1,64}) "
+                       r"priority=(?P<priority>-?\d{1,6}) (?P<source>\S{1,200})(?P<rest>.*)")
+_POOL_FREE = re.compile(r"(?P<provider>[a-z0-9][a-z0-9_-]{0,40}): (?P<label>\S.{0,200})")
+_POOL_NOT_FREE = frozenset({"note", "warning", "error", "hint", "tip", "info"})
+_POOL_ENTRY_ID = re.compile(r"[A-Za-z0-9]{6,31}")  # Hermes' own ids are 6 hex; a short number would read as an index
+# a key or token wherever it sits in a field: `sk-…`, a JWT (`eyJ…`), or any run of 32 or more base64/hex characters
+_POOL_TOKEN = re.compile(r"(?<![A-Za-z0-9])(?:sk-|eyJ)[A-Za-z0-9._~+/=-]*|[A-Za-z0-9+/=_-]{32,}")
+_POOL_LEFT = re.compile(r"\((?P<wait>(?:\d{1,6}[dhms] ?){1,2}) left\)$")
+_POOL_UNITS = {"d": 86400, "h": 3600, "m": 60, "s": 1}
+
+
+def pool_text(value, n: int = POOL_FIELD_MAX) -> str:
+    """One kept field: one line, no control or escape characters, nothing token-shaped, clipped."""
+    text = _platform_text(value, 4 * n) if isinstance(value, str) else ""
+    text = " ".join(_POOL_TOKEN.sub("", text).split())
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def _pool_status(text: str, now: float) -> dict:
+    """A row's status from Hermes' `_format_exhausted_status` text: `ok` (none), `dead` (`auth failed`, or `(re-auth
+    may be required)`), `exhausted` (`rate-limited` / `exhausted`, with the wait Hermes printed as `retry_at_text` and
+    `retry_at`), else `unknown`; `reason` is Hermes' head text, cleaned."""
+    if not text:
+        return {"status": "ok"}
+    if text.endswith("(re-auth may be required)") or text.startswith("auth failed"):
+        return {"status": "dead", "reason": pool_text(text.removesuffix("(re-auth may be required)"))}
+    if text.startswith(("rate-limited", "exhausted")):
+        out: dict = {"status": "exhausted"}
+        m = _POOL_LEFT.search(text)
+        if m:
+            wait = m.group("wait").strip()
+            secs = sum(int(v) * _POOL_UNITS[u] for v, u in re.findall(r"(\d+)([dhms])", wait))
+            out.update(retry_at_text=wait, retry_at=now + secs)
+            text = text[: m.start()]
+        elif text.endswith("(ready to retry)"):
+            out.update(retry_at_text="0s", retry_at=now)
+            text = text.removesuffix("(ready to retry)")
+        out["reason"] = pool_text(text)
+        return out
+    return {"status": "unknown", "reason": pool_text(text)}
+
+
+def parse_auth_list(output: str, now: float | None = None) -> dict:
+    """`hermes auth list` as `{providers: [{id, credentials: [...]}], free: [{id, label}]}`. A row counts only under a
+    header; any other line is dropped. Each row: `n`, `label`, `auth_type`, `entry_id` (\"\" unless Hermes' plain
+    alphanumeric id), `priority`, `source`, `status`, `current`, and `reason` / `retry_at_text` / `retry_at` when its
+    status says so. Two rows of one account cannot be told apart without their tokens, so nothing is merged."""
+    now = time.time() if now is None else now
+    lines = _ANSI.sub("", output or "").replace("\r\n", "\n").split("\n")
+    providers: list[dict] = []
+    free: list[dict] = []
+    block: dict | None = None
+    for i, line in enumerate(lines):
+        line = line.rstrip()
+        head = _POOL_HEADER.fullmatch(line)
+        if head:
+            pid = pool_text(head.group("provider"), 80)
+            block = {"id": pid, "credentials": []} if pid and len(providers) < POOL_PROVIDERS_MAX else None
+            if block is not None:
+                providers.append(block)
+            continue
+        row = _POOL_ROW.fullmatch(line)
+        if row:
+            if block is None or len(block["credentials"]) >= POOL_ROWS_MAX:
+                continue
+            rest = row.group("rest").rstrip()
+            current = rest.endswith("←")
+            rest = rest.removesuffix("←").strip()
+            entry_id = row.group("id")
+            block["credentials"].append({
+                "n": int(row.group("n")), "label": pool_text(row.group("label").strip()),
+                "auth_type": pool_text(row.group("auth"), 20),
+                "entry_id": entry_id if _POOL_ENTRY_ID.fullmatch(entry_id) else "",
+                "priority": int(row.group("priority")), "source": pool_text(row.group("source")),
+                "current": current, **_pool_status(rest, now)})
+            continue
+        if line.startswith((" ", "\t")) or not line:
+            continue  # an indented line that is no row (a hint, a recovery line), or a blank one
+        block = None
+        fm = _POOL_FREE.fullmatch(line)
+        nxt = lines[i + 1] if i + 1 < len(lines) else ""
+        if fm and fm.group("provider") not in _POOL_NOT_FREE and nxt.startswith("  ") and not nxt.lstrip().startswith("#"):
+            pid, label = pool_text(fm.group("provider"), 41), pool_text(fm.group("label"))
+            if pid and len(free) < POOL_PROVIDERS_MAX:
+                free.append({"id": pid, "label": label})
+    return {"providers": providers, "free": free}
+
+
+def pool_list_argv(hermes: str, bot: str) -> list[str]:
+    """`hermes -p <bot> auth list` as a fixed argv; the profile is checked here and is one argv element. `-p` always:
+    without it Hermes follows its sticky `active_profile` file."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    return [hermes, "-p", bot, "auth", "list"]
+
+
+def run_hermes_pool_list(hermes: str, bot: str, home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 73: one `hermes -p <bot> auth list` (pool_list_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(pool_list_argv(hermes, bot), home, timeout)
+
+
+def hermes_version() -> str:
+    """The version of the Hermes this bridge runs on (`hermes_cli.__version__`, as `hello` reads it), digits only."""
+    version = ""
+    with contextlib.suppress(Exception):
+        import hermes_cli
+        version = str(hermes_cli.__version__)
+    m = re.match(r"\d{1,4}\.\d{1,4}\.\d{1,4}", version)
+    return m.group(0) if m else ""
+
+
+def via_cpa(profile_dir: Path, provider: str, user_home: Path) -> bool:
+    """Whether the bot's *provider* reaches a local CLIProxyAPI: its base_url (`model.base_url` when `model.provider`
+    is this provider, `providers.<provider>.base_url`, or a `custom_providers` entry of that name) is a loopback address
+    on the port CLIProxyAPI's own config names (`cpa_config`) while CLIProxyAPI's logins are listed (rule 18). Only this
+    yes/no leaves the bridge; no address, port, key or other field."""
+    if not provider:
+        return False
+    cpa = cpa_config(user_home)
+    want = cpa["port"]
+    if want is None or not _cpa_names_in(cpa["auth_dir"]):
+        return False
+    cfg = _load_yaml(profile_dir / "config.yaml")
+    urls = []
+    model = cfg.get("model")
+    if isinstance(model, dict) and str(model.get("provider") or "").strip() == provider:
+        urls.append(model.get("base_url"))
+    named = cfg.get("providers")
+    if isinstance(named, dict) and isinstance(named.get(provider), dict):
+        urls.append(named[provider].get("base_url"))
+    custom = cfg.get("custom_providers")
+    for e in custom if isinstance(custom, list) else []:
+        if isinstance(e, dict) and str(e.get("name") or "").strip() == provider:
+            urls.append(e.get("base_url"))
+    for url in urls:
+        if not isinstance(url, str):
+            continue
+        try:
+            parts = urlsplit(url.strip())
+            port = parts.port
+        except ValueError:
+            continue
+        if parts.scheme in ("http", "https") and parts.hostname in ("127.0.0.1", "localhost", "::1") and port == want:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------- voice (BOUNDARY rule 54)
@@ -6497,21 +6827,46 @@ def omher_accounts_root(user_home: Path | None = None) -> Path:
     return (Path(user_home) if user_home else Path.home()) / ".omher" / "accounts"
 
 
-def cpa_names(user_home: Path) -> list[str]:
-    """The Claude auth file NAMES a local CLIProxyAPI holds (`claude-*.json` in its `auth-dir`), sorted. No
-    auth file is opened: the names are listed, and the config only gives `auth-dir`."""
-    if not (user_home / ".cli-proxy-api" / "config.yaml").is_file():
-        return []
-    cfg = _load_yaml(user_home / ".cli-proxy-api" / "config.yaml")
-    oauth = cfg.get("oauth") if isinstance(cfg.get("oauth"), dict) else {}
-    auth_dir = oauth.get("auth-dir") or cfg.get("auth-dir") or "~/.cli-proxy-api"
-    auth_dir = auth_dir if isinstance(auth_dir, str) else "~/.cli-proxy-api"
-    cfg.clear()
-    auth = Path(auth_dir.replace("~", str(user_home), 1) if auth_dir.startswith("~") else auth_dir)
+def cpa_config(user_home: Path) -> dict:
+    """The one reader of a local CLIProxyAPI's `config.yaml` (rules 18 and 73): `{auth_dir, port}` and nothing else.
+    `auth_dir` is where its auth files sit (`oauth.auth-dir` or `auth-dir`, a path string, `~` meaning this home;
+    else `~/.cli-proxy-api`), None when there is no config; `port` is what it listens on (`server.port` or the older
+    top-level `port`, 1-65535), None when it names none. The file is parsed fresh, never through `_load_yaml`'s cache,
+    the two values are taken and the parsed mapping is cleared at once: no other field is kept, returned or logged."""
+    path = user_home / ".cli-proxy-api" / "config.yaml"
+    if not path.is_file():
+        return {"auth_dir": None, "port": None}
     try:
-        return sorted(p.name for p in auth.iterdir() if _CPA_FILE.match(p.name)) if auth.is_dir() else []
+        cfg = _yaml_safe_load(path.read_text(encoding="utf-8"))
+    except Exception:  # noqa: BLE001 - a config that does not parse names nothing; its text is not logged
+        cfg = None
+    cfg = cfg if isinstance(cfg, dict) else {}
+    oauth = cfg.get("oauth")
+    auth_dir = (oauth.get("auth-dir") if isinstance(oauth, dict) else None) or cfg.get("auth-dir")
+    server = cfg.get("server")
+    port = server.get("port") if isinstance(server, dict) else None
+    port = port if port is not None else cfg.get("port")
+    cfg.clear()
+    if not isinstance(auth_dir, str) or not auth_dir.strip() or "\0" in auth_dir or len(auth_dir) > 4096:
+        auth_dir = "~/.cli-proxy-api"
+    auth_dir = auth_dir.strip()
+    auth = Path(auth_dir.replace("~", str(user_home), 1) if auth_dir.startswith("~") else auth_dir)
+    port = port if isinstance(port, int) and not isinstance(port, bool) and 0 < port < 65536 else None
+    return {"auth_dir": auth, "port": port}
+
+
+def _cpa_names_in(auth: Path | None) -> list[str]:
+    """The `claude-*.json` NAMES in CLIProxyAPI's auth dir, sorted; no file is opened."""
+    try:
+        return sorted(p.name for p in auth.iterdir() if _CPA_FILE.match(p.name)) if auth and auth.is_dir() else []
     except OSError:
         return []
+
+
+def cpa_names(user_home: Path) -> list[str]:
+    """The Claude auth file NAMES a local CLIProxyAPI holds (`claude-*.json` in its `auth-dir`), sorted. No
+    auth file is opened: the names are listed, and the config gives only `auth-dir` and the port (`cpa_config`)."""
+    return _cpa_names_in(cpa_config(user_home)["auth_dir"])
 
 
 def cpa_count(user_home: Path) -> int:
@@ -8508,6 +8863,13 @@ PEER_REFUSED = {
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
+    # rule 73: a bot's credential pool is read by that computer's Hermes
+    "accounts.pool": "A bot's subscriptions are read on the computer it runs on; {label}'s bots run on another one.",
+    # rule 74: a bot's Kanban board is read and written by the Hermes on the computer it runs on
+    "kanban.list": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
+    "kanban.show": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
+    "kanban.comment": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
+    "kanban.unblock": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
 }
 
 
@@ -9271,6 +9633,7 @@ class Bridge:
             "accounts.list": self.op_accounts_list, "accounts.add": self.op_accounts_add,
             "accounts.remove": self.op_accounts_remove, "accounts.set_active": self.op_accounts_set_active,
             "accounts.label": self.op_accounts_label, "accounts.discard": self.op_accounts_discard,
+            "accounts.pool": self.op_accounts_pool,
             "automations.list": self.op_automations_list, "automations.add": self.op_automations_add,
             "automations.pause": self.op_automations_pause, "automations.resume": self.op_automations_resume,
             "automations.remove": self.op_automations_remove,
@@ -9286,6 +9649,8 @@ class Bridge:
             "voice.info": self.op_voice_info, "voice.transcribe": self.op_voice_transcribe,
             "voice.speak": self.op_voice_speak,
             "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
+            "kanban.list": self.op_kanban_list, "kanban.show": self.op_kanban_show,
+            "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
             "peers.probe": self.op_peers_probe, "peers.attach": self.op_peers_attach, "peers.detach": self.op_peers_detach,
         }
@@ -12003,6 +12368,23 @@ class Bridge:
     async def op_fallback_get(self, p) -> dict:
         return await self._fallback_read(self._profile_bot(p))
 
+    async def op_accounts_pool(self, p) -> dict:
+        """Rule 73: a bot's credential pool, Hermes' own `hermes -p <bot> auth list` read line by line (parse_auth_list),
+        with the Hermes version and whether the bot's provider is a local CLIProxyAPI (`via_cpa`). The page sends only
+        the bot; the profile comes from the bridge's own bot list. Nothing is written and nothing else runs."""
+        bot = self._profile_bot(p)
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        code, output = await asyncio.to_thread(run_hermes_pool_list, hermes, bot["name"], self.home, POOL_TIMEOUT)
+        version = await asyncio.to_thread(hermes_version)
+        cpa = await asyncio.to_thread(via_cpa, bot["path"], bot["provider"], Path.home())
+        out = {"bot": bot["name"], "provider": pool_text(bot["provider"], 80), "via_cpa": cpa, "version": version}
+        if code != 0:
+            why = "Hermes did not answer in time" if code is None else pool_text(hermes_said(output), 300)
+            return {**out, "providers": [], "free": [], "error": why or "Hermes could not list the credentials"}
+        return {**out, **parse_auth_list(output)}
+
     async def op_fallback_set(self, p) -> dict:
         """Set a bot's backup models: `hermes -p <bot> config set fallback_providers <list>`, then the chain read back.
         The page sends the bot, the whole list of `{provider, model}` (empty clears it) and `base`, the list it read and
@@ -12068,6 +12450,69 @@ class Bridge:
         else:
             line = said or f"Hermes exited with code {code}."
         return {"outcome": "failed", "line": line, **after}
+
+    # ------------------------------------------------------------ Hermes Kanban items (BOUNDARY rule 74)
+
+    def _kanban_hermes(self) -> str:
+        version = ""
+        with contextlib.suppress(Exception):
+            import hermes_cli
+            version = str(hermes_cli.__version__)
+        if not kanban_version_ok(version):
+            raise BridgeError("old_hermes", f"Hermes {version} is older than 0.21.4, the first Hermes omher reads Kanban from")
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        return hermes
+
+    async def _kanban_run(self, bot: str, verb: str, task: str | None = None, text: str | None = None) -> str:
+        """One `hermes -p <bot> kanban <verb>` (kanban_argv through run_hermes_kanban); its stdout, or BridgeError."""
+        hermes = self._kanban_hermes()
+        try:
+            argv = kanban_argv(hermes, bot, verb, task, text)
+        except ValueError as e:
+            raise BridgeError("bad_request", str(e)) from None
+        code, out, err = await asyncio.to_thread(run_hermes_kanban, argv, self.home)
+        if code != 0:
+            said = _clip(_ANSI.sub("", (err or out or "").strip().splitlines()[-1] if (err or out or "").strip() else ""), 300)
+            raise BridgeError("hermes", mask_secrets(said) or f"Hermes kanban {verb} did not finish")
+        return out
+
+    async def op_kanban_list(self, p) -> dict:
+        """The bot's tasks (assigned to its profile), each blocked or scheduled one with its waiting line."""
+        bot = self._profile_bot(p)
+        try:
+            tasks = kanban_list(await self._kanban_run(bot["name"], "list"))
+        except ValueError:
+            raise BridgeError("hermes", "Hermes' kanban list printed something omher does not read") from None
+        waits = [t for t in tasks if t["status"] in ("blocked", "scheduled")][:KANBAN_WAIT_SHOWS]
+
+        async def wait_of(t: dict) -> None:
+            with contextlib.suppress(BridgeError, ValueError):
+                t["waiting"] = kanban_show(await self._kanban_run(bot["name"], "show", t["id"]))["waiting"]
+        await asyncio.gather(*(wait_of(t) for t in waits))
+        for t in tasks:
+            t.setdefault("waiting", None)
+        return {"tasks": tasks}
+
+    async def op_kanban_show(self, p) -> dict:
+        bot = self._profile_bot(p)
+        try:
+            return {"task": kanban_show(await self._kanban_run(bot["name"], "show", p.get("task")))}
+        except ValueError:
+            raise BridgeError("hermes", "Hermes' kanban show printed something omher does not read") from None
+
+    async def op_kanban_comment(self, p) -> dict:
+        """The person's comment on one task: `hermes -p <bot> kanban comment --author user <id> -- <text>`."""
+        bot = self._profile_bot(p)
+        await self._kanban_run(bot["name"], "comment", p.get("task"), p.get("text"))
+        return {"task": p["task"]}
+
+    async def op_kanban_unblock(self, p) -> dict:
+        """The person's Unblock on one blocked task: `hermes -p <bot> kanban unblock <id>`."""
+        bot = self._profile_bot(p)
+        await self._kanban_run(bot["name"], "unblock", p.get("task"))
+        return {"task": p["task"]}
 
     # ------------------------------------------------------------ voice (BOUNDARY rule 54)
     # The page sends a bot's name and either a recording (its bytes and type) or an answer's text and a part number.

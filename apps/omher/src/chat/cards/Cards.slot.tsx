@@ -9,8 +9,9 @@ import "./cards.css";
 import { useEffect, useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref, type RefObject } from "react";
 import type { SlotProps } from "../../features";
 import type { ApprovalChoice, AskSubagent, ClarifyAnswers, ClarifyQuestion } from "../../lib/protocol";
-import { approvalTitle, askOpen, getStore, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
-import { answerOf, EMPTY, type Pick } from "./answers";
+import { approvalTitle, askOpen, useStore, type ApprovalItem, type AskExpiry, type ClarifyItem } from "../../state/store";
+import { answerOf, EMPTY, pickOf, pickText, type Pick } from "./answers";
+import { respond } from "./respond";
 import { choiceIndexForKey, parseChoice } from "./choices";
 import { riskOf } from "./risk";
 import { t, type Key } from "../../i18n";
@@ -56,16 +57,6 @@ function useFocusRequest(bot: string, id: string, ref: RefObject<HTMLElement | n
     el.scrollIntoView({ block: "center" });
     el.focus({ preventScroll: true });
   }, [req, bot, id, open, ref]);
-}
-
-/** Runs a respond action. The store only marks the card answered after the bridge said ok, so a card that is
- *  still open afterwards failed; returns the store's error text then. */
-async function respond(bot: string, id: string, run: () => Promise<void>): Promise<string | null> {
-  await run();
-  const st = getStore().getState();
-  const it = st.chats[bot]?.items.find((i) => i.id === id);
-  const done = it?.kind === "approval" ? !!it.resolved : it?.kind === "clarify" ? it.answer !== undefined : true;
-  return done ? null : st.lastError || t("card.notTaken");
 }
 
 function Line({ icon, text, detail, testid }: { icon: string; text: string; detail?: string; testid: string }) {
@@ -171,7 +162,7 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
 
 
 /** What a card needs from its question: the digit-key handler, for a card whose own frame has the focus. */
-interface QuestionKeys {
+export interface QuestionKeys {
   key: (e: KeyboardEvent<HTMLElement>) => void;
 }
 
@@ -180,7 +171,7 @@ interface QuestionKeys {
  *  badge instead) and splits a " — " into a title and a dimmer description; the answer is still the choice as
  *  given. The "Other…" row looks like its siblings and, once clicked, opens a text field as wide as the rows;
  *  emptied and left, it folds back into the row. `onPickOne` answers a single-select question at once. */
-function QuestionInput({
+export function QuestionInput({
   q,
   pick,
   disabled,
@@ -190,6 +181,7 @@ function QuestionInput({
   onSubmitOther,
   flat,
   keys,
+  recommend = -1,
 }: {
   q: ClarifyQuestion;
   pick: Pick;
@@ -200,6 +192,8 @@ function QuestionInput({
   onSubmitOther?: () => void;
   flat?: boolean;
   keys?: Ref<QuestionKeys>;
+  /** The choice to mark Recommended even without Hermes' "(Recommended)" (the Needs-you panel: its first). */
+  recommend?: number;
 }) {
   const choices = q.choices?.filter((c) => c.trim()) ?? [];
   const multi = !!q.multi_select && choices.length > 0;
@@ -242,7 +236,9 @@ function QuestionInput({
       {/* the Other row stays in the list (pressed while its field is open); the field takes the next line */}
       {choices.map((c, i) => {
         const on = pick.chosen.includes(c);
-        const { title, desc, recommended } = parseChoice(c);
+        const parsed = parseChoice(c);
+        const { title, desc } = parsed;
+        const recommended = parsed.recommended || i === recommend;
         return (
           <button
             key={c}
@@ -321,8 +317,11 @@ function QuestionInput({
 function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; cardRef: RefObject<HTMLFormElement | null> }) {
   const s = useStore();
   const qs = item.questions ?? [];
-  const [picks, setPicks] = useState<Record<string, Pick>>({});
-  const [busy, setBusy] = useState(false);
+  // the picks live on the ask in the store: the Needs-you panel shows the same ones
+  const draft = item.draft ?? { picks: {}, done: [] };
+  const picks = draft.picks;
+  const [mine, setBusy] = useState(false);
+  const busy = mine || !!item.sending;
   const [err, setErr] = useState<string | null>(null);
   const answers = (): ClarifyAnswers =>
     Object.fromEntries(qs.map((q) => [q.qid, answerOf(picks[q.qid] ?? EMPTY, !!q.multi_select && !!q.choices?.length)]));
@@ -367,7 +366,7 @@ function Interview({ bot, item, cardRef }: { bot: string; item: ClarifyItem; car
               index={i}
               pick={picks[q.qid] ?? EMPTY}
               disabled={busy}
-              onChange={(p) => setPicks((cur) => ({ ...cur, [q.qid]: p }))}
+              onChange={(p) => s.draftClarify(item.request_id, { ...draft, picks: { ...picks, [q.qid]: p } }, bot)}
             />
           </li>
         ))}
@@ -399,10 +398,15 @@ function AskedBy({ who }: { who?: AskSubagent }) {
 function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   const s = useStore();
   const open = useOpen(bot, item);
-  const [busy, setBusy] = useState(false);
+  const [mine, setBusy] = useState(false);
+  // an answer on its way from here or from the Needs-you panel: one send, both places wait for it
+  const busy = mine || !!item.sending;
   const [err, setErr] = useState<string | null>(null);
   const [text, setText] = useState("");
-  const [pick, setPick] = useState<Pick>(EMPTY);
+  // the pick lives on the ask in the store: the Needs-you panel shows the same one
+  const draft = item.draft ?? { picks: {}, done: [] };
+  const pick = draft.picks.q ?? EMPTY;
+  const setPick = (p: Pick) => s.draftClarify(item.request_id, { ...draft, picks: { ...draft.picks, q: p } }, bot);
   const keys = useRef<QuestionKeys>(null);
   const ref = useRef<HTMLDivElement>(null);
   const formRef = useRef<HTMLFormElement>(null);
@@ -410,7 +414,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   useFocusRequest(bot, item.id, interview ? formRef : ref, open);
 
   const detail = interview ? t("card.questions", { n: item.questions!.length }) : item.question;
-  if (item.answer !== undefined) return <Line icon="✓" text={t("card.answeredWith", { answer: item.answer })} detail={detail} testid="card-line" />;
+  if (item.answer !== undefined) return <Folded bot={bot} item={item} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
   if (interview) return <Interview bot={bot} item={item} cardRef={formRef} />;
@@ -486,6 +490,86 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
         )}
         {err && <span className="card-err">{t("card.notSent", { error: err })}</span>}
       </div>
+    </div>
+  );
+}
+
+/** One folded row per question: what was asked and what went back ("no answer" for a skipped one). */
+export function foldedRows(item: ClarifyItem): { qid: string; question: string; answer: string | null }[] {
+  const qs = item.questions ?? [];
+  if (qs.length > 1 && item.answers) {
+    return qs.map((q) => {
+      const choices = q.choices?.filter((c) => c.trim()) ?? [];
+      return { qid: q.qid, question: q.question, answer: pickText(pickOf(item.answers![q.qid], choices, !!q.multi_select && choices.length > 0)) };
+    });
+  }
+  const choices = item.choices?.filter((c) => c.trim()) ?? [];
+  const answer = item.answer ?? null;
+  const question = qs.length > 1 ? t("card.questions", { n: qs.length }) : item.question;
+  return [{ qid: "q", question, answer: pickText(pickOf(answer, choices, !!item.multi && choices.length > 0)) ?? answer }];
+}
+
+/** An answered question in the timeline: one muted line per question, "question → answer"; a click opens the
+ *  card as it was answered (read-only) under it. The Needs-you panel's folded copy scrolls to it (focusAsk). */
+function Folded({ bot, item }: { bot: string; item: ClarifyItem }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  useFocusRequest(bot, item.id, ref, true);
+  const rows = foldedRows(item);
+  return (
+    <div className="card-fold-w">
+      <button
+        ref={ref}
+        type="button"
+        className="line card-line card-fold"
+        data-testid="card-line"
+        aria-expanded={open}
+        title={open ? t("card.foldHide") : t("card.foldShow")}
+        onClick={() => setOpen(!open)}
+      >
+        {rows.map((r) => (
+          <span key={r.qid} className="card-qa" data-testid="card-qa">
+            <span className="line-ic">{r.answer === null ? "–" : "✓"}</span>
+            <span className="card-qa-q" lang={koText(r.question)}>
+              {r.question}
+            </span>
+            <span className="card-qa-to" aria-hidden="true">
+              →
+            </span>
+            <span className={`card-qa-a${r.answer === null ? " none" : ""}`}>{r.answer ?? t("card.noAnswer")}</span>
+          </span>
+        ))}
+      </button>
+      {open && <Answered item={item} />}
+    </div>
+  );
+}
+
+/** The full card of an answered question, read-only: each question with what was picked. */
+function Answered({ item }: { item: ClarifyItem }) {
+  const qs: ClarifyQuestion[] =
+    item.questions && item.questions.length > 1
+      ? item.questions
+      : [{ qid: "q", question: item.question, choices: item.choices, multi_select: !!item.multi }];
+  const picked = (q: ClarifyQuestion): Pick => {
+    const choices = q.choices?.filter((c) => c.trim()) ?? [];
+    const multi = !!q.multi_select && choices.length > 0;
+    return pickOf(qs.length > 1 ? item.answers?.[q.qid] : item.answer, choices, multi);
+  };
+  return (
+    <div className="card iv card-answered" data-testid="card-answered" role="group" aria-label={t("card.question")}>
+      <AskedBy who={item.subagent} />
+      <ol className="iv-list">
+        {qs.map((q, i) => (
+          <li key={q.qid} className="iv-q">
+            <div className="iv-text">
+              {qs.length > 1 && <span className="iv-n">{i + 1}</span>}
+              {q.question}
+            </div>
+            <QuestionInput q={q} index={i} pick={picked(q)} disabled onChange={() => undefined} />
+          </li>
+        ))}
+      </ol>
     </div>
   );
 }

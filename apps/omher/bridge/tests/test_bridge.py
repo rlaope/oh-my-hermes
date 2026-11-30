@@ -1929,9 +1929,10 @@ class ReadOnlyRule(BridgeCase):
         # checked argv function; run_omh_read: rules 43 and 44's read-only `omh` argvs from OMH_READS (test_platforms
         # and test_bot_create pin the table); _windows_kill_tree: rule 48's one fixed System32 `taskkill.exe /T /F /PID <pid>` that
         # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
-        # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller)
+        # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller); run_hermes_kanban:
+        # rule 74's `hermes -p <bot> kanban list|show|comment|unblock` (test_kanban_items pins kanban_argv)
         self.assertEqual(uses, ["_git", "_git_capped", "run_omh_read", "_hermes_run", "gh_pr_view", "run_hermes_restart",
-                                "_windows_kill_tree", "_run_hermes_argv"])
+                                "_windows_kill_tree", "_run_hermes_argv", "run_hermes_kanban"])
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)
         self.assertEqual(ob.GIT_READS, {("worktree", "list"), ("rev-parse",), ("status",), ("diff",), ("log",),

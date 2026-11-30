@@ -325,13 +325,61 @@ All notable changes will be documented here.
   could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
   a log line only. The threads note tells the bot to end its turn right after writing the blocks.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
-
 - **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
   "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
   later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
   a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
   quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
   reaction so the person can see why no answer comes.
+
+- **omher: Settings › Accounts shows the subscriptions each bot's Hermes rotates, and which path its Claude takes.**
+  A new section, "Subscriptions your bots use", lists per bot the credentials in its Hermes credential pool, read
+  from one fixed `hermes -p <bot> auth list`: each row with Hermes' in-use mark, priority, source and its status in
+  words ("5-hour limit · back at 18:00", "Sign in again"; the window is named only from the plan window in Hermes'
+  reason, else "limit reached"). Hermes' notes, its external-logins notice and an
+  interrupted update's recovery lines are dropped, and anything token-shaped is removed before a row leaves the
+  bridge. Add opens a terminal with Hermes' own `hermes -p <bot> auth add <provider> --type oauth` (anthropic,
+  openai-codex, nous, xai-oauth; Claude shows that it needs Max with extra usage) or `--type api-key`. Reset and
+  Remove (after a confirm) run `hermes -p <bot> auth reset|remove` with no terminal; where Hermes is a Windows
+  `.cmd`/`.bat` shim they open in the same terminal as Add instead, never a hidden `cmd /c`. A row set in the environment
+  has no Remove. On a server the list is the server's and there is no Add, Reset or Remove. A Claude row per bot
+  joins Claude Code's logins, CLIProxyAPI's and the bot's Hermes anthropic rows. A route line says whether the bot
+  goes through CLIProxyAPI ("Hermes pool not used"), a Claude Code login Hermes borrows, or Hermes' own pool. Below Hermes 0.23.5, one line says what the
+  update changes for a Claude account whose limit is spent. BOUNDARY rule 73. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/settings/accounts/BotPools.tsx`, `apps/omher/src/settings/accounts/pool.ts`,
+  `apps/omher/src-tauri/src/hermes_auth.rs`, `docs/OMHER-BOUNDARY.md`)
+- **omher: answer a bot's questions with one click from the right panel.** A new Needs you view in the right panel lists
+  the open questions of the bot you are looking at and of its threads, newest first. Each card shows the bot's face and
+  name, up to five lines of what the bot wrote just before asking, the question in bold, and its choices as rows. The
+  first choice is marked Recommended (Hermes' clarify puts it first). 1-4 answer the focused card, and Other… opens a
+  field where Enter sends. When several questions are asked, they come one line at a time. An answered line folds to
+  "✓ question → answer" with Change, and the last answer sends all of them in one `clarify.respond`. Send now sends the
+  lines with a pick and leaves the rest as no answer, which Hermes reads as skipped. An open panel turns to this view
+  when a new question arrives. A closed panel stays closed. The panel and the chat card share one answer state:
+  answering in one folds both, and clicks in both places, or repeated clicks, send once. The panel keeps the bot's
+  last 10 answered questions folded under the open ones, and a click opens the chat at that card. A question that was
+  withdrawn, timed out or ended with its turn leaves the panel, and a late click sends nothing and says it is no
+  longer open. An answered question in the chat now reads as one "question → answer" line per question. A click on
+  the line shows the answered card. Approval cards are unchanged. OMH's console choices line also tells the bot how
+  to ask: 2-5 lines of context first, then one question line under 140 characters ending in ?, then 2-4 choices with
+  the recommended one first. The line grows from 407 to 460 characters, and its re-ask variant from 255 to 287. The
+  per-turn context limits move to match, from 5977 to 6030 and from 7646 to 7699 on the fallback.
+  (`apps/omher/src/needs/*`, `apps/omher/src/chat/cards/*`, `apps/omher/src/state/store.ts`,
+  `src/plugin_bundle/omh/console_choices.py`, `src/plugin_bundle/omh/turn_budget.py`)
+
+- **omher: a bot's Hermes Kanban tasks as items.** Tasks › Items lists the tasks Hermes keeps on its Kanban board for
+  the picked bot, grouped In progress, Needs you or waiting, Review, Ready and to do, and Done, with a spinner, check or
+  x for its state. A blocked or scheduled task says on one line what it waits on, in Hermes' own words ("CI on #3292").
+  Opening one shows its id, status, what done means (the task's body), its links (the pull request from its completion
+  contract or the PR its run published, with GitHub's mark, plus the tasks it waits for and the session it came from),
+  and its activity with times. A comment box sends your comment to the task, and a blocked task has Unblock; each is
+  one Hermes command on your click (`hermes kanban comment` / `unblock`), the comment passed as one argument. omher
+  reads the board only through `hermes kanban list|show --json` and never opens Hermes' board file. Needs Hermes
+  0.21.4: the reads were checked against Hermes 0.23.5's output, and the four commands and their output are unchanged
+  since 0.21.4; an older Hermes shows a note and nothing is run. A running task whose bot has every subscription of its
+  provider at its limit says so, from Settings › Accounts' pool read ("waiting on usage limit · back at 18:00").
+  (`docs/OMHER-BOUNDARY.md` rule 74; `apps/omher/src/items/`,
+  `apps/omher/bridge/omher_bridge.py`)
 
 ## 5.0.1 - 2026-11-26
 

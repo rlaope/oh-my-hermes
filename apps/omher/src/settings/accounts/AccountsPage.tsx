@@ -35,6 +35,7 @@ import { reloadAccounts, useAccounts } from "./useAccounts";
 import { t, tx } from "../../i18n";
 import { holdImeEnter } from "../../lib/ime";
 import { GithubAccounts } from "./GithubAccounts";
+import { BotPools } from "./BotPools";
 import { loginLeft } from "./loginLeft";
 
 const errText = (e: unknown) => (typeof e === "object" && e && "message" in e ? String((e as { message: unknown }).message) : String(e));
@@ -77,6 +78,7 @@ export function AccountsPage() {
           {t("acc.missing", { list: split.missing.join(t("list.sep")) })}
         </p>
       )}
+      <BotPools groups={groups} />
       <GithubAccounts />
     </div>
   );

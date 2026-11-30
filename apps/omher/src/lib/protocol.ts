@@ -813,6 +813,8 @@ export interface OpMap {
   "usage.read": { params: Record<string, never>; result: { providers: UsageProvider[] } };
   /** The coding CLIs on this computer with their logins: the CLI's own home first, then omher's added ones. */
   "accounts.list": { params: Record<string, never>; result: { groups: AccountGroup[] } };
+  /** A bot's Hermes credential pool (`hermes -p <bot> auth list`, BOUNDARY rule 73): rows only, nothing token-shaped. */
+  "accounts.pool": { params: { bot: string }; result: import("../settings/accounts/pool").PoolRead };
   /** A new empty folder ~/.omher/accounts/<cli>/<id>/; the app then runs the CLI's own sign-in with it. */
   "accounts.add": { params: { cli: AccountCli; label: string }; result: { id: string; dir: string } };
   /** The account new sessions of the CLI start with (running sessions are untouched). */
