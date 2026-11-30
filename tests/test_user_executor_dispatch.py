@@ -87,6 +87,12 @@ subprocess.run(
      "commit", "-q", "-m", "agent: unit work"],
     check=True,
 )
+if MODE == "pycache":
+    cache = pathlib.Path("__pycache__")
+    cache.mkdir(exist_ok=True)
+    (cache / "agent_output.cpython-312.pyc").write_bytes(b"\\x00pyc")
+elif MODE == "dirty_untracked":
+    pathlib.Path("stray_untracked.py").write_text("x = 1\\n", encoding="utf-8")
 print("done")
 '''
 
@@ -822,6 +828,20 @@ class ExternalDispatchTests(unittest.TestCase):
         self.assertEqual(unit["exit_code"], 0)
         self.assertFalse(unit["process_succeeded"])
         self.assertIn("no clean descendant commit", unit["reason"])
+
+    @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
+    def test_a_commit_with_untracked_pycache_completes_and_real_untracked_file_fails(self) -> None:
+        with TemporaryDirectory() as tmp:
+            _paths, _repo, _sha, unit, _summary = self._dispatch(tmp, executor_id="my-agent", mode="pycache")
+        self.assertEqual(unit["status"], "completed", unit)
+        self.assertTrue(unit["process_succeeded"], unit)
+        with TemporaryDirectory() as tmp:
+            _paths, repo, _sha, unit, _summary = self._dispatch(tmp, executor_id="my-agent", mode="dirty_untracked")
+            head = _git(self._worktree(repo), "rev-parse", "HEAD")
+        self.assertEqual((unit["status"], unit["exit_code"], unit["process_succeeded"]), ("failed", 0, False), unit)
+        self.assertIn(head[:12], unit["reason"])
+        self.assertIn("worktree has untracked paths: stray_untracked.py", unit["reason"])
+        self.assertNotIn("no clean descendant commit", unit["reason"])
 
     @unittest.skipUnless(os.name == "posix", "external executor lane is POSIX only")
     def test_a_prompt_file_declaration_receives_the_exact_prompt_privately(self) -> None:

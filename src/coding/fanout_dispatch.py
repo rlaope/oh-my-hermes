@@ -712,6 +712,8 @@ def fanout_child_environment(
         FANOUT_DEPTH_ENV_VAR: str(depth + 1),
         FANOUT_LINEAGE_ENV_VAR: lineage[-_MAX_LINEAGE_CHARS:],
     }
+    if "PYTHONDONTWRITEBYTECODE" not in decision._denied:
+        child_env.setdefault("PYTHONDONTWRITEBYTECODE", "1")
     if owner == "pi-family-runtime" and purpose == "owner":
         host = pi_family_host()
         environment_variable = {
@@ -1806,6 +1808,68 @@ _VERIFICATION_SINGLE_FLIGHT = SingleFlight()
 
 # Untracked runtime state that Codex and Claude Code workflow plugins keep in a worktree (.omx/, .omc/).
 _EXECUTOR_RUNTIME_STATE_ROOTS = (".omx/", ".omc/")
+_PYTHON_BYTECODE_EXTENSIONS = (".pyc", ".pyo")
+_MAX_WORKTREE_DIRTY_PREVIEW = 5
+_EXTERNAL_NO_COMMIT_REASON = (
+    "the executor exited 0 but left no clean descendant commit in the unit worktree; "
+    "its stdout is not evidence of an edit"
+)
+
+
+def _porcelain_path(line: str) -> str:
+    raw = line[3:]
+    return raw[1:-1] if raw.startswith('"') and raw.endswith('"') else raw
+
+
+def _is_ignorable_producer_untracked(line: str) -> bool:
+    """Whether an untracked porcelain entry is ephemeral executor or Python bytecode state."""
+    if line[:3] not in {"?? ", "!! "}:
+        return False
+    # Porcelain quotes non-ASCII paths; the literal ASCII root stays intact.
+    if line[3:].removeprefix('"').startswith(_EXECUTOR_RUNTIME_STATE_ROOTS):
+        return True
+    path = _porcelain_path(line)
+    parts = path.split("/")
+    if path.endswith("/"):
+        return len(parts) >= 2 and parts[-2] == "__pycache__"
+    return len(parts) >= 2 and parts[-2] == "__pycache__" and parts[-1].endswith(_PYTHON_BYTECODE_EXTENSIONS)
+
+
+def _producer_worktree_unclean_detail(runner: Callable[..., Any], worktree: Path) -> str:
+    """Return a bounded summary of tracked/untracked paths blocking producer cleanliness."""
+    status = _git_text(runner, worktree, ["git", "status", "--porcelain=v1", "--untracked-files=all"])
+    if status is None:
+        return ""
+    tracked_dirty: list[str] = []
+    untracked: list[str] = []
+    for line in status.splitlines():
+        if not line or _is_ignorable_producer_untracked(line):
+            continue
+        (untracked if line[:3] in {"?? ", "!! "} else tracked_dirty).append(_porcelain_path(line))
+    combined = [*tracked_dirty, *untracked]
+    if not combined:
+        return ""
+    preview = ", ".join(combined[:_MAX_WORKTREE_DIRTY_PREVIEW])
+    if len(combined) > _MAX_WORKTREE_DIRTY_PREVIEW:
+        preview = f"{preview} (+{len(combined) - _MAX_WORKTREE_DIRTY_PREVIEW} more)"
+    if tracked_dirty and untracked:
+        return f"worktree has uncommitted changes and untracked paths: {preview}"
+    return f"worktree has {'untracked paths' if untracked else 'uncommitted changes'}: {preview}"
+
+
+def _external_producer_commit_failure_reason(
+    runner: Callable[..., Any], worktree: Path, base_sha: str, *, observed_head: str | None
+) -> str:
+    """Distinguish 'no descendant commit' from 'committed but worktree is dirty/untracked'."""
+    if observed_head is not None:
+        return _EXTERNAL_NO_COMMIT_REASON
+    raw_head = (_git_text(runner, worktree, ["git", "rev-parse", "HEAD"]) or "").strip()
+    if not re.fullmatch(r"[0-9a-f]{40}", raw_head) or raw_head == base_sha:
+        return _EXTERNAL_NO_COMMIT_REASON
+    detail = _producer_worktree_unclean_detail(runner, worktree)
+    if detail:
+        return f"the executor exited 0 and committed {raw_head[:12]}, but the unit {detail}"
+    return _EXTERNAL_NO_COMMIT_REASON
 
 
 def _verification_worktree_revision(
@@ -1815,8 +1879,9 @@ def _verification_worktree_revision(
 
     Verification reuse and integration require an exactly clean worktree:
     `HEAD^{tree}` cannot describe tracked edits or untracked files. Only producer
-    HEAD intake may disregard untracked executor runtime state, which is not
-    part of the committed producer result. Tracked changes are never exempt.
+    HEAD intake may disregard untracked executor runtime state and Python
+    bytecode caches, which are not part of the committed producer result.
+    Tracked changes are never exempt.
     """
     status = _git_text(
         runner, worktree, ["git", "status", "--porcelain=v1", "--untracked-files=all"]
@@ -1826,11 +1891,7 @@ def _verification_worktree_revision(
     for line in status.splitlines():
         if not line:
             continue
-        # Porcelain quotes paths with special characters. The literal ASCII
-        # root remains unchanged inside those quotes; do not decode the suffix
-        # or broaden this to prefix-only names such as .omxfoo/.
-        if (producer_head and line[:3] in {"?? ", "!! "}
-                and line[3:].removeprefix('"').startswith(_EXECUTOR_RUNTIME_STATE_ROOTS)):
+        if producer_head and _is_ignorable_producer_untracked(line):
             continue
         return None
     revision = _git_text(runner, worktree, ["git", "rev-parse", "HEAD^{tree}"])
@@ -6598,9 +6659,8 @@ def _dispatch_unit(
     if executor_spec is not None and exit_code == 0 and not input_required:
         observed_head = _observed_clean_producer_head(unit_git_runner, worktree)
         if not observed_head or observed_head == base_sha:
-            external_no_commit = (
-                "the executor exited 0 but left no clean descendant commit in the unit worktree; "
-                "its stdout is not evidence of an edit"
+            external_no_commit = _external_producer_commit_failure_reason(
+                unit_git_runner, worktree, base_sha, observed_head=observed_head
             )
     # The journal event is sticky for the run, so an earlier attempt's pass
     # would otherwise outlive a check that failed in this one.
@@ -6890,7 +6950,9 @@ def _intake_unit_result(
         producer_head_sha = (reported_producer_head(validated, worktree, confinement=confinement)
             if validated['process_status'] == 'input_required' else _observed_clean_producer_head(runner, worktree))
         if producer_head_sha is None:
-            raise ValueError("dispatcher could not observe a clean committed producer HEAD")
+            detail = _producer_worktree_unclean_detail(runner, worktree)
+            suffix = f" ({detail})" if detail else ""
+            raise ValueError(f"dispatcher could not observe a clean committed producer HEAD{suffix}")
         if validated["head_sha"] != producer_head_sha:
             raise ValueError("head_sha does not match dispatcher-observed producer HEAD")
         bounded = _bounded_unit_result(validated, known_secrets=known_secrets)
@@ -6993,7 +7055,9 @@ def _intake_stdout_unit_result(
         producer_head_sha = (reported_producer_head(validated, worktree, confinement=confinement)
             if validated['process_status'] == 'input_required' else _observed_clean_producer_head(runner, worktree))
         if producer_head_sha is None:
-            raise ValueError("dispatcher could not observe a clean committed producer HEAD")
+            detail = _producer_worktree_unclean_detail(runner, worktree)
+            suffix = f" ({detail})" if detail else ""
+            raise ValueError(f"dispatcher could not observe a clean committed producer HEAD{suffix}")
         if validated["head_sha"] != producer_head_sha:
             raise ValueError("head_sha does not match dispatcher-observed producer HEAD")
         bounded = _bounded_unit_result(validated, known_secrets=known_secrets)
