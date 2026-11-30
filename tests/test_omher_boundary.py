@@ -5329,7 +5329,7 @@ class CredentialPoolThroughHermesOwnAuth(unittest.TestCase):
         self.assertIn("{remote ? (", page)
         host = (self.UI / "poolHost.ts").read_text(encoding="utf-8")
         for cmd in ("hermes_pool_add", "hermes_pool_reset", "hermes_pool_remove"):
-            self.assertIn(f'invoke<', host)
+            self.assertIn('invoke<', host)
             self.assertIn(f'"{cmd}"', host)
         for path in (self.UI / "BotPools.tsx", self.UI / "pool.ts", self.UI / "poolHost.ts"):
             text = path.read_text(encoding="utf-8")
