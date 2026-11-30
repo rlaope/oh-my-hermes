@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "../terminal/layout";
 import type { AgentInfo, SessionRec } from "./agents";
-import { mergePartner, sideAt } from "./splitDrag";
+import { CARD_EDGE_BAND, CARD_EDGE_PAST, cardEdgeAt, edgeBand, mergePartner, sideAt } from "./splitDrag";
 import type { SplitGroup } from "./splitState";
 
 describe("a drop on a pane", () => {
@@ -14,6 +14,40 @@ describe("a drop on a pane", () => {
     // measured against the pane's own width and height: a wide pane's corner area goes by the nearer fraction
     expect(sideAt(box, 450, 70)).toBe("up");
     expect(sideAt(box, 490, 70)).toBe("right");
+  });
+});
+
+describe("a cell dragged toward an edge of its split's card", () => {
+  // a 240×75 card of three columns, 80 wide each; the middle one is dragged
+  const map = { left: 10, top: 100, width: 240, height: 75 };
+  const mid = { left: 90, top: 100, width: 80, height: 75 };
+  it("its own cell's outer part on an edge it shares with the card means that whole edge; its middle means nothing", () => {
+    expect(cardEdgeAt(map, mid, 130, 140)).toBeNull();
+    // sliding down from the middle: past the band of its own cell that faces the card's bottom
+    expect(cardEdgeAt(map, mid, 130, 145)).toBeNull();
+    expect(cardEdgeAt(map, mid, 130, 160)).toBe("down");
+    expect(cardEdgeAt(map, mid, 130, 112)).toBe("up");
+    // its left and right sides face other cells, not the card's edge
+    expect(cardEdgeAt(map, mid, 95, 140)).toBeNull();
+    expect(cardEdgeAt(map, mid, 165, 140)).toBeNull();
+  });
+  it("the card's edge band and just past the card mean that edge, from any cell; farther out nothing", () => {
+    expect(cardEdgeAt(map, mid, 20 + CARD_EDGE_BAND - 12, 140)).toBe("left");
+    expect(cardEdgeAt(map, mid, 245, 140)).toBe("right");
+    expect(cardEdgeAt(map, mid, 40, 175 + 10)).toBe("down");
+    expect(cardEdgeAt(map, mid, 130, 175 + CARD_EDGE_PAST)).toBe("down");
+    expect(cardEdgeAt(map, mid, 130, 175 + CARD_EDGE_PAST + 1)).toBeNull();
+    expect(cardEdgeAt(map, mid, 0, 140)).toBe("left");
+    // past a corner: the side it is furthest past
+    expect(cardEdgeAt(map, mid, 252, 195)).toBe("down");
+    // inside another cell, clear of the band: not an edge (that cell's side is the target there)
+    expect(cardEdgeAt(map, mid, 50, 140)).toBeNull();
+  });
+  it("shows the share the pane will take along that edge", () => {
+    expect(edgeBand(map, "down", 1 / 3)).toEqual({ left: 10, top: 150, width: 240, height: 25 });
+    expect(edgeBand(map, "up", 0.5)).toEqual({ left: 10, top: 100, width: 240, height: 37.5 });
+    expect(edgeBand(map, "left", 0.25)).toEqual({ left: 10, top: 100, width: 60, height: 75 });
+    expect(edgeBand(map, "right", 0.25)).toEqual({ left: 190, top: 100, width: 60, height: 75 });
   });
 });
 

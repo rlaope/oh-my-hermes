@@ -2152,6 +2152,7 @@ export const zh: Record<Key, string> = {
   "split.mapFocus": "聚焦 {name}",
   "split.card": "{n} 个终端的分屏",
   "split.cardGrip": "卡片高度：拖动或用方向键调整，双击恢复默认",
+  "split.cardDrag": "拖到另一个分屏的一侧可移到那里，拖向卡片边缘可沿整个分屏的那一侧放置",
   "split.busyFor": "已工作 {time}",
   "key.stepPane": "下一个 · 上一个终端分屏",
   "key.movePane": "移动终端分屏",

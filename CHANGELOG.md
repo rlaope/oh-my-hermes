@@ -4,6 +4,15 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a split's sidebar card rearranges the split by dragging its cells.** Pressing a cell and sliding it did
+  nothing unless it went all the way out onto a pane of the open terminal. The card is now a small map you can drag
+  in: a cell over another cell goes to that cell's nearest side, as a drop on its pane does, and a cell slid toward
+  an edge of the card (or just past it) goes along that whole side of the split, so the middle of three columns slid
+  down ends under the other two at full width. The drop shows on the card and, when the split is on screen, on the
+  main split at real size; Escape or letting go elsewhere changes nothing, and a split out of view is rearranged
+  without opening it. The cell's tooltip and accessible description say so. (`src/sessions/splitDrag.ts`
+  `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`)
+
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
   a reload or a reconnect, found it in neither the transcript nor the queue, so it was gone until the turn saved it.

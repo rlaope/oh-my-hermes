@@ -13,12 +13,18 @@
 // session on its own drags onto its own terminal to merge with its folder's next session (`mergePartner`), the preview
 // naming that session in the half it will fill. Taken back onto the header, or Escape, nothing changes. Any drag ends
 // with nothing done when the window loses focus or a move comes with the button up (let go outside the window).
+//
+// A cell of a split's sidebar card drags inside the card too (`cardTargetAt`), the card being a small map of the
+// split: over another cell, that cell's nearest side is the target, as on its pane; toward an outer edge of the card
+// (its own cell's outer part on that edge, the card's edge band, or just past the card) the pane goes along that whole
+// side of the split (splitState `edgeIn`). The preview is drawn on the card and, when that split is the one on screen,
+// on the main split at real size too.
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { MAX_PANES, panesOf } from "../terminal/layout";
 import { isTerminalRec, type AgentInfo, type SessionRec } from "./agents";
 import { pathKey } from "./folders";
 import { getSessions } from "./sessions";
-import { getSplit, groupOf, paneOf, type SplitDirName, type SplitGroup } from "./splitState";
+import { edgeIn, getSplit, groupOf, groupSessions, paneOf, type SplitDirName, type SplitGroup } from "./splitState";
 
 /** How far the pointer goes before a press is a drag (a smaller wobble stays a click). */
 const SLOP = 5;
@@ -30,7 +36,14 @@ export interface DropTarget {
   box: DOMRect;
   /** the name of the session that fills the other half (a header merge: `at`, which is not under the pointer) */
   fill?: string;
+  /** aimed on a split's sidebar card: `shade` is the drop drawn there and `view` the same drop at real size on the
+   *  main split (null when that split is not on screen) */
+  card?: { shade: Box; view: Box | null };
+  /** the dragged pane goes along the `side` edge of its whole split (`at` is the dragged session itself) */
+  edge?: boolean;
 }
+
+type Box = { left: number; top: number; width: number; height: number };
 
 /** The side of `box` nearest to the point. */
 export function sideAt(box: { left: number; top: number; width: number; height: number }, x: number, y: number): SplitDirName {
@@ -50,15 +63,95 @@ export function dropTargetAt(x: number, y: number, drag: string): DropTarget | n
   const el = document.elementFromPoint(x, y);
   const host = el?.closest<HTMLElement>('[data-testid="split-pane"]') ?? el?.closest<HTMLElement>('[data-testid="terminal"]');
   const at = host?.getAttribute("data-session");
-  const n = paneOf(drag);
-  if (!host || !at || at === drag || n === null || paneOf(at) === null) return null;
-  const ss = getSessions().getState();
-  const rec = ss.list.find((r) => r.id === at);
-  if (!rec || !isTerminalRec(ss.agents, rec)) return null;
-  const g = groupOf(getSplit().groups, at);
-  if (g && panesOf(g.layout).length >= MAX_PANES && !panesOf(g.layout).includes(n)) return null;
+  if (!host || !at || !canTake(at, drag)) return null;
   const box = host.getBoundingClientRect();
   return { at, side: sideAt(box, x, y), box };
+}
+
+/** Whether session `at`'s pane can take session `drag` beside it: another TERMINALS session, whose split (if any) has
+ *  room for it or holds it already. */
+function canTake(at: string, drag: string): boolean {
+  const n = paneOf(drag);
+  if (at === drag || n === null || paneOf(at) === null) return false;
+  const ss = getSessions().getState();
+  const rec = ss.list.find((r) => r.id === at);
+  if (!rec || !isTerminalRec(ss.agents, rec)) return false;
+  const g = groupOf(getSplit().groups, at);
+  return !(g && panesOf(g.layout).length >= MAX_PANES && !panesOf(g.layout).includes(n));
+}
+
+/** How far inside a card's edge a pointer still means that whole edge, and how far past it. */
+export const CARD_EDGE_BAND = 8;
+export const CARD_EDGE_PAST = 28;
+/** The outer part of a dragged cell's own box, toward an edge it shares with its card, that means that edge. */
+export const OWN_EDGE_PART = 0.35;
+
+/** Which outer edge of a card (its map `map`) a cell dragged from `own` (its own box) points at with the pointer at
+ *  (x, y): just past the card (within CARD_EDGE_PAST; the side it is furthest past), in the card's edge band, or in the
+ *  outer part of its own cell toward an edge the cell shares with the card. Null anywhere else. */
+export function cardEdgeAt(map: Box, own: Box, x: number, y: number): SplitDirName | null {
+  const past: [SplitDirName, number][] = [
+    ["left", map.left - x],
+    ["right", x - (map.left + map.width)],
+    ["up", map.top - y],
+    ["down", y - (map.top + map.height)],
+  ];
+  const far = past.reduce((m, c) => (c[1] > m[1] ? c : m));
+  if (far[1] > CARD_EDGE_PAST) return null;
+  if (far[1] > 0) return far[0];
+  const inside = past.map(([s, d]) => [s, -d] as [SplitDirName, number]).reduce((m, c) => (c[1] < m[1] ? c : m));
+  if (inside[1] <= CARD_EDGE_BAND) return inside[0];
+  if (x < own.left || x > own.left + own.width || y < own.top || y > own.top + own.height) return null;
+  const side = sideAt(own, x, y);
+  const touch = { left: own.left - map.left, right: map.left + map.width - (own.left + own.width), up: own.top - map.top, down: map.top + map.height - (own.top + own.height) }[side];
+  const part = side === "left" ? (x - own.left) / (own.width || 1) : side === "right" ? (own.left + own.width - x) / (own.width || 1) : side === "up" ? (y - own.top) / (own.height || 1) : (own.top + own.height - y) / (own.height || 1);
+  return touch <= 2 && part < OWN_EDGE_PART ? side : null;
+}
+
+/** The `share` of `box` along its `side` edge (a pane moved to that edge of a split takes that much of it). */
+export function edgeBand(box: Box, side: SplitDirName, share: number): Box {
+  const { left, top, width, height } = box;
+  if (side === "left") return { left, top, width: width * share, height };
+  if (side === "right") return { left: left + width * (1 - share), top, width: width * share, height };
+  if (side === "up") return { left, top, width, height: height * share };
+  return { left, top: top + height * (1 - share), width, height: height * share };
+}
+
+const cellOf = (id: string) => document.querySelector<HTMLElement>(`[data-testid="split-cell"][data-session="${id}"]`);
+/** The main split on screen when it is `g`'s (a session of `g` is a pane there), else null. */
+const viewOf = (g: SplitGroup): HTMLElement | null => {
+  const view = document.querySelector<HTMLElement>('[data-testid="session-split"]');
+  const ids = groupSessions(g);
+  return view && [...view.querySelectorAll('[data-testid="split-pane"]')].some((p) => ids.includes(p.getAttribute("data-session") ?? "")) ? view : null;
+};
+
+/** Where the split card's cell of session `drag` would drop with the pointer at (x, y): another cell's side, an outer
+ *  edge of its own split (`edge`), or, off the card, a pane in the main column as `dropTargetAt` finds it. */
+export function cardTargetAt(x: number, y: number, drag: string): DropTarget | null {
+  const own = cellOf(drag);
+  const mapEl = own?.closest<HTMLElement>(".sc-map");
+  const g = groupOf(getSplit().groups, drag);
+  if (!own || !mapEl || !g) return dropTargetAt(x, y, drag);
+  const map = mapEl.getBoundingClientRect();
+  const onMap = x >= map.left && x <= map.right && y >= map.top && y <= map.bottom;
+  // off its card a pane of the main column comes first: the drag out to the open terminal works as it always did
+  const main = onMap ? null : dropTargetAt(x, y, drag);
+  if (main) return main;
+  const side = cardEdgeAt(map, own.getBoundingClientRect(), x, y);
+  if (side) {
+    // already that whole side: nothing to show, nothing to do
+    if (edgeIn([g], drag, side)[0] === g) return null;
+    const share = 1 / panesOf(g.layout).length;
+    const view = viewOf(g);
+    return { at: drag, side, box: map, edge: true, card: { shade: edgeBand(map, side, share), view: view ? edgeBand(view.getBoundingClientRect(), side, share) : null } };
+  }
+  const cell = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-testid="split-cell"]');
+  const at = cell?.getAttribute("data-session");
+  if (!cell || !at || !canTake(at, drag)) return null;
+  const box = cell.getBoundingClientRect();
+  const t: DropTarget = { at, side: sideAt(box, x, y), box };
+  const pane = document.querySelector<HTMLElement>(`[data-testid="session-split"] [data-testid="split-pane"][data-session="${at}"]`);
+  return { ...t, card: { shade: shadeRect(t), view: pane ? shadeRect({ ...t, box: pane.getBoundingClientRect() }) : null } };
 }
 
 /** The session a TERMINALS session `id` on its own merges with when its header is dragged onto its terminal: the next
@@ -111,7 +204,7 @@ export function rowTargetAt(x: number, y: number, drag: string): RowTarget | nul
 }
 
 /** The half of the target pane the drop would fill. */
-function shadeRect({ box, side }: DropTarget): { left: number; top: number; width: number; height: number } {
+function shadeRect({ box, side }: { box: Box; side: SplitDirName }): Box {
   const { left, top, width, height } = box;
   if (side === "left") return { left, top, width: width / 2, height };
   if (side === "right") return { left: left + width / 2, top, width: width / 2, height };
@@ -144,6 +237,7 @@ export function pressToSplit(e: ReactPointerEvent<HTMLElement>, drag: string, on
   let shade: HTMLDivElement | null = null;
   let fill: HTMLDivElement | null = null;
   let line: HTMLDivElement | null = null;
+  let view: HTMLDivElement | null = null;
   const aim = (x: number, y: number) => {
     target = canSplit ? (o.aim ?? ((px, py) => dropTargetAt(px, py, drag)))(x, y) : null;
     row = !target && onRow ? rowTargetAt(x, y, drag) : null;
@@ -187,9 +281,30 @@ export function pressToSplit(e: ReactPointerEvent<HTMLElement>, drag: string, on
     fill.setAttribute("data-side", OTHER[target.side]);
     fill.firstElementChild!.textContent = target.fill;
   };
+  // a drop aimed on the card: the same drop at real size on the main split, when that split is on screen
+  const showView = () => {
+    const at = target?.card?.view;
+    if (!at) {
+      view?.remove();
+      view = null;
+      return;
+    }
+    if (!view) {
+      view = document.createElement("div");
+      view.className = "split-drop";
+      view.setAttribute("data-testid", "split-drop-view");
+      view.setAttribute("aria-hidden", "true");
+      document.body.appendChild(view);
+    }
+    Object.assign(view.style, { left: `${at.left}px`, top: `${at.top}px`, width: `${at.width}px`, height: `${at.height}px` });
+    view.setAttribute("data-side", target!.side);
+    view.setAttribute("data-session", target!.at);
+    view.toggleAttribute("data-edge", !!target!.edge);
+  };
   const show = () => {
     showLine();
     showFill();
+    showView();
     if (!target) {
       shade?.remove();
       shade = null;
@@ -202,10 +317,12 @@ export function pressToSplit(e: ReactPointerEvent<HTMLElement>, drag: string, on
       shade.setAttribute("aria-hidden", "true");
       document.body.appendChild(shade);
     }
-    const r = shadeRect(target);
+    const r = target.card?.shade ?? shadeRect(target);
     Object.assign(shade.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.width}px`, height: `${r.height}px` });
     shade.setAttribute("data-side", target.side);
     shade.setAttribute("data-session", target.at);
+    shade.toggleAttribute("data-edge", !!target.edge);
+    shade.toggleAttribute("data-card", !!target.card);
   };
   const move = (ev: PointerEvent) => {
     // the button was let go where this page did not hear it (another app, outside the window): the drag is over

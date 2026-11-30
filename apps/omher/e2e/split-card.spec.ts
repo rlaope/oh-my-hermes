@@ -3,6 +3,7 @@
 // A cell click focuses that pane, a right-click opens the row menu (Hand to <bot> included), output makes the cell's edge orbit (still under
 // reduced motion), a bell on a cell not in view is quiet news while a bot's request to type makes it wait, the grip sets the card's height (kept after a restart,
 // double-click goes back), a search draws rows instead, and every cell of a card takes one text layout on the rows' icon column.
+// A cell drags inside its card: onto another cell's side, or toward the card's edge for that whole side of the split.
 import { expect, test, type Page } from "@playwright/test";
 import { mock, openApp } from "./term-find-helpers";
 import { closeFromSidebar, dragRowOnto, type Side } from "./split-drag-helpers";
@@ -502,4 +503,172 @@ test("a still frame of a working cell shows a whole ring with a short head, neve
     clearInterval(feed);
     await page.emulateMedia({ reducedMotion: "no-preference" });
   }
+});
+
+/** Three equal columns a | b | c, b open (the owner's screenshot). */
+async function threeColumns(page: Page, ids: string[]) {
+  const [a, b, c] = ids as [string, string, string];
+  await splitWith(page, a, b, "right");
+  await splitWith(page, b, c, "right");
+  await term(page, b).locator(".xterm-helper-textarea").focus();
+  await page.keyboard.press((await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta+Control+Equal" : "Control+Alt+Equal");
+  await cell(page, b).locator(".sc-open").click();
+  await expect(pane(page, b)).toHaveAttribute("data-focused", "true");
+  // three cells of one width, side by side
+  await expect.poll(async () => new Set(await page.locator('[data-testid="split-cell"]').evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)))).size).toBe(1);
+}
+
+/** Whether box `b` is `w` within 3 px on every side. */
+const near = (b: { x: number; y: number; width: number; height: number } | null, w: { x: number; y: number; width: number; height: number }) =>
+  !!b && Math.abs(b.x - w.x) < 3 && Math.abs(b.y - w.y) < 3 && Math.abs(b.x + b.width - (w.x + w.width)) < 3 && Math.abs(b.y + b.height - (w.y + w.height)) < 3;
+
+/** Press cell `id` at its middle and move the mouse to (x, y) in small steps, holding the button. */
+async function holdCellTo(page: Page, id: string, x: number, y: number) {
+  const r = (await cell(page, id).boundingBox())!;
+  await page.mouse.move(r.x + r.width / 2, r.y + r.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 14 });
+}
+
+/** Every pane's box in the main split, rounded, by session. */
+const paneBoxes = (page: Page) =>
+  page.locator('[data-testid="split-pane"]').evaluateAll((els) => Object.fromEntries(els.map((e) => {
+    const r = e.getBoundingClientRect();
+    return [(e as HTMLElement).dataset.session, { x: Math.round(r.left), y: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) }];
+  })));
+
+const savedLayout = (page: Page) => page.evaluate(async () => (await import("/src/sessions/splitState.ts" as string)).getSplit().groups.map((g: { layout: unknown }) => g.layout));
+
+test("a cell dragged onto another cell's side moves that pane there, previewed on the card and on the main split at real size", async ({ page }) => {
+  await openApp(page);
+  const [a, b, c] = await sessions(page, ["/w/a", "/w/b", "/w/c"]);
+  await threeColumns(page, [a, b, c]);
+  // a's cell onto the right part of c's cell (clear of the card's edge band, which would mean the whole right side)
+  const rc = (await cell(page, c).boundingBox())!;
+  await holdCellTo(page, a, rc.x + rc.width * 0.75, rc.y + rc.height / 2);
+  const shade = page.getByTestId("split-drop");
+  await expect(shade).toHaveAttribute("data-side", "right");
+  await expect(shade).toHaveAttribute("data-session", c);
+  await expect(shade).toHaveAttribute("data-card", "");
+  // drawn on the right half of c's cell (once its short slide there ends)
+  await expect.poll(async () => near(await shade.boundingBox(), { x: rc.x + rc.width / 2, y: rc.y, width: rc.width / 2, height: rc.height })).toBe(true);
+  // and at real size on the right half of c's pane
+  const view = page.getByTestId("split-drop-view");
+  await expect(view).toHaveAttribute("data-side", "right");
+  const pc = (await pane(page, c).boundingBox())!;
+  await expect.poll(async () => near(await view.boundingBox(), { x: pc.x + pc.width / 2, y: pc.y, width: pc.width / 2, height: pc.height })).toBe(true);
+  await page.mouse.up();
+  await expect(shade).toHaveCount(0);
+  await expect(view).toHaveCount(0);
+  // b | c | a now, on the card and in the main column; a, the moved pane of the split on screen, has the keyboard
+  await expect.poll(async () => Object.entries(await paneBoxes(page)).sort((x, y) => x[1].x - y[1].x).map(([id]) => id)).toEqual([b, c, a]);
+  await expect.poll(async () => (await page.locator('[data-testid="split-cell"]').evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.session, e.getBoundingClientRect().left] as const))).sort((x, y) => x[1] - y[1]).map(([id]) => id)).toEqual([b, c, a]);
+  await expect(pane(page, a)).toHaveAttribute("data-focused", "true");
+  await expect(card(page)).toHaveAttribute("data-panes", "3");
+});
+
+test("the middle of three columns slid down off its cell lies under the other two at full width (the owner's gesture), previewed as the card's bottom band", async ({ page }) => {
+  await openApp(page);
+  const [a, b, c] = await sessions(page, ["/w/a", "/w/b", "/w/c"]);
+  await threeColumns(page, [a, b, c]);
+  const [rb, map] = [(await cell(page, b).boundingBox())!, (await page.locator(".sc-map").boundingBox())!];
+  // straight down, just past the card's bottom
+  await holdCellTo(page, b, rb.x + rb.width / 2, map.y + map.height + 12);
+  const shade = page.getByTestId("split-drop");
+  await expect(shade).toHaveAttribute("data-side", "down");
+  await expect(shade).toHaveAttribute("data-edge", "");
+  await expect(shade).toHaveAttribute("data-session", b);
+  // the card's bottom third, its whole width
+  await expect.poll(async () => near(await shade.boundingBox(), { x: map.x, y: map.y + (map.height * 2) / 3, width: map.width, height: map.height / 3 })).toBe(true);
+  // the main split's bottom third, its whole width
+  const split = (await page.getByTestId("session-split").boundingBox())!;
+  await expect.poll(async () => near(await page.getByTestId("split-drop-view").boundingBox(), { x: split.x, y: split.y + (split.height * 2) / 3, width: split.width, height: split.height / 3 })).toBe(true);
+  await page.mouse.up();
+  await expect(shade).toHaveCount(0);
+  // a and c side by side on top, b under both at full width
+  await expect.poll(async () => {
+    const p = await paneBoxes(page);
+    return { abTop: p[a]!.y === p[c]!.y, aLeft: p[a]!.x < p[c]!.x, bUnder: p[b]!.y > p[a]!.y + p[a]!.h - 3, bFull: Math.abs(p[b]!.w - split.width) < 3 };
+  }).toEqual({ abTop: true, aLeft: true, bUnder: true, bFull: true });
+  const cells = Object.fromEntries(await page.locator('[data-testid="split-cell"]').evaluateAll((els) => els.map((e) => [(e as HTMLElement).dataset.session, e.getBoundingClientRect().top] as const)));
+  expect(cells[b]).toBeGreaterThan(cells[a]!);
+  expect(cells[a]).toBe(cells[c]);
+  await expect(pane(page, b)).toHaveAttribute("data-focused", "true");
+  // dragged down again: it already is the whole bottom, so nothing shows and nothing changes
+  const before = await savedLayout(page);
+  const rb2 = (await cell(page, b).boundingBox())!;
+  const map2 = (await page.locator(".sc-map").boundingBox())!;
+  await holdCellTo(page, b, rb2.x + rb2.width / 2, map2.y + map2.height + 12);
+  await page.waitForTimeout(100);
+  await expect(shade).toHaveCount(0);
+  await page.mouse.up();
+  expect(await savedLayout(page)).toEqual(before);
+});
+
+test("a cell drag let go nowhere, or ended with Escape, changes nothing; a press that does not move still focuses its pane", async ({ page }) => {
+  await openApp(page);
+  const [a, b, c] = await sessions(page, ["/w/a", "/w/b", "/w/c"]);
+  await threeColumns(page, [a, b, c]);
+  const before = await savedLayout(page);
+  const [rb, map] = [(await cell(page, b).boundingBox())!, (await page.locator(".sc-map").boundingBox())!];
+  // Escape with the bottom edge shown
+  await holdCellTo(page, b, rb.x + rb.width / 2, map.y + map.height + 12);
+  const shade = page.getByTestId("split-drop");
+  await expect(shade).toHaveAttribute("data-edge", "");
+  await page.keyboard.press("Escape");
+  await expect(shade).toHaveCount(0);
+  await expect(page.getByTestId("split-drop-view")).toHaveCount(0);
+  await page.mouse.up();
+  expect(await savedLayout(page)).toEqual(before);
+  // far below the card, over nothing that takes it
+  await holdCellTo(page, b, rb.x + rb.width / 2, map.y + map.height + 120);
+  await page.waitForTimeout(100);
+  await expect(shade).toHaveCount(0);
+  await page.mouse.up();
+  expect(await savedLayout(page)).toEqual(before);
+  await expect(pane(page, b)).toHaveAttribute("data-focused", "true");
+  // a plain click on a's cell focuses a's pane (the drag's swallowed click is gone)
+  await cell(page, a).locator(".sc-open").click();
+  await expect(pane(page, a)).toHaveAttribute("data-focused", "true");
+  // what dragging does is the cell's accessible description and in its tooltip
+  await expect(cell(page, a).locator(".sc-open")).toHaveAccessibleDescription(/toward an edge of the card/);
+  await expect(cell(page, a).locator(".sc-open")).toHaveAttribute("title", /toward an edge of the card/);
+});
+
+test("a split out of view is rearranged from its card where it is, and a full split's pane moves to an edge too", async ({ page }) => {
+  await openApp(page);
+  const [a, b, c, d, e] = await sessions(page, ["/w/a", "/w/b", "/w/c", "/w/d", "/w/e"]);
+  await threeColumns(page, [a, b, c]);
+  // e is open on its own: the split's card is away, nothing of it is on screen
+  await page.getByTestId(`session-${e}`).locator(".ss-open").click();
+  await expect(card(page)).toHaveAttribute("data-away", "true");
+  const [rb, map] = [(await cell(page, b).boundingBox())!, (await page.locator(".sc-map").boundingBox())!];
+  await holdCellTo(page, b, rb.x + rb.width / 2, map.y + map.height + 12);
+  await expect(page.getByTestId("split-drop")).toHaveAttribute("data-edge", "");
+  // no main split to preview on
+  await expect(page.getByTestId("split-drop-view")).toHaveCount(0);
+  await page.mouse.up();
+  // b is the bottom row of the card now, and e stays open alone in the main column
+  await expect.poll(async () => {
+    const t = Object.fromEntries(await page.locator('[data-testid="split-cell"]').evaluateAll((els) => els.map((x) => [(x as HTMLElement).dataset.session, x.getBoundingClientRect().top] as const)));
+    return t[b]! > t[a]! && t[a] === t[c];
+  }).toBe(true);
+  await expect(card(page)).toHaveAttribute("data-away", "true");
+  await expect(term(page, e)).toBeVisible();
+  await expect(page.getByTestId("session-split")).toHaveCount(0);
+  // a full split (four panes): d joins on b's right, then d goes to the left edge of the whole split
+  await cell(page, a).locator(".sc-open").click();
+  await dragRowOnto(page, d, b, "right");
+  await expect(card(page)).toHaveAttribute("data-panes", "4");
+  const [rd, map4] = [(await cell(page, d).boundingBox())!, (await page.locator(".sc-map").boundingBox())!];
+  await holdCellTo(page, d, map4.x - 10, rd.y + rd.height / 2);
+  await expect(page.getByTestId("split-drop")).toHaveAttribute("data-side", "left");
+  await page.mouse.up();
+  await expect.poll(async () => {
+    const p = await paneBoxes(page);
+    const split = (await page.getByTestId("session-split").boundingBox())!;
+    return { left: p[d]!.x === Math.round(split.x), full: Math.abs(p[d]!.h - split.height) < 3, quarter: Math.abs(p[d]!.w - split.width / 4) < 4 };
+  }).toEqual({ left: true, full: true, quarter: true });
+  // e's own row is still a row: it never went into the split
+  await expect(page.getByTestId(`session-${e}`)).toBeVisible();
 });

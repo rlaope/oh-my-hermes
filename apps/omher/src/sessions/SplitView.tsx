@@ -33,8 +33,8 @@ import { onTermSettings, readTermSettings } from "./term/settings";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
 import { markPaneClosed } from "../app/menuClose";
-import { pressToSplit } from "./splitDrag";
-import { equalizeIn, getSplit, groupOf, groupSessions, leaveIn, paneKeyIn, paneOf, ratioIn, sessionOf, setSplit, splitIn, splitPaneOf, useSplit, zoomIn, type SplitDirName } from "./splitState";
+import { pressToSplit, type DropTarget } from "./splitDrag";
+import { edgeIn, equalizeIn, getSplit, groupOf, groupSessions, leaveIn, paneKeyIn, paneOf, ratioIn, sessionOf, setSplit, splitIn, splitPaneOf, useSplit, zoomIn, type SplitDirName } from "./splitState";
 
 export { getSplit, resetSplit, useSplit } from "./splitState";
 
@@ -61,6 +61,21 @@ export function splitWith(at: string, add: string, dir: SplitDirName = "right"):
   if (groups === before) return;
   setSplit({ groups });
   if (groupOf(groups, add) && groupOf(groups, at)) focusSplitPane(add);
+}
+
+/** A drop of session `drag`'s cell from a split's sidebar card. Aimed on a card (`d.card`), it rearranges that split:
+ *  `drag` beside another pane, or along a whole edge of its split (`d.edge`); the dragged pane takes the keyboard only
+ *  when it lands in the split open in the main column, so a split out of view is rearranged where it is and the main
+ *  column stays on what it shows. Aimed on a pane of the main column, it is `splitWith`, as a TERMINALS row's drop. */
+export function dropFromCard(drag: string, d: DropTarget): void {
+  if (!d.card) return splitWith(d.at, drag, d.side);
+  const before = getSplit().groups;
+  const groups = d.edge ? edgeIn(before, drag, d.side) : splitIn(before, d.at, d.side, drag);
+  if (groups === before) return;
+  setSplit({ groups });
+  const open = getStore().getState().ui.session;
+  const shown = open ? groupOf(groups, open) : null;
+  if (shown && shown === groupOf(groups, drag)) focusSplitPane(drag);
 }
 
 /** A new Shell in a new pane of `at`'s split, in `at`'s folder (the one its shell last reported, else where it started),

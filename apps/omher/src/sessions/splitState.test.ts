@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "../terminal/layout";
-import { equalizeIn, getSplit, groupOf, groupSessions, leaveIn, mapHeightIn, moveIn, paneKeyIn, paneOf, parseSplits, pruneIn, ratioIn, resetSplit, serializeSplits, setMapHeight, setSplit, splitIn, zoomIn, type SplitGroup } from "./splitState";
+import { edgeIn, equalizeIn, getSplit, groupOf, groupSessions, leaveIn, mapHeightIn, moveIn, paneKeyIn, paneOf, parseSplits, pruneIn, ratioIn, resetSplit, serializeSplits, setMapHeight, setSplit, splitIn, zoomIn, type SplitGroup } from "./splitState";
 
 const row = (a: Layout, b: Layout, ratio = 0.5): Layout => ({ dir: "row", ratio, a, b });
 const col = (a: Layout, b: Layout, ratio = 0.5): Layout => ({ dir: "col", ratio, a, b });
@@ -167,5 +167,16 @@ describe("TERMINALS splits", () => {
     setMapHeight("s1", null);
     expect("mapH" in getSplit().groups[0]).toBe(false);
     resetSplit();
+  });
+
+  it("moves a pane to an edge of its whole split, keeping the card height and ending a zoom; a no-op is the same list", () => {
+    const three: SplitGroup[] = [{ layout: row(P(1), row(P(2), P(3), 0.5), 1 / 3), zoom: true, mapH: 90 }, { layout: row(P(7), P(8), 0.5) }];
+    const out = edgeIn(three, "s2", "down");
+    expect(out[0]).toEqual({ layout: { dir: "col", ratio: expect.closeTo(2 / 3), a: { ...row(P(1), P(3)), ratio: expect.closeTo(0.5) }, b: P(2) }, mapH: 90 });
+    // the other split is untouched
+    expect(out[1]).toBe(three[1]);
+    expect(edgeIn(three, "s1", "left")).toBe(three);
+    expect(edgeIn(three, "s9", "down")).toBe(three);
+    expect(edgeIn(three, "x", "down")).toBe(three);
   });
 });

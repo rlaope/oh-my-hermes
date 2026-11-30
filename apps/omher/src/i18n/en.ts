@@ -2155,6 +2155,7 @@ export const en = {
   "split.mapFocus": "Focus {name}",
   "split.card": "Split of {n} terminals",
   "split.cardGrip": "Card height: drag, or arrow keys; double-click for the default",
+  "split.cardDrag": "Drag onto another pane's side to move it there, or toward an edge of the card to run it along that whole side",
   "split.busyFor": "Working for {time}",
   "key.stepPane": "Next · previous terminal pane",
   "key.movePane": "Move the terminal pane",

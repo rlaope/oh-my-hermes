@@ -2152,6 +2152,7 @@ export const ko: Record<Key, string> = {
   "split.mapFocus": "{name}에 포커스",
   "split.card": "터미널 {n}개 분할",
   "split.cardGrip": "카드 높이: 끌거나 화살표 키로 조절, 더블클릭하면 기본값",
+  "split.cardDrag": "다른 창의 한쪽으로 끌면 그 옆으로 옮기고, 카드 가장자리 쪽으로 끌면 분할 전체의 그쪽 끝을 따라 놓여요",
   "split.busyFor": "{time}째 작업 중",
   "key.stepPane": "다음 · 이전 터미널 창",
   "key.movePane": "터미널 창 옮기기",

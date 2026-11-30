@@ -124,6 +124,39 @@ export function swapPanes(l: Layout, a: number, b: number): Layout {
   return go(l);
 }
 
+/** Pane `id` moved to the `side` edge of the whole layout: under everything at full width (`down`), over it (`up`), or
+ *  beside everything at full height (`left`, `right`). It takes 1/n of that axis (n panes); the rest keeps its shape,
+ *  each divider's share recomputed from the room its parts had, so the room `id` left is shared out evenly rather
+ *  than given to one neighbour. The same layout back when `id` already runs along that whole edge (however the tree
+ *  nests), is missing, or is alone. */
+export function moveToEdge(l: Layout, id: number, side: FocusDir): Layout {
+  const all = panesOf(l);
+  if (all.length < 2 || !all.includes(id)) return l;
+  const dir: SplitDir = side === "left" || side === "right" ? "row" : "col";
+  const first = side === "left" || side === "up";
+  const rects = paneRects(l);
+  // already along that whole edge (however the tree nests): nothing to do
+  const r = rects.get(id)!;
+  const eps = 1e-6;
+  const whole = dir === "row" ? r.y < eps && r.h > 1 - eps : r.x < eps && r.w > 1 - eps;
+  const at = { left: r.x < eps, right: r.x + r.w > 1 - eps, up: r.y < eps, down: r.y + r.h > 1 - eps }[side];
+  if (whole && at) return l;
+  const rest = removePane(l, id).layout!;
+  const span = (n: Layout, d: SplitDir) => {
+    const rs = panesOf(n).map((p) => rects.get(p)!);
+    return d === "row" ? Math.max(...rs.map((r) => r.x + r.w)) - Math.min(...rs.map((r) => r.x)) : Math.max(...rs.map((r) => r.y + r.h)) - Math.min(...rs.map((r) => r.y));
+  };
+  const refit = (n: Layout): Layout => {
+    if (isPane(n)) return n;
+    const a = span(n.a, n.dir);
+    const b = span(n.b, n.dir);
+    return { ...n, ratio: Math.min(0.95, Math.max(0.05, a / (a + b))), a: refit(n.a), b: refit(n.b) };
+  };
+  const share = 1 / all.length;
+  const me: Layout = { pane: id };
+  return first ? { dir, ratio: share, a: me, b: refit(rest) } : { dir, ratio: 1 - share, a: refit(rest), b: me };
+}
+
 /** The pane after (1) or before (-1) `from` in reading order, wrapping; null with one pane. */
 export function stepPane(l: Layout, from: number, step: 1 | -1): number | null {
   const all = panesOf(l);

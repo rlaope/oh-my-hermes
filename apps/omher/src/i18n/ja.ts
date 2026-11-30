@@ -2152,6 +2152,7 @@ export const ja: Record<Key, string> = {
   "split.mapFocus": "{name} にフォーカス",
   "split.card": "{n} 個のターミナルの分割",
   "split.cardGrip": "カードの高さ: ドラッグか矢印キーで調整、ダブルクリックで既定に戻す",
+  "split.cardDrag": "別のペインの端へドラッグするとその隣へ、カードの縁へドラッグすると分割全体のその側へ移動",
   "split.busyFor": "{time} 作業中",
   "key.stepPane": "次 · 前のターミナルペイン",
   "key.movePane": "ターミナルペインを移動",
