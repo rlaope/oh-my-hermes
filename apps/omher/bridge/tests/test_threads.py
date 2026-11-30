@@ -245,6 +245,42 @@ class Threads(BridgeCase):
             rows = {t["thread"]: t["cwd"] for t in ok(await s2.req("thread.list", bot="kami"))["threads"]}
             self.assertEqual(rows, {tid: "/work/restored", other: ""})
 
+    async def test_an_image_pasted_in_a_thread_is_attached_and_sent_there(self):
+        """A thread's composer takes files as the main chat's does: chat.attach with the thread's session stages the
+        image in that thread's own Hermes session, and its id is good only for that thread's next chat.send."""
+        import base64
+        png = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 16).decode()
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.open(env)
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+            c = env.clients["kami"]
+            orig = c.rpc
+
+            async def staging(method, **params):
+                if method == "image.attach_bytes":
+                    c.calls.append((method, params))
+                    return {"attached": True, "path": "/h/cache/images/upload_1.png", "mime": "image/png",
+                            "text": "[User attached image: upload_1.png]"}
+                return await orig(method, **params)
+
+            c.rpc = staging
+            att = ok(await s.req("chat.attach", bot="kami", session=tid, kind="image", name="pasted", data_base64=png))
+            self.assertEqual(c.find("image.attach_bytes")[-1]["session_id"], "rt-stored-th-1")  # the thread's, not main
+            aid = att["attachment_id"]
+            # the main chat cannot spend the thread's image
+            cross = await s.req("chat.send", bot="kami", text="steal", attachment_ids=[aid])
+            self.assertEqual(cross["error"]["code"], "bad_request")
+            ok(await s.req("chat.send", bot="kami", session=tid, text="[User attached image: upload_1.png]",
+                           attachment_ids=[aid]))
+            sub = c.find("prompt.submit")[-1]
+            self.assertEqual(sub["session_id"], "rt-stored-th-1")
+            self.assertEqual(sub["attachments"], [{"path": "/h/cache/images/upload_1.png", "mime": "image/png"}])
+            # a session the bridge did not make is never attached to
+            other = await s.req("chat.attach", bot="kami", session="20261108_235229_aaaf70c4", kind="image",
+                                name="a.png", data_base64=png)
+            self.assertEqual(other["error"]["code"], "not_found")
+            self.assertEqual(len(c.find("image.attach_bytes")), 1)
+
     async def test_send_to_unknown_refused_and_main_cannot_be_removed(self):
         async with ThreadEnv() as env:
             s = await self.open(env)

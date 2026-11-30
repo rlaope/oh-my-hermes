@@ -10,6 +10,13 @@ All notable changes will be documented here.
   are not rebuilt when a chat is reopened. Thread blocks in such a note still open their threads (BOUNDARY rule 72).
   (#3295 by @davidrobertson; `apps/omher/bridge/omher_bridge.py`, `src/state/store.ts`)
 
+- **omher: images and files go into a bot's thread.** Pasting an image (or using + or a drop) in a thread did
+  nothing: the thread's composer took no files, and the bridge staged every file in the bot's main chat. A thread now
+  takes them as the main chat does; each is attached in that thread's own Hermes session and is good only for that
+  thread's next message, so it can never land in another chat. A failed attach still sends nothing. On a server
+  (remote-only mode) a thread offers no file, as the main chat does. (`apps/omher/bridge/omher_bridge.py`,
+  `src/state/store.ts`, `src/threads/ThreadChat.tsx`)
+
 - **omher: an Antigravity terminal keeps learning its conversation after `agy` updates itself.** agy 1.5.20
   updates itself while it runs: it moves its running program to `agy.<digits>.old` and then deletes it, so macOS names
   no program for that process any more, the row was no longer taken for Antigravity, and its conversation id was never
@@ -17,6 +24,35 @@ All notable changes will be documented here.
   takes the path the process was started by, as the kernel keeps it, and matches it against the same allow-list;
   the moved-aside `agy.<digits>.old` counts too, and nothing looser. The id is still only the conversation file that
   `agy` itself holds open.
+- **omher: Plugins shows a bot's list at once on a revisit, and says what a slow first read waits for.** Installed
+  and Built-in used to sit on "Loading…" every time the page opened or the bot changed, while Hermes listed the
+  bot's plugins (which can include attaching to or starting its gateway). The page now keeps each bot's last list in
+  memory while omher runs (nothing is written to disk), shows it at once and reads it again behind a quiet
+  "Refreshing…". A bot with no known list says, after 2 s, whether its gateway is starting, not connected yet, or
+  Hermes is still listing, with the seconds so far. A failed read is a failure with Retry and keeps the last list on
+  screen, instead of reading as "no plugins"; the page reads again by itself, once, when the bot comes online or the
+  bridge reconnects. No bot yet and a bridge still connecting each say so. One install from a bot's chat is one read,
+  and a bot never has two reads running at once. (`apps/omher/src/pages/pluginLists.ts`,
+  `apps/omher/src/pages/Plugins.tsx`)
+
+- **omher: continue a Claude Code conversation on another computer.** A running TERMINALS Claude Code row's menu
+  offers "Continue on another computer…" while a Remote machine is connected. omher first makes sure the row really
+  holds that conversation (the one it started it with, and Claude Code's own list of its sessions), then checks that
+  computer over your own `ssh`, writing nothing (tmux and Claude Code are there, Claude Code has run there, its folders
+  there are your own, the same folder exists at the same path, no copy of the conversation is there yet, and its
+  Claude Code is not older than yours). The dialog says which conversation moves, how large it is, where it goes, that
+  everything in it will be on that computer (what you typed or pasted, and every file, command output, web or MCP
+  result Claude Code read in it, keys or passwords included), and that the row here stops while its file stays here, so
+  continuing it here as well makes two separate conversations. Move waits while Claude Code works or waits for your
+  answer. It stops the row here as Close does, copies the conversation file into that computer's Claude Code folder
+  for the same project (checked there by size and sha256, never overwriting a file there, at most 512 MiB), and opens a
+  terminal row on that computer that runs `claude --resume` in that folder. Only the conversation moves: the project
+  must already be there, and file checkpoints, saved large tool outputs and the to-do list stay here. Nothing on this
+  computer is deleted. While it moves, the row says so and Restart starts nothing here; a refusal before the row was
+  stopped changes nothing, a failure after it leaves the row here with Restart, and a failure after the copy began says
+  the copy may already have reached that computer. Every reason is worded in your language. Codex is not offered. Settings › Terminal › Move to another computer
+  turns it off (on by default). (`docs/OMHER-BOUNDARY.md` rule 70; `apps/omher/src-tauri/src/conv_move.rs`,
+  `apps/omher/src/sessions/convMove.ts`)
 
 - **PR delivery gate: a bare `*` is no longer the grant store, unless it can still reach it.** The gate that keeps a
   bot from turning the PR delivery grant on or off read any glob part `pr_delivery` matched as the store, a bare `*`
@@ -171,6 +207,53 @@ All notable changes will be documented here.
   normal run with `fast_ineligible:<reasons>` in its lint, and a non-fast graph that qualifies gets `fast_eligible`.
   `settle settles=[...]` closes accepted, failed or blocked nodes together, all-or-nothing: an item refused writes nothing.
   (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/skills/dag_ulw_skill.py`)
+
+- **omher: the right panel opens on TERMINALS and shows what runs in the focused pane.** The terminal header has the
+  panel button (⌘. / Ctrl+., which on Windows and Linux now works with the keyboard in a terminal too while it is in
+  legacy keyboard mode, where xterm sends nothing for it; a program that turned the Kitty keyboard protocol on gets
+  the key), and the panel follows the focused pane when you click it, step to it with the
+  keyboard or pick its box in the split map. A Shell row with `claude` (or `codex`) typed in it is read as that harness:
+  its mark and name, the conversation's own title, the folder, the program, the model from Claude Code's transcript,
+  how long it has run, Working / Needs you / Ready, and its subagents as a graph from its own record. A plain shell shows
+  its folder, program and running time; nothing the harness's files did not give is shown. A resumed conversation is
+  read by its own id, so subagents it started weeks ago still show, and each re-read takes the lines its transcript
+  gained since, so new subagents and their ends appear. `cli.title` also returns Claude Code's model id and
+  the time of the transcript's first line, from that line's own top-level fields only (rule 16).
+  (`apps/omher/src/sessions/SessionDetails.tsx`, `apps/omher/src/sessions/paneHarness.ts`,
+  `apps/omher/bridge/omher_bridge.py`)
+- **omher: a message to a bot goes out after the Mac wakes from sleep.** Sleep drops the link to the bridge, and the
+  chat is read again when it comes back; when that re-read was lost (the link flapped again), the chat held every message
+  typed afterwards, so Enter and Send seemed to do nothing. A message typed there now reads the chat again itself and
+  goes out, and while it waits for that read its bubble says why. A message held behind a turn whose end never arrived
+  (the socket stayed up) no longer waits for good: after a few quiet seconds the chat is read again, and when Hermes runs
+  nothing it goes out; a re-read with no reply is given up after 20 s and tried again later, and a reconnect and that
+  re-read never read the same chat twice at once. A steer that gets no reply is marked "might already be in the
+  answer" after a deadline instead of hiding as sent. With a Korean input method, the Enter after a syllable is
+  committed sends; only the Enter that commits it is held. (`apps/omher/src/state/store.ts`, `apps/omher/src/lib/ime.ts`,
+  `apps/omher/src/chat/parts/Bubble.tsx`)
+- **omher: "Send there" on a "Send this to <thread>?" card reaches a thread you have not opened since omher started.**
+  The bridge sends only to a thread connected in this run, and the card sent without opening the thread, so a thread
+  that was only in the sidebar list (an idle one after omher started again) refused it (`not_found: no such folder chat`)
+  and nothing moved. The card now opens the thread first, as a click on its row does, and sends the message once after
+  the open lands; a thread already open is not opened again. When the open fails the message is not sent, the card says
+  the thread could not be opened and to press again, and the button stays; pressing several times sends once. Closes
+  #3280. (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/ThreadNotes.tsx`, `apps/omher/src/i18n/*.ts`)
+- **omher: threads the bot asks for open again.** The bot's ```omher-thread``` blocks opened no thread in the main
+  chat. Hermes ends a turn it streamed to omher with an empty final text (the stream already carried the answer), and
+  the bridge read blocks only from that final text. It now reads them from every answer of the turn as it streams:
+  the answer before a tool call, the one a mid-turn message continued, and the last one. Each answer is acted on once,
+  at most three threads per turn, and a route block still only asks when the turn opened no thread. A thread that
+  could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
+  a log line only. The threads note tells the bot to end its turn right after writing the blocks.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
+
+- **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
+  "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
+  later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
+  a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
+  quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
+  reaction so the person can see why no answer comes.
+
 ## 5.0.1 - 2026-11-26
 
 - **TUI: session picker shows conversations rather than background runs.** On a shared Hermes gateway, `/sessions` and

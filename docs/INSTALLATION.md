@@ -4646,7 +4646,11 @@ message through.
   formatted, or asked as a question does nothing. A Slack top-level message
   is not inside a thread; a mute it sets covers only the thread it opens.
 - **Unmute.** A real mention of the bot, a reply to one of its messages, or
-  a call by its name at the start or end of a message. Mutes do not expire.
+  a call by its name at the start or end of a message. A mute set by a quiet
+  word does not expire.
+- **Muted.** A message a muted thread skips gets a 🔇 reaction (Slack
+  `:mute:`), so it is clear why no answer comes, unless it opens with someone
+  else's mention. Mention the bot to unmute.
 - **Not for the bot.** A message that opens with a real mention of someone
   else, or calls a configured other name at its start, or at its end after
   punctuation (`민수야 …`, `alex, …`, `田中さん、…`, `…, alex`), is skipped,
@@ -4671,7 +4675,12 @@ marker stand, the model decides instead, in any language and any wording:
   before the turn starts. It can still be told to be quiet. A plain follow-up
   in a thread is not known to be addressed, so the model decides there.
 - `[SHUTUP]` mutes the thread with the 🫡 reaction and no text, the same as a
-  quiet word. OMH hands Hermes `[SILENT]` in its place. A reply counts as a
+  quiet word. OMH hands Hermes `[SILENT]` in its place. Because this mute is
+  the model's reading of a message, it lapses after an hour.
+- A turn that ran a tool (anything other than saving a memory) before
+  answering `[SHUTUP]` was working on a request, not being told to be quiet:
+  it stays silent once, does not mute, and leaves a
+  `[SHUTUP] not_muted_after_work` line in the skip log. A reply counts as a
   marker only when it is the token and nothing else, also in code ticks or a
   fence, or the exact `[SHUTUP]` opening a brief acknowledgement on one short
   line (`[SHUTUP] okay, going quiet`). A `[SILENT]` reply is dropped by Hermes;
