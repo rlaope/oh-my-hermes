@@ -331,10 +331,12 @@ gateway:
         after = self.stored()
         self.assertEqual([after[0], after[2]], [before[0], before[2]])
         self.assertEqual(after[1]["profile"], "friren")
+        # the same channel with no workspace named is held too (the route that names it would win silently)
+        self.assertRefused("conflict", action="add", platform="slack", owner="kami", chat="C0000000003", bot="kami")
         # a disabled route at a place is no conflict; another workspace's same channel id is another place
         self.assertEqual(self.change(action="add", platform="slack", owner="default", chat="C0000000009")["outcome"], "ok")
         self.assertEqual(self.change(action="add", platform="slack", owner="kami", guild="T0000000002",
-                                     chat="C0000000003")["outcome"], "ok")
+                                     chat="C0000000003", bot="kami")["outcome"], "ok")
 
     def test_a_changed_list_is_refused_and_nothing_is_written(self):
         base = self.read()["base"]

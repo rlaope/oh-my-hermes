@@ -266,8 +266,82 @@
   font-size: 12px;
   color: var(--body);
 }
-.wr-blocked {
+/* Assign leads the section; its form, preview, the saved line and the asks sit in the same card */
+.wr-lead {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 8px;
+}
+.wr-form,
+.wr-saved {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+  font-size: 13px;
+  color: var(--ink);
+}
+.wr-saved p,
+.wr-preview p,
+.wr-ask p {
+  margin: 0;
+}
+.wr-field {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.wr-lab {
+  width: 120px;
+  flex: none;
+  font-size: 12px;
   color: var(--body);
+}
+.wr-form .ab-input {
+  margin: 0;
+  flex: 1;
+  min-width: 0;
+  font-family: inherit;
+  font-size: 13px;
+}
+.wr-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 8px 10px;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+}
+/* the one primary action of the form: neutral ink fill, as .gate-primary */
+.st-btn.wr-go:not(:disabled) {
+  background: var(--ink);
+  color: var(--bg);
+}
+.st-btn.wr-go:hover:not(:disabled) {
+  opacity: 0.9;
+}
+.wr-rm {
+  height: 22px;
+  margin-left: auto;
+}
+.wr-ask {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--body);
+}
+div.wr-ask {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+}
+.wr-reload {
+  margin-left: 8px;
 }
 .wr-adv {
   margin-top: 8px;
@@ -310,6 +384,43 @@
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+/* Advanced: three numbered steps, one Restart with the bots it takes down beside it */
+.cs-steps {
+  margin: 8px 0 0;
+  padding-left: 20px;
+  list-style: decimal;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.cs-step {
+  display: list-item;
+}
+.cs-step > * + * {
+  margin-top: 6px;
+}
+.cs-step::marker {
+  color: var(--body);
+}
+.cs-step-t {
+  font-size: 12px;
+  color: var(--body);
+}
+.cs-make {
+  min-width: 108px;
+}
+.cs-restart {
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 10px;
+}
+.cs-restart > .bp-note {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
 }
 .del-cmd[open] > p {
   padding-left: 12px;

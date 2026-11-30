@@ -29,11 +29,12 @@ export const APP_PAGES = {
 type Place = keyof typeof APP_PAGES;
 const PLACES = Object.keys(APP_PAGES) as Place[];
 
-/** Advanced › its own app, one short row per platform in order: Make the app (that platform's own page), Enter the
- *  token in the terminal (the person's own terminal runs Hermes' `hermes -p <bot> gateway setup`, rules 23 and 44's
- *  opener; Hermes asks for the token there and keeps it in the bot's own settings, omher never sees it; with no terminal
- *  to open, the command is shown), Restart the bot (rule 29's Restart, which first names every bot on that gateway).
- *  Each row's state is rule 43's read-only platform state for this bot. Only for a bot on this computer. */
+/** Advanced › its own app, three numbered steps: 1 Make the app (each platform's own page, one row per platform with
+ *  its state from rule 43's read-only platform state for this bot), 2 Enter the token in the terminal (the person's own
+ *  terminal runs Hermes' `hermes -p <bot> gateway setup`, rules 23 and 44's opener; Hermes asks for the token there and
+ *  keeps it in the bot's own settings, omher never sees it; with no terminal to open, the command is shown), 3 Restart:
+ *  ONE Restart for the section (rule 29's), with the bots that restart with it named beside it. Only for a bot on this
+ *  computer. */
 export function ConnectSteps({ bot }: { bot: Bot }) {
   const read = useStore().platforms;
   const [opened, setOpened] = useState(false);
@@ -54,32 +55,47 @@ export function ConnectSteps({ bot }: { bot: Bot }) {
   };
   return (
     <div className="pf-add" data-testid="pf-connect">
-      <ul className="cs-list">
-        {PLACES.map((p) => (
-          <li key={p} className="cs-row" data-testid={`pf-connect-${p}`}>
-            <b className="cs-p">{platformName(p)}</b>
-            <span className="cs-st" data-testid={`pf-connect-state-${p}`}>
-              {state(p)}
+      <ol className="cs-steps">
+        <li className="cs-step" data-testid="pf-step-make">
+          <span className="cs-step-t">{t("pf.cs.step1")}</span>
+          <ul className="cs-list">
+            {PLACES.map((p) => (
+              <li key={p} className="cs-row" data-testid={`pf-connect-${p}`}>
+                <b className="cs-p">{platformName(p)}</b>
+                <span className="cs-st" data-testid={`pf-connect-state-${p}`}>
+                  {state(p)}
+                </span>
+                <span className="cs-acts">
+                  <button type="button" className="st-btn cs-make" data-testid={`pf-make-${p}`} onClick={() => void openExternal(APP_PAGES[p])}>
+                    {t(p === "telegram" ? "pf.cs.makeBot" : "pf.cs.makeApp")}
+                  </button>
+                </span>
+              </li>
+            ))}
+          </ul>
+        </li>
+        <li className="cs-step" data-testid="pf-step-token">
+          <span className="cs-step-t">{t("pf.cs.step2")}</span>
+          <span className="cs-acts">
+            <button type="button" className="st-btn" data-testid="pf-token" onClick={() => void terminal()}>
+              {t("pf.cs.token")}
+            </button>
+          </span>
+          <p className="bp-note">{t("pf.cs.tokenWhere")}</p>
+          {opened && <span data-testid="pf-connect-opened">{t("pf.connectOpened")}</span>}
+          {shown && <span data-testid="pf-connect-run">{tx("pf.connectRun", { cmd: <code>{gatewaySetupCmd(bot.name)}</code> })}</span>}
+        </li>
+        <li className="cs-step" data-testid="pf-step-restart">
+          <span className="cs-step-t">{t("pf.cs.step3")}</span>
+          <span className="cs-acts cs-restart">
+            <RestartAction bot={bot} label={t("pf.cs.restart")} testId="pf-restart" />
+            <span className="bp-note" data-testid="pf-restart-scope">
+              {mates.length ? t("pf.cs.restartWith", { name: bot.display_name, list: listText(mates.map((m) => m.display_name)) }) : t("pf.cs.restartAlone", { name: bot.display_name })}
             </span>
-            <span className="cs-acts">
-              <button type="button" className="st-btn" data-testid={`pf-make-${p}`} onClick={() => void openExternal(APP_PAGES[p])}>
-                {t(p === "telegram" ? "pf.cs.makeBot" : "pf.cs.makeApp")}
-              </button>
-              <button type="button" className="st-btn" data-testid={`pf-token-${p}`} onClick={() => void terminal()}>
-                {t("pf.cs.token")}
-              </button>
-              <RestartAction bot={bot} label={t("pf.cs.restart")} testId={`pf-restart-${p}`} />
-            </span>
-          </li>
-        ))}
-      </ul>
-      <p className="bp-note">{t("pf.cs.tokenWhere")}</p>
-      <p className="bp-note" data-testid="pf-restart-scope">
-        {mates.length ? t("pf.cs.restartWith", { name: bot.display_name, list: listText(mates.map((m) => m.display_name)) }) : t("pf.cs.restartAlone", { name: bot.display_name })}
-      </p>
-      {opened && <span data-testid="pf-connect-opened">{t("pf.connectOpened")}</span>}
-      {shown && <span data-testid="pf-connect-run">{tx("pf.connectRun", { cmd: <code>{gatewaySetupCmd(bot.name)}</code> })}</span>}
-      <RestartLine bot={bot} testId="pf-restart-line" />
+          </span>
+          <RestartLine bot={bot} testId="pf-restart-line" />
+        </li>
+      </ol>
     </div>
   );
 }

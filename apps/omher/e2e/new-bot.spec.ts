@@ -59,7 +59,9 @@ test("the gallery lists OMH's templates beside No template, and the name follows
   await expect(create).toBeDisabled();
   await name.fill("omh-tui");
   await expect(page.getByTestId("addbot-name-error")).toContainText("omh-tui is oh-my-hermes' own TUI profile");
-  await expect(page.getByTestId("addbot-mirror")).toContainText("copies the main bot's API keys and model and shares its logins");
+  await expect(page.getByTestId("addbot-mirror")).toContainText("copies the main bot's API keys and model");
+  // the New bot dialog's help names no logins (the Logins row is gone, rule 44)
+  await expect(page.getByTestId("addbot-mirror")).not.toContainText(/login/i);
   await name.fill("  PR-Bot ");
   await expect(page.getByTestId("addbot-name-error")).toHaveCount(0);
   await expect(create).toBeEnabled();

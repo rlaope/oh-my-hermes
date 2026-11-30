@@ -706,8 +706,10 @@ let botPageFail;
 // Each bot's messaging platforms as the bridge's PlatformStates answers (mock.platforms {available?, bots?}).
 let platformsRead;
 // Where to reply (bots.routes, rule 74): the host's gateway.profile_routes as the bridge keeps each route; mock.routes
-// {routes, state} replaces them
-let routes, routesState;
+// {routes, state, why, blocked} replaces them. bots.routes_set (assign/remove/replace) acts like the bridge: `base` is a
+// digest of the list (here its revision), a change made meanwhile (mock.routesTouch) is refused `changed`, one entry
+// changes, and the read-back passes unless mock.routesNext {line} makes the next write fail with Hermes' words.
+let routes, routesState, routesWhy, routesBlocked, routesRev, routesNext;
 const ROUTE = (o) => ({ name: "", platform: "slack", owner: "default", guild: null, chat: null, thread: null, user: null, enabled: true, ...o });
 const ROUTES_SEED = () => [
   // kami answers #lab through its own Slack app and #cron through the main bot's Discord app, which OMH TUI shares;
@@ -717,6 +719,29 @@ const ROUTES_SEED = () => [
   ROUTE({ name: "omh-cron", platform: "discord", profile: "omh-tui", owner: "default", guild: "1100000000000000001", chat: "1100000000000000010" }),
   ROUTE({ name: "friren-cron", platform: "discord", profile: "friren", owner: "default", guild: "1100000000000000001", chat: "1100000000000000010", enabled: false }),
 ];
+// bots.routes as the bridge answers it for one bot: its routes with `also` and `owned`, the other bots' places (`taken`)
+function routesFor(bot) {
+  const blocked = routesState === "unreadable" ? "unreadable" : routesBlocked;
+  if (routesState === "unreadable") return { state: "unreadable", why: "", routes: [], taken: [], editable: false, blocked, base: null };
+  const at = (r) => [r.platform, r.owner, r.guild, r.chat, r.thread, r.user].join("|");
+  const withIndex = routes.map((r, index) => ({ ...r, index }));
+  const mine = withIndex.filter((r) => r.profile === bot && ["slack", "discord"].includes(r.platform));
+  return {
+    state: routesState,
+    why: routesWhy,
+    editable: !blocked,
+    blocked,
+    base: blocked ? null : `rev-${routesRev}`,
+    routes: mine.map((r) => ({
+      ...r,
+      owned: !!r.chat && r.name === `omher-${bot}-${r.platform}-${r.chat}`,
+      also: [...new Set(routes.filter((o) => o.profile !== bot && o.enabled && at(o) === at(r)).map((o) => o.profile))].sort(),
+    })),
+    taken: withIndex
+      .filter((r) => r.profile !== bot && r.enabled && ["slack", "discord"].includes(r.platform))
+      .map(({ index, profile, platform, owner, guild, chat, thread, user }) => ({ index, profile, platform, owner, guild, chat, thread, user })),
+  };
+}
 // What each attached computer's bridge answered for its bots (mock.peerPlatforms), the same for every peer.
 let peerPlatformsRead;
 // As OMH reports them: every profile of the Hermes home, most with no messaging platform.
@@ -1061,6 +1086,10 @@ function reset() {
   platformsRead = PLATFORMS_SEED();
   routes = ROUTES_SEED();
   routesState = "ok";
+  routesWhy = "";
+  routesBlocked = "";
+  routesRev = 1;
+  routesNext = null;
   peerPlatformsRead = null; // null: every peer bot with no platform, its logs read
   linearMcp = new Map();
   appState = new Map([["kami:linear", "installed"], ["kami:figma", "needs_signin"], ["kami:datadog", "disabled"]]);
@@ -1910,16 +1939,43 @@ const OPS = {
     return seed();
   },
   // Where to reply (rule 74): the host's routes to this bot, as the bridge's bot_routes reads them (mock.routes)
-  "bots.routes": (p) => {
+  "bots.routes": (p) => routesFor(needBot(p).name),
+  "bots.routes_set": (p) => {
     const b = needBot(p);
-    if (routesState !== "ok") return { state: routesState, routes: [], writes: false };
-    const mine = routes.filter((r) => r.profile === b.name);
-    const at = (r) => [r.platform, r.owner, r.guild, r.chat, r.thread, r.user].join("|");
-    return {
-      state: "ok",
-      writes: false,
-      routes: mine.map((r) => ({ ...r, also: [...new Set(routes.filter((o) => o.profile !== b.name && o.enabled && at(o) === at(r)).map((o) => o.profile))].sort() })),
-    };
+    if (b.is_default) throw new OpError("bad_request", "The main profile already gets every message no route sends elsewhere.");
+    if (!["add", "remove", "replace"].includes(p.action) || typeof p.base !== "string") throw new OpError("bad_request", "action is add, remove or replace, with the base the page read");
+    const owner = p.owner ?? "default";
+    if (p.action !== "remove" && !bots[owner]) throw new OpError("bad_request", "the app's owner is not a bot on this computer");
+    for (const who of new Set([b.name, owner])) if (who !== "default" && STANDALONE.has(who)) throw new OpError("standalone", `${who} runs its own gateway, so the host gateway's routes do not reach it.`);
+    if (routesBlocked) throw new OpError("not_editable", `Hermes' route list cannot be changed from omher (${routesBlocked}).`);
+    if (p.base !== `rev-${routesRev}`) throw new OpError("changed", "The routes changed since this page read them; reload.");
+    const id = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$/;
+    const owned = (r) => r.profile === b.name && r.name === `omher-${b.name}-${r.platform}-${r.chat}`;
+    let next = routes.slice();
+    if (p.action === "remove") {
+      if (!Number.isInteger(p.index) || !routes[p.index] || !owned(routes[p.index])) throw new OpError("bad_request", "omher removes only a route it made for this bot");
+      next.splice(p.index, 1);
+    } else {
+      if (!["slack", "discord"].includes(p.platform) || !id.test(p.chat ?? "") || (p.guild != null && !id.test(p.guild))) throw new OpError("bad_request", "a Slack or Discord channel id");
+      const entry = ROUTE({ name: `omher-${b.name}-${p.platform}-${p.chat}`, platform: p.platform, profile: b.name, owner, guild: p.guild ?? null, chat: p.chat });
+      const same = routes.map((r, i) => [r, i]).filter(([r]) => r.enabled && r.platform === p.platform && r.owner === owner && r.chat === p.chat && !r.thread && !r.user && (r.guild === entry.guild || !r.guild || !entry.guild));
+      if (p.action === "add") {
+        if (same.some(([r]) => r.profile === b.name)) throw new OpError("bad_request", "this channel already goes to this bot");
+        if (same.length) throw new OpError("conflict", `That channel goes to ${same[0][0].profile} now; replace it to change that.`);
+        next.push(entry);
+      } else {
+        if (!same.some(([r, i]) => i === p.index && r.profile !== b.name)) throw new OpError("bad_request", "that route is not the one that holds this channel now");
+        next[p.index] = entry;
+      }
+    }
+    if (routesNext) {
+      const line = routesNext.line;
+      routesNext = null;
+      return { outcome: "failed", line, ...routesFor(b.name) };
+    }
+    routes = next;
+    routesRev += 1;
+    return { outcome: "ok", note: "Running gateway applied it now: restarted slack", ...routesFor(b.name) };
   },
   // the Hermes Kanban board (rule 76): the bridge's checked answer, from the same fixture the vitest pins
   "bots.kanban_board": () => ({ omh: "ok", board: structuredClone(KANBAN_BOARD) }),
@@ -2759,8 +2815,21 @@ const OPS = {
   "mock.routes": (p) => {
     if (Array.isArray(p.routes)) routes = p.routes.map(ROUTE);
     routesState = typeof p.state === "string" ? p.state : "ok";
+    routesWhy = typeof p.why === "string" ? p.why : "";
+    routesBlocked = typeof p.blocked === "string" ? p.blocked : "";
+    routesRev += 1;
     return {};
   },
+  // someone else edits the route list after the page read it
+  "mock.routesTouch": () => {
+    routesRev += 1;
+    return {};
+  },
+  "mock.routesNext": (p) => {
+    routesNext = { line: String(p.line ?? "") };
+    return {};
+  },
+  "mock.routesList": () => ({ routes: structuredClone(routes) }),
   "mock.platforms": (p) => {
     platformsRead = { available: p.available !== false, bots: { ...PLATFORMS_NONE(), ...(p.bots ?? {}) } };
     return {};

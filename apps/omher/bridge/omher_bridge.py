@@ -4493,16 +4493,18 @@ def route_entry_problem(entry: dict) -> str:
 
 
 def route_same_place(e, platform: str, owner: str, guild: str | None, chat: str) -> bool:
-    """Whether stored entry *e* covers exactly the place a route made here names (same platform, the same receiving
-    app as Hermes keys it, the same guild and channel, no thread or user narrowing), enabled; Hermes would then find
-    two routes of one specificity there (`admission_conflict`)."""
+    """Whether stored entry *e* holds the channel a route made here names: enabled, same platform, the same receiving
+    app as Hermes keys it, the same channel and no thread or user narrowing, and a guild that is the same or left out
+    on either side. Two such routes are either of one specificity (Hermes refuses the message: `admission_conflict`)
+    or one wins silently by its guild, so either way the channel is already held."""
     if not isinstance(e, dict) or e.get("enabled", True) is False:
         return False
     if str(e.get("platform") or "").strip().lower() != platform or _route_owner(e.get("bot_profile")) != owner:
         return False
     if e.get("thread_id") is not None or e.get("user_id") is not None:
         return False
-    return _route_id(e.get("chat_id")) == chat and _route_id(e.get("guild_id")) == guild
+    other = _route_id(e.get("guild_id"))
+    return _route_id(e.get("chat_id")) == chat and (other == guild or other is None or guild is None)
 
 
 def route_change(stored, bot: str, action: str, index, platform, owner, guild, chat) -> tuple[list, dict | None]:

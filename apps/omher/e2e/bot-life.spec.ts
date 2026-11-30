@@ -1,8 +1,9 @@
 // A bot after New bot (plan B3 and the owner's notes of 2026-11-30), against the mock bridge: the bot page's Change role
-// sends the bot exactly one message (omher writes nothing); Where to reply lists the host's routes to the bot read-only,
-// names the app each goes through and the other bots on the same place, and says why assigning a channel is not built;
-// Advanced: its own app has one row per platform (make the app, the token in the terminal, restart naming the bots that
-// go down with it); Delete bot names the bot, lists what goes, keeps Delete neutral and off until the exact name, starts
+// sends the bot exactly one message (omher writes nothing); Where to reply leads with Assign (a channel seen before or a
+// pasted link, through an app already connected here), refuses a change made meanwhile, asks before replacing another
+// bot's channel, removes only its own route, says Saved is not Active and asks before Restart naming every bot on that
+// gateway; it lists the host's routes, the app each goes through and the other bots on the same place; Advanced: its own
+// app is three numbered steps with one Restart; Delete bot names the bot, lists what goes, keeps Delete neutral and off until the exact name, starts
 // on the name field, cancels on Esc, hides the command behind Show command, sends one `bots.delete` and the bot leaves the
 // sidebar; it is never offered for `default`; a pending step left by an earlier New bot still retries once.
 import { expect, test, type Page } from "@playwright/test";
@@ -33,6 +34,9 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 type Call = { op: string; params: Record<string, unknown> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 const sends = async () => (await calls("chat.send")).map((c) => [c.params.bot, c.params.text]);
+
+// Kami's own Slack app, connected (as rule 43's read shows it): the app a Slack route goes through on this Mac
+const SLACK_ON = { platform: "slack", status: "connected", attention: false, since: "", logged: "", reason_kind: "", unknown_why: "", reason: "", guidance: "", restart: "", intents: [] };
 
 async function botPage(page: Page, bot: string) {
   await page.goto("/");
@@ -78,13 +82,19 @@ test("speech style: a chip sends one message", async ({ page }) => {
   ]);
 });
 
-test("Where to reply: the host's routes to the bot, read-only, with the app each goes through and who shares the place", async ({ page }) => {
+test("Where to reply: Assign leads, then the host's routes to the bot with the app each goes through and who shares the place", async ({ page }) => {
   await botPage(page, "kami");
   const where = page.getByTestId("bp-where");
   await expect(where).toBeVisible();
   // ordered after Messaging
   const heads = await page.getByTestId("bot-sections").locator(".st-gh").allTextContents();
   expect(heads.indexOf("Where to reply")).toBe(heads.indexOf("Messaging") + 1);
+  // what the person can do comes first; no "not available yet" line
+  const assign = page.getByTestId("wr-assign");
+  await expect(assign).toBeVisible();
+  const first = await where.evaluate((el) => (el.firstElementChild as HTMLElement).className);
+  expect(first).toBe("wr-lead");
+  await expect(where).not.toContainText("not available yet");
   const routes = page.getByTestId("wr-routes").locator("li");
   await expect(routes).toHaveCount(2);
   // a Slack route through Kami's own app (a named transport owner, not default), the channel named as the bot's own
@@ -97,19 +107,103 @@ test("Where to reply: the host's routes to the bot, read-only, with the app each
   await expect(routes.nth(1)).toContainText("#cron");
   await expect(routes.nth(1)).toContainText("replies appear as Hermes's app");
   await expect(page.getByTestId("wr-also-1")).toHaveText("The same place also routes to OMH TUI.");
-  // a route hands messages over; it grants no reading, and saved is not running
-  await expect(where).toContainText("channel membership, allowlists and mention rules still apply");
-  await expect(where).toContainText("once the host gateway has restarted since it was saved");
-  // assigning is not offered: the page says why, and no control writes a route
-  await expect(page.getByTestId("wr-blocked")).toContainText("no command that adds one route without rewriting the whole list");
-  await expect(where.getByRole("button")).toHaveCount(0);
+  // the three caveats are one line: hand-over only, the app's own rules, saved applies on restart
+  const scope = page.getByTestId("wr-scope");
+  await expect(scope).toContainText("channel membership, allowlists and mention rules still apply");
+  await expect(scope).toContainText("no reading of the rest of the workspace");
+  await expect(scope).toContainText("once that gateway restarts");
+  await expect(where.locator(":scope > .bp-note")).toHaveCount(2);
+  // manual routes offer no Remove: omher removes only a route it made
+  await expect(where.locator("[data-testid^=wr-remove-]")).toHaveCount(0);
   const ops = (await mock("mock.calls")).calls.map((c: Call) => c.op);
-  expect(ops).toContain("bots.routes");
   expect(ops.filter((op: string) => /route/.test(op))).toEqual(["bots.routes"]);
   expect((await calls("bots.routes")).map((c) => c.params)).toEqual([{ bot: "kami" }]);
 });
 
-test("Where to reply: no route, an unreadable config and a host that does not multiplex each say so", async ({ page }) => {
+test("Where to reply: assign a channel seen before, through the connected app, Saved not Active, then Remove", async ({ page }) => {
+  // Kami owns the connected Slack app (as on this Mac); Friren is assigned a channel Kami's sessions met
+  await mock("mock.platforms", { bots: { kami: { log: "read", platforms: [SLACK_ON] } } });
+  await botPage(page, "kami");
+  await page.getByTestId("wr-assign").click();
+  const channel = page.getByTestId("wr-channel");
+  // the seen channels are labelled as seen before, then the paste option
+  await expect(channel.locator("optgroup")).toHaveAttribute("label", "Channels seen before in this bot's sessions");
+  await channel.selectOption("slack:C0000000004");
+  const preview = page.getByTestId("wr-preview");
+  await expect(preview).toHaveText("Kami handles new messages in #product-docs. Replies appear as Kami's app, not as a new @Kami.");
+  await page.getByTestId("wr-confirm").click();
+  await expect(page.getByTestId("wr-saved-line")).toHaveText("Saved · applies after the gateway serving Kami restarts.");
+  await expect(page.getByTestId("wr-gw-note")).toContainText("Running gateway applied it now");
+  // exactly one write, one entry: the bot, the app's owner, the channel, the base it read
+  expect((await calls("bots.routes_set")).map((c) => c.params)).toEqual([
+    { bot: "kami", base: "rev-1", action: "add", platform: "slack", owner: "kami", guild: null, chat: "C0000000004" },
+  ]);
+  const listed = (await mock("mock.routesList")).routes;
+  expect(listed.at(-1)).toMatchObject({ name: "omher-kami-slack-C0000000004", profile: "kami", owner: "kami", chat: "C0000000004" });
+  expect(listed.slice(0, 4).map((r: { name: string }) => r.name)).toEqual(["kami-lab", "kami-cron", "omh-cron", "friren-cron"]);
+  // Restart is never pressed for the person: Restart now opens a confirm naming every bot on that gateway
+  expect(await calls("bots.restart")).toEqual([]);
+  await page.getByTestId("wr-restart-ask").click();
+  await expect(page.getByTestId("wr-restart-confirm")).toContainText("These bots restart with it");
+  await expect(page.getByTestId("wr-restart-confirm")).toContainText("Kami");
+  await expect(page.getByTestId("wr-restart-confirm")).toContainText("Friren");
+  expect(await calls("bots.restart")).toEqual([]);
+  // the new route is listed, and only it offers Remove
+  const removes = page.locator("[data-testid^=wr-remove-]");
+  await expect(removes).toHaveCount(1);
+  await removes.first().click();
+  await expect(page.getByTestId("wr-remove-ask")).toContainText("The app and its sign-in stay.");
+  await page.getByTestId("wr-remove-yes").click();
+  await expect(page.getByTestId("wr-saved")).toBeVisible();
+  expect((await calls("bots.routes_set")).at(-1)?.params).toEqual({ bot: "kami", base: "rev-2", action: "remove", index: 4 });
+  expect((await mock("mock.routesList")).routes.map((r: { name: string }) => r.name)).toEqual(["kami-lab", "kami-cron", "omh-cron", "friren-cron"]);
+});
+
+test("Where to reply: a pasted Discord link, a channel another bot holds asks Replace and names it", async ({ page }) => {
+  await botPage(page, "friren");
+  await page.getByTestId("wr-assign").click();
+  await page.getByTestId("wr-channel").selectOption("link");
+  await page.getByTestId("wr-link").fill("https://example.com/not-a-channel");
+  await expect(page.getByTestId("wr-link-bad")).toBeVisible();
+  await expect(page.getByTestId("wr-confirm")).toBeDisabled();
+  // #cron goes to Kami (and OMH TUI) through the main bot's Discord app now
+  await page.getByTestId("wr-link").fill("https://discord.com/channels/1100000000000000001/1100000000000000010");
+  await expect(page.getByTestId("wr-preview")).toContainText("Replies appear as Hermes's app, not as a new @Friren.");
+  await expect(page.getByTestId("wr-held")).toContainText("This channel goes to Kami now.");
+  const go = page.getByTestId("wr-confirm");
+  await expect(go).toHaveText("Replace Kami");
+  await go.click();
+  await expect(page.getByTestId("wr-saved-line")).toHaveText("Saved · applies after the gateway serving Hermes restarts.");
+  expect((await calls("bots.routes_set")).map((c) => c.params)).toEqual([
+    { bot: "friren", base: "rev-1", action: "replace", index: 1, platform: "discord", owner: "default", guild: "1100000000000000001", chat: "1100000000000000010" },
+  ]);
+  const listed = (await mock("mock.routesList")).routes;
+  expect(listed.map((r: { name: string }) => r.name)).toEqual(["kami-lab", "omher-friren-discord-1100000000000000010", "omh-cron", "friren-cron"]);
+});
+
+test("Where to reply: routes changed since the page read them are refused and nothing is written; a failed write says Not saved", async ({ page }) => {
+  await botPage(page, "friren");
+  await page.getByTestId("wr-assign").click();
+  await page.getByTestId("wr-channel").selectOption("link");
+  await page.getByTestId("wr-link").fill("https://discord.com/channels/1100000000000000001/1100000000000000077");
+  await mock("mock.routesTouch");
+  await page.getByTestId("wr-confirm").click();
+  await expect(page.getByTestId("wr-changed")).toContainText("The routes changed since this page read them; reload. Nothing was written.");
+  expect((await mock("mock.routesList")).routes).toHaveLength(4);
+  expect((await calls("bots.routes_set")).map((c) => c.params.base)).toEqual(["rev-1"]);
+  await page.getByTestId("wr-reload").click();
+  await expect(page.getByTestId("wr-changed")).toHaveCount(0);
+  // read again (the form keeps the choice): the next write carries the new base; Hermes refusing it shows Hermes' own
+  // words, not Saved
+  await mock("mock.routesNext", { line: "✗ Value for 'gateway.profile_routes' is not valid — nothing was written." });
+  await expect(page.getByTestId("wr-routes")).toBeVisible();
+  await page.getByTestId("wr-confirm").click();
+  await expect(page.getByTestId("wr-failed")).toHaveText("✗ Value for 'gateway.profile_routes' is not valid — nothing was written.");
+  expect((await calls("bots.routes_set")).map((c) => c.params.base)).toEqual(["rev-1", "rev-2"]);
+  await expect(page.getByTestId("wr-saved")).toHaveCount(0);
+});
+
+test("Where to reply: no route, an unreadable config, a standalone host and a shadowing list each say so", async ({ page }) => {
   await mock("mock.routes", { routes: [] });
   await botPage(page, "kami");
   await expect(page.getByTestId("wr-none")).toContainText("No Slack or Discord channel is assigned to Kami.");
@@ -118,14 +212,23 @@ test("Where to reply: no route, an unreadable config and a host that does not mu
   await page.getByTestId("bot-kami").click({ button: "right" });
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
   await expect(page.getByTestId("wr-unreadable")).toBeVisible();
-  await mock("mock.routes", { state: "off" });
+  await expect(page.getByTestId("wr-assign")).toHaveCount(0);
+  // only a live host that a blocker kept standalone turns routes off, in Hermes' words (a retired
+  // `multiplex_profiles: false` does not)
+  await mock("mock.routes", { state: "off", why: "kami still runs its own gateway" });
   await page.reload();
   await page.getByTestId("bot-kami").click({ button: "right" });
   await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
-  await expect(page.getByTestId("wr-off")).toContainText("multiplex_profiles is off");
+  await expect(page.getByTestId("wr-off")).toContainText("Hermes says: kami still runs its own gateway");
+  await mock("mock.routes", { blocked: "top_level" });
+  await page.reload();
+  await page.getByTestId("bot-kami").click({ button: "right" });
+  await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
+  await expect(page.getByTestId("wr-blocked")).toContainText("top-level profile_routes");
+  await expect(page.getByTestId("wr-assign")).toHaveCount(0);
 });
 
-test("Advanced: its own app, one row per platform: make the app, the token in the terminal, restart naming who goes down", async ({ page }) => {
+test("Advanced: its own app, three numbered steps with one Restart and who goes down beside it", async ({ page }) => {
   await page.addInitScript(() => {
     (window as any).__gw = [];
     (window as any).__omherGatewaySetupHost = { open: async (bot: string) => void (window as any).__gw.push(bot) };
@@ -135,11 +238,13 @@ test("Advanced: its own app, one row per platform: make the app, the token in th
   await botPage(page, "default");
   await page.getByTestId("wr-adv").locator("summary").click();
   await expect(page.getByTestId("wr-adv")).toContainText("A different visible name there (its own @name) needs a separate app");
-  // the rows in order, each with its state from the read-only platform read
+  // three numbered steps (an ordered list that shows its numbers)
+  await expect(page.getByTestId("pf-connect").locator("ol.cs-steps > li")).toHaveCount(3);
+  expect(await page.locator("ol.cs-steps").evaluate((el) => getComputedStyle(el).listStyleType)).toBe("decimal");
+  // step 1: the rows in order, each with its state from the read-only platform read
   await expect(page.getByTestId("pf-connect").locator(".cs-p")).toHaveText(["Slack", "Discord", "Telegram"]);
   await expect(page.getByTestId("pf-connect-state-discord")).toHaveText("its own app connected");
   await expect(page.getByTestId("pf-connect-state-slack")).toHaveText("no app of its own");
-  // 1: the platform's own page
   await page.getByTestId("pf-make-slack").click();
   await page.getByTestId("pf-make-discord").click();
   await page.getByTestId("pf-make-telegram").click();
@@ -148,21 +253,28 @@ test("Advanced: its own app, one row per platform: make the app, the token in th
     "https://discord.com/developers/applications",
     "https://t.me/BotFather",
   ]);
-  // 2: the terminal, once, with the bot's id; Hermes keeps the token
-  await page.getByTestId("pf-token-slack").click();
+  // the two kinds of button are the same width
+  const widths = await page.locator(".cs-make").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().width)));
+  expect(new Set(widths).size).toBe(1);
+  // step 2: the terminal, once, with the bot's id; Hermes keeps the token
+  await page.getByTestId("pf-token").click();
   await expect(page.getByTestId("pf-connect-opened")).toBeVisible();
   expect(await page.evaluate(() => (window as any).__gw)).toEqual(["default"]);
   await expect(page.getByTestId("pf-connect")).toContainText("omher never sees it");
-  // 3: Restart names every bot on that gateway before the press
-  await expect(page.getByTestId("pf-restart-scope")).toContainText("these bots restart with it:");
+  // step 3: ONE Restart for the section, with every bot on that gateway named beside it
+  await expect(page.getByTestId("pf-connect").getByRole("button", { name: "Restart the bot" })).toHaveCount(1);
+  await expect(page.getByTestId("pf-step-restart").getByTestId("pf-restart-scope")).toContainText("these bots restart with it:");
+  // the line sits beside the one Restart, not under it
+  const [btn, line] = await Promise.all([page.getByTestId("pf-restart").boundingBox(), page.getByTestId("pf-restart-scope").boundingBox()]);
+  expect(line!.x).toBeGreaterThan(btn!.x + btn!.width);
   // the page itself ran nothing: no bridge op carries a token or a gateway command
-  expect((await mock("mock.calls")).calls.filter((c: Call) => /gateway|token|route_set|routes\.set/.test(c.op))).toEqual([]);
+  expect((await mock("mock.calls")).calls.filter((c: Call) => /gateway|token|route/.test(c.op) && c.op !== "bots.routes")).toEqual([]);
 });
 
 test("without a terminal, Enter the token shows Hermes' command instead", async ({ page }) => {
   await botPage(page, "friren");
   await page.getByTestId("wr-adv").locator("summary").click();
-  await page.getByTestId("pf-token-telegram").click();
+  await page.getByTestId("pf-token").click();
   await expect(page.getByTestId("pf-connect-run")).toContainText("hermes -p friren gateway setup");
 });
 
@@ -365,5 +477,18 @@ for (const scheme of ["dark", "light"] as const) {
     await page.getByTestId("bp-where").screenshot({ path: join(SHOTS, `bot-page-where-${scheme}.png`), animations: "disabled" });
     await page.getByTestId("bp-traits").scrollIntoViewIfNeeded();
     await page.getByTestId("bp-traits").screenshot({ path: join(SHOTS, `bot-page-role-${scheme}.png`), animations: "disabled" });
+    // Assign: a channel seen before through Kami's own Slack app (the preview), then Saved with Restart's confirm
+    await mock("mock.platforms", { bots: { kami: { log: "read", platforms: [SLACK_ON] } } });
+    await page.reload();
+    await page.getByTestId("bot-kami").click({ button: "right" });
+    await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
+    await page.getByTestId("wr-assign").click();
+    await page.getByTestId("wr-channel").selectOption("slack:C0000000004");
+    await page.getByTestId("wr-preview").waitFor();
+    await page.getByTestId("bp-where").screenshot({ path: join(SHOTS, `bot-page-assign-${scheme}.png`), animations: "disabled" });
+    await page.getByTestId("wr-confirm").click();
+    await page.getByTestId("wr-restart-ask").click();
+    await page.getByTestId("wr-restart-confirm").waitFor();
+    await page.getByTestId("bp-where").screenshot({ path: join(SHOTS, `bot-page-saved-${scheme}.png`), animations: "disabled" });
   });
 }
