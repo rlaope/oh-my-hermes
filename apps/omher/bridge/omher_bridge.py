@@ -11887,17 +11887,22 @@ class Bridge:
         if not isinstance(base, list) or not all(isinstance(e, dict) for e in base):
             raise BridgeError("bad_request", "base is the list of backup models the page read")
         base = [{"provider": e.get("provider"), "model": e.get("model")} for e in base]
-        primary = (fallback_provider_id(bot["provider"]), bot["model"].lower())
-        own = next((e for e in chain if (fallback_provider_id(e["provider"]), e["model"].lower()) == primary), None)
-        if own:
-            raise BridgeError("bad_request", f"{own['provider']} · {own['model']} is {bot['display_name']}'s own model; a "
-                                             "backup model is another one")
+
+        def own_model() -> dict | None:
+            primary = (fallback_provider_id(bot["provider"]), bot["model"].lower())
+            return next((e for e in chain if (fallback_provider_id(e["provider"]), e["model"].lower()) == primary), None)
+
         # one run per bot: taken before the first await, since frames are handled concurrently
         if name in self._fallback_busy:
             raise BridgeError("busy", f"omher is still saving {bot['display_name']}'s backup models")
         self._fallback_busy.add(name)
         release = True
         try:
+            # fallback_provider_id scans the profiles' provider overlays: off the event loop, as _fallback_read does
+            own = await asyncio.to_thread(own_model)
+            if own:
+                raise BridgeError("bad_request", f"{own['provider']} · {own['model']} is {bot['display_name']}'s own "
+                                                 "model; a backup model is another one")
             now = await self._fallback_read(bot)
             if not now["editable"]:
                 raise BridgeError("not_editable", f"{bot['display_name']}'s backup models were written in Hermes' config, "
