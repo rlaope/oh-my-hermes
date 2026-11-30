@@ -1,8 +1,8 @@
 // The Needs-you panel's reading of the store: the selected bot's open questions (its main chat and its threads),
-// and the steps of a several-question ask. The answer state itself lives on the store's clarify item (`sending`,
+// the ones answered in this app run (they fold, as the chat card does), and the steps of a several-question ask. The answer state itself lives on the store's clarify item (`sending`,
 // `draft`, `answer`), so the panel and the chat card always show the same thing.
 import type { ClarifyAnswers, ClarifyQuestion } from "../lib/protocol";
-import { askOpen, type AppState, type ClarifyDraft, type ClarifyItem, type ClarifyPick } from "../state/store";
+import { askOpen, type AppState, type ChatItem, type ClarifyDraft, type ClarifyItem, type ClarifyPick } from "../state/store";
 import { threadKey, type ThreadRow } from "../threads/types";
 import { answerOf, EMPTY } from "../chat/cards/answers";
 import { parseChoice } from "../chat/cards/choices";
@@ -16,20 +16,34 @@ export interface NeedAsk {
   thread: ThreadRow | null;
 }
 
-/** The open questions of `bot` and its threads, newest first. */
-export function selectNeeds(state: AppState, bot: string): NeedAsk[] {
+/** The answered questions the panel keeps at most, folded under the open ones. */
+export const ANSWERED_MAX = 10;
+
+/** The clarify asks of `bot` and its threads that `keep` takes, newest first. */
+function selectAsks(state: AppState, bot: string, keep: (items: ChatItem[], it: ClarifyItem) => boolean): NeedAsk[] {
   const places: [string, ThreadRow | null][] = [[bot, null], ...(state.threads[bot] ?? []).map((r): [string, ThreadRow] => [threadKey(bot, r.thread), r])];
   const out: NeedAsk[] = [];
   for (const [key, thread] of places) {
     const items = state.chats[key]?.items;
     if (!items) continue;
     for (const it of items) {
-      if (it.kind !== "clarify" || !askOpen(items, it)) continue;
+      if (it.kind !== "clarify" || !keep(items, it)) continue;
       const row = items.find((i) => i.kind === "assistant" && i.id === `clarify-note-${it.request_id}`);
       out.push({ key, item: it, note: row?.kind === "assistant" ? row.text.trim() : "", thread });
     }
   }
   return out.sort((a, b) => b.item.ts - a.item.ts);
+}
+
+/** The open questions of `bot` and its threads, newest first. */
+export function selectNeeds(state: AppState, bot: string): NeedAsk[] {
+  return selectAsks(state, bot, askOpen);
+}
+
+/** The questions of `bot` and its threads answered in this app run (the store holds an ask only from its
+ *  `clarify.request`), newest first, at most `ANSWERED_MAX`: the panel folds each to "✓ question → answer". */
+export function selectAnswered(state: AppState, bot: string): NeedAsk[] {
+  return selectAsks(state, bot, (_, it) => it.answer !== undefined).slice(0, ANSWERED_MAX);
 }
 
 /** The questions of an ask: an interview's, or its one question. */

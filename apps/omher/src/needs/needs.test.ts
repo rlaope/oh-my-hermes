@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { createStore, type BridgeLike } from "../state/store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
-import { answerLine, changeLine, EMPTY_DRAFT, openLine, questionsOf, recommendedAt, selectNeeds, stepAnswers } from "./asks";
+import { ANSWERED_MAX, answerLine, changeLine, EMPTY_DRAFT, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers } from "./asks";
 import { threadKey } from "../threads/types";
 
 const T0 = 1_800_000_000_000;
@@ -83,6 +83,31 @@ describe("Needs-you panel answer state", () => {
     expect(f.responds()).toEqual([{ bot: "kami", request_id: "c1", answer: "staging" }]);
     expect(item()).toMatchObject({ answer: "staging" }); // the chat card reads this: it folds
     expect(selectNeeds(store.getState(), "kami")).toEqual([]);
+    // the panel keeps it, folded as the chat card folds
+    expect(selectAnswered(store.getState(), "kami").map((n) => [n.key, n.item.request_id, n.item.answer])).toEqual([["kami", "c1", "staging"]]);
+  });
+
+  it("keeps the newest answered asks of the bot and its threads, at most ANSWERED_MAX, never an open one", async () => {
+    const { f, store } = await started();
+    expect(selectAnswered(store.getState(), "kami")).toEqual([]);
+    await store.actions.respondClarify("c1", "staging", "kami");
+    store.dispatch({ type: "threads", bot: "kami", threads: [{ thread: "t1", title: "Release", cwd: "", started_at: 1, running: true, needs: true, message_count: 1 }] } as never);
+    const key = threadKey("kami", "t1");
+    for (let n = 0; n < ANSWERED_MAX + 2; n++) {
+      store.dispatch({ type: "event", ev: { event: "turn.start", bot: key } as BridgeEvent, now: T0 + (n + 1) * 1000 });
+      store.dispatch({ type: "event", ev: { event: "clarify.request", bot: key, request_id: `t${n}`, question: `Tag ${n}?`, choices: ["yes", "no"] } as BridgeEvent, now: T0 + (n + 1) * 1000 });
+      store.dispatch({ type: "clarify.resolved", bot: key, request_id: `t${n}`, answer: "yes" });
+    }
+    // one more, still open: it is a need, not an answered row
+    store.dispatch({ type: "event", ev: { event: "turn.start", bot: key } as BridgeEvent, now: T0 + 60_000 });
+    store.dispatch({ type: "event", ev: { event: "clarify.request", bot: key, request_id: "open", question: "Push?", choices: ["yes", "no"] } as BridgeEvent, now: T0 + 60_000 });
+    const answered = selectAnswered(store.getState(), "kami");
+    expect(answered).toHaveLength(ANSWERED_MAX);
+    expect(ANSWERED_MAX).toBe(10);
+    expect(answered.map((n) => n.item.request_id)).toEqual(Array.from({ length: ANSWERED_MAX }, (_, i) => `t${ANSWERED_MAX + 1 - i}`));
+    expect(answered[0].thread?.title).toBe("Release");
+    expect(selectNeeds(store.getState(), "kami").map((n) => n.item.request_id)).toEqual(["open"]);
+    void f;
   });
 
   it("an answer from the chat card takes the question off the panel", async () => {

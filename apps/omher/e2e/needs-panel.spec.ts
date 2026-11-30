@@ -1,5 +1,5 @@
 // Right panel › Needs you: a bot's clarify questions answered with one click. The panel and the chat card share one
-// answer state (answering in one folds the other, both at once sends once), several questions step one line at a time
+// answer state (answering in one folds both, both at once sends once), several questions step one line at a time
 // and fold to "✓ question → answer" with Change, a withdrawn ask leaves the panel, and an open panel turns to this
 // view on a new question while a closed one stays closed. Screenshots go to OMHER_SHOTS_DIR (else e2e/__shots__,
 // git-ignored).
@@ -79,9 +79,16 @@ test("one question: the open panel turns to Needs you, option 1 is Recommended, 
   await page.keyboard.press("1");
   await expect(tl.getByTestId("card-line")).toHaveText("✓Which environment should I deploy to?→staging");
   await expect(tl.getByTestId("card-clarify")).toHaveCount(0);
+  // the panel keeps it, folded to the same line as the chat card
   await expect(page.getByTestId("needs-card")).toHaveCount(0);
-  await expect(page.getByTestId("needs-panel-empty")).toBeVisible();
+  await expect(page.getByTestId("needs-panel-empty")).toHaveCount(0);
+  const folded = page.getByTestId("needs-answered");
+  await expect(folded).toHaveCount(1);
+  await expect(folded.getByTestId("needs-answered-line")).toHaveText(["✓Which environment should I deploy to? → staging"]);
   expect((await responds()).map((c: any) => c.params)).toEqual([{ bot: "kami", request_id: expect.stringMatching(/^clarify-/), answer: "staging" }]);
+  // a click on the panel's fold takes the focus to the chat's folded card
+  await folded.click();
+  await expect(tl.getByTestId("card-line")).toBeFocused();
   // the folded line opens the full card on a click
   await tl.getByTestId("card-line").click();
   await expect(tl.getByTestId("card-answered")).toBeVisible();
@@ -89,7 +96,7 @@ test("one question: the open panel turns to Needs you, option 1 is Recommended, 
   await page.screenshot({ path: join(SHOTS, "needs-chat-folded-dark.png"), animations: "disabled" });
 });
 
-test("answering in the chat card takes the question off the panel; clicks in both places send once", async ({ page }) => {
+test("answering in the chat card folds the panel copy; clicks in both places send once", async ({ page }) => {
   await open(page);
   await openPanel(page);
   await mock("mock.ask", { bot: "kami", kind: "clarify" });
@@ -109,6 +116,7 @@ test("answering in the chat card takes the question off the panel; clicks in bot
   });
   await expect(tl.getByTestId("card-line")).toHaveText("✓Which environment should I deploy to?→production");
   await expect(page.getByTestId("needs-card")).toHaveCount(0);
+  await expect(page.getByTestId("needs-answered").getByTestId("needs-answered-line")).toHaveText(["✓Which environment should I deploy to? → production"]);
   expect(await responds()).toHaveLength(1);
 });
 
@@ -184,6 +192,12 @@ test("Send now sends the answered lines and the open ones as no answer", async (
     "–Which sections should it have?→no answer",
     "–Anything to leave out?→no answer",
   ]);
+  // the panel folds it the same way, one muted line per question
+  await expect(page.getByTestId("needs-answered").getByTestId("needs-answered-line")).toHaveText([
+    "✓Who is the release note for? → Developers",
+    "–Which sections should it have? → no answer",
+    "–Anything to leave out? → no answer",
+  ]);
 });
 
 test("a withdrawn ask leaves the panel and the chat card says so; nothing is sent", async ({ page }) => {
@@ -193,6 +207,9 @@ test("a withdrawn ask leaves the panel and the chat card says so; nothing is sen
   await expect(page.getByTestId("needs-card")).toHaveCount(1);
   await expect(page.getByTestId("needs-card")).toHaveCount(0, { timeout: 6_000 });
   await expect(page.getByTestId("timeline").getByTestId("card-line")).toHaveText(/Timed out/);
+  // nothing was answered: no folded copy, the panel says nothing waits
+  await expect(page.getByTestId("needs-answered")).toHaveCount(0);
+  await expect(page.getByTestId("needs-panel-empty")).toBeVisible();
   expect(await responds()).toEqual([]);
 });
 

@@ -6,8 +6,10 @@
 // to "✓ question → answer" with Change, and the last answer sends them all in one clarify.respond; Send now sends
 // what is answered, the open lines as no answer (Hermes' clarify takes null for a skipped question).
 // The answer state is the store's (`sending`, `draft`, `answer` on the clarify item): the chat card shows the same
-// picks, folds when the panel answers, and both places together send once. An ask withdrawn leaves the list; a click
-// that lands after that sends nothing and says so.
+// picks, folds when the panel answers, and both places together send once. An answered ask stays, folded under the
+// open ones as the chat card folds (one muted "✓ question → answer" line per question, the newest 10 of this app
+// run); a click on it opens the chat at that card. An ask withdrawn leaves the list; a click that lands after that
+// sends nothing and says so.
 import "./needs.css";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { Bot, ClarifyQuestion } from "../lib/protocol";
@@ -20,8 +22,8 @@ import { koText } from "../chat/parts/textLang";
 import { composing } from "../lib/ime";
 import { answerOf, EMPTY, pickText } from "../chat/cards/answers";
 import { respond } from "../chat/cards/respond";
-import { QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
-import { answerLine, changeLine, EMPTY_DRAFT, multiOf, openLine, questionsOf, recommendedAt, selectNeeds, stepAnswers, type NeedAsk } from "./asks";
+import { foldedRows, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
+import { answerLine, changeLine, EMPTY_DRAFT, multiOf, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers, type NeedAsk } from "./asks";
 
 /** The context lines a card shows at most. */
 const CONTEXT_LINES = 5;
@@ -61,6 +63,7 @@ export function useNeedsAutoOpen(bot: string): void {
 export function NeedsTab({ bot }: { bot: Bot }) {
   const s = useStore();
   const asks = selectNeeds(s, bot.name);
+  const answered = selectAnswered(s, bot.name);
   const now = useNow(asks.length > 0, 30_000);
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => setNote(null), [bot.name]);
@@ -71,13 +74,38 @@ export function NeedsTab({ bot }: { bot: Bot }) {
           {note}
         </div>
       )}
-      {asks.length === 0 ? (
+      {asks.length === 0 && answered.length === 0 ? (
         <div className="pn-empty nd-empty" data-testid="needs-panel-empty">
           {t("nd.empty", { name: bot.display_name })}
         </div>
       ) : (
         asks.map((a) => <NeedCard key={`${a.key}:${a.item.request_id}`} ask={a} bot={bot} now={now} onError={setNote} />)
       )}
+      {answered.map((a) => (
+        <button
+          key={`${a.key}:${a.item.request_id}`}
+          type="button"
+          className="nd-answered"
+          data-testid="needs-answered"
+          data-request={a.item.request_id}
+          onClick={() => void s.jumpToAsk(a.key, a.item.id)}
+        >
+          {foldedRows(a.item).map((r) => (
+            <span key={r.qid} className="nd-done" data-testid="needs-answered-line">
+              <span className="nd-ok" aria-hidden="true">
+                {r.answer === null ? "–" : "✓"}
+              </span>
+              <span className="nd-done-t" title={`${r.question} → ${r.answer ?? t("card.noAnswer")}`}>
+                <span className="nd-done-q" lang={koText(r.question)}>
+                  {r.question}
+                </span>
+                <span aria-hidden="true"> → </span>
+                <span className={`nd-done-a${r.answer === null ? " none" : ""}`}>{r.answer ?? t("card.noAnswer")}</span>
+              </span>
+            </span>
+          ))}
+        </button>
+      ))}
     </div>
   );
 }

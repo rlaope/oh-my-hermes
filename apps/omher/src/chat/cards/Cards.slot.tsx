@@ -414,7 +414,7 @@ function Clarify({ bot, item }: { bot: string; item: ClarifyItem }) {
   useFocusRequest(bot, item.id, interview ? formRef : ref, open);
 
   const detail = interview ? t("card.questions", { n: item.questions!.length }) : item.question;
-  if (item.answer !== undefined) return <Folded item={item} />;
+  if (item.answer !== undefined) return <Folded bot={bot} item={item} />;
   if (item.expired && !busy) return <Line icon="–" text={t(EXPIRED_LABEL[item.expired])} detail={detail} testid="card-line" />;
   if (!open && !busy) return <Line icon="–" text={t("card.notAnswered")} detail={detail} testid="card-line" />;
   if (interview) return <Interview bot={bot} item={item} cardRef={formRef} />;
@@ -510,13 +510,16 @@ export function foldedRows(item: ClarifyItem): { qid: string; question: string; 
 }
 
 /** An answered question in the timeline: one muted line per question, "question → answer"; a click opens the
- *  card as it was answered (read-only) under it. */
-function Folded({ item }: { item: ClarifyItem }) {
+ *  card as it was answered (read-only) under it. The Needs-you panel's folded copy scrolls to it (focusAsk). */
+function Folded({ bot, item }: { bot: string; item: ClarifyItem }) {
   const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLButtonElement>(null);
+  useFocusRequest(bot, item.id, ref, true);
   const rows = foldedRows(item);
   return (
     <div className="card-fold-w">
       <button
+        ref={ref}
         type="button"
         className="line card-line card-fold"
         data-testid="card-line"
