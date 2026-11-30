@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
+  message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
+  a reload or a reconnect, found it in neither the transcript nor the queue, so it was gone until the turn saved it.
+  The bridge now also lists the running turn's own message while Hermes has not saved it, and the page replaces that
+  copy with the saved row instead of showing it twice. (`apps/omher/bridge/omher_bridge.py` `pending_turns`,
+  `src/state/store.ts`)
+
 - **omher: images and files go into a bot's thread.** Pasting an image (or using + or a drop) in a thread did
   nothing: the thread's composer took no files, and the bridge staged every file in the bot's main chat. A thread now
   takes them as the main chat does; each is attached in that thread's own Hermes session and is good only for that

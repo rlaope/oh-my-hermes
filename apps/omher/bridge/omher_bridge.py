@@ -8742,6 +8742,21 @@ def _machine_input(row: dict) -> bool:
             and any(h.match(text) for h in (PROCESS_HEAD, BATCH_HEAD, FOLD_HEAD)))
 
 
+def _started_unsaved(snap: dict, row: dict, text: str) -> bool:
+    """Whether a ``started`` admission's words are missing from the snapshot's transcript: no user row after the
+    transcript's last answer reads the same (whitespace aside). A turn whose row is already flushed is shown by
+    ``chat_messages`` and is not added twice."""
+    if row.get("steering"):  # a queued row in transfer to the running turn: it shows as that turn's steer
+        return False
+    said = " ".join(text.split())
+    for m in reversed([r for r in (snap.get("messages") or []) if isinstance(r, dict)]):
+        if m.get("role") == "assistant" and m.get("display_kind") != "hidden" and _row_text(m) and not m.get("tool_calls"):
+            break
+        if m.get("role") == "user" and " ".join(user_row_shown(_row_text(m), m.get("display_kind"))[0].split()) == said:
+            return False
+    return True
+
+
 def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset(),
                   seen: dict[str, float] | None = None) -> tuple[dict[str, int], list[dict], list[dict]]:
     """The chat's admissions Hermes has not finished, from a ``session.resume`` snapshot or a ``session.info`` event
@@ -8752,7 +8767,11 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
     turn that runs), which are not in the transcript yet, as user rows marked ``queued`` (id ``q-<admission>``) so a
     reopened chat still shows them. Each row is shown as a transcript row is (``user_row_shown``): a channel
     watch's delivery is left out. Hermes gives a queued admission no time: ``seen`` (admission id -> when this
-    bridge first saw it) keeps one per row, the same on every read; it is pruned to the rows still queued."""
+    bridge first saw it) keeps one per row, the same on every read; it is pruned to the rows still queued.
+    ``queued`` also carries the person's message of the turn that just started (``started``) when the transcript
+    does not hold it yet (``_started_unsaved``), as a user row ``s-<admission>``, not marked queued (it is being
+    read): Hermes writes a turn's user row to the transcript only at the turn's first flush (its first tool call or
+    its end), so a chat read in between (Ctrl+R, a reconnect) had that message nowhere."""
     lost: dict[str, int] = {}
     shown_lost: list[dict] = []
     queued: list[dict] = []
@@ -8770,6 +8789,12 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         if status == "unknown" and type(row.get("execution_generation")) is int:
             lost[aid] = row["execution_generation"]
             shown_lost.append({"id": aid, "text": text})
+        elif status == "started" and text and not name and not _machine_input(row) and _started_unsaved(snap, row, text):
+            keep.add(aid)
+            m = {"id": f"s-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now)}
+            if reply:
+                m["reply_to"] = reply
+            queued.append(m)
         elif status == "queued" and not row.get("steering") and text and not name and not _machine_input(row):
             keep.add(aid)
             m = {"id": f"q-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), "queued": True}
