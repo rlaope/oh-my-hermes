@@ -197,6 +197,8 @@ RECOVER_POLL = (2.0, 30.0)
 
 class RecoveryUnsupported(Exception):
     """This Hermes' `connect_gateway` cannot dial a discovered owner as-is, so a reattach could start a gateway."""
+# s added to the poll interval when looking back for the turn that made a new plugin or automation (_maker)
+MAKER_GRACE = 15.0
 RESTART_ANYWAY_WINDOW = 600.0  # "Restart anyway" (`--yes`) is taken only this long after Hermes refused
 RESTART_LINES = 12
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -8395,6 +8397,21 @@ def _machine_input(row: dict) -> bool:
             and any(h.match(text) for h in (PROCESS_HEAD, BATCH_HEAD, FOLD_HEAD)))
 
 
+def _started_unsaved(snap: dict, row: dict, text: str) -> bool:
+    """Whether a ``started`` admission's words are missing from the snapshot's transcript: no user row after the
+    transcript's last answer reads the same (whitespace aside). A turn whose row is already flushed is shown by
+    ``chat_messages`` and is not added twice."""
+    if row.get("steering"):  # a queued row in transfer to the running turn: it shows as that turn's steer
+        return False
+    said = " ".join(text.split())
+    for m in reversed([r for r in (snap.get("messages") or []) if isinstance(r, dict)]):
+        if m.get("role") == "assistant" and m.get("display_kind") != "hidden" and _row_text(m) and not m.get("tool_calls"):
+            break
+        if m.get("role") == "user" and " ".join(user_row_shown(_row_text(m), m.get("display_kind"))[0].split()) == said:
+            return False
+    return True
+
+
 def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset(),
                   seen: dict[str, float] | None = None) -> tuple[dict[str, int], list[dict], list[dict]]:
     """The chat's admissions Hermes has not finished, from a ``session.resume`` snapshot or a ``session.info`` event
@@ -8405,7 +8422,11 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
     turn that runs), which are not in the transcript yet, as user rows marked ``queued`` (id ``q-<admission>``) so a
     reopened chat still shows them. Each row is shown as a transcript row is (``user_row_shown``): a channel
     watch's delivery is left out. Hermes gives a queued admission no time: ``seen`` (admission id -> when this
-    bridge first saw it) keeps one per row, the same on every read; it is pruned to the rows still queued."""
+    bridge first saw it) keeps one per row, the same on every read; it is pruned to the rows still queued.
+    ``queued`` also carries the person's message of the turn that just started (``started``) when the transcript
+    does not hold it yet (``_started_unsaved``), as a user row ``s-<admission>``, not marked queued (it is being
+    read): Hermes writes a turn's user row to the transcript only at the turn's first flush (its first tool call or
+    its end), so a chat read in between (Ctrl+R, a reconnect) had that message nowhere."""
     lost: dict[str, int] = {}
     shown_lost: list[dict] = []
     queued: list[dict] = []
@@ -8423,6 +8444,12 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         if status == "unknown" and type(row.get("execution_generation")) is int:
             lost[aid] = row["execution_generation"]
             shown_lost.append({"id": aid, "text": text})
+        elif status == "started" and text and not name and not _machine_input(row) and _started_unsaved(snap, row, text):
+            keep.add(aid)
+            m = {"id": f"s-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now)}
+            if reply:
+                m["reply_to"] = reply
+            queued.append(m)
         elif status == "queued" and not row.get("steering") and text and not name and not _machine_input(row):
             keep.add(aid)
             m = {"id": f"q-{aid}", "role": "user", "text": text, "ts": seen.setdefault(aid, now), "queued": True}
@@ -9088,6 +9115,7 @@ class FolderChat:
         self.generation = None
         self.revision = 0  # the session's metadata revision as last seen (session.mutate fences rename/archive on it)
         self.in_turn = False
+        self.turn_seen = -1e9  # bridge clock when this chat's turn last started or ended (what it made: _maker)
         self.last_thinking = -1e9
         self.prompts: dict[str, int | None] = {}
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
@@ -9124,6 +9152,7 @@ class Conn:
         self.main_stored: str | None = None
         self.generation = None
         self.in_turn = False
+        self.turn_seen = -1e9  # bridge clock when the main chat's turn last started or ended (_maker)
         self.last_thinking = -1e9
         self.last_elsewhere_emit = -1e9
         self.elsewhere_sig = None
@@ -9616,6 +9645,7 @@ class Bridge:
 
     async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None) -> None:
         t = chat or conn
+        t.turn_seen = self.clock()
         if not t.in_turn:
             t.in_turn = True
             await self._chat_emit(conn, chat, "turn.start")
@@ -9625,6 +9655,7 @@ class Bridge:
     async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None) -> None:
         t = chat or conn
         t.in_turn = False
+        t.turn_seen = self.clock()
         if chat is None:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
         t.prompts.clear()
@@ -12149,6 +12180,23 @@ class Bridge:
             self._routine_state[b["name"]] = {"mtime": mtime, "last": last}
         return ran
 
+    def _maker(self, bot: str) -> dict:
+        """Where a plugin or automation the bot just made is shown: ``{"session": id}`` when exactly one of its threads
+        or folder chats had a turn running since the last poll and its main chat had none (the thread made it, so its
+        card belongs there, not in the main chat); otherwise ``{}``, the main chat, as before. Read only from this
+        bridge's own turn bookkeeping: a folder appearing on disk carries no author."""
+        conn = self.conns.get(bot)
+        if conn is None:
+            return {}
+        since = self.clock() - self.poll_s - MAKER_GRACE
+
+        def ran(t) -> bool:
+            return t.in_turn or t.turn_seen >= since
+        chats = [f for f in conn.folders.values() if ran(f)]
+        if len(chats) != 1 or ran(conn):
+            return {}
+        return {"session": chats[0].id}
+
     def poll_plugins(self) -> list[tuple[str, str]]:
         """(bot, folder name) for each plugin folder that appeared under a profile since the last look."""
         added = []
@@ -12175,7 +12223,7 @@ class Bridge:
             if event == "routine.added":
                 await self.emit(event, bot, routine_id=j["id"], name=j["name"], schedule=j["schedule"],
                                 next_run_at=j["next_run_at"], deliver=j["deliver"], origin=j["origin"],
-                                ts=_to_ts(j.get("created_at")))
+                                ts=_to_ts(j.get("created_at")), **self._maker(bot))
             else:
                 await self.emit(event, bot)
         await self.attach_watch_targets()
@@ -12189,7 +12237,8 @@ class Bridge:
                 entries, _ = self._catalog(self._bot(bot))
                 entry = next((e for e in entries if e["name"] == name), {})
             await self.emit("plugin.added", bot, name=name, title=str(entry.get("title") or ""),
-                            tools=len(entry.get("tools") or []), hooks=len(entry.get("hooks") or []), ts=time.time())
+                            tools=len(entry.get("tools") or []), hooks=len(entry.get("hooks") or []), ts=time.time(),
+                            **self._maker(bot))
             await self.emit("plugins.update", bot)
         return len(added)
 

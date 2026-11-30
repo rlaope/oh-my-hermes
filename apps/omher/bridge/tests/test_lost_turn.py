@@ -330,6 +330,30 @@ class PendingTurns(unittest.TestCase):
         self.assertEqual(first, second)
         self.assertEqual(set(seen), {"a2"})
 
+    def test_the_started_turns_message_before_hermes_saved_it_still_shows(self):
+        """Ctrl+R right after sending: Hermes runs the turn (`started`) but writes its user row to the transcript only
+        at the first flush. That message was in neither the transcript nor the queued rows, so the reload dropped it."""
+        history = [{"role": "user", "text": "earlier", "timestamp": 1.0, "row_id": 1},
+                   {"role": "assistant", "text": "answer", "timestamp": 2.0, "row_id": 2}]
+        started = {"admission_id": "a9", "sequence": 9, "status": "started", "text": "how did it go?\n\n" + ob.PEER_HINT,
+                   "execution_generation": 4}
+        lost, _, rows = ob.pending_turns({"messages": history, "pending": [started]})
+        self.assertEqual(lost, {})
+        self.assertEqual([(r["id"], r["role"], r["text"], r.get("queued")) for r in rows],
+                         [("s-a9", "user", "how did it go?", None)])  # being read, not waiting
+        # once Hermes flushed it, the transcript shows it: not twice
+        saved = history + [{"role": "user", "text": "how did it go?\n\n" + ob.PEER_HINT, "timestamp": 3.0, "row_id": 3},
+                           {"role": "assistant", "text": "", "timestamp": 3.1, "row_id": 4,
+                            "tool_calls": [{"name": "terminal"}]}]
+        self.assertEqual(ob.pending_turns({"messages": saved, "pending": [started]})[2], [])
+        # the same words asked again in a new turn (the old one answered) are this turn's, not the old row
+        again = history + [{"role": "user", "text": "how did it go?", "timestamp": 3.0, "row_id": 3},
+                           {"role": "assistant", "text": "fine", "timestamp": 4.0, "row_id": 4}]
+        self.assertEqual([r["id"] for r in ob.pending_turns({"messages": again, "pending": [started]})[2]], ["s-a9"])
+        # a queued row in transfer to the running turn (steering) and a machine input are not the person's turn
+        steering = {**started, "steering": True}
+        self.assertEqual(ob.pending_turns({"messages": history, "pending": [steering]})[2], [])
+
     def test_a_snapshot_without_pending_has_none(self):
         self.assertEqual(ob.pending_turns({}), ({}, [], []))
         self.assertEqual(ob.pending_turns({"pending": None}), ({}, [], []))
