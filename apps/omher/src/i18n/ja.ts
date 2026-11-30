@@ -2752,6 +2752,8 @@ export const ja: Record<Key, string> = {
   "pool.routeCpa": "{bot} → {provider} (CLIProxyAPI、ログイン {n} 件を順に使用) · Hermes プールは未使用",
   "pool.routePool": "{bot} → {provider} · Hermes プール: {n}",
   "pool.routeOther": "{bot} → {provider} · Hermes プール: {n}",
+  "pool.routeClaudeCode": "{bot} → {provider} · Claude Code のログイン（Hermes が借用）",
+  "pool.routePoolMixed": "{bot} → {provider} · Hermes プール: {n}（うち Claude Code から {m}）",
   "pool.signInAgain": "もう一度サインイン",
   "pool.keyRefused": "キーが拒否されました。新しいキーを追加してください",
   "pool.readyToRetry": "再び使用可能",

@@ -1135,6 +1135,8 @@ RULES = (
     "the limit's window is named only from the plan window Hermes' reason carries (`five_hour` is the 5-hour limit,"
     " `seven_day` and a family window such as `seven_day_opus` the weekly limit), never guessed from the time left, else"
     " it reads `limit reached · back at 18:00`;",
+    "`kami → anthropic · Claude Code login (borrowed by Hermes)` when the bot's `anthropic` row in use, or every one, has"
+    " the source `claude_code`; `· Hermes pool: 3 (1 from Claude Code)` for a pool that mixes them;",
     "A row whose source is an environment variable (`env:`) says set in environment and has no Remove, since Hermes"
     " cannot remove it.",
     "Each of the three commands asks rule 47's refusal first, so on a server the section shows the server's list (its"

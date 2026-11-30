@@ -141,6 +141,23 @@ describe("Claude summary and route", () => {
     expect(routeLine("Kami", read({ providers: [anth(1)] }), s.cpaCount)).toBe("Kami → claude-proxy (CLIProxyAPI, 1 logins, it rotates them) · Hermes pool not used");
   });
 
+  it("a Claude Code login Hermes borrows: the route names it when it is in use or the only kind", () => {
+    const cc = (n: number, current = false) => row({ n, label: `cc-${n}`, source: "claude_code", current });
+    const own = (n: number, current = false) => row({ n, label: `max-${n}`, source: "manual:hermes_pkce", current });
+    const pool = (credentials: PoolCredential[]) => read({ provider: "anthropic", via_cpa: false, providers: [{ id: "anthropic", credentials }] });
+    // the in-use row is the borrowed login
+    expect(routeLine("Kami", pool([cc(1, true)]), 0)).toBe("Kami → anthropic · Claude Code login (borrowed by Hermes)");
+    expect(routeLine("Kami", pool([own(1), cc(2, true)]), 0)).toBe("Kami → anthropic · Claude Code login (borrowed by Hermes)");
+    // every row is one (no in-use mark)
+    expect(routeLine("Kami", pool([cc(1), cc(2)]), 0)).toBe("Kami → anthropic · Claude Code login (borrowed by Hermes)");
+    // mixed, a Hermes-owned row in use: the count says how many came from Claude Code
+    expect(routeLine("Kami", pool([own(1, true), cc(2)]), 0)).toBe("Kami → anthropic · Hermes pool: 2 (1 from Claude Code)");
+    expect(routeLine("Kami", pool([own(1), own(2), cc(3)]), 0)).toBe("Kami → anthropic · Hermes pool: 3 (1 from Claude Code)");
+    // Hermes' own OAuth only, and CLIProxyAPI, keep their lines
+    expect(routeLine("Kami", pool([own(1, true)]), 0)).toBe("Kami → anthropic · Hermes pool: 1");
+    expect(routeLine("Kami", read({ providers: [{ id: "anthropic", credentials: [cc(1, true)] }] }), 5)).toBe("Kami → claude-proxy (CLIProxyAPI, 5 logins, it rotates them) · Hermes pool not used");
+  });
+
   it("another provider: its own pool count", () => {
     const pool = read({ provider: "openrouter", via_cpa: false, providers: [{ id: "openrouter", credentials: [row(), row({ n: 2 })] }] });
     expect(routeLine("Friren", pool, 0)).toBe("Friren → openrouter · Hermes pool: 2");

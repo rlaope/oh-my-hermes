@@ -2752,6 +2752,8 @@ export const ko: Record<Key, string> = {
   "pool.routeCpa": "{bot} → {provider} (CLIProxyAPI, 로그인 {n}개를 돌려 써요) · Hermes 풀은 안 써요",
   "pool.routePool": "{bot} → {provider} · Hermes 풀: {n}",
   "pool.routeOther": "{bot} → {provider} · Hermes 풀: {n}",
+  "pool.routeClaudeCode": "{bot} → {provider} · Claude Code 로그인 (Hermes가 빌려 써요)",
+  "pool.routePoolMixed": "{bot} → {provider} · Hermes 풀: {n} (Claude Code 로그인 {m}개 포함)",
   "pool.signInAgain": "다시 로그인하세요",
   "pool.keyRefused": "키가 거부됐어요. 새 키를 추가하세요",
   "pool.readyToRetry": "다시 쓸 수 있어요",

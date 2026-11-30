@@ -70,9 +70,9 @@ test("each bot's pool: rows, in-use mark, priority and source in words; the rout
   await expect(rowOf(page, "kami", "openrouter", "openrouter-stealth").getByTestId("pool-sub")).toHaveText("priority 1 · added by hand");
   // the Claude summary: Claude Code's login, CLIProxyAPI's five, and no Hermes anthropic rows for Kami
   await expect(kami.getByTestId("pool-claude-sub")).toHaveText("Claude Code 1 · CLIProxyAPI 5 · Hermes pool: 0");
-  // the default bot runs on Hermes' own anthropic pool
+  // the default bot runs on Hermes' own anthropic pool, one of its two rows a Claude Code login Hermes borrows
   const hermes = page.getByTestId("pool-default");
-  await expect(hermes.getByTestId("pool-route")).toHaveText("Hermes → anthropic · Hermes pool: 2");
+  await expect(hermes.getByTestId("pool-route")).toHaveText("Hermes → anthropic · Hermes pool: 2 (1 from Claude Code)");
   await expect(hermes.getByTestId("pool-claude-sub")).toHaveText("Claude Code 1 · CLIProxyAPI 5 · Hermes pool: 2");
   await expect(hermes.getByTestId("pool-free")).toContainText("Nous · free tier");
   // nothing token-shaped or Hermes' raw status text on the page
@@ -112,6 +112,18 @@ test("the limit window comes from Hermes' reason: a weekly limit with 2 h left s
   await expect(rowOf(page, "default", "anthropic", "week-login").getByTestId("pool-status")).toHaveText(/^weekly limit · back at \d\d:\d\d$/);
   await expect(rowOf(page, "default", "anthropic", "five-login").getByTestId("pool-status")).toHaveText(/^5-hour limit · back at \d\d:\d\d$/);
   await expect(rowOf(page, "default", "anthropic", "bare-login").getByTestId("pool-status")).toHaveText(/^limit reached · back at \d\d:\d\d$/);
+});
+
+test("a Claude Code login Hermes borrows is named in the route; a mixed pool counts it", async ({ page }) => {
+  const cc = { n: 1, label: "work-login", auth_type: "oauth", entry_id: "abc123", priority: 0, source: "claude_code", status: "ok", current: true };
+  const own = { n: 2, label: "max-login", auth_type: "oauth", entry_id: "def456", priority: 1, source: "hermes_pkce", status: "ok", current: false };
+  await mock("mock.pool", { bot: "default", read: { provider: "anthropic", via_cpa: false, version: "0.23.5", free: [], providers: [{ id: "anthropic", credentials: [cc] }] } });
+  await mock("mock.pool", { bot: "friren", read: { provider: "anthropic", via_cpa: false, version: "0.23.5", free: [], providers: [{ id: "anthropic", credentials: [{ ...cc, current: false }, { ...own, current: true }] }] } });
+  await openAccounts(page);
+  await expect(page.getByTestId("pool-default").getByTestId("pool-route")).toHaveText("Hermes → anthropic · Claude Code login (borrowed by Hermes)");
+  await expect(page.getByTestId("pool-friren").getByTestId("pool-route")).toHaveText("Friren → anthropic · Hermes pool: 2 (1 from Claude Code)");
+  // CLIProxyAPI's line stays
+  await expect(page.getByTestId("pool-kami").getByTestId("pool-route")).toHaveText("Kami → claude-proxy (CLIProxyAPI, 5 logins, it rotates them) · Hermes pool not used");
 });
 
 test("an env row says set in environment and has no Remove; a manual row's Remove asks first", async ({ page }) => {

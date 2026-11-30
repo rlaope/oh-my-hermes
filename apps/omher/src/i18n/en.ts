@@ -2756,6 +2756,8 @@ export const en = {
   "pool.routeCpa": "{bot} → {provider} (CLIProxyAPI, {n} logins, it rotates them) · Hermes pool not used",
   "pool.routePool": "{bot} → {provider} · Hermes pool: {n}",
   "pool.routeOther": "{bot} → {provider} · Hermes pool: {n}",
+  "pool.routeClaudeCode": "{bot} → {provider} · Claude Code login (borrowed by Hermes)",
+  "pool.routePoolMixed": "{bot} → {provider} · Hermes pool: {n} ({m} from Claude Code)",
   "pool.signInAgain": "Sign in again",
   "pool.keyRefused": "Key refused: add a new one",
   "pool.readyToRetry": "ready again",

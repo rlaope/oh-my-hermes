@@ -156,11 +156,19 @@ export function claudeSummary(groups: AccountGroup[] | null, pool: PoolRead | nu
 }
 
 /** The line that says which path the bot's Claude takes: CLIProxyAPI (Hermes' pool not used), Hermes' own anthropic
- *  pool, or the bot's provider with its pool count. */
+ *  pool (a Claude Code login Hermes borrows said so: when the in-use row, or every row, is one, the route names it;
+ *  in a mixed pool the count says how many came from Claude Code), or the bot's provider with its pool count. */
 export function routeLine(name: string, pool: PoolRead, cpaCount: number): string {
   const count = (id: string) => pool.providers.find((p) => p.id === id)?.credentials.length ?? 0;
   if (pool.via_cpa) return t("pool.routeCpa", { bot: name, provider: pool.provider, n: cpaCount });
-  if (pool.provider === "anthropic") return t("pool.routePool", { bot: name, provider: pool.provider, n: count("anthropic") });
+  if (pool.provider === "anthropic") {
+    const rows = pool.providers.find((p) => p.id === "anthropic")?.credentials ?? [];
+    const borrowed = rows.filter((c) => c.source === "claude_code").length;
+    const inUse = rows.find((c) => c.current);
+    if (borrowed > 0 && (inUse?.source === "claude_code" || borrowed === rows.length)) return t("pool.routeClaudeCode", { bot: name, provider: pool.provider });
+    if (borrowed > 0) return t("pool.routePoolMixed", { bot: name, provider: pool.provider, n: rows.length, m: borrowed });
+    return t("pool.routePool", { bot: name, provider: pool.provider, n: count("anthropic") });
+  }
   return t("pool.routeOther", { bot: name, provider: pool.provider || "?", n: count(pool.provider) });
 }
 

@@ -2752,6 +2752,8 @@ export const zh: Record<Key, string> = {
   "pool.routeCpa": "{bot} → {provider}（CLIProxyAPI，{n} 个登录，由它轮换）· 未使用 Hermes 凭据池",
   "pool.routePool": "{bot} → {provider} · Hermes 凭据池：{n}",
   "pool.routeOther": "{bot} → {provider} · Hermes 凭据池：{n}",
+  "pool.routeClaudeCode": "{bot} → {provider} · Claude Code 登录（由 Hermes 借用）",
+  "pool.routePoolMixed": "{bot} → {provider} · Hermes 凭据池：{n}（其中 {m} 个来自 Claude Code）",
   "pool.signInAgain": "请重新登录",
   "pool.keyRefused": "密钥被拒绝：请添加新的",
   "pool.readyToRetry": "可再次使用",
