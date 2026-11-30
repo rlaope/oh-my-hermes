@@ -322,6 +322,13 @@ export const ja: Record<Key, string> = {
   "plug.noMatch": "カタログに一致するものはありません。",
   "plug.showing": "{total} 件中 {n} 件",
   "plug.loading": "読み込み中…",
+  "plug.wait.starting": "{bot} のゲートウェイを起動しています。起動すると Hermes がプラグインの一覧を返します。",
+  "plug.wait.offline": "{bot} のゲートウェイにまだ接続していません。omher が接続しています（ゲートウェイの起動が必要な場合もあります）。",
+  "plug.wait.hermes": "Hermes が {bot} のプラグイン一覧を作るのを待っています。",
+  "plug.waited": "{n} 秒経過",
+  "plug.refreshing": "更新中…",
+  "plug.retry": "再試行",
+  "plug.retrying": "再試行中…",
   // the install sheet
   "plug.sheet.title": "{name} をインストールしますか？",
   "plug.sheet.titleDone": "{name} をインストールしました",

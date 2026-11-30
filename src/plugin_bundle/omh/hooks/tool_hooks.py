@@ -13,6 +13,7 @@ from ..approval_bypass import record_approval_bypass
 from ..catch_log import REPEAT_LOOP, record_catch
 from ..consistency_trigger import snapshot_before_edit
 from ..dag_define_gate import delegate_before_define_directive
+from ..messenger_judgement import note_tool_call as note_judged_tool_call
 from ..dag_scope_guard import dag_scope_directive
 from ..delegation_route_restore import dispatch_route_directive
 from ..evidence_store_guard import evidence_write_directive
@@ -138,6 +139,8 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
     # First, before any gate can return early: a new turn's first tool call drops the impact
     # check's state from an earlier turn of this session, whatever happens to the call itself.
     forget_other_turn(str(kwargs.get("session_id", "") or kwargs.get("task_id", "") or ""), kwargs.get("turn_id"))
+    # Also first: a judged messenger turn that runs a tool can no longer mute its thread (`messenger_judgement`).
+    note_judged_tool_call(kwargs.get("turn_id"), kwargs.get("tool_name"))
     # Also before any gate: the round-end consistency trigger indexes the workspace's Python files at
     # the turn's first call, of any tool, and keeps the pre-edit text of the Python files this call
     # edits, so a call a gate here sends to a person for approval is covered too.

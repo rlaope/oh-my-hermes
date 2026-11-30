@@ -2303,12 +2303,15 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         for banned in ("togglePlugin", "installPlugin", "plugins.toggle", "plugins.install", "updatePlugin", "removePlugin"):
             self.assertNotIn(banned, logic, banned)
 
-    def test_chat_attach_takes_the_main_chat_id_and_bytes_only(self) -> None:
-        """Every Hermes attach call is made by `op_chat_attach`, with the main chat's id, and no path."""
+    def test_chat_attach_takes_a_bridge_made_chat_id_and_bytes_only(self) -> None:
+        """Every Hermes attach call is made by `op_chat_attach`, with the id `_target` gives (the main chat, or a thread
+        or folder chat the bridge created; never a client-supplied id), and no path."""
         fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, ast.AsyncFunctionDef)}
         attach = fns["op_chat_attach"]
         body = ast.unparse(attach)
-        self.assertIn("main = await self._main(conn)", body)
+        self.assertIn("main, _chat = await self._target(conn, p)", body)
+        self.assertNotIn("session_id')", body)
+        self.assertNotIn('session_id")', body)
         self.assertIn("session_id=main", body)
         self.assertNotIn("path", body)
         self.assertNotIn("open(", body)
@@ -3224,6 +3227,15 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
                        ".flat_map(open_paths)", "agy_conversation_id(home, &p)", "tree.len() < TREE_MAX", ".min()"):
             self.assertIn(needle, own)
         self.assertIn("pub fn agy_conversation(_fg: u32, _home: &Path) -> Option<String> {\n    None\n}", fg)
+        # a running agy its self-update deleted: macOS's exec path only after proc_pidpath fails with ENOENT, through
+        # the same allow-list (agent_for_exe); the moved-aside name only as `agy.<digits>.old`
+        self.assertIn("let Some(n) = program_path(pid, &mut exe) else {", fg)
+        fallback = fg.split("fn program_path(pid: u32, buf: &mut [u8; 4096]) -> Option<usize> {", 2)[1].split("\n}\n", 1)[0]
+        self.assertIn("if std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT) {\n        return None;", fallback)
+        self.assertTrue(fallback.rstrip().endswith("exec_path(pid, buf)"))
+        self.assertIn('let digits = name.strip_prefix("agy.")?.strip_suffix(".old")?;', fg)
+        self.assertIn("(!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(\"agy\")", fg)
+        self.assertIn("Antigravity's self-update does with its running `agy`, macOS names none", text)
         accept = fg.split("pub fn agy_conversation_id(home: &Path, path: &Path)", 1)[1].split("\n}\n", 1)[0]
         for needle in ('home.join(".gemini").join("antigravity-cli").join("conversations")', "crate::past_chats::inside(&root, path)?",
                        "let &[name] = parts.as_slice() else { return None };", 'name.strip_suffix(".db")?',
@@ -6333,6 +6345,9 @@ class RemoteOnlyMode(unittest.TestCase):
             self.assertIn('if (remoteOnly()) throw new Error(tr("remote.noFolderChat"));', store[at - 200: at])
         self.assertEqual(store.count('if (remoteOnly()) throw new Error(tr("remote.noFiles"));'), 2)
         self.assertEqual(store.count('bridge.request("chat.attach"'), 2)
+        # a thread's composer offers no file on a server either, as the main chat's does
+        thread = (UI_SRC / "threads" / "ThreadChat.tsx").read_text(encoding="utf-8")
+        self.assertIn("onSendFiles={serverMode ? undefined :", thread)
         sessions = (UI_SRC / "sessions" / "sessions.ts").read_text(encoding="utf-8")
         self.assertIn("Promise.all([store().resumed, modeKnown()])", sessions)
         chat = (UI_SRC / "chat" / "Chat.tsx").read_text(encoding="utf-8")

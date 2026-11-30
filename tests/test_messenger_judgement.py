@@ -6,6 +6,7 @@ import asyncio
 import importlib.util
 import sys
 import tempfile
+import time
 import unicodedata
 import unittest
 from contextvars import ContextVar
@@ -105,8 +106,10 @@ class StoreReset(unittest.TestCase):
     def setUp(self) -> None:
         judge._rooms.clear()
         judge._turns.clear()
+        judge._worked.clear()
         self.addCleanup(judge._rooms.clear)
         self.addCleanup(judge._turns.clear)
+        self.addCleanup(judge._worked.clear)
         hermes = hermes_modules()
         hermes.start()
         self.addCleanup(hermes.stop)
@@ -368,7 +371,9 @@ class InstructionTests(StoreReset):
 class ReplyTests(StoreReset):
     def keep_turn(self, turn_id="t1", gateway=None):
         async def ingress():
-            self.gate(event("hey"), gateway or judged_gateway(self.adapter, loop=asyncio.get_running_loop()))
+            _, ack = self.gate(event("hey"), gateway or judged_gateway(self.adapter, loop=asyncio.get_running_loop()))
+            if ack is not None:  # a thread an earlier step muted: its 🔇 is not what these tests look at
+                ack.close()
             key = gate.thread_key("", "slack", "C1", "171.1")
             self.assertTrue(judge.turn_instruction(turn_id, key))
 
@@ -393,8 +398,64 @@ class ReplyTests(StoreReset):
         self.assertEqual([(s["reason"], s["marker"], s["text"]) for s in skips],
                          [(gate.REASON_JUDGED_SILENT, judge.SHUTUP_TOKEN, "hey")])
         # The muted thread is skipped until the bot is addressed.
-        result, _ = self.gate(event("and then?"), judged_gateway(self.adapter))
+        result, muted_ack = self.gate(event("and then?"), judged_gateway(self.adapter))
         self.assertEqual(result["reason"], gate.REASON_MUTED)
+        muted_ack.close()
+
+    def test_a_turn_that_ran_a_tool_answering_shutup_stays_silent_and_never_mutes(self) -> None:
+        # Seen live: "fix it and merge" in a thread, six tool calls, then `[SHUTUP]`; the thread stayed muted.
+        async def run(tools):
+            await self.keep_turn()()
+            for name in tools:
+                judge.note_tool_call("t1", name)
+            with hermes_modules():
+                verdict = await asyncio.to_thread(result_transforms.transform_llm_output, response_text="[SHUTUP]",
+                                                  turn_id="t1", session_id="s", platform="slack")
+            for _ in range(5):
+                await asyncio.sleep(0)
+            return verdict
+
+        self.assertEqual(asyncio.run(run(["memory", "terminal", "read_file"])), judge.SILENT_TOKEN)
+        self.assertEqual(gate.read_mutes(self.home / "omh"), {})
+        self.assertEqual(self.reactions.calls, [])
+        skips = gate.read_skips(self.home / "omh")
+        self.assertEqual([s["marker"] for s in skips], [judge.NOT_MUTED_AFTER_WORK])
+        self.assertEqual(judge._worked, {})
+
+    def test_note_saving_tools_alone_still_let_shutup_mute(self) -> None:
+        async def run():
+            await self.keep_turn()()
+            for name in sorted(judge.QUIET_TURN_TOOLS):
+                judge.note_tool_call("t1", name)
+            with hermes_modules():
+                verdict = await asyncio.to_thread(result_transforms.transform_llm_output, response_text="[SHUTUP]",
+                                                  turn_id="t1", session_id="s", platform="slack")
+            for _ in range(5):
+                await asyncio.sleep(0)
+            return verdict
+
+        self.assertEqual(asyncio.run(run()), judge.SILENT_TOKEN)
+        self.assertEqual(len(gate.read_mutes(self.home / "omh")), 1)
+        self.assertEqual(self.reactions.calls, [("C1", "171.2", gate.SLACK_ACK_EMOJI, "T1")])
+
+    def test_tool_calls_of_turns_never_kept_are_not_recorded(self) -> None:
+        for name in ("terminal", "read_file"):
+            judge.note_tool_call("unkept", name)
+        judge.note_tool_call("", "terminal")
+        judge.note_tool_call(None, "terminal")
+        self.assertEqual(judge._worked, {})
+
+    def test_pre_tool_call_records_the_work(self) -> None:
+        from omh.plugin_bundle.omh.hooks import tool_hooks
+        judge._turns["t7"] = judge.Room(time.time(), "on", lambda t: True, lambda: None, None)
+        with mock.patch.object(tool_hooks, "snapshot_before_edit"), \
+                mock.patch.object(tool_hooks, "forget_other_turn"), \
+                mock.patch.object(tool_hooks.runtime_paths, "plugin_home", side_effect=RuntimeError("stop here")):
+            tool_hooks.pre_tool_call(tool_name="terminal", args={"command": "true"}, session_id="s", turn_id="t7",
+                                     tool_call_id="c1")
+        self.assertIn("t7", judge._worked)
+        self.assertEqual(judge.judged_reply("t7", "[SHUTUP]"), (True, judge.SILENT_TOKEN))
+
 
     def test_own_silent_marker_passes_untouched(self) -> None:
         asyncio.run(self.keep_turn()())
@@ -679,6 +740,56 @@ class ReplyTests(StoreReset):
         self.assertFalse(judge._schedule(lambda: None, loop))
         self.assertFalse(judge._schedule(lambda: self.fail("no loop, no call"), None))
         self.assertEqual(self.reactions.calls, [])
+
+
+class MuteLifetimeTests(StoreReset):
+    key = gate.thread_key("", "slack", "C1", "171.1")
+
+    def test_a_judged_mute_lapses_and_a_quiet_word_mute_holds(self) -> None:
+        home = self.home / "omh"
+        gate.write_mute(home, self.key, {"muted_ts": 1000.0, "by": "U9", "judged": True})
+        held = gate.gate_event(event("and then?"), judged_gateway(self.adapter), hermes_home=self.home / "hermes",
+                               omh_home=home, now=1000.0 + gate.JUDGED_MUTE_TTL_SECONDS - 1)
+        self.assertEqual(held[0]["reason"], gate.REASON_MUTED)
+        held[1].close()
+        lapsed = gate.gate_event(event("and then?"), judged_gateway(self.adapter), hermes_home=self.home / "hermes",
+                                 omh_home=home, now=1000.0 + gate.JUDGED_MUTE_TTL_SECONDS)
+        self.assertEqual(lapsed, (None, None))
+        self.assertEqual(gate.read_mutes(home), {})
+        # A mute the person set with a quiet word does not lapse.
+        gate.write_mute(home, self.key, {"muted_ts": 1000.0, "by": "U9"})
+        kept = gate.gate_event(event("and then?"), judged_gateway(self.adapter), hermes_home=self.home / "hermes",
+                               omh_home=home, now=1000.0 + 30 * 24 * 3600)
+        self.assertEqual(kept[0]["reason"], gate.REASON_MUTED)
+        kept[1].close()
+
+    def test_mute_active_reads_unknown_records_as_not_muted(self) -> None:
+        self.assertFalse(gate.mute_active(None, 0.0))
+        self.assertFalse(gate.mute_active("x", 0.0))
+        self.assertTrue(gate.mute_active({"muted_ts": 0.0}, 10**9))
+        self.assertFalse(gate.mute_active({"judged": True}, 10**9))
+
+    def test_a_message_a_muted_thread_skips_gets_the_muted_reaction(self) -> None:
+        gate.write_mute(self.home / "omh", self.key, {"muted_ts": time.time(), "by": "U9", "judged": True})
+        result, ack = self.gate(event("and then?"), judged_gateway(self.adapter))
+        self.assertEqual(result["reason"], gate.REASON_MUTED)
+        asyncio.run(ack)
+        self.assertEqual(self.reactions.calls, [("C1", "171.2", gate.SLACK_MUTED_EMOJI, "T1")])
+        # A message meant for someone else is skipped too, but gets no 🔇.
+        other, other_ack = self.gate(event("look", raw_text="<@UOTHER> look"), judged_gateway(self.adapter))
+        self.assertEqual(other["reason"], gate.REASON_MUTED)
+        self.assertIsNone(other_ack)
+
+    def test_discord_muted_reaction_is_the_muted_speaker(self) -> None:
+        seen = []
+        raw = object()
+
+        async def react(message, emoji):
+            seen.append((message, emoji))
+
+        asyncio.run(gate.ack_call(SimpleNamespace(_add_reaction=react), SimpleNamespace(raw_message=raw), "discord",
+                                  muted=True))
+        self.assertEqual(seen, [(raw, "\U0001f507")])
 
 
 if __name__ == "__main__":
