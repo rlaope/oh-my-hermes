@@ -2,9 +2,10 @@
 // the scene. The blobs are of the bots' faces' family (assets/avatars/face-*.svg): a soft body in a two-colour diagonal
 // gradient from the faces' own palette, a white sheen on the upper left, no outline, and dark oval eyes with a
 // catchlight up and to the right. No node wears a bot's face: the body is the scene's own and the gradient pairs mix
-// the faces' colours. The rest (shadows, dust, the "!", the sweat drop) takes the app's colour tokens. The aura is not
-// drawn here: it is a CSS layer under the canvas (PanelBlobs.tsx, runs.css), so a moving scene never repaints it.
-import { FAMILY, groundY, lyingSpan, poseOf, SPROUT_POP, sproutSize, sproutX, SWAY_MS, TALL, type Blob, type Particle, type Pose, type Scene, type Sprout } from "./blobScene";
+// the faces' colours. The rest (shadows, dust, the "!", the sweat drop) takes the app's colour tokens. The aura and the
+// finished nodes' lights are not drawn here: they are CSS layers under the canvas (PanelBlobs.tsx, runs.css) that
+// breathe by themselves, so a scene at rest never repaints for them.
+import { FAMILY, groundY, lyingSpan, poseOf, TALL, type Blob, type Particle, type Pose, type Scene } from "./blobScene";
 
 type RGB = [number, number, number];
 
@@ -73,8 +74,6 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColour
   ctx.clearRect(0, 0, s.w, s.h);
   if (s.tier === "none") return;
   for (const p of s.particles) if (p.kind === "mote") particle(ctx, s, c, p);
-  // the sprouts stand on the ground with the blobs, behind them: a blob may walk past one, and none settles on one
-  for (const sp of s.sprouts) sprout(ctx, s, sp);
   const order = [...s.blobs].sort((a, b) => a.lane - b.lane);
   for (const b of order) shadow(ctx, s, c, b, poseOf(b, s.still));
   for (const b of order) blob(ctx, s, c, b, poseOf(b, s.still));
@@ -116,40 +115,6 @@ function particle(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColours, p: Pa
   ctx.bezierCurveTo(-5.5, -0.5, -3.6, -5.6, 0, -2.6);
   ctx.bezierCurveTo(3.6, -5.6, 5.5, -0.5, 0, 3.2);
   ctx.fill();
-  ctx.restore();
-}
-
-/** A sprout: a short curved stem and two leaves in its blob's gradient, no outline, standing on the ground. It pops up
- *  out of the ground with a little overshoot, and now and then sways once. */
-function sprout(ctx: CanvasRenderingContext2D, s: Scene, sp: Sprout) {
-  const H = sproutSize(s.scale);
-  const x = sproutX(sp, s);
-  const g = groundY(s);
-  const [from, to] = FAMILY[sp.tint % FAMILY.length];
-  const u = Math.min(1, sp.pop / SPROUT_POP);
-  const grow = sp.pop >= SPROUT_POP ? 1 : 1 + 2.4 * Math.pow(u - 1, 3) + 1.4 * Math.pow(u - 1, 2);
-  const sway = sp.sway >= 0 ? Math.sin((sp.sway / SWAY_MS) * Math.PI * 3) * 0.16 * (1 - sp.sway / SWAY_MS) : 0;
-  ctx.save();
-  ctx.translate(x, g);
-  ctx.rotate(sway);
-  ctx.scale(grow, grow);
-  ctx.strokeStyle = to;
-  ctx.lineCap = "round";
-  ctx.lineWidth = Math.max(1.2, H * 0.12);
-  begin(ctx, 0, 0);
-  ctx.quadraticCurveTo(H * 0.08, -H * 0.35, 0, -H * 0.62);
-  ctx.stroke();
-  const leaf = (dx: number, dy: number, rot: number) => {
-    const fill = ctx.createLinearGradient(dx - H * 0.3, dy - H * 0.15, dx + H * 0.3, dy + H * 0.15);
-    fill.addColorStop(0, from);
-    fill.addColorStop(1, to);
-    ctx.fillStyle = fill;
-    ctx.beginPath();
-    ctx.ellipse(dx, dy, H * 0.3, H * 0.14, rot, 0, Math.PI * 2);
-    ctx.fill();
-  };
-  leaf(-H * 0.27, -H * 0.7, -0.45);
-  leaf(H * 0.27, -H * 0.82, 0.45);
   ctx.restore();
 }
 

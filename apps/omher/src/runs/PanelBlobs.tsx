@@ -7,7 +7,7 @@
 // comes from the panel, the colours from the app's tokens.
 import { useEffect, useMemo, useRef } from "react";
 import type { AgentRun } from "../lib/runs";
-import { actsOf, hash, sceneHeight, sceneNodes, seeded, step, tierOf, type Scene, type Tier } from "./blobScene";
+import { actsOf, auraShown, hash, lightAt, sceneHeight, sceneNodes, seeded, step, tierOf, type Scene, type Tier } from "./blobScene";
 import { drawScene, readColours } from "./blobDraw";
 import { reducedMotion } from "./format";
 
@@ -19,6 +19,7 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
   const ref = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const glow = useRef<HTMLDivElement>(null);
+  const lightsBox = useRef<HTMLDivElement>(null);
   const nodes = useMemo(() => sceneNodes(run.nodes), [run.nodes]);
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
@@ -29,10 +30,11 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
     const el = ref.current;
     const cv = canvas.current;
     const aura = glow.current;
+    const lightsEl = lightsBox.current;
     const scroll = el?.closest<HTMLElement>(".pn-scroll");
     const content = el?.closest<HTMLElement>(".pn-body");
     const ctx = cv?.getContext("2d");
-    if (!el || !cv || !aura || !scroll || !content || !ctx) return;
+    if (!el || !cv || !aura || !lightsEl || !scroll || !content || !ctx) return;
     let still = reducedMotion();
     const rand = seeded(hash(run.id));
     let scene: Scene | null = null;
@@ -64,22 +66,54 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       halt();
       last = 0;
       mark("loop", "off");
+      // the CSS layers' breathing stops too
+      el.classList.add("parked");
     };
     // the aura: a CSS layer whose strength, size and place change only when the scene's do (its pulse is CSS)
     const glowAt: Record<string, string> = {};
     const glowSet = (k: "opacity" | "width" | "height" | "transform", v: string) => {
       if (glowAt[k] !== v) aura.style[k] = glowAt[k] = v;
     };
+    // the finished nodes' lights: one element each, placed by the scene; they breathe in CSS, each on its own phase
+    const lit = new Map<string, { el: HTMLElement; at: string }>();
+    const paintLights = (sc: Scene) => {
+      const size = Math.round(20 + 16 * (sc.scale - 1));
+      const keep = new Set<string>();
+      for (const l of sc.lights) {
+        keep.add(l.node);
+        let e = lit.get(l.node);
+        if (!e) {
+          const d = document.createElement("i");
+          d.className = `bl-light t${l.tint}`;
+          d.style.setProperty("--bd", `${l.breath}ms`);
+          d.style.setProperty("--bp", `${-Math.round(l.phase * l.breath)}ms`);
+          lightsEl.appendChild(d);
+          e = { el: d, at: "" };
+          lit.set(l.node, e);
+        }
+        const p = lightAt(l, sc);
+        const at = `${size}|${Math.round(p.x - size / 2)}|${Math.round(p.y - size / 2)}|${p.a.toFixed(2)}`;
+        if (at === e.at) continue;
+        e.at = at;
+        e.el.style.width = e.el.style.height = `${size}px`;
+        e.el.style.transform = `translate(${Math.round(p.x - size / 2)}px, ${Math.round(p.y - size / 2)}px)`;
+        e.el.style.opacity = p.a.toFixed(2);
+      }
+      for (const [k, e] of lit) if (!keep.has(k)) (e.el.remove(), lit.delete(k));
+    };
     const paint = (now = performance.now()) => {
       if (!scene) return;
       drawScene(ctx, scene, colours, dpr);
+      paintLights(scene);
+      const shownAura = auraShown(scene);
       const rx = Math.round(Math.min(scene.w * 0.5, 280));
-      glowSet("opacity", scene.aura.toFixed(2));
-      // it breathes only while it shows
-      if (aura.classList.contains("on") !== scene.aura > 0) aura.classList.toggle("on", scene.aura > 0);
+      glowSet("opacity", shownAura.strength.toFixed(2));
+      // it breathes only while it shows; it cools when the plan ended in a failure
+      if (aura.classList.contains("on") !== shownAura.strength > 0) aura.classList.toggle("on", shownAura.strength > 0);
+      if (aura.classList.contains("cool") !== shownAura.cool) aura.classList.toggle("cool", shownAura.cool);
       glowSet("width", `${rx * 2}px`);
       glowSet("height", `${Math.round(scene.h * 0.85)}px`);
-      glowSet("transform", `translateX(${Math.round(scene.auraX - rx)}px)`);
+      glowSet("transform", `translateX(${Math.round(scene.auraX - rx)}px) scale(${shownAura.wide.toFixed(3)})`);
       mark("tier", scene.tier);
       // what the scene is doing, for the specs: four times a second at most while it moves
       if (scene.wake === 0 && now - told < 250) return;
@@ -88,7 +122,9 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       mark("acts", actsOf(scene));
       mark("motes", String(scene.particles.filter((p) => p.kind === "mote").length));
       mark("aura", scene.aura.toFixed(1));
-      mark("sprouts", String(scene.sprouts.length));
+      mark("lights", String(scene.lights.filter((l) => l.fade < 0).length));
+      mark("mood", scene.mood);
+      mark("swell", scene.swell >= 0 ? "on" : "");
       mark("ending", scene.ending ? `${scene.ending.kind}:${scene.ending.phase}` : "");
     };
     const schedule = () => {
@@ -124,6 +160,7 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
     };
     // something changed (the nodes, the room, the window came back): one step now, then the scene's own pace
     kick.current = () => {
+      el.classList.remove("parked");
       if (raf) return;
       if (timer) clearTimeout(timer);
       timer = undefined;
@@ -214,8 +251,12 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
   return (
     <div ref={ref} className="bl-scene" aria-hidden="true" data-testid="panel-blobs" data-tier="none" data-loop="off">
       <div ref={glow} className="bl-aura" style={{ opacity: 0 }}>
-        <i />
+        <span>
+          <i className="warm" />
+          <i className="cool" />
+        </span>
       </div>
+      <div ref={lightsBox} className="bl-lights" />
       <canvas ref={canvas} />
     </div>
   );

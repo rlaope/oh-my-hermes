@@ -1170,19 +1170,41 @@
   left: 0;
   bottom: 6px;
   pointer-events: none;
+  /* the swell widens it from the ground up */
+  transform-origin: 50% 100%;
   will-change: opacity, transform;
 }
+.bl-aura span,
 .bl-aura i {
   position: absolute;
   inset: 0;
+}
+.bl-aura i {
+  transition: opacity 1.6s ease;
+}
+.bl-aura i.warm {
   background: radial-gradient(farthest-side at 50% 100%, rgba(190, 121, 208, 0.19), rgba(190, 121, 208, 0.095) 50%, rgba(190, 121, 208, 0) 100%);
+}
+/* a plan that ended in a failure: the aura cools toward the periwinkle end of the palette, at a lower alpha; no red */
+.bl-aura i.cool {
+  opacity: 0;
+  background: radial-gradient(farthest-side at 50% 100%, rgba(143, 127, 240, 0.15), rgba(110, 160, 232, 0.07) 50%, rgba(110, 160, 232, 0) 100%);
+}
+.bl-aura.cool i.warm {
+  opacity: 0;
+}
+.bl-aura.cool i.cool {
+  opacity: 1;
+}
+.bl-aura.on span {
+  animation: bl-breathe 2.8s ease-in-out infinite alternate;
   will-change: opacity;
 }
-.bl-aura.on i {
-  animation: bl-breathe 2.8s ease-in-out infinite alternate;
-}
-[data-theme="light"] .bl-aura i {
+[data-theme="light"] .bl-aura i.warm {
   background: radial-gradient(farthest-side at 50% 100%, rgba(167, 124, 224, 0.15), rgba(167, 124, 224, 0.075) 50%, rgba(167, 124, 224, 0) 100%);
+}
+[data-theme="light"] .bl-aura i.cool {
+  background: radial-gradient(farthest-side at 50% 100%, rgba(120, 130, 230, 0.12), rgba(95, 160, 225, 0.055) 50%, rgba(95, 160, 225, 0) 100%);
 }
 @keyframes bl-breathe {
   from {
@@ -1192,8 +1214,61 @@
     opacity: 1;
   }
 }
+/* the finished nodes' lights: a soft glowing dot with a falloff in the aura's colours, no outline; placed (and faded)
+   by the scene, breathing a few percent over several seconds on its own phase */
+.bl-lights {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.bl-light {
+  position: absolute;
+  left: 0;
+  top: 0;
+  border-radius: 50%;
+}
+.bl-light::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  animation: bl-glow calc(var(--bd, 5000ms) / 2) ease-in-out var(--bp, 0ms) infinite alternate;
+  will-change: opacity;
+}
+.bl-light.t0::before {
+  background: radial-gradient(circle closest-side, rgba(250, 236, 255, 0.95) 0 13%, rgba(214, 164, 232, 0.72) 22%, rgba(190, 121, 208, 0.3) 42%, rgba(190, 121, 208, 0.1) 68%, rgba(190, 121, 208, 0) 100%);
+}
+.bl-light.t1::before {
+  background: radial-gradient(circle closest-side, rgba(255, 238, 248, 0.95) 0 13%, rgba(246, 168, 216, 0.72) 22%, rgba(240, 124, 196, 0.3) 42%, rgba(240, 124, 196, 0.1) 68%, rgba(240, 124, 196, 0) 100%);
+}
+/* on the light panel a glow shows by its tint and a soft shadow, not by brightness */
+[data-theme="light"] .bl-light.t0::before {
+  background: radial-gradient(circle closest-side, rgba(168, 98, 204, 0.92) 0 12%, rgba(190, 121, 208, 0.62) 22%, rgba(190, 121, 208, 0.32) 44%, rgba(190, 121, 208, 0.12) 70%, rgba(190, 121, 208, 0) 100%);
+  filter: drop-shadow(0 1px 1.5px rgba(90, 50, 130, 0.18));
+}
+[data-theme="light"] .bl-light.t1::before {
+  background: radial-gradient(circle closest-side, rgba(214, 70, 160, 0.92) 0 12%, rgba(240, 124, 196, 0.62) 22%, rgba(240, 124, 196, 0.32) 44%, rgba(240, 124, 196, 0.12) 70%, rgba(240, 124, 196, 0) 100%);
+  filter: drop-shadow(0 1px 1.5px rgba(130, 40, 100, 0.16));
+}
+@keyframes bl-glow {
+  from {
+    opacity: 0.93;
+  }
+  to {
+    opacity: 1;
+  }
+}
+/* stopped (hidden window, out of view): the CSS layers stop breathing too */
+.bl-scene.parked .bl-aura span,
+.bl-scene.parked .bl-light::before {
+  animation-play-state: paused;
+}
 @media (prefers-reduced-motion: reduce) {
-  .bl-aura.on i {
+  .bl-aura.on span,
+  .bl-light::before {
     animation: none;
+  }
+  .bl-aura i {
+    transition: none;
   }
 }

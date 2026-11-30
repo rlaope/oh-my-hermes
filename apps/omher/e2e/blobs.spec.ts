@@ -305,29 +305,45 @@ test("reduced motion turned on while the scene moves: it stands still at once", 
   await expect(scene(page)).toHaveAttribute("data-loop", "frame");
 });
 
-test("sprouts: one per done node, there at once on a plan opened half done; one more pops when a node finishes", async ({ page }) => {
+test("lights: one per done node, resting at once on a plan opened half done; one more rises when a node finishes", async ({ page }) => {
   await setPlan([
     ["write", "done"],
     ["check", "done"],
     ["draft", "running"],
   ]);
   await openPlans(page);
-  await expect(scene(page)).toHaveAttribute("data-sprouts", "2");
+  await expect(scene(page)).toHaveAttribute("data-lights", "2");
+  await expect(scene(page).locator(".bl-light")).toHaveCount(2);
   await setPlan([
     ["write", "done"],
     ["check", "done"],
     ["draft", "done"],
   ]);
   await reread(page);
-  await expect(scene(page)).toHaveAttribute("data-sprouts", "3", { timeout: 6000 });
-  // a node that runs again loses its sprout
+  await expect(scene(page)).toHaveAttribute("data-lights", "3", { timeout: 6000 });
+  // every light rests in the upper room, inside the scene
+  const at = await page.evaluate(() => {
+    const box = document.querySelector('[data-testid="panel-blobs"]')!.getBoundingClientRect();
+    return [...document.querySelectorAll(".bl-light")].map((e) => {
+      const r = e.getBoundingClientRect();
+      return { top: r.top - box.top, bottom: r.bottom - box.top, left: r.left - box.left, right: r.right - box.left, h: box.height, w: box.width };
+    });
+  });
+  for (const l of at) {
+    expect(l.top).toBeGreaterThanOrEqual(-1);
+    expect(l.bottom).toBeLessThanOrEqual(l.h * 0.75);
+    expect(l.left).toBeGreaterThanOrEqual(-1);
+    expect(l.right).toBeLessThanOrEqual(l.w + 1);
+  }
+  // a node that runs again loses its light
   await setPlan([
     ["write", "done"],
     ["check", "running", { retried: 1 }],
     ["draft", "done"],
   ]);
   await reread(page);
-  await expect(scene(page)).toHaveAttribute("data-sprouts", "2");
+  await expect(scene(page)).toHaveAttribute("data-lights", "2");
+  await expect(scene(page).locator(".bl-light")).toHaveCount(2, { timeout: 4000 });
 });
 
 test("the plan's end: seen finishing, the blobs gather and hop once together; opened finished, nothing plays", async ({ page }) => {
@@ -344,13 +360,18 @@ test("the plan's end: seen finishing, the blobs gather and hop once together; op
   await reread(page);
   await expect(scene(page)).toHaveAttribute("data-ending", /^done:/, { timeout: 6000 });
   await expect(scene(page)).toHaveAttribute("data-acts", /cheer:/, { timeout: 10_000 });
+  // the aura swells with the hop, then rests low
+  await expect(scene(page)).toHaveAttribute("data-swell", "on", { timeout: 2000 });
   await expect(scene(page)).toHaveAttribute("data-ending", "", { timeout: 6000 });
+  await expect(scene(page)).toHaveAttribute("data-swell", "", { timeout: 8000 });
+  await expect(scene(page)).toHaveAttribute("data-mood", "rest");
   // the same finished plan opened again: no ending
   await page.reload();
   await page.getByTestId("panel-tab-runs").click();
-  await expect(scene(page)).toHaveAttribute("data-sprouts", "2");
+  await expect(scene(page)).toHaveAttribute("data-lights", "2");
   await page.waitForTimeout(3000);
   await expect(scene(page)).toHaveAttribute("data-ending", "");
+  await expect(scene(page)).toHaveAttribute("data-swell", "");
   await expect(scene(page)).not.toHaveAttribute("data-acts", /cheer|gather/);
 });
 
@@ -371,5 +392,9 @@ test("the plan's end with a failure: no celebration, the others look at the one 
   await expect(scene(page)).toHaveAttribute("data-ending", /^failed:/, { timeout: 6000 });
   await expect(scene(page)).toHaveAttribute("data-ending", "failed:look", { timeout: 8000 });
   await expect(scene(page)).not.toHaveAttribute("data-acts", /cheer|gather/);
+  // no swell; the aura cools
+  await expect(scene(page)).toHaveAttribute("data-mood", "fail");
+  await expect(scene(page)).toHaveAttribute("data-swell", "");
+  await expect(scene(page).locator(".bl-aura")).toHaveClass(/\bcool\b/);
   await expect(scene(page)).toHaveAttribute("data-ending", "", { timeout: 6000 });
 });

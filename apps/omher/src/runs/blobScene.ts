@@ -15,11 +15,12 @@
 //   one or two blobs resting  nothing is running: the last one or two nodes that finished, else one idle blob
 //   faint aura, rising motes  at least one node is running and the room is large; more of them with more running nodes
 //                             (capped at AURA_LEVELS)
-//   a sprout on the ground    a node that is done, one each (from the node data: as many as are done, while the width
-//                             has room); it pops where its blob finished when the scene saw it finish
+//   a light resting above     a node that is done, one each (from the node data, up to MAX_LIGHTS); it rises from its
+//                             blob when the scene saw it finish
 //   they gather, hop together the whole plan got done while the scene watched (once per settle)
 //   the others look at one    the plan settled with a failure while the scene watched: at the one that fell
-//   a glance                  a blob's eyes turn to a fall, a helper running past or a sprout coming up nearby
+//   the aura                  stronger with more running nodes; a low glow while a finished plan shows, a swell when the
+//                             scene saw it get done; low and cooler when the plan ended in a failure
 // Nothing here is invented: a blob without a node is only the idle one, or a helper that comes for a retry when no
 // other blob is free to.
 import { OUTCOME_STATE, TASK_STATE, type NodeState, type RunNode } from "../lib/runs";
@@ -52,32 +53,35 @@ export const FAMILY: [string, string][] = [
   ["#a9dcf6", "#5fb6e8"],
 ];
 export const TINTS = FAMILY.length;
-/** Sprouts: the gap between two (px at scale 1; they never shrink: a room with no slot left gets no more), their own
- *  cap, their pop, when a finished blob's sprout pops (after its blush's hops), and their occasional sway (one at a
- *  time, on a timer, so a scene at rest stays at rest). */
-export const SPROUT_GAP = 24;
 /** A resting blob's next gesture (a yawn, a look around) comes after this long: a scene at rest is calm. */
 const REST_GESTURE: [number, number] = [6000, 14000];
-export const MAX_SPROUTS = 24;
-export const SPROUT_POP = 480;
-export const SPROUT_AT = 1200;
-export const SWAY_MS = 1100;
-const SWAY_EVERY: [number, number] = [12000, 24000];
-/** A resting blob's gestures (a yawn, a look around), and a step aside off a sprout: one at a time in a scene, and no
- *  sprout sways meanwhile. */
+/** A resting blob's gestures: one at a time in a scene. */
 const GESTURES = new Set<Act>(["yawn", "look"]);
-const gesturing = (b: Blob) => GESTURES.has(b.act) || (b.role === "rest" && b.act === "walk");
-/** The slow motions of a scene at rest (a yawn, a look around, a sway) are drawn about 15 times a second, not every
- *  frame: the next step is a timer this long. */
+const gesturing = (b: Blob) => GESTURES.has(b.act);
+/** The slow motions of a scene at rest (a yawn, a look around) are drawn about 15 times a second, not every frame: the
+ *  next step is a timer this long. */
 export const GENTLE_MS = 66;
-/** A glance: how long the eyes stay turned, how near an event has to be, and the rest before the next one. */
-export const GLANCE_MS = 900;
-/** How far a glance turns the eyes: the pose's look this far gives a pupil travel of a third of the eye spacing
- *  (blobDraw.ts moves the eyes 0.075 of the body's width per unit of look, and they sit 0.33 of it apart). */
-export const GLANCE_LOOK = 1.47;
-const GLANCE_R = 170;
-const GLANCE_NEAR = 70;
-const GLANCE_COOL = 2500;
+/** Blobs at rest keep at least this share of a body width between them (a helper beside the one it lifts, and the
+ *  group gathered for its hop, come closer, then ease apart). */
+export const REST_GAP = 0.35;
+/** Lights: one per done node, resting in the empty room above the blobs (from the node data: a plan opened half done
+ *  shows them resting). A node seen finishing sends its light up from its blob once the blush has hopped; it rises,
+ *  slows and stays. A node that runs again fades its light. Their own cap. */
+export const MAX_LIGHTS = 24;
+export const LIGHT_AT = 1200;
+export const LIGHT_RISE = 2000;
+export const LIGHT_FADE = 900;
+/** The aura's moods: its resting glow under a finished plan, its low cool glow under a plan that ended in a failure,
+ *  and the one swell when the scene sees the plan get done (up over SWELL_UP, settling over SWELL_DOWN, this much
+ *  wider at its peak). */
+export const AURA_REST = 0.32;
+export const AURA_FAIL = 0.2;
+export const SWELL_UP = 1200;
+export const SWELL_DOWN = 3600;
+export const SWELL_WIDE = 1.3;
+/** How far the failure ending's look turns the eyes: a third of the eye spacing (blobDraw.ts moves the eyes 0.075 of
+ *  the body's width per unit of look, and they sit 0.33 of it apart). */
+export const LOOK_FAR = 1.47;
 /** The endings: the longest wait for the last beats to finish, the longest gather, the hop together, the motes of
  *  its one burst, and how long the others look at a blob whose node failed the plan. */
 const ENDING_WAIT = 4000;
@@ -206,27 +210,33 @@ export interface Blob {
   happy: boolean;
   /** What a helper goes back to once it has helped. */
   resume: Act | null;
-  /** What a blob stepping aside (off a sprout) goes back to once there. */
+  /** What a blob stepping aside (to keep its distance at rest) goes back to once there. */
   settle: Act | null;
-  /** A glance: where its eyes turn (px along the ground, or following the blob `gazeKey`), for how long (ms left of
-   *  `gazeLen`), and how long before it glances again. Eyes only. */
+  /** The failure ending's look: where its eyes turn (px along the ground, following the blob `gazeKey`), for how long
+   *  (ms left of `gazeLen`). */
   gazeX: number;
   gazeKey: string | null;
   gazeFor: number;
   gazeLen: number;
-  gazeCool: number;
 }
 
-/** A keepsake of a finished node: a small sprout where its blob finished, in its colour; one per done node. */
-export interface Sprout {
+/** A finished node's light: a soft glow resting in the empty room above the blobs; one per done node. */
+export interface Light {
   node: string;
-  /** Its place along the ground: a slot of SPROUT_GAP (scaled); slots past the room's width are not used. */
-  slot: number;
+  /** Where it rests: a share of the room's width (0-1), and of the band it rests in (0 its top, 1 its bottom). */
+  u: number;
+  v: number;
+  /** 0 lilac, 1 pink: the aura's colours. */
   tint: number;
-  /** ms into its pop out of the ground (SPROUT_POP or more: grown; one seen already done is grown at once). */
-  pop: number;
-  /** ms into a sway, or -1 when still. */
-  sway: number;
+  /** ms into its rise (LIGHT_RISE or more: resting), from where its blob stood (px, from the scene's top left). */
+  rise: number;
+  fromX: number;
+  fromY: number;
+  /** ms into its fade (its node runs again), or -1. */
+  fade: number;
+  /** Its own slow breathing: the period (ms) and where in it it starts (0-1). */
+  breath: number;
+  phase: number;
 }
 
 /** The plan settled: everything done (the blobs gather and hop once together, one burst of motes), or with a failure
@@ -282,12 +292,14 @@ export interface Scene {
   wake: number | null;
   /** The blobs' scale for the room (scaleOf). */
   scale: number;
-  sprouts: Sprout[];
-  /** ms until one sprout sways. */
-  swayIn: number;
-  /** Nodes seen finishing whose sprout is still to pop (after their blob's blush and hop). */
+  lights: Light[];
+  /** Nodes seen finishing whose light is still to rise (after their blob's blush and hop). */
   due: string[];
   ending: Ending | null;
+  /** What the aura says: nodes running ("run"), the plan done ("rest"), the plan ended in a failure ("fail"), or
+   *  nothing ("none"); and ms into its swell (the plan got done on screen), or -1. */
+  mood: "run" | "rest" | "fail" | "none";
+  swell: number;
 }
 
 // ---------------------------------------------------------------------------------------------------------- timing
@@ -416,7 +428,6 @@ function newBlob(key: string, node: string | null, role: Role, act: Act, x: numb
     gazeKey: null,
     gazeFor: 0,
     gazeLen: 0,
-    gazeCool: 0,
   };
 }
 
@@ -478,10 +489,11 @@ function empty(input: SceneInput, prev: Scene | null): Scene {
     known: snaps(input.nodes),
     wake: null,
     scale: scaleOf(input.free),
-    sprouts: [],
-    swayIn: SWAY_EVERY[0],
+    lights: [],
     due: [],
     ending: null,
+    mood: "none",
+    swell: -1,
   };
 }
 
@@ -531,8 +543,8 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null, tier: Tier): 
   const blobs = want.length ? want.map((w, i) => standing(w, xs[i], r, input.still, scale)) : [idleBlob(xs[0], r, input.still, scale)];
   if (input.still) for (const b of blobs) b.dir = 1;
   blobs.forEach((b, i) => (b.tint = pickTint(b, blobs.slice(0, i))));
-  const running = input.nodes.filter((x) => x.state === "running").length;
-  const goal = tier === "aura" ? auraOf(running) : 0;
+  const mood = moodOf(input.nodes);
+  const goal = auraGoalOf(mood, input.nodes, tier);
   const s: Scene = {
     w: input.w,
     h,
@@ -548,130 +560,177 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null, tier: Tier): 
     known: snaps(input.nodes),
     wake: null,
     scale,
-    sprouts: [],
-    swayIn: between(r, SWAY_EVERY[0], SWAY_EVERY[1]),
+    lights: [],
     due: [],
     ending: null,
+    mood,
+    swell: -1,
   };
-  // the sprouts of the nodes already done, grown: a panel opened on a half-done plan shows them at once, no popping
-  growSprouts(s, input.nodes);
-  for (const sp of s.sprouts) sp.pop = SPROUT_POP;
-  // and nobody laid out standing on one
+  // the lights of the nodes already done, resting: a panel opened on a half-done plan shows them at once, no rise
+  growLights(s, input.nodes);
+  // and the blobs at rest a little apart
   for (const b of s.blobs) {
-    const x = clearOf(s, b);
+    const x = apartOf(s, b);
     if (x !== null) b.x = b.goal = x;
   }
   s.wake = input.still ? null : wakeOf(s);
   return s;
 }
 
-// ---------------------------------------------------------------------------------------------------------- sprouts
-/** How large a sprout is for the room: 12px tall at scale 1, 16px at 1.5. */
-export const sproutSize = (scale: number) => 12 + 8 * (scale - 1);
-const SPROUT_MARGIN = 18;
-const sproutGap = (scale: number) => SPROUT_GAP * (sproutSize(scale) / 12);
-/** The ground the blobs and the sprouts stand on (lane 0 at the front, each lane 3px further back): one sprout's
- *  height and 4px above the panel's bottom edge, so nothing standing on it is ever cut by that edge. Particles start
- *  from it too. */
-export const groundY = (s: Pick<Scene, "h" | "scale">, lane = 0) => s.h - sproutSize(s.scale) - 4 - lane * 3;
-/** How many sprouts the room has a place for (never more than MAX_SPROUTS). */
-export const sproutSlots = (w: number, scale: number) => Math.max(0, Math.min(MAX_SPROUTS, Math.floor((w - 2 * SPROUT_MARGIN) / sproutGap(scale))));
-/** A sprout's place along the ground, px. */
-export const sproutX = (sp: Pick<Sprout, "slot">, s: Pick<Scene, "w" | "scale">) => SPROUT_MARGIN + sproutGap(s.scale) * (sp.slot + 0.5);
+/** The ground the blobs stand on (lane 0 at the front, each lane 3px further back). Particles start from it too. */
+export const groundY = (s: Pick<Scene, "h">, lane = 0) => s.h - 8 - lane * 3;
 
-/** The free slot nearest to `pref` (the lower one on a tie), or null when every slot is taken. */
-function nearestSlot(pref: number, used: Set<number>, count: number): number | null {
-  for (let d = 0; d < count; d++) for (const i of [pref - d, pref + d]) if (i >= 0 && i < count && !used.has(i)) return i;
-  return null;
+// ---------------------------------------------------------------------------------------------------------- lights
+const LIGHT_MARGIN = 24;
+/** Where a light rests in the room, px from the scene's top left: across its width, and in the band from 8% to 62% of
+ *  its height (the upper room; the blobs, their hops and the help stay below it). */
+export function lightHome(l: Pick<Light, "u" | "v">, s: Pick<Scene, "w" | "h">): { x: number; y: number } {
+  const m = Math.min(LIGHT_MARGIN, s.w / 4);
+  return { x: m + l.u * (s.w - 2 * m), y: s.h * (0.08 + 0.54 * l.v) };
 }
+/** Where a light is this instant and how strong (0-1): rising from its blob along an easing curve (it slows as it
+ *  arrives), resting, or fading out. */
+export function lightAt(l: Light, s: Pick<Scene, "w" | "h">): { x: number; y: number; a: number } {
+  const home = lightHome(l, s);
+  const fade = l.fade >= 0 ? 1 - Math.min(1, l.fade / LIGHT_FADE) : 1;
+  if (l.rise >= LIGHT_RISE) return { ...home, a: fade };
+  const u = l.rise / LIGHT_RISE;
+  const up = 1 - Math.pow(1 - u, 3);
+  const across = u * u * (3 - 2 * u);
+  return { x: l.fromX + (home.x - l.fromX) * across, y: l.fromY + (home.y - l.fromY) * up, a: fade * (0.45 + 0.55 * Math.min(1, u * 2)) };
+}
+/** The least distance (px) kept between two resting lights: as wide a scatter as the room allows for how many there
+ *  are, never so tight they read as a cluster. */
+const lightSpacing = (s: Pick<Scene, "w" | "h" | "scale">, n: number) => Math.max(20 * s.scale, Math.min(90, Math.sqrt((s.w * s.h * 0.54) / Math.max(1, n) / 1.8)));
 
-/** One sprout per done node, from the node data: those no longer done (a rerun) or gone (another plan) lose theirs,
- *  those done get one in a free slot, the earliest finished first, while there is room. A node seen finishing pops
- *  its sprout where its blob is, once the blob's blush has hopped; any other comes up grown, in a slot of its own. */
-function growSprouts(s: Scene, nodes: SceneNode[]): Sprout[] {
-  const count = sproutSlots(s.w, s.scale);
+/** One light per done node, from the node data: a node no longer done (a rerun) fades its own; a node gone (another
+ *  plan) takes its own away at once; a done node gets one, the earliest finished first, up to MAX_LIGHTS. Where it
+ *  rests is drawn from its id: of a few places, the first far enough from the others (else the farthest). A node seen
+ *  finishing sends its light up from its blob once the blob's blush has hopped; any other comes up resting. */
+function growLights(s: Scene, nodes: SceneNode[]): Light[] {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  s.lights = s.lights.filter((l) => byId.has(l.node));
+  for (const l of s.lights) if (byId.get(l.node)!.state !== "done" && l.fade < 0) l.fade = 0;
   const done = nodes.filter((n) => n.state === "done").sort((a, b) => (a.ended ?? 0) - (b.ended ?? 0) || (a.id < b.id ? -1 : 1));
-  const ids = new Set(done.map((n) => n.id));
-  s.sprouts = s.sprouts.filter((sp) => ids.has(sp.node) && sp.slot < count);
-  s.due = s.due.filter((id) => ids.has(id));
-  const popped: Sprout[] = [];
+  s.due = s.due.filter((id) => byId.get(id)?.state === "done");
+  const risen: Light[] = [];
+  const space = lightSpacing(s, Math.min(MAX_LIGHTS, done.length));
   for (const n of done) {
-    if (s.sprouts.length >= count) break;
-    if (s.sprouts.some((sp) => sp.node === n.id)) continue;
+    const lit = s.lights.filter((l) => l.fade < 0);
+    if (lit.length >= MAX_LIGHTS) break;
+    if (lit.some((l) => l.node === n.id)) continue;
     const b = s.blobs.find((x) => x.key === keyOf(n.id));
     const due = s.due.includes(n.id);
-    // its blob is still blushing: the sprout comes once the hops are over
-    if (due && b && b.act === "blush" && b.at < SPROUT_AT) continue;
-    const used = new Set(s.sprouts.map((sp) => sp.slot));
-    const pref = due && b ? Math.round((b.x - SPROUT_MARGIN) / sproutGap(s.scale) - 0.5) : (hash(n.id) >>> 3) % Math.max(1, count);
-    const slot = nearestSlot(Math.min(count - 1, Math.max(0, pref)), used, count);
-    if (slot === null) break;
-    const sp: Sprout = { node: n.id, slot, tint: b ? b.tint : (hash(keyOf(n.id)) >>> 7) % TINTS, pop: due ? 0 : SPROUT_POP, sway: -1 };
-    s.sprouts.push(sp);
+    // its blob is still blushing: the light leaves once the hops are over
+    if (due && b && b.act === "blush" && b.at < LIGHT_AT) continue;
+    let best = { u: 0.5, v: 0.5, d: -1 };
+    for (let i = 0; i < 16; i++) {
+      const h = hash(`${n.id}#${i}`);
+      const c = { u: (h & 0xffff) / 0xffff, v: ((h >>> 16) & 0xffff) / 0xffff };
+      const at = lightHome(c, s);
+      const d = Math.min(Infinity, ...lit.map((l) => Math.hypot(lightHome(l, s).x - at.x, lightHome(l, s).y - at.y)));
+      if (d >= space) {
+        best = { ...c, d };
+        break;
+      }
+      if (d > best.d) best = { ...c, d };
+    }
+    const h = hash(keyOf(n.id));
+    const from = due && b ? { x: b.x, y: groundY(s, b.lane) - bodyH(b) } : { x: lightHome(best, s).x, y: groundY(s) };
+    const l: Light = {
+      node: n.id,
+      u: best.u,
+      v: best.v,
+      tint: (h >>> 5) % 2,
+      rise: due ? 0 : LIGHT_RISE,
+      fromX: from.x,
+      fromY: from.y,
+      fade: -1,
+      breath: 4000 + ((h >>> 9) % 2001),
+      phase: ((h >>> 13) % 1000) / 1000,
+    };
+    s.lights.push(l);
     if (due) {
       s.due = s.due.filter((id) => id !== n.id);
-      popped.push(sp);
+      risen.push(l);
     }
   }
-  return popped;
+  return risen;
 }
 
-function swaySprouts(s: Scene, dt: number, r: Rand) {
-  for (const sp of s.sprouts) {
-    if (sp.pop < SPROUT_POP) sp.pop = Math.min(SPROUT_POP, sp.pop + dt);
-    if (sp.sway >= 0) sp.sway = sp.sway + dt >= SWAY_MS ? -1 : sp.sway + dt;
+function lightStep(s: Scene, dt: number) {
+  for (const l of s.lights) {
+    if (l.rise < LIGHT_RISE) l.rise = Math.min(LIGHT_RISE, l.rise + dt);
+    if (l.fade >= 0) l.fade += dt;
   }
-  const grown = s.sprouts.filter((sp) => sp.pop >= SPROUT_POP);
-  if (!grown.length || s.sprouts.some((sp) => sp.sway >= 0)) return;
-  s.swayIn -= dt;
-  if (s.swayIn > 0) return;
-  // not while a blob gestures: one small thing at a time
-  if (s.blobs.some(gesturing)) return void (s.swayIn = between(r, 1500, 3000));
-  grown[Math.floor(r() * grown.length)].sway = 0;
-  s.swayIn = between(r, SWAY_EVERY[0], SWAY_EVERY[1]);
+  s.lights = s.lights.filter((l) => l.fade < LIGHT_FADE);
 }
 
-/** The acts a blob stays in for a while, standing still: it must not stand on a sprout in one. */
+// ---------------------------------------------------------------------------------------------------------- aura
+/** The aura's mood from the nodes: something runs, the plan is done, the plan ended in a failure, or nothing. */
+export function moodOf(nodes: Pick<SceneNode, "id" | "state" | "repairOf">[]): Scene["mood"] {
+  if (nodes.some((n) => n.state === "running")) return "run";
+  const settled = settledOf(nodes);
+  return settled === "done" ? "rest" : settled === "failed" ? "fail" : "none";
+}
+/** How strong the aura rests for a mood (only in a room large enough for it). */
+function auraGoalOf(mood: Scene["mood"], nodes: SceneNode[], tier: Tier): number {
+  if (tier !== "aura") return 0;
+  if (mood === "run") return auraOf(nodes.filter((n) => n.state === "running").length);
+  return mood === "rest" ? AURA_REST : mood === "fail" ? AURA_FAIL : 0;
+}
+/** The aura as drawn this instant: its strength (0-1), how much wider than at rest, and whether it is the cool one.
+ *  The swell rises to full strength and SWELL_WIDE over SWELL_UP, then settles to the resting glow over SWELL_DOWN. */
+export function auraShown(s: Pick<Scene, "aura" | "swell" | "mood">): { strength: number; wide: number; cool: boolean } {
+  if (s.swell < 0) return { strength: s.aura, wide: 1, cool: s.mood === "fail" };
+  const up = Math.min(1, s.swell / SWELL_UP);
+  const down = Math.max(0, Math.min(1, (s.swell - SWELL_UP) / SWELL_DOWN));
+  const k = s.swell < SWELL_UP ? 1 - Math.pow(1 - up, 2) : 1 - down * down * (3 - 2 * down);
+  return { strength: s.aura + (1 - s.aura) * k, wide: 1 + (SWELL_WIDE - 1) * k, cool: false };
+}
+
+// ---------------------------------------------------------------------------------------------------------- spacing
+/** The acts a blob stays in for a while, standing still: blobs in them keep their distance. */
 const SETTLED = new Set<Act>(["rest", "sit", "mope"]);
-/** Where a blob standing on a sprout goes to stand clear of every sprout (and of the other blobs), the nearest spot in
- *  the roaming room; null when it stands clear already, or there is no such spot. */
-function clearOf(s: Scene, b: Blob): number | null {
-  if (!s.sprouts.length) return null;
-  // the leaves reach 0.6 of a sprout's height either side of its stem
-  const half = sproutSize(s.scale) * 0.6;
-  const onSprout = (x: number) => s.sprouts.some((sp) => Math.abs(sproutX(sp, s) - x) < b.size / 2 + half + 3);
-  if (!onSprout(b.x)) return null;
+/** Where a blob at rest too close to another goes to keep REST_GAP of a body width between them: the nearest such spot
+ *  in the roaming room (against where the others stand, or are stepping to); null when it is far enough already. */
+function apartOf(s: Scene, b: Blob): number | null {
+  // each other blob as the stretch of ground it covers: a fallen one lies along its span, one stepping aside counts
+  // where it is going
+  const others = s.blobs
+    .filter((o) => o !== b && o.act !== "leave")
+    .map((o) => {
+      if (o.act === "down" || o.act === "trip") {
+        const [lo, hi] = lyingSpan(o);
+        return { lo, hi, size: o.size };
+      }
+      const x = o.act === "walk" && o.settle ? o.goal : o.x;
+      return { lo: x - o.size / 2, hi: x + o.size / 2, size: o.size };
+    });
+  const near = (x: number) =>
+    others.some((o) => {
+      const gap = REST_GAP * Math.max(o.size, b.size);
+      return x + b.size / 2 + gap > o.lo && x - b.size / 2 - gap < o.hi;
+    });
+  if (!near(b.x)) return null;
   const [a, z] = roam(s.w, b.size);
-  const crowded = (x: number) => s.blobs.some((o) => o !== b && o.act !== "leave" && Math.abs(o.x - x) < (o.size + b.size) * 0.45);
-  for (let d = 4; d < s.w; d += 4)
-    for (const x of [b.x - d, b.x + d]) if (x >= a && x <= z && !onSprout(x) && !crowded(x)) return x;
+  for (let d = 3; d < s.w; d += 3) for (const x of [b.x + d, b.x - d]) if (x >= a && x <= z && !near(x)) return x;
   return null;
 }
 
-// ---------------------------------------------------------------------------------------------------------- glances
-/** Blobs that can turn their eyes: those standing, walking, resting or sitting (not one falling, lying or busy). */
-const GLANCERS = new Set<Act>(["walk", "pause", "rest", "enter", "sit", "mope", "look"]);
-/** The blobs near `x` turn their eyes to it (or follow the blob `key`) for a beat; one glance at a time each, then a
- *  rest before the next. */
-function glance(s: Scene, x: number, key: string | null, from: Blob | null, near = GLANCE_R) {
-  for (const b of s.blobs) {
-    if (b === from || (key && b.key === key) || !GLANCERS.has(b.act) || b.gazeFor > 0 || b.gazeCool > 0) continue;
-    if (Math.abs(b.x - x) > near * s.scale) continue;
-    look(b, x, key, GLANCE_MS);
-  }
-}
+// ---------------------------------------------------------------------------------------------------------- the look
+/** Blobs that can turn to look: those standing, walking, resting or sitting (not one falling, lying or busy). */
+const WATCHERS = new Set<Act>(["walk", "pause", "rest", "enter", "sit", "mope", "look"]);
 function look(b: Blob, x: number, key: string | null, ms: number) {
   b.gazeX = x;
   b.gazeKey = key;
   b.gazeFor = b.gazeLen = ms;
 }
 function gazeStep(b: Blob, s: Scene, dt: number) {
-  if (b.gazeFor > 0) {
-    const o = b.gazeKey ? s.blobs.find((x) => x.key === b.gazeKey) : undefined;
-    if (o) b.gazeX = o.x;
-    b.gazeFor = Math.max(0, b.gazeFor - dt);
-    if (b.gazeFor === 0) b.gazeCool = GLANCE_COOL;
-  } else if (b.gazeCool > 0) b.gazeCool = Math.max(0, b.gazeCool - dt);
+  if (b.gazeFor <= 0) return;
+  const o = b.gazeKey ? s.blobs.find((x) => x.key === b.gazeKey) : undefined;
+  if (o) b.gazeX = o.x;
+  b.gazeFor = Math.max(0, b.gazeFor - dt);
 }
 
 // ---------------------------------------------------------------------------------------------------------- endings
@@ -701,7 +760,7 @@ function endingStep(s: Scene, dt: number, r: Rand) {
     if (e.phase === "wait") {
       // once it has fallen (or was already sitting sadly): the others turn and look at it for a moment
       if (!((target.act === "down" && target.at >= 500) || target.act === "mope" || e.at >= ENDING_WAIT)) return;
-      const others = s.blobs.filter((b) => b !== target && GLANCERS.has(b.act));
+      const others = s.blobs.filter((b) => b !== target && WATCHERS.has(b.act));
       // nobody else on the scene: nothing to play
       if (!others.length) return void (s.ending = null);
       for (const b of others) {
@@ -742,6 +801,8 @@ function endingStep(s: Scene, dt: number, r: Rand) {
       b.dir = mid >= b.x ? 1 : -1;
       setAct(b, "cheer");
     }
+    // the aura swells with the hop (in a room large enough for it)
+    if (s.tier === "aura") s.swell = 0;
     e.phase = "cheer";
     e.at = 0;
     return;
@@ -862,7 +923,7 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
   let blobs = byKey();
   for (const n of input.nodes) {
     const was = prev.known[n.id];
-    // a node seen finishing: its sprout pops (once its blob, if it has one, has blushed and hopped)
+    // a node seen finishing: its light rises (once its blob, if it has one, has blushed and hopped)
     if (was && was.state !== "done" && n.state === "done" && !s.due.includes(n.id)) s.due.push(n.id);
     const b = blobs.get(keyOf(n.id));
     if (!was || !b) continue;
@@ -870,8 +931,6 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     if (fell && b.act !== "down" && b.act !== "trip" && b.act !== "leave") {
       b.role = "worker";
       setAct(b, "trip");
-      // the ones near it look
-      glance(s, b.x, b.key, b);
       continue;
     }
     if (n.state === was.state) continue;
@@ -918,10 +977,9 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
       spawn(s, b);
     } else if (w.kind === "fallen") {
       const b = newBlob(key, w.node.id, "worker", "trip", free(s, r), r, s.scale);
-      // seen failed already (a slot came free): it lies there; just now: it falls, and the ones near it look
+      // seen failed already (a slot came free): it lies there; just now: it falls
       if (was && FAILED(was.state)) b.act = "down";
       spawn(s, b);
-      if (b.act === "trip") glance(s, b.x, b.key, b);
     } else if (w.kind === "rest" && was && was.state !== "done") {
       const b = newBlob(key, w.node.id, "rest", "blush", free(s, r), r, s.scale);
       b.happy = true;
@@ -979,9 +1037,6 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     d.aid = helper.key;
   }
 
-  // ---- a helper running past: the ones close by follow it with their eyes
-  for (const h of s.blobs) if (h.act === "assist") glance(s, h.x, h.key, h, GLANCE_NEAR);
-
   // ---- the plan settled since the last step: its ending, once
   const before = settledOf(input.nodes.map((n) => ({ ...n, state: prev.known[n.id]?.state ?? n.state })));
   const now = settledOf(input.nodes);
@@ -996,21 +1051,22 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
   for (const b of s.blobs) gazeStep(b, s, dt);
   s.blobs = s.blobs.filter((b) => !(b.act === "leave" && (b.x < -b.size - 4 || b.x > s.w + b.size + 4)));
   endingStep(s, dt, r);
-  for (const sp of growSprouts(s, input.nodes)) glance(s, sproutX(sp, s), null, null);
-  // a blob that settles on a sprout (resting, sitting, sitting sadly) steps aside: no sprout is hidden for good
+  growLights(s, input.nodes);
+  lightStep(s, dt);
+  // blobs at rest keep their distance: one too close steps aside, then settles again
   for (const b of s.blobs) {
     if (!SETTLED.has(b.act)) continue;
-    const x = clearOf(s, b);
+    const x = apartOf(s, b);
     if (x === null) continue;
     b.settle = b.act;
     b.goal = x;
     b.dir = x >= b.x ? 1 : -1;
     setAct(b, "walk");
   }
-  swaySprouts(s, dt, r);
   particles(s, input, dt, r);
-  const running = input.nodes.filter((n) => n.state === "running").length;
-  s.auraGoal = tier === "aura" ? auraOf(running) : 0;
+  s.mood = moodOf(input.nodes);
+  if (s.swell >= 0) s.swell = s.swell + dt >= SWELL_UP + SWELL_DOWN ? -1 : s.swell + dt;
+  s.auraGoal = auraGoalOf(s.mood, input.nodes, tier);
   const d = s.auraGoal - s.aura;
   s.aura = Math.abs(d) <= dt / 1400 ? s.auraGoal : s.aura + Math.sign(d) * (dt / 1400);
   s.auraX += (centre(s.blobs, s.w) - s.auraX) * Math.min(1, dt / 900);
@@ -1074,7 +1130,7 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
     case "walk":
       if (walkTo(b, m, HOP, STEP * k)) {
         if (b.settle) {
-          // stepped aside off a sprout: back to resting, sitting or sitting sadly
+          // stepped aside to keep its distance: back to resting, sitting or sitting sadly
           setAct(b, b.settle);
           b.wait = b.settle === "rest" ? between(r, ...REST_GESTURE) : Infinity;
           b.settle = null;
@@ -1106,7 +1162,7 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
         break;
       }
       if (b.wait <= 0) {
-        // a look around or a yawn, slow and small; a resting blob does not wander off (it would step on sprouts)
+        // a look around or a yawn, slow and small; a resting blob does not wander off
         setAct(b, r() < 0.55 ? "look" : "yawn");
         b.wait = Infinity;
       }
@@ -1289,11 +1345,11 @@ function particles(s: Scene, input: SceneInput, dt: number, r: Rand) {
 
 function wakeOf(s: Scene): number | null {
   if (s.still || s.tier === "none") return null;
-  if (s.particles.length || s.aura > 0 || s.aura !== s.auraGoal || s.ending) return 0;
-  // a sprout popping moves; a sway is slow; otherwise the next sway is a timer
-  if (s.sprouts.some((sp) => sp.pop < SPROUT_POP)) return 0;
-  let gentle = s.sprouts.some((sp) => sp.sway >= 0);
-  let w = s.sprouts.length ? Math.max(0, s.swayIn) : Infinity;
+  // the aura and the resting lights are CSS layers that breathe by themselves: only a change moves the scene
+  if (s.particles.length || s.aura !== s.auraGoal || s.ending || s.swell >= 0) return 0;
+  if (s.lights.some((l) => l.rise < LIGHT_RISE || l.fade >= 0)) return 0;
+  let gentle = false;
+  let w = Infinity;
   for (const b of s.blobs) {
     if (b.gazeFor > 0) return 0;
     if (b.act === "yawn" || b.act === "look") gentle = true;
@@ -1495,21 +1551,17 @@ function basePose(b: Blob, still: boolean): Pose {
   }
 }
 
-/** Eyes that can glance: open ones. A glance turns them toward its point and back, easing in and out. */
+/** Eyes that can turn to look: open ones. */
 const LOOKING = new Set<Eyes>(["open", "wide", "sleepy", "sad"]);
+/** The failure ending's look: the eyes all the way toward the one that fell, the body leaning a little toward it,
+ *  easing in and out. */
 function withGaze(p: Pose, b: Blob): Pose {
   if (b.gazeFor <= 0 || !LOOKING.has(p.eyes)) return p;
-  const toward = b.gazeX >= b.x ? GLANCE_LOOK : -GLANCE_LOOK;
-  const k = Math.min(1, (b.gazeLen - b.gazeFor) / 140, b.gazeFor / 180);
-  // the failure ending's look is more than a glance: the eyes all the way, and the body leaning a little toward it
-  if (b.gazeLen === LOOK_SAD_MS) {
-    const side = b.gazeX >= b.x ? 1 : -1;
-    const e = Math.min(1, (b.gazeLen - b.gazeFor) / 300, b.gazeFor / 400);
-    return { ...p, look: p.look + (side * GLANCE_LOOK - p.look) * e, rot: p.rot + side * 0.07 * e, pivot: side * PIVOT, sy: p.sy * (1 - 0.03 * e) };
-  }
-  return { ...p, look: p.look + (toward - p.look) * k };
+  const side = b.gazeX >= b.x ? 1 : -1;
+  const e = Math.min(1, (b.gazeLen - b.gazeFor) / 300, b.gazeFor / 400);
+  return { ...p, look: p.look + (side * LOOK_FAR - p.look) * e, rot: p.rot + side * 0.07 * e, pivot: side * PIVOT, sy: p.sy * (1 - 0.03 * e) };
 }
-/** How a blob is drawn this instant: everything the drawing needs, from its act, the time in it, and a glance. */
+/** How a blob is drawn this instant: everything the drawing needs, from its act, the time in it, and a look. */
 export function poseOf(b: Blob, still = false): Pose {
   return still ? basePose(b, true) : withGaze(basePose(b, false), b);
 }

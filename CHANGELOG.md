@@ -34,21 +34,21 @@ All notable changes will be documented here.
   what they do is what the plan's nodes do: one blob wanders for each running node; a node that fails, or whose attempt
   settles as a retry, trips and falls flat on its face, X-eyed for a beat; when it runs again (its next attempt opens)
   or a repair node for it starts, another blob notices, runs over (about 1.5 s from anywhere) and helps it up, and it
-  bounces back; one no help reaches gets up by itself after a while and sits sadly, eyes lowered, while its node stays
+  bounces back; one no help reaches gets up by itself after a while and sits slumped, eyes lowered, while its node stays
   failed, stands while it waits for its retry, and walks off if its node is cancelled; a node that finishes blushes and
-  hops, and a small sprout comes up where it stood: one sprout per done node, along the front of the ground (shown
-  at once for a plan opened half done, gone again if the node runs again, as many as the width has room for). When
-  the scene sees the whole plan get done, the blobs gather, hop once together and one burst of motes rises; when it
-  settles with a failure, the others turn and look at the one that fell. Blobs glance at a fall, a helper running
-  past or a sprout coming up. A parked node sits; with nothing running, the last one or two finished nodes rest, or one
-  idle blob yawns and looks around now and then, one gesture at a time. With 340 px or more, a faint aura and a few
-  rising motes follow how many nodes run (up to four). At most six blobs and 24 sprouts. The scene sits under the
-  content and never covers, pushes or scrolls it, takes no click, and goes away as the plan fills the panel. It does
-  no work while the panel is closed or on another tab, in the full view, while the window is hidden or the scene is
-  out of view, and between idle gestures (a timer, not a frame loop); with reduced motion it is one still drawing,
-  sprouts included. Settings › General › Blobs in Plans turns it off (on by default), kept with the rest of
-  Appearance in `omher.look`. Nothing is sent, read, written or run: no change to `docs/OMHER-BOUNDARY.md`.
-  (`apps/omher/src/runs/blobScene.ts`, `apps/omher/src/runs/PanelBlobs.tsx`)
+  hops, and one soft light leaves it, rises into the empty room above and stays: one light per done node (shown
+  resting at once for a plan opened half done, fading if the node runs again, at most 24), each breathing slowly on its
+  own. When the scene sees the whole plan get done, the blobs gather, hop once together, one burst of motes rises and the
+  aura swells, then settles to a low glow that stays while the finished plan shows; when it ends in a failure, the
+  others turn and look at the one that fell, and the aura dims and cools. A parked node sits; with nothing running, the
+  last one or two finished nodes rest a little apart, or one idle blob yawns and looks around now and then. With 340 px
+  or more, a faint aura and a few rising motes follow how many nodes run (up to four). At most six blobs. The scene
+  sits under the content and never covers, pushes or scrolls it, takes no click, and goes away as the plan fills the
+  panel. It does no work while the panel is closed or on another tab, in the full view, while the window is hidden or
+  the scene is out of view, and between idle gestures (a timer, not a frame loop; the aura and the lights breathe in
+  CSS); with reduced motion it is one still drawing, lights included. Settings › General › Blobs in Plans turns it off
+  (on by default), kept with the rest of Appearance in `omher.look`. Nothing is sent, read, written or run: no change
+  to `docs/OMHER-BOUNDARY.md`. (`apps/omher/src/runs/blobScene.ts`, `apps/omher/src/runs/PanelBlobs.tsx`)
 
 - **omher: continue a Claude Code conversation on another computer.** A running TERMINALS Claude Code row's menu
   offers "Continue on another computer…" while a Remote machine is connected. omher first makes sure the row really

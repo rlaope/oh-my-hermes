@@ -5,16 +5,20 @@ import {
   ASSIST_MS,
   BURST,
   CHEER_MS,
-  GLANCE_MS,
   LOOK_SAD_MS,
-  MAX_SPROUTS,
-  SPROUT_AT,
-  SPROUT_POP,
+  MAX_LIGHTS,
+  LIGHT_AT,
+  LIGHT_RISE,
+  LIGHT_FADE,
+  AURA_REST,
+  AURA_FAIL,
+  SWELL_UP,
+  SWELL_DOWN,
+  REST_GAP,
+  auraShown,
+  lightHome,
+  moodOf,
   settledOf,
-  groundY,
-  sproutSize,
-  sproutSlots,
-  sproutX,
   NOTICE_MS,
   RUN_STRIDE,
   AURA_MIN,
@@ -242,12 +246,8 @@ describe("states", () => {
     expect(cheeks).toBe(1);
     expect(lift).toBeGreaterThan(6);
     expect(hearts).toBe(1);
-    // its sprout came up where it stood: it steps aside off it, then rests
     s = play(s, input([node("a", "done", { ended: 5 }), node("b", "running")]), 4000, r);
-    const a = blob(s, "n:a")!;
-    expect(a.act).toBe("rest");
-    const sp = s.sprouts.find((q) => q.node === "a")!;
-    expect(Math.abs(sproutX(sp, s) - a.x)).toBeGreaterThan(a.size / 2);
+    expect(blob(s, "n:a")!.act).toBe("rest");
   });
 
   it("parked sits; cancelled walks away and is gone", () => {
@@ -633,89 +633,6 @@ describe("sceneNodes", () => {
   });
 });
 
-describe("sprouts", () => {
-  const plan = (done: number, total: number) =>
-    Array.from({ length: total }, (_, i) => (i < done ? node(`s${i}`, "done", { ended: i + 1 }) : node(`s${i}`, "waiting")));
-  it("one per done node, from the node data alone: 0, some and all, grown at once on first sight", () => {
-    for (const [done, total] of [
-      [0, 5],
-      [3, 5],
-      [5, 5],
-    ]) {
-      const r = seeded(50);
-      const s = step(null, input(plan(done, total)), 0, r);
-      expect(s.sprouts.length, `${done}/${total}`).toBe(done);
-      for (const sp of s.sprouts) expect(sp.pop).toBe(SPROUT_POP);
-      expect(new Set(s.sprouts.map((sp) => sp.slot)).size).toBe(done);
-      // the same in a still scene
-      expect(step(null, input(plan(done, total), { still: true }), 0, r).sprouts.length).toBe(done);
-    }
-  });
-
-  it("a node seen finishing pops its sprout where its blob is, once the blush has hopped", () => {
-    const r = seeded(51);
-    let s = play(null, input([node("a", "running"), node("b", "running")]), 1500, r);
-    const finished = input([node("a", "done", { ended: 5 }), node("b", "running")]);
-    s = step(s, finished, 16, r);
-    let first = -1;
-    let x = 0;
-    let t = 16;
-    s = play(s, finished, 2500, r, (sc) => {
-      t += 16;
-      const sp = sc.sprouts.find((q) => q.node === "a");
-      if (sp && first < 0) {
-        first = t;
-        expect(sp.pop).toBeLessThan(SPROUT_POP);
-        x = Math.abs(sproutX(sp, sc) - blob(sc, "n:a")!.x);
-      }
-    });
-    expect(first).toBeGreaterThanOrEqual(SPROUT_AT);
-    expect(x).toBeLessThanOrEqual(30);
-    expect(s.sprouts.find((q) => q.node === "a")!.pop).toBe(SPROUT_POP);
-  });
-
-  it("capped by the room's width and MAX_SPROUTS, never shrunk to fit more", () => {
-    const r = seeded(52);
-    const narrow = step(null, input(plan(20, 20), { w: 200 }), 0, r);
-    expect(narrow.sprouts.length).toBe(sproutSlots(200, narrow.scale));
-    expect(narrow.sprouts.length).toBeLessThan(20);
-    const wide = step(null, input(plan(40, 40), { w: 4000 }), 0, r);
-    expect(wide.sprouts.length).toBe(MAX_SPROUTS);
-    // a sprout's size depends on the room only, not on how many there are
-    expect(sproutSize(narrow.scale)).toBe(sproutSize(step(null, input(plan(1, 1), { w: 200 }), 0, r).scale));
-  });
-
-  it("a node that runs again loses its sprout; another plan's nodes clear them", () => {
-    const r = seeded(53);
-    let s = play(null, input(plan(3, 4)), 200, r);
-    expect(s.sprouts.length).toBe(3);
-    s = play(s, input([node("s0", "running", { attempts: 2 }), ...plan(3, 4).slice(1)]), 200, r);
-    expect(s.sprouts.map((sp) => sp.node).sort()).toEqual(["s1", "s2"]);
-    s = play(s, input([node("x", "waiting"), node("y", "running")]), 200, r);
-    expect(s.sprouts).toEqual([]);
-  });
-
-  it("sprouts keep a scene at rest at rest: one sways now and then, on a timer; the rest of the time they cost no frame", () => {
-    const r = seeded(54);
-    const s = step(null, input(plan(4, 4), { free: 300 }), 0, r);
-    let swaying = 0;
-    let steps = 0;
-    let sways = 0;
-    let was = false;
-    play(s, input(plan(4, 4), { free: 300 }), 120_000, r, (sc) => {
-      steps++;
-      const now = sc.sprouts.some((sp) => sp.sway >= 0);
-      if (now) swaying++;
-      if (now && !was) sways++;
-      was = now;
-      // never two at once
-      expect(sc.sprouts.filter((sp) => sp.sway >= 0).length).toBeLessThanOrEqual(1);
-    });
-    expect(sways).toBeGreaterThan(3);
-    expect(swaying / steps).toBeLessThan(0.15);
-  });
-});
-
 describe("the plan's end", () => {
   const two = (a: SceneNode["state"], b: SceneNode["state"], o: Partial<SceneNode> = {}) => [node("a", a, { ended: 1, ...o }), node("b", b, { ended: 2 })];
 
@@ -773,7 +690,7 @@ describe("the plan's end", () => {
     let cheered = false;
     s = play(s, input([node("a", "failed", { falls: 1, ended: 3 }), node("b", "done", { ended: 2 })]), 6000, r, (sc) => {
       const b = blob(sc, "n:b");
-      if (b && b.gazeKey === "n:a" && b.gazeFor > GLANCE_MS) looked = Math.max(looked, b.gazeLen);
+      if (b && b.gazeKey === "n:a" && b.gazeFor > 0) looked = Math.max(looked, b.gazeLen);
       cheered ||= sc.blobs.some((x) => x.act === "cheer" || x.act === "gather");
     });
     expect(looked).toBe(LOOK_SAD_MS);
@@ -796,94 +713,200 @@ describe("the plan's end", () => {
     expect(starts).toBe(2);
   });
 
-  it("reduced motion: no ending and no burst, the sprouts shown still", () => {
+  it("reduced motion: no ending, no burst, no swell; the lights shown still, the aura at its resting level", () => {
     const r = seeded(59);
     let s = step(null, input(two("running", "running"), { still: true }), 0, r);
     s = step(s, input(two("done", "done"), { still: true }), 16, r);
     expect(s.ending).toBeNull();
     expect(s.particles).toEqual([]);
-    expect(s.sprouts.length).toBe(2);
+    expect(s.swell).toBe(-1);
+    expect(s.aura).toBeCloseTo(AURA_REST);
+    expect(s.lights.length).toBe(2);
+    for (const l of s.lights) expect(l.rise).toBe(LIGHT_RISE);
     expect(s.wake).toBeNull();
   });
 });
 
-describe("glances", () => {
-  it("blobs near a fall turn their eyes to it for a beat, then back", () => {
-    const r = seeded(60);
-    let s = play(null, input([node("a", "running"), node("b", "running"), node("c", "waiting")]), 1500, r);
-    const bx = blob(s, "n:b")!;
-    blob(s, "n:a")!.x = bx.x + 60;
-    s = step(s, input([node("a", "failed", { falls: 1 }), node("b", "running"), node("c", "waiting")]), 16, r);
-    const b = blob(s, "n:b")!;
-    expect(b.gazeKey).toBe("n:a");
-    expect(b.gazeFor).toBeGreaterThan(0);
-    expect(b.gazeFor).toBeLessThanOrEqual(GLANCE_MS);
-    s = play(s, input([node("a", "failed", { falls: 1 }), node("b", "running"), node("c", "waiting")]), GLANCE_MS + 50, r);
-    expect(blob(s, "n:b")!.gazeFor).toBe(0);
-  });
 
-  it("are bounded: never longer than a beat (or the failure ending's look), never two at once, whatever happens", () => {
-    for (const seed of [1, 2, 3]) {
-      const r = seeded(300 + seed);
-      const pick = seeded(400 + seed);
-      const nodes = ["a", "b", "c", "d"].map((id) => node(id, "running"));
-      let next = 0;
-      let worst = 0;
-      let s = step(null, input(nodes), 0, r);
-      for (let t = 0; t < 60_000; t += 16) {
-        if (t >= next) {
-          next = t + 1500 + pick() * 3000;
-          const n = nodes[Math.floor(pick() * nodes.length)];
-          const st = (["running", "done", "failed", "waiting"] as const)[Math.floor(pick() * 4)];
-          n.state = st;
-          if (st === "failed") n.falls += 1;
-          if (st === "running") n.attempts += 1;
-          if (st === "done") n.ended = t;
-        }
-        s = step(s, input(nodes.map((n) => ({ ...n }))), 16, r);
-        for (const b of s.blobs) {
-          worst = Math.max(worst, b.gazeFor);
-          expect(b.gazeFor).toBeLessThanOrEqual(b.gazeLen);
-        }
-      }
-      expect(worst, `seed ${seed}`).toBeLessThanOrEqual(Math.max(GLANCE_MS, LOOK_SAD_MS));
+describe("lights", () => {
+  const plan = (done: number, total: number) =>
+    Array.from({ length: total }, (_, i) => (i < done ? node(`l${i}`, "done", { ended: i + 1 }) : node(`l${i}`, "waiting")));
+  const lit = (s: Scene) => s.lights.filter((l) => l.fade < 0);
+
+  it("one per done node, from the node data alone: 0, some and all, resting at once on first sight", () => {
+    for (const [done, total] of [
+      [0, 5],
+      [3, 5],
+      [5, 5],
+    ]) {
+      const r = seeded(80);
+      const s = step(null, input(plan(done, total)), 0, r);
+      expect(lit(s).length, `${done}/${total}`).toBe(done);
+      for (const l of s.lights) expect(l.rise).toBe(LIGHT_RISE);
+      // the same, still
+      expect(step(null, input(plan(done, total), { still: true }), 0, r).lights.length).toBe(done);
     }
   });
 
-  it("turns the eyes only: the pose's look moves toward the event, nothing else", () => {
-    const r = seeded(61);
-    const s = play(null, input([node("a", "running"), node("b", "waiting")], { free: 300 }), 100, r);
-    const b = s.blobs[0];
-    const before = poseOf(b);
-    b.gazeX = b.x + 200;
-    b.gazeKey = null;
-    b.gazeLen = GLANCE_MS;
-    b.gazeFor = GLANCE_MS / 2;
-    const during = poseOf(b);
-    expect(during.look).toBeGreaterThan(before.look);
-    expect({ ...during, look: 0 }).toEqual({ ...before, look: 0 });
+  it("rest in the upper room, spread out, from the node id: the same node rests in the same place", () => {
+    const r = seeded(81);
+    const s = step(null, input(plan(8, 8)), 0, r);
+    const homes = s.lights.map((l) => lightHome(l, s));
+    for (const h of homes) {
+      expect(h.y).toBeGreaterThanOrEqual(s.h * 0.08 - 0.01);
+      expect(h.y).toBeLessThanOrEqual(s.h * 0.62 + 0.01);
+    }
+    let least = Infinity;
+    for (let i = 0; i < homes.length; i++) for (let j = i + 1; j < homes.length; j++) least = Math.min(least, Math.hypot(homes[i].x - homes[j].x, homes[i].y - homes[j].y));
+    expect(least).toBeGreaterThanOrEqual(20);
+    const again = step(null, input(plan(8, 8)), 0, seeded(999));
+    expect(again.lights.map((l) => [l.u, l.v])).toEqual(s.lights.map((l) => [l.u, l.v]));
+  });
+
+  it("a node seen finishing sends its light up from its blob after the blush; it slows and rests", () => {
+    const r = seeded(82);
+    let s = play(null, input([node("a", "running"), node("b", "running")]), 1500, r);
+    const finished = input([node("a", "done", { ended: 5 }), node("b", "running")]);
+    s = step(s, finished, 16, r);
+    let first = -1;
+    let t = 16;
+    let startY = 0;
+    s = play(s, finished, 1600 + LIGHT_RISE, r, (sc) => {
+      t += 16;
+      const l = sc.lights.find((q) => q.node === "a");
+      if (l && first < 0) {
+        first = t;
+        startY = l.fromY;
+        expect(l.rise).toBeLessThan(LIGHT_RISE);
+      }
+    });
+    expect(first).toBeGreaterThanOrEqual(LIGHT_AT);
+    const l = s.lights.find((q) => q.node === "a")!;
+    expect(l.rise).toBe(LIGHT_RISE);
+    // from the blob up into the room
+    expect(lightHome(l, s).y).toBeLessThan(startY);
+  });
+
+  it("capped at MAX_LIGHTS: past it no more appear", () => {
+    const r = seeded(83);
+    const s = step(null, input(plan(40, 40)), 0, r);
+    expect(lit(s).length).toBe(MAX_LIGHTS);
+  });
+
+  it("a node that runs again fades its light; another plan's nodes clear them", () => {
+    const r = seeded(84);
+    let s = play(null, input(plan(3, 4)), 200, r);
+    expect(lit(s).length).toBe(3);
+    const rerun = input([node("l0", "running", { attempts: 2 }), ...plan(3, 4).slice(1)]);
+    s = step(s, rerun, 16, r);
+    const fading = s.lights.find((l) => l.node === "l0")!;
+    expect(fading.fade).toBeGreaterThanOrEqual(0);
+    s = play(s, rerun, LIGHT_FADE + 100, r);
+    expect(s.lights.map((l) => l.node).sort()).toEqual(["l1", "l2"]);
+    s = step(s, input([node("x", "waiting"), node("y", "running")]), 16, r);
+    expect(s.lights).toEqual([]);
+  });
+
+  it("a scene at rest with lights is not a frame loop: they breathe in CSS", () => {
+    const r = seeded(85);
+    let s = step(null, input(plan(6, 6), { free: 420 }), 0, r);
+    let frames = 0;
+    let steps = 0;
+    s = play(s, input(plan(6, 6), { free: 420 }), 60_000, r, (sc) => {
+      steps++;
+      if (sc.wake === 0) frames++;
+    });
+    expect(frames / steps).toBeLessThan(0.05);
   });
 });
 
-describe("the ground", () => {
-  it("blobs and sprouts stand on one ground, a whole sprout and 4px above the bottom edge, at every room size", () => {
-    for (const free of [SHOW_MIN, 300, 420, 700]) {
-      const r = seeded(70);
-      const s = step(null, input([node("a", "done", { ended: 1 }), node("b", "running")], { free }), 0, r);
-      expect(s.h - groundY(s), `${free}`).toBe(sproutSize(s.scale) + 4);
-      expect(sproutSize(s.scale)).toBeGreaterThanOrEqual(12);
-      expect(sproutSize(s.scale)).toBeLessThanOrEqual(16);
-    }
+describe("the aura's mood", () => {
+  const two = (a: SceneNode["state"], b: SceneNode["state"]) => [node("a", a, { ended: 1, falls: a === "failed" ? 1 : 0 }), node("b", b, { ended: 2 })];
+  it("running, done, failed, nothing", () => {
+    expect(moodOf(two("running", "done"))).toBe("run");
+    expect(moodOf(two("done", "done"))).toBe("rest");
+    expect(moodOf(two("failed", "done"))).toBe("fail");
+    expect(moodOf(two("waiting", "done"))).toBe("none");
   });
 
-  it("no blob settles on a sprout: whatever happens, a resting, sitting or sad blob stands clear of every sprout", () => {
+  it("a finished plan opened: the resting glow at once, no swell; ended in a failure: low and cool", () => {
+    const r = seeded(86);
+    const done = step(null, input(two("done", "done")), 0, r);
+    expect(done.aura).toBeCloseTo(AURA_REST);
+    expect(done.swell).toBe(-1);
+    expect(auraShown(done)).toMatchObject({ wide: 1, cool: false });
+    const failed = step(null, input(two("failed", "done")), 0, r);
+    expect(failed.aura).toBeCloseTo(AURA_FAIL);
+    expect(auraShown(failed).cool).toBe(true);
+    expect(AURA_FAIL).toBeLessThan(AURA_REST);
+    // only in a room large enough for the aura
+    expect(step(null, input(two("done", "done"), { free: AURA_MIN - 20 }), 0, r).aura).toBe(0);
+  });
+
+  it("seen getting done: one swell with the group hop, wider and stronger, settling to the resting glow; once per settle", () => {
+    const r = seeded(87);
+    let s = play(null, input(two("done", "running")), 2500, r);
+    let swells = 0;
+    let was = false;
+    let peak = 0;
+    let wide = 1;
+    let cheerAt = -1;
+    let swellAt = -1;
+    let t = 0;
+    s = play(s, input(two("done", "done")), 15_000, r, (sc) => {
+      t += 16;
+      const on = sc.swell >= 0;
+      if (on && !was) swells++;
+      if (on && swellAt < 0) swellAt = t;
+      if (cheerAt < 0 && sc.blobs.some((b) => b.act === "cheer")) cheerAt = t;
+      was = on;
+      const a = auraShown(sc);
+      peak = Math.max(peak, a.strength);
+      wide = Math.max(wide, a.wide);
+    });
+    expect(swells).toBe(1);
+    expect(Math.abs(swellAt - cheerAt)).toBeLessThanOrEqual(32);
+    expect(peak).toBeGreaterThan(0.9);
+    expect(wide).toBeGreaterThan(1.2);
+    expect(s.swell).toBe(-1);
+    expect(auraShown(s).strength).toBeCloseTo(AURA_REST, 1);
+    expect(SWELL_UP + SWELL_DOWN).toBeLessThan(15_000);
+  });
+
+  it("ended in a failure, seen: no swell, the aura low and cool", () => {
+    const r = seeded(88);
+    let s = play(null, input(two("running", "done")), 2500, r);
+    let swelled = false;
+    s = play(s, input(two("failed", "done")), 8000, r, (sc) => (swelled ||= sc.swell >= 0));
+    expect(swelled).toBe(false);
+    expect(auraShown(s)).toMatchObject({ cool: true });
+    expect(s.aura).toBeCloseTo(AURA_FAIL);
+  });
+});
+
+describe("spacing at rest", () => {
+  it("blobs at rest keep REST_GAP of a body width between them, after the group hop too", () => {
+    const r = seeded(89);
+    let s = play(null, input([node("a", "done", { ended: 1 }), node("b", "running"), node("c", "running")]), 2000, r);
+    s = play(s, input([node("a", "done", { ended: 1 }), node("b", "done", { ended: 2 }), node("c", "running")]), 4000, r);
+    s = play(s, input([node("a", "done", { ended: 1 }), node("b", "done", { ended: 2 }), node("c", "done", { ended: 3 })]), 20_000, r);
+    const rest = s.blobs.filter((b) => b.act === "rest" || b.act === "yawn" || b.act === "look");
+    expect(rest.length).toBeGreaterThanOrEqual(2);
+    for (let i = 0; i < rest.length; i++)
+      for (let j = i + 1; j < rest.length; j++) {
+        const [p, q] = [rest[i], rest[j]];
+        expect(Math.abs(p.x - q.x)).toBeGreaterThanOrEqual((p.size + q.size) / 2 + REST_GAP * Math.max(p.size, q.size) - 0.5);
+      }
+  });
+
+  it("whatever happens, two blobs settled a second or more are never closer than the gap", () => {
     for (const seed of [1, 2, 3]) {
-      const r = seeded(500 + seed);
-      const pick = seeded(600 + seed);
+      const r = seeded(700 + seed);
+      const pick = seeded(800 + seed);
       const nodes = ["a", "b", "c", "d", "e"].map((id) => node(id, "running"));
       let next = 0;
       let s = step(null, input(nodes), 0, r);
-      let settledOn = 0;
+      let close = 0;
       for (let t = 0; t < 90_000; t += 16) {
         if (t >= next) {
           next = t + 2000 + pick() * 4000;
@@ -895,25 +918,14 @@ describe("the ground", () => {
           if (st === "done") n.ended = t;
         }
         s = step(s, input(nodes.map((n) => ({ ...n }))), 16, r);
-        // a blob that has been settled a second or more stands clear of the sprouts
-        for (const b of s.blobs)
-          if ((b.act === "rest" || b.act === "sit" || b.act === "mope") && b.at > 1000)
-            for (const sp of s.sprouts) if (Math.abs(sproutX(sp, s) - b.x) < b.size / 2) settledOn++;
+        const settled = s.blobs.filter((b) => (b.act === "rest" || b.act === "sit" || b.act === "mope") && b.at > 1000);
+        for (let i = 0; i < settled.length; i++)
+          for (let j = i + 1; j < settled.length; j++) {
+            const [p, q] = [settled[i], settled[j]];
+            if (Math.abs(p.x - q.x) < (p.size + q.size) / 2 + REST_GAP * Math.max(p.size, q.size) - 1) close++;
+          }
       }
-      expect(settledOn, `seed ${seed}`).toBe(0);
+      expect(close, `seed ${seed}`).toBe(0);
     }
-  });
-
-  it("a glance turns the pupils a third of the eye spacing, for 0.9 s", () => {
-    expect(GLANCE_MS).toBe(900);
-    const r = seeded(71);
-    const s = play(null, input([node("a", "running"), node("b", "waiting")], { free: 300 }), 100, r);
-    const b = s.blobs[0];
-    b.gazeX = b.x + 200;
-    b.gazeKey = null;
-    b.gazeLen = GLANCE_MS;
-    b.gazeFor = GLANCE_MS / 2;
-    // blobDraw moves the eyes 0.075 of the width per unit of look; they sit 0.33 of it apart
-    expect(poseOf(b).look * 0.075).toBeCloseTo(0.33 / 3, 2);
   });
 });
