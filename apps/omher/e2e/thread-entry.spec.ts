@@ -192,7 +192,7 @@ test("the row menu sets New thread apart: its own group with an icon and a divid
   await setup(page);
   await page.getByTestId("bot-kami").click({ button: "right" });
   const menu = page.getByTestId("row-menu");
-  await expect(menu.getByRole("menuitem")).toHaveText(["New thread · Kami", "Pin to top", "Edit bot", /^Restart/, "Remove from list"]);
+  await expect(menu.getByRole("menuitem")).toHaveText(["New thread · Kami", "Pin to top", "Edit bot", /^Restart/, "Remove from list", "Delete bot…"]);
   const nt = menu.getByTestId("row-new-thread");
   await expect(nt.locator("svg.nt-ic")).toHaveCount(1);
   const sep = menu.getByTestId("row-menu-sep");
