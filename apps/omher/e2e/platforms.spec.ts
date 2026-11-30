@@ -90,8 +90,9 @@ test("a refused Discord: the row names it, the page gives the reason, the portal
   await expect(fix).toContainText("omher does not run it");
   await fix.getByTestId("pf-copy").click();
   expect(await page.evaluate(() => navigator.clipboard.readText())).toBe("hermes -p default gateway restart");
-  // the only control in the section is Copy (and the portal link): nothing restarts or edits
-  await expect(page.getByTestId("bp-platforms").getByRole("button")).toHaveCount(1);
+  // the only control for a platform's state is Copy (and the portal link): nothing restarts or edits; Connect (plan B3)
+  // only opens Hermes' own setup terminal for a messenger the bot has no row for
+  await expect(page.getByTestId("bp-platforms").locator("button:not([data-testid^='pf-connect'])")).toHaveCount(1);
   const before = (await mock("mock.calls")).calls.filter((c: Call) => c.op === "bots.restart").length;
   expect(before).toBe(0);
 

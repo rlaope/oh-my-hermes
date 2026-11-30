@@ -66,6 +66,7 @@ Safety rules:
 - Call `omh_agent_board` `prepare`, then invoke the returned `native_action` through the normal Hermes tool loop; OMH never calls a native tool itself and grants no host permission.
 - Report the request state exactly: `prepared`, `unavailable` (named `missing_capabilities`, zero native calls), `denied`, `observed`, or `failed`. A `complete` receipt implies no review approval, CI, or merge; a `running` readback is a claim, not dispatch proof.
 - Load `references/board-prepare.md` for the `prepare` fields, the supported operations and the refusal reasons; the repository reference docs/AGENT-BOARD.md is not part of an installed skill.
+- Every durable `create` says what done looks like: `completion_contract` (`OWNER/REPO` for PR work, `local-only` otherwise) or a checkable `Done means:` line in the body. Every `block` names what will unblock it (`CI on #N`, `usage limit resets 18:00`, `owner answer`). Full rule: `references/full-contract.md`.
 
 ## Recovery Notes
 

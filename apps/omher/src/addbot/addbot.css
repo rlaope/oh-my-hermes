@@ -1,15 +1,82 @@
 /* Add-a-bot popover (from the sidebar +). */
 .ab-h {
   font-size: 10.5px;
-  color: var(--quiet);
+  color: var(--muted);
   text-transform: uppercase;
   letter-spacing: 0.07em;
   padding: 4px 6px 0;
+}
+/* the popover never runs past the window (fit.ts sets its max-height): the list scrolls inside it, and New bot and
+   SSH stay pinned below the list */
+.ui-pop.ab-pop {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ab-in {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.ab-in-scroll {
+  overflow-y: auto;
 }
 .ab-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* a scrolled row never looks sliced under the search field */
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+}
+.ab-foot {
+  flex: none;
+  border-top: 1px solid var(--line);
+  margin-top: 4px;
+  padding-top: 4px;
+}
+.ab-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 6px 2px 4px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--quiet);
+  flex: none;
+}
+.ab-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+.ab-grow {
+  width: 100%;
+  min-height: 30px;
+  text-align: left;
+  color: var(--ink);
+}
+.ab-gic {
+  width: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+.ab-nested {
+  padding-left: 18px;
 }
 .ab-empty {
   display: flex;
@@ -21,12 +88,15 @@
 }
 .ab-hint {
   font-size: 11px;
-  color: var(--quiet);
+  color: var(--muted);
 }
 .ab-hint code {
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 10.5px;
-  color: var(--muted);
+  color: var(--body);
+  background: none;
+  padding: 0;
 }
 .ab-row {
   display: flex;
@@ -94,7 +164,6 @@
 }
 .ab-ssh .ssh-ic {
   flex: none;
-  width: 22px;
   color: var(--muted);
 }
 .ab-ssh .ab-s {
@@ -207,4 +276,256 @@
 .ab-btn.ab-primary:hover:not(:disabled) {
   background: var(--ink);
   opacity: 0.88;
+}
+/* New | On this computer | SSH: a small segmented control, the selected tab gray */
+.ab-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin: 0 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  flex: none;
+}
+.ab-tab {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ab-tab:hover {
+  color: var(--ink);
+}
+.ab-tab.on {
+  background: var(--seg-on);
+  color: var(--ink);
+}
+.ab-tab .ssh-ic {
+  color: inherit;
+}
+.ab-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* New bot: a centred dialog (NewBot.tsx), the update dialog's veil and card, wider; its body scrolls and the
+   footer with Create stays pinned */
+.upd-dlg.nb-dlg {
+  width: min(760px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+.nb-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 14px 16px 6px;
+  flex: none;
+}
+.nb-head .upd-dlg-t {
+  margin: 0;
+}
+.nb-x {
+  width: 24px;
+  height: 24px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+}
+.nb-x:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.nb-dlg .ab-new.nb {
+  min-height: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+}
+.nb-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: grid;
+  grid-template-columns: 208px minmax(0, 1fr);
+  gap: 20px;
+  padding: 6px 16px 12px;
+}
+.nb-pic {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.nb-big {
+  width: 96px;
+  height: 96px;
+  margin: 2px 0 4px;
+  display: grid;
+  place-items: center;
+}
+.nb-big img {
+  width: 96px;
+  height: 96px;
+  object-fit: contain;
+}
+.nb-big img.nb-own {
+  border-radius: 50%;
+  object-fit: cover;
+}
+.nb-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+.nb-fields .nb-sec,
+.nb-pic .nb-sec {
+  padding: 4px 0 0;
+}
+.nb-fields .ab-input {
+  margin: 0;
+}
+.nb-fields .ab-hint,
+.nb-fields .ab-err,
+.nb-fields .ab-line {
+  margin: 0;
+  padding: 0;
+}
+.nb-fields .nb-notes {
+  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.nb-fields .nb-chips {
+  padding: 0;
+}
+.ab-input.nb-name {
+  height: 32px;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 560;
+}
+/* one row per chip group: nothing wraps alone */
+.nb-chips.nb-one-row {
+  flex-wrap: nowrap;
+  overflow-x: auto;
+}
+.nb-foot {
+  flex: none;
+  align-items: center;
+  border-top: 1px solid var(--line);
+  padding: 10px 16px;
+}
+.nb-links {
+  display: flex;
+  gap: 14px;
+  margin-right: auto;
+  font-size: 12px;
+}
+.nb-links .bp-link {
+  color: var(--body);
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+}
+.nb-links .bp-link:hover {
+  color: var(--ink);
+}
+/* the secondary action has an outline, so it reads as a button next to the filled Create */
+.nb-foot .ab-btn:not(.ab-primary) {
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.nb {
+  gap: 5px;
+}
+.nb-sec {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 6px 0;
+}
+.nb-faces {
+  display: grid;
+  grid-template-columns: repeat(4, 40px);
+  gap: 6px;
+}
+.nb-face {
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+.nb-face:hover:not(:disabled) {
+  background: var(--hover);
+}
+.nb-face.on {
+  /* gray in both themes: the page's ink at a low strength */
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+.nb-face img {
+  display: block;
+  object-fit: contain;
+}
+.nb-face img.nb-own {
+  border-radius: 50%;
+  object-fit: cover;
+}
+.nb-up {
+  border: 1px dashed var(--line-strong);
+}
+.nb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px;
+}
+.nb-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.nb-chip:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.nb-chip.on {
+  /* gray in both themes: the page's ink at a low strength */
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  color: var(--ink);
+}
+.nb-line {
+  font-family: inherit;
+}
+.nb-made {
+  color: var(--muted);
+}
+.nb-up {
+  color: var(--muted);
+}
+.nb-up:hover:not(:disabled) {
+  color: var(--ink);
 }

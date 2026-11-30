@@ -161,6 +161,18 @@ All notable changes will be documented here.
   `--refresh` alone, or `<model> [--provider <slug>] [--session]`) run at once now; every other form is queued and
   sent at the turn's end. (#3267 by @brixtonpham; `src/tui/slash.py`)
 
+- **omher: make a bot in one screen, 10 new faces, and an Add-bot list that fits the window.** The sidebar `+`
+  (or ⌘⇧N, Ctrl+Shift+N elsewhere) now opens New bot as a dialog centred in the window, with "On this computer" and
+  "Connect over SSH" in its footer. It asks only for a picture (14 built-in faces or Upload a picture), a name with
+  the Hermes id it gets, a role (one of OMH's bot templates or a line of your own, which goes to Hermes'
+  `--description`) and a speech style; a new bot shares the main bot's logins (Hermes' default), and connecting it
+  to Slack, Discord or Telegram lives on its own page. Nothing is made before Create; then the bot gets one message
+  with its role and style and writes them into its own SOUL.md. "Create and make another" keeps role and style and
+  moves to the next unused face. Ten new default faces follow the first four, and every bot that already existed
+  keeps its face. The list of other profiles no longer runs past the window: it scrolls inside the popover, gets a
+  search past 8 profiles, folds profiles sharing a prefix ("h2h5 · 14"), and leaves out OMH's own `omh-tui`. Helper
+  text in both reaches 4.5:1 contrast. BOUNDARY rules 23 and 44 name the terminal form and the create flags.
+  (`apps/omher/src/addbot`, `apps/omher/bridge/omher_bridge.py`, `apps/omher/src-tauri/src/hermes_auth.rs`)
 - **omher 1.2.5.** Terminal agents you can follow and answer from Needs you, terminals on another computer and across
   restarts, bot-to-bot messages, voice, a GitHub dashboard, and Settings search.
   - **Terminal agents:** a TERMINALS Claude Code or Codex row says what it is really doing and reads as working only
@@ -190,6 +202,24 @@ All notable changes will be documented here.
   - **Fixes:** Korean names match however macOS composed them, a malformed login date shows nothing, a program's
     restart request is safer, and releases can no longer move every omher back or publish an update nobody can install
     (#3277, #3278, #3282).
+
+- **omher: change, finish or delete a bot after it is made.** A bot's page (Settings › Bots › the bot) now shows its
+  role (Hermes' profile description) and speech style with Change, which sends the bot one message asking it to update
+  its own SOUL.md and description; omher writes nothing. Where to reply lists, read-only, the Slack and Discord
+  channels the host's multiplexing gateway routes to the bot (Hermes' `gateway.profile_routes`), which app the
+  replies appear as, and any other bot the same place routes to; channel names are the ones the bot's own sessions
+  saw, not a live channel list. Assigning a channel from omher is not built: Hermes 0.23.5 has no command that adds
+  one route without rewriting the whole list, and no readback of the routes a running gateway applies, and the page
+  says so. Under Advanced: its own app, each of Slack, Discord and Telegram has Make the app, Enter the token in the
+  terminal (`hermes -p <bot> gateway setup`; omher never sees the token) and Restart the bot, which first names the
+  bots that restart with it. A New bot step that did not go through (picture, first message, template) stays on the
+  bot's page as one line with Retry and Forget instead of being lost. Delete bot…, the last item of a bot's menu and
+  of its page, names the bot and what goes (sessions, skills, scheduled jobs, connected messengers, folder), starts on
+  the name field, keeps Delete <name> neutral and off until you type the exact name, cancels on Esc, and deletes
+  through Hermes' own `hermes -p default profile delete -y <name>` (behind Show command); never `default`, a bot on
+  another computer, a bot whose own gateway runs or one at work. All bots gets a New bot button. BOUNDARY rule 75
+  covers the route read, rule 76 the delete, and rule 9 now counts seven exceptions. (`apps/omher/src/bots`,
+  `apps/omher/src/platforms`, `apps/omher/bridge/omher_bridge.py`)
 
 - **omher 1.2.4.** Bot fixes across threads, reconnects, SSH bots and Windows, terminals that come back by
   themselves after a restart, and links that open whole.
@@ -275,6 +305,19 @@ All notable changes will be documented here.
   history stalled at the first slash command. A recalled entry (Up/Down, vim NORMAL `j`/`k`, a Ctrl+R pick) now keeps
   the menu closed over that text: Up/Down walk on, and Enter sends the command exactly as it was. Typing or Backspace
   on it opens the menu again. (#3236, thanks @brixtonpham)
+
+- **One read of the whole Hermes Kanban board, for omher and every OMH surface.** `omh hermes kanban [--board <slug>]`
+  prints every task on the current board as `omh_kanban_board/v1` JSON: Hermes' own status word, OMH's lane and
+  evidence words (`reported done` until Hermes' own exact-head PR acceptance says success, then `verified`; `not run`
+  for a task that never ran), assignee, parent and child ids, times, the block reason and where it came from (the
+  latest `blocked` event, else the failure Hermes recorded), the PR completion contract with its CI word, and the
+  linked worker's model and tokens. It reuses `kanban_board_reader` (one SQL path with the HUD and
+  `omh coding status`), opens the databases read-only, caps at 500 tasks and 1 MB, and says `no_board` or
+  `needs_hermes` (with the minimum Hermes) instead of failing. omher reads it through one more fixed `OMH_READS` entry
+  (`bots.kanban_board`, BOUNDARY rule 77) with a typed client (`groupForBot`, `countsByStatus`); a parity test holds
+  the TUI, `omh coding status` and omher to the same words. `omh_agent_board` now asks a durable create with no
+  `completion_contract` or `Done means:` line to say what done looks like, and the skill asks every block to name what
+  will unblock it. (`src/maintenance/kanban_board.py`, `apps/omher/src/lib/kanbanBoard.ts`)
 
 - **omher 1.2.3.** Use omher with a Hermes on your server and nothing installed here, `/goal` that runs, a model
   picker that reads names, pictures that reach the bot, and a sidebar you can widen.

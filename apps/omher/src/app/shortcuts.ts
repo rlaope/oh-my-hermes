@@ -138,6 +138,7 @@ export function useShortcuts(): void {
       toggleTerminal();
     };
     const onKey = (e: KeyboardEvent) => {
+      if (!composing(e) && (isMac() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey) && e.shiftKey && !e.altKey && isLetter(e, "n")) return void (e.preventDefault(), window.dispatchEvent(new Event("omher:new-bot"))); // ⌘⇧N / Ctrl+Shift+N: New bot (Sidebar's +)
       const hit = shortcutFor(e, isMac());
       if (!hit || hit.kind === "terminal") return;
       if (!SESSIONS_ENTRY && (hit.kind === "new-session" || hit.kind === "session")) return;

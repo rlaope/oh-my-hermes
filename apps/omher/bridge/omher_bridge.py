@@ -1196,6 +1196,7 @@ def read_bot_facts(profile_dir: Path) -> dict:
     import sqlite3
     places: dict[str, int] = {}
     first = last = None
+    total = 0
     db = profile_dir / "state.db"
     if db.is_file():
         try:
@@ -1205,6 +1206,7 @@ def read_bot_facts(profile_dir: Path) -> dict:
                         "SELECT source, COUNT(*), MIN(started_at), MAX(COALESCE(last_activity_at, started_at)) "
                         "FROM sessions GROUP BY source"):
                     src = str(source or "")
+                    total += int(n)
                     if src in ("subagent", "oneshot") or src in LOCAL_SOURCES:
                         continue
                     places[src] = int(n)
@@ -1217,7 +1219,7 @@ def read_bot_facts(profile_dir: Path) -> dict:
     skills_dir = profile_dir / "skills"
     skills = sum(1 for _ in skills_dir.rglob("SKILL.md")) if skills_dir.is_dir() else 0
     return {"places": dict(sorted(places.items(), key=lambda kv: -kv[1])), "first_active": first,
-            "last_active": last, "skills": skills, "routines": len(read_routines(profile_dir))}
+            "last_active": last, "skills": skills, "routines": len(read_routines(profile_dir)), "sessions": total}
 
 
 # ---------------------------------------------------------------- the bot page: persona and memory (read-only)
@@ -1382,8 +1384,9 @@ PLATFORMS_TTL = 30.0
 PLATFORMS_TTL_MISS = 120.0
 # The read-only `omh` JSON commands the bridge may run, each a fixed argv after `omh --hermes-home <Hermes root>`.
 # This table is the whole list: an entry needs a boundary rule of its own (`platforms`: rule 43; `bot_templates`:
-# rule 44).
-OMH_READS = {"platforms": ("hermes", "platforms"), "bot_templates": ("profile", "bot-templates", "--json")}
+# rule 44; `kanban_board`: rule 77).
+OMH_READS = {"platforms": ("hermes", "platforms"), "bot_templates": ("profile", "bot-templates", "--json"),
+             "kanban_board": ("hermes", "kanban")}
 OMH_READ_TIMEOUT = 20.0  # a read still running then is stopped (`_stop_run`)
 OMH_READ_OUTPUT_MAX = 1 << 20  # what it prints, at most; a longer answer is refused, not cut
 PLATFORMS_SCHEMA = "omh_bot_platforms/v1"
@@ -3498,16 +3501,23 @@ def run_hermes_mcp(hermes: str, bot: str, verb: str, name: str, home: Path, time
     return _run_hermes_argv(mcp_argv(hermes, bot, verb, name), home, timeout)
 
 
-def run_hermes_profile_create(hermes: str, name: str, home: Path, timeout: float) -> tuple[int | None, str]:
-    """Rule 44: one `hermes -p default profile create <name> --no-alias` (profile_create_argv) through `_run_hermes_argv`."""
-    return _run_hermes_argv(profile_create_argv(hermes, name), home, timeout)
+def run_hermes_profile_create(hermes: str, name: str, home: Path, timeout: float, description: str | None = None,
+                              isolated_auth: bool = False) -> tuple[int | None, str]:
+    """Rule 44: one `hermes -p default profile create <name> --no-alias [--isolated-auth] [--description <text>]`
+    (profile_create_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(profile_create_argv(hermes, name, description, isolated_auth), home, timeout)
+
+
+def run_hermes_profile_delete(hermes: str, name: str, home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 76: one `hermes -p default profile delete -y <name>` (profile_delete_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(profile_delete_argv(hermes, name), home, timeout)
 
 
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
-    run_hermes_computer and run_hermes_fallback call it, each with its own checked argv (mcp_argv, profile_create_argv,
-    computer_argv, fallback_argv). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_profile_delete, run_hermes_computer and run_hermes_fallback call it, each with its own checked argv
+    (mcp_argv, profile_create_argv, profile_delete_argv, computer_argv, fallback_argv). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -3707,7 +3717,8 @@ def kanban_show(out: str) -> dict:
 
 
 # ---------------------------------------------------------------- new bots (Add bot › Create, BOUNDARY rule 44)
-# A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`: `-p default` so the new profile
+# A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`, with only `--isolated-auth` and
+# `--description <the checked role line>` optional: `-p default` so the new profile
 # copies the main profile's keys and model (Hermes' own default for a new profile) whatever Hermes' sticky
 # `active_profile` names.
 # The name follows Hermes' own rule (hermes_cli/profiles.py `validate_profile_name`: `PROFILE_ID_RE` from
@@ -3721,13 +3732,52 @@ OMH_PROFILES = frozenset({"omh-tui"})
 PROFILE_CREATE_TIMEOUT = 330.0
 
 
-def profile_create_argv(hermes: str, name: str) -> list[str]:
-    """`hermes -p default profile create <name> --no-alias`: the name is checked here as one argv element; nothing else
-    varies. `--no-alias` (hermes_cli/subcommands/profile.py) keeps Hermes from writing a `~/.local/bin/<name>` wrapper,
-    so the press writes nothing outside Hermes' home; `hermes profile alias <name>` adds one later."""
+# The role line the person typed for the new bot (Add bot › New bot), passed as Hermes' own `--description`: one
+# line, at most 200 characters, no control character, and never starting with `-` (so it can never read as a flag).
+PROFILE_DESCRIPTION_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def profile_description(text: object) -> str | None:
+    """The `--description` value for *text*: None for no text (absent, null or only spaces), else the one line Hermes
+    gets, trimmed. Raises ValueError for anything else: not text, a control character or line break, more than
+    PROFILE_DESCRIPTION_MAX characters, or a first character `-`."""
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        raise ValueError("description must be text")
+    if _CONTROL.search(text):
+        raise ValueError("description must be one line with no control characters")
+    line = text.strip()
+    if not line:
+        return None
+    if len(line) > PROFILE_DESCRIPTION_MAX:
+        raise ValueError(f"description is too long ({len(line)} characters, max {PROFILE_DESCRIPTION_MAX})")
+    if line.startswith("-"):
+        raise ValueError("description cannot start with '-'")
+    return line
+
+
+def profile_create_argv(hermes: str, name: str, description: str | None = None, isolated_auth: bool = False) -> list[str]:
+    """`hermes -p default profile create <name> --no-alias [--isolated-auth] [--description <text>]`: the name is checked
+    here as one argv element, the description (profile_description) as one more after its flag; nothing else varies.
+    `--no-alias` (hermes_cli/subcommands/profile.py) keeps Hermes from writing a `~/.local/bin/<name>` wrapper, so the
+    press writes nothing outside Hermes' home; `hermes profile alias <name>` adds one later. `--isolated-auth` copies the
+    default profile's logins once instead of sharing them. Never a clone flag: `--clone-channels` would put two
+    profiles on one messaging bot token."""
     if not isinstance(name, str) or not PROFILE_ID.fullmatch(name) or name in PROFILE_RESERVED or name in OMH_PROFILES:
         raise ValueError(f"not a new profile name Hermes accepts: {name!r}")
-    return [hermes, "-p", "default", "profile", "create", name, "--no-alias"]
+    if not isinstance(isolated_auth, bool):
+        raise ValueError("isolated_auth must be true or false")
+    line = profile_description(description)
+    if line != description:
+        raise ValueError("description must already be the checked line")
+    argv = [hermes, "-p", "default", "profile", "create", name, "--no-alias"]
+    if isolated_auth:
+        argv.append("--isolated-auth")
+    if line is not None:
+        argv += ["--description", line]
+    return argv
 
 
 def new_profile_refusal(home: Path, name: object) -> tuple[str, str] | None:
@@ -3790,6 +3840,29 @@ def new_profile_made(home: Path, name: str) -> bool:
         return False
 
 
+# ---------------------------------------------------------------- deleting a bot (Delete bot, BOUNDARY rule 76)
+# The only delete omher can do: on the person's typed confirmation, one fixed argv, `hermes -p default profile delete
+# -y <name>`, run by the same runner as rule 44's create and stopped after 60 seconds. Hermes' own delete stops that
+# profile's gateway service, removes its wrapper and its folder (no archive, no undo); omher removes no file itself.
+# The name comes from the bridge's own bot list and is checked against Hermes' profile id rule as one argument, so it
+# never reads as a flag; `default` and the names Hermes keeps are refused, as Hermes refuses them.
+PROFILE_DELETE_TIMEOUT = 60.0
+
+
+def profile_delete_argv(hermes: str, name: str) -> list[str]:
+    """`hermes -p default profile delete -y <name>`: the name checked here as one argv element; nothing else varies.
+    `-y` skips Hermes' own typed confirmation, which the person already gave on the page (and the bridge checked)."""
+    if not isinstance(name, str) or not PROFILE_ID.fullmatch(name) or name in PROFILE_RESERVED:
+        raise ValueError(f"not a profile omher can delete: {name!r}")
+    return [hermes, "-p", "default", "profile", "delete", "-y", name]
+
+
+def profile_deleted(home: Path, name: str, code: int | None, output: str) -> bool:
+    """Whether Hermes finished the delete: it exited 0, printed its own `Profile '<name>' deleted.` line, and nothing
+    of that name is left under `profiles/`."""
+    return code == 0 and f"Profile '{name}' deleted." in (output or "") and not os.path.lexists(home / "profiles" / name)
+
+
 # ---------------------------------------------------------------- bot templates (OMH's catalog, BOUNDARY rule 44)
 # The Add bot gallery lists OMH's bot templates through rule 43's runner, one more OMH_READS entry
 # (`omh --hermes-home <root> profile bot-templates --json`, `bot_template_catalog/v1`). omher keeps only what the gallery
@@ -3833,6 +3906,113 @@ def bot_template_rows(out: str | None) -> list[dict] | None:
             or not isinstance(payload.get("templates"), list):
         return None
     return [row for t in payload["templates"][:TEMPLATES_MAX] if (row := _template_row(t))]
+
+
+# ---------------------------------------------------------------- the Kanban board (OMH's whole-board read, rule 77)
+# One more OMH_READS entry under rule 43's runner: `omh --hermes-home <root> hermes kanban` (`omh_kanban_board/v1`),
+# the current board's every task. omher keeps only the fields below, each checked and clipped, never logs or stores
+# them, and runs nothing from them: no Hermes kanban command, no board write.
+KANBAN_BOARD_SCHEMA = "omh_kanban_board/v1"
+KANBAN_STATES = frozenset({"ok", "no_board", "needs_hermes", "unreadable", "refused"})
+KANBAN_BOARD_STATUSES = ("triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done", "archived")
+KANBAN_LANES = frozenset({"queued", "running", "stale", "blocked", "done"})
+# OMH's evidence words (`omh.evidence.labels`); a row with any other word is read as `not run`.
+KANBAN_EVIDENCE = frozenset({"not run", "running", "reported done", "verified", "failed", "blocked", "cancelled"})
+KANBAN_PRESENCE = frozenset({"observed", "not_observed", "unknown"})
+KANBAN_BOARD_TASK_ID = re.compile(r"[A-Za-z0-9_-]{1,40}")
+KANBAN_WORD = re.compile(r"[a-z][a-z0-9_]{0,39}")
+KANBAN_REPO = re.compile(r"[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}")
+KANBAN_PR_URL = re.compile(r"https://github\.com/[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}/pull/[1-9][0-9]{0,8}")
+KANBAN_TASKS_MAX = 500
+KANBAN_TEXT_MAX = {"title": 160, "block_reason": 300}
+
+
+def _kanban_int(v) -> int | None:
+    return v if isinstance(v, int) and not isinstance(v, bool) and 0 <= v < 1 << 53 else None
+
+
+def _kanban_contract(c) -> dict | None:
+    if not isinstance(c, dict):
+        return None
+    url = c.get("pr_url") if isinstance(c.get("pr_url"), str) and KANBAN_PR_URL.fullmatch(c["pr_url"]) else ""
+    kind = c.get("kind") if c.get("kind") in ("local", "repo", "pr", "unknown") else "unknown"
+    return {
+        "kind": "pr" if url else ("unknown" if kind == "pr" else kind),
+        "repo": c["repo"] if isinstance(c.get("repo"), str) and KANBAN_REPO.fullmatch(c["repo"]) else "",
+        "pr_url": url,
+        "pr_number": _kanban_int(c.get("pr_number")) if url else None,
+        "ci": c["ci"] if isinstance(c.get("ci"), str) and KANBAN_WORD.fullmatch(c["ci"]) else "",
+    }
+
+
+def _kanban_worker(w) -> dict | None:
+    if not isinstance(w, dict):
+        return None
+    out = {"model": _platform_text(w.get("model"), 80), "effort": _platform_text(w.get("effort"), 20),
+           **{k: _kanban_int(w.get(k)) or 0 for k in ("tokens", "turns", "tools")}}
+    cost = w.get("cost_usd")
+    if isinstance(cost, (int, float)) and not isinstance(cost, bool) and 0 <= cost < 1e6:
+        out["cost_usd"] = float(cost)
+    return out
+
+
+def _kanban_task(t) -> dict | None:
+    """One task as the board shows it, or None for a row that is not one."""
+    if not isinstance(t, dict) or not isinstance(t.get("id"), str) or not KANBAN_BOARD_TASK_ID.fullmatch(t["id"]):
+        return None
+    ids = lambda v: [i for i in v if isinstance(i, str) and KANBAN_BOARD_TASK_ID.fullmatch(i)][:64] \
+        if isinstance(v, list) else []  # noqa: E731
+    word = lambda v: v if isinstance(v, str) and KANBAN_WORD.fullmatch(v) else ""  # noqa: E731
+    assignee = t.get("assignee")
+    row = {
+        "id": t["id"],
+        "title": _platform_text(t.get("title"), KANBAN_TEXT_MAX["title"]),
+        "status": t["status"] if t.get("status") in KANBAN_BOARD_STATUSES else "unknown",
+        "lane": t["lane"] if t.get("lane") in KANBAN_LANES else "queued",
+        "evidence": t["evidence"] if t.get("evidence") in KANBAN_EVIDENCE else "not run",
+        # a bot is matched by its profile name, so only a name a profile can have is kept
+        "assignee": assignee if isinstance(assignee, str) and PROFILE_ID.fullmatch(assignee) else "",
+        "parents": ids(t.get("parents")), "children": ids(t.get("children")),
+        **{k: _kanban_int(t.get(k)) for k in ("created_at", "updated_at", "started_at", "completed_at")},
+        "runs": _kanban_int(t.get("runs")) or 0,
+        "retry_pending": t.get("retry_pending") is True,
+        "contract": _kanban_contract(t.get("contract")),
+        "worker": _kanban_worker(t.get("worker")),
+    }
+    if isinstance(t.get("block_reason"), str):
+        row["block_reason"] = _platform_text(t["block_reason"], KANBAN_TEXT_MAX["block_reason"])
+        row["block_reason_source"] = word(t.get("block_reason_source"))
+        row["block_kind"] = word(t.get("block_kind"))
+    return row
+
+
+def kanban_board_rows(out: str | None) -> dict | None:
+    """`omh hermes kanban`'s answer, kept field by field, or None when it is not that answer (no answer, an `omh` from
+    before the board read, anything else)."""
+    if not out or len(out) > OMH_READ_OUTPUT_MAX:
+        return None
+    try:
+        data = json.loads(out)
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or data.get("schema_version") != KANBAN_BOARD_SCHEMA \
+            or data.get("state") not in KANBAN_STATES or not isinstance(data.get("tasks"), list):
+        return None
+    tasks = [row for t in data["tasks"][:KANBAN_TASKS_MAX] if (row := _kanban_task(t))]
+    boards = data.get("boards") if isinstance(data.get("boards"), list) else []
+    board = data.get("board")
+    return {
+        "state": data["state"],
+        "board": board if isinstance(board, str) and PROFILE_ID.fullmatch(board) else "",
+        "boards": [b for b in boards if isinstance(b, str) and PROFILE_ID.fullmatch(b)][:64],
+        "hermes_version_ok": data.get("hermes_version_ok") is not False,
+        "min": data["min"] if isinstance(data.get("min"), str) and re.fullmatch(r"\d{1,3}\.\d{1,3}\.\d{1,3}",
+                                                                                data["min"]) else "",
+        "dispatcher_presence": data["dispatcher_presence"] if data.get("dispatcher_presence") in KANBAN_PRESENCE
+        else "unknown",
+        "selection_capped": data.get("selection_capped") is True,
+        "tasks": tasks,
+    }
 
 
 class PrStates:
@@ -4400,6 +4580,87 @@ STT_ONLINE = frozenset({"groq", "openai", "mistral", "xai", "elevenlabs", "deepi
 TTS_LOCAL = frozenset({"neutts", "kittentts", "piper"})
 TTS_ONLINE = frozenset({"elevenlabs", "openai", "deepinfra", "minimax", "xai", "mistral", "gemini", "nous"})
 VOICE_PROVIDER = re.compile(r"[a-z0-9][a-z0-9_.-]{0,40}")
+
+
+# ---------------------------------------------------------------- where a bot replies (BOUNDARY rule 75)
+# The bot page's "Where to reply": the Hermes multiplex routes (`gateway.profile_routes` of the default profile's
+# config.yaml, Hermes' gateway/profile_routing.py) that send a shared Slack or Discord app's chats to this bot. The apps
+# such a route can go through are the page's own reading of rule 43's platform states; no `.env` is opened.
+# Read-only: Hermes 0.23.5 has no command that adds or removes one route (`hermes config set gateway.profile_routes
+# <list>` replaces the whole list with no compare-and-swap, and nothing reads back which routes the running gateway
+# applies), so omher writes no route.
+
+ROUTE_PLATFORMS = ("slack", "discord")
+ROUTES_MAX = 256          # routes read from the list
+ROUTE_ID = re.compile(r"[A-Za-z0-9._:-]{1,64}")
+ROUTE_NAME_MAX = 80
+
+
+def _route_id(value) -> str | None:
+    """A route discriminator as Hermes matches it (`_coerce_route_id`: an int is its text); None when absent or not an
+    id omher shows."""
+    if isinstance(value, bool) or value is None:
+        return None
+    if isinstance(value, int):
+        value = str(value)
+    return value if isinstance(value, str) and ROUTE_ID.fullmatch(value) else None
+
+
+def _route_owner(value) -> str:
+    """The profile whose app receives the route's messages (`bot_profile`, Hermes' `_bot_profile_key`): `default` when
+    absent or blank."""
+    v = value.strip() if isinstance(value, str) else ""
+    return v if v and v != "default" and PROFILE_ID.fullmatch(v) else "default"
+
+
+def profile_routes(root: Path) -> dict:
+    """The default profile's `gateway.profile_routes` (top-level `profile_routes` wins, as Hermes' config bridge reads
+    it), each route as {name, platform, profile, owner, guild, chat, thread, user, enabled} and nothing else; only
+    routes to a profile id Hermes accepts. `state`: `ok`, `unreadable` (the config does not parse) or `off` when
+    `multiplex_profiles` is false (routes apply only under multiplexing). Parsed fresh by the loader `_load_yaml` uses,
+    read-only."""
+    path = Path(root) / "config.yaml"
+    try:
+        cfg = _yaml_safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    except Exception:  # noqa: BLE001 - ruamel and PyYAML raise their own error classes
+        return {"state": "unreadable", "routes": []}
+    cfg = cfg if isinstance(cfg, dict) else {}
+    gw = cfg.get("gateway") if isinstance(cfg.get("gateway"), dict) else {}
+    raw = cfg["profile_routes"] if "profile_routes" in cfg else gw.get("profile_routes")
+    mux = cfg["multiplex_profiles"] if "multiplex_profiles" in cfg else gw.get("multiplex_profiles", True)
+    routes = []
+    for e in (raw if isinstance(raw, list) else [])[:ROUTES_MAX]:
+        if not isinstance(e, dict):
+            continue
+        platform, profile = e.get("platform"), e.get("profile")
+        if not isinstance(platform, str) or not isinstance(profile, str):
+            continue
+        profile = profile.strip().lower()
+        if not PROFILE_ID.fullmatch(profile):
+            continue
+        name = e.get("name")
+        routes.append({
+            "name": _platform_text(name, ROUTE_NAME_MAX) if isinstance(name, str) else "",
+            "platform": platform.strip().lower()[:32], "profile": profile, "owner": _route_owner(e.get("bot_profile")),
+            "guild": _route_id(e.get("guild_id")), "chat": _route_id(e.get("chat_id")),
+            "thread": _route_id(e.get("thread_id")), "user": _route_id(e.get("user_id")),
+            "enabled": e.get("enabled", True) is not False,
+        })
+    return {"state": "ok" if mux is not False and mux != "false" else "off", "routes": routes}
+
+
+def bot_routes(root: Path, bot: str) -> dict:
+    """`bots.routes` for one bot: the routes that send to it (with, per route, the other bots the same place also
+    routes to) and whether the list could be read. Every name is from the bridge's own list."""
+    read = profile_routes(root)
+    mine = [r for r in read["routes"] if r["profile"] == bot and r["platform"] in ROUTE_PLATFORMS]
+    def place(r):
+        return (r["platform"], r["owner"], r["guild"], r["chat"], r["thread"], r["user"])
+    rows = []
+    for r in mine:
+        also = sorted({o["profile"] for o in read["routes"] if o["profile"] != bot and o["enabled"] and place(o) == place(r)})
+        rows.append({**r, "also": also})
+    return {"state": read["state"], "routes": rows, "writes": False}
 
 
 class VoiceError(Exception):
@@ -8870,6 +9131,10 @@ PEER_REFUSED = {
     "kanban.show": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
     "kanban.comment": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
     "kanban.unblock": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
+    # rule 76: a bot is deleted only on the computer it runs on
+    "bots.delete": "omher deletes a bot only on the computer it runs on. Delete it on {label} itself.",
+    # rule 75: routes live in the config of the computer whose gateway serves the bot
+    "bots.routes": "Where a bot replies is set on the computer it runs on; {label}'s bots run on another one.",
 }
 
 
@@ -9619,6 +9884,8 @@ class Bridge:
             "bots.set_avatar": self.op_bots_set_avatar, "bots.info": self.op_bots_info,
             "bots.page": self.op_bots_page, "bots.platforms": self.op_bots_platforms,
             "bots.templates": self.op_bots_templates, "bots.create": self.op_bots_create,
+            "bots.delete": self.op_bots_delete,
+            "bots.kanban_board": self.op_bots_kanban_board, "bots.routes": self.op_bots_routes,
             "skills.list": self.op_skills_list, "commands.list": self.op_commands_list, "links.places": self.op_links_places, "tasks.linear": self.op_tasks_linear,
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
@@ -9663,6 +9930,7 @@ class Bridge:
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[str, str] = {}  # models.options: provider slug -> fallback_provider_id, clipped
         self._creating = False                  # a `hermes profile create` (rule 44) runs now
+        self._deleting: set[str] = set()        # bots whose `hermes profile delete` (rule 76) runs now
         self._refused: dict[str, float] = {}     # bot -> when Hermes last refused its restart (live work)
         self._reattaching: set[str] = set()     # bots that omher's own restart attaches again (`_reattach`)
         self._recovering: set[str] = set()      # bots a `_recover` looks for
@@ -11722,8 +11990,9 @@ class Bridge:
             self._reattaching.difference_update(names)
 
     async def op_bots_info(self, p) -> dict:
+        """The bot page's facts, plus its role line: `description` from its `profile.yaml`, read-only (as bots.list)."""
         bot = self._bot(p.get("bot"))
-        return await asyncio.to_thread(read_bot_facts, bot["path"])
+        return {**await asyncio.to_thread(read_bot_facts, bot["path"]), "description": bot["description"]}
 
     async def op_bots_page(self, p) -> dict:
         """The bot page's persona and memory: files of the bot's own profile, read-only (rule 42). For a bot on
@@ -11751,11 +12020,36 @@ class Bridge:
         rows = bot_template_rows(await asyncio.to_thread(run_omh_read, omh, self.home, "bot_templates"))
         return {"omh": "ok", "templates": rows} if rows is not None else {"omh": "unavailable", "templates": []}
 
+    async def op_bots_kanban_board(self, p) -> dict:
+        """The current Hermes Kanban board, every task: OMH's whole-board read through rule 43's runner, its
+        `kanban_board` read (rule 77). Takes nothing from the page. `missing` when no `omh` is on this computer,
+        `unavailable` when it gave no board answer (an `omh` from before the board read, an error, a timeout); the
+        board's own state (`no_board`, `needs_hermes`, ...) is under `board`."""
+        omh = omh_path()
+        if not omh:
+            return {"omh": "missing", "board": None}
+        board = kanban_board_rows(await asyncio.to_thread(run_omh_read, omh, self.home, "kanban_board"))
+        return {"omh": "ok", "board": board} if board is not None else {"omh": "unavailable", "board": None}
+
+    async def op_bots_routes(self, p) -> dict:
+        """Where to reply (rule 75): the Slack and Discord routes of the host gateway that send to this bot; read-only,
+        nothing from the page but the bot's name."""
+        bot = self._profile_bot(p)
+        return await asyncio.to_thread(bot_routes, self.home, bot["name"])
+
     async def op_bots_create(self, p) -> dict:
-        """Add bot › Create: one `hermes -p default profile create <name> --no-alias` on this computer (rule 44). The name is
-        checked against Hermes' rule and the disk first; the outcome is the folder Hermes made, and a failure shows
-        Hermes' own words. omher writes nothing in the new profile."""
+        """Add bot › Create: one `hermes -p default profile create <name> --no-alias [--isolated-auth] [--description
+        <text>]` on this computer (rule 44). The name is checked against Hermes' rule and the disk first, the role line
+        and the login choice before anything runs; the outcome is the folder Hermes made, and a failure shows Hermes' own
+        words. omher writes nothing in the new profile."""
         name = p.get("name")
+        try:
+            description = profile_description(p.get("description"))
+        except ValueError as e:
+            raise BridgeError("bad_request", str(e))
+        isolated_auth = p.get("isolated_auth", False)
+        if not isinstance(isolated_auth, bool):
+            raise BridgeError("bad_request", "isolated_auth must be true or false")
         refusal = await asyncio.to_thread(new_profile_refusal, self.home, name)
         if refusal:
             raise BridgeError(*refusal)
@@ -11766,7 +12060,8 @@ class Bridge:
             return {"outcome": "failed", "reason": "no_hermes", "line": "Hermes is not on this computer."}
         self._creating = True
         try:
-            code, output = await asyncio.to_thread(run_hermes_profile_create, hermes, name, self.home, PROFILE_CREATE_TIMEOUT)
+            code, output = await asyncio.to_thread(run_hermes_profile_create, hermes, name, self.home, PROFILE_CREATE_TIMEOUT,
+                                                     description, isolated_auth)
         finally:
             self._creating = False
         if await asyncio.to_thread(new_profile_confirmed, self.home, name, code, output):
@@ -11789,6 +12084,48 @@ class Bridge:
             return {"outcome": "unconfirmed", "reason": "left" if leftovers else "running", "leftovers": leftovers,
                     "said": said or "", "line": line}
         return {"outcome": "failed", "reason": "hermes" if said else "exit", "code": code, "line": said or f"Hermes exited with code {code}."}
+
+    async def op_bots_delete(self, p) -> dict:
+        """Delete bot: one `hermes -p default profile delete -y <name>` on this computer (rule 76), only for the name the
+        person typed (`confirm`, exactly the profile id). The bot comes from the bridge's own list; `default`, a name
+        Hermes keeps, a bot whose own gateway runs (Hermes' own check) and a bot omher is running a turn for are refused
+        before anything runs. The outcome is read from the folder Hermes removed; a failure shows Hermes' own words."""
+        name, confirm = p.get("bot"), p.get("confirm")
+        if not isinstance(name, str) or not PROFILE_ID.fullmatch(name):
+            raise BridgeError("bad_request", "bot must be a profile id Hermes accepts")
+        bot = self._bot(name)
+        if bot["is_default"] or name in PROFILE_RESERVED:
+            raise BridgeError("bad_request", f"{name} is Hermes' main profile; omher never deletes it.")
+        if not isinstance(confirm, str) or confirm != name:
+            raise BridgeError("bad_request", "Type the bot's name exactly to delete it.")
+        if name in self._deleting:
+            raise BridgeError("busy", f"{bot['display_name']} is already being deleted")
+        if await asyncio.to_thread(_hermes_gateway_pid, bot["path"]) is not None:
+            raise BridgeError("gateway_running", f"{bot['display_name']}'s own gateway is running. Stop it first "
+                              f"with `hermes -p {name} gateway stop`, then delete it.")
+        conn = self.conns.get(name)
+        if conn is not None and (conn.in_turn or any(f.in_turn for f in conn.folders.values())):
+            raise BridgeError("busy", f"{bot['display_name']} is working on something. Stop it first, then delete it.")
+        hermes = hermes_path()
+        if not hermes:
+            return {"outcome": "failed", "reason": "no_hermes", "line": "Hermes is not on this computer."}
+        self._deleting.add(name)
+        try:
+            code, output = await asyncio.to_thread(run_hermes_profile_delete, hermes, name, self.home, PROFILE_DELETE_TIMEOUT)
+        finally:
+            self._deleting.discard(name)
+        if await asyncio.to_thread(profile_deleted, self.home, name, code, output):
+            conn = self.conns.pop(name, None)
+            if conn is not None:
+                await self._drop(conn, emit=False)
+            self._recovering.discard(name)
+            await self.emit("bots.update", name)
+            return {"outcome": "ok", "bot": name}
+        said = hermes_said(output)
+        if code is None:
+            return {"outcome": "failed", "reason": "stopped", "line": said or "Hermes did not finish within 60 seconds."}
+        return {"outcome": "failed", "reason": "hermes" if said else "exit", "code": code,
+                "line": said or f"Hermes exited with code {code}."}
 
     async def op_tasks_linear(self, p) -> dict:
         """Tasks › Linear: whether the bot has a Linear MCP server in its config (rule 33). Hermes' gateway offers no

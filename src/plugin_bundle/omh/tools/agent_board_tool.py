@@ -29,6 +29,37 @@ else:
 _PREPARE_ONLY_FIELDS = ("coordination", "operation", "board", "profile", "arguments")
 PREPARE_REQUIRED_FIELDS = ("action", "request_id", *_PREPARE_ONLY_FIELDS)
 
+# A durable task says what finished looks like, so the board's `done` can be
+# checked rather than taken on the worker's word: Hermes' own
+# `completion_contract` (`OWNER/REPO` or a PR URL, `local-only` for work with
+# no PR) or a `Done means:` line in its body. A create without either is still
+# prepared; the caller is only asked for one.
+DONE_MEANS_SAY = (
+    "Before this task starts, say what done looks like in a way someone can check: "
+    "a PR with green CI (set completion_contract to OWNER/REPO), or a 'Done means:' line in its body. "
+    "If it ever gets stuck, say what will unblock it, like 'CI on #N', 'usage limit resets at 18:00' or 'your answer'."
+)
+_DONE_MEANS_MARKERS = ("done means", "done when")
+
+
+def _states_done(arguments: object) -> bool:
+    """True when a create's arguments carry a completion contract or a Done means line."""
+    if not isinstance(arguments, Mapping):
+        return False
+    contract = arguments.get("completion_contract")
+    if isinstance(contract, str) and contract.strip():
+        return True
+    body = arguments.get("body")
+    return isinstance(body, str) and any(marker in body.lower() for marker in _DONE_MEANS_MARKERS)
+
+
+def _create_say(prepared: Mapping[str, object], arguments: object) -> str | None:
+    """`board_say` for the role, followed by the Done means ask when a prepared create has neither."""
+    role = board_say(prepared)
+    if prepared.get("state") != "prepared" or prepared.get("operation") != "create" or _states_done(arguments):
+        return role
+    return f"{role} {DONE_MEANS_SAY}" if role else DONE_MEANS_SAY
+
 OMH_AGENT_BOARD_SCHEMA = {
     "name": "omh_agent_board",
     "description": "Prepare a durable native Kanban action or inspect its metadata-only receipt. Preparation is not authorization or execution; invoke the returned native tool through Hermes' normal tool loop. A durable create may state lane_role (builder, verifier, reviewer, docs or qa): OMH fills that lane's skills and workspace_kind from the role, refuses a verifier or reviewer that declares no parents, and removes the role before the native action. Bounded child research uses delegation instead. prepare needs coordination, operation, board, profile and arguments; status takes only request_id. No uploads, downloads, dispatch or JSON grants. Relay any `say` field to the user once, in their language and your own words.",
@@ -92,7 +123,8 @@ def omh_agent_board_handler(args: Mapping[str, object], **kwargs: object) -> str
             return _unavailable("invalid_prepare_input", fields=missing)
         schemas, hooks = host_capabilities()
         prepared = bridge.prepare(args, host=identity, schemas=schemas, hooks=hooks)
-        return json.dumps(with_say(dict(prepared), board_say(prepared)), ensure_ascii=False, sort_keys=True)
+        return json.dumps(with_say(dict(prepared), _create_say(prepared, args.get("arguments"))),
+                          ensure_ascii=False, sort_keys=True)
     except BoardCoreUnavailable:
         # The module imported, but this host cannot import the engine behind
         # it; that is a missing component, not an invalid request.

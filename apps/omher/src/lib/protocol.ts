@@ -2,6 +2,7 @@
 // The UI only ever talks to the bridge (real: Python, mock: e2e/mock-bridge.mjs).
 
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
+import type { KanbanBoardRead } from "./kanbanBoard";
 
 export type BotStatus = "online" | "offline" | "starting";
 
@@ -60,6 +61,19 @@ export interface BotInfo {
   last_active: number | null;
   skills: number;
   routines: number;
+  /** Its role line, `profile.yaml` `description` (an older bridge sends none). */
+  description?: string;
+  /** Every session in its `state.db`, local ones included (Delete bot says what goes; an older bridge sends none). */
+  sessions?: number;
+}
+
+/** Delete bot (BOUNDARY rule 76): Hermes' own `hermes -p default profile delete -y <name>`; `line` is Hermes' words. */
+export interface BotDelete {
+  outcome: "ok" | "failed";
+  bot?: string;
+  reason?: "no_hermes" | "stopped" | "hermes" | "exit";
+  code?: number | null;
+  line?: string;
 }
 
 /** How the bridge found one file of the bot's profile for its page: read (`ok`), absent, larger than it reads
@@ -383,6 +397,30 @@ export interface AppSkill {
 }
 /** What one `hermes -p <bot> mcp install|login|remove <name>` came to, read back from the bot's files; a run that did
  *  not work carries Hermes' own words (`line`). */
+/** One Hermes multiplex route that sends a shared app's chats to a bot (Hermes' gateway/profile_routing.py): the
+ *  platform, the profile whose app receives them (`owner`, `default` when the route names none) and the place, each id
+ *  as Hermes matches it, null when the route leaves it out; `also` names the other bots the same place routes to. */
+export interface BotRoute {
+  name: string;
+  platform: string;
+  profile: string;
+  owner: string;
+  guild: string | null;
+  chat: string | null;
+  thread: string | null;
+  user: string | null;
+  enabled: boolean;
+  also: string[];
+}
+
+/** `bots.routes`: `ok`, `off` when the host does not multiplex (routes do not apply), `unreadable` when its config
+ *  does not parse. `writes` is false: this Hermes gives omher no safe way to change a route. */
+export interface BotRoutes {
+  state: "ok" | "off" | "unreadable";
+  routes: BotRoute[];
+  writes: false;
+}
+
 /** One of OMH's bot templates as Add bot's gallery shows it (`bots.templates`, from `omh profile bot-templates`). */
 export interface BotTemplate {
   id: string;
@@ -774,9 +812,18 @@ export interface OpMap {
   "bots.platforms": { params: { fresh?: boolean }; result: PlatformsRead };
   /** OMH's bot templates for Add bot's gallery: rule 43's `omh` runner, its `bot_templates` read (BOUNDARY rule 44). */
   "bots.templates": { params: Record<string, never>; result: BotTemplates };
-  /** Add bot › Create: Hermes' own `hermes -p default profile create <name> --no-alias` on this computer
-   *  (BOUNDARY rule 44). */
-  "bots.create": { params: { name: string }; result: BotCreate };
+  /** Add bot › Create: Hermes' own `hermes -p default profile create <name> --no-alias [--isolated-auth]
+   *  [--description <role>]` on this computer (BOUNDARY rule 44). */
+  "bots.create": { params: { name: string; description?: string; isolated_auth?: boolean }; result: BotCreate };
+  /** Delete bot: Hermes' own `hermes -p default profile delete -y <name>` on this computer, only with `confirm` the
+   *  name the person typed (BOUNDARY rule 76). */
+  "bots.delete": { params: { bot: string; confirm: string }; result: BotDelete };
+  /** The Hermes Kanban board, every task: OMH's read-only `omh hermes kanban` through rule 43's runner (BOUNDARY
+   *  rule 77). Takes nothing from the page. */
+  "bots.kanban_board": { params: Record<string, never>; result: KanbanBoardRead };
+  /** Where to reply: the host gateway's Slack and Discord routes (`gateway.profile_routes`) that send to this bot,
+   *  read-only (BOUNDARY rule 75). */
+  "bots.routes": { params: { bot: string }; result: BotRoutes };
   /** The bot's skills from its profile folder (read-only), sorted by name. */
   "skills.list": { params: { bot: string }; result: { skills: Skill[] } };
   /** The slash commands Hermes answers for this bot, from Hermes' own registry (read-only). */
