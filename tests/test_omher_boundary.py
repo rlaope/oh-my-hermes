@@ -3224,6 +3224,15 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
                        ".flat_map(open_paths)", "agy_conversation_id(home, &p)", "tree.len() < TREE_MAX", ".min()"):
             self.assertIn(needle, own)
         self.assertIn("pub fn agy_conversation(_fg: u32, _home: &Path) -> Option<String> {\n    None\n}", fg)
+        # a running agy its self-update deleted: macOS's exec path only after proc_pidpath fails with ENOENT, through
+        # the same allow-list (agent_for_exe); the moved-aside name only as `agy.<digits>.old`
+        self.assertIn("let Some(n) = program_path(pid, &mut exe) else {", fg)
+        fallback = fg.split("fn program_path(pid: u32, buf: &mut [u8; 4096]) -> Option<usize> {", 2)[1].split("\n}\n", 1)[0]
+        self.assertIn("if std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT) {\n        return None;", fallback)
+        self.assertTrue(fallback.rstrip().endswith("exec_path(pid, buf)"))
+        self.assertIn('let digits = name.strip_prefix("agy.")?.strip_suffix(".old")?;', fg)
+        self.assertIn("(!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(\"agy\")", fg)
+        self.assertIn("Antigravity's self-update does with its running `agy`, macOS names none", text)
         accept = fg.split("pub fn agy_conversation_id(home: &Path, path: &Path)", 1)[1].split("\n}\n", 1)[0]
         for needle in ('home.join(".gemini").join("antigravity-cli").join("conversations")', "crate::past_chats::inside(&root, path)?",
                        "let &[name] = parts.as_slice() else { return None };", 'name.strip_suffix(".db")?',
