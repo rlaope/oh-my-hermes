@@ -7517,8 +7517,8 @@ def unwrap_steer(text: str) -> tuple[str, bool]:
 
 def _turn_answers(rows, running: bool = False) -> set[int]:
     """The index of each turn's answer: its last assistant row with text. Hermes stores the commentary it writes
-    beside its tool calls ("Now I'll run the tests") as assistant rows of their own; the live chat never shows them
-    as bubbles (the activity line stands for that work), so a reopened chat does not either: one bubble per turn.
+    beside its tool calls ("Now I'll run the tests") as assistant rows of their own. A live `message.interim` is
+    separate from these saved answers; reopening a chat does not reconstruct progress notes from those rows.
     A turn still `running` has no answer yet: its rows so far are all commentary."""
     keep: set[int] = set()
     last = None
@@ -9564,13 +9564,25 @@ class Bridge:
                     await out("session.title", title=_one_line(name, CLI_TITLE))
             elif isinstance(title, str) and title.strip() and not title.startswith(FOLDER_CHAT_PREFIX):
                 await out("session.title", title=_one_line(title, CLI_TITLE))
-        elif typ == "message.delta":
+        elif typ in ("message.delta", "message.interim"):
             text = p.get("text")
-            if isinstance(text, str) and text:
-                await self._begin_turn(conn, chat)
-                await out("delta", text=text)
+            interim = typ == "message.interim"
+            if not isinstance(text, str) or not (text.strip() if interim else text):
+                return
+            # Newer Hermes identifies the stream segment a commentary event seals. Older versions
+            # still supply the text and whether it was streamed already.
+            turn_id, segment = p.get("turn_id"), p.get("segment")
+            segment_id = (f"progress-{turn_id}-{segment}" if isinstance(turn_id, str) and turn_id
+                          and type(segment) is int and segment >= 0 else None)
+            await self._begin_turn(conn, chat)
+            if interim:
+                await out("progress", id=segment_id or f"progress-{uuid.uuid4().hex}", text=text,
+                          already_streamed=p.get("already_streamed") is True)
+            else:
+                await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
-            text = p.get("text") if isinstance(p.get("text"), str) else ""
+            raw = p.get("text")
+            text = raw if isinstance(raw, str) else ""
             turn = p.get("persisted_turn") if isinstance(p.get("persisted_turn"), dict) else {}
             mid = turn.get("final_assistant_row_id") or p.get("admission_id") or uuid.uuid4().hex
             status = p.get("status")
@@ -9582,9 +9594,14 @@ class Bridge:
             elif chat is not None and chat.kind == "thread" and text.strip():
                 chat.last = [ln for ln in text.strip().splitlines() if ln.strip()][-1]
                 chat.last_at = time.time()
-            if text.strip():
+            settles_progress = (status not in ("interrupted", "error") and
+                                (p.get("response_previewed") is True or p.get("response_reused") is True))
+            # An explicit null can mean the reply was already delivered. An empty string can
+            # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
+            if text.strip() or (settles_progress and "text" in p and raw is None):
                 watch = await self._watch_tag(conn, turn) if chat is None else None
-                await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}))
+                await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
+                          **({"settles_progress": True} if settles_progress else {}))
             if (creates or route) and str(mid) not in conn.split_done:
                 conn.split_done.add(str(mid))
                 self._spawn(self._split_effects(conn, str(mid), creates, route))

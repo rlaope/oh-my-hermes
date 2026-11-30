@@ -1059,8 +1059,10 @@ export type BridgeEvent =
       seconds?: number;
     })
   | (EventBase & { event: "skill"; name: string })
-  | (EventBase & { event: "delta"; text: string })
-  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag })
+  | (EventBase & { event: "delta"; text: string; segment_id?: string })
+  /** Public Hermes commentary; seals the live segment without ending the turn. */
+  | (EventBase & { event: "progress"; id: string; text: string; already_streamed: boolean })
+  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag; settles_progress?: boolean })
   /** A command's answer that came while a turn runs (`chat.command`): a note in the chat, not the turn's answer. */
   | (EventBase & { event: "command.output"; id: string; text: string; /** the command as typed, e.g. `/usage` */ command?: string })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */

@@ -1509,8 +1509,16 @@ class DocPins(unittest.TestCase):
         # that computer's Claude Code project folder of the same path, through a temporary name, size and sha256 checked
         # there, `ln` so nothing is overwritten, 512 MiB cap; then a rule 68 row whose tmux runs `claude --resume <id>`;
         # nothing here deleted; Settings › Terminal turns it off).
-        self.assertTrue(6 <= len(rules) <= 70, len(rules))
+        # 71: public Hermes interim text on the existing chat subscription, not reasoning or a final reply.
+        self.assertTrue(6 <= len(rules) <= 71, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
+
+    def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
+        bridge = BRIDGE.read_text(encoding="utf-8")
+        self.assertIn('await out("progress", id=segment_id or f"progress-{uuid.uuid4().hex}", text=text,', bridge)
+        thinking = bridge.split('elif typ in ("thinking.delta", "reasoning.delta"):', 1)[1].split("elif typ", 1)[0]
+        self.assertIn('await out("thinking")', thinking)
+        self.assertNotIn('p.get("text")', thinking)
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
         context = CONTEXT.read_text(encoding="utf-8")
@@ -2873,7 +2881,7 @@ class BotDraftsOnlyOpenTheCard(unittest.TestCase):
         self.assertIn('export const draftsAllowed = (chatKey: string): boolean => chatKey.startsWith("fold:") || !chatKey.includes(":");', self.draft)
         self.assertIn("draftsAllowed(chatKey) &&", self.chip)
         # the only reader is the bot bubble of a finished reply; no tool, activity, elsewhere or session view reads them
-        self.assertIn("{bot && !streaming && <AgentChips chatKey={bot} text={text} />}", self.bubble)
+        self.assertIn("{bot && !streaming && !passive && <AgentChips chatKey={bot} text={text} />}", self.bubble)
         users = sorted(p.relative_to(UI_SRC).as_posix() for p in UI_SRC.rglob("*.tsx") if "<AgentChips" in p.read_text(encoding="utf-8"))
         self.assertEqual(users, ["chat/parts/Bubble.tsx"])
         self.assertLess(self.bubble.index('if (item.kind === "user")'), self.bubble.index("<AgentChips"))

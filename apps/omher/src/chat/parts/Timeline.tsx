@@ -38,7 +38,7 @@ function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | nu
 }
 
 /** A bot bubble right above: the next bot bubble keeps the indent but not the face (one face per run). */
-const botSpoke = (it?: TimelineItem) => it?.kind === "assistant" && !it.command;
+const botSpoke = (it?: TimelineItem) => it?.kind === "progress" || (it?.kind === "assistant" && !it.command);
 
 /** `face` stands in for the bot's picture beside its bubbles and the typing bubble (a SESSIONS chat: its
  *  agent's mark). Pass a stable element (useMemo): the bubbles are memoized on it. */
@@ -156,6 +156,8 @@ export function Timeline({
           />
         );
       }
+      case "progress":
+        return <Bubble item={{ kind: "assistant", text: it.text }} bot={bot.name} face={!botSpoke(prev)} faceEl={face} progress />;
       case "assistant":
         // the face shows on the first bot bubble after something else (the user, a day line, a card); an automation's
         // answer has its "Watch · <name>" line above it
@@ -173,14 +175,14 @@ export function Timeline({
           return (
             <>
               <WatchLine name={it.watch.name} ts={it.watch.ts} text={it.text} />
-              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} />
-              {afterAnswer?.(it)}
+              <Bubble item={it} bot={bot.name} face faceEl={face} speak={speak} passive={it.previewOnly} />
+              {!it.previewOnly && afterAnswer?.(it)}
             </>
           );
         return (
           <>
-            <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} />
-            {afterAnswer?.(it)}
+            <Bubble item={it} bot={bot.name} face={!botSpoke(prev)} faceEl={face} quote={quoteFor(items, at)} onQuote={showMessage} speak={speak} passive={it.previewOnly} />
+            {!it.previewOnly && afterAnswer?.(it)}
           </>
         );
       case "activity": {
@@ -329,7 +331,7 @@ export function Timeline({
             {it.id === slotId && !aboveLine && typingRow}
             {label && <div className="day">{label}</div>}
             {aboveLine && it.id === liveId && typingRow}
-            <div className={`row row-${it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+            <div className={`row row-${it.kind === "progress" ? "assistant" : it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
               {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
               {render(it, label ? undefined : items[i - 1], i)}
             </div>
