@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a bot's progress notes show while it works.** When Hermes sends public commentary mid-turn ("Now I'll
+  run the tests"), a bot's main chat and its threads show it as a separate live note instead of dropping it; the final
+  reply still arrives on its own, an already-streamed note is not shown twice, and raw reasoning stays hidden. The notes
+  are not rebuilt when a chat is reopened. Thread blocks in such a note still open their threads (BOUNDARY rule 72).
+  (#3295 by @davidrobertson; `apps/omher/bridge/omher_bridge.py`, `src/state/store.ts`)
+
 - **PR delivery gate: a bare `*` is no longer the grant store, unless it can still reach it.** The gate that keeps a
   bot from turning the PR delivery grant on or off read any glob part `pr_delivery` matched as the store, a bare `*`
   included, so `mysql -e "select count(*) ..."` and `ls *` were refused with "Only the person turns the PR delivery
