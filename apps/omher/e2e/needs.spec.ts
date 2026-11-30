@@ -334,6 +334,7 @@ test("row menu: pin moves a bot to the top (and ⌘1 follows), Remove from list 
   await expect(page.getByTestId("row-menu").getByRole("menuitem", { name: "Show hidden…" })).toHaveCount(0);
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   await page.getByTestId("addbot-friren").getByRole("button", { name: "Add" }).click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   expect(await order()).toEqual(["bot-default", "bot-kami", "bot-omh-tui", "bot-friren"]);

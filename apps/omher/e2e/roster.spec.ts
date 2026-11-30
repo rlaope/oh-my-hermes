@@ -53,6 +53,7 @@ test("fresh start: only the default bot; + lists the others; Add brings Friren i
   expect(opens.filter((c: any) => c.existing_only === true).every((c: any) => c.bot !== "default")).toBe(true);
 
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   const pop = page.getByTestId("addbot");
   await expect(pop.locator(".ab-h")).toHaveText("Add a bot");
   // kami and friren; OMH's own runtime profile (omh-tui) is never offered
@@ -105,6 +106,7 @@ test("resume saved Kami: Kami alone; Remove from list puts a bot back under +; t
 
   // a bot hidden in the old sidebar is still offered under +
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   await page.getByTestId("addbot-friren").getByRole("button", { name: "Add" }).click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   expect(await listed(page)).toEqual(["bot-kami", "bot-friren"]);
@@ -115,6 +117,7 @@ test("resume saved Kami: Kami alone; Remove from list puts a bot back under +; t
   expect(await listed(page)).toEqual(["bot-kami"]);
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   await expect(page.getByTestId("addbot-friren")).toBeVisible();
   // nothing about the profile changed: only reads went out
   const ops = new Set(((await mock("mock.calls")).calls as { op: string }[]).map((c) => c.op));
@@ -126,9 +129,10 @@ test("+ with every bot already listed says so in one line, with where to make an
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toBeVisible();
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   const empty = page.getByTestId("addbot-empty");
   await expect(empty).toContainText("Every bot on this computer is already here.");
-  await expect(empty).toContainText("Make another with New bot below");
+  await expect(empty).toContainText("Make another on the New tab");
   await expect(page.getByTestId("addbot-new-open")).toBeVisible();
   await expect(page.getByTestId("addbot").locator(".ab-row")).toHaveCount(0);
 });

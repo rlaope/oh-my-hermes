@@ -6,6 +6,10 @@
 //! The chat's connect block opens the same terminal with the second fixed form, `hermes auth add <id>` (no
 //! `--type`: Hermes runs that provider's own sign-in), only for the ids in `SIGN_IN`; any other id is refused.
 //!
+//! New bot's Connect (Slack, Discord or Telegram) opens it with the third fixed form, `hermes -p <bot> gateway setup`:
+//! Hermes asks there which platform and for its bot token and stores both in that profile; omher never sees them.
+//! The bot id is checked with Hermes' own profile id rule, `^[a-z0-9][a-z0-9_-]{0,63}$`.
+//!
 //! The provider id is checked with `^[a-z0-9][a-z0-9_-]{0,40}$` and is always one argument; nothing from the
 //! page becomes a shell string. On macOS the terminal is opened through LaunchServices with a one-off
 //! `.command` file (no Apple Events permission needed) that is written from the shell-quoted `hermes` path
@@ -67,18 +71,38 @@ pub fn sign_in_args(provider: &str) -> Result<[String; 3], String> {
     Ok(["auth".into(), "add".into(), provider.into()])
 }
 
-/// Which of the two fixed argv forms: Settings' "Add key", or the connect block's sign-in.
+/// `^[a-z0-9][a-z0-9_-]{0,63}$`: Hermes' profile id (`hermes_constants.PROFILE_ID_RE`), the bot a new bot's Connect
+/// names. `default` passes: it is the main bot's own id.
+pub fn valid_bot(id: &str) -> bool {
+    let b = id.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
+}
+
+/// The arguments after `hermes` for a new bot's Connect: `-p <bot> gateway setup`, the bot one checked element.
+pub fn gateway_setup_args(bot: &str) -> Result<[String; 4], String> {
+    if !valid_bot(bot) {
+        return Err("not a bot id".into());
+    }
+    Ok(["-p".into(), bot.into(), "gateway".into(), "setup".into()])
+}
+
+/// Which of the three fixed argv forms: Settings' "Add key", the connect block's sign-in, or a new bot's Connect.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Form {
     ApiKey,
     SignIn,
+    GatewaySetup,
 }
 
-/// The arguments after `hermes` for one form.
+/// The arguments after `hermes` for one form; `id` is the provider id, or the bot id for `GatewaySetup`.
 pub fn form_args(form: Form, provider: &str) -> Result<Vec<String>, String> {
     match form {
         Form::ApiKey => auth_args(provider).map(Vec::from),
         Form::SignIn => sign_in_args(provider).map(Vec::from),
+        Form::GatewaySetup => gateway_setup_args(provider).map(Vec::from),
     }
 }
 
@@ -149,7 +173,8 @@ fn write_command_file(_body: &str) -> Result<PathBuf, String> {
     Err("no command file on this system".into())
 }
 
-/// Open the system terminal running the form's `hermes auth add …`. Returns once the terminal program has
+/// Open the system terminal running the form's `hermes auth add …` or `hermes -p <bot> gateway setup`. Returns once
+/// the terminal program has
 /// handed the window off (or exited).
 pub fn open(form: Form, provider: &str) -> Result<(), String> {
     form_args(form, provider)?;
@@ -284,6 +309,42 @@ mod tests {
         assert!(form_args(Form::ApiKey, "openrouter").is_ok());
         assert_eq!(form_args(Form::ApiKey, "anthropic").unwrap(), ["auth", "add", "anthropic", "--type", "api-key"]);
         assert!(!form_args(Form::SignIn, "nous").unwrap().iter().any(|a| a.starts_with("--")));
+    }
+
+    #[test]
+    fn gateway_setup_takes_one_checked_bot_id_and_runs_only_hermes_gateway_setup() {
+        for ok in ["pr-bot", "default", "9to5_bot", "h2h5-glm-omn", &"a".repeat(64)] {
+            assert!(valid_bot(ok), "{ok}");
+            assert_eq!(gateway_setup_args(ok).unwrap(), ["-p", ok, "gateway", "setup"]);
+            assert_eq!(form_args(Form::GatewaySetup, ok).unwrap(), ["-p", ok, "gateway", "setup"]);
+        }
+        for bad in ["", "-p", "--clone-channels", "PR-Bot", "_x", "a b", "a/b", "../x", "x;id", "$(id)", "`id`", "a'b", "x\n", "봇", &"a".repeat(65)] {
+            assert!(!valid_bot(bad), "{bad:?}");
+            assert!(gateway_setup_args(bad).is_err(), "{bad:?}");
+            assert!(launchers(Desk::Linux, Path::new("/h/hermes"), Form::GatewaySetup, bad, None).is_err(), "{bad:?}");
+            assert!(launchers(Desk::Windows, Path::new("/h/hermes"), Form::GatewaySetup, bad, None).is_err(), "{bad:?}");
+            assert!(command_file(Path::new("/h/hermes"), Form::GatewaySetup, bad).is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn gateway_setup_uses_the_same_launchers_on_every_desktop() {
+        let h = Path::new("/usr/local/bin/hermes");
+        let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
+        let tail = ["/usr/local/bin/hermes", "-p", "pr-bot", "gateway", "setup"];
+        let win = launchers(Desk::Windows, h, Form::GatewaySetup, "pr-bot", None).unwrap();
+        assert_eq!(win, vec![("cmd".to_string(), os(&[&["/c", "start", "", "cmd", "/k"][..], &tail].concat()))]);
+        let lin = launchers(Desk::Linux, h, Form::GatewaySetup, "pr-bot", None).unwrap();
+        assert_eq!(lin.iter().map(|l| l.0.as_str()).collect::<Vec<_>>(), ["x-terminal-emulator", "gnome-terminal", "konsole", "xfce4-terminal", "xterm"]);
+        for (_, argv) in &lin {
+            assert_eq!(&argv[argv.len() - 5..], os(&tail).as_slice());
+        }
+        let mac = launchers(Desk::Mac, h, Form::GatewaySetup, "pr-bot", Some(Path::new("/tmp/x.command"))).unwrap();
+        assert_eq!(mac, vec![("open".to_string(), os(&["-a", "Terminal", "/tmp/x.command"]))]);
+        let body = command_file(Path::new("/Users/k k/.local/bin/hermes"), Form::GatewaySetup, "pr-bot").unwrap();
+        assert_eq!(body, "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/.local/bin/hermes' '-p' 'pr-bot' 'gateway' 'setup'\n");
+        // never a token, a platform name or any flag: the argv is exactly these four after `hermes`
+        assert!(!form_args(Form::GatewaySetup, "pr-bot").unwrap().iter().any(|a| a.starts_with("--")));
     }
 
     #[test]

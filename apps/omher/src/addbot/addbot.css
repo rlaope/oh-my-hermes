@@ -85,6 +85,7 @@
   color: var(--quiet);
 }
 .ab-hint code {
+  white-space: nowrap;
   font-family: var(--mono);
   font-size: 10.5px;
   color: var(--muted);
@@ -267,4 +268,128 @@
 .ab-btn.ab-primary:hover:not(:disabled) {
   background: var(--ink);
   opacity: 0.88;
+}
+/* New | On this computer | SSH: a small segmented control, the selected tab gray */
+.ab-tabs {
+  display: flex;
+  gap: 2px;
+  padding: 2px;
+  margin: 0 0 6px;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  flex: none;
+}
+.ab-tab {
+  flex: 1 1 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 8px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+.ab-tab:hover {
+  color: var(--ink);
+}
+.ab-tab.on {
+  background: var(--seg-on);
+  color: var(--ink);
+}
+.ab-tab .ssh-ic {
+  color: inherit;
+}
+.ab-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+/* New bot: one screen (NewBot.tsx) */
+.nb {
+  gap: 5px;
+}
+.nb-sec {
+  font-size: 11px;
+  color: var(--muted);
+  padding: 4px 6px 0;
+}
+.nb-faces {
+  display: grid;
+  grid-template-columns: repeat(8, 1fr);
+  gap: 3px;
+  padding: 0 4px;
+}
+.nb-face {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  border-radius: 6px;
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-size: 13px;
+}
+.nb-face:hover:not(:disabled) {
+  background: var(--hover);
+}
+.nb-face.on {
+  /* gray in both themes: the page's ink at a low strength */
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+}
+.nb-face img {
+  display: block;
+  object-fit: contain;
+}
+.nb-face img.nb-own {
+  border-radius: 50%;
+  object-fit: cover;
+}
+.nb-up {
+  border: 1px dashed var(--line);
+}
+.nb-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 0 6px;
+}
+.nb-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  color: var(--muted);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.nb-chip:hover {
+  color: var(--ink);
+  background: var(--hover);
+}
+.nb-chip.on {
+  /* gray in both themes: the page's ink at a low strength */
+  background: color-mix(in srgb, var(--ink) 11%, transparent);
+  border-color: color-mix(in srgb, var(--ink) 28%, transparent);
+  color: var(--ink);
+}
+.nb-line {
+  font-family: inherit;
+}
+.nb-made {
+  color: var(--muted);
+}
+/* Create stays reachable in a short window: the actions stick to the bottom of the scrolling body */
+.nb > .ab-actions {
+  position: sticky;
+  bottom: 0;
+  background: var(--pop);
+  padding-top: 6px;
+}
+.nb-up {
+  font-size: 14px;
+  color: var(--muted);
 }

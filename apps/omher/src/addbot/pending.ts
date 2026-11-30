@@ -48,30 +48,34 @@ export async function hasApplySkill(bot: string): Promise<boolean> {
 
 /**
  * Send the one apply message to `bot`'s main chat, only once the bot has the template skill. Returns false (and sends
- * nothing) while it does not; the template then stays pending for the bot's page.
+ * nothing) while it does not; the template then stays pending for the bot's page. `rest` (New bot's role and style,
+ * `roleMessage`) follows the apply line in the same message, so a new bot gets one first message.
  */
-export async function applyTemplate(bot: string, template: string): Promise<boolean> {
+export async function applyTemplate(bot: string, template: string, rest = ""): Promise<boolean> {
   if (!(await hasApplySkill(bot).catch(() => false))) {
     setPendingTemplate(bot, template);
     return false;
   }
-  const store = getStore();
-  const text = applyMessage(template);
-  let failed = false;
-  try {
-    await store.actions.sendTo(bot, text);
-    // `send` keeps a failed send in the chat with its error rather than throwing
-    const items = store.getState().chats[bot]?.items ?? [];
-    const mine = [...items].reverse().find((i) => i.kind === "user" && i.text === text);
-    failed = !!mine && "error" in mine && !!mine.error;
-  } catch {
-    failed = true;
-  }
-  if (failed) {
+  const text = [applyMessage(template), rest].filter(Boolean).join(" ");
+  if (!(await sendOnce(bot, text))) {
     // it did not go out: it stays pending, and the page offers Apply template again
     setPendingTemplate(bot, template);
     return false;
   }
   clearPendingTemplate(bot);
   return true;
+}
+
+/** Send `text` to `bot`'s main chat; false when it did not go out. The one send of the whole Add bot code. */
+export async function sendOnce(bot: string, text: string): Promise<boolean> {
+  const store = getStore();
+  try {
+    await store.actions.sendTo(bot, text);
+    // `send` keeps a failed send in the chat with its error rather than throwing
+    const items = store.getState().chats[bot]?.items ?? [];
+    const mine = [...items].reverse().find((i) => i.kind === "user" && i.text === text);
+    return !(mine && "error" in mine && mine.error);
+  } catch {
+    return false;
+  }
 }

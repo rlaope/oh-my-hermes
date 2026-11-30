@@ -393,6 +393,7 @@ test("a saved computer comes back on the next start without changing the list th
   await expect.poll(async () => (await calls()).filter((c) => c.op === "peers.attach").length).toBe(2);
   await expect(page.getByTestId("bot-mac-mini:mini")).toHaveCount(0);
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   await expect(page.getByTestId("addbot-mac-mini:mini")).toContainText("SSH");
 });
 

@@ -3496,9 +3496,11 @@ def run_hermes_mcp(hermes: str, bot: str, verb: str, name: str, home: Path, time
     return _run_hermes_argv(mcp_argv(hermes, bot, verb, name), home, timeout)
 
 
-def run_hermes_profile_create(hermes: str, name: str, home: Path, timeout: float) -> tuple[int | None, str]:
-    """Rule 44: one `hermes -p default profile create <name> --no-alias` (profile_create_argv) through `_run_hermes_argv`."""
-    return _run_hermes_argv(profile_create_argv(hermes, name), home, timeout)
+def run_hermes_profile_create(hermes: str, name: str, home: Path, timeout: float, description: str | None = None,
+                              isolated_auth: bool = False) -> tuple[int | None, str]:
+    """Rule 44: one `hermes -p default profile create <name> --no-alias [--isolated-auth] [--description <text>]`
+    (profile_create_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(profile_create_argv(hermes, name, description, isolated_auth), home, timeout)
 
 
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
@@ -3535,7 +3537,8 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
 
 
 # ---------------------------------------------------------------- new bots (Add bot › Create, BOUNDARY rule 44)
-# A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`: `-p default` so the new profile
+# A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`, with only `--isolated-auth` and
+# `--description <the checked role line>` optional: `-p default` so the new profile
 # copies the main profile's keys and model (Hermes' own default for a new profile) whatever Hermes' sticky
 # `active_profile` names.
 # The name follows Hermes' own rule (hermes_cli/profiles.py `validate_profile_name`: `PROFILE_ID_RE` from
@@ -3549,13 +3552,52 @@ OMH_PROFILES = frozenset({"omh-tui"})
 PROFILE_CREATE_TIMEOUT = 330.0
 
 
-def profile_create_argv(hermes: str, name: str) -> list[str]:
-    """`hermes -p default profile create <name> --no-alias`: the name is checked here as one argv element; nothing else
-    varies. `--no-alias` (hermes_cli/subcommands/profile.py) keeps Hermes from writing a `~/.local/bin/<name>` wrapper,
-    so the press writes nothing outside Hermes' home; `hermes profile alias <name>` adds one later."""
+# The role line the person typed for the new bot (Add bot › New bot), passed as Hermes' own `--description`: one
+# line, at most 200 characters, no control character, and never starting with `-` (so it can never read as a flag).
+PROFILE_DESCRIPTION_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def profile_description(text: object) -> str | None:
+    """The `--description` value for *text*: None for no text (absent, null or only spaces), else the one line Hermes
+    gets, trimmed. Raises ValueError for anything else: not text, a control character or line break, more than
+    PROFILE_DESCRIPTION_MAX characters, or a first character `-`."""
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        raise ValueError("description must be text")
+    if _CONTROL.search(text):
+        raise ValueError("description must be one line with no control characters")
+    line = text.strip()
+    if not line:
+        return None
+    if len(line) > PROFILE_DESCRIPTION_MAX:
+        raise ValueError(f"description is too long ({len(line)} characters, max {PROFILE_DESCRIPTION_MAX})")
+    if line.startswith("-"):
+        raise ValueError("description cannot start with '-'")
+    return line
+
+
+def profile_create_argv(hermes: str, name: str, description: str | None = None, isolated_auth: bool = False) -> list[str]:
+    """`hermes -p default profile create <name> --no-alias [--isolated-auth] [--description <text>]`: the name is checked
+    here as one argv element, the description (profile_description) as one more after its flag; nothing else varies.
+    `--no-alias` (hermes_cli/subcommands/profile.py) keeps Hermes from writing a `~/.local/bin/<name>` wrapper, so the
+    press writes nothing outside Hermes' home; `hermes profile alias <name>` adds one later. `--isolated-auth` copies the
+    default profile's logins once instead of sharing them. Never a clone flag: `--clone-channels` would put two
+    profiles on one messaging bot token."""
     if not isinstance(name, str) or not PROFILE_ID.fullmatch(name) or name in PROFILE_RESERVED or name in OMH_PROFILES:
         raise ValueError(f"not a new profile name Hermes accepts: {name!r}")
-    return [hermes, "-p", "default", "profile", "create", name, "--no-alias"]
+    if not isinstance(isolated_auth, bool):
+        raise ValueError("isolated_auth must be true or false")
+    line = profile_description(description)
+    if line != description:
+        raise ValueError("description must already be the checked line")
+    argv = [hermes, "-p", "default", "profile", "create", name, "--no-alias"]
+    if isolated_auth:
+        argv.append("--isolated-auth")
+    if line is not None:
+        argv += ["--description", line]
+    return argv
 
 
 def new_profile_refusal(home: Path, name: object) -> tuple[str, str] | None:
@@ -11337,10 +11379,18 @@ class Bridge:
         return {"omh": "ok", "templates": rows} if rows is not None else {"omh": "unavailable", "templates": []}
 
     async def op_bots_create(self, p) -> dict:
-        """Add bot › Create: one `hermes -p default profile create <name> --no-alias` on this computer (rule 44). The name is
-        checked against Hermes' rule and the disk first; the outcome is the folder Hermes made, and a failure shows
-        Hermes' own words. omher writes nothing in the new profile."""
+        """Add bot › Create: one `hermes -p default profile create <name> --no-alias [--isolated-auth] [--description
+        <text>]` on this computer (rule 44). The name is checked against Hermes' rule and the disk first, the role line
+        and the login choice before anything runs; the outcome is the folder Hermes made, and a failure shows Hermes' own
+        words. omher writes nothing in the new profile."""
         name = p.get("name")
+        try:
+            description = profile_description(p.get("description"))
+        except ValueError as e:
+            raise BridgeError("bad_request", str(e))
+        isolated_auth = p.get("isolated_auth", False)
+        if not isinstance(isolated_auth, bool):
+            raise BridgeError("bad_request", "isolated_auth must be true or false")
         refusal = await asyncio.to_thread(new_profile_refusal, self.home, name)
         if refusal:
             raise BridgeError(*refusal)
@@ -11351,7 +11401,8 @@ class Bridge:
             return {"outcome": "failed", "reason": "no_hermes", "line": "Hermes is not on this computer."}
         self._creating = True
         try:
-            code, output = await asyncio.to_thread(run_hermes_profile_create, hermes, name, self.home, PROFILE_CREATE_TIMEOUT)
+            code, output = await asyncio.to_thread(run_hermes_profile_create, hermes, name, self.home, PROFILE_CREATE_TIMEOUT,
+                                                     description, isolated_auth)
         finally:
             self._creating = False
         if await asyncio.to_thread(new_profile_confirmed, self.home, name, code, output):

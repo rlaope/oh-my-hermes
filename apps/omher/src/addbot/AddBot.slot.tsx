@@ -1,16 +1,16 @@
-// Add-a-bot popover from the sidebar `+`. It lists the Hermes profiles on this computer that are not in the sidebar
-// yet (the roster, store.ts), each with one Add: the bot joins the list, its chat opens and its gateway is attached
-// (addToList in bots.ts). New bot opens the template gallery (NewBot.tsx): Create runs Hermes' own
-// `hermes -p default profile create <name> --no-alias` (BOUNDARY rule 44); nothing else is copied, created or
-// deleted on disk. The popover fits the window (fit.ts): the list scrolls inside it and New bot and SSH stay pinned
-// under it; a long list gets a search and folds same-prefix profiles into groups (list.ts); OMH's own runtime profile
-// is never listed.
+// Add-a-bot popover from the sidebar `+` (and ⌘⇧N / Ctrl+Shift+N, shortcut.ts). Three tabs, New first: New is the one
+// create screen (NewBot.tsx; Create runs Hermes' own `hermes -p default profile create <name> --no-alias` with the
+// optional `--isolated-auth` and `--description`, BOUNDARY rule 44); On this computer lists the Hermes profiles here
+// that are not in the sidebar yet (the roster, store.ts), each with one Add: the bot joins the list, its chat opens and
+// its gateway is attached (addToList in bots.ts); SSH opens the attach card for a Hermes on another computer. The
+// popover fits the window (fit.ts): its body scrolls inside it and the tabs stay on top; a long list gets a search and
+// folds same-prefix profiles into groups (list.ts); OMH's own runtime profile is never listed.
 import { useEffect, useRef, useState } from "react";
 import "./addbot.css";
 import type { SlotProps } from "../features";
 import type { Bot } from "../lib/protocol";
 import { getStore, selectUnlisted, useStore } from "../state/store";
-import { Avatar, ChevronDown, ChevronRight, PlusIcon, Popover, SearchIcon } from "../ui";
+import { Avatar, ChevronDown, ChevronRight, Popover, SearchIcon } from "../ui";
 import { addToList, refreshBots } from "./bots";
 import { NewBot } from "./NewBot";
 import { t } from "../i18n";
@@ -20,28 +20,20 @@ import { useFitWindow } from "./fit";
 
 export const slot = "addBot";
 
+type Tab = "new" | "here";
+
 export default function AddBot({ onClose, onSsh }: SlotProps["addBot"]) {
   const s = useStore();
   const others = listable(selectUnlisted(s));
-  const [making, setMaking] = useState(false);
+  const [tab, setTab] = useState<Tab>("new");
   const [q, setQ] = useState("");
   const [open, setOpen] = useState<readonly string[]>([]);
   const inner = useRef<HTMLDivElement>(null);
-  useFitWindow(inner, [making]);
+  useFitWindow(inner, [tab]);
 
   useEffect(() => {
     void refreshBots(getStore()).catch(() => undefined);
   }, []);
-
-  if (making) {
-    return (
-      <Popover open onClose={onClose} align="left" width="min(340px, 92vw)" label={t("ab.new")} className="ab-pop">
-        <div data-testid="addbot" ref={inner} className="ab-in ab-in-scroll">
-          <NewBot onBack={() => setMaking(false)} onDone={onClose} />
-        </div>
-      </Popover>
-    );
-  }
 
   const rows = listRows(others, q);
   const row = (b: Bot, nested = false) => (
@@ -68,9 +60,39 @@ export default function AddBot({ onClose, onSsh }: SlotProps["addBot"]) {
     </div>
   );
 
+  const tabs = (
+    <div className="ab-tabs" role="tablist" aria-label={t("ab.label")}>
+      <button type="button" role="tab" aria-selected={tab === "new"} className={`ab-tab${tab === "new" ? " on" : ""}`} data-testid="addbot-new-open" onClick={() => setTab("new")}>
+        {t("ab.tabNew")}
+      </button>
+      <button type="button" role="tab" aria-selected={tab === "here"} className={`ab-tab${tab === "here" ? " on" : ""}`} data-testid="addbot-tab-here" onClick={() => setTab("here")}>
+        {t("ab.tabHere")}
+      </button>
+      {/* a Hermes on another computer: the same confirm card a bot's draft opens (the sidebar holds it) */}
+      <button type="button" role="tab" aria-selected={false} className="ab-tab" data-testid="addbot-ssh" title={t("ab.sshSub")} onClick={() => (onClose(), onSsh?.())}>
+        <SshIcon size={11} />
+        {t("ab.ssh")}
+      </button>
+    </div>
+  );
+
+  if (tab === "new") {
+    return (
+      <Popover open onClose={onClose} align="left" width="min(340px, 92vw)" label={t("ab.new")} className="ab-pop">
+        <div data-testid="addbot" ref={inner} className="ab-in">
+          {tabs}
+          <div className="ab-body">
+            <NewBot onDone={onClose} />
+          </div>
+        </div>
+      </Popover>
+    );
+  }
+
   return (
-    <Popover open onClose={onClose} align="left" width={272} label={t("ab.label")} className="ab-pop">
+    <Popover open onClose={onClose} align="left" width="min(340px, 92vw)" label={t("ab.label")} className="ab-pop">
       <div data-testid="addbot" ref={inner} className="ab-in">
+        {tabs}
         <div className="ab-h">{t("ab.label")}</div>
         {others.length > SEARCH_FROM && (
           <label className="ab-search">
@@ -118,29 +140,6 @@ export default function AddBot({ onClose, onSsh }: SlotProps["addBot"]) {
               </div>
             );
           })}
-        </div>
-        <div className="ab-foot">
-          <div className="ab-sep" />
-          {/* a new Hermes profile on this computer, from one of OMH's bot templates or empty */}
-          <button type="button" className="ab-ssh" onClick={() => setMaking(true)} data-testid="addbot-new-open">
-            <span className="ab-gic">
-              <PlusIcon size={13} />
-            </span>
-            <span className="ab-m">
-              <span className="ab-n">{t("ab.new")}</span>
-              <span className="ab-s">{t("ab.newSub")}</span>
-            </span>
-          </button>
-          {/* a Hermes on another computer: the same confirm card a bot's draft opens (the sidebar holds it) */}
-          <button type="button" className="ab-ssh" onClick={() => (onClose(), onSsh?.())} data-testid="addbot-ssh">
-            <span className="ab-gic">
-              <SshIcon size={13} />
-            </span>
-            <span className="ab-m">
-              <span className="ab-n">{t("ab.ssh")}</span>
-              <span className="ab-s">{t("ab.sshSub")}</span>
-            </span>
-          </button>
         </div>
       </div>
     </Popover>

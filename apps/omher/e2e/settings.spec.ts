@@ -265,6 +265,7 @@ test("add bot: lists the profiles not in the list; Add attaches one, re-reads bo
   await open(page);
   const before = (await callsOf("bots.list")).length;
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   const pop = page.getByTestId("addbot");
   await expect(pop).toBeVisible();
   await expect(pop.locator(".ab-h")).toHaveText("Add a bot");

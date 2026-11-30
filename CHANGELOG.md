@@ -24,6 +24,18 @@ All notable changes will be documented here.
   `--refresh` alone, or `<model> [--provider <slug>] [--session]`) run at once now; every other form is queued and
   sent at the turn's end. (#3267 by @brixtonpham; `src/tui/slash.py`)
 
+- **omher: make a bot in one screen, 10 new faces, and an Add-bot list that fits the window.** The sidebar `+`
+  (or ⌘⇧N, Ctrl+Shift+N elsewhere) now opens New bot first, with "On this computer" and "Connect over SSH" as tabs.
+  One screen takes a picture (14 built-in faces or an upload), a name with the Hermes id it gets, a role (one of
+  OMH's bot templates or a line of your own, which goes to Hermes' `--description`), a speech style, where to connect
+  it (Slack, Discord or Telegram open your own terminal on `hermes -p <bot> gateway setup`; omher never sees the
+  token), and shared or separate logins (`--isolated-auth`). Nothing is made before Create; then the bot gets one
+  message with its role and style and writes them into its own SOUL.md. "Create and make another" keeps everything
+  but the name and moves to the next unused face. Ten new default faces follow the first four, and every bot that
+  already existed keeps its face. The list of other profiles no longer runs past the window: it scrolls inside the
+  popover, gets a search past 8 profiles, folds profiles sharing a prefix ("h2h5 · 14"), and leaves out OMH's own
+  `omh-tui`. BOUNDARY rules 23 and 44 name the new terminal form and the two optional create flags.
+  (`apps/omher/src/addbot`, `apps/omher/bridge/omher_bridge.py`, `apps/omher/src-tauri/src/hermes_auth.rs`)
 - **omher 1.2.5.** Terminal agents you can follow and answer from Needs you, terminals on another computer and across
   restarts, bot-to-bot messages, voice, a GitHub dashboard, and Settings search.
   - **Terminal agents:** a TERMINALS Claude Code or Codex row says what it is really doing and reads as working only
