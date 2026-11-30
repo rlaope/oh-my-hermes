@@ -275,6 +275,16 @@ def cmd_hermes_platforms(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_hermes_kanban(args: argparse.Namespace) -> int:
+    """Every task on one Hermes Kanban board, read-only (`kanban_board_reader.read_kanban_board`): what omher's
+    Kanban view and every other whole-board surface draw. Exit 0 for every state, `no_board` and `needs_hermes`
+    included: the state is the answer."""
+    from ..maintenance.kanban_board import kanban_board_payload
+
+    _print_json(kanban_board_payload(_paths(args).hermes_home, board=args.board or ""))
+    return 0
+
+
 def cmd_hermes_retained_context(args: argparse.Namespace) -> int:
     try:
         payload = build_hermes_retained_context(_paths(args))
@@ -346,6 +356,13 @@ def _add_hermes_commands(sub) -> None:
         help="Print each Hermes bot's messaging platform states as JSON (read-only: gateway records and log tails).",
     )
     platforms.set_defaults(func=cmd_hermes_platforms)
+
+    kanban = hermes_sub.add_parser(
+        "kanban",
+        help="Print every task on the current (or --board) Hermes Kanban board as JSON (read-only).",
+    )
+    kanban.add_argument("--board", default="", help="Board slug; the current board when omitted.")
+    kanban.set_defaults(func=cmd_hermes_kanban)
 
     retained_context = hermes_sub.add_parser(
         "retained-context",

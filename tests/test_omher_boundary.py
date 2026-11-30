@@ -546,7 +546,7 @@ RULES = (
     "Besides rule 21's one GitHub CLI read, rule 24's one `hermes -p <bot> cron create` for the briefing, the Hermes"
     " commands of rules 29, 41, 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes computer-use`"
     " and `hermes tools enable|disable computer_use`) and 71 (`hermes config set fallback_providers`), and the"
-    " read-only `omh` of rules 43 and 44, the only program the bridge runs is `git`, for reads (`worktree list`,"
+    " read-only `omh` of rules 43, 44 and 76, the only program the bridge runs is `git`, for reads (`worktree list`,"
     " `rev-parse`, `status`,",
     # rule 10: no inherited git redirection reaches a read, and a read never fetches (_git's env, _GIT_REDIRECT)
     "Each read runs without the git redirection omher may have inherited (`GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`,"
@@ -865,7 +865,7 @@ RULES = (
     "never signals a process (the exceptions are its own runs past their time, stopped through `_stop_run`, which only"
     " two functions call: `_run_hermes_argv`, for rule 41's `hermes mcp` run, rule 44's `hermes profile create` run,"
     " rule 52's computer-use runs, rule 71's `hermes config set` run and rule 75's `hermes profile delete` run,"
-    " and `run_omh_read`, for rule 43's and rule 44's `omh` reads), never calls a service manager",
+    " and `run_omh_read`, for rule 43's, rule 44's and rule 76's `omh` reads), never calls a service manager",
     "The fourth is a new bot (rule 44): on the person's press, Hermes' own `hermes -p default profile create <name>"
     " --no-alias` makes a new profile with its folder and files; omher writes none of them, and it changes no profile"
     " that already exists.",
@@ -1573,14 +1573,17 @@ class DocPins(unittest.TestCase):
         # chat; a peer bot and a server refused).
         # 75: rule 75 (Delete bot: Hermes' own `hermes -p default profile delete -y <name>` on the person's typed
         # confirmation, the name from the bridge's list as one argument; refused for default, a running gateway, a turn,
-        # a peer bot and a server; omher removes no file). Rules 72-74 are taken by the runs building beside it (the ppi
-        # run's 72 and 73, this run's 74), so on its own this branch numbers 1-71 and 75; once they merge the numbering is
-        # whole again and the gap below closes.
+        # a peer bot and a server; omher removes no file).
+        # 76: rule 76 (the Hermes Kanban board, every task, through OMH's own read-only `omh hermes kanban`: one more
+        # fixed `OMH_READS` entry under rule 43's runner; checked, clipped fields only, never a body, comment or log;
+        # nothing on the board changed; never forwarded to a peer).
+        # Rules 72 and 73 are taken by the ppi run building beside this one, and 74 by this run's channel routing;
+        # until they merge this branch numbers 1-71, 75 and 76, and once they do the numbering is whole again.
         numbers = [int(n) for n in rules]
         self.assertTrue(6 <= len(rules) <= 76, len(rules))
         self.assertEqual(numbers, sorted(set(numbers)))
-        self.assertEqual([n for n in numbers if n <= 71 or n == 75], [*range(1, 72), 75])
-        self.assertLessEqual(set(numbers) - {*range(1, 72), 75}, {72, 73, 74, 76})
+        self.assertEqual([n for n in numbers if n <= 71 or n >= 75], [*range(1, 72), 75, 76])
+        self.assertLessEqual(set(numbers) - {*range(1, 72), 75, 76}, {72, 73, 74})
 
     def test_glossary_and_docs_index_name_omher(self) -> None:
         context = CONTEXT.read_text(encoding="utf-8")
@@ -6150,7 +6153,8 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         " runs one more program, OMH's own read-only reader: `omh --hermes-home <Hermes root> hermes platforms`"
         " (`bots.platforms`). This is the one exception to rule 10 for it.",
         "The bridge runs `omh` only through `run_omh_read`, with an argv from one fixed table (`OMH_READS`), and this"
-        " rule allows that table exactly this one entry (rule 44 adds the one for bot templates).",
+        " rule allows that table exactly this one entry (rule 44 adds the one for bot templates, rule 76 the one for the"
+        " Kanban board).",
         "the argv is fixed and takes nothing from the page, with no shell, nothing on stdin, its stderr dropped, started"
         " in the home folder without any `PYTHON*` variable of the Hermes interpreter, and at most 1 MB of what it prints"
         " read (a longer answer is refused).",
@@ -6196,7 +6200,8 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
                      and any(isinstance(t, ast.Name) and t.id == "OMH_READS" for t in n.targets))
         # the whole list of `omh` argvs the bridge may run; a new entry needs a rule of its own
         self.assertEqual(ast.literal_eval(table), {"platforms": ("hermes", "platforms"),
-                                                   "bot_templates": ("profile", "bot-templates", "--json")})  # rule 44
+                                                   "bot_templates": ("profile", "bot-templates", "--json"),  # rule 44
+                                                   "kanban_board": ("hermes", "kanban")})  # rule 76
         argv = ast.unparse(self.fns["omh_read_argv"].body[-1])
         self.assertEqual(argv, "return [omh, '--hermes-home', str(home), *OMH_READS[read]]")
         run = ast.unparse(self.fns["run_omh_read"])
@@ -6215,16 +6220,17 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
         self.assertIn("OMH_READ_OUTPUT_MAX = 1 << 20", self.source)
         self.assertIn("PLATFORMS_TTL = 30.0", self.source)
         self.assertIn("PLATFORMS_TTL_MISS = 120.0", self.source)
-        # only run_omh_read builds an `omh` argv; PlatformStates runs it (its default runner) for `platforms`, and rule
-        # 44's op_bots_templates for `bot_templates`, nothing else
+        # only run_omh_read builds an `omh` argv; PlatformStates runs it (its default runner) for `platforms`, rule
+        # 44's op_bots_templates for `bot_templates` and rule 76's op_bots_kanban_board for `kanban_board`, nothing else
         builders = [n for n, f in self.fns.items() if n != "omh_read_argv"
                     and any(isinstance(c, ast.Name) and c.id == "omh_read_argv" for c in ast.walk(f))]
         self.assertEqual(builders, ["run_omh_read"])
         states = next(c for c in ast.walk(self.tree) if isinstance(c, ast.ClassDef) and c.name == "PlatformStates")
         refs = [c for c in ast.walk(self.tree) if isinstance(c, ast.Name) and c.id == "run_omh_read"]
-        self.assertEqual(len(refs), 2)
+        self.assertEqual(len(refs), 3)
         self.assertIn(refs[0], list(ast.walk(states)))
         self.assertIn(refs[1], list(ast.walk(self.fns["op_bots_templates"])))
+        self.assertIn(refs[2], list(ast.walk(self.fns["op_bots_kanban_board"])))
         self.assertIn("asyncio.to_thread(run_omh_read, omh, self.home, 'bot_templates')",
                       ast.unparse(self.fns["op_bots_templates"]))
         self.assertIn("self._run(omh, self.home, 'platforms')", ast.unparse(states))
@@ -6288,6 +6294,82 @@ class MessagingPlatformsThroughOmh(unittest.TestCase):
                 if ".test." not in p.name and '"bots.platforms"' in p.read_text(encoding="utf-8")]
         # lib/remoteOps.ts is rule 47's audit table: it names every op and sends none, keeping no answer
         self.assertEqual(sorted(hits), ["lib/protocol.ts", "lib/remoteOps.ts", "state/store.ts"])
+
+
+class KanbanBoardThroughOmh(unittest.TestCase):
+    """Rule 76: `bots.kanban_board` runs OMH's own read-only `omh --hermes-home <root> hermes kanban` through rule 43's
+    runner, one more fixed `OMH_READS` entry, takes nothing from the page, keeps only checked, clipped fields, and is
+    never forwarded to a peer. The OMH producer behind it opens Hermes' databases read-only and carries no task body,
+    result, comment, run summary or credential."""
+
+    RULE_76 = (
+        "76. omher reads the Hermes Kanban board, every task on its current board, only through OMH's own read-only"
+        " reader: `omh --hermes-home <Hermes root> hermes kanban` (`bots.kanban_board`).",
+        "For it this rule allows rule 43's `OMH_READS` table one more entry, `kanban_board`, run only through"
+        " `run_omh_read` under rule 43's limits",
+        "it runs no Hermes command (never `hermes kanban`), signals no process, writes nothing and sends nothing"
+        " anywhere, and omher itself opens no Kanban or session database.",
+        "never a task's body, result, comments, run summaries, attachments or worker log.",
+        "Nothing it reads changes anything: omher creates, moves, comments on, unblocks or completes no Kanban task"
+        " under this rule.",
+        "A bot on another computer (rule 31) is not read by this computer's `omh`, and `bots.kanban_board` is never"
+        " forwarded to another computer's bridge.",
+    )
+
+    def setUp(self) -> None:
+        self.source = BRIDGE.read_text(encoding="utf-8")
+        self.tree = ast.parse(self.source)
+        self.fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef))}
+
+    def _const(self, name: str):
+        return next(n.value for n in self.tree.body if isinstance(n, ast.Assign)
+                    and any(isinstance(t, ast.Name) and t.id == name for t in n.targets))
+
+    def test_the_doc_states_rule_76(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_76:
+            self.assertIn(_flat(sentence), text)
+
+    def test_one_more_fixed_entry_run_only_by_its_op(self) -> None:
+        table = ast.literal_eval(self._const("OMH_READS"))
+        self.assertEqual(table["kanban_board"], ("hermes", "kanban"))
+        body = ast.unparse(self.fns["op_bots_kanban_board"])
+        self.assertIn("omh = omh_path()", body)
+        self.assertIn("kanban_board_rows(await asyncio.to_thread(run_omh_read, omh, self.home, 'kanban_board'))", body)
+        self.assertNotIn("p.get", body)  # nothing from the page
+        ops = next(n.value for n in ast.walk(self.tree) if isinstance(n, ast.Assign)
+                   and ast.unparse(n.targets[0]) == "self.ops")
+        handlers = {k.value: v.attr for k, v in zip(ops.keys, ops.values)}
+        self.assertEqual(handlers["bots.kanban_board"], "op_bots_kanban_board")
+        callers = [n for n, f in self.fns.items() if n != "kanban_board_rows"
+                   and any(isinstance(c, ast.Name) and c.id == "kanban_board_rows" for c in ast.walk(f))]
+        self.assertEqual(callers, ["op_bots_kanban_board"])
+        forward = self._const("PEER_FORWARD")
+        self.assertNotIn("bots.kanban_board", {c.value for c in ast.walk(forward) if isinstance(c, ast.Constant)})
+        # the argv is the core CLI's own `hermes kanban`, after `--hermes-home <root>`
+        from _local_package import load_local_package
+
+        load_local_package()
+        from omh.commands.main import build_parser
+
+        args = build_parser().parse_args(["--hermes-home", "/tmp/h", *table["kanban_board"]])
+        self.assertEqual((args.func.__name__, args.board), ("cmd_hermes_kanban", ""))
+
+    def test_the_bridge_keeps_no_body_and_opens_no_board(self) -> None:
+        for name in ("kanban.db", "task_events", "task_runs", "sqlite3.connect"):
+            self.assertNotIn(name, ast.unparse(self.fns["kanban_board_rows"]), name)
+            self.assertNotIn(name, ast.unparse(self.fns["_kanban_task"]), name)
+        kept = ast.unparse(self.fns["_kanban_task"])
+        for gone in ("'body'", "'result'", "'comments'", "'summary'", "'metadata'", "'workspace_path'", "'session_id'"):
+            self.assertNotIn(gone, kept, gone)
+
+    def test_the_producer_opens_hermes_databases_read_only(self) -> None:
+        reader_src = (ROOT / "src" / "plugin_bundle" / "omh" / "kanban_board_reader.py").read_text(encoding="utf-8")
+        producer = (ROOT / "src" / "maintenance" / "kanban_board.py").read_text(encoding="utf-8")
+        self.assertNotIn("sqlite3.connect(", reader_src)  # every open is `connect_readonly` (mode=ro)
+        for text in (reader_src, producer):
+            for bad in ("subprocess", "os.system", "INSERT ", "UPDATE ", "DELETE ", "write_text", '"hermes", "kanban"'):
+                self.assertFalse(bad in text, bad)
 
 
 class StopRunEndsTheTreeOnWindows(unittest.TestCase):

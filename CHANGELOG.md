@@ -162,6 +162,19 @@ All notable changes will be documented here.
   the menu closed over that text: Up/Down walk on, and Enter sends the command exactly as it was. Typing or Backspace
   on it opens the menu again. (#3236, thanks @brixtonpham)
 
+- **One read of the whole Hermes Kanban board, for omher and every OMH surface.** `omh hermes kanban [--board <slug>]`
+  prints every task on the current board as `omh_kanban_board/v1` JSON: Hermes' own status word, OMH's lane and
+  evidence words (`reported done` until Hermes' own exact-head PR acceptance says success, then `verified`; `not run`
+  for a task that never ran), assignee, parent and child ids, times, the block reason and where it came from (the
+  latest `blocked` event, else the failure Hermes recorded), the PR completion contract with its CI word, and the
+  linked worker's model and tokens. It reuses `kanban_board_reader` (one SQL path with the HUD and
+  `omh coding status`), opens the databases read-only, caps at 500 tasks and 1 MB, and says `no_board` or
+  `needs_hermes` (with the minimum Hermes) instead of failing. omher reads it through one more fixed `OMH_READS` entry
+  (`bots.kanban_board`, BOUNDARY rule 76) with a typed client (`groupForBot`, `countsByStatus`); a parity test holds
+  the TUI, `omh coding status` and omher to the same words. `omh_agent_board` now asks a durable create with no
+  `completion_contract` or `Done means:` line to say what done looks like, and the skill asks every block to name what
+  will unblock it. (`src/maintenance/kanban_board.py`, `apps/omher/src/lib/kanbanBoard.ts`)
+
 - **omher 1.2.3.** Use omher with a Hermes on your server and nothing installed here, `/goal` that runs, a model
   picker that reads names, pictures that reach the bot, and a sidebar you can widen.
   - **Remote-only mode:** with no Hermes on this computer, the first screen offers Connect to a server (SSH) next to
