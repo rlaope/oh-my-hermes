@@ -14,9 +14,12 @@ import { rowStatus } from "./ThreadTree";
 import { StatusGlyph } from "./StatusGlyph";
 import { ThreadPrCard, useThreadPrs } from "./ThreadPrs";
 import { namedPrs, withState } from "./prs";
+import { useServerMode } from "../app/remote";
 
 export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const s = useStore();
+  // on a server (rule 47) a file of this computer is never sent: no +, drop or paste, as in the main chat
+  const serverMode = useServerMode().mode === "remote";
   const key = threadKey(bot.name, thread);
   const chat = s.chats[key];
   const row = (s.threads[bot.name] ?? []).find((r) => r.thread === thread);
@@ -75,6 +78,7 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}
           onSend={(text) => void s.threadSend(bot.name, thread, text)}
+          onSendFiles={serverMode ? undefined : (text, files) => s.threadSendWithFiles(bot.name, thread, text, files)}
           onStop={() => void s.threadInterrupt(bot.name, thread)}
           // `./thread` here opens a sibling thread under the same bot, as it does in the bot's main chat
           onNewThread={bot.status === "offline" ? undefined : (first) => s.newThreadWith(bot.name, first)}

@@ -322,6 +322,13 @@ export const ko: Record<Key, string> = {
   "plug.noMatch": "카탈로그에 맞는 게 없어요.",
   "plug.showing": "{total}개 중 {n}개",
   "plug.loading": "불러오는 중…",
+  "plug.wait.starting": "{bot} 게이트웨이를 시작하는 중이에요. 시작되면 Hermes가 플러그인 목록을 보내요.",
+  "plug.wait.offline": "{bot} 게이트웨이에 아직 연결되지 않았어요. omher가 연결하는 중이고, 게이트웨이를 시작해야 할 수도 있어요.",
+  "plug.wait.hermes": "Hermes가 {bot} 플러그인 목록을 만드는 중이에요.",
+  "plug.waited": "{n}초째",
+  "plug.refreshing": "새로 읽는 중…",
+  "plug.retry": "다시 시도",
+  "plug.retrying": "다시 시도하는 중…",
   // the install sheet
   "plug.sheet.title": "{name} 플러그인을 설치할까요?",
   "plug.sheet.titleDone": "{name} 플러그인을 설치했어요",

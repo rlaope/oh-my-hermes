@@ -693,6 +693,27 @@
   margin-left: 5px;
   font-size: 12px;
 }
+/* The tab row and, at its right end, the quiet word while a known list is read again (no motion, no layout shift). */
+.pl-tabwrap {
+  position: relative;
+}
+.pl-refresh {
+  position: absolute;
+  right: 0;
+  top: 0;
+  color: var(--quiet);
+  font-size: 12px;
+  pointer-events: none;
+}
+.pl-listerr {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 4px 0 10px;
+}
+.pl-listerr .pg-err {
+  margin: 0;
+}
 /* Two columns; an odd count's last card takes the whole row, so no card sits alone beside an empty slot (Plugins'
    three tabs and every Apps section share this grid). */
 .pl-grid {
