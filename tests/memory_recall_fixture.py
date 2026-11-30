@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 import json
 from typing import TypeAlias, TypedDict, Unpack
 
@@ -20,17 +20,6 @@ NOW = datetime(2026, 9, 11, tzinfo=timezone.utc)
 PROJECT = {"kind": "project", "ref": "qa-project"}
 GLOBAL = {"kind": "user-global", "ref": "default"}
 THREAD = {"kind": "thread", "ref": "session-a"}
-
-
-def days_from_today(days: int) -> str:
-    """Midnight UTC `days` away from the wall clock's today, as a record timestamp.
-
-    For the capture date of a record that a test recalls on the wall clock. A fixed capture
-    date passes its 90-day review deadline on a fixed calendar day; from then on the record is
-    stale, live recall withholds it, and every test that expected it fails. Records captured on
-    2026-09-01 did that on 2026-11-30. A test that passes its own clock keeps fixed dates.
-    """
-    return (datetime.now(timezone.utc) + timedelta(days=days)).strftime("%Y-%m-%dT00:00:00Z")
 
 
 class SelectionOptions(TypedDict, total=False):
@@ -76,6 +65,8 @@ def reviewed(
         "scope": {"kind": lens["kind"], "ref": lens["ref"]}, "source": "cli",
         "source_class": "omh_local", "approved_at": "2026-09-01T00:00:00Z",
         "retention": {"class": "standard", "admitted_at": "2026-09-01T00:00:00Z"},
+        # Far off on purpose: a read path that checks the deadline against the real clock must not expire this
+        # fixture (a test about staleness sets its own deadline).
         "revalidation": {"deadline": "2099-01-01T00:00:00Z"},
         **fields,
     }

@@ -27,7 +27,7 @@ from xml.etree import ElementTree
 
 from _local_package import load_local_package
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from memory_recall_fixture import days_from_today, reviewed, selection
+from memory_recall_fixture import reviewed, selection
 
 load_local_package()
 from project_identity_fixture import PROJECT_IDENTITY, memory_paths as resolve_paths
@@ -46,9 +46,10 @@ from omh.plugin_bundle.omh.memory_provider import OmhMemoryProvider, RecallStatu
 from omh.workflows import memory
 
 NOW = datetime(2026, 9, 11, tzinfo=timezone.utc)
-# Ten days before NOW, for the tests that pass their own clock: a capture date that moves with the real clock
-# lands after NOW, and the 400-day clock-parity check stops finding these records stale (from 2027-07-29).
-# A test that recalls on the real clock captures with `approve_live` instead.
+# Fixed, ten days before NOW. `approve` gives its records the longest review cadence, so this date does not
+# age out on the real clock. A capture date that follows the real clock would: the clock-parity check below
+# recalls 400 days after NOW under the default 90-day cadence and expects every record stale, which stops
+# being true once the real date passes 2027-07-29.
 CAPTURED_AT = "2026-09-01T00:00:00Z"
 SESSION = "session-a"
 GLOBAL = {"kind": "user-global", "ref": "default"}
@@ -58,21 +59,17 @@ THREAD = {"kind": "thread", "ref": SESSION}
 
 def approve(root: Path, summary: str, *, home: str = ".omh", captured_at: str = CAPTURED_AT, **capture: Any) -> dict[str, Any]:
     paths = resolve_paths(root / home, root / ".hermes")
+    # The review cadence is explicit: capture runs at the frozen CAPTURED_AT, but the read path checks staleness
+    # against the real clock, so the default 90-day deadline from that date would drop every record from the
+    # pack once the real date passes it. The longest cadence a record can carry keeps these records current.
+    # A test about the default cadence passes stale_after_days=None.
+    capture.setdefault("stale_after_days", memory.MAX_RETENTION_DAYS)
     with patch.object(memory, "utc_now", return_value=captured_at):
         candidate = memory.capture_project_memory_candidate(paths, summary, **capture)["candidate"]
         assert isinstance(candidate, dict)
         record = memory.approve_project_memory_candidate(paths, candidate["candidate_id"], approved_by="user")["record"]
         assert isinstance(record, dict)
         return record
-
-
-def approve_live(root: Path, summary: str, **capture: Any) -> dict[str, Any]:
-    """`approve` for a test that recalls on the wall clock: the record is captured ten days ago, not on a fixed date.
-
-    `CAPTURED_AT` belongs to the tests that pass their own clock (`serve`, `now=NOW`). On the wall clock a
-    record captured then is past its review deadline: see `days_from_today`.
-    """
-    return approve(root, summary, captured_at=days_from_today(-10), **capture)
 
 
 def provider(root: Path, *, cwd: Path | None = None, session_id: str = SESSION, **kwargs: Any) -> OmhMemoryProvider:
@@ -177,13 +174,14 @@ class CanonicalPrefetchTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            strong = approve(root, "release tests run before the staging checklist", tags=["release", "tests"])
-            used = approve(root, "release notes are edited after tagging", tags=["release"])
-            unused = approve(root, "release branches are cut on friday", tags=["release"])
-            old = approve(root, "release rollback uses the previous tag", captured_at="2026-08-01T00:00:00Z")
-            reference = approve(root, "release tests archive their logs", tags=["release", "tests"])
-            pinned = approve(root, "architecture overview lives in docs")
-            approve(root, "menubar helper polls every thirty seconds", tags=["menubar"])
+            # the default review cadence: the later clock below stales every record (each `now` here is explicit)
+            strong = approve(root, "release tests run before the staging checklist", tags=["release", "tests"], stale_after_days=None)
+            used = approve(root, "release notes are edited after tagging", tags=["release"], stale_after_days=None)
+            unused = approve(root, "release branches are cut on friday", tags=["release"], stale_after_days=None)
+            old = approve(root, "release rollback uses the previous tag", captured_at="2026-08-01T00:00:00Z", stale_after_days=None)
+            reference = approve(root, "release tests archive their logs", tags=["release", "tests"], stale_after_days=None)
+            pinned = approve(root, "architecture overview lives in docs", stale_after_days=None)
+            approve(root, "menubar helper polls every thirty seconds", tags=["menubar"], stale_after_days=None)
             memory.apply_memory_attention_change(paths, reference["record_id"], tier="reference", now=NOW)
             memory.set_memory_pin(paths, pinned["record_id"], pinned=True)
             for _ in range(10):

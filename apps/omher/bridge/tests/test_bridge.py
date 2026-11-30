@@ -570,11 +570,45 @@ class BotsAndChat(BridgeCase):
             async with Env() as env:
                 s = await self.open(env)
                 r = (await s.req("models.options", bot="kami"))["result"]
-                self.assertEqual(r["providers"], [{"slug": "claude-proxy", "name": "Claude", "models": ["claude-opus-5-5", "x"]}])
+                # `id`: the provider as a backup chain compares it (rule 71)
+                self.assertEqual(r["providers"], [{"slug": "claude-proxy", "name": "Claude", "models": ["claude-opus-5-5", "x"],
+                                                   "id": ob.fallback_provider_id("claude-proxy")}])
                 self.assertEqual(r["current"]["model"], "claude-opus-5-5")
                 # a Claude route: no ultra next to max (Hermes clamps ultra to max there)
                 self.assertEqual(r["reasoning_levels"], list(self.COMPAT))
                 self.assertEqual(calls, [("claude-proxy", "claude-opus-5-5", None, None)])
+
+    async def test_models_options_works_each_provider_id_out_once_and_clips_it(self):
+        """Hermes' normalize_provider scans the profiles' overlays: models.options asks it once per provider for the
+        bridge's life, not each time the model picker opens, and the id is cleaned and clipped as fallback.get's are."""
+        asked: list = []
+
+        def provider_id(slug):
+            asked.append(slug)
+            return "proxy\x1b[31m-" + "x" * 300, True
+        with self.hermes_route(), mock.patch.object(ob, "provider_lookup", provider_id):
+            async with Env() as env:
+                s = await self.open(env)
+                for _ in range(3):
+                    r = (await s.req("models.options", bot="kami"))["result"]
+                    self.assertEqual(r["providers"][0]["id"], ob._platform_text("proxy\x1b[31m-" + "x" * 300, 128))
+                self.assertEqual(len(r["providers"][0]["id"]), 128)
+                self.assertEqual(asked, ["claude-proxy"])
+
+    async def test_models_options_keeps_no_provider_id_from_a_failed_lookup(self):
+        """A lookup where Hermes' normalize_provider raised gives the lowercase id for that call only: the next
+        models.options asks Hermes again, as fallback.set does, so the picker never keeps an alias the save refuses."""
+        answers = [RuntimeError("overlay scan failed"), "anthropic"]
+        normalize = mock.Mock(side_effect=answers)
+        providers = types.SimpleNamespace(normalize_provider=normalize)
+        with self.hermes_route(), mock.patch.dict(sys.modules, {"hermes_cli": types.ModuleType("hermes_cli"), "hermes_cli.providers": providers}):
+            async with Env() as env:
+                s = await self.open(env)
+                ids = []
+                for _ in range(3):
+                    ids.append((await s.req("models.options", bot="kami"))["result"]["providers"][0]["id"])
+                self.assertEqual(ids, ["claude-proxy", "anthropic", "anthropic"])
+                self.assertEqual(normalize.call_count, 2)
 
     async def test_the_levels_follow_the_sessions_live_route(self):
         """The session's live model and provider decide, else the profile default; `ultra` is offered only on the

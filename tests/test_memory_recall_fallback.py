@@ -20,7 +20,7 @@ from memory_recall_fixture import Json, included_ids, mapping, payload, reviewed
 from omh.plugin_bundle.omh.memory_provider import RecallStatus  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_support import normalized_summary_key  # noqa: E402
 from omh.workflows import memory  # noqa: E402
-from test_memory_prefetch_canonical import SESSION, approve_live as approve, provider, rendered_ids  # noqa: E402
+from test_memory_prefetch_canonical import SESSION, approve, provider, rendered_ids  # noqa: E402
 
 _NO_MATCH = "quantum ledger reconciliation"
 _FALLBACK = {"mode": "active_tier", "reason": "no_query_overlap", "readmitted_count": 2}
