@@ -75,7 +75,7 @@ export const LIGHT_FADE = 900;
  *  and the one swell when the scene sees the plan get done (up over SWELL_UP, settling over SWELL_DOWN, this much
  *  wider at its peak). */
 export const AURA_REST = 0.32;
-export const AURA_FAIL = 0.2;
+export const AURA_FAIL = 0.12;
 export const SWELL_UP = 1200;
 export const SWELL_DOWN = 3600;
 export const SWELL_WIDE = 1.3;
@@ -223,6 +223,8 @@ export interface Blob {
 /** A finished node's light: a soft glow resting in the empty room above the blobs; one per done node. */
 export interface Light {
   node: string;
+  /** Its own key: a fading light and a new one for the same node (it ran again and finished again) are two. */
+  key: string;
   /** Where it rests: a share of the room's width (0-1), and of the band it rests in (0 its top, 1 its bottom). */
   u: number;
   v: number;
@@ -293,6 +295,8 @@ export interface Scene {
   /** The blobs' scale for the room (scaleOf). */
   scale: number;
   lights: Light[];
+  /** How many lights the scene has made: each new one's key takes the next number. */
+  lightSerial: number;
   /** Nodes seen finishing whose light is still to rise (after their blob's blush and hop). */
   due: string[];
   ending: Ending | null;
@@ -490,6 +494,7 @@ function empty(input: SceneInput, prev: Scene | null): Scene {
     wake: null,
     scale: scaleOf(input.free),
     lights: [],
+    lightSerial: 0,
     due: [],
     ending: null,
     mood: "none",
@@ -561,6 +566,7 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null, tier: Tier): 
     wake: null,
     scale,
     lights: [],
+    lightSerial: prev?.lightSerial ?? 0,
     due: [],
     ending: null,
     mood,
@@ -639,6 +645,7 @@ function growLights(s: Scene, nodes: SceneNode[]): Light[] {
     const from = due && b ? { x: b.x, y: groundY(s, b.lane) - bodyH(b) } : { x: lightHome(best, s).x, y: groundY(s) };
     const l: Light = {
       node: n.id,
+      key: `${n.id}#${s.lightSerial++}`,
       u: best.u,
       v: best.v,
       tint: (h >>> 5) % 2,

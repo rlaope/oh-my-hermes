@@ -174,8 +174,18 @@ test("a hidden window stops the loop, and it starts again when the window comes 
     }, state);
   await vis("hidden");
   await expect(scene(page)).toHaveAttribute("data-loop", "off");
+  await expect(scene(page)).toHaveClass(/\bparked\b/);
+  // a plan read while hidden steps the scene once; its CSS layers stay paused until the window comes back. (The
+  // scene writes what it does at most four times a second while it moves: the wait lets that one step write.)
+  await page.waitForTimeout(300);
+  await setPlan([["a", "running"], ["b", "running"]]);
+  await reread(page);
+  await expect(scene(page)).toHaveAttribute("data-acts", /n:b/);
+  await expect(scene(page)).toHaveAttribute("data-loop", "off");
+  await expect(scene(page)).toHaveClass(/\bparked\b/);
   await vis("visible");
   await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+  await expect(scene(page)).not.toHaveClass(/\bparked\b/);
 });
 
 test("a node fails (it trips and lies there), is retried (another blob helps it up), and finishes (it blushes)", async ({ page }) => {

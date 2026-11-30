@@ -807,6 +807,18 @@ describe("lights", () => {
     expect(s.lights).toEqual([]);
   });
 
+  it("a node that runs again and finishes again gets a new light with a key of its own (the page keys its element by it)", () => {
+    const r = seeded(86);
+    let s = play(null, input(plan(3, 4)), 200, r);
+    const first = s.lights.find((l) => l.node === "l0")!.key;
+    s = step(s, input([node("l0", "running", { attempts: 2 }), ...plan(3, 4).slice(1)]), 16, r);
+    s = play(s, input([node("l0", "done", { attempts: 2, ended: 9 }), ...plan(3, 4).slice(1)]), LIGHT_AT + 200, r);
+    const mine = s.lights.filter((l) => l.node === "l0");
+    expect(mine.some((l) => l.fade < 0)).toBe(true);
+    expect(new Set(s.lights.map((l) => l.key)).size).toBe(s.lights.length);
+    expect(mine.find((l) => l.fade < 0)!.key).not.toBe(first);
+  });
+
   it("a scene at rest with lights is not a frame loop: they breathe in CSS", () => {
     const r = seeded(85);
     let s = step(null, input(plan(6, 6), { free: 420 }), 0, r);

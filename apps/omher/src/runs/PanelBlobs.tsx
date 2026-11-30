@@ -80,8 +80,8 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       const size = Math.round(20 + 16 * (sc.scale - 1));
       const keep = new Set<string>();
       for (const l of sc.lights) {
-        keep.add(l.node);
-        let e = lit.get(l.node);
+        keep.add(l.key);
+        let e = lit.get(l.key);
         if (!e) {
           const d = document.createElement("i");
           d.className = `bl-light t${l.tint}`;
@@ -89,7 +89,7 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
           d.style.setProperty("--bp", `${-Math.round(l.phase * l.breath)}ms`);
           lightsEl.appendChild(d);
           e = { el: d, at: "" };
-          lit.set(l.node, e);
+          lit.set(l.key, e);
         }
         const p = lightAt(l, sc);
         const at = `${size}|${Math.round(p.x - size / 2)}|${Math.round(p.y - size / 2)}|${p.a.toFixed(2)}`;
@@ -160,7 +160,9 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
     };
     // something changed (the nodes, the room, the window came back): one step now, then the scene's own pace
     kick.current = () => {
-      el.classList.remove("parked");
+      // the CSS layers breathe again only when the scene can be seen: a plan read while the window is hidden or the
+      // scene out of view steps the scene, and leaves them paused
+      if (shown && inView) el.classList.remove("parked");
       if (raf) return;
       if (timer) clearTimeout(timer);
       timer = undefined;
@@ -238,6 +240,7 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
     return () => {
       halt();
       scroll.classList.remove("bl-room");
+      lightsEl.replaceChildren();
       kick.current = () => undefined;
       ro.disconnect();
       io.disconnect();

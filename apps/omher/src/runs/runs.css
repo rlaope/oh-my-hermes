@@ -1200,11 +1200,19 @@
   animation: bl-breathe 2.8s ease-in-out infinite alternate;
   will-change: opacity;
 }
+/* the pale panel shows every 8-bit step of a faint gradient, so on the light theme the falloff eases (no kink for the
+   eye to read as a ring) and a fine static grain in the mask dithers the steps; this also holds in a GIF's palette */
+[data-theme="light"] .bl-aura i {
+  -webkit-mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1.5 0.05'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
+  mask-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='128' height='128'><filter id='g'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/><feColorMatrix values='0 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1.5 0.05'/></filter><rect width='100%' height='100%' filter='url(%23g)'/></svg>");
+  -webkit-mask-size: 128px 128px;
+  mask-size: 128px 128px;
+}
 [data-theme="light"] .bl-aura i.warm {
-  background: radial-gradient(farthest-side at 50% 100%, rgba(167, 124, 224, 0.15), rgba(167, 124, 224, 0.075) 50%, rgba(167, 124, 224, 0) 100%);
+  background: radial-gradient(farthest-side at 50% 100%, rgba(167, 124, 224, 0.1875) 0%, rgba(167, 124, 224, 0.1822) 10%, rgba(167, 124, 224, 0.168) 20%, rgba(167, 124, 224, 0.147) 30%, rgba(167, 124, 224, 0.1215) 40%, rgba(167, 124, 224, 0.0937) 50%, rgba(167, 124, 224, 0.066) 60%, rgba(167, 124, 224, 0.0405) 70%, rgba(167, 124, 224, 0.0195) 80%, rgba(167, 124, 224, 0.0053) 90%, rgba(167, 124, 224, 0) 100%);
 }
 [data-theme="light"] .bl-aura i.cool {
-  background: radial-gradient(farthest-side at 50% 100%, rgba(120, 130, 230, 0.12), rgba(95, 160, 225, 0.055) 50%, rgba(95, 160, 225, 0) 100%);
+  background: radial-gradient(farthest-side at 50% 100%, rgba(120, 130, 230, 0.15) 0%, rgba(115, 136, 229, 0.1458) 10%, rgba(110, 142, 228, 0.1344) 20%, rgba(105, 148, 227, 0.1176) 30%, rgba(100, 154, 226, 0.0972) 40%, rgba(95, 160, 225, 0.075) 50%, rgba(95, 160, 225, 0.0528) 60%, rgba(95, 160, 225, 0.0324) 70%, rgba(95, 160, 225, 0.0156) 80%, rgba(95, 160, 225, 0.0042) 90%, rgba(95, 160, 225, 0) 100%);
 }
 @keyframes bl-breathe {
   from {
@@ -1241,14 +1249,15 @@
 .bl-light.t1::before {
   background: radial-gradient(circle closest-side, rgba(255, 238, 248, 0.95) 0 13%, rgba(246, 168, 216, 0.72) 22%, rgba(240, 124, 196, 0.3) 42%, rgba(240, 124, 196, 0.1) 68%, rgba(240, 124, 196, 0) 100%);
 }
-/* on the light panel a glow shows by its tint and a soft shadow, not by brightness */
+/* on the light panel a light still glows: a white core in a pale tinted halo with a deeper rim, and a faint coloured
+   shadow under it, so it reads as a lit point on the pale page and not as an ink dot */
 [data-theme="light"] .bl-light.t0::before {
-  background: radial-gradient(circle closest-side, rgba(168, 98, 204, 0.92) 0 12%, rgba(190, 121, 208, 0.62) 22%, rgba(190, 121, 208, 0.32) 44%, rgba(190, 121, 208, 0.12) 70%, rgba(190, 121, 208, 0) 100%);
-  filter: drop-shadow(0 1px 1.5px rgba(90, 50, 130, 0.18));
+  background: radial-gradient(circle closest-side, #fff 0 15%, rgba(246, 232, 252, 0.98) 22%, rgba(214, 164, 232, 0.78) 33%, rgba(190, 121, 208, 0.42) 46%, rgba(190, 121, 208, 0.16) 68%, rgba(190, 121, 208, 0) 100%);
+  filter: drop-shadow(0 1.5px 2px rgba(120, 60, 170, 0.3));
 }
 [data-theme="light"] .bl-light.t1::before {
-  background: radial-gradient(circle closest-side, rgba(214, 70, 160, 0.92) 0 12%, rgba(240, 124, 196, 0.62) 22%, rgba(240, 124, 196, 0.32) 44%, rgba(240, 124, 196, 0.12) 70%, rgba(240, 124, 196, 0) 100%);
-  filter: drop-shadow(0 1px 1.5px rgba(130, 40, 100, 0.16));
+  background: radial-gradient(circle closest-side, #fff 0 15%, rgba(255, 234, 246, 0.98) 22%, rgba(246, 168, 216, 0.78) 33%, rgba(240, 124, 196, 0.42) 46%, rgba(240, 124, 196, 0.16) 68%, rgba(240, 124, 196, 0) 100%);
+  filter: drop-shadow(0 1.5px 2px rgba(170, 50, 120, 0.28));
 }
 @keyframes bl-glow {
   from {
