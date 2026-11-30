@@ -1,7 +1,8 @@
 // Plugins while `plugins.list` is slow or fails: the first read says what it waits for and for how long; a bot's
 // last list shows at once on a revisit while one read refreshes it; a failure reads as a failure (never "no plugins")
 // with Retry, and the page reads again by itself, once, when the bot comes online or the bridge comes back; one
-// bridge-side install (plugin.added + plugins.update) is one read.
+// bridge-side install (plugin.added + plugins.update) is one read, and writes made while a read runs queue one more;
+// an action's error stays with its bot; no bot yet and the bridge away each say so.
 import { expect, test, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -114,11 +115,91 @@ test("a failed read is a failure with Retry, not an empty list, and Retry reads 
   await expect(page.getByTestId("plug-empty")).toHaveCount(0);
   await expect(page.getByTestId("plug-loading")).toHaveCount(0);
   await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed");
-  await mock("mock.pluginsList", {});
-  await fail.getByRole("button", { name: "Retry" }).click();
-  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4");
+  // a retry that fails again leaves focus on Retry
+  const retry = page.getByTestId("plug-retry");
+  await retry.click();
+  await expect.poll(() => lists("kami")).toBe(2);
+  await expect(retry).toHaveText("Retry");
+  await expect(retry).toBeFocused();
+  // while a retry runs the button stays, says so and keeps focus; when it works, focus moves to the selected tab
+  await mock("mock.pluginsList", { ms: 1500 });
+  await retry.press("Enter");
+  await expect(retry).toHaveText("Retrying…");
+  await expect(retry).toHaveAttribute("aria-disabled", "true");
+  await expect(retry).toBeFocused();
+  await retry.press("Enter"); // pressed again while it runs: nothing more
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4", { timeout: 5000 });
   await expect(page.getByTestId("plug-list-error")).toHaveCount(0);
-  expect(await lists("kami")).toBe(2);
+  await expect(page.getByTestId("plug-tab-installed")).toBeFocused();
+  expect(await lists("kami")).toBe(3);
+});
+
+test("an action's error stays with its bot: switching bots clears it", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("nav-plugins").click();
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4");
+  await mock("mock.offline", { bot: "kami" });
+  await page.getByTestId("plug-toggle-homeassistant").click();
+  await expect(page.getByTestId("page-error")).toHaveText("Kami is offline. Start its gateway, then try again.");
+  await page.getByTestId("plug-scope").click();
+  await page.getByTestId("plug-scope-friren").click();
+  await expect(page.getByTestId("plug-scope")).toHaveText("Friren's plugins");
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed0");
+  await expect(page.getByTestId("page-error")).toHaveCount(0);
+  await expect(page.getByTestId("plug-list-error")).toHaveCount(0);
+});
+
+test("writes made on the page while a read runs queue one more read, not one each", async ({ page }) => {
+  await open(page);
+  await page.getByTestId("nav-plugins").click();
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4");
+  await mock("mock.pluginsList", { ms: 2500 });
+  await mock("mock.emit", { events: [{ event: "plugins.update", bot: "kami" }] });
+  await expect.poll(() => lists("kami")).toBe(2); // the event's read is running
+  await page.getByTestId("plug-toggle-homeassistant").click();
+  await page.getByTestId("plug-menu-homeassistant").click();
+  await page.getByTestId("plug-update").click();
+  await expect(page.getByTestId("page-note")).toBeVisible();
+  // the read running answers, then one more for both writes
+  await expect.poll(() => lists("kami"), { timeout: 8000 }).toBe(3);
+  await expect(page.getByTestId("plug-refreshing")).toHaveCount(0, { timeout: 5000 });
+  await page.waitForTimeout(500);
+  expect(await lists("kami")).toBe(3);
+  await expect(page.getByTestId("plug-toggle-homeassistant")).toHaveAttribute("aria-checked", "false");
+});
+
+test("no bot yet says so, then the list loads once bots arrive", async ({ page }) => {
+  let none = true;
+  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+    const server = ws.connectToServer();
+    const ops = new Map<string, string>();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      ops.set(msg.id, msg.op);
+      server.send(raw);
+    });
+    server.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (none && ops.get(msg.id) === "bots.list" && msg.ok) {
+        msg.result.bots = [];
+        ws.send(JSON.stringify(msg));
+        return;
+      }
+      ws.send(raw);
+    });
+  });
+  await page.goto("/");
+  await page.getByTestId("nav-plugins").click();
+  await expect(page.getByTestId("plug-loading").getByRole("status")).toHaveText(
+    "Hermes has no bot yet. Connect one from the + menu at the top left.",
+  );
+  const all = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "plugins.list").length;
+  expect(await all()).toBe(0);
+  none = false;
+  await mock("mock.emit", { events: [{ event: "bots.update", bot: "" }] });
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText(/^Installed\d+$/);
+  await expect(page.getByTestId("plug-loading")).toHaveCount(0);
+  expect(await all()).toBe(1);
 });
 
 test("a failure keeps the known list; one install's two events are one read; the bot coming online retries once", async ({ page }) => {
@@ -149,9 +230,14 @@ test("a failure keeps the known list; one install's two events are one read; the
   expect(await lists("kami")).toBe(3);
 });
 
-test("the bridge dropping a read in flight shows that it reconnects, then reads once when it is back", async ({ page }) => {
+test("the bridge away says so, with or without a known list, and each return reads once, never in a loop", async ({ page }) => {
   let drop: (() => void) | null = null;
+  let refuse = false;
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+    if (refuse) {
+      ws.close({ code: 1011, reason: "bridge still away" });
+      return;
+    }
     const server = ws.connectToServer();
     ws.onMessage((raw) => server.send(raw));
     drop = () => ws.close({ code: 1011, reason: "bridge went away" });
@@ -161,9 +247,34 @@ test("the bridge dropping a read in flight shows that it reconnects, then reads 
   await page.getByTestId("nav-plugins").click();
   await expect(page.getByTestId("plug-loading")).toBeVisible();
   await mock("mock.pluginsList", {});
-  const before = await lists("kami");
+  const first = await lists("kami");
+  // no list yet: the loading line says the bridge is away, not an error and not "Loading…"
+  refuse = true;
   drop!();
-  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4", { timeout: 10_000 });
+  await expect(page.getByTestId("plug-loading").getByRole("status")).toHaveText("Connecting to Hermes…");
   await expect(page.getByTestId("plug-list-error")).toHaveCount(0);
-  expect(await lists("kami")).toBe(before + 1);
+  refuse = false;
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4", { timeout: 10_000 });
+  expect(await lists("kami")).toBe(first + 1);
+
+  // a known list: it stays, and the quiet word says the bridge is away
+  refuse = true;
+  drop!();
+  await expect(page.getByTestId("plug-refreshing")).toHaveText("Connecting to Hermes…");
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4");
+  refuse = false;
+  await expect.poll(() => lists("kami"), { timeout: 10_000 }).toBe(first + 2);
+  await expect(page.getByTestId("plug-refreshing")).toHaveCount(0);
+
+  // flapping, with every read failing: one read per return, and none by itself in between
+  await mock("mock.pluginsList", { code: "bot_offline", line: "kami is offline: gateway not running" });
+  for (let i = 1; i <= 3; i++) {
+    await expect(page.getByTestId("plug-refreshing")).toHaveCount(0, { timeout: 10_000 });
+    drop!();
+    await expect.poll(() => lists("kami"), { timeout: 10_000 }).toBe(first + 2 + i);
+  }
+  await expect(page.getByTestId("plug-list-error").getByRole("alert")).toHaveText("Kami is offline. Start its gateway, then try again.");
+  await page.waitForTimeout(1500);
+  expect(await lists("kami")).toBe(first + 5);
+  await expect(page.getByTestId("plug-tab-installed")).toHaveText("Installed4");
 });

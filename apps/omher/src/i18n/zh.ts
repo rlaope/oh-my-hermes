@@ -328,6 +328,7 @@ export const zh: Record<Key, string> = {
   "plug.waited": "已等待 {n} 秒",
   "plug.refreshing": "正在刷新…",
   "plug.retry": "重试",
+  "plug.retrying": "正在重试…",
   // the install sheet
   "plug.sheet.title": "安装 {name}？",
   "plug.sheet.titleDone": "{name} 已安装",

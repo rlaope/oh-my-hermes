@@ -328,6 +328,7 @@ export const ja: Record<Key, string> = {
   "plug.waited": "{n} 秒経過",
   "plug.refreshing": "更新中…",
   "plug.retry": "再試行",
+  "plug.retrying": "再試行中…",
   // the install sheet
   "plug.sheet.title": "{name} をインストールしますか？",
   "plug.sheet.titleDone": "{name} をインストールしました",

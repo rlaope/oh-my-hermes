@@ -328,6 +328,7 @@ export const ko: Record<Key, string> = {
   "plug.waited": "{n}초째",
   "plug.refreshing": "새로 읽는 중…",
   "plug.retry": "다시 시도",
+  "plug.retrying": "다시 시도하는 중…",
   // the install sheet
   "plug.sheet.title": "{name} 플러그인을 설치할까요?",
   "plug.sheet.titleDone": "{name} 플러그인을 설치했어요",

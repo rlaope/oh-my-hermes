@@ -33,6 +33,11 @@ export interface PluginLists {
   changed(bot: string): void;
   /** The bot came online or the bridge came back: read again only when the last read failed and none runs. */
   retry(bot: string): void;
+  /** The bot is no longer shown: drop its change still waiting for a read and the read queued behind the one running
+   *  (that one still lands on its entry). Shown again, it is read anyway. */
+  cancel(bot: string): void;
+  /** Forget every bot outside `names` (no longer listed), except one whose read still runs. */
+  keepOnly(names: Set<string>): void;
 }
 
 export function createPluginLists(read: (bot: string) => Promise<PluginRow[]>, now: () => number = Date.now): PluginLists {
@@ -87,6 +92,25 @@ export function createPluginLists(read: (bot: string) => Promise<PluginRow[]>, n
     retry(bot) {
       const l = get(bot);
       if (l.failed && l.since === null) start(bot);
+    },
+    cancel(bot) {
+      clearTimeout(bursts.get(bot));
+      bursts.delete(bot);
+      queued.delete(bot);
+    },
+    keepOnly(names) {
+      let gone = false;
+      for (const bot of [...lists.keys()]) {
+        if (names.has(bot)) continue;
+        queued.delete(bot);
+        clearTimeout(bursts.get(bot));
+        bursts.delete(bot);
+        // a read still running keeps its entry, so the bot never gets a second read beside it; the next prune drops it
+        if (get(bot).since !== null) continue;
+        lists.delete(bot);
+        gone = true;
+      }
+      if (gone) for (const f of [...fns]) f();
     },
   };
 }

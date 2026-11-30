@@ -64,11 +64,26 @@ export function PluginsPage() {
   const list = useSyncExternalStore(lists.subscribe, () => lists.get(scopeName ?? ""));
   const rows = list.rows;
 
+  // another bot: what the last action said was about the bot before, and an action still running for it says nothing
+  // here when it ends
+  const shown = useRef(scopeName);
+  shown.current = scopeName;
+  useEffect(() => {
+    setErr(null);
+    setNote(null);
+    setLoaded(null);
+  }, [scopeName]);
+
   // shown (first open, revisit, another bot, bots arriving, the bridge back): read, unless a read already runs
   useEffect(() => {
-    setNote(null);
     if (scopeName && open) lists.show(scopeName);
   }, [scopeName, open]);
+
+  // a bot no longer listed leaves nothing behind: added again later under its name, it starts from no list
+  const botNames = bots.map((b) => b.name).join("\n");
+  useEffect(() => {
+    lists.keepOnly(new Set(botNames ? botNames.split("\n") : []));
+  }, [botNames]);
 
   // the bot came online after a failed read: try once more (each change of status is one try, never a loop)
   const status = scope?.status;
@@ -78,14 +93,18 @@ export function PluginsPage() {
 
   // the bot installed something from its chat: re-read once for the burst of events one change sends (only the bot
   // shown: another bot's list is read when it is shown, so no event here attaches to or starts its gateway)
-  useEffect(
-    () =>
-      s.onBridgeEvent((ev) => {
-        if ((ev.event === "plugins.update" || ev.event === "plugin.added") && ev.bot === scopeName) lists.changed(ev.bot);
-      }),
+  // shown: a change still waiting for its read is dropped with the bot (shown again, it is read anyway)
+  useEffect(() => {
+    if (!scopeName) return;
+    const off = s.onBridgeEvent((ev) => {
+      if ((ev.event === "plugins.update" || ev.event === "plugin.added") && ev.bot === scopeName) lists.changed(ev.bot);
+    });
+    return () => {
+      off();
+      lists.cancel(scopeName);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [scopeName],
-  );
+  }, [scopeName]);
 
   // the first read's wait, in whole seconds, while it runs
   const [clock, setClock] = useState(() => Date.now());
@@ -97,12 +116,30 @@ export function PluginsPage() {
     return () => clearInterval(h);
   }, [waiting, list.since]);
   const waited = waiting ? Math.max(0, clock - list.since!) : 0;
-  // a failed read reads as a failure, never as an empty list; while the bridge is away the page says that instead
-  const failed = list.failed && list.since === null && open;
+  // a failed read reads as a failure, never as an empty list; while the bridge is away the page says that instead.
+  // The failure and its Retry stay while the retry runs, so the button keeps focus and says it is retrying.
+  const showFailure = list.failed && open;
+  const retrying = showFailure && list.since !== null;
+  const failed = showFailure && !retrying;
 
   const reload = () => {
     if (scopeName) lists.reread(scopeName);
   };
+
+  // Retry worked: the failure line and its button go, and focus moves to the selected tab instead of the page body
+  const tabsRef = useRef<HTMLDivElement>(null);
+  const retried = useRef(false);
+  const retry = () => {
+    if (retrying) return;
+    retried.current = true;
+    reload();
+  };
+  useEffect(() => {
+    if (showFailure || !retried.current) return;
+    retried.current = false;
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (lost) tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
+  }, [showFailure]);
 
   useEffect(() => {
     if (!scopeName) return;
@@ -134,15 +171,18 @@ export function PluginsPage() {
   };
 
   const run = async (fn: () => Promise<string | null>) => {
+    const bot = scopeName;
     setErr(null);
     setNote(null);
     setLoaded(null);
     try {
-      setNote(await fn());
+      const said = await fn();
+      if (shown.current === bot) setNote(said);
     } catch (e) {
-      setErr(errorLine(e, scope?.display_name ?? ""));
+      if (shown.current === bot) setErr(errorLine(e, scope?.display_name ?? ""));
     }
-    reload();
+    if (shown.current !== bot) setLoaded(null); // set by `fn` for the bot before
+    if (bot) lists.reread(bot);
   };
 
   const tabs: [Tab, string, number | null][] = [
@@ -171,7 +211,7 @@ export function PluginsPage() {
         <div className="pg-scroll">
           <AskBox bots={bots} bot={askTo} onBot={setAskBot} value={text} onChange={setText} placeholder={t("plug.placeholder")} onSend={send} />
           <div className="pl-tabwrap">
-            <div className="pl-tabs" role="tablist" data-testid="plug-tabs">
+            <div ref={tabsRef} className="pl-tabs" role="tablist" data-testid="plug-tabs">
               {tabs.map(([id, label, n]) => (
                 <button
                   key={id}
@@ -193,13 +233,13 @@ export function PluginsPage() {
               </span>
             )}
           </div>
-          {failed && scope && (
+          {showFailure && scope && (
             <div className="pl-listerr" data-testid="plug-list-error">
               <p className="pg-err" role="alert">
                 {errorLine(list.error, scope.display_name)}
               </p>
-              <button type="button" className="pg-btn" onClick={reload} data-testid="plug-retry">
-                {t("plug.retry")}
+              <button type="button" className="pg-btn" onClick={retry} aria-disabled={retrying} data-testid="plug-retry">
+                {retrying ? t("plug.retrying") : t("plug.retry")}
               </button>
             </div>
           )}

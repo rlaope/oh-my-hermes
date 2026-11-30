@@ -330,6 +330,7 @@ export const en = {
   "plug.waited": "{n} s so far",
   "plug.refreshing": "Refreshing…",
   "plug.retry": "Retry",
+  "plug.retrying": "Retrying…",
   // the install sheet
   "plug.sheet.title": "Install {name}?",
   "plug.sheet.titleDone": "{name} is installed",

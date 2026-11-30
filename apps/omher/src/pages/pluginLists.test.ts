@@ -116,6 +116,26 @@ describe("plugin lists", () => {
       expect(lists.get("kami").rows).toEqual([row("new")]);
     });
 
+    it("a bot no longer shown gets no read from a change still waiting, nor from one queued", async () => {
+      const f = fakeRead();
+      const lists = createPluginLists(f.read);
+      lists.changed("kami");
+      lists.cancel("kami"); // the person switched bots or left the page inside the window
+      await vi.advanceTimersByTimeAsync(CHANGE_WINDOW_MS * 2);
+      expect(f.calls).toHaveLength(0);
+      lists.show("friren");
+      lists.reread("friren"); // queued behind the running read
+      lists.cancel("friren");
+      f.calls[0].ok([row("f")]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(f.calls).toHaveLength(1);
+      expect(lists.get("friren").rows).toEqual([row("f")]); // the running read still lands
+      // a change after cancel is read as usual
+      lists.changed("friren");
+      await vi.advanceTimersByTimeAsync(CHANGE_WINDOW_MS);
+      expect(f.calls).toHaveLength(2);
+    });
+
     it("the queued read runs after a failure too", async () => {
       const f = fakeRead();
       const lists = createPluginLists(f.read);
@@ -149,6 +169,24 @@ describe("plugin lists", () => {
     await flush();
     expect(f.calls).toHaveLength(3);
     expect(lists.get("kami")).toMatchObject({ rows: [row("a")], failed: true });
+  });
+
+  it("forgets a bot no longer listed, but not while its read runs (no second read beside it)", async () => {
+    const f = fakeRead();
+    const lists = createPluginLists(f.read);
+    lists.show("kami");
+    f.calls[0].ok([row("old")]);
+    await flush();
+    lists.show("friren");
+    lists.keepOnly(new Set(["default"]));
+    expect(lists.get("kami").rows).toBeNull(); // added again later: no old rows
+    expect(lists.get("friren").since).not.toBeNull();
+    lists.show("friren");
+    expect(f.calls).toHaveLength(2);
+    f.calls[1].ok([row("f")]);
+    await flush();
+    lists.keepOnly(new Set(["default"]));
+    expect(lists.get("friren").rows).toBeNull();
   });
 
   it("tells subscribers about each change, and stops after unsubscribe", async () => {
