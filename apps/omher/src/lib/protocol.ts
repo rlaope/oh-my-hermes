@@ -774,9 +774,9 @@ export interface OpMap {
   "bots.platforms": { params: { fresh?: boolean }; result: PlatformsRead };
   /** OMH's bot templates for Add bot's gallery: rule 43's `omh` runner, its `bot_templates` read (BOUNDARY rule 44). */
   "bots.templates": { params: Record<string, never>; result: BotTemplates };
-  /** Add bot › Create: Hermes' own `hermes -p default profile create <name> --no-alias` on this computer
-   *  (BOUNDARY rule 44). */
-  "bots.create": { params: { name: string }; result: BotCreate };
+  /** Add bot › Create: Hermes' own `hermes -p default profile create <name> --no-alias [--isolated-auth]
+   *  [--description <role>]` on this computer (BOUNDARY rule 44). */
+  "bots.create": { params: { name: string; description?: string; isolated_auth?: boolean }; result: BotCreate };
   /** The bot's skills from its profile folder (read-only), sorted by name. */
   "skills.list": { params: { bot: string }; result: { skills: Skill[] } };
   /** The slash commands Hermes answers for this bot, from Hermes' own registry (read-only). */

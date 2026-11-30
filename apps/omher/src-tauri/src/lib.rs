@@ -206,7 +206,7 @@ fn refuse_local_hermes_in_remote(remote: &remote::Remote) -> Result<(), String> 
 
 /// The commands that resolve or run this computer's `hermes`, `omh` or Hermes' Python, each refused in remote-only mode
 /// by [`refuse_local_hermes_in_remote`] before anything else (`session_start` for an oh-my-hermes agent only).
-const LOCAL_HERMES_COMMANDS: [&str; 4] = ["install_engine", "open_hermes_auth", "open_hermes_sign_in", "session_start"];
+const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", "open_hermes_sign_in", "open_hermes_gateway_setup", "session_start"];
 
 /// The line the first-run screen shows as what Install will run.
 #[tauri::command]
@@ -1100,6 +1100,15 @@ async fn open_hermes_sign_in(shell: State<'_, Shell>, provider: String) -> Resul
     tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::SignIn, &provider)).await.map_err(|e| e.to_string())?
 }
 
+/// New bot's Connect (Slack, Discord or Telegram): open the person's own system terminal running exactly
+/// `hermes -p <bot> gateway setup` (rules 23 and 44), Hermes' own messaging setup for that bot. Only a bot id that
+/// passes Hermes' profile id rule (`hermes_auth::valid_bot`) crosses from the page; omher never sees the token.
+#[tauri::command]
+async fn open_hermes_gateway_setup(shell: State<'_, Shell>, bot: String) -> Result<(), String> {
+    refuse_local_hermes_in_remote(&shell.remote)?;
+    tauri::async_runtime::spawn_blocking(move || hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot)).await.map_err(|e| e.to_string())?
+}
+
 /// A SESSIONS row's "Reveal": show the session's folder in the file manager (rule 30). Only an absolute path to a
 /// folder that exists crosses from the page.
 #[tauri::command]
@@ -1602,6 +1611,7 @@ pub fn run() {
             open_media,
             open_hermes_auth,
             open_hermes_sign_in,
+            open_hermes_gateway_setup,
             session_reveal,
             session_open_terminal,
             past_chats_list,
@@ -1838,7 +1848,7 @@ mod tests {
         }
         // the calls that reach this computer's Hermes are only in those commands (and the guarded inventory)
         // (each call is named in pieces here, so this test does not count itself; setup.rs counts the installer's)
-        for (call, owners) in [("hermes_auth::open", 2), ("setup::run_install", 1), ("sessions.start_agent", 1), ("agents_on_this_machine(local_hermes)", 1)] {
+        for (call, owners) in [("hermes_auth::open", 3), ("setup::run_install", 1), ("sessions.start_agent", 1), ("agents_on_this_machine(local_hermes)", 1)] {
             let call = if call.ends_with(')') { call.to_string() } else { format!("{call}(") };
             assert_eq!(src.matches(call.as_str()).count(), owners, "{call}");
         }

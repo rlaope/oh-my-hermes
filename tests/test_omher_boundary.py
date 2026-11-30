@@ -556,7 +556,12 @@ RULES = (
     " (`GIT_ALLOW_PROTOCOL` empty).",
     # rule 44: a new bot through Hermes' own profile create, on a press, the name by Hermes' rule, and OMH's templates
     "omher makes a new bot only when the person presses Create under the sidebar `+` › New bot, and only through Hermes'"
-    " own command: one fixed argv, `hermes -p default profile create <name> --no-alias`,",
+    " own command: one fixed argv, `hermes -p default profile create <name> --no-alias`, with only two optional flags,"
+    " `--isolated-auth` when the person picks Separate logins and `--description <role>` when they wrote a role,",
+    "The role is the one line the person typed (control characters and line breaks refused, at most 200 characters,"
+    " never starting with `-`), checked again by the bridge and passed as one argument after `--description`; no other"
+    " flag of Hermes' create is ever passed, never `--clone`, `--clone-all`, `--clone-from` or `--clone-channels` (two"
+    " profiles on one messaging bot token collide).",
     "This follows the owner's answer (D1, 2026-11-23) that omher may create a Hermes profile on a button press.",
     "`-p default` makes the main profile the one Hermes creates from, whatever Hermes' sticky `active_profile` names.",
     "What Hermes itself does on that create: the new profile copies the default profile's keys and model (Hermes'"
@@ -843,6 +848,10 @@ RULES = (
     " checks, only when the person picks one; any other id is refused (`anthropic` too: Hermes' Claude sign-in answers"
     " only on Claude Max with purchased extra-usage credits, so an Anthropic key goes through \"Add key\"), and the"
     " terminal runs nothing else.",
+    "New bot's Connect (Slack, Discord or Telegram, rule 44) may open the same terminal running exactly"
+    " `hermes -p <bot> gateway setup` for the bot just made, only when the person picked a place to connect; the bot id"
+    " is checked against Hermes' profile id rule `^[a-z0-9][a-z0-9_-]{0,63}$` and passed as one argument, and Hermes"
+    " asks there which platform and for its bot token and stores both itself: omher never sees the token.",
     "asks whether the bot can answer through Hermes' read-only `setup.runtime_check` on that bot's gateway (`bots.ready`).",
     "sets it through the same `chat.set_model` the model menu uses; it writes no config itself.",
     "The provider id is checked against `^[a-z0-9][a-z0-9_-]{0,40}$` and passed as one argument;",
@@ -3357,13 +3366,35 @@ class AddKeyOpensOnlyHermesAuthAdd(unittest.TestCase):
         self.assertTrue(open_fn.split("{\n", 1)[1].lstrip().startswith("form_args(form, provider)?;"))
         self.assertEqual(self.prod.count("Command::new("), 1)
         self.assertIn("for (program, argv) in launchers(desk, &hermes, form, provider, file.as_deref())?", open_fn)
-        # both argv forms come from form_args, nowhere else
+        # the three argv forms come from form_args, nowhere else
         form = self.prod[self.prod.index("pub fn form_args"):]
         form = form[: form.index("\n}\n")]
         self.assertIn("Form::ApiKey => auth_args(provider)", form)
         self.assertIn("Form::SignIn => sign_in_args(provider)", form)
+        self.assertIn("Form::GatewaySetup => gateway_setup_args(provider)", form)
         self.assertEqual(self.prod.count("auth_args(provider)"), 1)
         self.assertEqual(self.prod.count("sign_in_args(provider)"), 1)
+        self.assertEqual(self.prod.count("gateway_setup_args(provider)"), 1)
+
+    def test_new_bots_connect_runs_only_hermes_gateway_setup_for_a_checked_bot(self) -> None:
+        args = self.prod[self.prod.index("pub fn gateway_setup_args"):]
+        args = args[: args.index("\n}\n")]
+        self.assertIn("if !valid_bot(bot)", args)
+        self.assertEqual(re.findall(r'"([^"]*)"\.into\(\)', args), ["not a bot id", "-p", "gateway", "setup"])
+        self.assertIn('["-p".into(), bot.into(), "gateway".into(), "setup".into()]', args)
+        valid = self.prod[self.prod.index("pub fn valid_bot"):]
+        valid = valid[: valid.index("\n}\n")]
+        for piece in ("b.len() <= 64", "b[0].is_ascii_lowercase() || b[0].is_ascii_digit()", "*c == b'_' || *c == b'-'"):
+            self.assertIn(piece, valid)
+        sig = re.search(r"async fn open_hermes_gateway_setup\((.*?)\) -> ", self.lib, re.S)
+        self.assertIsNotNone(sig)
+        self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, bot: String")
+        self.assertIn("hermes_auth::open(hermes_auth::Form::GatewaySetup, &bot)", self.lib)
+        host = (UI_SRC / "addbot" / "connectHost.ts").read_text(encoding="utf-8")
+        self.assertIn('invoke("open_hermes_gateway_setup", { bot })', host)
+        self.assertIn("if (!host || !PROFILE_NAME.test(bot)) return false;", host)
+        for bad in ('type="password"', "api_key", "apiKey", "token", "clipboard.read", "session_write"):
+            self.assertNotIn(bad, host.split("\n", 4)[-1].replace("bot token", ""), bad)
 
     def test_the_sign_in_argv_is_fixed_to_two_ids(self) -> None:
         self.assertIn('pub const SIGN_IN: [&str; 2] = ["openai-codex", "nous"];', self.prod)
@@ -6339,8 +6370,8 @@ class RemoteOnlyMode(unittest.TestCase):
         self.assertIn("onSendFiles={remote ? undefined :", chat)
 
     def test_the_shell_choke_point_guards_every_local_hermes_command(self) -> None:
-        self.assertIn('const LOCAL_HERMES_COMMANDS: [&str; 4] = ["install_engine", "open_hermes_auth", "open_hermes_sign_in", "session_start"];', self.lib)
-        for name in ("install_engine", "open_hermes_auth", "open_hermes_sign_in", "session_start"):
+        self.assertIn('const LOCAL_HERMES_COMMANDS: [&str; 5] = ["install_engine", "open_hermes_auth", "open_hermes_sign_in", "open_hermes_gateway_setup", "session_start"];', self.lib)
+        for name in ("install_engine", "open_hermes_auth", "open_hermes_sign_in", "open_hermes_gateway_setup", "session_start"):
             fn = self.lib[self.lib.index(f"async fn {name}("):]
             fn = fn[: fn.index("\n}\n")]
             self.assertIn("refuse_local_hermes_in_remote(&shell.remote)?;", fn, name)
@@ -6562,7 +6593,21 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
     def test_one_fixed_argv_with_hermes_own_name_rule(self) -> None:
         body = self._body("profile_create_argv")
         self.assertIn("not PROFILE_ID.fullmatch(name) or name in PROFILE_RESERVED", body)
-        self.assertIn("return [hermes, '-p', 'default', 'profile', 'create', name, '--no-alias']", body)
+        # the fixed argv, then only the two optional flags, the role one checked element after its flag
+        self.assertIn("argv = [hermes, '-p', 'default', 'profile', 'create', name, '--no-alias']\n"
+                      "if isolated_auth:\n    argv.append('--isolated-auth')\n"
+                      "if line is not None:\n    argv += ['--description', line]\nreturn argv", body)
+        self.assertIn("line = profile_description(description)", body)
+        self.assertIn("if line != description:", body)
+        flags = {c.value for c in ast.walk(self.fns["profile_create_argv"]) if isinstance(c, ast.Constant)
+                 and isinstance(c.value, str) and c.value.startswith("--")}
+        self.assertEqual(flags, {"--no-alias", "--isolated-auth", "--description"})
+        # the role line: one line, no control character, at most 200 characters, never a leading `-`
+        desc = self._body("profile_description")
+        self.assertIn("if _CONTROL.search(text):", desc)
+        self.assertIn("if len(line) > PROFILE_DESCRIPTION_MAX:", desc)
+        self.assertIn("if line.startswith('-'):", desc)
+        self.assertEqual(ast.literal_eval(self._const("PROFILE_DESCRIPTION_MAX")), 200)
         # hermes_cli/profiles.py `_RESERVED_NAMES`; `default` is the main profile and can never be created
         self.assertEqual(ast.literal_eval(self._const("PROFILE_RESERVED").args[0]),
                          {"hermes", "default", "test", "tmp", "root", "sudo"})
@@ -6573,7 +6618,7 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         self.assertEqual(lists, {"profile_create_argv"})
         self.assertEqual(self._callers("profile_create_argv"), ["run_hermes_profile_create"])
         self.assertEqual(self._body("run_hermes_profile_create"),
-                         "return _run_hermes_argv(profile_create_argv(hermes, name), home, timeout)")
+                         "return _run_hermes_argv(profile_create_argv(hermes, name, description, isolated_auth), home, timeout)")
         self.assertEqual(self._callers("run_hermes_profile_create"), ["op_bots_create"])
         # above Hermes' 300 s gateway create (profile_provision_gateway.py CREATE_RPC_TIMEOUT)
         self.assertEqual(ast.literal_eval(self._const("PROFILE_CREATE_TIMEOUT")), 330.0)
@@ -6613,8 +6658,12 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         names = {c.value for c in ast.walk(forward) if isinstance(c, ast.Constant)}
         self.assertNotIn("bots.create", names)
         self.assertNotIn("bots.templates", names)
-        # the bridge takes the name and nothing else: no flag, clone source or path reaches Hermes
-        self.assertEqual(re.findall(r"p\.get\('(\w+)'\)", body), ["name"])
+        # the bridge takes the name, the role line and the login choice and nothing else: no clone source, path or other
+        # flag reaches Hermes; both are checked before the name and the disk, so a refused one runs nothing
+        self.assertEqual(re.findall(r"p\.get\('(\w+)'", body), ["name", "description", "isolated_auth"])
+        self.assertIn("description = profile_description(p.get('description'))", body)
+        self.assertIn("if not isinstance(isolated_auth, bool):", body)
+        self.assertLess(body.index("profile_description(p.get('description'))"), body.index("new_profile_refusal"))
 
     def test_the_gallery_reads_omh_through_rule_43s_runner(self) -> None:
         table = ast.literal_eval(self._const("OMH_READS"))
@@ -6651,19 +6700,30 @@ class NewBotThroughHermesOwnCreate(unittest.TestCase):
         # the page says, before Create, that the new bot takes the main bot's keys, sign-ins and model
         en = (ROOT / "apps" / "omher" / "src" / "i18n" / "en.ts").read_text(encoding="utf-8")
         self.assertIn('"ab.mirror": "The new bot copies the main profile\'s API keys and model and shares its logins (Hermes\' default).",', en)
-        self.assertIn('{t("ab.mirror")}', (self.ADDBOT / "NewBot.tsx").read_text(encoding="utf-8"))
-        # one send in the whole Add bot code, in applyTemplate, only after rule 19's skill read shows the skill
+        newbot = (self.ADDBOT / "NewBot.tsx").read_text(encoding="utf-8")
+        self.assertIn('{separate ? t("nb.separateHint") : t("ab.mirror")}', newbot)
+        # one send in the whole Add bot code, sendOnce; a template's line only after rule 19's skill read shows the skill
         sends = {p.name: p.read_text(encoding="utf-8").count("sendTo(") for p in self.ADDBOT.glob("*.ts*")
                  if ".test." not in p.name}
         self.assertEqual({k: v for k, v in sends.items() if v}, {"pending.ts": 1})
         pending = (self.ADDBOT / "pending.ts").read_text(encoding="utf-8")
-        self.assertIn("const text = applyMessage(template);", pending)
+        self.assertIn('const text = [applyMessage(template), rest].filter(Boolean).join(" ");', pending)
         self.assertIn("await store.actions.sendTo(bot, text);", pending)
         self.assertIn('b.request("skills.list", { bot })', pending)
         self.assertIn("skills.some((s) => s.name === APPLY_SKILL)", pending)
         # the skill check first, then the send, and the pending offer cleared only after a send that went out
-        at = [pending.index(x) for x in ("if (!(await hasApplySkill(bot)", "actions.sendTo(bot, text)", "clearPendingTemplate(bot);\n  return true;")]
+        at = [pending.index(x) for x in ("if (!(await hasApplySkill(bot)", "if (!(await sendOnce(bot, text)))", "clearPendingTemplate(bot);\n  return true;")]
         self.assertEqual(at, sorted(at))
+        # New bot sends at most one first message: the template's line with the role and style after it, or the role
+        # and style alone, built from fixed sentences with the person's text quoted (roleMessage)
+        self.assertEqual(newbot.count("applyTemplate(bot, template, text)"), 1)
+        self.assertEqual(newbot.count("sendOnce(bot, text)"), 1)
+        self.assertIn("if (template && skill) applied = await applyTemplate(bot, template, text);\n      else {", newbot)
+        ts = (self.ADDBOT / "templates.ts").read_text(encoding="utf-8")
+        self.assertIn("parts.push(`Your role: ${quoted(r)}.`);", ts)
+        # bots.create carries the name, the role line and Separate logins only
+        self.assertIn('b.request("bots.create", createParams(name, roleLine, separate))', newbot)
+        self.assertIn("...(separate ? { isolated_auth: true as const } : {})", ts)
 
 
 class VoiceThroughHermesOwnAudioRoutes(unittest.TestCase):

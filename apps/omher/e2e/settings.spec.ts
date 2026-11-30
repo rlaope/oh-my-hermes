@@ -265,10 +265,13 @@ test("add bot: lists the profiles not in the list; Add attaches one, re-reads bo
   await open(page);
   const before = (await callsOf("bots.list")).length;
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   const pop = page.getByTestId("addbot");
   await expect(pop).toBeVisible();
   await expect(pop.locator(".ab-h")).toHaveText("Add a bot");
-  for (const name of ["Friren", "Hermes", "OMH TUI"]) await expect(pop.getByText(name, { exact: true })).toBeVisible();
+  for (const name of ["Friren", "Hermes"]) await expect(pop.getByText(name, { exact: true })).toBeVisible();
+  // OMH's own runtime profile is never offered
+  await expect(page.getByTestId("addbot-omh-tui")).toHaveCount(0);
   // Kami is in the list already: not offered; no "Create a new bot (soon)" row
   await expect(page.getByTestId("addbot-kami")).toHaveCount(0);
   await expect(page.getByTestId("addbot-create")).toHaveCount(0);

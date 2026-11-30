@@ -37,6 +37,7 @@ test.skip("first run: an empty chat shows just the chat, with no first-run panel
   await expect(page.getByTestId("session-start")).toHaveAttribute("title", /^Run a coding agent in a folder, as a chat\./);
   // another bot comes in from + in one click; its empty chat is just the chat
   await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-tab-here").click();
   await page.getByTestId("addbot-friren").getByRole("button", { name: "Add" }).click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   const pane = page.locator('[data-pane="friren"]');
