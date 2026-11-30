@@ -3534,6 +3534,176 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
     return code, text
 
 
+# ---------------------------------------------------------------- Hermes Kanban items (BOUNDARY rule 73)
+# A bot's ongoing work as Hermes keeps it on its Kanban board, read through Hermes' own `kanban list|show --json` (the
+# JSON `hermes_cli/kanban_output.py` `_task_to_dict` and `kanban.py` `_cmd_show` print). omher never opens kanban.db.
+# The only writes are the person's own: one comment (`kanban comment`) and one unblock (`kanban unblock`) per click.
+KANBAN_TASK_ID = re.compile(r"t_[0-9a-f]{8}")   # Hermes' `_new_task_id`: "t_" + secrets.token_hex(4)
+KANBAN_TIMEOUT = 10.0                            # seconds one `hermes kanban` run may take
+KANBAN_OUTPUT_MAX = 1 << 20                      # bytes of its output read; more is refused
+KANBAN_COMMENT_MAX = 4000                        # characters of one comment the person types
+KANBAN_MIN_VERSION = (0, 23, 5)                  # the Hermes these reads were checked against
+KANBAN_WAIT_SHOWS = 6                            # blocked or scheduled tasks whose waiting line a list reads
+KANBAN_STATUSES = frozenset({"triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done", "archived"})
+KANBAN_TEXT = 4000                               # characters of a body, result or comment passed on
+KANBAN_LINE = 300                                # characters of a one-line field
+KANBAN_EVENTS = 60                               # newest events passed on
+KANBAN_PR = re.compile(r"https://github\.com/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pull/([1-9][0-9]{0,6})")
+
+
+def kanban_task_id(task) -> str:
+    if not isinstance(task, str) or not KANBAN_TASK_ID.fullmatch(task):
+        raise ValueError(f"not a Hermes Kanban task id: {task!r}")
+    return task
+
+
+def kanban_argv(hermes: str, bot: str, verb: str, task: str | None = None, text: str | None = None) -> list[str]:
+    """One of the four `hermes -p <bot> kanban ...` argvs omher runs. The profile and the task id are checked here and
+    are one argv element each; the comment text is one element after `--`, so neither Hermes' early `-p` scan nor its
+    argparse reads it as an option. `-p` always: without it Hermes follows its sticky `active_profile` file."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    head = [hermes, "-p", bot, "kanban"]
+    if verb == "list":
+        return [*head, "list", "--assignee", bot, "--json"]
+    if verb == "show":
+        return [*head, "show", kanban_task_id(task), "--json"]
+    if verb == "unblock":
+        return [*head, "unblock", kanban_task_id(task)]
+    if verb == "comment":
+        if not isinstance(text, str) or not text.strip() or len(text) > KANBAN_COMMENT_MAX:
+            raise ValueError(f"a comment is text of 1 to {KANBAN_COMMENT_MAX} characters")
+        return [*head, "comment", "--author", "user", kanban_task_id(task), "--", text]
+    raise ValueError(f"not a kanban verb omher runs: {verb!r}")
+
+
+def run_hermes_kanban(argv: list[str], home: Path, timeout: float = KANBAN_TIMEOUT) -> tuple[int | None, str, str]:
+    """Run one kanban_argv: (exit code, stdout, the end of stderr). The code is None when it ran past *timeout* (stopped
+    with `_stop_run`) or printed more than KANBAN_OUTPUT_MAX. No shell, nothing on stdin, the Hermes root as
+    HERMES_HOME, none of the gateway's markers or the kanban worker variables, its own session or process group, the
+    output in temporary files so nothing it leaves running holds the run open."""
+    import tempfile
+    env = {k: v for k, v in os.environ.items()
+           if k not in _GATEWAY_MARKERS and k != "HERMES_TUI_GATEWAY_URL" and not k.startswith("HERMES_KANBAN")}
+    env.update(HERMES_HOME=str(home), PYTHONIOENCODING="utf-8", NO_COLOR="1")
+    if os.name == "nt":
+        kw = {"creationflags": 0x08000000 | 0x00000200}  # CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP
+    else:
+        kw = {"start_new_session": True}
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        try:
+            proc = subprocess.Popen(argv, stdin=subprocess.DEVNULL, stdout=out, stderr=err, env=env, **kw)
+        except OSError as e:
+            return -1, "", f"Hermes could not be started: {e}"
+        try:
+            code = proc.wait(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            _stop_run(proc)
+            return None, "", f"Hermes did not answer in {int(timeout)} seconds."
+        if out.seek(0, os.SEEK_END) > KANBAN_OUTPUT_MAX:
+            return None, "", "Hermes printed more than omher reads."
+        out.seek(0)
+        size = err.seek(0, os.SEEK_END)
+        err.seek(max(0, size - 4096))
+        return code, out.read().decode("utf-8", errors="replace"), err.read().decode("utf-8", errors="replace")
+
+
+def kanban_version_ok(version) -> bool:
+    """Hermes 0.23.5 or newer; an unknown version (no stamp, `0.0.0`) is let through and Hermes answers for itself."""
+    m = re.match(r"(\d+)\.(\d+)\.(\d+)", str(version or ""))
+    if not m:
+        return True
+    v = tuple(int(x) for x in m.groups())
+    return v == (0, 0, 0) or v >= KANBAN_MIN_VERSION
+
+
+def _kanban_text(value, n: int = KANBAN_LINE) -> str:
+    """A field as the page may show it: control characters and escapes dropped, secrets masked, clipped."""
+    if not isinstance(value, str):
+        return ""
+    text = mask_secrets(_PAGE_CTRL.sub("", _ANY_ESC.sub("", value.replace("\r\n", "\n"))).strip())  # keeps \t and \n
+    return text if len(text) <= n else text[: n - 1].rstrip() + "…"
+
+
+def _kanban_ts(value) -> int | None:
+    return int(value) if isinstance(value, (int, float)) and not isinstance(value, bool) and value > 0 else None
+
+
+def kanban_pr(contract, runs) -> dict | None:
+    """The task's pull request: its completion contract when that is a PR address, else the newest run's
+    `metadata.published_pr`. {url, repo, number}; no state is asked (the page says it is unknown)."""
+    urls = [contract] + [((r or {}).get("metadata") or {}).get("published_pr") for r in reversed(runs or [])
+                         if isinstance(r, dict) and isinstance(r.get("metadata"), dict)]
+    for url in urls:
+        m = KANBAN_PR.fullmatch(url) if isinstance(url, str) else None
+        if m:
+            return {"url": url, "repo": m.group(1), "number": int(m.group(2))}
+    return None
+
+
+def kanban_task(raw) -> dict | None:
+    """One `_task_to_dict` row, kept field by field; None when it is not one."""
+    if not isinstance(raw, dict) or not isinstance(raw.get("id"), str) or not KANBAN_TASK_ID.fullmatch(raw["id"]):
+        return None
+    status = raw.get("status") if raw.get("status") in KANBAN_STATUSES else "todo"
+    contract = raw.get("completion_contract")
+    return {
+        "id": raw["id"], "title": _kanban_text(raw.get("title")) or raw["id"], "status": status,
+        "assignee": _kanban_text(raw.get("assignee"), 64), "body": _kanban_text(raw.get("body"), KANBAN_TEXT),
+        "result": _kanban_text(raw.get("result"), KANBAN_TEXT),
+        "created_at": _kanban_ts(raw.get("created_at")), "started_at": _kanban_ts(raw.get("started_at")),
+        "completed_at": _kanban_ts(raw.get("completed_at")),
+        "session_id": _kanban_text(raw.get("session_id"), 128) or None,
+        "error": _kanban_text(raw.get("last_failure_error")) or None,
+        "pr": kanban_pr(contract, []),
+    }
+
+
+def kanban_list(out: str) -> list[dict]:
+    """`kanban list --json`: a JSON array of task rows."""
+    data = json.loads(out)
+    if not isinstance(data, list):
+        raise ValueError("kanban list did not print a list")
+    return [t for t in (kanban_task(r) for r in data) if t]
+
+
+def kanban_waiting(events) -> str | None:
+    """What a blocked or scheduled task waits on: the reason of its newest `blocked` or `scheduled` event."""
+    for e in reversed(events if isinstance(events, list) else []):
+        if isinstance(e, dict) and e.get("kind") in ("blocked", "scheduled", "unblocked"):
+            if e.get("kind") == "unblocked":
+                return None
+            reason = (e.get("payload") or {}).get("reason") if isinstance(e.get("payload"), dict) else None
+            return _kanban_text(reason) or None
+    return None
+
+
+def _kanban_event(e) -> dict | None:
+    if not isinstance(e, dict) or not isinstance(e.get("kind"), str):
+        return None
+    payload = e.get("payload") if isinstance(e.get("payload"), dict) else {}
+    # one line per event: the words Hermes put in it, never a lock, pid or path
+    line = next((_kanban_text(payload.get(k)) for k in ("reason", "summary", "author") if isinstance(payload.get(k), str)), "")
+    return {"kind": _kanban_text(e["kind"], 40), "line": line, "at": _kanban_ts(e.get("created_at"))}
+
+
+def kanban_show(out: str) -> dict:
+    """`kanban show <id> --json`: the task plus its links, comments, events (oldest first) and waiting line."""
+    data = json.loads(out)
+    task = kanban_task(data.get("task")) if isinstance(data, dict) else None
+    if task is None:
+        raise ValueError("kanban show did not print a task")
+    runs = data.get("runs") if isinstance(data.get("runs"), list) else []
+    task["pr"] = kanban_pr((data["task"] or {}).get("completion_contract"), runs)
+    ids = lambda k: [x for x in (data.get(k) or []) if isinstance(x, str) and KANBAN_TASK_ID.fullmatch(x)][:32]  # noqa: E731
+    events = [ev for ev in (_kanban_event(e) for e in (data.get("events") or [])) if ev][-KANBAN_EVENTS:]
+    comments = [{"author": _kanban_text(c.get("author"), 64), "body": _kanban_text(c.get("body"), KANBAN_TEXT),
+                 "at": _kanban_ts(c.get("created_at"))} for c in (data.get("comments") or []) if isinstance(c, dict)][-KANBAN_EVENTS:]
+    return {**task, "summary": _kanban_text(data.get("latest_summary"), KANBAN_TEXT) or None,
+            "parents": ids("parents"), "children": ids("children"), "comments": comments, "events": events,
+            "waiting": kanban_waiting(data.get("events")) if task["status"] in ("blocked", "scheduled") else None}
+
+
 # ---------------------------------------------------------------- new bots (Add bot › Create, BOUNDARY rule 44)
 # A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`: `-p default` so the new profile
 # copies the main profile's keys and model (Hermes' own default for a new profile) whatever Hermes' sticky
@@ -8660,6 +8830,11 @@ PEER_REFUSED = {
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     # rule 72: a bot's credential pool is read by that computer's Hermes
     "accounts.pool": "A bot's subscriptions are read on the computer it runs on; {label}'s bots run on another one.",
+    # rule 73: a bot's Kanban board is read and written by the Hermes on the computer it runs on
+    "kanban.list": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
+    "kanban.show": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
+    "kanban.comment": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
+    "kanban.unblock": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
 }
 
 
@@ -9437,6 +9612,8 @@ class Bridge:
             "voice.info": self.op_voice_info, "voice.transcribe": self.op_voice_transcribe,
             "voice.speak": self.op_voice_speak,
             "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
+            "kanban.list": self.op_kanban_list, "kanban.show": self.op_kanban_show,
+            "kanban.comment": self.op_kanban_comment, "kanban.unblock": self.op_kanban_unblock,
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
             "peers.probe": self.op_peers_probe, "peers.attach": self.op_peers_attach, "peers.detach": self.op_peers_detach,
         }
@@ -12215,6 +12392,69 @@ class Bridge:
         else:
             line = said or f"Hermes exited with code {code}."
         return {"outcome": "failed", "line": line, **after}
+
+    # ------------------------------------------------------------ Hermes Kanban items (BOUNDARY rule 73)
+
+    def _kanban_hermes(self) -> str:
+        version = ""
+        with contextlib.suppress(Exception):
+            import hermes_cli
+            version = str(hermes_cli.__version__)
+        if not kanban_version_ok(version):
+            raise BridgeError("old_hermes", f"Hermes {version} is older than 0.23.5, the Hermes omher reads Kanban from")
+        hermes = hermes_path()
+        if not hermes:
+            raise BridgeError("no_hermes", "Hermes is not on this computer.")
+        return hermes
+
+    async def _kanban_run(self, bot: str, verb: str, task: str | None = None, text: str | None = None) -> str:
+        """One `hermes -p <bot> kanban <verb>` (kanban_argv through run_hermes_kanban); its stdout, or BridgeError."""
+        hermes = self._kanban_hermes()
+        try:
+            argv = kanban_argv(hermes, bot, verb, task, text)
+        except ValueError as e:
+            raise BridgeError("bad_request", str(e)) from None
+        code, out, err = await asyncio.to_thread(run_hermes_kanban, argv, self.home)
+        if code != 0:
+            said = _clip(_ANSI.sub("", (err or out or "").strip().splitlines()[-1] if (err or out or "").strip() else ""), 300)
+            raise BridgeError("hermes", mask_secrets(said) or f"Hermes kanban {verb} did not finish")
+        return out
+
+    async def op_kanban_list(self, p) -> dict:
+        """The bot's tasks (assigned to its profile), each blocked or scheduled one with its waiting line."""
+        bot = self._profile_bot(p)
+        try:
+            tasks = kanban_list(await self._kanban_run(bot["name"], "list"))
+        except ValueError:
+            raise BridgeError("hermes", "Hermes' kanban list printed something omher does not read") from None
+        waits = [t for t in tasks if t["status"] in ("blocked", "scheduled")][:KANBAN_WAIT_SHOWS]
+
+        async def wait_of(t: dict) -> None:
+            with contextlib.suppress(BridgeError, ValueError):
+                t["waiting"] = kanban_show(await self._kanban_run(bot["name"], "show", t["id"]))["waiting"]
+        await asyncio.gather(*(wait_of(t) for t in waits))
+        for t in tasks:
+            t.setdefault("waiting", None)
+        return {"tasks": tasks}
+
+    async def op_kanban_show(self, p) -> dict:
+        bot = self._profile_bot(p)
+        try:
+            return {"task": kanban_show(await self._kanban_run(bot["name"], "show", p.get("task")))}
+        except ValueError:
+            raise BridgeError("hermes", "Hermes' kanban show printed something omher does not read") from None
+
+    async def op_kanban_comment(self, p) -> dict:
+        """The person's comment on one task: `hermes -p <bot> kanban comment --author user <id> -- <text>`."""
+        bot = self._profile_bot(p)
+        await self._kanban_run(bot["name"], "comment", p.get("task"), p.get("text"))
+        return {"task": p["task"]}
+
+    async def op_kanban_unblock(self, p) -> dict:
+        """The person's Unblock on one blocked task: `hermes -p <bot> kanban unblock <id>`."""
+        bot = self._profile_bot(p)
+        await self._kanban_run(bot["name"], "unblock", p.get("task"))
+        return {"task": p["task"]}
 
     # ------------------------------------------------------------ voice (BOUNDARY rule 54)
     # The page sends a bot's name and either a recording (its bytes and type) or an answer's text and a part number.

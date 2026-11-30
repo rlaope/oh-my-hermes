@@ -1,0 +1,109 @@
+{
+  "task": {
+    "id": "t_97b871c5",
+    "title": "Wait for CI on the items PR",
+    "body": "Done means: CI on #3292 is green.",
+    "assignee": "default",
+    "status": "blocked",
+    "priority": 0,
+    "tenant": null,
+    "workspace_kind": "scratch",
+    "workspace_path": "/var/folders/45/9gtdct614mz4rplqs209nykm0000gn/T/kb-items.mTsjGb/kanban/workspaces/t_97b871c5",
+    "branch_name": null,
+    "project_id": null,
+    "created_by": "user",
+    "created_at": 1796021436,
+    "started_at": 1796021439,
+    "completed_at": null,
+    "result": null,
+    "skills": [],
+    "max_runtime_seconds": null,
+    "max_retries": null,
+    "model_override": null,
+    "provider_override": null,
+    "session_id": null,
+    "workflow_template_id": null,
+    "current_step_key": null,
+    "completion_contract": "local-only",
+    "last_failure_error": null
+  },
+  "latest_summary": "CI on #3292",
+  "parents": [],
+  "children": [
+    "t_f8606bda"
+  ],
+  "comments": [
+    {
+      "author": "default",
+      "body": "BLOCKED: CI on #3292",
+      "created_at": 1796021440
+    }
+  ],
+  "events": [
+    {
+      "kind": "created",
+      "payload": {
+        "assignee": "default",
+        "status": "ready",
+        "parents": [],
+        "creator_task_id": null,
+        "tenant": null,
+        "workspace_kind": "scratch",
+        "workspace_path": null,
+        "branch_name": null,
+        "project_id": null,
+        "skills": null,
+        "goal_mode": null,
+        "model_override": null,
+        "provider_override": null
+      },
+      "created_at": 1796021436,
+      "run_id": null
+    },
+    {
+      "kind": "claimed",
+      "payload": {
+        "lock": "demo-host:4242",
+        "expires": 1796022339,
+        "run_id": 2
+      },
+      "created_at": 1796021439,
+      "run_id": 2
+    },
+    {
+      "kind": "commented",
+      "payload": {
+        "author": "default",
+        "len": 20
+      },
+      "created_at": 1796021440,
+      "run_id": null
+    },
+    {
+      "kind": "blocked",
+      "payload": {
+        "reason": "CI on #3292",
+        "kind": "needs_input",
+        "recurrences": 1,
+        "source_status": "ready"
+      },
+      "created_at": 1796021440,
+      "run_id": 2
+    }
+  ],
+  "runs": [
+    {
+      "id": 2,
+      "profile": "default",
+      "step_key": null,
+      "status": "blocked",
+      "outcome": "blocked",
+      "summary": "CI on #3292",
+      "error": null,
+      "metadata": null,
+      "worker_pid": null,
+      "started_at": 1796021439,
+      "ended_at": 1796021440
+    }
+  ]
+}

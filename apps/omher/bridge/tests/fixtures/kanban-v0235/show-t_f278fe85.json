@@ -1,0 +1,98 @@
+{
+  "task": {
+    "id": "t_f278fe85",
+    "title": "Write the items bridge ops",
+    "body": "Done means: kanban.list and kanban.show return parsed tasks; tests pass.",
+    "assignee": "default",
+    "status": "running",
+    "priority": 0,
+    "tenant": null,
+    "workspace_kind": "scratch",
+    "workspace_path": "/var/folders/45/9gtdct614mz4rplqs209nykm0000gn/T/kb-items.mTsjGb/kanban/workspaces/t_f278fe85",
+    "branch_name": null,
+    "project_id": null,
+    "created_by": "user",
+    "created_at": 1796021435,
+    "started_at": 1796021439,
+    "completed_at": null,
+    "result": null,
+    "skills": [],
+    "max_runtime_seconds": null,
+    "max_retries": null,
+    "model_override": null,
+    "provider_override": null,
+    "session_id": null,
+    "workflow_template_id": null,
+    "current_step_key": null,
+    "completion_contract": "local-only",
+    "last_failure_error": null
+  },
+  "latest_summary": null,
+  "parents": [],
+  "children": [
+    "t_f8606bda"
+  ],
+  "comments": [
+    {
+      "author": "default",
+      "body": "Started on the bridge side; fixtures next.",
+      "created_at": 1796021443
+    }
+  ],
+  "events": [
+    {
+      "kind": "created",
+      "payload": {
+        "assignee": "default",
+        "status": "ready",
+        "parents": [],
+        "creator_task_id": null,
+        "tenant": null,
+        "workspace_kind": "scratch",
+        "workspace_path": null,
+        "branch_name": null,
+        "project_id": null,
+        "skills": null,
+        "goal_mode": null,
+        "model_override": null,
+        "provider_override": null
+      },
+      "created_at": 1796021435,
+      "run_id": null
+    },
+    {
+      "kind": "claimed",
+      "payload": {
+        "lock": "demo-host:4242",
+        "expires": 1796022339,
+        "run_id": 1
+      },
+      "created_at": 1796021439,
+      "run_id": 1
+    },
+    {
+      "kind": "commented",
+      "payload": {
+        "author": "default",
+        "len": 42
+      },
+      "created_at": 1796021443,
+      "run_id": null
+    }
+  ],
+  "runs": [
+    {
+      "id": 1,
+      "profile": "default",
+      "step_key": null,
+      "status": "running",
+      "outcome": null,
+      "summary": null,
+      "error": null,
+      "metadata": null,
+      "worker_pid": null,
+      "started_at": 1796021439,
+      "ended_at": null
+    }
+  ]
+}

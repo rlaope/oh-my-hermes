@@ -743,6 +743,17 @@ All notable changes will be documented here.
   (`apps/omher/src/needs/*`, `apps/omher/src/chat/cards/*`, `apps/omher/src/state/store.ts`,
   `src/plugin_bundle/omh/console_choices.py`, `src/plugin_bundle/omh/turn_budget.py`)
 
+- **omher: a bot's Hermes Kanban tasks as items.** Tasks › Items lists the tasks Hermes keeps on its Kanban board for
+  the picked bot, grouped In progress, Needs you or waiting, Review, Ready and to do, and Done, with a spinner, check or
+  x for its state. A blocked or scheduled task says on one line what it waits on, in Hermes' own words ("CI on #3292").
+  Opening one shows its id, status, what done means (the task's body), its links (the pull request from its completion
+  contract or the PR its run published, with GitHub's mark, plus the tasks it waits for and the session it came from),
+  and its activity with times. A comment box sends your comment to the task, and a blocked task has Unblock; each is
+  one Hermes command on your click (`hermes kanban comment` / `unblock`), the comment passed as one argument. omher
+  reads the board only through `hermes kanban list|show --json` and never opens Hermes' board file. Needs Hermes
+  0.23.5; an older Hermes shows a note and nothing is run. (`docs/OMHER-BOUNDARY.md` rule 73; `apps/omher/src/items/`,
+  `apps/omher/bridge/omher_bridge.py`)
+
 ## 5.0.1 - 2026-11-26
 
 - **TUI: session picker shows conversations rather than background runs.** On a shared Hermes gateway, `/sessions` and

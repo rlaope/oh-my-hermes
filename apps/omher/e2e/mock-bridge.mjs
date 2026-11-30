@@ -86,6 +86,10 @@
 // state?, exit?, count?, failed?} (background processes of `bot` finished, one or a batch: `process.done` with the
 // line's id, then the turn it wakes). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
 // bot_in / process_done), as the bridge's chat_messages makes them.
+// Kanban items (BOUNDARY rule 73): kanban.list / kanban.show answer the shapes the bridge makes of Hermes v0.23.5's
+// `kanban list|show --json` (bridge/tests/fixtures/kanban-v0235, through kanban_task / kanban_show), for `kami`; the
+// task id is checked as the bridge checks it; kanban.comment appends a comment and kanban.unblock turns a blocked task
+// ready. mock.kanban {hermes?: version} answers `old_hermes` for a version before 0.23.5.
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -1002,7 +1006,48 @@ function acctFind(p) {
   return a;
 }
 
+// ---- Kanban items (rule 73) -------------------------------------------------------------------------------------
+const KANBAN_ID = /^t_[0-9a-f]{8}$/;
+const KANBAN_SEED = () => {
+  const at = Math.floor(now());
+  const t = (id, title, status, over = {}) => ({ id, title, status, assignee: "kami", body: "", result: "", created_at: at - 3600, started_at: null, completed_at: null, session_id: null, error: null, pr: null, waiting: null, ...over });
+  const pr3292 = { url: "https://github.com/rlaope/oh-my-hermes/pull/3292", repo: "rlaope/oh-my-hermes", number: 3292 };
+  return {
+    t_f278fe85: { ...t("t_f278fe85", "Write the items bridge ops", "running", { body: "Done means: kanban.list and kanban.show return parsed tasks; tests pass.", started_at: at - 1200 }), parents: [], children: ["t_f8606bda"], summary: null,
+      comments: [{ author: "kami", body: "Started on the bridge side; fixtures next.", at: at - 1100 }], events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "claimed", line: "", at: at - 1200 }, { kind: "commented", line: "kami", at: at - 1100 }] },
+    t_97b871c5: { ...t("t_97b871c5", "Wait for CI on the items PR", "blocked", { body: "Done means: CI on #3292 is green.", started_at: at - 900, waiting: "CI on #3292" }), parents: [], children: ["t_f8606bda"], summary: "CI on #3292",
+      comments: [{ author: "kami", body: "BLOCKED: CI on #3292", at: at - 600 }], events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "claimed", line: "", at: at - 900 }, { kind: "blocked", line: "CI on #3292", at: at - 600 }] },
+    t_f8606bda: { ...t("t_f8606bda", "Ship the Kanban items view", "todo", { body: "Done means: omher shows a bot's Kanban tasks as item cards and CI is green.", pr: pr3292 }), parents: ["t_97b871c5", "t_f278fe85"], children: [], summary: null, comments: [],
+      events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "dependency_wait", line: "", at: at - 3500 }] },
+    t_6cd3d41f: { ...t("t_6cd3d41f", "Review the waiting line copy", "review", { started_at: at - 800 }), parents: [], children: [], summary: "Copy drafted in en/ko/ja/zh", comments: [],
+      events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "review_requested", line: "Copy drafted in en/ko/ja/zh", at: at - 700 }] },
+    t_77513121: { ...t("t_77513121", "Pin BOUNDARY rule 73", "done", { body: "Done means: rule 73 documented and pinned by tests.", result: "Rule 73 added", started_at: at - 500, completed_at: at - 300,
+      pr: { url: "https://github.com/rlaope/oh-my-hermes/pull/3290", repo: "rlaope/oh-my-hermes", number: 3290 } }), parents: [], children: [], summary: "Rule 73 added", comments: [],
+      events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "completed", line: "Rule 73 added", at: at - 300 }] },
+    t_b9942ebd: { ...t("t_b9942ebd", "Retry the nightly build", "scheduled", { waiting: "after the 18:00 quota reset" }), parents: [], children: [], summary: null, comments: [],
+      events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "scheduled", line: "after the 18:00 quota reset", at: at - 200 }] },
+  };
+};
+let kanban = {};
+let kanbanHermes = "0.23.5";
+function kanbanReset() {
+  kanban = KANBAN_SEED();
+  kanbanHermes = "0.23.5";
+}
+const kanbanRow = ({ parents: _p, children: _c, summary: _s, comments: _cm, events: _e, ...row }) => row;
+function kanbanCheck(p, needTask = true) {
+  const [a, b, c] = kanbanHermes.split(".").map(Number);
+  if (a === 0 && (b < 23 || (b === 23 && c < 5))) throw new OpError("old_hermes", `Hermes ${kanbanHermes} is older than 0.23.5, the Hermes omher reads Kanban from`);
+  if (typeof p.bot !== "string" || !bots[p.bot]) throw new OpError("unknown_bot", `no bot named ${p.bot}`);
+  if (!needTask) return null;
+  if (typeof p.task !== "string" || !KANBAN_ID.test(p.task)) throw new OpError("bad_request", `not a Hermes Kanban task id: '${p.task}'`);
+  const task = p.bot === "kami" ? kanban[p.task] : undefined;
+  if (!task) throw new OpError("hermes", `no such task: ${p.task}`);
+  return task;
+}
+
 function reset() {
+  kanbanReset();
   goneTrees.clear();
   usageFixture = "default";
   gitFolders = {};
@@ -1993,6 +2038,26 @@ const OPS = {
       return { part: p.part, parts, cut: false, text_max: 20000, empty: false, mime: "audio/wav", data_base64: VOICE_AUDIO, provider: "edge" };
     }),
   "fallback.get": (p) => fallbackRead(fallbackBot(p)),
+  "kanban.list": (p) => {
+    kanbanCheck(p, false);
+    return { tasks: p.bot === "kami" ? Object.values(kanban).map(kanbanRow) : [] };
+  },
+  "kanban.show": (p) => ({ task: structuredClone(kanbanCheck(p)) }),
+  "kanban.comment": (p) => {
+    const task = kanbanCheck(p);
+    if (typeof p.text !== "string" || !p.text.trim() || p.text.length > 4000) throw new OpError("bad_request", "a comment is text of 1 to 4000 characters");
+    task.comments.push({ author: "user", body: p.text, at: Math.floor(now()) });
+    task.events.push({ kind: "commented", line: "user", at: Math.floor(now()) });
+    return { task: p.task };
+  },
+  "kanban.unblock": (p) => {
+    const task = kanbanCheck(p);
+    if (task.status !== "blocked" && task.status !== "scheduled") throw new OpError("hermes", `cannot unblock ${p.task} (not blocked/scheduled?)`);
+    task.status = "ready";
+    task.waiting = null;
+    task.events.push({ kind: "unblocked", line: "", at: Math.floor(now()) });
+    return { task: p.task };
+  },
   "fallback.set": (p) => {
     const b = fallbackBot(p);
     const chain = p.chain;
@@ -2717,6 +2782,10 @@ const OPS = {
     const b = needBotAny(p);
     if (p.on) botPageFail.add(b.name);
     else botPageFail.delete(b.name);
+    return {};
+  },
+  "mock.kanban": (p) => {
+    if (typeof p.hermes === "string") kanbanHermes = p.hermes;
     return {};
   },
   "mock.reset": () => {

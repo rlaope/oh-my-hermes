@@ -1,0 +1,88 @@
+{
+  "task": {
+    "id": "t_f8606bda",
+    "title": "Ship the Kanban items view",
+    "body": "Done means: omher shows a bot's Kanban tasks as item cards and CI is green.",
+    "assignee": "default",
+    "status": "todo",
+    "priority": 0,
+    "tenant": null,
+    "workspace_kind": "scratch",
+    "workspace_path": null,
+    "branch_name": null,
+    "project_id": null,
+    "created_by": "user",
+    "created_at": 1796021435,
+    "started_at": null,
+    "completed_at": null,
+    "result": null,
+    "skills": [],
+    "max_runtime_seconds": null,
+    "max_retries": null,
+    "model_override": null,
+    "provider_override": null,
+    "session_id": null,
+    "workflow_template_id": null,
+    "current_step_key": null,
+    "completion_contract": "https://github.com/rlaope/oh-my-hermes/pull/3292",
+    "last_failure_error": null
+  },
+  "latest_summary": null,
+  "parents": [
+    "t_97b871c5",
+    "t_f278fe85"
+  ],
+  "children": [],
+  "comments": [],
+  "events": [
+    {
+      "kind": "created",
+      "payload": {
+        "assignee": "default",
+        "status": "ready",
+        "parents": [],
+        "creator_task_id": null,
+        "tenant": null,
+        "workspace_kind": "scratch",
+        "workspace_path": null,
+        "branch_name": null,
+        "project_id": null,
+        "skills": null,
+        "goal_mode": null,
+        "model_override": null,
+        "provider_override": null
+      },
+      "created_at": 1796021435,
+      "run_id": null
+    },
+    {
+      "kind": "dependency_wait",
+      "payload": {
+        "reason": "parent_not_done",
+        "demoted": true,
+        "parent": "t_f278fe85"
+      },
+      "created_at": 1796021438,
+      "run_id": null
+    },
+    {
+      "kind": "linked",
+      "payload": {
+        "parent": "t_f278fe85",
+        "child": "t_f8606bda"
+      },
+      "created_at": 1796021438,
+      "run_id": null
+    },
+    {
+      "kind": "linked",
+      "payload": {
+        "parent": "t_97b871c5",
+        "child": "t_f8606bda"
+      },
+      "created_at": 1796021438,
+      "run_id": null
+    }
+  ],
+  "runs": []
+}

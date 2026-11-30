@@ -11,7 +11,7 @@ import { DASH_TABS, FILTERS, KINDS, SOURCES, accountId, accountIdOk, repoOk } fr
 /** The colours an account's dot can take, in the order new accounts get them. */
 export const ACCOUNT_COLORS: readonly string[] = ["#4c8dff", "#f2994a", "#3fb68b", "#b07cff", "#e5534b", "#d4a72c"];
 
-export type TaskScope = "repo" | "me" | "gh";
+export type TaskScope = "repo" | "me" | "gh" | "items";
 /** The most repositories the GitHub dashboard pins. */
 export const MAX_PINS = 12;
 export type MeGroup = "section" | "repo";
@@ -90,7 +90,7 @@ function read(): TasksState {
     }
     if (v.folders && typeof v.folders === "object")
       for (const [k, f] of Object.entries(v.folders)) if (typeof f === "string" && f.startsWith("/")) s.folders[k] = f;
-    if (v.scope === "me" || v.scope === "gh") s.scope = v.scope;
+    if (v.scope === "me" || v.scope === "gh" || v.scope === "items") s.scope = v.scope;
     if (v.group === "repo") s.group = "repo";
     if (v.mentionsOpen === true) s.mentionsOpen = true;
     if (Array.isArray(v.accounts))
