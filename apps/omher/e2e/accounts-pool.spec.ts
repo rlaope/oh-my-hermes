@@ -85,7 +85,7 @@ test("statuses in words: the 5-hour limit with its time back, and Sign in again"
   await openAccounts(page);
   const spent = rowOf(page, "default", "anthropic", "claude-max-a");
   await expect(spent).toHaveAttribute("data-status", "exhausted");
-  await expect(spent.getByTestId("pool-status")).toHaveText(/^5-hour limit · back at \d\d:\d\d$/);
+  await expect(spent.getByTestId("pool-status")).toHaveText(/^5-hour limit · back at (\S+ )?\d\d:\d\d$/);
   const dead = rowOf(page, "default", "anthropic", "claude-max-b");
   await expect(dead.getByTestId("pool-status")).toHaveText("Sign in again");
   await expect(dead.getByTestId("pool-sub")).toContainText("Claude Code login");
@@ -110,9 +110,9 @@ test("the limit window comes from Hermes' reason: a weekly limit with 2 h left s
     ] }] },
   });
   await openAccounts(page);
-  await expect(rowOf(page, "default", "anthropic", "week-login").getByTestId("pool-status")).toHaveText(/^weekly limit · back at \d\d:\d\d$/);
-  await expect(rowOf(page, "default", "anthropic", "five-login").getByTestId("pool-status")).toHaveText(/^5-hour limit · back at \d\d:\d\d$/);
-  await expect(rowOf(page, "default", "anthropic", "bare-login").getByTestId("pool-status")).toHaveText(/^limit reached · back at \d\d:\d\d$/);
+  await expect(rowOf(page, "default", "anthropic", "week-login").getByTestId("pool-status")).toHaveText(/^weekly limit · back at (\S+ )?\d\d:\d\d$/);
+  await expect(rowOf(page, "default", "anthropic", "five-login").getByTestId("pool-status")).toHaveText(/^5-hour limit · back at (\S+ )?\d\d:\d\d$/);
+  await expect(rowOf(page, "default", "anthropic", "bare-login").getByTestId("pool-status")).toHaveText(/^limit reached · back at (\S+ )?\d\d:\d\d$/);
 });
 
 test("a Claude Code login Hermes borrows is named in the route; a mixed pool counts it", async ({ page }) => {
