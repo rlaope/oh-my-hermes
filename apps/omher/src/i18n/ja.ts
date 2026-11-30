@@ -2726,7 +2726,7 @@ export const ja: Record<Key, string> = {
   "items.st.review": "レビュー中",
   "items.st.done": "完了",
   "items.st.archived": "キャンセル",
-  "items.needsHermes": "アイテムには Hermes 0.23.5 以降が必要です(このコンピューター: {version})。Hermes を更新してください。",
+  "items.needsHermes": "アイテムには Hermes 0.23.5 以降が必要です。Hermes を更新すると、このボットの Kanban タスクが表示されます。",
   "items.from": "ボットの Hermes Kanban ボードから",
   "items.noBot": "アイテムを読めるこのコンピューターのボットがありません。",
   "items.none": "{bot} にはまだ Kanban アイテムがありません。",

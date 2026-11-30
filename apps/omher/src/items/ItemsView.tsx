@@ -17,6 +17,8 @@ import { kanbanComment, kanbanList, kanbanShow, kanbanUnblock } from "./client";
 import { COMMENT_MAX, doneMeans, GROUP_KEY, grouped, kanbanVersionOk, markOf, prLabel, STATUS_KEY, waitingLine, type KanbanDetail, type KanbanStatus, type KanbanTask } from "./items";
 import "./items.css";
 
+/** The bridge refused because its Hermes is older than 0.23.5 (it ran nothing). */
+const isOld = (e: unknown) => !!e && typeof e === "object" && (e as { code?: unknown }).code === "old_hermes";
 const errText = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
 
 export function StatusIcon({ status }: { status: KanbanStatus }) {
@@ -65,7 +67,9 @@ export function ItemsView() {
   const [tasks, setTasks] = useState<KanbanTask[] | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [sel, setSel] = useState<string | null>(null);
-  const old = !kanbanVersionOk(version);
+  const [refused, setRefused] = useState(false);
+  // the page's own word (hello) first, so an old Hermes is never asked; the bridge's refusal as well
+  const old = !kanbanVersionOk(version) || refused;
 
   const load = useCallback(async () => {
     if (!bot || old) return;
@@ -74,7 +78,8 @@ export function ItemsView() {
       setTasks(await kanbanList(bot.name));
     } catch (e) {
       setTasks(null);
-      setErr(errText(e));
+      if (isOld(e)) setRefused(true);
+      else setErr(errText(e));
     }
   }, [bot, old]);
   useEffect(() => {
@@ -86,7 +91,7 @@ export function ItemsView() {
   if (old)
     return (
       <div className="tk-empty" data-testid="items-old">
-        <p>{t("items.needsHermes", { version: version ?? "" })}</p>
+        <p>{t("items.needsHermes")}</p>
       </div>
     );
   return (
