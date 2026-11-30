@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
+  now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
+  thread; Enter pins one exactly by its owning segment and run id, and `e` reads that node's handoff from the owning
+  segment. A missing pinned record says so instead of drawing another run, and a run whose child records aged out is
+  marked `pruned >24h`. A session with no live graph and no saved run still gets the one-line "No delegation graph"
+  notice rather than an empty pager. (#3313 by @DanRioDev; `src/tui/dag_pager.py`, `src/tui/dag_history.py`,
+  `src/plugin_bundle/omh/delegation_graph.py`)
+
 - **omher: a bot's progress notes show while it works.** When Hermes sends public commentary mid-turn ("Now I'll
   run the tests"), a bot's main chat and its threads show it as a separate live note instead of dropping it; the final
   reply still arrives on its own, an already-streamed note is not shown twice, and raw reasoning stays hidden. The notes
