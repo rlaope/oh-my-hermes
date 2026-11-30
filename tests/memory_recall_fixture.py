@@ -65,7 +65,9 @@ def reviewed(
         "scope": {"kind": lens["kind"], "ref": lens["ref"]}, "source": "cli",
         "source_class": "omh_local", "approved_at": "2026-09-01T00:00:00Z",
         "retention": {"class": "standard", "admitted_at": "2026-09-01T00:00:00Z"},
-        "revalidation": {"deadline": "2027-01-01T00:00:00Z"},
+        # Far off on purpose: a read path that checks the deadline against the real clock must not expire this
+        # fixture (a test about staleness sets its own deadline).
+        "revalidation": {"deadline": "2099-01-01T00:00:00Z"},
         **fields,
     }
     digest = governance.canonical_payload_digest({**record})

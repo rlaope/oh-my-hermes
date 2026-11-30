@@ -484,6 +484,20 @@ All notable changes will be documented here.
   `.omh` or `$OMH_HOME` (`cd ~/.omh && rm -rf */*`, `find ~/.omh -name '*' -delete`). (#3271 by @probepark;
   `src/plugin_bundle/omh/pr_delivery_gate.py`)
 
+- **omher: a bot's backup model, set from Settings and named when Hermes switches.** Hermes can go on with another
+  model when a bot's own cannot respond (rate limits, outages, failed sign-ins), but omher neither showed nor set that
+  list. A bot's page now has Backup model under its model: the list in Hermes' order, Remove on each, and Add backup
+  model, which picks from the models the chat's model picker lists for that bot, leaving out any the bridge would
+  refuse (an id any YAML reader could take for a number, a date or a yes/no), also under another name Hermes reads as
+  the same provider (`openai` is `openrouter`). A change runs Hermes' own
+  `hermes -p <bot> config set fallback_providers <list>` and shows the list read back from the bot's config; it
+  applies from the next turn. Only each entry's provider and model are read out, and a list written by hand in Hermes'
+  config (an endpoint or key of its own, the legacy `fallback_model`) is shown read-only and never rewritten; a list
+  changed elsewhere since the page read it is not written over, and the page shows it as it is now. Each time Hermes
+  switches a turn to a backup model, the chat keeps a quiet row there with Hermes' own sentence (a walk down the list
+  leaves one per step), until a reload. A bot on another computer and remote-only mode are set where the bot runs.
+  (`docs/OMHER-BOUNDARY.md` rule 71; `apps/omher/src/settings/BackupModel.tsx`)
+
 - **omher: speak to a bot, and hear its answer.** A microphone in the composer of a bot's main chat and its threads
   records in omher's own window; the bot's own Hermes turns the recording into text, which lands in the draft at the
   caret and is never sent by omher. A recording stops by itself after 3 minutes. An answer's new speaker button, beside

@@ -58,6 +58,11 @@ THREAD = {"kind": "thread", "ref": SESSION}
 
 def approve(root: Path, summary: str, *, home: str = ".omh", captured_at: str = CAPTURED_AT, **capture: Any) -> dict[str, Any]:
     paths = resolve_paths(root / home, root / ".hermes")
+    # The review cadence is explicit: capture runs at the frozen CAPTURED_AT, but the read path checks staleness
+    # against the real clock, so the default 90-day deadline from that date would drop every record from the
+    # pack once the real date passes it. The longest cadence a record can carry keeps these records current.
+    # A test about the default cadence passes stale_after_days=None.
+    capture.setdefault("stale_after_days", memory.MAX_RETENTION_DAYS)
     with patch.object(memory, "utc_now", return_value=captured_at):
         candidate = memory.capture_project_memory_candidate(paths, summary, **capture)["candidate"]
         assert isinstance(candidate, dict)
@@ -168,13 +173,14 @@ class CanonicalPrefetchTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp)
             paths = resolve_paths(root / ".omh", root / ".hermes")
-            strong = approve(root, "release tests run before the staging checklist", tags=["release", "tests"])
-            used = approve(root, "release notes are edited after tagging", tags=["release"])
-            unused = approve(root, "release branches are cut on friday", tags=["release"])
-            old = approve(root, "release rollback uses the previous tag", captured_at="2026-08-01T00:00:00Z")
-            reference = approve(root, "release tests archive their logs", tags=["release", "tests"])
-            pinned = approve(root, "architecture overview lives in docs")
-            approve(root, "menubar helper polls every thirty seconds", tags=["menubar"])
+            # the default review cadence: the later clock below stales every record (each `now` here is explicit)
+            strong = approve(root, "release tests run before the staging checklist", tags=["release", "tests"], stale_after_days=None)
+            used = approve(root, "release notes are edited after tagging", tags=["release"], stale_after_days=None)
+            unused = approve(root, "release branches are cut on friday", tags=["release"], stale_after_days=None)
+            old = approve(root, "release rollback uses the previous tag", captured_at="2026-08-01T00:00:00Z", stale_after_days=None)
+            reference = approve(root, "release tests archive their logs", tags=["release", "tests"], stale_after_days=None)
+            pinned = approve(root, "architecture overview lives in docs", stale_after_days=None)
+            approve(root, "menubar helper polls every thirty seconds", tags=["menubar"], stale_after_days=None)
             memory.apply_memory_attention_change(paths, reference["record_id"], tier="reference", now=NOW)
             memory.set_memory_pin(paths, pinned["record_id"], pinned=True)
             for _ in range(10):
