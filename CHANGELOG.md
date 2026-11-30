@@ -712,6 +712,13 @@ All notable changes will be documented here.
   a log line only. The threads note tells the bot to end its turn right after writing the blocks.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
 
+- **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
+  "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
+  later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
+  a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
+  quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
+  reaction so the person can see why no answer comes.
+
 ## 5.0.1 - 2026-11-26
 
 - **TUI: session picker shows conversations rather than background runs.** On a shared Hermes gateway, `/sessions` and
