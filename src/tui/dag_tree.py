@@ -8,7 +8,10 @@ then of an 8-row try ("너무없고 너무 촘촘해"): a small run whole with r
 between its groups, a big one folded, and what waits says what it waits on,
 its row moving.
 
-The rows, top to bottom: the graph's header (`delegation_view.header_text`);
+The rows, top to bottom: the graph's header (`delegation_view.header_text`),
+which is the run's own row (`RUN_KEY`: the keys reach it, and `x` and `r`
+there pause and resume the whole run, `agent_view`), saying `paused` after
+its counts while the person holds the run;
 then each layer, a muted label row (`▸ layer 2 · 4 nodes · 2 running · 1
 parked`; open with every node drawn, only how many it holds: `▾ layer 1 · 2
 nodes`, `▾ layer 4`), with one blank row between two layer groups when either
@@ -163,11 +166,18 @@ class _Item:
     inline: bool = False  # a done layer's one node drawn on its layer's row (`✓ layer 2 · <title>`), or that layer
 
 
+# The key of the tree's top row, the run's own: the row `x` pauses the whole run from and `r` resumes it from
+# (`agent_view._run_key_action`). No layer or node key starts so (`layer:`, `d:<run>:<node>`).
+RUN_KEY = "run:"
+# What the run's row says after its counts while the person holds the run (`delegation_graph` `dag_paused`).
+PAUSED_MARK = "paused"
+
+
 @dataclass(frozen=True)
 class TreeState:
     """What the keys need from the tree as last drawn."""
 
-    order: tuple[str, ...]  # the rows the keys move over, top to bottom; a fold leaves its hidden rows out
+    order: tuple[str, ...]  # the rows the keys move over, top to bottom, the run's row first; a fold leaves its hidden rows out
     parent: Mapping[str, str]  # each row's parent row: a node's layer or node, a `more` row's layer
     expanded: Mapping[str, bool]
     foldable: frozenset[str]
@@ -809,11 +819,14 @@ def tree_lines(
     `processes` names the session's running background processes by proc id, their call (`terminal(uv run …)`) and
     when they started, for what a parked node waits on. With `wall` (epoch seconds) a parked or running node's time
     counts on from the HUD read at `received_at` (`_ticked`). `beat` is the waiting dots' step (whole seconds; None:
-    no dots), drawn only while the run is alive (a node live, or `dag_open`)."""
+    no dots), drawn only while the run is alive (a node live, or `dag_open`); a run the person paused (`dag_paused`)
+    is open and not moving, so its waiting rows stand still and its top row says `paused`. That top row is the
+    run's own (`RUN_KEY`): the keys reach it above the first layer."""
     from ..plugin_bundle.omh.delegation_view import header_text
 
     layers = _items(graph, roster, now, processes or {}, wall, received_at)
-    alive = graph.get("dag_open") is True or any(
+    paused = graph.get("dag_paused") is True
+    alive = (graph.get("dag_open") is True and not paused) or any(
         item.state in LIVE_STATES or _parked(item.node) for item in _walk(layers) if item.node is not None)
     beat = beat if alive else None
     runs = _settled_runs(layers)
@@ -825,6 +838,8 @@ def tree_lines(
     for kind, item, detail in specs:
         if kind == "header":
             spans = [Span(DAG_INDENT), Span(header_text(graph), dag_style("header", theme))]
+            if paused:
+                spans.append(Span(f" · {PAUSED_MARK}", theme.warn))
         elif kind == "blank" or item is None:
             spans = []
         elif kind == "settled":
@@ -841,6 +856,7 @@ def tree_lines(
             spans = _detail_row(item, detail, theme)
         key = item.key if item is not None and kind in ("layer", "node", "settled") else ""
         key = MORE_KEY + item.label if kind == "more" and item is not None else key
+        key = RUN_KEY if kind == "header" else key
         line: Line = tuple(spans)
         if key and key == selected:  # the pointer in the row's indent and the row bold in the accent, as every menu
             text = "".join(span.text for span in spans)
@@ -863,7 +879,8 @@ def tree_lines(
         expanded=expanded,
         foldable=frozenset(item.key for item in every if _foldable(item))
         | {MORE_KEY + layer.label for layer in layers if len(_quiet(layer)) > 1} | {run.key for run in runs},
-        first=(running or [item.key for item in shown] or list(order) or [""])[0],
+        first=(running or [item.key for item in shown] or [key for key in order if key != RUN_KEY] or list(order)
+               or [""])[0],
         agents={item.key: item.agent.subagent_id for item in every if item.agent is not None},
         reveals={MORE_KEY + layer.label: _quiet(layer)[0].key for layer in layers if _quiet(layer)}
         | {run.key: run.kids[0].key for run in runs},

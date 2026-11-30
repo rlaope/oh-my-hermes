@@ -139,7 +139,12 @@ class NamedSituationTests(NudgeTestCase):
         for reason, text in texts.items():
             with self.subTest(reason=reason):
                 self.assertTrue(text.startswith("[OMH dag] Run feat: "), text)
-                self.assertIn("run=feat", text)
+                if reason in ("paused", "stopped"):
+                    # The person holds the run: no call moves it, so the line names none, only their key.
+                    self.assertNotIn("action=", text)
+                    self.assertIn("r on the run row in the OMH TUI", text)
+                else:
+                    self.assertIn("run=feat", text)
                 self.assertNotIn("nothing will wake", text)
 
 

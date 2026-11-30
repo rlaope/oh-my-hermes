@@ -3,8 +3,9 @@
 // (Ctrl+Shift+D and Alt+Shift+D off macOS) at once, with a new Shell in the focused pane's folder (the one its shell
 // last reported, OSC 7), as iTerm2 and Ghostty do; a full split does nothing. A TERMINALS row dragged from the sidebar
 // onto the open terminal puts that session in a pane on the side it is dropped (splitDrag.ts); a pane's grip (top
-// centre) drags the pane itself to another pane's side, and a click on it opens the pane's menu (zoom, even out,
-// close). The main column's header (SessionView) drags too, Otty's way: in a split it is the focused pane's grip; a
+// centre) drags the pane itself to another pane's side, to the split's card in the sidebar (another cell's side, or
+// an edge of the card for that whole side of the split), or onto its folder's TERMINALS rows to take it out of the
+// split (pressPane); a click on it opens the pane's menu (zoom, even out, close). The main column's header (SessionView) drags too, Otty's way: in a split it is the focused pane's grip; a
 // session on its own dragged by it onto its own terminal merges with the next TERMINALS session of its folder in the
 // session list's order (the one before it when it is the last; splitDrag.ts mergePartner), the dragged session on the
 // side the preview shows and the other, named in the preview, in the other half; back onto the header, Escape, or the
@@ -30,11 +31,12 @@ import { pickTitle } from "./titles";
 import { termActs } from "./termActivity";
 import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, paneRects, PANE_MIN_ROWS, PANE_MIN_W, type Layout, type PaneKey } from "../terminal/layout";
 import { onTermSettings, readTermSettings } from "./term/settings";
+import { beginResizeDrag } from "../terminal/resizeHold";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
 import { markPaneClosed } from "../app/menuClose";
-import { pressToSplit } from "./splitDrag";
-import { equalizeIn, getSplit, groupOf, groupSessions, leaveIn, paneKeyIn, paneOf, ratioIn, sessionOf, setSplit, splitIn, splitPaneOf, useSplit, zoomIn, type SplitDirName } from "./splitState";
+import { pressToSplit, type DropTarget, type PressOptions, type RowTarget } from "./splitDrag";
+import { edgeIn, equalizeIn, getSplit, groupOf, groupSessions, leaveIn, paneKeyIn, paneOf, ratioIn, sessionOf, setSplit, splitIn, splitPaneOf, useSplit, zoomIn, type SplitDirName } from "./splitState";
 
 export { getSplit, resetSplit, useSplit } from "./splitState";
 
@@ -61,6 +63,36 @@ export function splitWith(at: string, add: string, dir: SplitDirName = "right"):
   if (groups === before) return;
   setSplit({ groups });
   if (groupOf(groups, add) && groupOf(groups, at)) focusSplitPane(add);
+}
+
+/** A drop of split pane `drag`, dragged by its card cell, its grip or the main column's header. Aimed on a card
+ *  (`d.card`), it rearranges that split: `drag` beside another pane, or along a whole edge of its split (`d.edge`); the
+ *  dragged pane takes the keyboard only when it lands in the split open in the main column, so a split out of view is
+ *  rearranged where it is and the main column stays on what it shows. Aimed on a pane of the main column, it is
+ *  `splitWith`, as a TERMINALS row's drop. */
+export function dropPane(drag: string, d: DropTarget): void {
+  if (!d.card) return splitWith(d.at, drag, d.side);
+  const before = getSplit().groups;
+  const groups = d.edge ? edgeIn(before, drag, d.side) : splitIn(before, d.at, d.side, drag);
+  if (groups === before) return;
+  setSplit({ groups });
+  const open = getStore().getState().ui.session;
+  const shown = open ? groupOf(groups, open) : null;
+  if (shown && shown === groupOf(groups, drag)) focusSplitPane(drag);
+}
+
+/** Split pane `drag` dropped on the TERMINALS rows of its folder: it leaves its split (`leaveSplit`: its session keeps
+ *  running, a split of two ends) and its row goes where the line showed. The list's order is the one TERMINALS keeps
+ *  and saves already (`moveRow`). */
+export function leaveSplitTo(drag: string, r: RowTarget): void {
+  leaveSplit(drag);
+  getSessions().moveRow(drag, r.at, r.after);
+}
+
+/** A press on a split pane's handle (its card cell, its grip, the header in a split), followed as a drag
+ *  (splitDrag.ts): onto a pane or a cell's side, an edge of the card, or the rows of its folder. */
+export function pressPane(e: PointerEvent<HTMLElement>, id: string, o?: PressOptions): void {
+  pressToSplit(e, id, (d) => dropPane(id, d), (r) => leaveSplitTo(id, r), o);
 }
 
 /** A new Shell in a new pane of `at`'s split, in `at`'s folder (the one its shell last reported, else where it started),
@@ -206,6 +238,8 @@ function Divider({ at, path, dir, ratio }: { at: string; path: string; dir: "row
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
         setDrag(true);
+        // the panes follow the divider on screen; their programs hear their sizes once, when it is let go
+        beginResizeDrag();
       }}
       onPointerMove={(e: PointerEvent<HTMLDivElement>) => {
         if (!drag) return;
@@ -323,7 +357,7 @@ function PaneGrip({ rec }: { rec: SessionRec }) {
         aria-expanded={!!menu}
         data-testid="split-grip"
         data-session={rec.id}
-        onPointerDown={(e) => pressToSplit(e, rec.id, (d) => splitWith(d.at, rec.id, d.side))}
+        onPointerDown={(e) => pressPane(e, rec.id)}
         onClick={(e) => {
           if (menu) return setMenu(null);
           const r = e.currentTarget.getBoundingClientRect();

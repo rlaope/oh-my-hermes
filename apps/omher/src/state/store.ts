@@ -116,9 +116,10 @@ export interface Turn {
   skills: string[];
   /** Answer text streamed so far (cleared when the final `message` lands). */
   streaming: string;
-  /** Where in `streaming` the text after the latest tool call starts: what came before was the bot's commentary
-   *  beside that call ("Now I'll run the tests"), never part of the answer, so it is never shown. */
+  /** Where the current answer segment starts in `streaming`, after sealed progress or the latest tool call. */
   cut?: number;
+  /** Last progress note since the latest tool started (may be a clarify preface or a previewed final). */
+  lastProgress?: string;
   /** The first message the person sent while this turn's answer was already showing: the answer stays above it
    *  (it was read under the answer being written, and is answered next). A message sent before any of the answer
    *  showed is folded into this turn by Hermes (steer), so the answer lands after it as usual. */
@@ -179,6 +180,8 @@ export type MessageItem = {
   text: string;
   /** assistant rows only: the answer to an automation's delivered result, drawn under a "Watch · <name>" line. */
   watch?: { name: string; ts: number };
+  /** Finalized with only interim text; keep the note's passive rendering. */
+  previewOnly?: boolean;
   /** assistant rows only: the answer to a `/usage` or `/status` the person ran while a turn ran (`chat.command`),
    *  drawn under that command's line. It is no answer of the turn: the typing bubble, the reply quote and the face of
    *  the answer still being written look past it. */
@@ -311,6 +314,8 @@ export type BriefNoticeItem = { kind: "briefNotice"; id: string; ts: number; bot
  *  second line under it; `notice: "fallback"`: Hermes switched the turn to a backup model (rule 71), kept in the page
  *  only, gone after a reload; `text` is then Hermes' own line, and the title is omher's, translated when shown. */
 export type SystemItem = { kind: "system"; id: string; ts: number; text: string; detail?: string; notice?: "fallback" };
+/** Hermes' public mid-turn commentary, not part of the answer or the saved message history. */
+type ProgressItem = { kind: "progress"; id: string; ts: number; text: string; turnId: string; clarifyContext?: boolean };
 /** "→ thread: <title>" under a main-chat answer: the bot opened `thread` (or the person sent a message there). */
 export type ThreadLinkItem = { kind: "threadLink"; id: string; ts: number; bot: string; thread: string; title: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
@@ -379,6 +384,7 @@ export type ChatItem =
   | RoutineAddedItem
   | PluginAddedItem
   | SystemItem
+  | ProgressItem
   | BriefNoticeItem
   | ThreadLinkItem
   | ThreadRouteItem
@@ -1181,6 +1187,11 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const keep = chat.items.filter((i) => {
     // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
     if (TEAMMATE_KINDS.has(i.kind)) return !teammates.has(i.id) && i.ts >= lastServerTs;
+    if (i.kind === "progress" && i.clarifyContext) {
+      // A clarify preface is the one progress row that the bridge also projects into history.
+      const started = chat.items.find((row) => row.id === i.turnId)?.ts ?? i.ts;
+      return !server.some((s) => s.kind === "assistant" && s.ts >= started && sameProgressText(s.text, i.text));
+    }
     if (i.kind !== "user" && i.kind !== "assistant") return true;
     if (i.kind === "user" && i.held) return true; // never sent: no server row can be its twin
     if (ids.has(i.id)) {
@@ -1420,6 +1431,9 @@ function reasked(c: Chat, kind: "approval" | "clarify", requestId: string): Chat
   return withItems(c, c.items.filter((i) => i !== old && !(kind === "clarify" && i.kind === "assistant" && i.id === note)));
 }
 
+/** Hermes compares delivered interim text without regard to whitespace. */
+const sameProgressText = (a: string, b: string) => a.trim().replace(/\s+/g, " ") === b.trim().replace(/\s+/g, " ");
+
 function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   if (ev.session && ev.event !== "folder.closed") {
     if (ev.event === "bot.status") return state; // a folder chat's turn never moves the bot's own status
@@ -1474,7 +1488,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "tool.start":
       return touchChat(state, bot, (c0) => {
         // the note written before this call is the bot's first word on a steer it read
-        const c = c0.steerAck && c0.turn ? ackSteer(c0, c0.turn.streaming.slice(c0.steerAck.from)) : c0;
+        const c = c0.steerAck && c0.turn ? ackSteer(c0, c0.turn.streaming.slice(Math.max(c0.steerAck.from, c0.turn.cut ?? 0))) : c0;
         // an ask is a tool call too, and the words just before it are what the person has to read to answer:
         // keep them before the cut takes them (they show right above the card, see clarify.request)
         const ask = ev.name === "clarify";
@@ -1493,10 +1507,14 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
                 ...(a.expecting ? { expecting: a.expecting } : {}),
               }
             : null;
-        const stepped = patchTurn(c, (t) => ({
+        const preface = c.turn && ask && hideSplitBlocks(c.turn.streaming.slice(c.turn.cut ?? 0)).trim();
+        const context = ask && !preface && c.turn?.lastProgress;
+        const base = context ? withItems(c, c.items.map((i) => i.kind === "progress" && i.id === context ? { ...i, clarifyContext: true } : i)) : c;
+        const stepped = patchTurn(base, (t) => ({
           ...t,
           status: activityText(ev.name, ev.detail, ev.action),
-          ...(ask ? { askNote: hideSplitBlocks(t.streaming.slice(t.cut ?? 0).trim()) } : {}),
+          ...(ask ? { askNote: preface || undefined } : {}),
+          lastProgress: undefined,
           // what was written before this call was commentary on it, not the answer
           cut: t.streaming.length,
           steps: [
@@ -1595,7 +1613,26 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         patchTurn(c, (t) => (t.skills.includes(ev.name) ? t : { ...t, skills: [...t.skills, ev.name] })),
       );
     case "delta":
-      return touchChat(state, bot, (c) => patchTurn(c, (t) => ({ ...t, streaming: t.streaming + ev.text })));
+      return touchChat(state, bot, (c) =>
+        ev.segment_id && c.items.some((i) => i.kind === "progress" && i.id === ev.segment_id)
+          ? c // replay of a segment already sealed by Hermes
+          : patchTurn(c, (t) => ({ ...t, streaming: t.streaming + ev.text })),
+      );
+    case "progress":
+      return touchChat(state, bot, (c) => {
+        const t = c.turn;
+        if (!t || !ev.text.trim() || c.items.some((i) => i.id === ev.id)) return c;
+        const cut = t.cut ?? 0;
+        const streamed = t.streaming.slice(cut);
+        // Replace the live bubble, not append another copy. Use the public seal text if the viewer missed
+        // any deltas, or the buffer doesn't match (e.g. Hermes filtered the public text).
+        const text = ev.already_streamed && sameProgressText(streamed, ev.text) ? streamed : ev.text;
+        const shown = hideSplitBlocks(text).trim();
+        // Keep the first words a steer received before moving the stream cursor past them.
+        const acked = c.steerAck && (c.steerAck.from <= cut || c.steerAck.from < t.streaming.length) ? ackSteer(c, shown) : c;
+        const next = patchTurn(acked, (turn) => ({ ...turn, cut: turn.streaming.length, lastProgress: shown ? ev.id : undefined }));
+        return shown ? withItemAtSlot(next, { kind: "progress", id: ev.id, ts: now / 1000, text: shown, turnId: t.id }) : next;
+      });
     case "command.output":
       // a /usage or /status the person ran mid-turn (`chat.command`): Hermes' answer as the bot's message, placed
       // above the running answer (which goes on below it); the turn and what it streams are untouched
@@ -1607,22 +1644,31 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         return withItems(c, [...c.items.slice(0, slot), msg, ...c.items.slice(slot)]);
       });
     case "message": {
+      let added = false;
       const next = touchChat(state, bot, (c) => {
+        const t = c.turn;
+        const hasFinal = !!ev.text.trim();
+        const preview = ev.settles_progress && t ? c.items.filter((i): i is ProgressItem =>
+          i.kind === "progress" && i.turnId === t.id && (hasFinal ? sameProgressText(i.text, ev.text) :
+            i.id === t.lastProgress && !t.streaming.slice(t.cut ?? 0).trim())).at(-1) : undefined;
+        const text = hasFinal ? ev.text : preview?.text;
+        if (!text) return c;
         // the answer came: a steer Hermes took by now runs in this turn or right after it (never dropped by a Stop)
         const read = c.steeredUnread ? consumeSteers(c, c.steeredUnread) : c;
         // a steer read before this answer, with no note since: the answer is the bot's first word on it
-        const acked = read.steerAck ? ackSteer(read, ev.text) : read;
-        const cleared = patchTurn({ ...acked, steeredUnread: undefined, steerAck: null }, (t) => ({ ...t, streaming: "", cut: undefined }));
-        const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text: ev.text, ...(ev.watch ? { watch: ev.watch } : {}) };
+        const acked = read.steerAck ? ackSteer(read, text) : read;
+        const withoutPreview = preview ? withItems(acked, acked.items.filter((i) => i !== preview)) : acked;
+        const cleared = patchTurn({ ...withoutPreview, steeredUnread: undefined, steerAck: null }, (t) => ({ ...t, streaming: "", cut: undefined, lastProgress: undefined }));
+        const msg: MessageItem = { kind: "assistant", id: ev.id, ts: now / 1000, text, ...(!hasFinal ? { previewOnly: true } : {}), ...(ev.watch ? { watch: ev.watch } : {}) };
         const exists = cleared.items.some((i) => i.kind === "assistant" && i.id === ev.id);
+        added = !exists;
         const slot = answerSlot(cleared);
         const items = exists
-          ? cleared.items.map((i) => (i.kind === "assistant" && i.id === ev.id ? { ...i, text: ev.text } : i))
+          ? cleared.items.map((i) => (i.kind === "assistant" && i.id === ev.id ? { ...i, text, previewOnly: msg.previewOnly } : i))
           : [...cleared.items.slice(0, slot), msg, ...cleared.items.slice(slot)];
         return withItems(cleared, items);
       });
-      const existed = state.chats[bot]?.items.some((i) => i.kind === "assistant" && i.id === ev.id);
-      return existed ? next : bumpUnread(next, bot);
+      return added ? bumpUnread(next, bot) : next;
     }
     case "approval.request":
       return touchChat(state, bot, (c0) => {
@@ -1699,7 +1745,7 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
           base = patchTurn(base, (t) => ({ ...t, streaming: "", cut: undefined }));
         }
         // a steer read with no note before the end: what the turn said last is the bot's word on it
-        if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(c.steerAck.from));
+        if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(Math.max(c.steerAck.from, c.turn.cut ?? 0)));
         // stopped before the turn read what was steered in: Hermes dropped it, so it says so and waits for Send / Delete
         if (ev.outcome === "interrupted" && c.steeredUnread?.length) base = unsteer(base, c.steeredUnread);
         // the turn ended with a steer still unanswered: there is no answer left for it to join, so it reads as held

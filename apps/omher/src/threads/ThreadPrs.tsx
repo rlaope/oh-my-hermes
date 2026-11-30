@@ -58,7 +58,7 @@ export function useThreadPrs(): ThreadPrs {
 /** What a thread shows: the PRs its loaded transcript names (newest first) with the bridge's word on each, else, for a
  *  thread not read yet, the bridge's own list. A bot on another computer: the transcript's numbers, no state. */
 export function shownPrs(items: readonly ChatItem[] | undefined, entry: PrEntry | undefined): ThreadPr[] {
-  const named = items ? namedPrs(items as readonly { kind: string; id?: string; text?: string }[]) : [];
+  const named = items ? namedPrs(items) : [];
   if (named.length) return withState(named, entry?.prs);
   return entry?.prs ?? [];
 }

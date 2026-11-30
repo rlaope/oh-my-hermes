@@ -27,6 +27,7 @@ from _tui_lines import badge_text
 from test_tui_agent_view import agent_event, mode_row, view_text, with_graph
 from test_tui_modes import SID, answer, drawn, make_app, notices, type_text
 from test_tui_subagents import FRAMES, feed
+from omh.tui.dag_tree import RUN_KEY
 from omh.tui.gateway import Event
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, LEFT, RIGHT, UP, Key
 from omh.tui.prompts import CHOICE_MARK
@@ -356,6 +357,8 @@ class FoldKeyTests(unittest.TestCase):
         app._on_input(Key(DOWN))
         for _ in range(40):
             app._on_input(Key(UP))
+        self.assertEqual(app.tree_selected, RUN_KEY, "the top row is the run's own")
+        app._on_input(Key(DOWN))
         self.assertEqual(app.tree_selected, node_id("inventory"), "the done layer's one node, on its row")
         for _ in range(40):
             app._on_input(Key(DOWN))
@@ -972,15 +975,18 @@ class TreeMouseTests(unittest.TestCase):
         self.assertIsNone(app.pager)
 
 
-    def test_a_click_on_the_header_row_does_nothing(self) -> None:
+    def test_a_click_on_the_header_row_takes_the_highlight_and_asks_nothing(self) -> None:
         from test_tui_agent_mouse import click, row_of, settled
 
-        app, _client = tree_app()
+        app, client = tree_app()
         settled(app)
         app._on_input(Key(DOWN))
+        sent = len(client.calls)
         click(app, 10, row_of(app, "DAG · sweep · 7 nodes"))
-        self.assertEqual(app.tree_selected, node_id("group-1"))
+        self.assertEqual(app.tree_selected, RUN_KEY, "the run's own row, as any row a click lands on")
         self.assertIsNone(app.pager)
+        self.assertIsNone(app.pause_armed, "a click never asks to pause the run")
+        self.assertEqual(len(client.calls), sent)
 
 
 class TreeChipTests(unittest.TestCase):

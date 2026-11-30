@@ -74,6 +74,7 @@ import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, reve
 import { afterRemoteExit, isOn, isRemote, RTERM, SERVER } from "./rterm";
 import { getPeersHost } from "../peers/host";
 import { dropKept, isKept, keepSupported, type KeepRow } from "./kept";
+import { resizeHold, sizeSender, type SizeSender } from "../terminal/resizeHold";
 import { asRefusal, busyState, isConvId, refusalText, type MoveChecked, type MovedConv, type MoveOutcome, type MoveSent } from "./convMove";
 
 /** The Accounts CLI a session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
@@ -159,8 +160,8 @@ interface Term {
   /** xterm resized (and so reflowed or trimmed its screen) since the program was last told its size: set by every
    *  resize, cleared by `tellSize`. A size that came back to `told` still needs the program to redraw. */
   reflowed: boolean;
-  /** A changed size waiting to be sent (`RESIZE_SETTLE_MS`). */
-  settle: ReturnType<typeof setTimeout> | null;
+  /** Its size to its program: after a resize drag ends, or once a resize has settled (terminal/resizeHold.ts). */
+  size: SizeSender;
   /** Where its program runs: the agent PTY host, or (a Shell row) the login-shell host of the bottom panel. */
   io: TermIo;
   /** Which program run in this terminal it is (a CLI row goes on as the login shell when its CLI ends): output
@@ -216,11 +217,6 @@ export const ANSWER_GAP_MS = 1_200;
 /** A dialog's menu as its card keeps it: each option with whether the card may answer it. */
 const askMenu = (kind: ScreenAskKind, m: ScreenMenu): TermAskMenu => ({ key: m.key, cursor: m.cursor, esc: m.esc, options: m.options.map((o) => ({ ...o, once: onceOnly(kind, o, m.options, [m.title, ...m.context]) })) });
 
-
-/** A terminal's new size goes to its program once it has stopped changing for this long. Dragging a window gives
- *  one size per frame (16.7 ms at 60 Hz), so a wait of one frame or less collapses nothing; two frames does, and
- *  the program redraws once for the size the drag ended on instead of once per frame. */
-export const RESIZE_SETTLE_MS = 32;
 
 const utf8 = new TextEncoder();
 
@@ -2101,7 +2097,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // nothing was drawn by the program yet: no screen of its to redraw; a kept one's screen was drawn in the terminal
       // omher had before, so it is told its size again (one off and back when it is the same) and redraws here
       t.reflowed = !!keptSize;
-      if (t.settle === null) tellSize(t);
+      // at once, a size waiting to settle included (a fit while the start was on its way): a program that draws its
+      // first screen quickly draws it at the right size; only a resize drag still in progress holds it to its end
+      if (!(t.size.pending() && resizeHold.held())) {
+        t.size.cancel();
+        tellSize(t);
+      }
       if (!ofChat) patchRec(id, { status: "running", ...(remote && rec(id)?.remote?.state !== "connected" ? { remote: { state: "connecting" as const } } : {}) });
       if (!ofChat && learns(r.agent) && !rec(id)?.agentSession) findTermId(id, t, run, hostId, ID_ASK_FIRST_MS);
     } catch (e) {
@@ -2141,7 +2142,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   /** Tell the program its terminal's size, if it is not the one it was last told. */
   const tellSize = (t: Term) => {
-    t.settle = null;
     if (t.hostId === null || t.closed) return;
     const { cols, rows } = t.term;
     const same = t.told?.cols === cols && t.told.rows === rows;
@@ -2182,7 +2182,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     clearTermAsk(id);
     if (t.hostId !== null && !t.closed) void t.io.close(t.hostId).catch(() => undefined);
     t.closed = true;
-    if (t.settle !== null) clearTimeout(t.settle);
+    t.size.cancel();
     const wasParked = isParked(t.raw);
     t.undo();
     if (!wasParked) t.raw.dispose(); // a parked one was disposed when it was parked
@@ -2232,7 +2232,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         undo: () => undefined,
         told: null,
         reflowed: false,
-        settle: null,
+        // made just below, once there is a terminal for it to tell
+        size: null as unknown as SizeSender,
         io: isShell(rec(id)?.agent) ? getShellHost() : host,
         run: 0,
         keyed: false,
@@ -2243,6 +2244,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       };
       terms.set(id, t);
       const tt = t;
+      tt.size = sizeSender(() => tellSize(tt));
       // Shift+Enter makes a new line in the agent in front: the row's own CLI, or the one its shell runs
       // (engine-input.ts shiftEnterBytes)
       setTermAgent(el, () => {
@@ -2298,9 +2300,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         });
         term.onResize(() => {
           tt.reflowed = true;
-          // the size it ends on is sent, once (a drag gives one size per frame)
-          if (tt.settle !== null) clearTimeout(tt.settle);
-          tt.settle = setTimeout(() => tellSize(tt), RESIZE_SETTLE_MS);
+          // the size it ends on is sent, once: when a resize drag ends, or once a resize has held still
+          tt.size.changed();
         });
         // The program rang the terminal's bell, as agents do when they wait for the person. Apart from the row card's
         // last line and, for a Claude Code or Codex row, its permission or choice dialog on screen (screenAsk.ts), omher
@@ -2377,6 +2378,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       tt.el.removeEventListener(CELLS_EVENT, refit);
       onVisible(tt.raw, false);
       if (tt.el.parentElement === container) container.removeChild(tt.el);
+      // taken off the page mid-drag (its split ended, another session opened): its program hears its size now
+      tt.size.flush();
     };
   };
 

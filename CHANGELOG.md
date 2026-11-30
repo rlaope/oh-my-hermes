@@ -4,6 +4,26 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a bot's progress notes show while it works.** When Hermes sends public commentary mid-turn ("Now I'll
+  run the tests"), a bot's main chat and its threads show it as a separate live note instead of dropping it; the final
+  reply still arrives on its own, an already-streamed note is not shown twice, and raw reasoning stays hidden. The notes
+  are not rebuilt when a chat is reopened. Thread blocks in such a note still open their threads (BOUNDARY rule 72).
+  (#3295 by @davidrobertson; `apps/omher/bridge/omher_bridge.py`, `src/state/store.ts`)
+
+- **TUI: pause a whole dag-ulw run, and resume it.** Esc stops the parent's turn only, so the children of a run went
+  on and there was no way to hold them short of cancelling the run for good. The dag tree's top row is now the run's
+  own: `x` twice there pauses the run (interrupts this run's children and no other's, and stops the parent's turn),
+  and `r` resumes it. A paused run hands nothing out, exports nothing, takes no repair or extend node, and is not
+  continued by a child's completion, a reopened session or the open-run nudge; only `r` moves it. Resuming runs just
+  the stopped nodes again, as fresh attempts with a fresh verify token that spend no repair cycle and no provider
+  fallback; accepted nodes and their files stay, the stopped child's partial handoff is set aside (never accepted,
+  never deleted), and the new brief tells the child to check what is already on disk before repeating a side effect.
+  `x` on one node's child records the same intent, so that stop is not read as a failure either; a stop the person did
+  not ask for (a timeout, a provider failure, an interrupt Hermes made) still takes the failure path. After Esc, a
+  line says how many children keep running and where to pause them. The pause notice counts what Hermes answered and
+  never claims a child has stopped. (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/dag_pause.py`,
+  `src/plugin_bundle/omh/tools/dag_tool.py`, `src/tui/agent_view.py`, `src/tui/dag_tree.py`)
+
 - **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
   replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
   (WinError 5/32). The call then answered `dag_store_unavailable`: "The dag run record could not be reached." It now
@@ -15,6 +35,31 @@ All notable changes will be documented here.
   them. Now, when exactly one of the bot's threads ran a turn since the bridge last looked and its main chat did not,
   the card shows in that thread. If the main chat also ran, or several threads did, it is not known which one made it,
   so the card stays in the main chat as before. (`apps/omher/bridge/omher_bridge.py`, `src/pages/ChatCards.tsx`)
+
+- **omher: a split's sidebar card rearranges the split by dragging its cells.** Pressing a cell and sliding it did
+  nothing unless it went all the way out onto a pane of the open terminal. The card is now a small map you can drag
+  in: a cell over another cell goes to that cell's nearest side, as a drop on its pane does, and a cell slid toward
+  an edge of the card (or just past it) goes along that whole side of the split, so the middle of three columns slid
+  down ends under the other two at full width. The drop shows on the card and, when the split is on screen, on the
+  main split at real size; Escape or letting go elsewhere changes nothing, and a split out of view is rearranged
+  without opening it. A pane's grip (and the header, the focused pane's grip) can be carried to the card the same
+  way, and a pane dragged by any of them onto the TERMINALS rows or the header of its folder leaves the split: its
+  row comes back where the line shows, or at the end of the folder, and stays there after a restart. The tooltips
+  say so. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`)
+
+- **omher: the split card no longer flickers while the sidebar is resized.** Its cells are laid out in the same frame
+  as the card's new width (they were a frame behind on every move), and a card held right where its cells gain room
+  for the title beside the mark keeps one text layout instead of swapping it on every move.
+  (`src/sessions/splitCard.ts` `cardText`, `src/sessions/SplitLayoutCard.tsx`)
+
+- **omher: a terminal's program hears its new size once per resize drag.** While the sidebar's edge, the side
+  panel's edge, a divider between panes or the bottom panel's edge is dragged, the terminal follows on screen and its
+  program is told the new size once, when the drag ends, instead of every few frames (a two-second drag told it 15
+  to 20 times, and a full-screen agent CLI cleared and repainted its screen each time). Until the drag ends the
+  program keeps its old size, so output it prints meanwhile that depends on the width (a progress bar, `ls` columns)
+  keeps the old width in the scrollback. A resize outside a drag (the window) is told once it has held still for
+  150 ms instead of 32 ms, and a terminal whose box changed while its program was starting tells it at once.
+  (`src/terminal/resizeHold.ts`, `src/sessions/sessions.ts`, `src/terminal/terms.ts`)
 
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
