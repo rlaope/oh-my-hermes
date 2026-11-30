@@ -4,6 +4,18 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
+  replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
+  (WinError 5/32). The call then answered `dag_store_unavailable`: "The dag run record could not be reached." It now
+  goes through the store's one jittered backoff, the same one the delivery ledger and `local_store` already use. This
+  was also the Windows CI lane's intermittent `test_dag_fast_path` failure. (`src/plugin_bundle/omh/dag_run.py`)
+
+- **omher: a plugin or automation a bot made in a thread shows in that thread.** The "installed" card (View in
+  Plugins, Turn off) and the new-automation card always went to the bot's main chat, even when a thread's turn made
+  them. Now, when exactly one of the bot's threads ran a turn since the bridge last looked and its main chat did not,
+  the card shows in that thread. If the main chat also ran, or several threads did, it is not known which one made it,
+  so the card stays in the main chat as before. (`apps/omher/bridge/omher_bridge.py`, `src/pages/ChatCards.tsx`)
+
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
   a reload or a reconnect, found it in neither the transcript nor the queue, so it was gone until the turn saved it.
@@ -35,6 +47,27 @@ All notable changes will be documented here.
   bridge reconnects. No bot yet and a bridge still connecting each say so. One install from a bot's chat is one read,
   and a bot never has two reads running at once. (`apps/omher/src/pages/pluginLists.ts`,
   `apps/omher/src/pages/Plugins.tsx`)
+- **omher: blobs in the empty room under a short plan.** When a plan in the Plans panel has a node or two and the
+  panel below it is empty (at least 200 px of free height), small blobs live at its bottom, of the bots' faces'
+  family (their palette and eyes, no mouths, none wearing a bot's face; 28-32 px, up to 48 px in a large room), and
+  what they do is what the plan's nodes do: one blob wanders for each running node; a node that fails, or whose attempt
+  settles as a retry, trips and falls flat on its face, X-eyed for a beat; when it runs again (its next attempt opens)
+  or a repair node for it starts, another blob notices, runs over (about 1.5 s from anywhere) and helps it up, and it
+  bounces back; one no help reaches gets up by itself after a while and sits slumped, eyes lowered, while its node stays
+  failed, stands while it waits for its retry, and walks off if its node is cancelled; a node that finishes blushes and
+  hops, and one soft light leaves it, rises into the empty room above and stays: one light per done node (shown
+  resting at once for a plan opened half done, fading if the node runs again, at most 24), each breathing slowly on its
+  own. When the scene sees the whole plan get done, the blobs gather, hop once together, one burst of motes rises and the
+  aura swells, then settles to a low glow that stays while the finished plan shows; when it ends in a failure, the
+  others turn and look at the one that fell, and the aura dims and cools. A parked node sits; with nothing running, the
+  last one or two finished nodes rest a little apart, or one idle blob yawns and looks around now and then. With 340 px
+  or more, a faint aura and a few rising motes follow how many nodes run (up to four). At most six blobs. The scene
+  sits under the content and never covers, pushes or scrolls it, takes no click, and goes away as the plan fills the
+  panel. It does no work while the panel is closed or on another tab, in the full view, while the window is hidden or
+  the scene is out of view, and between idle gestures (a timer, not a frame loop; the aura and the lights breathe in
+  CSS); with reduced motion it is one still drawing, lights included. Settings › General › Blobs in Plans turns it off
+  (on by default), kept with the rest of Appearance in `omher.look`. Nothing is sent, read, written or run: no change
+  to `docs/OMHER-BOUNDARY.md`. (`apps/omher/src/runs/blobScene.ts`, `apps/omher/src/runs/PanelBlobs.tsx`)
 
 - **omher: continue a Claude Code conversation on another computer.** A running TERMINALS Claude Code row's menu
   offers "Continue on another computer…" while a Remote machine is connected. omher first makes sure the row really

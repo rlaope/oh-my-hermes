@@ -89,7 +89,7 @@ from typing import Any, Final
 import unicodedata
 
 from . import dag_core
-from .awareness_delivery import _awareness_delivery_lock
+from .awareness_delivery import _awareness_delivery_lock, _with_windows_retry
 from .delegation_ledger import ledger_key
 from .hermes_delegation import HERMES_MIXTURE_CATEGORY_CHAINS
 from .iso_datetime import strict_fromisoformat
@@ -403,7 +403,10 @@ def write_run(path: Path, record: Mapping[str, Any]) -> None:
             handle.write(data + b"\n")
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temporary, path)
+        # Windows denies the replace while another settle or ready transiently has the record open (WinError 5/32):
+        # the store's one jittered backoff, as every other OMH store replaces. Without it, two runs of one
+        # conversation settling at once on Windows answered `dag_store_unavailable`.
+        _with_windows_retry(lambda: os.replace(temporary, path))
     finally:
         if temporary.exists() and not temporary.is_symlink():
             temporary.unlink()

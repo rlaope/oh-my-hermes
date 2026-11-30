@@ -15,6 +15,7 @@ import { frontiers } from "./boxView";
 import { RunGraph } from "./RunGraph";
 import { NodeDrawer } from "./NodeDrawer";
 import { PlanHeader } from "./PlanHeader";
+import { PanelBlobs } from "./PanelBlobs";
 import { runName } from "./format";
 import { withPrs } from "./pr";
 import { isLive, refreshRuns, useBotRuns } from "./live";
@@ -324,6 +325,8 @@ function PanelRun({ bot, summary, nowS }: { bot: Bot; summary: AgentRunSummary; 
           </div>
         )}
       </div>
+      {/* the blobs in the empty room under a short plan (Settings › General › Blobs in Plans); not in the full view */}
+      {!max && run && s.ui.look.blobs && <PanelBlobs run={run} />}
     </div>
   );
 }
