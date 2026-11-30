@@ -831,6 +831,26 @@ it opens, and as the link comes first in the order above, ahead of
 precedence that makes every tmux pane in one iTerm2 tab share its
 `ITERM_SESSION_ID`.
 
+## The diff pager (`/diff`)
+
+`/diff` (`unstaged` by default, or `/diff staged` / `/diff unstaged`) opens a
+read-only local pager over the active session's explicitly reported workspace
+(`cwd` from `session.create` / `session.resume` result or matching
+`session.info`; never `os.getcwd()` or launcher env fallbacks). Unsupported
+arguments are refused locally without invoking Git or sending to Hermes.
+
+All Git reads run off the input thread (`DiffReader`, single daemon thread
+`omh-diff-reader`) with a stripped `GIT_*` environment (`GIT_OPTIONAL_LOCKS=0`,
+`GIT_TERMINAL_PROMPT=0`, `GIT_NO_LAZY_FETCH=1`, `GIT_ATTR_NOSYSTEM=1`,
+`GIT_PAGER=cat`, `LC_ALL=C`). Each call sets its working directory explicitly
+and disables fsmonitor with `-c core.fsmonitor=false`. Diff calls suppress
+color, external diff commands, text conversion, rename detection, and submodule
+diffs. The Git calls share a 3-second deadline; output is capped at 512 KiB
+and 4,000 lines. Unstaged queries refuse configured `filter.*.clean` and
+`filter.*.process` helpers before running `git diff`. The pager never runs
+`git status` or reads untracked file contents, and strips terminal escape
+sequences via `clean_text`.
+
 ## Job control, and what OMH does not do
 
 Ctrl+Z stops the process group, the gateway child with it, as Hermes' own CLI's

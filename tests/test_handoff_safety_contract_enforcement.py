@@ -341,6 +341,13 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
         "timeout, at start, after a tool or a turn completes and every 15 seconds; read-only and local, "
         "never reached from a prepared-handoff path."
     ),
+    "src/tui/diff_pager.py": (
+        "the OMH TUI's `/diff` pager, only when the person runs `/diff`, toggles mode, or refreshes: "
+        "bounded read-only local Git probes (`rev-parse`, `symbolic-ref`, `config --get-regexp`, `diff`) "
+        "in the session's explicitly reported workspace with `core.fsmonitor=false`, sanitized `GIT_*` env, "
+        "a shared 3-second deadline, and output byte/line caps on a single reader thread; never reached "
+        "from a prepared-handoff path."
+    ),
     "src/tui/herdr.py": (
         "the OMH TUI's state report to herdr: `herdr pane report-agent` / `release-agent` with fixed "
         "verbs and flags; only the binary path and pane id come from herdr's pane env. Only inside a "
@@ -2199,6 +2206,33 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "directory reads the branch and how many files changed for the OMH TUI's row under the info line; the "
         "fsmonitor override keeps a read nobody asked for from running a repository-configured hook, and "
         "`--no-optional-locks` keeps it off the index lock. Read-only, names no remote, writes nothing"
+    ),
+    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "config")): (
+        "`git -c core.fsmonitor=false config --get-regexp ^filter\\..*\\.(clean|process)$` in the session's "
+        "confirmed worktree checks for configured clean/process filters before running an unstaged diff so "
+        "`/diff` fails closed instead of executing repo-configured filter helpers. Read-only local config "
+        "lookup under a sanitized `GIT_*` env, names no remote, writes nothing"
+    ),
+    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "rev-parse")): (
+        "`git -c core.fsmonitor=false rev-parse --show-toplevel --is-inside-work-tree` and `rev-parse --short HEAD` "
+        "verify the session's explicitly reported worktree root and HEAD label for `/diff` with `GIT_OPTIONAL_LOCKS=0` "
+        "and `GIT_NO_LAZY_FETCH=1`. Read-only local lookup, names no remote, writes nothing"
+    ),
+    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "rev-parse", "HEAD")): (
+        "`git -c core.fsmonitor=false rev-parse --short HEAD` reads the short commit SHA for `/diff` header metadata "
+        "when HEAD is detached or unborn, under a sanitized `GIT_*` env and shared 3-second deadline. Read-only "
+        "local object lookup, names no remote, writes nothing"
+    ),
+    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "symbolic-ref", "HEAD")): (
+        "`git -c core.fsmonitor=false symbolic-ref --quiet --short HEAD` reads the active branch name for `/diff` "
+        "header metadata in the confirmed worktree, under a sanitized `GIT_*` env. Read-only local ref lookup, "
+        "names no remote, writes nothing"
+    ),
+    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "diff")): (
+        "`git -c core.fsmonitor=false diff [--cached] --no-color --no-ext-diff --no-textconv --no-renames "
+        "--ignore-submodules=all --` reads bounded unstaged or staged unified diffs for `/diff` with `GIT_PAGER=cat`, "
+        "`GIT_OPTIONAL_LOCKS=0`, `GIT_NO_LAZY_FETCH=1`, and clean/process filter refusal. Read-only local diff, "
+        "names no remote, writes nothing"
     ),
     ("src/maintenance/release_source_identity.py", ("core.fsmonitor=false", "status")): (
         "`git -c core.fsmonitor=false --no-optional-locks status --porcelain=v1 "
