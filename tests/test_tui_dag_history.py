@@ -101,7 +101,7 @@ class DagHistoryReaderTests(unittest.TestCase):
                 "canonical_root": "/tmp/hermes",
                 "session_id": session_id,
                 "runs": [_run_entry("r1"), _run_entry("r2"), _run_entry("r3")],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -156,7 +156,7 @@ class DagHistoryReaderTests(unittest.TestCase):
                 "canonical_root": "/tmp/hermes",
                 "session_id": session_id,
                 "runs": [_run_entry("r1")],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -210,7 +210,7 @@ class DagHistoryAppTests(unittest.TestCase):
                 "canonical_root": "/tmp/hermes",
                 "session_id": session_id,
                 "runs": [_run_entry("r1")],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def slow_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -246,7 +246,7 @@ class DagHistoryAppTests(unittest.TestCase):
                     _run_entry("r-active", "sess-1", name="Active run", state="running", active=True, updated_at=50.0),
                     _run_entry("r-old", "sess-0", name="Older settled", state="settled", active=False, updated_at=100.0),
                 ],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -278,7 +278,7 @@ class DagHistoryAppTests(unittest.TestCase):
                     _run_entry("r1", "sess-1", name="First run", state="settled", updated_at=200.0),
                     _run_entry("r2", "sess-0", name="Second run", state="settled", updated_at=100.0),
                 ],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -320,7 +320,7 @@ class DagHistoryAppTests(unittest.TestCase):
                 "canonical_root": "/tmp/hermes",
                 "session_id": session_id,
                 "runs": [_run_entry("r-old", "sess-0", name="Pinned old", state="settled", updated_at=100.0)],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -365,7 +365,7 @@ class DagHistoryAppTests(unittest.TestCase):
                     "canonical_root": "/tmp/hermes",
                     "session_id": session_id,
                     "runs": [],
-                    "truncated": False,
+                    "runs_truncated": False,
                 }
             return {
                 "status": "ok",
@@ -374,7 +374,7 @@ class DagHistoryAppTests(unittest.TestCase):
                 "canonical_root": "/tmp/hermes",
                 "session_id": session_id,
                 "runs": [_run_entry("r1", "sess-1", name="One", state="settled", updated_at=90.0)],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -437,7 +437,7 @@ class DagHistoryAppTests(unittest.TestCase):
                     _run_entry("r-live", "sess-1", name="Live run", state="running", active=True, updated_at=200.0),
                     _run_entry("r-saved", "sess-0", name="Saved run", state="settled", active=False, updated_at=100.0),
                 ],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):
@@ -482,7 +482,7 @@ class DagHistoryAppTests(unittest.TestCase):
                 "canonical_root": "/tmp/hermes",
                 "session_id": session_id,
                 "runs": [_run_entry("r1", "seg-old", name="Rotated", state="settled", updated_at=90.0)],
-                "truncated": False,
+                "runs_truncated": False,
             }
 
         def fake_build(_omh, _hermes, _session_id, *, owner_session_id, run_id, **_kw):

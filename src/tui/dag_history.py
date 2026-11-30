@@ -278,7 +278,7 @@ class DagHistoryReader:
         list_error = str(listed.get("error") or "")
         raw_runs = listed.get("runs")
         runs = tuple(dict(item) for item in raw_runs if isinstance(item, Mapping)) if isinstance(raw_runs, (list, tuple)) else ()
-        truncated = bool(listed.get("truncated"))
+        truncated = bool(listed.get("runs_truncated"))
 
         with self._lock:
             if not self._open or generation != self._generation or context != self._context or pin != self._pin:

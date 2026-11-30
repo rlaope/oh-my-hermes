@@ -120,7 +120,7 @@ class DagHistoryStorageTests(unittest.TestCase):
             listed = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW + 10.0)
         self.assertEqual(listed["status"], "ok")
         self.assertEqual(listed["runs"], [])
-        self.assertFalse(listed["truncated"])
+        self.assertFalse(listed["runs_truncated"])
         self.assertTrue(listed["canonical_root"])
 
     def test_exact_lookup_across_compaction_segments_after_linger(self) -> None:
@@ -422,8 +422,8 @@ class DagHistoryStorageTests(unittest.TestCase):
                 scan_capped = list_dag_history(home.omh, home.hermes, SEG_1, now=NOW + 10.0)
         self.assertEqual(listed["status"], "ok")
         self.assertEqual(len(listed["runs"]), 2)
-        self.assertTrue(listed["truncated"])
-        self.assertTrue(scan_capped["truncated"])
+        self.assertTrue(listed["runs_truncated"])
+        self.assertTrue(scan_capped["runs_truncated"])
         self.assertLessEqual(len(scan_capped["runs"]), 2)
 
     def test_live_build_delegation_graph_unchanged_and_evidence_guards(self) -> None:
