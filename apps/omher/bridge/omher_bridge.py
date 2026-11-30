@@ -1194,6 +1194,7 @@ def read_bot_facts(profile_dir: Path) -> dict:
     import sqlite3
     places: dict[str, int] = {}
     first = last = None
+    total = 0
     db = profile_dir / "state.db"
     if db.is_file():
         try:
@@ -1203,6 +1204,7 @@ def read_bot_facts(profile_dir: Path) -> dict:
                         "SELECT source, COUNT(*), MIN(started_at), MAX(COALESCE(last_activity_at, started_at)) "
                         "FROM sessions GROUP BY source"):
                     src = str(source or "")
+                    total += int(n)
                     if src in ("subagent", "oneshot") or src in LOCAL_SOURCES:
                         continue
                     places[src] = int(n)
@@ -1215,7 +1217,7 @@ def read_bot_facts(profile_dir: Path) -> dict:
     skills_dir = profile_dir / "skills"
     skills = sum(1 for _ in skills_dir.rglob("SKILL.md")) if skills_dir.is_dir() else 0
     return {"places": dict(sorted(places.items(), key=lambda kv: -kv[1])), "first_active": first,
-            "last_active": last, "skills": skills, "routines": len(read_routines(profile_dir))}
+            "last_active": last, "skills": skills, "routines": len(read_routines(profile_dir)), "sessions": total}
 
 
 # ---------------------------------------------------------------- the bot page: persona and memory (read-only)
@@ -3496,16 +3498,23 @@ def run_hermes_mcp(hermes: str, bot: str, verb: str, name: str, home: Path, time
     return _run_hermes_argv(mcp_argv(hermes, bot, verb, name), home, timeout)
 
 
-def run_hermes_profile_create(hermes: str, name: str, home: Path, timeout: float) -> tuple[int | None, str]:
-    """Rule 44: one `hermes -p default profile create <name> --no-alias` (profile_create_argv) through `_run_hermes_argv`."""
-    return _run_hermes_argv(profile_create_argv(hermes, name), home, timeout)
+def run_hermes_profile_create(hermes: str, name: str, home: Path, timeout: float, description: str | None = None,
+                              isolated_auth: bool = False) -> tuple[int | None, str]:
+    """Rule 44: one `hermes -p default profile create <name> --no-alias [--isolated-auth] [--description <text>]`
+    (profile_create_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(profile_create_argv(hermes, name, description, isolated_auth), home, timeout)
+
+
+def run_hermes_profile_delete(hermes: str, name: str, home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 75: one `hermes -p default profile delete -y <name>` (profile_delete_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(profile_delete_argv(hermes, name), home, timeout)
 
 
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
     (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
-    run_hermes_computer and run_hermes_fallback call it, each with its own checked argv (mcp_argv, profile_create_argv,
-    computer_argv, fallback_argv). No shell, nothing on stdin (so Hermes asks nothing:
+    run_hermes_profile_delete, run_hermes_computer and run_hermes_fallback call it, each with its own checked argv
+    (mcp_argv, profile_create_argv, profile_delete_argv, computer_argv, fallback_argv). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -3535,7 +3544,8 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
 
 
 # ---------------------------------------------------------------- new bots (Add bot › Create, BOUNDARY rule 44)
-# A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`: `-p default` so the new profile
+# A press runs one fixed argv, `hermes -p default profile create <name> --no-alias`, with only `--isolated-auth` and
+# `--description <the checked role line>` optional: `-p default` so the new profile
 # copies the main profile's keys and model (Hermes' own default for a new profile) whatever Hermes' sticky
 # `active_profile` names.
 # The name follows Hermes' own rule (hermes_cli/profiles.py `validate_profile_name`: `PROFILE_ID_RE` from
@@ -3549,13 +3559,52 @@ OMH_PROFILES = frozenset({"omh-tui"})
 PROFILE_CREATE_TIMEOUT = 330.0
 
 
-def profile_create_argv(hermes: str, name: str) -> list[str]:
-    """`hermes -p default profile create <name> --no-alias`: the name is checked here as one argv element; nothing else
-    varies. `--no-alias` (hermes_cli/subcommands/profile.py) keeps Hermes from writing a `~/.local/bin/<name>` wrapper,
-    so the press writes nothing outside Hermes' home; `hermes profile alias <name>` adds one later."""
+# The role line the person typed for the new bot (Add bot › New bot), passed as Hermes' own `--description`: one
+# line, at most 200 characters, no control character, and never starting with `-` (so it can never read as a flag).
+PROFILE_DESCRIPTION_MAX = 200
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]")
+
+
+def profile_description(text: object) -> str | None:
+    """The `--description` value for *text*: None for no text (absent, null or only spaces), else the one line Hermes
+    gets, trimmed. Raises ValueError for anything else: not text, a control character or line break, more than
+    PROFILE_DESCRIPTION_MAX characters, or a first character `-`."""
+    if text is None:
+        return None
+    if not isinstance(text, str):
+        raise ValueError("description must be text")
+    if _CONTROL.search(text):
+        raise ValueError("description must be one line with no control characters")
+    line = text.strip()
+    if not line:
+        return None
+    if len(line) > PROFILE_DESCRIPTION_MAX:
+        raise ValueError(f"description is too long ({len(line)} characters, max {PROFILE_DESCRIPTION_MAX})")
+    if line.startswith("-"):
+        raise ValueError("description cannot start with '-'")
+    return line
+
+
+def profile_create_argv(hermes: str, name: str, description: str | None = None, isolated_auth: bool = False) -> list[str]:
+    """`hermes -p default profile create <name> --no-alias [--isolated-auth] [--description <text>]`: the name is checked
+    here as one argv element, the description (profile_description) as one more after its flag; nothing else varies.
+    `--no-alias` (hermes_cli/subcommands/profile.py) keeps Hermes from writing a `~/.local/bin/<name>` wrapper, so the
+    press writes nothing outside Hermes' home; `hermes profile alias <name>` adds one later. `--isolated-auth` copies the
+    default profile's logins once instead of sharing them. Never a clone flag: `--clone-channels` would put two
+    profiles on one messaging bot token."""
     if not isinstance(name, str) or not PROFILE_ID.fullmatch(name) or name in PROFILE_RESERVED or name in OMH_PROFILES:
         raise ValueError(f"not a new profile name Hermes accepts: {name!r}")
-    return [hermes, "-p", "default", "profile", "create", name, "--no-alias"]
+    if not isinstance(isolated_auth, bool):
+        raise ValueError("isolated_auth must be true or false")
+    line = profile_description(description)
+    if line != description:
+        raise ValueError("description must already be the checked line")
+    argv = [hermes, "-p", "default", "profile", "create", name, "--no-alias"]
+    if isolated_auth:
+        argv.append("--isolated-auth")
+    if line is not None:
+        argv += ["--description", line]
+    return argv
 
 
 def new_profile_refusal(home: Path, name: object) -> tuple[str, str] | None:
@@ -3616,6 +3665,29 @@ def new_profile_made(home: Path, name: str) -> bool:
         return not path.is_symlink() and path.is_dir() and (path / "config.yaml").is_file()
     except OSError:
         return False
+
+
+# ---------------------------------------------------------------- deleting a bot (Delete bot, BOUNDARY rule 75)
+# The only delete omher can do: on the person's typed confirmation, one fixed argv, `hermes -p default profile delete
+# -y <name>`, run by the same runner as rule 44's create and stopped after 60 seconds. Hermes' own delete stops that
+# profile's gateway service, removes its wrapper and its folder (no archive, no undo); omher removes no file itself.
+# The name comes from the bridge's own bot list and is checked against Hermes' profile id rule as one argument, so it
+# never reads as a flag; `default` and the names Hermes keeps are refused, as Hermes refuses them.
+PROFILE_DELETE_TIMEOUT = 60.0
+
+
+def profile_delete_argv(hermes: str, name: str) -> list[str]:
+    """`hermes -p default profile delete -y <name>`: the name checked here as one argv element; nothing else varies.
+    `-y` skips Hermes' own typed confirmation, which the person already gave on the page (and the bridge checked)."""
+    if not isinstance(name, str) or not PROFILE_ID.fullmatch(name) or name in PROFILE_RESERVED:
+        raise ValueError(f"not a profile omher can delete: {name!r}")
+    return [hermes, "-p", "default", "profile", "delete", "-y", name]
+
+
+def profile_deleted(home: Path, name: str, code: int | None, output: str) -> bool:
+    """Whether Hermes finished the delete: it exited 0, printed its own `Profile '<name>' deleted.` line, and nothing
+    of that name is left under `profiles/`."""
+    return code == 0 and f"Profile '{name}' deleted." in (output or "") and not os.path.lexists(home / "profiles" / name)
 
 
 # ---------------------------------------------------------------- bot templates (OMH's catalog, BOUNDARY rule 44)
@@ -8481,6 +8553,8 @@ PEER_REFUSED = {
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
+    # rule 75: a bot is deleted only on the computer it runs on
+    "bots.delete": "omher deletes a bot only on the computer it runs on. Delete it on {label} itself.",
 }
 
 
@@ -9228,6 +9302,7 @@ class Bridge:
             "bots.set_avatar": self.op_bots_set_avatar, "bots.info": self.op_bots_info,
             "bots.page": self.op_bots_page, "bots.platforms": self.op_bots_platforms,
             "bots.templates": self.op_bots_templates, "bots.create": self.op_bots_create,
+            "bots.delete": self.op_bots_delete,
             "skills.list": self.op_skills_list, "commands.list": self.op_commands_list, "links.places": self.op_links_places, "tasks.linear": self.op_tasks_linear,
             "folder.open": self.op_folder_open, "folder.close": self.op_folder_close,
             "folder.resume": self.op_folder_resume,
@@ -9269,6 +9344,7 @@ class Bridge:
         self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
         self._provider_ids: dict[str, str] = {}  # models.options: provider slug -> fallback_provider_id, clipped
         self._creating = False                  # a `hermes profile create` (rule 44) runs now
+        self._deleting: set[str] = set()        # bots whose `hermes profile delete` (rule 75) runs now
         self._refused: dict[str, float] = {}     # bot -> when Hermes last refused its restart (live work)
         self._reattaching: set[str] = set()     # bots that omher's own restart attaches again (`_reattach`)
         self._recovering: set[str] = set()      # bots a `_recover` looks for
@@ -11307,8 +11383,9 @@ class Bridge:
             self._reattaching.difference_update(names)
 
     async def op_bots_info(self, p) -> dict:
+        """The bot page's facts, plus its role line: `description` from its `profile.yaml`, read-only (as bots.list)."""
         bot = self._bot(p.get("bot"))
-        return await asyncio.to_thread(read_bot_facts, bot["path"])
+        return {**await asyncio.to_thread(read_bot_facts, bot["path"]), "description": bot["description"]}
 
     async def op_bots_page(self, p) -> dict:
         """The bot page's persona and memory: files of the bot's own profile, read-only (rule 42). For a bot on
@@ -11337,10 +11414,18 @@ class Bridge:
         return {"omh": "ok", "templates": rows} if rows is not None else {"omh": "unavailable", "templates": []}
 
     async def op_bots_create(self, p) -> dict:
-        """Add bot › Create: one `hermes -p default profile create <name> --no-alias` on this computer (rule 44). The name is
-        checked against Hermes' rule and the disk first; the outcome is the folder Hermes made, and a failure shows
-        Hermes' own words. omher writes nothing in the new profile."""
+        """Add bot › Create: one `hermes -p default profile create <name> --no-alias [--isolated-auth] [--description
+        <text>]` on this computer (rule 44). The name is checked against Hermes' rule and the disk first, the role line
+        and the login choice before anything runs; the outcome is the folder Hermes made, and a failure shows Hermes' own
+        words. omher writes nothing in the new profile."""
         name = p.get("name")
+        try:
+            description = profile_description(p.get("description"))
+        except ValueError as e:
+            raise BridgeError("bad_request", str(e))
+        isolated_auth = p.get("isolated_auth", False)
+        if not isinstance(isolated_auth, bool):
+            raise BridgeError("bad_request", "isolated_auth must be true or false")
         refusal = await asyncio.to_thread(new_profile_refusal, self.home, name)
         if refusal:
             raise BridgeError(*refusal)
@@ -11351,7 +11436,8 @@ class Bridge:
             return {"outcome": "failed", "reason": "no_hermes", "line": "Hermes is not on this computer."}
         self._creating = True
         try:
-            code, output = await asyncio.to_thread(run_hermes_profile_create, hermes, name, self.home, PROFILE_CREATE_TIMEOUT)
+            code, output = await asyncio.to_thread(run_hermes_profile_create, hermes, name, self.home, PROFILE_CREATE_TIMEOUT,
+                                                     description, isolated_auth)
         finally:
             self._creating = False
         if await asyncio.to_thread(new_profile_confirmed, self.home, name, code, output):
@@ -11374,6 +11460,48 @@ class Bridge:
             return {"outcome": "unconfirmed", "reason": "left" if leftovers else "running", "leftovers": leftovers,
                     "said": said or "", "line": line}
         return {"outcome": "failed", "reason": "hermes" if said else "exit", "code": code, "line": said or f"Hermes exited with code {code}."}
+
+    async def op_bots_delete(self, p) -> dict:
+        """Delete bot: one `hermes -p default profile delete -y <name>` on this computer (rule 75), only for the name the
+        person typed (`confirm`, exactly the profile id). The bot comes from the bridge's own list; `default`, a name
+        Hermes keeps, a bot whose own gateway runs (Hermes' own check) and a bot omher is running a turn for are refused
+        before anything runs. The outcome is read from the folder Hermes removed; a failure shows Hermes' own words."""
+        name, confirm = p.get("bot"), p.get("confirm")
+        if not isinstance(name, str) or not PROFILE_ID.fullmatch(name):
+            raise BridgeError("bad_request", "bot must be a profile id Hermes accepts")
+        bot = self._bot(name)
+        if bot["is_default"] or name in PROFILE_RESERVED:
+            raise BridgeError("bad_request", f"{name} is Hermes' main profile; omher never deletes it.")
+        if not isinstance(confirm, str) or confirm != name:
+            raise BridgeError("bad_request", "Type the bot's name exactly to delete it.")
+        if name in self._deleting:
+            raise BridgeError("busy", f"{bot['display_name']} is already being deleted")
+        if await asyncio.to_thread(_hermes_gateway_pid, bot["path"]) is not None:
+            raise BridgeError("gateway_running", f"{bot['display_name']}'s own gateway is running. Stop it first "
+                              f"with `hermes -p {name} gateway stop`, then delete it.")
+        conn = self.conns.get(name)
+        if conn is not None and (conn.in_turn or any(f.in_turn for f in conn.folders.values())):
+            raise BridgeError("busy", f"{bot['display_name']} is working on something. Stop it first, then delete it.")
+        hermes = hermes_path()
+        if not hermes:
+            return {"outcome": "failed", "reason": "no_hermes", "line": "Hermes is not on this computer."}
+        self._deleting.add(name)
+        try:
+            code, output = await asyncio.to_thread(run_hermes_profile_delete, hermes, name, self.home, PROFILE_DELETE_TIMEOUT)
+        finally:
+            self._deleting.discard(name)
+        if await asyncio.to_thread(profile_deleted, self.home, name, code, output):
+            conn = self.conns.pop(name, None)
+            if conn is not None:
+                await self._drop(conn, emit=False)
+            self._recovering.discard(name)
+            await self.emit("bots.update", name)
+            return {"outcome": "ok", "bot": name}
+        said = hermes_said(output)
+        if code is None:
+            return {"outcome": "failed", "reason": "stopped", "line": said or "Hermes did not finish within 60 seconds."}
+        return {"outcome": "failed", "reason": "hermes" if said else "exit", "code": code,
+                "line": said or f"Hermes exited with code {code}."}
 
     async def op_tasks_linear(self, p) -> dict:
         """Tasks › Linear: whether the bot has a Linear MCP server in its config (rule 33). Hermes' gateway offers no

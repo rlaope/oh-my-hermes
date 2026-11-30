@@ -25,6 +25,7 @@ const HERE: Key = "remote.notHere";
 const SCREEN: Key = "cu.offRemote";
 const VOICE: Key = "voice.offRemote";
 const BACKUP: Key = "backup.offRemote";
+const DELETE: Key = "del.offRemote";
 
 /** The audit: each op, the field that could carry this computer, and whether it goes to a server. */
 export const REMOTE_OPS: Record<PageOp, OpRule> = {
@@ -90,6 +91,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "bots.platforms": ok("no path; fresh flag only"),
   "bots.templates": ok("no fields"),
   "bots.create": ok("a name the person typed"),
+  "bots.delete": { send: "never", key: DELETE, why: "a bot is deleted on the computer it runs on (rule 75)" },
   "skills.list": ok("bot name only"),
   "commands.list": ok("bot name only"),
   "links.places": ok("bot name only"),

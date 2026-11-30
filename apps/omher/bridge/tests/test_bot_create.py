@@ -71,6 +71,35 @@ class Argv(unittest.TestCase):
         else:
             self.assertIs(seen["start_new_session"], True)
 
+    def test_the_role_line_and_separate_logins_are_the_only_optional_flags(self):
+        base = ["/h/hermes", "-p", "default", "profile", "create", "pr-bot", "--no-alias"]
+        self.assertEqual(ob.profile_create_argv("/h/hermes", "pr-bot", None, False), base)
+        self.assertEqual(ob.profile_create_argv("/h/hermes", "pr-bot", None, True), base + ["--isolated-auth"])
+        self.assertEqual(ob.profile_create_argv("/h/hermes", "pr-bot", "Reviews PRs", False),
+                         base + ["--description", "Reviews PRs"])
+        self.assertEqual(ob.profile_create_argv("/h/hermes", "pr-bot", "Reviews `PRs` --fast; $(id)", True),
+                         base + ["--isolated-auth", "--description", "Reviews `PRs` --fast; $(id)"])
+        # a role that is only spaces is no role; the trimmed line is what Hermes gets
+        self.assertIsNone(ob.profile_description("   "))
+        self.assertEqual(ob.profile_description("  Triage mail  "), "Triage mail")
+        self.assertEqual(ob.profile_description("x" * 200), "x" * 200)
+        for flag in ("--clone", "--clone-all", "--clone-from", "--clone-channels", "--no-skills", "--yes"):
+            for argv in (ob.profile_create_argv("/h/hermes", "pr-bot", "a", True), base):
+                self.assertNotIn(flag, argv)
+
+    def test_a_role_line_that_could_be_a_flag_or_a_second_line_is_refused(self):
+        for bad in ("-x", "--clone-channels", " --clone-all", "a\nb", "a\rb", "a\x00b", "tab\there", "a\u2028b", "x" * 201, 7, ["a"]):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                ob.profile_description(bad)
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                ob.profile_create_argv("/h/hermes", "pr-bot", bad)
+        # the argv takes only an already-checked line: untrimmed text is refused, not trimmed silently
+        with self.assertRaises(ValueError):
+            ob.profile_create_argv("/h/hermes", "pr-bot", " padded ")
+        for bad in (1, "yes", None):
+            with self.assertRaises(ValueError, msg=repr(bad)):
+                ob.profile_create_argv("/h/hermes", "pr-bot", None, bad)
+
     def test_a_bad_name_never_reaches_the_runner(self):
         with mock.patch.object(ob.subprocess, "Popen", side_effect=AssertionError("ran")):
             with self.assertRaises(ValueError):
@@ -87,9 +116,12 @@ class Create(unittest.TestCase):
         self.runs: list[tuple] = []
         self.effect = self.make
 
-        def fake(hermes, name, home, timeout):
+        def fake(hermes, name, home, timeout, description=None, isolated_auth=False):
             self.runs.append((hermes, name, Path(home), timeout))
+            self.flags.append((description, isolated_auth))
             return self.effect(name)
+
+        self.flags: list[tuple] = []
 
         self._run = mock.patch.object(ob, "run_hermes_profile_create", fake)
         self._path = mock.patch.object(ob, "hermes_path", lambda *a, **k: "/stub/hermes")
@@ -118,7 +150,21 @@ class Create(unittest.TestCase):
     def test_create_runs_the_one_argv_and_reads_the_folder_back(self):
         self.assertEqual(self.op(name="pr-bot"), {"outcome": "ok", "bot": "pr-bot", "notes": [], "incomplete": False})
         self.assertEqual(self.runs, [("/stub/hermes", "pr-bot", self.home, ob.PROFILE_CREATE_TIMEOUT)])
+        self.assertEqual(self.flags, [(None, False)])
         self.assertIn("pr-bot", [b["name"] for b in ob.discover_bots(self.home)])
+
+    def test_the_role_line_and_logins_choice_reach_the_runner_checked(self):
+        self.assertEqual(self.op(name="pr-bot", description="  Reviews PRs  ", isolated_auth=True)["outcome"], "ok")
+        self.assertEqual(self.flags, [("Reviews PRs", True)])
+        self.assertEqual(self.op(name="mail-bot", description="", isolated_auth=False)["outcome"], "ok")
+        self.assertEqual(self.flags[-1], (None, False))
+
+    def test_a_refused_role_line_or_logins_choice_runs_nothing(self):
+        for p in ({"description": "-x"}, {"description": "a\nb"}, {"description": "x" * 201}, {"description": 3},
+                  {"isolated_auth": "yes"}, {"isolated_auth": 1}, {"isolated_auth": None}):
+            self.refused("bad_request", name="pr-bot", **p)
+        self.assertEqual(self.runs, [])
+        self.assertFalse((self.home / "profiles" / "pr-bot").exists())
 
     def test_hermes_warnings_on_a_finished_create_are_shown_and_a_failed_setup_holds_the_template(self):
         def warned(name, lines):

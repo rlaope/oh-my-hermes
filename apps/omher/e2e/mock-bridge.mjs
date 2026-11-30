@@ -70,7 +70,8 @@
 // mock.peerPlatforms {available?, why?, bots?} (what every attached computer's own bridge answered, under `peers`, as
 // the bridge's rule 45 read gives it already checked; by default each lists its bots with no platform),
 // Add bot › New bot (rule 44): bots.templates answers OMH's catalog (TEMPLATE_SEED) or `missing`/`unavailable`
-// (mock.templates {omh}); bots.create {name} checks Hermes' name rule and the bots here as the bridge does, then makes
+// (mock.templates {omh}); bots.create {name, description?, isolated_auth?} checks Hermes' name rule and the bots here,
+// and the role line and login choice, as the bridge does, then makes
 // the bot as `hermes profile create` would (no oh-my-hermes skills yet: mock.skills adds `omh-bot-template`), or fails
 // with Hermes' text once (mock.createNext {line}), or answers that the create could not be confirmed
 // (mock.createNext {line, unconfirmed: true}), or finishes with a failed setup step (mock.createNext {line, incomplete:
@@ -780,6 +781,8 @@ const COMPUTER_READY = () => ({
 // Add bot › New bot (rule 44): what `omh --hermes-home <root> profile bot-templates --json` answers, and the next create's failure line.
 let templatesOmh = "ok";
 let createNext = null;
+let deleteNext = null; // bots.delete: Hermes' words for the next run's failure
+let deleteGateway = new Set(); // bots whose own gateway runs (bots.delete refuses them)
 const TEMPLATE_SEED = [
   { id: "pr-review", title: "PR reviewer", summary: "Reviews pull requests bug first and watches a PR until its checks settle.",
     skills: ["code-review", "github-event-ops"], schedules: [{ name: "pr-review-review-queue", title: "Weekday review queue" }],
@@ -1014,6 +1017,8 @@ function reset() {
     default: structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")), "omh-tui": structuredClone(PLUGIN_SEED.filter((x) => x.source === "bundled")) };
   inspected = new Map(); // `<bot>:<catalog name>` -> the sha plugins.inspect handed out
   offlineWrites = new Set();
+  deleteNext = null;
+  deleteGateway = new Set();
   restartNext = new Map();
   threadCreateRule = null;
   for (const h of restartTimers) clearTimeout(h);
@@ -1840,7 +1845,29 @@ const OPS = {
       last_active: Object.keys(i.places).length ? now() - 20 : null,
       skills: i.skills,
       routines: (ROUTINE_SEED[b.name] ?? []).length,
+      // rule 75's dialog: every session in state.db; the role line is profile.yaml's description
+      sessions: Object.values(i.places).reduce((a, n) => a + n, 0) + (i.local ?? 0),
+      description: b.description ?? "",
     };
+  },
+  // Delete bot (rule 75): only the exact typed name, never default, a peer bot or a bot whose own gateway runs
+  // (mock.deleteGateway {bot}); mock.deleteNext {line} makes the next run fail with Hermes' words
+  "bots.delete": (p) => {
+    if (typeof p.bot === "string" && p.bot.includes(":")) throw new OpError("remote_bot", "omher deletes a bot only on the computer it runs on.");
+    if (typeof p.bot !== "string" || !PROFILE_NAME.test(p.bot)) throw new OpError("bad_request", "bot must be a profile id Hermes accepts");
+    const b = bots[p.bot];
+    if (!b) throw new OpError("unknown_bot", `no bot named ${p.bot}`);
+    if (b.is_default || PROFILE_RESERVED.has(b.name)) throw new OpError("bad_request", `${b.name} is Hermes' main profile; omher never deletes it.`);
+    if (p.confirm !== b.name) throw new OpError("bad_request", "Type the bot's name exactly to delete it.");
+    if (deleteGateway.has(b.name)) throw new OpError("gateway_running", `${b.display_name}'s own gateway is running. Stop it first with \`hermes -p ${b.name} gateway stop\`, then delete it.`);
+    if (turns[b.name]) throw new OpError("busy", `${b.display_name} is working on something. Stop it first, then delete it.`);
+    const next = deleteNext;
+    deleteNext = null;
+    if (next) return { outcome: "failed", reason: "hermes", code: 1, line: next };
+    delete bots[b.name];
+    delete history[b.name];
+    broadcast({ event: "bots.update", bot: b.name });
+    return { outcome: "ok", bot: b.name };
   },
   "bots.platforms": () => ({
     ...structuredClone(platformsRead),
@@ -1868,12 +1895,21 @@ const OPS = {
     if (PROFILE_RESERVED.has(name)) throw new OpError("bad_request", `${name} is a name Hermes keeps for itself.`);
     if (name === "omh-tui") throw new OpError("bad_request", `${name} is oh-my-hermes' own TUI profile.`);
     if (bots[name]) throw new OpError("exists", `A folder named ${name} is already under Hermes' profiles.`);
+    // the role line and the login choice, checked as the bridge's profile_description does
+    const d = p.description;
+    if (d !== undefined && d !== null && typeof d !== "string") throw new OpError("bad_request", "description must be text");
+    if (typeof d === "string" && /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(d))
+      throw new OpError("bad_request", "description must be one line with no control characters");
+    const line = typeof d === "string" ? d.trim() : "";
+    if (line.length > 200) throw new OpError("bad_request", `description is too long (${line.length} characters, max 200)`);
+    if (line.startsWith("-")) throw new OpError("bad_request", "description cannot start with '-'");
+    if (p.isolated_auth !== undefined && typeof p.isolated_auth !== "boolean") throw new OpError("bad_request", "isolated_auth must be true or false");
     const next = createNext;
     createNext = null;
     if (next?.unconfirmed) return { outcome: "unconfirmed", reason: "left", leftovers: [`profiles/${name}`], said: "", line: next.line };
     if (next && !next.incomplete) return { outcome: "failed", reason: "hermes", line: next.line };
     bots[name] = { name, display_name: name.charAt(0).toUpperCase() + name.slice(1), is_default: false, model: "Haiku 5",
-      provider: "claude-proxy", description: "", status: "online", running: false, reasoning: "low" };
+      provider: "claude-proxy", description: line, status: "online", running: false, reasoning: "low" };
     models[name] = { model: "Haiku 5", provider: "claude-proxy", reasoning: "low" };
     history[name] = [];
     return next ? { outcome: "ok", bot: name, notes: [next.line], incomplete: true } : { outcome: "ok", bot: name, notes: [], incomplete: false };
@@ -2289,6 +2325,15 @@ const OPS = {
   },
   "mock.templates": (p) => {
     templatesOmh = needStr(p, "omh");
+    return {};
+  },
+  "mock.deleteNext": (p) => {
+    deleteNext = needStr(p, "line");
+    return {};
+  },
+  "mock.deleteGateway": (p) => {
+    if (p.on === false) deleteGateway.delete(needStr(p, "bot"));
+    else deleteGateway.add(needStr(p, "bot"));
     return {};
   },
   "mock.createNext": (p) => {
@@ -2717,11 +2762,13 @@ const OPS = {
   // a bot whose main chat has no messages yet (first run)
   // termui: `n` extra local bots (bot01…), each with a short main chat, for the many-rows sidebar scroll test
   "mock.manyBots": (p) => {
-    const n = Math.max(0, Math.min(40, Number(p.n) || 0));
+    // `names`: these profile names instead of bot01..botNN (a real machine's scratch profiles: `h2h5-glm-omn`, ...)
+    const given = Array.isArray(p.names) ? p.names.filter((x) => typeof x === "string" && PROFILE_NAME.test(x)).slice(0, 40) : null;
+    const n = given ? given.length : Math.max(0, Math.min(40, Number(p.n) || 0));
     const names = [];
     for (let i = 1; i <= n; i++) {
-      const name = `bot${String(i).padStart(2, "0")}`;
-      bots[name] = { ...BOT_SEED[1], name, display_name: `Bot ${String(i).padStart(2, "0")}`, running: false };
+      const name = given ? given[i - 1] : `bot${String(i).padStart(2, "0")}`;
+      bots[name] = { ...BOT_SEED[1], name, display_name: given ? name : `Bot ${String(i).padStart(2, "0")}`, running: false };
       models[name] = { model: BOT_SEED[1].model, provider: BOT_SEED[1].provider, reasoning: "medium" };
       history[name] = [{ id: `seed-${name}-0`, role: "assistant", text: `Bot ${i} is ready.`, ts: now() - i * 60 }];
       names.push(name);

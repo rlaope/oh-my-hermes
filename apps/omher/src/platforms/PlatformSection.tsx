@@ -6,13 +6,46 @@
 // says it cannot tell.
 import type { Bot, PlatformState, PlatformsRead } from "../lib/protocol";
 import { useStore } from "../state/store";
-import { t, type Key } from "../i18n";
+import { t, tx, type Key } from "../i18n";
 import { Spinner } from "../ui";
 import { openExternal } from "../lib/openExternal";
 import { CopyButton } from "../chat/parts/Copy";
 import { useNow } from "../elsewhere/useNow";
 import { DISCORD_PORTAL, NOT_CONNECTED, PLATFORMS_POLL_MS, botRead, fixSteps, platformName, rowDown, rowWords, statusWords, whenText, whyWords, type FixStep, type PeerWhy } from "./platforms";
 import "./platforms.css";
+import { useState } from "react";
+import { openGatewaySetup } from "../addbot/connectHost";
+import { gatewaySetupCmd } from "../addbot/templates";
+import "../bots/bots.css";
+
+/** The messengers New bot offers; each one this bot has no row for gets Connect (plan B3). */
+const CONNECTABLE = ["slack", "discord", "telegram"] as const;
+
+/** Connect: the person's own terminal runs Hermes' `hermes -p <bot> gateway setup` (rules 23 and 44, the same opener
+ *  as New bot's); Hermes asks there which platform and for its token. omher sees no token and runs nothing else; with
+ *  no terminal to open, the page shows the command. Only for a bot on this computer. */
+export function ConnectRow({ bot, have }: { bot: string; have: readonly string[] }) {
+  const [shown, setShown] = useState(false);
+  const [opened, setOpened] = useState(false);
+  const missing = CONNECTABLE.filter((p) => !have.includes(p));
+  if (!missing.length) return null;
+  const open = async () => {
+    const ok = await openGatewaySetup(bot);
+    setOpened(ok);
+    setShown(!ok);
+  };
+  return (
+    <div className="pf-add" data-testid="pf-connect">
+      {missing.map((p) => (
+        <button key={p} type="button" className="st-btn" data-testid={`pf-connect-${p}`} onClick={() => void open()}>
+          {t("pf.connect", { place: platformName(p) })}
+        </button>
+      ))}
+      {opened && <span data-testid="pf-connect-opened">{t("pf.connectOpened")}</span>}
+      {shown && <span data-testid="pf-connect-run">{tx("pf.connectRun", { cmd: <code>{gatewaySetupCmd(bot)}</code> })}</span>}
+    </div>
+  );
+}
 
 /** The sidebar row's platforms from what OMH last said, judged against the clock: it re-renders every
  *  PLATFORMS_POLL_MS, so a reconnect crosses ROW_RECONNECT_MS onto the row with no new answer. */
@@ -89,6 +122,7 @@ export function PlatformsBody({ bot, read }: { bot: Bot; read: PlatformsRead | n
             ))}
           </ul>
         )}
+        {r.available && !blind && !there && !bot.host && <ConnectRow bot={bot.name} have={rows.map((p) => p.platform)} />}
         {r.available && <p className="bp-note pf-source">{there ? t("pf.sourcePeer", { label }) : t("pf.source")}</p>}
       </div>
     </>

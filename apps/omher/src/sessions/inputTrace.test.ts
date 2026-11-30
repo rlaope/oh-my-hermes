@@ -281,7 +281,6 @@ const EXPECTED_WRITES: Record<string, number> = {
   // the TERMINALS status files bots read (rule 34), not a terminal's input: the interface, two hosts, the call
   "sessions/termShare.ts": 4,
   // localStorage helpers named `write`
-  "addbot/pending.ts": 3,
   "lib/power.ts": 4,
   "onboarding/omhPrompt.ts": 3,
   "sidebar/updateFlow.ts": 6,

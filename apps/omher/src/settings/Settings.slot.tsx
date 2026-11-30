@@ -455,6 +455,9 @@ function BotsPage() {
             {working > 0 && t("set.botsWorking", { n: working })}
           </span>
         </div>
+        <button type="button" className="st-btn bots-new" data-testid="bots-new" onClick={() => window.dispatchEvent(new Event("omher:new-bot"))}>
+          {t("set.newBot")}
+        </button>
         <input
           type="search"
           className="bots-q"
