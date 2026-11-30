@@ -2101,6 +2101,7 @@ export const zh: Record<Key, string> = {
   "thread.routeSent": "已发到 {title}",
   "thread.routeKept": "已留在这里",
   "thread.routeYours": "你的消息",
+  "thread.routeOpenFailed": "无法打开该线程,未发送 · {error}。再按一次即可重试。",
   "harness.working": "正在工作：{who}",
   "harness.trail": "当前位置",
   "harness.openChat": "以聊天打开",

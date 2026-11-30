@@ -310,7 +310,8 @@ export type SystemItem = { kind: "system"; id: string; ts: number; text: string 
 /** "→ thread: <title>" under a main-chat answer: the bot opened `thread` (or the person sent a message there). */
 export type ThreadLinkItem = { kind: "threadLink"; id: string; ts: number; bot: string; thread: string; title: string };
 /** "Send this to <title>?" under a main-chat answer whose bot thought the person's message belongs in `thread`.
- *  `text` is that message; nothing is sent until Send there. `done`: what the person chose. */
+ *  `text` is that message; nothing is sent until Send there. `done`: what the person chose. `error`: the send was
+ *  refused; `openError`: the thread could not be opened first, so nothing was sent (Send there tries again). */
 export type ThreadRouteItem = {
   kind: "threadRoute";
   id: string;
@@ -321,6 +322,7 @@ export type ThreadRouteItem = {
   text: string;
   done?: "sent" | "kept";
   error?: string;
+  openError?: string;
 };
 /** A bot's message to a teammate (`message_agent`, BOUNDARY rule 59), as a card under its step: whom to (`target` as
  *  the bot wrote it, `targetBot` the profile when it is one of this computer's bots), what it says and what it expects
@@ -1309,7 +1311,7 @@ export type Action =
   /** A link line or a route card under the main-chat answer `message` of `bot` (once per id). */
   | { type: "thread.note"; bot: string; message: string; item: ThreadLinkItem | ThreadRouteItem }
   /** The person answered a route card. */
-  | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string };
+  | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string; openError?: string };
 
 // ---- chats that are not a bot's main chat ------------------------------------------------------
 //
@@ -1842,7 +1844,7 @@ export function reduce(state: AppState, a: Action): AppState {
       return touchChat(state, a.bot, (c) =>
         withItems(
           c,
-          c.items.map((i) => (i.kind === "threadRoute" && i.id === a.id ? { ...i, done: a.done, error: a.error } : i)),
+          c.items.map((i) => (i.kind === "threadRoute" && i.id === a.id ? { ...i, done: a.done, error: a.error, openError: a.openError } : i)),
         ),
       );
     case "thread.gone": {
@@ -3210,6 +3212,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       return null;
     }
   };
+  // a route card's Send there in flight, per card (`<bot>:<card id>`): a second press while it opens or sends does nothing
+  const routing = new Set<string>();
   // a thread create out per bot (see newThread)
   const newThreads = new Map<string, Promise<string | null>>();
   // A thread action that failed says so where the person acted: the open chat of that bot (its main chat or the open
@@ -3880,16 +3884,31 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const card = state.chats[bot]?.items.find((i): i is ThreadRouteItem => i.kind === "threadRoute" && i.id === id);
       if (!card || card.done) return;
       if (choice === "keep") return dispatch({ type: "thread.routed", bot, id, done: "kept" });
-      const key = threadRoute(bot, card.thread);
-      const local = `local-${++localSeq}`;
+      const once = `${bot}:${id}`;
+      if (routing.has(once)) return;
+      routing.add(once);
       try {
-        await bridge.request("chat.send", { bot, session: card.thread, text: card.text });
-      } catch (e) {
-        return dispatch({ type: "thread.routed", bot, id, error: errText(e) });
+        const key = threadRoute(bot, card.thread);
+        // the bridge sends only to a thread connected in this run: one only listed in the sidebar (never opened since
+        // omher started) is opened first, as a click on its row opens it (#3280). No open, no send.
+        let c = state.chats[key];
+        if (!c?.loaded || c.openError) {
+          await openOnce(bot, card.thread);
+          c = state.chats[key];
+          if (!c?.loaded || c.openError) return dispatch({ type: "thread.routed", bot, id, openError: c?.openError || READ_LOST });
+        }
+        const local = `local-${++localSeq}`;
+        try {
+          await bridge.request("chat.send", { bot, session: card.thread, text: card.text });
+        } catch (e) {
+          return dispatch({ type: "thread.routed", bot, id, error: errText(e) });
+        }
+        dispatch({ type: "local.user", bot: key, id: local, text: card.text, now: now() });
+        dispatch({ type: "thread.routed", bot, id, done: "sent" });
+        dispatch({ type: "thread.note", bot, message: id, item: { kind: "threadLink", id: `${id}-link`, ts: now() / 1000, bot, thread: card.thread, title: card.title } });
+      } finally {
+        routing.delete(once);
       }
-      dispatch({ type: "local.user", bot: key, id: local, text: card.text, now: now() });
-      dispatch({ type: "thread.routed", bot, id, done: "sent" });
-      dispatch({ type: "thread.note", bot, message: id, item: { kind: "threadLink", id: `${id}-link`, ts: now() / 1000, bot, thread: card.thread, title: card.title } });
     },
   };
 

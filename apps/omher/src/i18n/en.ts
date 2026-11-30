@@ -2104,6 +2104,7 @@ export const en = {
   "thread.routeSent": "Sent to {title}",
   "thread.routeKept": "Kept here",
   "thread.routeYours": "Your message",
+  "thread.routeOpenFailed": "Could not open the thread, so nothing was sent · {error}. Press Send there to try again.",
   "harness.working": "Working: {who}",
   "harness.trail": "Where you are",
   "harness.openChat": "Open as chat",
