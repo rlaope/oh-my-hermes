@@ -26,6 +26,8 @@ import { koText } from "./textLang";
 export const Bubble = memo(function Bubble({
   item,
   streaming,
+  progress,
+  passive = progress,
   bot,
   face,
   faceEl,
@@ -45,6 +47,10 @@ export const Bubble = memo(function Bubble({
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">;
   streaming?: boolean;
+  /** A public progress note, without the actions of a completed reply. */
+  progress?: boolean;
+  /** Interim text does not activate final reply actions, even if Hermes settles it without a final body. */
+  passive?: boolean;
   /** The bot whose face sits beside its bubble; `face` false keeps the indent without repeating it. */
   bot?: string;
   face?: boolean;
@@ -185,9 +191,9 @@ export const Bubble = memo(function Bubble({
       </div>
     );
   }
-  const { text, paths } = splitMedia(item.text);
+  const { text, paths } = passive ? { text: item.text, paths: [] } : splitMedia(item.text);
   // a draft block shows only as its chip under the reply (where the chip can show); the chips still read `text`
-  const shown = bot ? draftless(text, bot, !!streaming) : text;
+  const shown = bot ? draftless(text, bot, !!streaming || !!passive) : text;
   const faceNode =
     bot &&
     (faceEl ? (
@@ -196,7 +202,7 @@ export const Bubble = memo(function Bubble({
       <Avatar bot={bot} size={28} className={`msg-face${face === false ? " blank" : ""}`} />
     ));
   const body = (
-    <div className={`msg a${streaming ? " streaming" : ""}${bot ? " face" : ""}`} data-testid={streaming ? "bubble-streaming" : "bubble-bot"}>
+    <div className={`msg a${streaming ? " streaming" : ""}${bot ? " face" : ""}`} data-testid={progress ? "bubble-progress" : streaming ? "bubble-streaming" : "bubble-bot"}>
       {bot && live && face !== false ? (
         <LiveRing on size={28} gap={3} testId="face-ring" seed={bot}>
           {faceNode}
@@ -208,13 +214,13 @@ export const Bubble = memo(function Bubble({
           was only a draft block shows its chip alone */}
       <div className="msg-col">
         {(shown || streaming || (paths.length === 0 && shown === text)) && (
-          <AnswerText text={shown} streaming={!!streaming} speak={streaming ? undefined : speak} />
+          <AnswerText text={shown} streaming={!!streaming} allowImages={!passive} speak={streaming || passive ? undefined : speak} />
         )}
         {bot && !streaming && paths.length > 0 && <MediaList bot={bot} paths={paths} />}
         {/* an `omher-peer` draft in a finished reply: its Connect over SSH chip (a bot's main chat only) */}
-        {bot && !streaming && <PeerChips chatKey={bot} text={text} />}
+        {bot && !streaming && !passive && <PeerChips chatKey={bot} text={text} />}
         {/* an `omher-agent` draft in a finished reply: its Add agent chip (main and folder chats only; `bot` is the chat) */}
-        {bot && !streaming && <AgentChips chatKey={bot} text={text} />}
+        {bot && !streaming && !passive && <AgentChips chatKey={bot} text={text} />}
       </div>
     </div>
   );
@@ -245,12 +251,12 @@ export const Bubble = memo(function Bubble({
 
 /** An answer's text in its bubble, with its quiet copy control and, in a bot's main chat or thread (`speak`), its read
  *  aloud control (BOUNDARY rule 54), whose notice and state go under the bubble. */
-function AnswerText({ text, streaming, speak }: { text: string; streaming: boolean; speak?: Bot }) {
+function AnswerText({ text, streaming, allowImages, speak }: { text: string; streaming: boolean; allowImages: boolean; speak?: Bot }) {
   const voice = useReadAloud(speak && text.trim() ? speak : undefined, text);
   return (
     <>
       <div className="b md" lang={koText(text)}>
-        <Markdown text={text} />
+        <Markdown text={text} allowImages={allowImages} />
         {/* copy the answer: beside the bubble's last line, on hover; it takes no room */}
         {!streaming && text.trim() && <CopyButton className="msg-copy" text={() => text} testId="copy-answer" />}
         {voice.button}

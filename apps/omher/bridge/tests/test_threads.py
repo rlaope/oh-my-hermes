@@ -140,6 +140,50 @@ class Threads(BridgeCase):
         ok(await s.req("chat.open", bot="kami"))
         return s
 
+    async def test_interim_progress_is_live_and_scoped_to_its_chat(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            tid = ok(await s.req("thread.create", bot="kami", key="progress"))["thread"]
+            c = env.clients["kami"]
+            for sid, session in (("unattached", None), (f"rt-{tid}", tid), (None, None)):
+                scope = {"sid": sid} if sid else {}
+                turn = sid or "main"
+                c.push("message.start", {}, **scope)
+                c.push("message.interim", {"text": "  "}, **scope)
+                c.push("message.interim", {"text": 42}, **scope)
+                c.push("reasoning.delta", {"text": "private reasoning"}, **scope)
+                c.push("message.delta", {"text": "Checking files.\n", "turn_id": turn, "segment": 0}, **scope)
+                c.push("message.interim", {"text": "Checking files.", "already_streamed": True,
+                                           "turn_id": turn, "segment": 0, "reasoning": "another secret"}, **scope)
+                c.push("message.interim", {"text": "Running tests.", "already_streamed": False}, **scope)
+                c.push("message.complete", {"text": "Tests passed.", "admission_id": f"final-{turn}",
+                                            "response_previewed": True}, **scope)
+            await s.until(lambda ev: any(e["event"] == "turn.end" and "session" not in e for e in ev))
+            self.assertNotIn("secret", str(s.events))
+            self.assertNotIn("private reasoning", str(s.events))
+            for session in (tid, None):
+                ev = [e for e in s.events if e.get("session") == session and e["event"] in
+                      ("turn.start", "delta", "progress", "message", "turn.end")]
+                self.assertEqual([e["event"] for e in ev],
+                                 ["turn.start", "delta", "progress", "progress", "message", "turn.end"])
+                self.assertEqual([e["text"] for e in ev[2:5]], ["Checking files.", "Running tests.", "Tests passed."])
+                self.assertIs(ev[2]["already_streamed"], True)
+                self.assertIs(ev[3]["already_streamed"], False)
+                self.assertEqual(ev[1]["segment_id"], ev[2]["id"])
+                self.assertIs(ev[4]["settles_progress"], True)
+
+    async def test_previewed_null_completion_is_not_the_same_as_silence(self):
+        async with ThreadEnv() as env:
+            s = await self.open(env)
+            c = env.clients["kami"]
+            for text in (None, ""):
+                c.push("message.start")
+                c.push("message.interim", {"text": "A preview.", "already_streamed": False})
+                c.push("message.complete", {"text": text, "status": "complete", "response_previewed": True})
+            await s.until(lambda ev: sum(e["event"] == "turn.end" for e in ev) == 2)
+            final = [e for e in s.events if e["event"] == "message"]
+            self.assertEqual([(e["text"], e["settles_progress"]) for e in final], [("", True)])
+
     async def test_create_list_restart_lists_it_once(self):
         store = HermesStore()
         async with ThreadEnv(store) as env:

@@ -71,7 +71,7 @@ export function prLinksIn(text: string): PrRef[] {
   return out;
 }
 
-type Said = { kind: string; id?: string; text?: string };
+type Said = { kind: string; id?: string; text?: string; previewOnly?: boolean };
 
 const named = new WeakMap<readonly Said[], (PrRef & { at: string })[]>();
 
@@ -84,7 +84,7 @@ export function namedPrs(items: readonly Said[], max = THREAD_PRS_MAX): (PrRef &
   }
   const seen = new Map<string, PrRef & { at: string }>();
   for (const it of items) {
-    if (it.kind !== "assistant" || typeof it.text !== "string" || !it.id) continue;
+    if (it.kind !== "assistant" || it.previewOnly || typeof it.text !== "string" || !it.id) continue;
     for (const ref of prLinksIn(it.text)) {
       const k = prKey(ref);
       seen.delete(k);

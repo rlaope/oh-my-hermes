@@ -7684,8 +7684,8 @@ def unwrap_steer(text: str) -> tuple[str, bool]:
 
 def _turn_answers(rows, running: bool = False) -> set[int]:
     """The index of each turn's answer: its last assistant row with text. Hermes stores the commentary it writes
-    beside its tool calls ("Now I'll run the tests") as assistant rows of their own; the live chat never shows them
-    as bubbles (the activity line stands for that work), so a reopened chat does not either: one bubble per turn.
+    beside its tool calls ("Now I'll run the tests") as assistant rows of their own. A live `message.interim` is
+    separate from these saved answers; reopening a chat does not reconstruct progress notes from those rows.
     A turn still `running` has no answer yet: its rows so far are all commentary."""
     keep: set[int] = set()
     last = None
@@ -9784,22 +9784,34 @@ class Bridge:
                     await out("session.title", title=_one_line(name, CLI_TITLE))
             elif isinstance(title, str) and title.strip() and not title.startswith(FOLDER_CHAT_PREFIX):
                 await out("session.title", title=_one_line(title, CLI_TITLE))
-        elif typ == "message.delta":
+        elif typ in ("message.delta", "message.interim"):
             text = p.get("text")
-            if isinstance(text, str) and text:
-                await self._begin_turn(conn, chat)
+            interim = typ == "message.interim"
+            if interim and chat is None:
+                # an answer Hermes hands over whole mid-turn (already_streamed: its deltas came before) closes the
+                # answer streamed so far for the thread blocks (rule 39), as on main
+                self._split_flush(conn)
+                if isinstance(text, str) and not p.get("already_streamed"):
+                    conn.split_said = text
+                    self._split_flush(conn)
+            if text is None and not interim and chat is None:
+                self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
+                return
+            if not isinstance(text, str) or not (text.strip() if interim else text):
+                return
+            # Newer Hermes identifies the stream segment a commentary event seals. Older versions
+            # still supply the text and whether it was streamed already.
+            turn_id, segment = p.get("turn_id"), p.get("segment")
+            segment_id = (f"progress-{turn_id}-{segment}" if isinstance(turn_id, str) and turn_id
+                          and type(segment) is int and segment >= 0 else None)
+            await self._begin_turn(conn, chat)
+            if interim:
+                await out("progress", id=segment_id or f"progress-{uuid.uuid4().hex}", text=text,
+                          already_streamed=p.get("already_streamed") is True)
+            else:
                 if chat is None:
                     self._split_take(conn, p, text)
-                await out("delta", text=text)
-            elif text is None and chat is None:
-                self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
-        elif typ == "message.interim" and chat is None:
-            # an answer Hermes hands over whole mid-turn (already_streamed: its deltas came before)
-            self._split_flush(conn)
-            text = p.get("text")
-            if isinstance(text, str) and not p.get("already_streamed"):
-                conn.split_said = text
-                self._split_flush(conn)
+                await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
             # Hermes' canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream
             # was the delivery): the final answer is then the one streamed since the last boundary
@@ -9822,9 +9834,14 @@ class Bridge:
             elif chat.kind == "thread" and text.strip():
                 chat.last = [ln for ln in text.strip().splitlines() if ln.strip()][-1]
                 chat.last_at = time.time()
-            if text.strip():
+            settles_progress = (status not in ("interrupted", "error") and
+                                (p.get("response_previewed") is True or p.get("response_reused") is True))
+            # An explicit null can mean the reply was already delivered. An empty string can
+            # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
+            if text.strip() or (settles_progress and "text" in p and raw is None):
                 watch = await self._watch_tag(conn, turn) if chat is None else None
-                await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}))
+                await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
+                          **({"settles_progress": True} if settles_progress else {}))
             if status == "interrupted":
                 await self._end_turn(conn, "interrupted", chat=chat)
             elif status == "error":

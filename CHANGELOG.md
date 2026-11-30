@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a bot's progress notes show while it works.** When Hermes sends public commentary mid-turn ("Now I'll
+  run the tests"), a bot's main chat and its threads show it as a separate live note instead of dropping it; the final
+  reply still arrives on its own, an already-streamed note is not shown twice, and raw reasoning stays hidden. The notes
+  are not rebuilt when a chat is reopened. Thread blocks in such a note still open their threads (BOUNDARY rule 72).
+  (#3295 by @davidrobertson; `apps/omher/bridge/omher_bridge.py`, `src/state/store.ts`)
+
 - **TUI: pause a whole dag-ulw run, and resume it.** Esc stops the parent's turn only, so the children of a run went
   on and there was no way to hold them short of cancelling the run for good. The dag tree's top row is now the run's
   own: `x` twice there pauses the run (interrupts this run's children and no other's, and stops the parent's turn),
