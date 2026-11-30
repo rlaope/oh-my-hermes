@@ -410,6 +410,7 @@ from ..version import __version__
 
 if TYPE_CHECKING:
     from .bot_board import BoardReader, Gateway
+    from .dag_history import DagHistoryReader
     from . import profile_sessions
 
 # While the key decoder holds bytes (a lone ESC, half a sequence, an open paste), the loop reads with this
@@ -2641,6 +2642,8 @@ class App(ModesMixin, AgentViewMixin):
         # and paused while the board is closed, so a read stuck on a stalled file system never adds a thread.
         self.board_reader: BoardReader | None = None
         self.make_board_reader: Callable[..., BoardReader] | None = None  # `bot_board.BoardReader` when None
+        self.dag_history_reader: DagHistoryReader | None = None
+        self.make_dag_history_reader: Callable[..., DagHistoryReader] | None = None
         # What a clarify question shows above it when the model wrote its explanation only as reasoning; a test seam.
         self.read_silent_lead: Callable[[str, str, str], str] = read_silent_lead
         self.redraw_after_pager = False  # a full redraw the main screen is owed once the pager is left
@@ -3193,6 +3196,7 @@ class App(ModesMixin, AgentViewMixin):
         if self.stored_id and self.stored_id not in self.opened_ids:
             self.opened_ids = [*self.opened_ids, self.stored_id][-OPENED_IDS_KEPT:]
         left, self.stored_id = self.stored_id, stored
+        self._stop_dag_history_reader()
         self._record_live(left)
         self._forget_waits()  # the waits and their end line were the session being left
         write_active_session(self.environ.get("HERMES_TUI_ACTIVE_SESSION_FILE", ""), stored)
@@ -3374,6 +3378,7 @@ class App(ModesMixin, AgentViewMixin):
         self._poll_view_when_due()
         self._take_hud()
         self._take_board()
+        self._take_dag_history()
         self._take_profile_sessions()
         self._take_update_check()
         self._take_proofread()
@@ -3498,6 +3503,7 @@ class App(ModesMixin, AgentViewMixin):
             if self.pager is not None:
                 self.pager = None
                 self._stop_board_reader()
+                self._stop_dag_history_reader()
                 self.terminal.write(ALT_SCREEN_OFF + SHOW_CURSOR)
                 self._write_owed_transmits()  # the echo the last take prints may show it
                 if self.redraw_after_pager:  # owed while it showed: what is left is the session as it now stands
@@ -3526,6 +3532,8 @@ class App(ModesMixin, AgentViewMixin):
                     self.git.stop()
                 if self.board_reader is not None:
                     self.board_reader.close()
+                if self.dag_history_reader is not None:
+                    self.dag_history_reader.close()
             finally:
                 try:
                     if self.sid:  # the gateway may outlive the TUI by its close grace, or longer
@@ -9419,23 +9427,77 @@ class App(ModesMixin, AgentViewMixin):
 
     def _dag(self, arg: str) -> None:
         """The session's delegation graph as boxes in the pager (`DagPager`), drawn from the HUD's newest read at
-        every frame; it sends nothing anywhere."""
-        if dag_page_lines(self.hud.payload if self.hud is not None else None, self.size[0], self.theme) is None:
+        every frame or from persisted run history when no live graph is active; it sends nothing anywhere."""
+        from .dag_history import DagHistoryContext, DagHistoryReader, context_valid
+
+        hud_payload = self.hud.payload if self.hud is not None else None
+        has_live = dag_page_lines(hud_payload, self.size[0], self.theme) is not None
+        stored = self.stored_id
+        home = self.environ.get("OMH_HOME") or ""
+        hermes_home = self.environ.get("HERMES_HOME") or ""
+        ctx = DagHistoryContext(omh_home=home, hermes_home=hermes_home, session_id=stored)
+        history_enabled = context_valid(ctx)
+        if not has_live and not history_enabled:
             # /dag has no echo: during a turn this waits under what runs
             self.transcript.add_aside(NoticeBlock("No delegation graph: this session has no recent delegated work."))
             return
         from .dag_evidence import read_handoff
 
-        stored = self.stored_id
-        home = self.environ.get("OMH_HOME")
+        if history_enabled and self.dag_history_reader is None:
+            self.dag_history_reader = (self.make_dag_history_reader or DagHistoryReader)(clock=self.wall_clock)
+        reader = self.dag_history_reader if history_enabled else None
+
+        def _same_session() -> bool:
+            return (
+                bool(stored)
+                and self.stored_id == stored
+                and (self.environ.get("OMH_HOME") or "") == home
+                and (self.environ.get("HERMES_HOME") or "") == hermes_home
+            )
+
+        def _select_pin(pin: Any) -> None:
+            if reader is not None and _same_session():
+                reader.select(ctx, pin=pin)
+
+        def _refresh_history() -> None:
+            if reader is not None and _same_session():
+                reader.refresh()
+
         self._show_pager(DagPager(
-            "delegation graph", payload=lambda: self.hud.payload if self.hud is not None else None,
+            "delegation graph",
+            payload=lambda: self.hud.payload if self.hud is not None else None,
             read_handoff=lambda node: read_handoff(home, stored, node),
-            same_session=lambda: bool(stored) and self.stored_id == stored,
-            read_at=lambda: self.hud.received_at if self.hud is not None else None, depth=self.color_depth,
+            read_handoff_for_pin=lambda node, owner: read_handoff(
+                home, stored, node, owner_session_id=owner, hermes_home=hermes_home or None
+            ),
+            same_session=_same_session,
+            read_at=lambda: self.hud.received_at if self.hud is not None else None,
+            depth=self.color_depth,
             clock=self.wall_clock,  # the HUD poller stamps its reads with the wall clock
             aura=self._aura_phase,
+            history_enabled=history_enabled,
+            on_select_pin=_select_pin if reader is not None else None,
+            on_refresh_history=_refresh_history if reader is not None else None,
         ))
+        if reader is not None:
+            reader.start(ctx, wake=self._wake_loop)
+
+    def _take_dag_history(self) -> None:
+        reader = self.dag_history_reader
+        snapshot = reader.take() if reader is not None else None
+        if snapshot is None:
+            return
+        if isinstance(self.pager, DagPager) and snapshot.context.session_id == self.stored_id:
+            if (
+                snapshot.context.omh_home == (self.environ.get("OMH_HOME") or "")
+                and snapshot.context.hermes_home == (self.environ.get("HERMES_HOME") or "")
+            ):
+                if self.pager.take_history(snapshot):
+                    self.dirty = True
+
+    def _stop_dag_history_reader(self) -> None:
+        if self.dag_history_reader is not None:
+            self.dag_history_reader.stop()
 
     def _bots(self, arg: str) -> None:
         """This machine's Hermes profiles, their gateways and sessions, read-only, in the pager (`BotBoard`).
@@ -9994,6 +10056,7 @@ class App(ModesMixin, AgentViewMixin):
             self.terminal.write(ALT_SCREEN_ON)
         self._drop_selection()  # the main screen comes back with it, and the next frame there paints it off
         self._stop_board_reader()  # a board this replaces reads no more
+        self._stop_dag_history_reader()  # a pager this replaces reads no more
         self.pager = pager
         self.log_agent = ""
         self.composer._drop_pending()
@@ -10003,6 +10066,7 @@ class App(ModesMixin, AgentViewMixin):
         forget_cells()  # what the pager measured for its selection goes with it
         self.log_agent = ""
         self._stop_board_reader()
+        self._stop_dag_history_reader()
         self.terminal.write(ALT_SCREEN_OFF + self._caret_visibility())
         self._write_owed_transmits()
         self.composer._drop_pending()

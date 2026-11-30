@@ -68,6 +68,7 @@ import math
 from pathlib import Path
 import re
 import sqlite3
+import stat
 import time
 from typing import Any, Final
 from urllib.parse import quote
@@ -75,8 +76,11 @@ from urllib.parse import quote
 from .dag_core import layer_of
 from .dag_run import (
     ADDED_ORIGIN_KINDS,
+    BIND_SLACK_SECONDS,
+    CARRIED,
     FINISHED_STATES,
     HANDOFF_NOT_CHECKED,
+    DagRefusal,
     bound_children,
     criteria_count,
     criteria_view,
@@ -84,10 +88,15 @@ from .dag_run import (
     goal_verdict,
     handoff_unchecked,
     node_role,
+    read_run,
+    record_path,
     run_state,
+    session_dir,
     session_runs,
+    valid_id as valid_dag_id,
 )
 from .delegation_ledger import (
+    LEDGER_MAX_AGE_SECONDS,
     child_title,
     ledger_key,
     read_ledger,
@@ -95,7 +104,7 @@ from .delegation_ledger import (
     valid_observed_route,
     with_unjoined_stop,
 )
-from .live_session import conversation_segments
+from .live_session import conversation_root, conversation_segments
 from .subagent_graph import _roster_progress_fields as roster_progress_fields
 
 GRAPH_SCHEMA_VERSION: Final = "delegation_graph/v1"
@@ -895,14 +904,17 @@ def _build(
     connection: sqlite3.Connection | None,
     dag_pick: str = "",
     keep_dag: bool = False,
+    dag_exact: Mapping[str, Any] | None = None,
+    ledgers: Mapping[str, Mapping[str, Any] | None] | None = None,
 ) -> dict[str, Any]:
     if not session_id:
         return inactive_graph("no_session", scope=scope)
-    ledgers = {segment: read_ledger(Path(omh_home), segment) for segment in segments}
+    if ledgers is None:
+        ledgers = {segment: read_ledger(Path(omh_home), segment) for segment in segments}
     teams = [found for found in (_team_record(Path(omh_home), segment) for segment in segments) if found is not None]
     team = max(teams, key=lambda found: found[1]) if teams else None
     children = [child for ledger in ledgers.values() if ledger for child in ledger["children"]]
-    dag = _dag_run(Path(omh_home), session_id, ledgers, dag_pick)
+    dag = dict(dag_exact) if dag_exact is not None else _dag_run(Path(omh_home), session_id, ledgers, dag_pick)
     if dag is not None and dag["picked"]:
         # A run the pane named is drawn alone: no team, no lanes of the run's or outside it; only its own
         # children feed its nodes' facts.
@@ -924,12 +936,23 @@ def _build(
     stops = [stop for ledger in ledgers.values() if ledger for stop in ledger["unjoined_stops"]]
     if stops:
         children = [with_unjoined_stop(child, stops, later.get(child["child_session_id"], ())) for child in children]
+    ledger_pruned = False
     if dag is not None:
         dag_children = ([with_unjoined_stop(child, stops, later.get(child["child_session_id"], ()))
                          for child in dag["children"]] if stops else dag["children"])
         derived = derive(dag["record"], dag_children, now)
-        dag = {"record": dag["record"], "children": dag_children, "derived": derived,
-               "state": run_state(dag["record"], derived)}
+        owner = str(dag.get("owner_session_id") or dag["record"].get("session_id") or "")
+        ledger_pruned = bool(dag.get("ledger_pruned")) or (
+            dag_exact is not None and _is_ledger_pruned(dag["record"], dag_children, ledgers, owner, now)
+        )
+        dag = {
+            "record": dag["record"],
+            "children": dag_children,
+            "derived": derived,
+            "state": _effective_run_state(dag["record"], derived, ledger_pruned),
+            "owner_session_id": owner,
+            "ledger_pruned": ledger_pruned,
+        }
     in_conversation = set(segments)
     root_row = facts["sessions"].get(session_id) or {}
     root = {
@@ -1080,7 +1103,7 @@ def _build(
 
     if dag is not None:
         order = _dag_nodes(dag, nodes, edges, order, facts_for, model_of_node, node_of_subagent, node_of_session,
-                           now)
+                           now, ledger_pruned=ledger_pruned)
 
     def parent_of(child: Mapping[str, Any]) -> str:
         parent_id = node_of_subagent.get(child["parent_subagent_id"], "") if child["parent_subagent_id"] else ""
@@ -1136,10 +1159,11 @@ def _build(
         return inactive_graph("no_delegation", scope=scope)
     dag_open = dag is not None and dag["state"] in DAG_OPEN_STATES
     settled = all(node["state"] in SETTLED_STATES for node in lanes) and not dag_open
-    newest = max([child["started_at"] for child in children]
-                 + [float(child["stop"]["observed_at"]) for child in children if isinstance(child.get("stop"), dict)]
+    newest = max([_valid_timestamp(child.get("started_at")) or 0.0 for child in children]
+                 + [_valid_timestamp(child["stop"].get("observed_at")) or 0.0
+                    for child in children if isinstance(child.get("stop"), dict)]
                  + ([team[1]] if team is not None else [])
-                 + ([float(dag["record"].get("updated_at") or 0.0)] if dag is not None else []))
+                 + ([_valid_timestamp(dag["record"].get("updated_at")) or 0.0] if dag is not None else []))
     if settled and linger is not None and not (keep_dag and dag is not None) and now - newest > linger:
         return inactive_graph("settled", scope=scope)
     if dag is not None:
@@ -1151,7 +1175,7 @@ def _build(
     graph = _finish(name, nodes, edges, scope)
     # The segment that posted last speaks for the conversation; a rotation does not start its posts over.
     graph["chat"] = _chat_record(max((ledger for ledger in ledgers.values() if ledger), default=None,
-                                     key=lambda ledger: ledger["posted"].get("observed_at") or 0.0))
+                                     key=lambda ledger: _valid_timestamp(ledger["posted"].get("observed_at")) or 0.0))
     graph["changed_at"] = newest  # the last start, stop, team-record or dag-record write: when this graph last moved
     if dag is not None:
         # A dag run is not over while a node is out or ready, even when every drawn lane settled. A run that waits
@@ -1162,6 +1186,13 @@ def _build(
             # The person holds the run (`dag_pause`): every view says so, and how they resume it.
             graph["dag_paused"] = True
         graph["dag_topology"] = _dag_topology(dag["record"])
+        graph["owner_session_id"] = str(dag.get("owner_session_id") or dag["record"].get("session_id") or "")
+        graph["dag_run"] = str(dag["record"].get("run") or "")
+        graph["dag_state"] = str(dag["state"])
+        graph["dag_active"] = dag["state"] in DAG_ACTIVE_STATES
+        if dag.get("ledger_pruned"):
+            graph["ledger_pruned"] = True
+            graph["child_telemetry_status"] = LEDGER_PRUNED_STATUS
         if dag["state"] in FINISHED_STATES:
             # A finished run's goal verdict, as `omh_dag` and `omh_run_summary` give it (the same states).
             graph["dag_verdict"] = goal_verdict(dag["record"], dag["derived"])[0]
@@ -1186,6 +1217,12 @@ def _dag_topology(record: Mapping[str, Any]) -> dict[str, Any]:
 
 # A run the person paused is not over either: it waits on them, with its tree in sight (`dag_paused`).
 DAG_OPEN_STATES: Final = frozenset({"running", "paused"})
+DAG_ACTIVE_STATES: Final = DAG_OPEN_STATES | {"needs_repair"}
+DAG_HISTORY_READ_LIMIT: Final = 64
+DAG_HISTORY_SCAN_LIMIT: Final = 512
+DAG_HISTORY_SEGMENT_LIMIT: Final = 64
+DAG_HISTORY_LIMIT: Final = 128
+LEDGER_PRUNED_STATUS: Final = "Unavailable (ledger pruned >24h)"
 # A dag node's derived state (`dag_run.derive`) as a graph state and status word; superseded nodes are not drawn.
 _DAG_VIEW: Final = {
     "accepted": ("done", "accepted"),
@@ -1205,6 +1242,214 @@ _DAG_VIEW: Final = {
     # Settled to wait on a background process or a CI run until its `wake_at` (`dag_run.settle`): not over.
     "parked": ("waiting", "parked"),
 }
+
+
+def _valid_timestamp(value: object) -> float | None:
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        number = float(value)
+        if math.isfinite(number):
+            return number
+    return None
+
+
+def _canonical_omh_home(omh_home: Path) -> str:
+    try:
+        return str(Path(omh_home).expanduser().resolve())
+    except OSError:
+        return str(Path(omh_home))
+
+
+def _valid_dag_id(value: object) -> bool:
+    try:
+        valid_dag_id(value, "invalid_run_id", "invalid")
+    except DagRefusal:
+        return False
+    return True
+
+
+def _attempt_timestamp(node: Mapping[str, Any]) -> float:
+    attempts = node.get("attempts") if isinstance(node.get("attempts"), list) else []
+    last = attempts[-1] if attempts and isinstance(attempts[-1], Mapping) else {}
+    return _valid_timestamp(last.get("settled_at")) or _valid_timestamp(last.get("handed_out_at")) or 0.0
+
+
+def _is_ledger_pruned(
+    record: Mapping[str, Any],
+    dag_children: Sequence[Mapping[str, Any]],
+    ledgers: Mapping[str, Mapping[str, Any] | None],
+    owner_session_id: str,
+    now: float,
+) -> bool:
+    raw_nodes = record.get("nodes")
+    nodes = raw_nodes if isinstance(raw_nodes, (list, tuple)) else ()
+    attempted: list[Mapping[str, Any]] = []
+    for node in nodes:
+        if not isinstance(node, Mapping):
+            continue
+        attempts = node.get("attempts")
+        if not isinstance(attempts, list) or not attempts:
+            continue
+        last = attempts[-1]
+        if isinstance(last, Mapping) and last.get("outcome") == CARRIED:
+            continue
+        attempted.append(node)
+    if not attempted:
+        return False
+    updated_at = _valid_timestamp(record.get("updated_at")) or 0.0
+    bound = bound_children(dag_children, str(record.get("run") or ""))
+    for node in attempted:
+        node_id = str(node.get("id") or "")
+        if not bound.get(node_id):
+            ts = _attempt_timestamp(node) or updated_at
+            if ts > 0.0 and (now - ts) > LEDGER_MAX_AGE_SECONDS:
+                return True
+    return False
+
+
+def _effective_run_state(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], ledger_pruned: bool) -> str:
+    state = run_state(record, derived)
+    if ledger_pruned and state == "running":
+        live = [info for info in derived.values() if info["state"] != "superseded"]
+        if any(info["state"] in ("running", "returned", "ready") for info in live):
+            return state
+        return "unavailable"
+    return state
+
+
+def _history_segments(hermes_home: Path, session_id: str) -> tuple[sqlite3.Connection | None, str, list[str], str]:
+    if not session_id:
+        return None, "", [], "no_session"
+    db = Path(hermes_home) / "state.db"
+    try:
+        st = db.lstat()
+    except FileNotFoundError:
+        return None, session_id, [session_id], ""
+    except OSError as error:
+        return None, "", [], f"unreadable:{type(error).__name__}"
+    if stat.S_ISLNK(st.st_mode):
+        return None, "", [], "unreadable:symlink"
+    if not stat.S_ISREG(st.st_mode):
+        return None, "", [], "unreadable:not_regular_file"
+    connection = None
+    try:
+        connection = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=0.25)
+        root = conversation_root(connection, session_id)
+        others = sorted(conversation_segments(connection, session_id) - {session_id})
+        return connection, root, [session_id, *others], ""
+    except (OSError, sqlite3.Error) as error:
+        if connection is not None:
+            connection.close()
+        return None, "", [], f"unreadable:{type(error).__name__}"
+
+
+def _read_segment_runs(
+    omh_home: Path,
+    segment: str,
+    *,
+    limit: int = DAG_HISTORY_READ_LIMIT,
+    scan_limit: int | None = None,
+) -> tuple[list[tuple[dict[str, Any], Path]], str, bool]:
+    directory = session_dir(omh_home, segment)
+    try:
+        st_dir = directory.lstat()
+    except FileNotFoundError:
+        return [], "", False
+    except OSError as error:
+        return [], f"unreadable:{type(error).__name__}", False
+    if stat.S_ISLNK(st_dir.st_mode):
+        return [], "unreadable:symlink", False
+    if not stat.S_ISDIR(st_dir.st_mode):
+        return [], "unreadable:not_directory", False
+    entries: list[tuple[float, str, Path]] = []
+    unreadable = False
+    truncated = False
+    scanned = 0
+    scan_cap = max(1, DAG_HISTORY_SCAN_LIMIT if scan_limit is None else scan_limit)
+    try:
+        for path in directory.iterdir():
+            if path.suffix != ".json" or path.name.startswith("."):
+                continue
+            scanned += 1
+            if scanned > scan_cap:
+                truncated = True
+                break
+            try:
+                st = path.lstat()
+            except OSError:
+                unreadable = True
+                continue
+            if not stat.S_ISREG(st.st_mode):
+                unreadable = True
+                continue
+            entries.append((st.st_mtime, path.name, path))
+    except OSError as error:
+        return [], f"unreadable:{type(error).__name__}", False
+    entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    cap = max(1, limit)
+    if len(entries) > cap:
+        truncated = True
+    runs: list[tuple[dict[str, Any], Path]] = []
+    for _mtime, _name, path in entries[:cap]:
+        record = read_run(path)
+        if (record is None or str(record.get("session_id") or "") != segment
+                or path.stem != str(record.get("run") or "")):
+            unreadable = True
+            continue
+        runs.append((record, path))
+    if not runs and unreadable:
+        return [], "unreadable:record", truncated
+    return runs, "", truncated
+
+
+def _children_for_run(
+    ledgers: Mapping[str, Mapping[str, Any] | None],
+    record: Mapping[str, Any],
+    owner_session_id: str,
+    duplicate_run_id: bool,
+) -> list[dict[str, Any]]:
+    run_id = str(record.get("run") or "")
+    raw_nodes = record.get("nodes")
+    nodes = raw_nodes if isinstance(raw_nodes, (list, tuple)) else ()
+    nodes_by_id = {
+        str(node["id"]): node for node in nodes
+        if isinstance(node, Mapping) and isinstance(node.get("id"), str)
+    }
+    matched: list[dict[str, Any]] = []
+    for segment, ledger in ledgers.items():
+        if not ledger:
+            continue
+        for child in ledger.get("children") or ():
+            dag_info = child.get("dag")
+            if not (isinstance(dag_info, Mapping) and dag_info.get("run") == run_id
+                    and isinstance(dag_info.get("node"), str)):
+                continue
+            node = nodes_by_id.get(dag_info["node"])
+            if node is None:
+                continue
+            child_parent = str(child.get("parent_session_id") or segment)
+            same_segment = child_parent == owner_session_id
+            if duplicate_run_id and not same_segment:
+                continue
+            raw_attempts = node.get("attempts")
+            attempts = raw_attempts if isinstance(raw_attempts, list) else []
+            attempt_num = dag_info.get("attempt")
+            if isinstance(attempt_num, int) and not isinstance(attempt_num, bool) and attempt_num > 0:
+                matched_attempt = next(
+                    (a for a in attempts if isinstance(a, Mapping) and a.get("n") == attempt_num),
+                    None,
+                )
+                if matched_attempt is None:
+                    continue
+                out = _valid_timestamp(matched_attempt.get("handed_out_at"))
+                started = _valid_timestamp(child.get("started_at"))
+                slack = 0.0 if matched_attempt.get("resume_handle") else BIND_SLACK_SECONDS
+                if out is not None and started is not None and started < out - slack:
+                    continue
+            else:
+                if not same_segment or not attempts:
+                    continue
+            matched.append(child)
+    return matched
 
 
 def dag_graph_name(record: Mapping[str, Any]) -> str:
@@ -1268,6 +1513,219 @@ def _dag_run(
     return {"record": record, "children": children, "picked": named is not None}
 
 
+def list_dag_history(
+    omh_home: Path,
+    hermes_home: Path,
+    session_id: str,
+    *,
+    now: float | None = None,
+    limit: int = DAG_HISTORY_LIMIT,
+    per_segment_limit: int = DAG_HISTORY_READ_LIMIT,
+) -> dict[str, Any]:
+    """Bounded persisted DAG run history across every authenticated segment of ``session_id``'s conversation.
+
+    Sorted active/unsettled runs first, then ``updated_at`` descending. Distinguishes unreadable store errors
+    (``status == "unavailable"``) from genuinely empty history (``status == "ok", runs == []``).
+    """
+    omh_path = Path(omh_home)
+    omh_root = _canonical_omh_home(omh_path)
+    if not session_id:
+        return {
+            "status": "unavailable", "error": "no_session", "omh_home": omh_root,
+            "canonical_root": "", "session_id": "", "runs": [], "truncated": False,
+        }
+    moment = time.time() if now is None else now
+    connection, canonical_root, segments, seg_error = _history_segments(Path(hermes_home), session_id)
+    if seg_error:
+        return {
+            "status": "unavailable", "error": seg_error, "omh_home": omh_root,
+            "canonical_root": "", "session_id": session_id, "runs": [], "truncated": False,
+        }
+    try:
+        seg_truncated = False
+        if len(segments) > DAG_HISTORY_SEGMENT_LIMIT:
+            segments = segments[:DAG_HISTORY_SEGMENT_LIMIT]
+            seg_truncated = True
+        ledgers = {segment: read_ledger(omh_path, segment) for segment in segments}
+        segment_runs: list[tuple[str, dict[str, Any]]] = []
+        run_owners: dict[str, set[str]] = {}
+        segment_errors: list[str] = []
+        for segment in segments:
+            runs, err, sub_truncated = _read_segment_runs(omh_path, segment, limit=per_segment_limit)
+            if sub_truncated:
+                seg_truncated = True
+            if err:
+                segment_errors.append(err)
+            for record, _path in runs:
+                run_id = str(record["run"])
+                run_owners.setdefault(run_id, set()).add(segment)
+                segment_runs.append((segment, record))
+        if not segment_runs and segment_errors:
+            return {
+                "status": "unavailable", "error": segment_errors[0], "omh_home": omh_root,
+                "canonical_root": canonical_root, "session_id": session_id, "runs": [], "truncated": False,
+            }
+        choices: list[dict[str, Any]] = []
+        for owner_session_id, record in segment_runs:
+            run_id = str(record["run"])
+            duplicate = len(run_owners.get(run_id, ())) > 1
+            dag_children = _children_for_run(ledgers, record, owner_session_id, duplicate)
+            derived = derive(record, dag_children, moment)
+            ledger_pruned = _is_ledger_pruned(record, dag_children, ledgers, owner_session_id, moment)
+            state = _effective_run_state(record, derived, ledger_pruned)
+            active = state in DAG_ACTIVE_STATES
+            updated_at = _valid_timestamp(record.get("updated_at")) or 0.0
+            nodes = record.get("nodes")
+            node_count = len(nodes) if isinstance(nodes, (list, tuple)) else 0
+            choices.append({
+                "omh_home": omh_root,
+                "canonical_root": canonical_root,
+                "owner_session_id": owner_session_id,
+                "run": run_id,
+                "name": dag_graph_name(record),
+                "state": state,
+                "active": active,
+                "nodes": node_count,
+                "updated_at": updated_at,
+                "ledger_pruned": ledger_pruned,
+            })
+        choices.sort(key=lambda item: (0 if item["active"] else 1, -item["updated_at"],
+                                      item["owner_session_id"], item["run"]))
+        cap = max(1, limit)
+        truncated = seg_truncated or len(choices) > cap
+        return {
+            "status": "ok",
+            "error": "",
+            "omh_home": omh_root,
+            "canonical_root": canonical_root,
+            "session_id": session_id,
+            "runs": choices[:cap],
+            "truncated": truncated,
+        }
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
+        return {
+            "status": "unavailable", "error": f"unreadable:{type(error).__name__}", "omh_home": omh_root,
+            "canonical_root": canonical_root, "session_id": session_id, "runs": [], "truncated": False,
+        }
+    finally:
+        if connection is not None:
+            connection.close()
+
+
+def build_dag_history_graph(
+    omh_home: Path,
+    hermes_home: Path,
+    session_id: str,
+    *,
+    owner_session_id: str,
+    run_id: str,
+    expected_omh_home: str = "",
+    expected_root: str = "",
+    exact: bool = True,
+    now: float | None = None,
+    root_model: str = "",
+    titles: Callable[[str], str] = child_title,
+    open_layers: Sequence[int] = (),
+    layered: bool = False,
+) -> dict[str, Any]:
+    """Build the delegation graph for a single pinned ``(owner_session_id, run_id)`` without fallback.
+
+    Fail-closed: never falls back to newest or another segment when ``owner_session_id`` is not in the
+    authenticated conversation, ``expected_omh_home`` / ``expected_root`` mismatch, or the pinned record is missing
+    or unreadable.
+    """
+    if not exact:
+        return {**inactive_graph("missing_pinned_run", scope="session"),
+                "missing": True, "unavailable_reason": "exact_required",
+                "owner_session_id": owner_session_id, "dag_run": run_id}
+    omh_path = Path(omh_home)
+    omh_root = _canonical_omh_home(omh_path)
+    if not session_id or not owner_session_id or not run_id or not _valid_dag_id(run_id):
+        return {**inactive_graph("missing_pinned_run", scope="session"),
+                "missing": True, "unavailable_reason": "invalid_identity"}
+    if expected_omh_home and omh_root != expected_omh_home:
+        return {**inactive_graph("identity_mismatch", scope="session"),
+                "missing": True, "unavailable_reason": "omh_home_mismatch"}
+    moment = time.time() if now is None else now
+    connection, canonical_root, segments, seg_error = _history_segments(Path(hermes_home), session_id)
+    if seg_error:
+        return {**inactive_graph(seg_error, scope="session"),
+                "unavailable": True, "unavailable_reason": seg_error}
+    try:
+        if expected_root and canonical_root != expected_root:
+            return {**inactive_graph("identity_mismatch", scope="session"),
+                    "missing": True, "unavailable_reason": "canonical_root_mismatch"}
+        if owner_session_id not in segments:
+            return {**inactive_graph("missing_pinned_run", scope="session"),
+                    "missing": True, "unavailable_reason": "session_not_in_conversation"}
+        owner_dir = session_dir(omh_path, owner_session_id)
+        try:
+            st_dir = owner_dir.lstat()
+        except FileNotFoundError:
+            return {**inactive_graph("missing_pinned_run", scope="session"),
+                    "missing": True, "unavailable_reason": "not_found",
+                    "owner_session_id": owner_session_id, "dag_run": run_id}
+        if stat.S_ISLNK(st_dir.st_mode):
+            return {**inactive_graph("unreadable_pinned_run", scope="session"),
+                    "unavailable": True, "unavailable_reason": "symlink",
+                    "owner_session_id": owner_session_id, "dag_run": run_id}
+        if not stat.S_ISDIR(st_dir.st_mode):
+            return {**inactive_graph("unreadable_pinned_run", scope="session"),
+                    "unavailable": True, "unavailable_reason": "not_directory",
+                    "owner_session_id": owner_session_id, "dag_run": run_id}
+        path = record_path(omh_path, owner_session_id, run_id)
+        try:
+            st_path = path.lstat()
+        except FileNotFoundError:
+            return {**inactive_graph("missing_pinned_run", scope="session"),
+                    "missing": True, "unavailable_reason": "not_found",
+                    "owner_session_id": owner_session_id, "dag_run": run_id}
+        if stat.S_ISLNK(st_path.st_mode):
+            return {**inactive_graph("unreadable_pinned_run", scope="session"),
+                    "unavailable": True, "unavailable_reason": "symlink",
+                    "owner_session_id": owner_session_id, "dag_run": run_id}
+        if not stat.S_ISREG(st_path.st_mode):
+            return {**inactive_graph("unreadable_pinned_run", scope="session"),
+                    "unavailable": True, "unavailable_reason": "not_regular_file",
+                    "owner_session_id": owner_session_id, "dag_run": run_id}
+        record = read_run(path)
+        if (record is None or str(record.get("session_id") or "") != owner_session_id
+                or str(record.get("run") or "") != run_id):
+            return {**inactive_graph("unreadable_pinned_run", scope="session"),
+                    "unavailable": True, "unavailable_reason": "unreadable_record",
+                    "owner_session_id": owner_session_id, "dag_run": run_id}
+        ledgers = {segment: read_ledger(omh_path, segment) for segment in segments}
+        duplicate = sum(
+            1 for seg in segments
+            if seg != owner_session_id and record_path(omh_path, seg, run_id).exists()
+        ) > 0
+        dag_children = _children_for_run(ledgers, record, owner_session_id, duplicate)
+        ledger_pruned = _is_ledger_pruned(record, dag_children, ledgers, owner_session_id, moment)
+        graph = _build(
+            omh_path, Path(hermes_home), session_id, moment, root_model, titles, "session",
+            None, segments, connection, keep_dag=True,
+            dag_exact={
+                "record": record,
+                "children": dag_children,
+                "picked": True,
+                "owner_session_id": owner_session_id,
+                "ledger_pruned": ledger_pruned,
+            },
+            ledgers=ledgers,
+        )
+        graph["omh_home"] = omh_root
+        graph["canonical_root"] = canonical_root
+        graph["updated_at"] = _valid_timestamp(record.get("updated_at")) or 0.0
+    except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
+        return {**inactive_graph(f"unreadable:{type(error).__name__}", scope="session"),
+                "unavailable": True, "unavailable_reason": f"unreadable:{type(error).__name__}",
+                "owner_session_id": owner_session_id, "dag_run": run_id}
+    finally:
+        if connection is not None:
+            connection.close()
+    return _layered(graph, open_layers) if layered else _bounded(graph)
+
+
 def dag_run_choices(
     omh_home: Path, hermes_home: Path, session_id: str, *, now: float | None = None
 ) -> list[dict[str, Any]]:
@@ -1310,6 +1768,7 @@ def _dag_nodes(
     dag: Mapping[str, Any], nodes: list[dict[str, Any]], edges: list[dict[str, str]], order: int,
     facts_for: Callable[[Mapping[str, Any], str], dict[str, Any]], model_of_node: dict[str, str],
     node_of_subagent: dict[str, str], node_of_session: dict[str, str], now: float,
+    *, ledger_pruned: bool = False,
 ) -> int:
     """Add a dag run's nodes and its recorded edges; returns the next drawing order.
 
@@ -1340,6 +1799,12 @@ def _dag_nodes(
         unchecked = info["state"] == "accepted" and handoff_unchecked(node)
         if unchecked:
             status = HANDOFF_NOT_CHECKED
+        attempts = node.get("attempts") if isinstance(node.get("attempts"), list) else []
+        last_attempt = attempts[-1] if attempts and isinstance(attempts[-1], Mapping) else {}
+        child = info["child"]
+        pruned_node = ledger_pruned and not isinstance(child, Mapping)
+        if pruned_node and info["state"] in ("handed_out", "returned", "running"):
+            state, status = "unknown", LEDGER_PRUNED_STATUS
         graph_id = dag_node_id(run, node_id)
         origin = str(node.get("origin") or "define")
         # An extend round is its own group: its first nodes hang under the node that found the gap, so its layers
@@ -1352,6 +1817,9 @@ def _dag_nodes(
             "group": group, "waits_on": len(info["waits_on"]) if info["state"] == "waiting" else 0,
             "dag_node": node_id, "dag_origin": origin, "role": node_role(node), "node_index": defined[node_id],
         }
+        if pruned_node and attempts and last_attempt.get("outcome") != CARRIED:
+            entry["ledger_pruned"] = True
+            entry["child_telemetry"] = LEDGER_PRUNED_STATUS
         summary = _prompt_summary(node.get("prompt"))
         if summary:
             entry["summary"] = summary  # the node prompt's first clause, beside a short label in the tree
@@ -1361,7 +1829,6 @@ def _dag_nodes(
         if isinstance(cycle, int) and not isinstance(cycle, bool) and cycle > 0:
             entry["cycle"] = cycle  # a repair node's repair cycle of the node it repairs (`dag_run.repair`)
         order += 1
-        child = info["child"]
         if isinstance(child, Mapping):
             facts = facts_for(child, model_of_node["root"])
             # Once a child exists its category is the recorded route's, shown only where its model matches.
@@ -1370,8 +1837,7 @@ def _dag_nodes(
             entry.update({key: facts[key] for key in ("route_backend", "route_label", "route_origin") if key in facts})
             if facts["category_source"] == "backend_route":
                 # The plan's lane holds where Hermes ran the option this run handed out; any other option is not it.
-                attempts = node.get("attempts") if isinstance(node.get("attempts"), list) else []
-                handed = attempts[-1].get("option", "") if attempts and isinstance(attempts[-1], dict) else ""
+                handed = last_attempt.get("option", "")
                 if handed and handed == facts.get("route_label"):
                     entry.update(category=_text(node.get("category"), 40) or "?", category_source="backend_option")
                 else:
