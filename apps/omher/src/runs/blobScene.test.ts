@@ -3,6 +3,17 @@ import type { RunAttempt, RunNode } from "../lib/runs";
 import {
   actsOf,
   ASSIST_MS,
+  BURST,
+  CHEER_MS,
+  GLANCE_MS,
+  LOOK_SAD_MS,
+  MAX_SPROUTS,
+  SPROUT_AT,
+  SPROUT_POP,
+  settledOf,
+  sproutSize,
+  sproutSlots,
+  sproutX,
   NOTICE_MS,
   RUN_STRIDE,
   AURA_MIN,
@@ -215,13 +226,13 @@ describe("states", () => {
 
   it("a node that finishes blushes and hops, then rests", () => {
     const r = seeded(12);
-    let s = play(null, input([node("a", "running")]), 1500, r);
-    s = step(s, input([node("a", "done", { ended: 5 })]), 16, r);
+    let s = play(null, input([node("a", "running"), node("b", "running")]), 1500, r);
+    s = step(s, input([node("a", "done", { ended: 5 }), node("b", "running")]), 16, r);
     expect(blob(s, "n:a")!.act).toBe("blush");
     let cheeks = 0;
     let lift = 0;
     let hearts = 0;
-    s = play(s, input([node("a", "done", { ended: 5 })]), 3000, r, (x) => {
+    s = play(s, input([node("a", "done", { ended: 5 }), node("b", "running")]), 3000, r, (x) => {
       const p = poseOf(blob(x, "n:a")!);
       cheeks = Math.max(cheeks, p.cheeks);
       lift = Math.max(lift, p.lift);
@@ -325,7 +336,8 @@ describe("no blob lies there for good", () => {
     s = play(s, input([node("a", "failed", { falls: 1 })]), DOWN_MAX + 1500, r);
     const b = blob(s, "n:a")!;
     expect(b.act).toBe("mope");
-    expect(poseOf(b)).toMatchObject({ eyes: "sad", mouth: "frown" });
+    expect(poseOf(b)).toMatchObject({ eyes: "sad" });
+    expect(poseOf(b).sy).toBeLessThan(0.85);
     expect(s.wake).toBeNull();
     // seen failed on first sight (laid out): the same way out
     let t = step(null, input([node("z", "failed", { falls: 1 })], { free: 300 }), 0, r);
@@ -612,5 +624,237 @@ describe("sceneNodes", () => {
     expect(sceneNodes([n([{ n: 1, outcome: "retry" }, { n: 2, outcome: "open" }])])[0]).toMatchObject({ attempts: 2, falls: 1 });
     expect(sceneNodes([n([{ n: 1, outcome: "accepted" }])])[0]).toMatchObject({ attempts: 1, falls: 0 });
     expect(sceneNodes([n([{ n: 1, outcome: "failed" }, { n: 2, outcome: "failed" }])])[0].falls).toBe(2);
+  });
+});
+
+describe("sprouts", () => {
+  const plan = (done: number, total: number) =>
+    Array.from({ length: total }, (_, i) => (i < done ? node(`s${i}`, "done", { ended: i + 1 }) : node(`s${i}`, "waiting")));
+  it("one per done node, from the node data alone: 0, some and all, grown at once on first sight", () => {
+    for (const [done, total] of [
+      [0, 5],
+      [3, 5],
+      [5, 5],
+    ]) {
+      const r = seeded(50);
+      const s = step(null, input(plan(done, total)), 0, r);
+      expect(s.sprouts.length, `${done}/${total}`).toBe(done);
+      for (const sp of s.sprouts) expect(sp.pop).toBe(SPROUT_POP);
+      expect(new Set(s.sprouts.map((sp) => sp.slot)).size).toBe(done);
+      // the same in a still scene
+      expect(step(null, input(plan(done, total), { still: true }), 0, r).sprouts.length).toBe(done);
+    }
+  });
+
+  it("a node seen finishing pops its sprout where its blob is, once the blush has hopped", () => {
+    const r = seeded(51);
+    let s = play(null, input([node("a", "running"), node("b", "running")]), 1500, r);
+    const finished = input([node("a", "done", { ended: 5 }), node("b", "running")]);
+    s = step(s, finished, 16, r);
+    let first = -1;
+    let x = 0;
+    let t = 16;
+    s = play(s, finished, 2500, r, (sc) => {
+      t += 16;
+      const sp = sc.sprouts.find((q) => q.node === "a");
+      if (sp && first < 0) {
+        first = t;
+        expect(sp.pop).toBeLessThan(SPROUT_POP);
+        x = Math.abs(sproutX(sp, sc) - blob(sc, "n:a")!.x);
+      }
+    });
+    expect(first).toBeGreaterThanOrEqual(SPROUT_AT);
+    expect(x).toBeLessThanOrEqual(30);
+    expect(s.sprouts.find((q) => q.node === "a")!.pop).toBe(SPROUT_POP);
+  });
+
+  it("capped by the room's width and MAX_SPROUTS, never shrunk to fit more", () => {
+    const r = seeded(52);
+    const narrow = step(null, input(plan(20, 20), { w: 200 }), 0, r);
+    expect(narrow.sprouts.length).toBe(sproutSlots(200, narrow.scale));
+    expect(narrow.sprouts.length).toBeLessThan(20);
+    const wide = step(null, input(plan(40, 40), { w: 4000 }), 0, r);
+    expect(wide.sprouts.length).toBe(MAX_SPROUTS);
+    // a sprout's size depends on the room only, not on how many there are
+    expect(sproutSize(narrow.scale)).toBe(sproutSize(step(null, input(plan(1, 1), { w: 200 }), 0, r).scale));
+  });
+
+  it("a node that runs again loses its sprout; another plan's nodes clear them", () => {
+    const r = seeded(53);
+    let s = play(null, input(plan(3, 4)), 200, r);
+    expect(s.sprouts.length).toBe(3);
+    s = play(s, input([node("s0", "running", { attempts: 2 }), ...plan(3, 4).slice(1)]), 200, r);
+    expect(s.sprouts.map((sp) => sp.node).sort()).toEqual(["s1", "s2"]);
+    s = play(s, input([node("x", "waiting"), node("y", "running")]), 200, r);
+    expect(s.sprouts).toEqual([]);
+  });
+
+  it("sprouts keep a scene at rest at rest: one sways now and then, on a timer; the rest of the time they cost no frame", () => {
+    const r = seeded(54);
+    const s = step(null, input(plan(4, 4), { free: 300 }), 0, r);
+    let swaying = 0;
+    let steps = 0;
+    let sways = 0;
+    let was = false;
+    play(s, input(plan(4, 4), { free: 300 }), 120_000, r, (sc) => {
+      steps++;
+      const now = sc.sprouts.some((sp) => sp.sway >= 0);
+      if (now) swaying++;
+      if (now && !was) sways++;
+      was = now;
+      // never two at once
+      expect(sc.sprouts.filter((sp) => sp.sway >= 0).length).toBeLessThanOrEqual(1);
+    });
+    expect(sways).toBeGreaterThan(3);
+    expect(swaying / steps).toBeLessThan(0.15);
+  });
+});
+
+describe("the plan's end", () => {
+  const two = (a: SceneNode["state"], b: SceneNode["state"], o: Partial<SceneNode> = {}) => [node("a", a, { ended: 1, ...o }), node("b", b, { ended: 2 })];
+
+  it("settledOf: done, failed (not repaired), or not settled", () => {
+    expect(settledOf(two("done", "done"))).toBe("done");
+    expect(settledOf(two("failed", "done"))).toBe("failed");
+    expect(settledOf([node("a", "failed"), node("fix", "done", { repairOf: "a" })])).toBe("done");
+    expect(settledOf(two("running", "done"))).toBeNull();
+    expect(settledOf(two("parked", "done"))).toBeNull();
+    expect(settledOf([])).toBeNull();
+  });
+
+  it("all done, seen happening: the blobs gather, hop once together, one burst of motes, then rest; once", () => {
+    const r = seeded(55);
+    let s = play(null, input(two("running", "running")), 2000, r);
+    s = play(s, input(two("done", "running")), 3500, r);
+    const acts = new Set<string>();
+    let bursts = 0;
+    let motes = s.particles.filter((p) => p.kind === "mote").length;
+    s = play(s, input(two("done", "done")), 12_000, r, (sc) => {
+      sc.blobs.forEach((b) => acts.add(b.act));
+      const now = sc.particles.filter((p) => p.kind === "mote").length;
+      if (now - motes >= BURST / 2) bursts++;
+      motes = now;
+    });
+    expect(acts.has("gather") && acts.has("cheer")).toBe(true);
+    expect(bursts).toBe(1);
+    expect(s.ending).toBeNull();
+    // it does not play again while the plan stays done
+    let again = false;
+    let frames = 0;
+    let steps = 0;
+    s = play(s, input(two("done", "done")), 20_000, r, (sc) => {
+      again ||= !!sc.ending || sc.blobs.some((b) => b.act === "cheer");
+      steps++;
+      if (sc.wake === 0) frames++;
+    });
+    expect(again).toBe(false);
+    // and afterwards it is calm: frames only for an occasional gesture or sway
+    expect(frames / steps).toBeLessThan(0.35);
+  });
+
+  it("a finished plan opened (not seen finishing) plays nothing", () => {
+    const r = seeded(56);
+    let played = false;
+    play(null, input(two("done", "done")), 15_000, r, (sc) => (played ||= !!sc.ending || sc.blobs.some((b) => b.act === "cheer" || b.act === "gather")));
+    expect(played).toBe(false);
+  });
+
+  it("settled with a failure: the others turn and look at the one that fell for a moment, nothing more", () => {
+    const r = seeded(57);
+    let s = play(null, input([node("a", "running"), node("b", "running")]), 2000, r);
+    s = play(s, input([node("a", "running"), node("b", "done", { ended: 2 })]), 3500, r);
+    let looked = 0;
+    let cheered = false;
+    s = play(s, input([node("a", "failed", { falls: 1, ended: 3 }), node("b", "done", { ended: 2 })]), 6000, r, (sc) => {
+      const b = blob(sc, "n:b");
+      if (b && b.gazeKey === "n:a" && b.gazeFor > GLANCE_MS) looked = Math.max(looked, b.gazeLen);
+      cheered ||= sc.blobs.some((x) => x.act === "cheer" || x.act === "gather");
+    });
+    expect(looked).toBe(LOOK_SAD_MS);
+    expect(cheered).toBe(false);
+    expect(s.ending).toBeNull();
+  });
+
+  it("each settle plays once: settle, run again, settle again", () => {
+    const r = seeded(58);
+    let s = play(null, input(two("running", "running")), 2000, r);
+    let starts = 0;
+    let was = false;
+    const count = (sc: Scene) => {
+      if (sc.ending && !was) starts++;
+      was = !!sc.ending;
+    };
+    s = play(s, input(two("done", "done")), 12_000, r, count);
+    s = play(s, input([node("a", "running", { attempts: 2 }), node("b", "done", { ended: 2 })]), 3000, r, count);
+    s = play(s, input([node("a", "done", { attempts: 2, ended: 9 }), node("b", "done", { ended: 2 })]), 12_000, r, count);
+    expect(starts).toBe(2);
+  });
+
+  it("reduced motion: no ending and no burst, the sprouts shown still", () => {
+    const r = seeded(59);
+    let s = step(null, input(two("running", "running"), { still: true }), 0, r);
+    s = step(s, input(two("done", "done"), { still: true }), 16, r);
+    expect(s.ending).toBeNull();
+    expect(s.particles).toEqual([]);
+    expect(s.sprouts.length).toBe(2);
+    expect(s.wake).toBeNull();
+  });
+});
+
+describe("glances", () => {
+  it("blobs near a fall turn their eyes to it for a beat, then back", () => {
+    const r = seeded(60);
+    let s = play(null, input([node("a", "running"), node("b", "running"), node("c", "waiting")]), 1500, r);
+    const bx = blob(s, "n:b")!;
+    blob(s, "n:a")!.x = bx.x + 60;
+    s = step(s, input([node("a", "failed", { falls: 1 }), node("b", "running"), node("c", "waiting")]), 16, r);
+    const b = blob(s, "n:b")!;
+    expect(b.gazeKey).toBe("n:a");
+    expect(b.gazeFor).toBeGreaterThan(0);
+    expect(b.gazeFor).toBeLessThanOrEqual(GLANCE_MS);
+    s = play(s, input([node("a", "failed", { falls: 1 }), node("b", "running"), node("c", "waiting")]), GLANCE_MS + 50, r);
+    expect(blob(s, "n:b")!.gazeFor).toBe(0);
+  });
+
+  it("are bounded: never longer than a beat (or the failure ending's look), never two at once, whatever happens", () => {
+    for (const seed of [1, 2, 3]) {
+      const r = seeded(300 + seed);
+      const pick = seeded(400 + seed);
+      const nodes = ["a", "b", "c", "d"].map((id) => node(id, "running"));
+      let next = 0;
+      let worst = 0;
+      let s = step(null, input(nodes), 0, r);
+      for (let t = 0; t < 60_000; t += 16) {
+        if (t >= next) {
+          next = t + 1500 + pick() * 3000;
+          const n = nodes[Math.floor(pick() * nodes.length)];
+          const st = (["running", "done", "failed", "waiting"] as const)[Math.floor(pick() * 4)];
+          n.state = st;
+          if (st === "failed") n.falls += 1;
+          if (st === "running") n.attempts += 1;
+          if (st === "done") n.ended = t;
+        }
+        s = step(s, input(nodes.map((n) => ({ ...n }))), 16, r);
+        for (const b of s.blobs) {
+          worst = Math.max(worst, b.gazeFor);
+          expect(b.gazeFor).toBeLessThanOrEqual(b.gazeLen);
+        }
+      }
+      expect(worst, `seed ${seed}`).toBeLessThanOrEqual(Math.max(GLANCE_MS, LOOK_SAD_MS));
+    }
+  });
+
+  it("turns the eyes only: the pose's look moves toward the event, nothing else", () => {
+    const r = seeded(61);
+    const s = play(null, input([node("a", "running"), node("b", "waiting")], { free: 300 }), 100, r);
+    const b = s.blobs[0];
+    const before = poseOf(b);
+    b.gazeX = b.x + 200;
+    b.gazeKey = null;
+    b.gazeLen = GLANCE_MS;
+    b.gazeFor = GLANCE_MS / 2;
+    const during = poseOf(b);
+    expect(during.look).toBeGreaterThan(before.look);
+    expect({ ...during, look: 0 }).toEqual({ ...before, look: 0 });
   });
 });

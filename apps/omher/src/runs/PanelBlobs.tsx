@@ -88,6 +88,8 @@ export function PanelBlobs({ run }: { run: AgentRun }) {
       mark("acts", actsOf(scene));
       mark("motes", String(scene.particles.filter((p) => p.kind === "mote").length));
       mark("aura", scene.aura.toFixed(1));
+      mark("sprouts", String(scene.sprouts.length));
+      mark("ending", scene.ending ? `${scene.ending.kind}:${scene.ending.phase}` : "");
     };
     const schedule = () => {
       if (!scene || scene.wake === null || !shown || !inView) {

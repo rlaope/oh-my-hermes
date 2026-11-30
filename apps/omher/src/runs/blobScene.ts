@@ -10,10 +10,16 @@
 //   another blob helps it up  the node runs again (its next attempt opened), or a repair node for it started or finished
 //   it blushes, a happy hop   the node finished
 //   it sits, sleepy           the node is parked
-//   it walks away             the node was cancelled, or went back to waiting
+//   it sits, sad              the node stays failed and no help came (it got up by itself after DOWN_MAX)
+//   it walks away             the node was cancelled, or is gone
 //   one or two blobs resting  nothing is running: the last one or two nodes that finished, else one idle blob
 //   faint aura, rising motes  at least one node is running and the room is large; more of them with more running nodes
 //                             (capped at AURA_LEVELS)
+//   a sprout on the ground    a node that is done, one each (from the node data: as many as are done, while the width
+//                             has room); it pops where its blob finished when the scene saw it finish
+//   they gather, hop together the whole plan got done while the scene watched (once per settle)
+//   the others look at one    the plan settled with a failure while the scene watched: at the one that fell
+//   a glance                  a blob's eyes turn to a fall, a helper running past or a sprout coming up nearby
 // Nothing here is invented: a blob without a node is only the idle one, or a helper that comes for a retry when no
 // other blob is free to.
 import { OUTCOME_STATE, TASK_STATE, type NodeState, type RunNode } from "../lib/runs";
@@ -46,6 +52,36 @@ export const FAMILY: [string, string][] = [
   ["#a9dcf6", "#5fb6e8"],
 ];
 export const TINTS = FAMILY.length;
+/** Sprouts: the gap between two (px at scale 1; they never shrink: a room with no slot left gets no more), their own
+ *  cap, their pop, when a finished blob's sprout pops (after its blush's hops), and their occasional sway (one at a
+ *  time, on a timer, so a scene at rest stays at rest). */
+export const SPROUT_GAP = 20;
+/** A resting blob's next gesture (a yawn, a look around, a shuffle) comes after this long: a scene at rest is calm. */
+const REST_GESTURE: [number, number] = [6000, 14000];
+export const MAX_SPROUTS = 24;
+export const SPROUT_POP = 480;
+export const SPROUT_AT = 1200;
+export const SWAY_MS = 1100;
+const SWAY_EVERY: [number, number] = [12000, 24000];
+/** A resting blob's gestures (a yawn, a look around, a little shuffle): one at a time in a scene, and no sprout sways
+ *  meanwhile. */
+const GESTURES = new Set<Act>(["yawn", "look"]);
+const gesturing = (b: Blob) => GESTURES.has(b.act) || (b.role === "rest" && b.act === "walk");
+/** The slow motions of a scene at rest (a yawn, a look around, a sway) are drawn about 15 times a second, not every
+ *  frame: the next step is a timer this long. */
+export const GENTLE_MS = 66;
+/** A glance: how long the eyes stay turned, how near an event has to be, and the rest before the next one. */
+export const GLANCE_MS = 700;
+const GLANCE_R = 170;
+const GLANCE_NEAR = 70;
+const GLANCE_COOL = 2500;
+/** The endings: the longest wait for the last beats to finish, the longest gather, the hop together, the motes of
+ *  its one burst, and how long the others look at a blob whose node failed the plan. */
+const ENDING_WAIT = 4000;
+const GATHER_MAX = 3200;
+export const CHEER_MS = 760;
+export const BURST = 12;
+export const LOOK_SAD_MS = 1800;
 const rgbOf = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 /** Each colour's mean, to tell how far apart two of them look. */
 const MEAN = FAMILY.map(([a, b]) => rgbOf(a).map((v, i) => (v + rgbOf(b)[i]) / 2));
@@ -130,7 +166,9 @@ export type Act =
   | "yawn"
   | "look" // looking around
   | "sit" // parked
-  | "mope"; // its node failed and nothing came for it: got up by itself, sits sadly
+  | "mope" // its node failed and nothing came for it: got up by itself, sits sadly
+  | "gather" // the whole plan is done: walking in toward the others
+  | "cheer"; // the whole plan is done: one hop together
 export type Role = "worker" | "rest" | "helper";
 
 export interface Blob {
@@ -165,6 +203,36 @@ export interface Blob {
   happy: boolean;
   /** What a helper goes back to once it has helped. */
   resume: Act | null;
+  /** A glance: where its eyes turn (px along the ground, or following the blob `gazeKey`), for how long (ms left of
+   *  `gazeLen`), and how long before it glances again. Eyes only. */
+  gazeX: number;
+  gazeKey: string | null;
+  gazeFor: number;
+  gazeLen: number;
+  gazeCool: number;
+}
+
+/** A keepsake of a finished node: a small sprout where its blob finished, in its colour; one per done node. */
+export interface Sprout {
+  node: string;
+  /** Its place along the ground: a slot of SPROUT_GAP (scaled); slots past the room's width are not used. */
+  slot: number;
+  tint: number;
+  /** ms into its pop out of the ground (SPROUT_POP or more: grown; one seen already done is grown at once). */
+  pop: number;
+  /** ms into a sway, or -1 when still. */
+  sway: number;
+}
+
+/** The plan settled: everything done (the blobs gather and hop once together, one burst of motes), or with a failure
+ *  (the others turn and look at the one that fell). Once per settle the scene sees happen. */
+export interface Ending {
+  kind: "done" | "failed";
+  phase: "wait" | "gather" | "cheer" | "look";
+  /** ms in this phase. */
+  at: number;
+  /** The blobs that take part (done), or the one looked at (failed). */
+  with: string[];
 }
 
 export type ParticleKind = "mote" | "dust" | "heart";
@@ -209,6 +277,12 @@ export interface Scene {
   wake: number | null;
   /** The blobs' scale for the room (scaleOf). */
   scale: number;
+  sprouts: Sprout[];
+  /** ms until one sprout sways. */
+  swayIn: number;
+  /** Nodes seen finishing whose sprout is still to pop (after their blob's blush and hop). */
+  due: string[];
+  ending: Ending | null;
 }
 
 // ---------------------------------------------------------------------------------------------------------- timing
@@ -278,9 +352,9 @@ export function hash(s: string): number {
 const between = (r: Rand, a: number, b: number) => a + (b - a) * r();
 const clamp = (v: number, a: number, b: number) => Math.min(b, Math.max(a, v));
 
-const MOVING = new Set<Act>(["walk", "enter", "leave", "trip", "notice", "assist", "push", "rise", "blush", "yawn", "look"]);
+const MOVING = new Set<Act>(["walk", "enter", "leave", "trip", "notice", "assist", "push", "rise", "blush", "yawn", "look", "gather", "cheer"]);
 /** Acts a blob is not taken out of by the reconcile (it finishes them first). */
-const BUSY = new Set<Act>(["trip", "notice", "assist", "push", "rise", "blush", "leave"]);
+const BUSY = new Set<Act>(["trip", "notice", "assist", "push", "rise", "blush", "leave", "gather", "cheer"]);
 const FAILED = (s: NodeState) => s === "failed" || s === "blocked";
 
 const keyOf = (node: string) => `n:${node}`;
@@ -332,6 +406,11 @@ function newBlob(key: string, node: string | null, role: Role, act: Act, x: numb
     aid: null,
     happy: false,
     resume: null,
+    gazeX: 0,
+    gazeKey: null,
+    gazeFor: 0,
+    gazeLen: 0,
+    gazeCool: 0,
   };
 }
 
@@ -393,6 +472,10 @@ function empty(input: SceneInput, prev: Scene | null): Scene {
     known: snaps(input.nodes),
     wake: null,
     scale: scaleOf(input.free),
+    sprouts: [],
+    swayIn: SWAY_EVERY[0],
+    due: [],
+    ending: null,
   };
 }
 
@@ -459,9 +542,194 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null, tier: Tier): 
     known: snaps(input.nodes),
     wake: null,
     scale,
+    sprouts: [],
+    swayIn: between(r, SWAY_EVERY[0], SWAY_EVERY[1]),
+    due: [],
+    ending: null,
   };
+  // the sprouts of the nodes already done, grown: a panel opened on a half-done plan shows them at once, no popping
+  growSprouts(s, input.nodes);
+  for (const sp of s.sprouts) sp.pop = SPROUT_POP;
   s.wake = input.still ? null : wakeOf(s);
   return s;
+}
+
+// ---------------------------------------------------------------------------------------------------------- sprouts
+/** How large a sprout is for the room: 10px tall at scale 1, 14px at 1.5. */
+export const sproutSize = (scale: number) => 10 + 8 * (scale - 1);
+const SPROUT_MARGIN = 18;
+const sproutGap = (scale: number) => SPROUT_GAP * (sproutSize(scale) / 10);
+/** The ground the blobs stand on (lane 0 at the front, each lane 3px further back), above a strip at the front edge
+ *  where the sprouts grow, so a sprout is never under a blob nor in front of its face. Particles start from it too. */
+export const groundY = (s: Pick<Scene, "h" | "scale">, lane = 0) => s.h - 6 - sproutSize(s.scale) - lane * 3;
+/** How many sprouts the room has a place for (never more than MAX_SPROUTS). */
+export const sproutSlots = (w: number, scale: number) => Math.max(0, Math.min(MAX_SPROUTS, Math.floor((w - 2 * SPROUT_MARGIN) / sproutGap(scale))));
+/** A sprout's place along the ground, px. */
+export const sproutX = (sp: Pick<Sprout, "slot">, s: Pick<Scene, "w" | "scale">) => SPROUT_MARGIN + sproutGap(s.scale) * (sp.slot + 0.5);
+
+/** The free slot nearest to `pref` (the lower one on a tie), or null when every slot is taken. */
+function nearestSlot(pref: number, used: Set<number>, count: number): number | null {
+  for (let d = 0; d < count; d++) for (const i of [pref - d, pref + d]) if (i >= 0 && i < count && !used.has(i)) return i;
+  return null;
+}
+
+/** One sprout per done node, from the node data: those no longer done (a rerun) or gone (another plan) lose theirs,
+ *  those done get one in a free slot, the earliest finished first, while there is room. A node seen finishing pops
+ *  its sprout where its blob is, once the blob's blush has hopped; any other comes up grown, in a slot of its own. */
+function growSprouts(s: Scene, nodes: SceneNode[]): Sprout[] {
+  const count = sproutSlots(s.w, s.scale);
+  const done = nodes.filter((n) => n.state === "done").sort((a, b) => (a.ended ?? 0) - (b.ended ?? 0) || (a.id < b.id ? -1 : 1));
+  const ids = new Set(done.map((n) => n.id));
+  s.sprouts = s.sprouts.filter((sp) => ids.has(sp.node) && sp.slot < count);
+  s.due = s.due.filter((id) => ids.has(id));
+  const popped: Sprout[] = [];
+  for (const n of done) {
+    if (s.sprouts.length >= count) break;
+    if (s.sprouts.some((sp) => sp.node === n.id)) continue;
+    const b = s.blobs.find((x) => x.key === keyOf(n.id));
+    const due = s.due.includes(n.id);
+    // its blob is still blushing: the sprout comes once the hops are over
+    if (due && b && b.act === "blush" && b.at < SPROUT_AT) continue;
+    const used = new Set(s.sprouts.map((sp) => sp.slot));
+    const pref = due && b ? Math.round((b.x - SPROUT_MARGIN) / sproutGap(s.scale) - 0.5) : (hash(n.id) >>> 3) % Math.max(1, count);
+    const slot = nearestSlot(Math.min(count - 1, Math.max(0, pref)), used, count);
+    if (slot === null) break;
+    const sp: Sprout = { node: n.id, slot, tint: b ? b.tint : (hash(keyOf(n.id)) >>> 7) % TINTS, pop: due ? 0 : SPROUT_POP, sway: -1 };
+    s.sprouts.push(sp);
+    if (due) {
+      s.due = s.due.filter((id) => id !== n.id);
+      popped.push(sp);
+    }
+  }
+  return popped;
+}
+
+function swaySprouts(s: Scene, dt: number, r: Rand) {
+  for (const sp of s.sprouts) {
+    if (sp.pop < SPROUT_POP) sp.pop = Math.min(SPROUT_POP, sp.pop + dt);
+    if (sp.sway >= 0) sp.sway = sp.sway + dt >= SWAY_MS ? -1 : sp.sway + dt;
+  }
+  const grown = s.sprouts.filter((sp) => sp.pop >= SPROUT_POP);
+  if (!grown.length || s.sprouts.some((sp) => sp.sway >= 0)) return;
+  s.swayIn -= dt;
+  if (s.swayIn > 0) return;
+  // not while a blob gestures: one small thing at a time
+  if (s.blobs.some(gesturing)) return void (s.swayIn = between(r, 1500, 3000));
+  grown[Math.floor(r() * grown.length)].sway = 0;
+  s.swayIn = between(r, SWAY_EVERY[0], SWAY_EVERY[1]);
+}
+
+// ---------------------------------------------------------------------------------------------------------- glances
+/** Blobs that can turn their eyes: those standing, walking, resting or sitting (not one falling, lying or busy). */
+const GLANCERS = new Set<Act>(["walk", "pause", "rest", "enter", "sit", "mope", "look"]);
+/** The blobs near `x` turn their eyes to it (or follow the blob `key`) for a beat; one glance at a time each, then a
+ *  rest before the next. */
+function glance(s: Scene, x: number, key: string | null, from: Blob | null, near = GLANCE_R) {
+  for (const b of s.blobs) {
+    if (b === from || (key && b.key === key) || !GLANCERS.has(b.act) || b.gazeFor > 0 || b.gazeCool > 0) continue;
+    if (Math.abs(b.x - x) > near * s.scale) continue;
+    look(b, x, key, GLANCE_MS);
+  }
+}
+function look(b: Blob, x: number, key: string | null, ms: number) {
+  b.gazeX = x;
+  b.gazeKey = key;
+  b.gazeFor = b.gazeLen = ms;
+}
+function gazeStep(b: Blob, s: Scene, dt: number) {
+  if (b.gazeFor > 0) {
+    const o = b.gazeKey ? s.blobs.find((x) => x.key === b.gazeKey) : undefined;
+    if (o) b.gazeX = o.x;
+    b.gazeFor = Math.max(0, b.gazeFor - dt);
+    if (b.gazeFor === 0) b.gazeCool = GLANCE_COOL;
+  } else if (b.gazeCool > 0) b.gazeCool = Math.max(0, b.gazeCool - dt);
+}
+
+// ---------------------------------------------------------------------------------------------------------- endings
+/** How the plan stands: "done" (every node done, or failed and repaired), "failed" (nothing left to run and a failure
+ *  nobody repaired), or null (something runs, waits or is parked; or no node; or only cancelled ones). */
+export function settledOf(nodes: Pick<SceneNode, "id" | "state" | "repairOf">[]): "done" | "failed" | null {
+  if (!nodes.length || nodes.some((n) => n.state === "running" || n.state === "waiting" || n.state === "parked")) return null;
+  const repaired = (n: Pick<SceneNode, "id">) => {
+    const fixes = nodes.filter((m) => m.repairOf === n.id);
+    return fixes.length > 0 && fixes.every((m) => m.state === "done");
+  };
+  if (nodes.some((n) => FAILED(n.state) && !repaired(n))) return "failed";
+  return nodes.every((n) => n.state === "done" || (FAILED(n.state) && repaired(n))) ? "done" : null;
+}
+
+const GATHERERS = new Set<Act>(["walk", "pause", "rest", "look", "yawn", "enter"]);
+const BEATS = new Set<Act>(["blush", "rise", "trip", "notice", "assist", "push"]);
+
+function endingStep(s: Scene, dt: number, r: Rand) {
+  const e = s.ending;
+  if (!e) return;
+  e.at += dt;
+  const at = new Map(s.blobs.map((b) => [b.key, b]));
+  if (e.kind === "failed") {
+    const target = at.get(e.with[0]);
+    if (!target) return void (s.ending = null);
+    if (e.phase === "wait") {
+      // once it has fallen (or was already sitting sadly): the others turn and look at it for a moment
+      if (!((target.act === "down" && target.at >= 500) || target.act === "mope" || e.at >= ENDING_WAIT)) return;
+      const others = s.blobs.filter((b) => b !== target && GLANCERS.has(b.act));
+      // nobody else on the scene: nothing to play
+      if (!others.length) return void (s.ending = null);
+      for (const b of others) {
+        b.dir = target.x >= b.x ? 1 : -1;
+        look(b, target.x, target.key, LOOK_SAD_MS);
+      }
+      e.phase = "look";
+      e.at = 0;
+    } else if (e.at >= LOOK_SAD_MS) s.ending = null;
+    return;
+  }
+  if (e.phase === "wait") {
+    // the last beats first (the last node's blush, a help still under way)
+    if (s.blobs.some((b) => BEATS.has(b.act)) && e.at < ENDING_WAIT) return;
+    const who = s.blobs.filter((b) => GATHERERS.has(b.act)).sort((a, b) => a.x - b.x);
+    if (!who.length) return void (s.ending = null);
+    const [lo, hi] = roam(s.w, 32 * s.scale);
+    const gap = Math.max(...who.map((b) => b.size)) * 1.15;
+    const span = gap * (who.length - 1);
+    const mid = Math.min(hi - span / 2, Math.max(lo + span / 2, who.reduce((a, b) => a + b.x, 0) / who.length));
+    who.forEach((b, i) => {
+      b.goal = mid - span / 2 + gap * i;
+      b.dir = b.goal >= b.x ? 1 : -1;
+      setAct(b, "gather");
+    });
+    e.with = who.map((b) => b.key);
+    e.phase = "gather";
+    e.at = 0;
+    return;
+  }
+  const crew = e.with.map((k) => at.get(k)).filter((b): b is Blob => !!b && (b.act === "gather" || b.act === "cheer"));
+  if (!crew.length) return void (s.ending = null);
+  if (e.phase === "gather") {
+    if (crew.some((b) => Math.abs(b.goal - b.x) > 0.5) && e.at < GATHER_MAX) return;
+    // they face the middle and hop once, together
+    const mid = crew.reduce((a, b) => a + b.x, 0) / crew.length;
+    for (const b of crew) {
+      b.dir = mid >= b.x ? 1 : -1;
+      setAct(b, "cheer");
+    }
+    e.phase = "cheer";
+    e.at = 0;
+    return;
+  }
+  if (e.at - dt < CHEER_MS * 0.4 && e.at >= CHEER_MS * 0.4) {
+    // one burst of motes from the middle of the group, as they reach the top of the hop
+    const mid = crew.reduce((a, b) => a + b.x, 0) / crew.length;
+    const top = Math.max(...crew.map((b) => bodyH(b)));
+    for (let i = 0; i < BURST; i++)
+      add(s, { kind: "mote", x: mid + between(r, -1, 1) * crew.length * 14 * s.scale, y: top * between(r, 0.6, 1.1), vx: between(r, -14, 14), vy: s.h * between(r, 0.22, 0.3), age: 0, life: between(r, 2200, 3200), r: between(r, 1.2, 2.4), s: r() * 6.28 });
+  }
+  if (e.at < CHEER_MS) return;
+  for (const b of crew) {
+    setAct(b, "rest");
+    b.wait = between(r, ...REST_GESTURE);
+  }
+  s.ending = null;
 }
 
 function centre(blobs: Blob[], w: number): number {
@@ -565,12 +833,16 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
   let blobs = byKey();
   for (const n of input.nodes) {
     const was = prev.known[n.id];
+    // a node seen finishing: its sprout pops (once its blob, if it has one, has blushed and hopped)
+    if (was && was.state !== "done" && n.state === "done" && !s.due.includes(n.id)) s.due.push(n.id);
     const b = blobs.get(keyOf(n.id));
     if (!was || !b) continue;
     const fell = n.falls > was.falls || (FAILED(n.state) && !FAILED(was.state));
     if (fell && b.act !== "down" && b.act !== "trip" && b.act !== "leave") {
       b.role = "worker";
       setAct(b, "trip");
+      // the ones near it look
+      glance(s, b.x, b.key, b);
       continue;
     }
     if (n.state === was.state) continue;
@@ -617,9 +889,10 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
       spawn(s, b);
     } else if (w.kind === "fallen") {
       const b = newBlob(key, w.node.id, "worker", "trip", free(s, r), r, s.scale);
-      // seen failed already (a slot came free): it lies there; just now: it falls
+      // seen failed already (a slot came free): it lies there; just now: it falls, and the ones near it look
       if (was && FAILED(was.state)) b.act = "down";
       spawn(s, b);
+      if (b.act === "trip") glance(s, b.x, b.key, b);
     } else if (w.kind === "rest" && was && was.state !== "done") {
       const b = newBlob(key, w.node.id, "rest", "blush", free(s, r), r, s.scale);
       b.happy = true;
@@ -677,9 +950,25 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     d.aid = helper.key;
   }
 
+  // ---- a helper running past: the ones close by follow it with their eyes
+  for (const h of s.blobs) if (h.act === "assist") glance(s, h.x, h.key, h, GLANCE_NEAR);
+
+  // ---- the plan settled since the last step: its ending, once
+  const before = settledOf(input.nodes.map((n) => ({ ...n, state: prev.known[n.id]?.state ?? n.state })));
+  const now = settledOf(input.nodes);
+  const seen = input.nodes.length > 0 && input.nodes.every((n) => prev.known[n.id]);
+  if (seen && now && before === null) {
+    const failed = input.nodes.filter((n) => FAILED(n.state)).sort((a, b) => (b.ended ?? 0) - (a.ended ?? 0))[0];
+    s.ending = { kind: now, phase: "wait", at: 0, with: now === "failed" && failed ? [keyOf(failed.id)] : [] };
+  }
+
   // ---- time
   for (const b of s.blobs) advance(b, s, dt, r, nodes);
+  for (const b of s.blobs) gazeStep(b, s, dt);
   s.blobs = s.blobs.filter((b) => !(b.act === "leave" && (b.x < -b.size - 4 || b.x > s.w + b.size + 4)));
+  endingStep(s, dt, r);
+  for (const sp of growSprouts(s, input.nodes)) glance(s, sproutX(sp, s), null, null);
+  swaySprouts(s, dt, r);
   particles(s, input, dt, r);
   const running = input.nodes.filter((n) => n.state === "running").length;
   s.auraGoal = tier === "aura" ? auraOf(running) : 0;
@@ -746,7 +1035,7 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
     case "walk":
       if (walkTo(b, m, HOP, STEP * k)) {
         setAct(b, b.role === "worker" ? "pause" : "rest");
-        b.wait = b.role === "worker" ? between(r, 600, 2200) : between(r, 3500, 9000);
+        b.wait = b.role === "worker" ? between(r, 600, 2200) : between(r, ...REST_GESTURE);
       }
       break;
     case "enter":
@@ -765,6 +1054,11 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       }
       break;
     case "rest":
+      // one gesture at a time across the scene: another blob yawning or looking around, this one waits its turn
+      if (b.wait <= 0 && s.blobs.some((o) => o !== b && gesturing(o))) {
+        b.wait = between(r, 2000, 5000);
+        break;
+      }
       if (b.wait <= 0) {
         const busy = [...nodes.values()].some((n) => n.state === "running");
         const g = r();
@@ -781,10 +1075,10 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       }
       break;
     case "yawn":
-      if (b.at >= YAWN_MS) (setAct(b, "rest"), (b.wait = between(r, 4000, 9000)));
+      if (b.at >= YAWN_MS) (setAct(b, "rest"), (b.wait = between(r, ...REST_GESTURE)));
       break;
     case "look":
-      if (b.at >= LOOK_MS) (setAct(b, "rest"), (b.wait = between(r, 3500, 8000)));
+      if (b.at >= LOOK_MS) (setAct(b, "rest"), (b.wait = between(r, ...REST_GESTURE)));
       break;
     case "trip":
       if (b.at - dt < TRIP_LAND && b.at >= TRIP_LAND) dust(s, b, r);
@@ -842,7 +1136,7 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       break;
     case "blush":
       if (b.at - dt < 360 && b.at >= 360) heart(s, b, r);
-      if (b.at >= BLUSH_MS) (setAct(b, "rest"), (b.wait = between(r, 3000, 7000)));
+      if (b.at >= BLUSH_MS) (setAct(b, "rest"), (b.wait = between(r, ...REST_GESTURE)));
       break;
     case "down":
       // its node was cancelled or is gone: it gets up at once and goes
@@ -860,6 +1154,13 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       break;
     case "sit":
     case "mope":
+      break;
+    case "gather":
+      // in toward the others, then stands there until they are all in
+      if (Math.abs(b.goal - b.x) > 0.5) walkTo(b, m, HOP, STEP * 1.6 * k);
+      else (b.x = b.goal), (b.phase = 0);
+      break;
+    case "cheer":
       break;
   }
 }
@@ -906,7 +1207,7 @@ function finishHelp(b: Blob, s: Scene, r: Rand) {
   const back = b.resume ?? (b.role === "worker" ? "pause" : "rest");
   b.resume = null;
   setAct(b, back);
-  b.wait = back === "pause" ? between(r, 400, 1000) : back === "rest" ? between(r, 3000, 7000) : Infinity;
+  b.wait = back === "pause" ? between(r, 400, 1000) : back === "rest" ? between(r, ...REST_GESTURE) : Infinity;
 }
 
 function add(s: Scene, p: Particle) {
@@ -951,18 +1252,23 @@ function particles(s: Scene, input: SceneInput, dt: number, r: Rand) {
 
 function wakeOf(s: Scene): number | null {
   if (s.still || s.tier === "none") return null;
-  if (s.particles.length || s.aura > 0 || s.aura !== s.auraGoal) return 0;
-  let w = Infinity;
+  if (s.particles.length || s.aura > 0 || s.aura !== s.auraGoal || s.ending) return 0;
+  // a sprout popping moves; a sway is slow; otherwise the next sway is a timer
+  if (s.sprouts.some((sp) => sp.pop < SPROUT_POP)) return 0;
+  let gentle = s.sprouts.some((sp) => sp.sway >= 0);
+  let w = s.sprouts.length ? Math.max(0, s.swayIn) : Infinity;
   for (const b of s.blobs) {
-    if (MOVING.has(b.act)) return 0;
+    if (b.gazeFor > 0) return 0;
+    if (b.act === "yawn" || b.act === "look") gentle = true;
+    else if (MOVING.has(b.act)) return 0;
     if (b.wait !== Infinity) w = Math.min(w, Math.max(0, b.wait));
   }
+  if (gentle) return GENTLE_MS;
   return w === Infinity ? null : Math.ceil(w);
 }
 
 // ---------------------------------------------------------------------------------------------------------- poses
 export type Eyes = "open" | "shut" | "happy" | "squeeze" | "wide" | "sleepy" | "x" | "sad";
-export type Mouth = "none" | "smile" | "yawn" | "o" | "frown";
 export interface Pose {
   /** Lift off the ground, px. */
   lift: number;
@@ -975,7 +1281,6 @@ export interface Pose {
   eyes: Eyes;
   /** Where the eyes look, -1 (left) to 1 (right). */
   look: number;
-  mouth: Mouth;
   /** 0-1. */
   cheeks: number;
   mark: "none" | "alert" | "sweat";
@@ -1026,10 +1331,9 @@ function hopAt(t: number, a: number, b: number, height: number): Pick<Pose, "lif
   return { lift: 0, sx: 1 + 0.13 * v, sy: 1 - 0.15 * v };
 }
 
-const STAND: Pose = { lift: 0, sx: 1, sy: 1, rot: 0, pivot: 0, eyes: "open", look: 0, mouth: "none", cheeks: 0, mark: "none" };
+const STAND: Pose = { lift: 0, sx: 1, sy: 1, rot: 0, pivot: 0, eyes: "open", look: 0, cheeks: 0, mark: "none" };
 
-/** How a blob is drawn this instant: everything the drawing needs, from its act and the time in it. */
-export function poseOf(b: Blob, still = false): Pose {
+function basePose(b: Blob, still: boolean): Pose {
   const t = b.at;
   const k = kOf(b);
   const blinking = b.blink < 0 && b.blink > -BLINK_MS;
@@ -1053,11 +1357,11 @@ export function poseOf(b: Blob, still = false): Pose {
       // a stumble forward, a fall on its face, a splat flat with a little bounce
       if (t < 140) {
         const u = ease(t / 140);
-        return { ...STAND, rot: b.dir * 0.3 * u, pivot: front, lift: 2 * k * Math.sin(u * Math.PI), eyes: "wide", look: b.dir, mouth: "o" };
+        return { ...STAND, rot: b.dir * 0.3 * u, pivot: front, lift: 2 * k * Math.sin(u * Math.PI), eyes: "wide", look: b.dir };
       }
       if (t < TRIP_LAND) {
         const u = easeIn((t - 140) / (TRIP_LAND - 140));
-        return { ...STAND, rot: b.dir * mix(0.3, FALLEN + 0.06, u), pivot: front, eyes: "wide", look: b.dir, mouth: "o", sx: mix(1, 0.86, u), sy: mix(1, 1.06, u) };
+        return { ...STAND, rot: b.dir * mix(0.3, FALLEN + 0.06, u), pivot: front, eyes: "wide", look: b.dir, sx: mix(1, 0.86, u), sy: mix(1, 1.06, u) };
       }
       const u = seg(t, TRIP_LAND, TRIP_MS);
       const flat = ease(u);
@@ -1118,7 +1422,7 @@ export function poseOf(b: Blob, still = false): Pose {
     case "blush": {
       // two happy hops, the first high; cheeks come up and stay a while
       const cheeks = seg(t, 180, 600) * (1 - 0.6 * seg(t, BLUSH_MS - 500, BLUSH_MS));
-      const face = { eyes: "happy" as const, mouth: "smile" as const, cheeks };
+      const face = { eyes: "happy" as const, cheeks };
       if (t < 760) return { ...STAND, ...hopAt(t, 0, 760, 16 * k), ...face };
       if (t < 1180) return { ...STAND, ...hopAt(t, 760, 1180, 8 * k), ...face };
       const sway = Math.sin((t - 1180) / 160) * 0.05 * (1 - seg(t, 1180, BLUSH_MS));
@@ -1126,13 +1430,14 @@ export function poseOf(b: Blob, still = false): Pose {
     }
     case "rest":
       return still && b.happy
-        ? { ...STAND, sx: 1.05, sy: 0.94, eyes: "happy", mouth: "smile", cheeks: 0.45 }
+        ? { ...STAND, sx: 1.05, sy: 0.94, eyes: "happy", cheeks: 0.45 }
         : { ...STAND, sx: 1.05, sy: 0.94 };
     case "yawn": {
       const up = seg(t, 0, 320);
       const down = seg(t, 1250, YAWN_MS);
       const e = ease(up) * (1 - ease(down));
-      return { ...STAND, sx: 1.05 - 0.09 * e, sy: 0.94 + 0.15 * e, eyes: t < 1250 ? "shut" : "sleepy", mouth: t > 260 && t < 1300 ? "yawn" : "none" };
+      // a yawn told by the eyes and the body: shut tight, stretching up, settling back
+      return { ...STAND, sx: 1.05 - 0.09 * e, sy: 0.94 + 0.15 * e, eyes: t < 1250 ? "shut" : "sleepy" };
     }
     case "look": {
       const l = t < 420 ? -ease(t / 420) : t < 950 ? -1 + 2 * ease((t - 420) / 530) : 1 - ease(clamp((t - 950) / 550, 0, 1));
@@ -1141,9 +1446,35 @@ export function poseOf(b: Blob, still = false): Pose {
     case "sit":
       return { ...STAND, sx: 1.1, sy: 0.86, eyes: "sleepy" };
     case "mope":
-      // slumped, worried brows, a small frown
-      return { ...STAND, sx: 1.12, sy: 0.82, eyes: "sad", mouth: "frown" };
+      // slumped low, eyes lowered and half-lidded, looking down
+      return { ...STAND, sx: 1.12, sy: 0.8, eyes: "sad" };
+    case "gather": {
+      if (Math.abs(b.goal - b.x) <= 0.5) return { ...STAND, eyes: "happy", look: b.dir * 0.4 };
+      const g = gait(b.phase, 4 * k);
+      return { ...STAND, ...g, rot: b.dir * 0.06, eyes: "happy", look: b.dir * 0.6 };
+    }
+    case "cheer":
+      return { ...STAND, ...hopAt(t, 0, CHEER_MS, 13 * k), eyes: "happy", cheeks: 0.6 * Math.sin(seg(t, 0, CHEER_MS) * Math.PI) };
   }
+}
+
+/** Eyes that can glance: open ones. A glance turns them toward its point and back, easing in and out. */
+const LOOKING = new Set<Eyes>(["open", "wide", "sleepy", "sad"]);
+function withGaze(p: Pose, b: Blob): Pose {
+  if (b.gazeFor <= 0 || !LOOKING.has(p.eyes)) return p;
+  const toward = clamp((b.gazeX - b.x) / (b.size * 1.2), -1, 1);
+  const k = Math.min(1, (b.gazeLen - b.gazeFor) / 140, b.gazeFor / 180);
+  // the failure ending's look is more than a glance: the eyes all the way, and the body leaning a little toward it
+  if (b.gazeLen === LOOK_SAD_MS) {
+    const side = b.gazeX >= b.x ? 1 : -1;
+    const e = Math.min(1, (b.gazeLen - b.gazeFor) / 300, b.gazeFor / 400);
+    return { ...p, look: p.look + (side - p.look) * e, rot: p.rot + side * 0.07 * e, pivot: side * PIVOT, sy: p.sy * (1 - 0.03 * e) };
+  }
+  return { ...p, look: p.look + (toward - p.look) * k };
+}
+/** How a blob is drawn this instant: everything the drawing needs, from its act, the time in it, and a glance. */
+export function poseOf(b: Blob, still = false): Pose {
+  return still ? basePose(b, true) : withGaze(basePose(b, false), b);
 }
 
 /** A short text of the scene for tests and the e2e attributes: "walk:n:build down:n:test". */

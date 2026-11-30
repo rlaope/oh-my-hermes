@@ -304,3 +304,72 @@ test("reduced motion turned on while the scene moves: it stands still at once", 
   await page.emulateMedia({ reducedMotion: "no-preference" });
   await expect(scene(page)).toHaveAttribute("data-loop", "frame");
 });
+
+test("sprouts: one per done node, there at once on a plan opened half done; one more pops when a node finishes", async ({ page }) => {
+  await setPlan([
+    ["write", "done"],
+    ["check", "done"],
+    ["draft", "running"],
+  ]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-sprouts", "2");
+  await setPlan([
+    ["write", "done"],
+    ["check", "done"],
+    ["draft", "done"],
+  ]);
+  await reread(page);
+  await expect(scene(page)).toHaveAttribute("data-sprouts", "3", { timeout: 6000 });
+  // a node that runs again loses its sprout
+  await setPlan([
+    ["write", "done"],
+    ["check", "running", { retried: 1 }],
+    ["draft", "done"],
+  ]);
+  await reread(page);
+  await expect(scene(page)).toHaveAttribute("data-sprouts", "2");
+});
+
+test("the plan's end: seen finishing, the blobs gather and hop once together; opened finished, nothing plays", async ({ page }) => {
+  await setPlan([
+    ["write", "done"],
+    ["check", "running"],
+  ]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-acts", /n:check/);
+  await setPlan([
+    ["write", "done"],
+    ["check", "done"],
+  ]);
+  await reread(page);
+  await expect(scene(page)).toHaveAttribute("data-ending", /^done:/, { timeout: 6000 });
+  await expect(scene(page)).toHaveAttribute("data-acts", /cheer:/, { timeout: 10_000 });
+  await expect(scene(page)).toHaveAttribute("data-ending", "", { timeout: 6000 });
+  // the same finished plan opened again: no ending
+  await page.reload();
+  await page.getByTestId("panel-tab-runs").click();
+  await expect(scene(page)).toHaveAttribute("data-sprouts", "2");
+  await page.waitForTimeout(3000);
+  await expect(scene(page)).toHaveAttribute("data-ending", "");
+  await expect(scene(page)).not.toHaveAttribute("data-acts", /cheer|gather/);
+});
+
+test("the plan's end with a failure: no celebration, the others look at the one that fell", async ({ page }) => {
+  await setPlan([
+    ["write", "done"],
+    ["check", "running"],
+    ["draft", "running"],
+  ]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-acts", /n:check/);
+  await setPlan([
+    ["write", "done"],
+    ["check", "failed"],
+    ["draft", "done"],
+  ]);
+  await reread(page);
+  await expect(scene(page)).toHaveAttribute("data-ending", /^failed:/, { timeout: 6000 });
+  await expect(scene(page)).toHaveAttribute("data-ending", "failed:look", { timeout: 8000 });
+  await expect(scene(page)).not.toHaveAttribute("data-acts", /cheer|gather/);
+  await expect(scene(page)).toHaveAttribute("data-ending", "", { timeout: 6000 });
+});

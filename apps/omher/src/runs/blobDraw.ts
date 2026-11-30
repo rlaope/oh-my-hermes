@@ -4,7 +4,7 @@
 // catchlight up and to the right. No node wears a bot's face: the body is the scene's own and the gradient pairs mix
 // the faces' colours. The rest (shadows, dust, the "!", the sweat drop) takes the app's colour tokens. The aura is not
 // drawn here: it is a CSS layer under the canvas (PanelBlobs.tsx, runs.css), so a moving scene never repaints it.
-import { FAMILY, lyingSpan, poseOf, TALL, type Blob, type Particle, type Pose, type Scene } from "./blobScene";
+import { FAMILY, groundY, lyingSpan, poseOf, SPROUT_POP, sproutSize, sproutX, SWAY_MS, TALL, type Blob, type Particle, type Pose, type Scene, type Sprout } from "./blobScene";
 
 type RGB = [number, number, number];
 
@@ -57,7 +57,7 @@ export function readColours(el: Element): BlobColours {
   };
 }
 
-const groundOf = (s: Scene, b: Pick<Blob, "lane">) => s.h - 8 - b.lane * 3;
+const groundOf = (s: Scene, b: Pick<Blob, "lane">) => groundY(s, b.lane);
 
 /** A new path from (x, y). A line to a point on an empty path starts the path there, as the canvas's move would (the
  *  canvas spec). Written this way, the one "moveTo" call in the app's source stays the conversation move that
@@ -76,12 +76,14 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColour
   const order = [...s.blobs].sort((a, b) => a.lane - b.lane);
   for (const b of order) shadow(ctx, s, c, b, poseOf(b, s.still));
   for (const b of order) blob(ctx, s, c, b, poseOf(b, s.still));
+  // the sprouts grow in the strip along the front edge of the ground, below the blobs' feet
+  for (const sp of s.sprouts) sprout(ctx, s, sp);
   for (const p of s.particles) if (p.kind !== "mote") particle(ctx, s, c, p);
 }
 
 function particle(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColours, p: Particle) {
   const life = p.age / p.life;
-  const y = s.h - 8 - p.y;
+  const y = groundY(s) - p.y;
   if (p.kind === "mote") {
     // in over 0.4s, out over the last third of its life and its last 40px under the scene's top
     const a = (c.dark ? 0.5 : 0.42) * Math.min(1, p.age / 400) * Math.min(1, (1 - life) * 3) * Math.min(1, Math.max(0, (y - 6) / 40));
@@ -114,6 +116,40 @@ function particle(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColours, p: Pa
   ctx.bezierCurveTo(-5.5, -0.5, -3.6, -5.6, 0, -2.6);
   ctx.bezierCurveTo(3.6, -5.6, 5.5, -0.5, 0, 3.2);
   ctx.fill();
+  ctx.restore();
+}
+
+/** A sprout: a short curved stem and two leaves in its blob's gradient, no outline, at the front edge of the ground.
+ *  It pops up out of the ground with a little overshoot, and now and then sways once. */
+function sprout(ctx: CanvasRenderingContext2D, s: Scene, sp: Sprout) {
+  const H = sproutSize(s.scale);
+  const x = sproutX(sp, s);
+  const g = s.h - 1.5;
+  const [from, to] = FAMILY[sp.tint % FAMILY.length];
+  const u = Math.min(1, sp.pop / SPROUT_POP);
+  const grow = sp.pop >= SPROUT_POP ? 1 : 1 + 2.4 * Math.pow(u - 1, 3) + 1.4 * Math.pow(u - 1, 2);
+  const sway = sp.sway >= 0 ? Math.sin((sp.sway / SWAY_MS) * Math.PI * 3) * 0.16 * (1 - sp.sway / SWAY_MS) : 0;
+  ctx.save();
+  ctx.translate(x, g);
+  ctx.rotate(sway);
+  ctx.scale(grow, grow);
+  ctx.strokeStyle = to;
+  ctx.lineCap = "round";
+  ctx.lineWidth = Math.max(1.2, H * 0.12);
+  begin(ctx, 0, 0);
+  ctx.quadraticCurveTo(H * 0.08, -H * 0.35, 0, -H * 0.62);
+  ctx.stroke();
+  const leaf = (dx: number, dy: number, rot: number) => {
+    const fill = ctx.createLinearGradient(dx - H * 0.3, dy - H * 0.15, dx + H * 0.3, dy + H * 0.15);
+    fill.addColorStop(0, from);
+    fill.addColorStop(1, to);
+    ctx.fillStyle = fill;
+    ctx.beginPath();
+    ctx.ellipse(dx, dy, H * 0.3, H * 0.14, rot, 0, Math.PI * 2);
+    ctx.fill();
+  };
+  leaf(-H * 0.27, -H * 0.7, -0.45);
+  leaf(H * 0.27, -H * 0.82, 0.45);
   ctx.restore();
 }
 
@@ -163,7 +199,7 @@ function blob(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColours, b: Blob, 
   sheen.addColorStop(1, "rgba(255, 255, 255, 0)");
   ctx.fillStyle = sheen;
   ctx.fill();
-  face(ctx, p, W, H, b.dir);
+  face(ctx, p, W, H);
   ctx.restore();
   if (p.mark === "sweat") {
     // a drop over the far end of the fallen body, upright whatever the body's angle
@@ -199,7 +235,7 @@ function blob(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColours, b: Blob, 
   }
 }
 
-function face(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, dir: 1 | -1) {
+function face(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number) {
   // the faces' proportions: eyes 0.07 x 0.09 of the width, a third of the width apart, a little under half height
   const ey = -H * 0.46;
   const shift = p.look * W * 0.075;
@@ -213,11 +249,11 @@ function face(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, dir:
     ctx.rotate(-p.rot * upright);
     ctx.translate(0, -ey);
   }
-  drawFace(ctx, p, W, H, dir, ey, shift);
+  drawFace(ctx, p, W, ey, shift);
   ctx.restore();
 }
 
-function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, dir: 1 | -1, ey: number, shift: number) {
+function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, ey: number, shift: number) {
   const rx = W * 0.07;
   const ry = W * 0.091;
   ctx.lineCap = "round";
@@ -272,13 +308,26 @@ function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, 
         break;
       }
       case "sad": {
-        // small eyes a little low, under brows raised toward the middle
+        // lowered and half-lidded, the lid drooping toward the outer corner, looking down; no brows
+        const cy = ey + ry * 0.45;
+        // the lid runs high at the inner corner and low at the outer one (`side` is -1 for the left eye, whose outer
+        // corner is further left): a worried droop, not a frown
+        const outer = ex + side * rx * 1.6;
+        const inner = ex - side * rx * 1.6;
+        ctx.save();
+        begin(ctx, outer, cy + ry * 0.1);
+        ctx.lineTo(inner, cy - ry * 0.6);
+        ctx.lineTo(inner, cy + ry * 2);
+        ctx.lineTo(outer, cy + ry * 2);
+        ctx.closePath();
+        ctx.clip();
         ctx.beginPath();
-        ctx.ellipse(ex, ey + ry * 0.25, rx * 0.85, ry * 0.8, 0, 0, Math.PI * 2);
+        ctx.ellipse(ex, cy, rx * 0.95, ry * 0.9, 0, 0, Math.PI * 2);
         ctx.fill();
+        ctx.restore();
         ctx.lineWidth = Math.max(1, W * 0.04);
-        begin(ctx, ex + side * rx * 1.1, ey - ry * 0.95);
-        ctx.lineTo(ex - side * rx * 1.0, ey - ry * 1.55);
+        begin(ctx, ex + side * rx * 1.25, cy + ry * 0.05);
+        ctx.lineTo(ex - side * rx * 1.25, cy - ry * 0.52);
         ctx.stroke();
         break;
       }
@@ -308,35 +357,5 @@ function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, 
         }
       }
     }
-  }
-  const mx = shift * 0.8;
-  const my = -H * 0.27;
-  ctx.fillStyle = EYE;
-  ctx.strokeStyle = EYE;
-  switch (p.mouth) {
-    case "smile":
-      ctx.lineWidth = Math.max(1.1, W * 0.045);
-      begin(ctx, mx - W * 0.065, my - W * 0.008);
-      ctx.quadraticCurveTo(mx, my + W * 0.075, mx + W * 0.065, my - W * 0.008);
-      ctx.stroke();
-      break;
-    case "yawn":
-      ctx.beginPath();
-      ctx.ellipse(mx, my + W * 0.01, W * 0.065, W * 0.09, 0, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    case "frown":
-      ctx.lineWidth = Math.max(1.1, W * 0.045);
-      begin(ctx, mx - W * 0.06, my + W * 0.035);
-      ctx.quadraticCurveTo(mx, my - W * 0.035, mx + W * 0.06, my + W * 0.035);
-      ctx.stroke();
-      break;
-    case "o":
-      ctx.beginPath();
-      ctx.ellipse(mx + dir * W * 0.02, my, W * 0.038, W * 0.048, 0, 0, Math.PI * 2);
-      ctx.fill();
-      break;
-    case "none":
-      break;
   }
 }
