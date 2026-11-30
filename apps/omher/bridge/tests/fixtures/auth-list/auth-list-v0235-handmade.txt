@@ -1,0 +1,16 @@
+anthropic (4 credentials):
+  #1  claude-max-a         oauth   id=a1b2c3 priority=0 hermes_pkce rate-limited usage_limit (429) (2h 14m left) ←
+  #2  claude-max-b         oauth   id=d4e5f6 priority=1 claude_code auth failed invalid_grant (401) (re-auth may be required)
+  #3  ANTHROPIC_API_KEY    api_key id=0a1b2c priority=2 env:ANTHROPIC_API_KEY
+  #4  sk-ant-api03-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA api_key id=9f8e7d priority=3 manual
+
+openai-codex (2 credentials):
+  #1  device_code          oauth   id=b770dd priority=1 device_code exhausted (3d 4h left)
+  #2  openai-codex-oauth-3 oauth   id=2bd9d5 priority=2 device_code rate-limited (ready to retry) ←
+
+nous: Nous · free tier
+  Run `hermes auth upgrade` to sign in with a Nous account, or /login inside a chat.
+
+openrouter (1 credentials):
+  #1  eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJ4In0.c2lnbmF0dXJl api_key id=c386fc priority=0 manual
+

@@ -1,0 +1,8 @@
+openai-codex (2 credentials):
+  #1  device_code          oauth   id=b770dd priority=1 device_code ←
+  #2  openai-codex-oauth-3 oauth   id=2bd9d5 priority=2 device_code
+
+openrouter (2 credentials):
+  #1  OPENROUTER_API_KEY   api_key id=c315e7 priority=0 env:OPENROUTER_API_KEY
+  #2  openrouter-stealth   api_key id=c386fc priority=1 manual ←
+

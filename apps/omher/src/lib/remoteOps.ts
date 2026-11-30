@@ -107,6 +107,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "term.git_stamps": { send: "never", key: HERE, why: "folders are TERMINALS folders of this computer (rule 62)" },
   "term.git_status": { send: "never", key: HERE, why: "folder is a TERMINALS folder of this computer (rule 62)" },
   "accounts.list": ok("no fields"),
+  "accounts.pool": ok("bot name only; the server's Hermes lists its own pool (rule 72)"),
   "accounts.add": ok("a CLI id and a label the person typed"),
   "accounts.set_active": ok("ids the server listed"),
   "accounts.remove": ok("ids the server listed"),

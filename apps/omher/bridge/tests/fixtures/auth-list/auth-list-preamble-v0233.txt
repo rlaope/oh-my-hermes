@@ -1,0 +1,13 @@
+→ Restarting gateway(s) paused by an interrupted `hermes update`...
+  ⚠ Could not restart the gateway (FileNotFoundError: launchctl).
+    Recover manually: run the gateway restart yourself
+note: openai-codex: consolidated a forked OAuth grant (2 rows -> 1)
+openai-codex (2 credentials):
+  #1  device_code          oauth   id=b770dd priority=1 device_code ←
+  #2  openai-codex-oauth-3 oauth   id=2bd9d5 priority=2 device_code
+
+openrouter (2 credentials):
+  #1  OPENROUTER_API_KEY   api_key id=c315e7 priority=0 env:OPENROUTER_API_KEY
+  #2  openrouter-stealth   api_key id=c386fc priority=1 manual ←
+
+External CLI logins (Codex CLI, Claude Code) are not adopted: auth.adopt_external_logins is false. Hermes uses only its own logins; run `hermes auth add <provider>` to add one.

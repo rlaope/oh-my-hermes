@@ -957,6 +957,41 @@ function accountsList() {
   };
 }
 const acctUpdate = () => setTimeout(() => broadcast({ event: "accounts.update", bot: "" }), 0);
+// A bot's Hermes credential pool (accounts.pool, BOUNDARY rule 72), shaped as the real bridge parses
+// `hermes -p <bot> auth list`: Kami and Friren reach Claude through a local CLIProxyAPI (claude-proxy), so their pool
+// is codex + openrouter (one env row, one manual in use); the default bot ("Hermes") runs on anthropic with one
+// exhausted Claude row (5-hour window), one that needs signing in again, and Nous' free tier. mock.pool {bot, ...}
+// overrides one bot's answer.
+const POOL_ROWS = {
+  "openai-codex": () => [
+    { n: 1, label: "device_code", auth_type: "oauth", entry_id: "b770dd", priority: 1, source: "device_code", status: "ok", current: true },
+    { n: 2, label: "openai-codex-oauth-3", auth_type: "oauth", entry_id: "2bd9d5", priority: 2, source: "device_code", status: "ok", current: false },
+  ],
+  openrouter: () => [
+    { n: 1, label: "OPENROUTER_API_KEY", auth_type: "api_key", entry_id: "c315e7", priority: 0, source: "env:OPENROUTER_API_KEY", status: "ok", current: false },
+    { n: 2, label: "openrouter-stealth", auth_type: "api_key", entry_id: "c386fc", priority: 1, source: "manual", status: "ok", current: true },
+  ],
+  anthropic: () => [
+    { n: 1, label: "claude-max-a", auth_type: "oauth", entry_id: "a1b2c3", priority: 0, source: "hermes_pkce", status: "exhausted",
+      reason: "rate-limited usage_limit (429)", retry_at_text: "2h 14m", retry_at: now() + 2 * 3600 + 14 * 60, current: true },
+    { n: 2, label: "claude-max-b", auth_type: "oauth", entry_id: "d4e5f6", priority: 1, source: "claude_code", status: "dead",
+      reason: "auth failed invalid_grant (401)", current: false },
+  ],
+};
+let poolOver = {};
+function poolRead(p) {
+  const b = needBotAny(p);
+  if (b.host) throw new OpError("remote_bot", `A bot's subscriptions are read on the computer it runs on; ${b.host.label}'s bots run on another one.`);
+  if (poolOver[b.name]) return { bot: b.name, ...poolOver[b.name] };
+  // the default bot ("Hermes") plays a bot on Hermes' own anthropic pool
+  const own = b.provider === "claude-proxy" && b.name !== "default";
+  const ids = own ? ["openai-codex", "openrouter"] : ["anthropic", "openrouter"];
+  return {
+    bot: b.name, provider: own ? "claude-proxy" : "anthropic", via_cpa: own, version: "0.23.3",
+    providers: ids.map((id) => ({ id, credentials: POOL_ROWS[id]() })),
+    free: own ? [] : [{ id: "nous", label: "Nous · free tier" }],
+  };
+}
 function acctFind(p) {
   if (!ACCT_CLIS.includes(p.cli)) throw new OpError("bad_request", "unknown cli");
   const id = p.account;
@@ -985,6 +1020,7 @@ function reset() {
   acctLimited = {};
   acctLabels = {};
   acctUsage = {};
+  poolOver = {};
   for (const t of Object.values(turns ?? {})) t?.timers.forEach(clearTimeout);
   for (const h of subTimers) clearTimeout(h);
   subTimers.clear();
@@ -2233,6 +2269,13 @@ const OPS = {
   },
   "term.git_status": (p) => ({ state: gitFolders[needStr(p, "folder")]?.state ?? null }),
   "accounts.list": () => accountsList(),
+  "accounts.pool": (p) => poolRead(p),
+  "mock.pool": (p) => {
+    if (typeof p.bot !== "string") throw new OpError("bad_request", "bot");
+    if (p.read) poolOver[p.bot] = p.read;
+    else delete poolOver[p.bot];
+    return {};
+  },
   "accounts.add": (p) => {
     if (!ACCT_CLIS.includes(p.cli)) throw new OpError("bad_request", "unknown cli");
     const label = String(p.label ?? "").trim().slice(0, 40);
