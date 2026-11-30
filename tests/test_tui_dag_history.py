@@ -423,7 +423,7 @@ class DagHistoryAppTests(unittest.TestCase):
     def test_empty_history_with_live_graph_keeps_the_pager(self) -> None:
         def fake_list(_omh, _hermes, session_id):
             return {"status": "ok", "error": "", "omh_home": "/tmp/omh", "canonical_root": "/tmp/hermes",
-                    "session_id": session_id, "runs": [], "truncated": False}
+                    "session_id": session_id, "runs": [], "runs_truncated": False}
 
         def fake_build(*_a, **_kw):
             raise AssertionError("an empty history builds no graph")
@@ -445,7 +445,7 @@ class DagHistoryAppTests(unittest.TestCase):
 
         def fake_list(_omh, _hermes, session_id):
             return {"status": "ok", "error": "", "omh_home": "/tmp/omh", "canonical_root": "/tmp/hermes",
-                    "session_id": session_id, "truncated": False,
+                    "session_id": session_id, "runs_truncated": False,
                     "runs": [_run_entry("flex-edit", "sess-1", name="열린 문서 자유 편집 (한글) 긴 이름", state="cancelled",
                                         updated_at=100.0, ledger_pruned=True)]}
 
