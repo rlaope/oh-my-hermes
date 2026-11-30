@@ -2758,4 +2758,13 @@ export const ko: Record<Key, string> = {
   "pool.src.claudeCode": "Claude Code 로그인",
   "pool.src.deviceCode": "기기 로그인",
   "pool.src.hermes": "Hermes 로그인",
+  // Needs-you panel and folded question cards
+  "nd.tab": "확인 필요",
+  "nd.empty": "{name} 봇이 기다리는 질문은 없어요.",
+  "nd.cardLabel": "{name} 봇의 질문",
+  "nd.sendNow": "지금 보내기",
+  "card.noAnswer": "답 없음",
+  "card.foldShow": "질문 펼치기",
+  "card.foldHide": "질문 접기",
+  "ask.noLongerOpen": "이 질문은 이제 열려 있지 않아요",
 };

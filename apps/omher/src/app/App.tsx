@@ -25,6 +25,7 @@ import { useServerMode } from "./remote";
 import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 import { RestorePicker } from "./RestorePicker";
+import { useNeedsAutoOpen } from "../needs/NeedsTab";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
 const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ default: m.SessionView })));
@@ -50,6 +51,8 @@ export function App() {
   }, []);
 
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
+  // a new question of this bot turns an open panel to Needs you (a closed one stays closed)
+  useNeedsAutoOpen(bot?.name ?? "");
   // the terminal panel's next tab starts in the open thread's folder (the bot's main chat: home)
   const threadCwd = s.ui.view === "chat" && bot && s.ui.thread ? ((s.threads[bot.name] ?? []).find((r) => r.thread === s.ui.thread)?.cwd ?? null) : null;
   useEffect(() => setTerminalCwd(threadCwd), [threadCwd]);

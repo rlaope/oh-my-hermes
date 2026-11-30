@@ -2758,4 +2758,13 @@ export const ja: Record<Key, string> = {
   "pool.src.claudeCode": "Claude Code のログイン",
   "pool.src.deviceCode": "デバイスでサインイン",
   "pool.src.hermes": "Hermes でサインイン",
+  // Needs-you panel and folded question cards
+  "nd.tab": "確認待ち",
+  "nd.empty": "{name} からの質問はありません。",
+  "nd.cardLabel": "{name} からの質問",
+  "nd.sendNow": "今すぐ送信",
+  "card.noAnswer": "回答なし",
+  "card.foldShow": "質問を表示",
+  "card.foldHide": "質問を閉じる",
+  "ask.noLongerOpen": "この質問はもう受け付けていません",
 };

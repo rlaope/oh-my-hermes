@@ -2762,4 +2762,13 @@ export const en = {
   "pool.src.claudeCode": "Claude Code login",
   "pool.src.deviceCode": "device sign-in",
   "pool.src.hermes": "Hermes sign-in",
+  // Needs-you panel and folded question cards
+  "nd.tab": "Needs you",
+  "nd.empty": "No question from {name} waits for you.",
+  "nd.cardLabel": "Question from {name}",
+  "nd.sendNow": "Send now",
+  "card.noAnswer": "no answer",
+  "card.foldShow": "Show the question",
+  "card.foldHide": "Hide the question",
+  "ask.noLongerOpen": "this question is no longer open",
 };

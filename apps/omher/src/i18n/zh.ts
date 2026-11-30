@@ -2758,4 +2758,13 @@ export const zh: Record<Key, string> = {
   "pool.src.claudeCode": "Claude Code 登录",
   "pool.src.deviceCode": "设备登录",
   "pool.src.hermes": "Hermes 登录",
+  // Needs-you panel and folded question cards
+  "nd.tab": "待你处理",
+  "nd.empty": "{name} 没有等你回答的问题。",
+  "nd.cardLabel": "来自 {name} 的问题",
+  "nd.sendNow": "立即发送",
+  "card.noAnswer": "未回答",
+  "card.foldShow": "展开问题",
+  "card.foldHide": "收起问题",
+  "ask.noLongerOpen": "这个问题已不再等待回答",
 };
