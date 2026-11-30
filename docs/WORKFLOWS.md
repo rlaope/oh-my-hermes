@@ -10325,6 +10325,7 @@ These surfaces are generated command references, not installed Hermes workflow s
   - Call `omh_agent_board` `prepare`, then invoke the returned `native_action` through the normal Hermes tool loop; OMH never calls a native tool itself and grants no host permission.
   - Report the request state exactly: `prepared`, `unavailable` (named `missing_capabilities`, zero native calls), `denied`, `observed`, or `failed`. A `complete` receipt implies no review approval, CI, or merge; a `running` readback is a claim, not dispatch proof.
   - Load `references/board-prepare.md` for the `prepare` fields, the supported operations and the refusal reasons; the repository reference docs/AGENT-BOARD.md is not part of an installed skill.
+  - Every durable `create` says what done looks like: `completion_contract` (`OWNER/REPO` for PR work, `local-only` otherwise) or a checkable `Done means:` line in the body. Every `block` names what will unblock it (`CI on #N`, `usage limit resets 18:00`, `owner answer`). Full rule: `references/full-contract.md`.
 - Recovery notes:
   - If `prepare` returns `unavailable`, name the missing capability (tool, schema, hook, host identity, board binding, or native compare-and-swap) and keep the card prepared-only.
   - If a receipt is `failed` or `requires_reconciliation`, run an observed `show` on the same task before the next mutation; never retry a `create` automatically. Repeating a `create` with the same `request_id` returns the already observed task.
@@ -10342,6 +10343,8 @@ These surfaces are generated command references, not installed Hermes workflow s
 - Artifact expectations:
   - agent-board/v1 metadata-only runtime or wrapper card when recorded
   - agent_board_state/v1 bounded board snapshot under the OMH home: request digests, receipts, and task references only; never raw bodies, comments, attachments, or host identity
+  - Done means on every durable create: Hermes' own `completion_contract` (`OWNER/REPO` for PR work, which Hermes checks against the PR's required CI at completion; an exact PR URL for existing work; `local-only` for work with no PR) or a `Done means:` line in the body that someone else can check (a command that passes, a file that exists, a page that renders); a create with neither is still prepared and its `say` asks for one
+  - Unblock reason on every block: the `reason` names what will unblock the task and who or what owns it (`CI on #N`, `usage limit resets 18:00`, `owner answer: which API key name`), with the matching `kind` (`dependency`, `needs_input`, `capability`, `transient`); `omh hermes kanban` shows that reason and where it came from, and a done task reads `reported done` until Hermes' own PR acceptance receipt says success
 - Safety rules:
   - An agent board card is not proof that another Hermes agent accepted, executed, heartbeat-ed, or completed work unless target-specific evidence exists.
   - Do not claim connector, gateway, runtime, file generation, memory mutation, or host automation evidence from prepared guidance.
