@@ -1158,6 +1158,9 @@ def _build(
         # on a repair is over for the chat: the reply that did not repair it ends the turn, and a repair added later
         # reopens the run (`delegation_snapshot`).
         graph["dag_open"] = dag_open
+        if dag["state"] == "paused":
+            # The person holds the run (`dag_pause`): every view says so, and how they resume it.
+            graph["dag_paused"] = True
         graph["dag_topology"] = _dag_topology(dag["record"])
         if dag["state"] in FINISHED_STATES:
             # A finished run's goal verdict, as `omh_dag` and `omh_run_summary` give it (the same states).
@@ -1181,7 +1184,8 @@ def _dag_topology(record: Mapping[str, Any]) -> dict[str, Any]:
 # ── omh_dag, read-only ───────────────────────────────────────────────────
 
 
-DAG_OPEN_STATES: Final = frozenset({"running"})
+# A run the person paused is not over either: it waits on them, with its tree in sight (`dag_paused`).
+DAG_OPEN_STATES: Final = frozenset({"running", "paused"})
 # A dag node's derived state (`dag_run.derive`) as a graph state and status word; superseded nodes are not drawn.
 _DAG_VIEW: Final = {
     "accepted": ("done", "accepted"),
@@ -1196,6 +1200,8 @@ _DAG_VIEW: Final = {
     "waiting": ("waiting", "waiting"),
     "held": ("waiting", "held"),
     "cancelled": ("interrupted", "cancelled"),
+    # Its child was stopped by the person (`dag_run.stopped_by_person`): no failure; it waits for their resume.
+    "interrupted": ("interrupted", "stopped"),
     # Settled to wait on a background process or a CI run until its `wake_at` (`dag_run.settle`): not over.
     "parked": ("waiting", "parked"),
 }
