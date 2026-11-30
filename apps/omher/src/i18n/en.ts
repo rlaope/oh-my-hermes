@@ -324,6 +324,13 @@ export const en = {
   "plug.noMatch": "Nothing in the catalog matches.",
   "plug.showing": "Showing {n} of {total}",
   "plug.loading": "Loading…",
+  "plug.wait.starting": "{bot}'s gateway is starting. Hermes lists its plugins once it is up.",
+  "plug.wait.offline": "{bot}'s gateway is not connected yet. omher is connecting to it, which can mean starting it.",
+  "plug.wait.hermes": "Waiting for Hermes to list {bot}'s plugins.",
+  "plug.waited": "{n} s so far",
+  "plug.refreshing": "Refreshing…",
+  "plug.retry": "Retry",
+  "plug.retrying": "Retrying…",
   // the install sheet
   "plug.sheet.title": "Install {name}?",
   "plug.sheet.titleDone": "{name} is installed",
