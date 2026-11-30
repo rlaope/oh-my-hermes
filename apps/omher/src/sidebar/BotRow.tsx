@@ -16,6 +16,7 @@ import { SshMarker } from "../peers/SshMarker";
 import type { RowDrag } from "./useRowDrag";
 import { NewThreadIcon } from "../threads/NewThreadIcon";
 import { termLinkText } from "../sessions/termShare";
+import { DeleteBotDialog, useDeleteBlock } from "../bots/DeleteBot";
 
 /** The newest thing said in a bot's threads: when, and the line. The bot row shows it when it is newer than the main
  *  chat's own last line. A thread with nothing said yet gives nothing: its title is listed right under the bot, so
@@ -91,7 +92,7 @@ const flat = (t: string) =>
     .trim();
 
 const MENU_W = 188;
-const MENU_H = 236;
+const MENU_H = 272;
 
 export interface RowMenu {
   /** "New thread · <name>": a new, empty thread under this bot, opened with the composer focused. */
@@ -112,7 +113,7 @@ export interface RowMenu {
 /** Right-click or ⋯ menu of a bot row: New thread · <name> first, in a group of its own (its icon, a divider under
  *  it: it is work with the bot, not managing the bot; owner, 2026-11-18), then Pin to top, Edit bot, Restart (Start
  *  when offline), Remove from list. Nothing that would create, stop or delete a Hermes profile, and no "restart all". */
-function Menu({ menu, onClose, name, bot, at }: { menu: RowMenu; onClose: (restoreFocus?: boolean) => void; name: string; bot: string; at: { x: number; y: number } }) {
+function Menu({ menu, onClose, name, bot, at, onDelete }: { menu: RowMenu; onClose: (restoreFocus?: boolean) => void; name: string; bot: string; at: { x: number; y: number }; onDelete?: () => void }) {
   const ref = useRef<HTMLDivElement>(null);
   // Restart restarts the gateway process that serves this bot: say who else goes down with it, before the press
   const mates = useMates(bot);
@@ -190,6 +191,16 @@ function Menu({ menu, onClose, name, bot, at }: { menu: RowMenu; onClose: (resto
           </button>
         );
       })}
+      {/* Delete bot… (BOUNDARY rule 75): last, after a separator, in red words; never for `default`, a bot on another
+          computer or on a server */}
+      {onDelete && (
+        <>
+          <div role="separator" className="row-sep" />
+          <button type="button" role="menuitem" className="row-mi row-mi-del" onClick={run(onDelete)} data-testid="row-delete">
+            {t("del.menu")}
+          </button>
+        </>
+      )}
     </div>
   );
 }
@@ -233,6 +244,8 @@ export function BotRow({
   // right-click, under the ⋯ button otherwise, kept inside the sidebar's width and the window's height.
   const [at, setAt] = useState<{ x: number; y: number } | null>(null);
   const open = at !== null;
+  const block = useDeleteBlock(bot);
+  const [deleting, setDeleting] = useState(false);
   const wrap = useRef<HTMLDivElement>(null);
   const more = useRef<HTMLButtonElement>(null);
   const place = (x: number, y: number) => {
@@ -373,6 +386,7 @@ export function BotRow({
           at={at}
           name={bot.display_name}
           bot={bot.name}
+          onDelete={block === null || block === "working" ? () => setDeleting(true) : undefined}
           onClose={(restoreFocus) => {
             setAt(null);
             // the menu's focused item goes with it: the keyboard returns to ⋯ (or the row) instead of the page
@@ -380,6 +394,7 @@ export function BotRow({
           }}
         />
       )}
+      {deleting && <DeleteBotDialog bot={bot} onClose={() => setDeleting(false)} />}
       <RestartLine bot={bot} testId={`restart-line-${bot.name}`} pop />
       {children}
     </div>

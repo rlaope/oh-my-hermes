@@ -66,6 +66,17 @@ All notable changes will be documented here.
     restart request is safer, and releases can no longer move every omher back or publish an update nobody can install
     (#3277, #3278, #3282).
 
+- **omher: change, finish or delete a bot after it is made.** A bot's page (Settings › Bots › the bot) now shows its
+  role (Hermes' profile description) and speech style with Change, which sends the bot one message asking it to update
+  its own SOUL.md and description; omher writes nothing. Each messenger the bot has no row for gets Connect, which
+  opens your terminal on `hermes -p <bot> gateway setup`. A New bot step that did not go through (picture, first
+  message, connect, template) stays on the bot's page as one line with Retry and Forget instead of being lost. Delete
+  bot…, the last item of a bot's menu and of its page, first lists what goes (sessions, skills, scheduled jobs,
+  connected messengers, folder) and deletes only after you type the bot's name, through Hermes' own
+  `hermes -p default profile delete -y <name>`; never `default`, a bot on another computer, a bot whose own gateway
+  runs or one at work. All bots gets a New bot button. BOUNDARY rule 75 covers the delete, and rule 9 now counts
+  seven exceptions. (`apps/omher/src/bots`, `apps/omher/bridge/omher_bridge.py`)
+
 - **omher 1.2.4.** Bot fixes across threads, reconnects, SSH bots and Windows, terminals that come back by
   themselves after a restart, and links that open whole.
   - **Threads:** Esc, notifications and unread counts follow the open thread; a thread with unread answers shows a

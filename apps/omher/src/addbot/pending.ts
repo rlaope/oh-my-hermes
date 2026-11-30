@@ -1,43 +1,23 @@
 // A bot template the person chose for a new bot that could not apply it yet (it had no oh-my-hermes skills before
-// `omh apply --profile <name>` or the next `omh update`). Kept in this computer's storage for the app (`omher.pendingTemplates`, bot -> template id) so the
-// bot's page can offer Apply template later; a convenience only, an empty or unreadable store offers nothing.
+// `omh apply --profile <name>` or the next `omh update`). Kept as the bot's pending `template` step in this computer's
+// storage for the app (`omher.pendingSteps`, src/bots/spec.ts; New bot's older `omher.pendingTemplates` is moved there
+// once) so the bot's page can offer Apply template later; a convenience only, an empty or unreadable store offers nothing.
 import { getStore } from "../state/store";
 import { withBridge } from "./bots";
 import { APPLY_SKILL, applyMessage } from "./templates";
-
-export const PENDING_KEY = "omher.pendingTemplates";
-const TEMPLATE_ID = /^[a-z0-9][a-z0-9-]{0,63}$/;
-
-function read(): Record<string, string> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(PENDING_KEY) ?? "{}");
-    if (!raw || typeof raw !== "object") return {};
-    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string" && TEMPLATE_ID.test(v))) as Record<string, string>;
-  } catch {
-    return {};
-  }
-}
-
-function write(all: Record<string, string>): void {
-  try {
-    localStorage.setItem(PENDING_KEY, JSON.stringify(all));
-  } catch {
-    /* storage refused: the page simply offers nothing later */
-  }
-}
+import { addPendingStep, clearPendingStep, pendingSteps } from "../bots/spec";
 
 export function pendingTemplate(bot: string): string | null {
-  return read()[bot] ?? null;
+  const step = pendingSteps(bot).find((s) => s.id === "template");
+  return step?.id === "template" ? step.template : null;
 }
 
 export function setPendingTemplate(bot: string, template: string): void {
-  write({ ...read(), [bot]: template });
+  addPendingStep(bot, { id: "template", template });
 }
 
 export function clearPendingTemplate(bot: string): void {
-  const all = read();
-  delete all[bot];
-  write(all);
+  clearPendingStep(bot, "template");
 }
 
 /** Whether the bot's own skill folders hold the template skill (rule 19's read, `skills.list`). */

@@ -60,6 +60,19 @@ export interface BotInfo {
   last_active: number | null;
   skills: number;
   routines: number;
+  /** Its role line, `profile.yaml` `description` (an older bridge sends none). */
+  description?: string;
+  /** Every session in its `state.db`, local ones included (Delete bot says what goes; an older bridge sends none). */
+  sessions?: number;
+}
+
+/** Delete bot (BOUNDARY rule 75): Hermes' own `hermes -p default profile delete -y <name>`; `line` is Hermes' words. */
+export interface BotDelete {
+  outcome: "ok" | "failed";
+  bot?: string;
+  reason?: "no_hermes" | "stopped" | "hermes" | "exit";
+  code?: number | null;
+  line?: string;
 }
 
 /** How the bridge found one file of the bot's profile for its page: read (`ok`), absent, larger than it reads
@@ -777,6 +790,9 @@ export interface OpMap {
   /** Add bot › Create: Hermes' own `hermes -p default profile create <name> --no-alias [--isolated-auth]
    *  [--description <role>]` on this computer (BOUNDARY rule 44). */
   "bots.create": { params: { name: string; description?: string; isolated_auth?: boolean }; result: BotCreate };
+  /** Delete bot: Hermes' own `hermes -p default profile delete -y <name>` on this computer, only with `confirm` the
+   *  name the person typed (BOUNDARY rule 75). */
+  "bots.delete": { params: { bot: string; confirm: string }; result: BotDelete };
   /** The bot's skills from its profile folder (read-only), sorted by name. */
   "skills.list": { params: { bot: string }; result: { skills: Skill[] } };
   /** The slash commands Hermes answers for this bot, from Hermes' own registry (read-only). */

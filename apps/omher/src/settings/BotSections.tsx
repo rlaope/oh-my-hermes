@@ -20,6 +20,9 @@ import { StatusGlyph } from "../threads/StatusGlyph";
 import { botAutomations, botElsewhere, editDraft, fileProblem, memoryUse, type DraftKind } from "./botPage";
 import { PlatformsSection } from "../platforms/PlatformSection";
 import { PendingTemplate } from "../addbot/PendingTemplate";
+import { BotTraits, PendingSteps } from "../bots/BotEdits";
+import { DeleteBotDialog, useDeleteBlock } from "../bots/DeleteBot";
+import { useBotInfo } from "./BotIdentity";
 
 const AUTO_STATUS = { ok: "bp.autoOk", failed: "bp.autoFailed", never: "bp.autoNever", paused: "bp.autoPaused" } as const;
 
@@ -30,6 +33,8 @@ export function BotSections({ bot }: { bot: Bot }) {
   const [page, setPage] = useState<BotPage | null | undefined>(undefined);
   const [err, setErr] = useState("");
   const [seq, setSeq] = useState(0);
+  // its role line (`bots.info` `description`, read-only), for Role › Change
+  const info = useBotInfo(bot);
 
   // read when the page opens and on Read again; no polling
   useEffect(() => {
@@ -66,8 +71,10 @@ export function BotSections({ bot }: { bot: Bot }) {
       </div>
 
       <PendingTemplate bot={bot} />
+      <PendingSteps bot={bot} />
 
       <PlatformsSection bot={bot} />
+      <BotTraits bot={bot} role={info?.description} />
 
       <div className="st-gh">{t("bp.persona")}</div>
       <div className="st-grp bp-grp" data-testid="bp-persona">
@@ -100,6 +107,24 @@ export function BotSections({ bot }: { bot: Bot }) {
       <Automations bot={bot} />
       <Elsewhere bot={bot} />
       <Threads bot={bot} />
+      <DeleteSection bot={bot} />
+    </div>
+  );
+}
+
+/** Delete bot… (BOUNDARY rule 75): last on the page, after a rule; not offered for `default`, a bot on another
+ *  computer or on a server. */
+function DeleteSection({ bot }: { bot: Bot }) {
+  const block = useDeleteBlock(bot);
+  const [open, setOpen] = useState(false);
+  if (block !== null && block !== "working") return null;
+  return (
+    <div className="bp-del" data-testid="bp-delete">
+      <button type="button" className="bp-del-btn" data-testid="bp-delete-open" onClick={() => setOpen(true)}>
+        {t("del.menu")}
+      </button>
+      <span>{t("del.pageHint")}</span>
+      {open && <DeleteBotDialog bot={bot} onClose={() => setOpen(false)} />}
     </div>
   );
 }

@@ -37,6 +37,7 @@ import {
 import { applyTemplate, hasApplySkill, sendOnce, setPendingTemplate } from "./pending";
 import { defaultFace, facePicture, facesInUse, nextFace } from "./faces";
 import { openGatewaySetup } from "./connectHost";
+import { addPendingStep, type PendingStep } from "../bots/spec";
 
 const CREATE_CMD = "hermes profile create";
 /** OMH's own update, for an OMH too old to give templates at all. */
@@ -161,12 +162,18 @@ export function NewBot({ onDone }: { onDone: () => void }) {
           await getStore().actions.setAvatar(bot, chosen === upload ? upload : await facePicture(chosen as FaceId));
         } catch {
           picture = t("nb.pictureFailed");
+          // a built-in face waits on the bot's page (Retry); an uploaded picture is not kept anywhere
+          if (chosen !== upload) addPendingStep(bot, { id: "picture", face: chosen as FaceId });
         }
       }
       const opened = connect !== "none" ? await openGatewaySetup(bot) : undefined;
+      if (connect !== "none" && !opened) addPendingStep(bot, { id: "connect", place: connect });
+      // the role and style message, kept for the bot's page when it does not go out below
+      const message: PendingStep = { id: "message", role: roleLine, style, own: oneLine(ownStyle) };
       if (template && r.incomplete) {
         // Hermes made it but a setup step failed (its words below): the template waits on the bot's page
         setPendingTemplate(bot, template);
+        if (text) addPendingStep(bot, message);
         await addToList(getStore(), bot, { open: !again });
         if (again) return reset(bot);
         setStep({ kind: "done", bot, applied: false, notes, held: true, connect, opened, picture });
@@ -182,6 +189,7 @@ export function NewBot({ onDone }: { onDone: () => void }) {
         if (template) setPendingTemplate(bot, template);
         if (text) applied = await sendOnce(bot, text);
       }
+      if (text && !applied) addPendingStep(bot, message);
       if (template && !applied && !again) {
         setStep({ kind: "waiting", bot, template });
         return;
