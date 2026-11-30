@@ -19,6 +19,8 @@
 // gateway's error or the 48-open-thread cap; no params = back to normal),
 // mock.restart {bot, outcome: "ok"|"refused"|"failed"|"slow", work?, line?} (what Hermes' restart answers next),
 // mock.pluginLoad {load: "live"|"reload"|"restart"|"failed"} (what the next plugin install / reload says),
+// mock.pluginsList {ms?, code?, line?} (every plugins.list from now on takes `ms` to answer and, with `code`, fails with
+// that bridge code and `line`, as a gateway that is slow to attach or Hermes that refuses; no params = back to normal),
 // mock.apps {bot, name, state} (one Apps entry's state for a bot), mock.appsNext {verb, line} (the next apps.<verb> run
 // fails with Hermes' text), mock.appsDelay {verb, ms} (how long an apps.<verb> run takes),
 // mock.computer {status?, bots?, next?, ms?, busy?} (Settings › Computer, rule 52: `status` merges into what
@@ -726,6 +728,7 @@ let linearMcp;
 // after APPS_RUN_MS (mock.appsDelay {verb, ms} for one verb), so a test sees the page while it runs. mock.appsHold {bot}
 // holds that bot's next apps.list answer until mock.appsRelease {bot}, so a test decides when a reload lands.
 let appState, appsNext, appsDelay, appsHold;
+let pluginsListMode; // mock.pluginsList: { ms, code, line }
 const APPS_RUN_MS = 300;
 const APP_CATALOG = [
   { name: "asana", description: "Asana tasks, projects and goals.", auth: "oauth", asks: ["ASANA_CLIENT_ID", "ASANA_CLIENT_SECRET"], terminal: true, device: false },
@@ -1121,6 +1124,7 @@ function reset() {
   appState = new Map([["kami:linear", "installed"], ["kami:figma", "needs_signin"], ["kami:datadog", "disabled"]]);
   appsNext = {};
   appsDelay = {};
+  pluginsListMode = { ms: 0, code: "", line: "" };
   appsHold = new Map(); // bot -> { arrived, release }: its next apps.list waits for mock.appsRelease
   computerState = COMPUTER_READY();
   computerBots = new Map(); // bot -> "on" | "off" | "unknown" (absent: off)
@@ -2226,7 +2230,17 @@ const OPS = {
   "automations.resume": (p) => jobAction(p, (j) => { j.paused = false; if (j.next === null) j.next = 3 * 24 * 3600; }),
   "automations.remove": (p) => jobAction(p, (j) => { automations = automations.filter((x) => x !== j); }),
   // ---- plugins: the catalog is a file read; everything else is the bot's plugins.manage
-  "plugins.list": (p) => ({ plugins: structuredClone(plugins[needWritable(p).name] ?? []) }),
+  "plugins.list": (p) => {
+    const { ms, code, line } = pluginsListMode;
+    const answer = () => {
+      const b = needWritable(p);
+      if (code) throw new OpError(code, line || `${b.name}: plugins.list failed`);
+      return { plugins: structuredClone(plugins[b.name] ?? []) };
+    };
+    if (!ms) return answer();
+    // a slow answer still answers with the bridge's code when it fails, as the real bridge does
+    return new Promise((res) => setTimeout(res, ms)).then(answer);
+  },
   "plugins.catalog": (p) => {
     needBot(p);
     const q = typeof p.query === "string" ? p.query.trim().toLowerCase() : "";
@@ -2726,6 +2740,10 @@ const OPS = {
     hold?.release();
     return { arrived: !!hold?.arrived };
   },
+  "mock.pluginsList": (p) => {
+    pluginsListMode = { ms: Number(p.ms) || 0, code: typeof p.code === "string" ? p.code : "", line: typeof p.line === "string" ? p.line : "" };
+    return {};
+  },
   "mock.appsDelay": (p) => {
     appsDelay[String(p.verb)] = Number(p.ms);
     return {};
@@ -3034,7 +3052,7 @@ function handleFrame(sock, text) {
     if (result instanceof Promise) {
       result.then(
         (r) => sendJson(sock, { id, ok: true, result: r }),
-        (e) => sendJson(sock, { id, ok: false, error: { code: "internal", message: e?.message ?? String(e) } }),
+        (e) => sendJson(sock, { id, ok: false, error: { code: e instanceof OpError ? e.code : "internal", message: e?.message ?? String(e) } }),
       );
       return;
     }

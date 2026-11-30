@@ -60,7 +60,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.2.4"
+VERSION = "1.2.5"
 BOT_CHAT_TITLE = "Bot Chat"
 FOLDER_CHAT_PREFIX = "omher · "
 MAX_FOLDER_CHATS = 16
@@ -10622,8 +10622,10 @@ class Bridge:
         conn.clarify_batch = isinstance(caps, dict) and caps.get("canonical_clarify_batch") is True
 
     async def op_chat_attach(self, p) -> dict:
-        """Stage one file the person picked for the next ``chat.send``, in the main chat only, through Hermes'
-        own attach calls. The bytes come from the app; the bridge never opens a file for this."""
+        """Stage one file the person picked for the next ``chat.send`` of the same chat, through Hermes' own attach
+        calls: the main chat, or with ``session`` a thread or folder chat this bridge created (``_target``, the
+        chats ``chat.send`` takes, never any other session). The staged id is bound to that chat, so it cannot be
+        sent in another one. The bytes come from the app; the bridge never opens a file for this."""
         kind, name, data = p.get("kind"), p.get("name"), p.get("data_base64")
         if kind not in ("image", "pdf", "file") or not isinstance(name, str) or not name.strip():
             raise BridgeError("bad_request", "need kind image|pdf|file and a name")
@@ -10632,7 +10634,7 @@ class Bridge:
         if len(data) > ATTACH_B64_MAX:
             raise BridgeError("too_big", "files over 100 MB are not sent")
         conn = await self._conn(p.get("bot"))
-        main = await self._main(conn)
+        main, _chat = await self._target(conn, p)
         if kind == "image":
             method, source = "image.attach_bytes", {"content_base64": data, "filename": _image_attach_filename(name, data)}
         elif kind == "pdf":

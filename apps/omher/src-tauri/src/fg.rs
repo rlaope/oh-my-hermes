@@ -90,7 +90,15 @@ fn by_place(path: &str) -> Option<&'static str> {
 /// (`~/.local/share/claude/versions/2.1.3`, `~/.grok/bin/grok-1.0.4`) and npm packages' scripts
 /// (`…/node_modules/@anthropic-ai/claude-code/cli.js`) are found too.
 pub fn agent_for_exe(path: &str) -> Option<&'static str> {
-    by_place(path).or_else(|| by_name(stem(file_name(path))))
+    by_place(path).or_else(|| by_name(stem(file_name(path)))).or_else(|| agy_replaced(file_name(path)))
+}
+
+/// Antigravity CLI that updated itself while running: its self-update moves the running binary aside as
+/// `agy.<digits>.old` and writes the new one at `agy` (seen with 1.5.20 on macOS: `~/.local/bin/agy.1795942766518808000.old`),
+/// so the process keeps the old name. Only that exact form counts: `agy`, a dot, digits, `.old`.
+fn agy_replaced(name: &str) -> Option<&'static str> {
+    let digits = name.strip_prefix("agy.")?.strip_suffix(".old")?;
+    (!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some("agy")
 }
 
 /// The script argument of an interpreter's command line `argv` (`argv[0]` is the program itself): the first argument
@@ -273,7 +281,7 @@ impl Probe {
     /// [`Probe::agent`] at `now`, reading command lines with `read` (a test counts the reads).
     fn agent_at(&mut self, pid: u32, now: std::time::Instant, read: &mut dyn FnMut(u32, &mut Vec<u8>) -> bool) -> Option<&'static str> {
         let mut exe = [0u8; 4096];
-        let Some(n) = exe_path(pid, &mut exe) else {
+        let Some(n) = program_path(pid, &mut exe) else {
             self.pid = 0;
             return None;
         };
@@ -345,11 +353,36 @@ fn exe_path(pid: u32, buf: &mut [u8; 4096]) -> Option<usize> {
     (n > 0).then_some(n as usize)
 }
 
-/// Process `pid`'s argv into `out`, NUL-separated (no trailing NUL). macOS: `KERN_PROCARGS2` (argc, the exec path,
-/// padding, argv, environment); the buffer is sized to `KERN_ARGMAX` once and reused.
+/// The program process `pid` runs, as [`Probe`] classifies it: its executable's path ([`exe_path`]). A CLI that
+/// replaced itself while it runs has no such file any more (agy 1.5.20's self-update moves the running binary to
+/// `agy.<digits>.old` and then deletes it). macOS then fails `proc_pidpath` with ENOENT, and only then the path the
+/// process was started by is taken, the exec path `KERN_PROCARGS2` keeps ([`exec_path`]); any other failure (a pid
+/// that is gone, another user's process) stays no answer. The answer goes through the same allow-list as any other.
 #[cfg(target_os = "macos")]
-fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
-    out.clear();
+fn program_path(pid: u32, buf: &mut [u8; 4096]) -> Option<usize> {
+    // errno cleared first, so the failure read below is this call's own and never an older one
+    unsafe { *libc::__error() = 0 };
+    if let Some(n) = exe_path(pid, buf) {
+        return Some(n);
+    }
+    // the failed call's own errno, read before anything else can set another
+    if std::io::Error::last_os_error().raw_os_error() != Some(libc::ENOENT) {
+        return None;
+    }
+    exec_path(pid, buf)
+}
+
+/// Linux still names a replaced executable, with ` (deleted)` added to its path: that mark is taken off.
+#[cfg(all(unix, not(target_os = "macos")))]
+fn program_path(pid: u32, buf: &mut [u8; 4096]) -> Option<usize> {
+    let n = exe_path(pid, buf)?;
+    Some(buf[..n].strip_suffix(b" (deleted)").map_or(n, <[u8]>::len))
+}
+
+/// `f` over process `pid`'s `KERN_PROCARGS2` (argc, the exec path, padding, argv, environment), or `None` when it
+/// cannot be read; the buffer is sized to `KERN_ARGMAX` once and reused.
+#[cfg(target_os = "macos")]
+fn with_procargs<T>(pid: u32, f: impl FnOnce(&[u8]) -> T) -> Option<T> {
     thread_local! {
         static BUF: std::cell::RefCell<Vec<u8>> = const { std::cell::RefCell::new(Vec::new()) };
     }
@@ -366,9 +399,32 @@ fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
         let mut size = buf.len();
         let ok = unsafe { libc::sysctl(mib.as_mut_ptr(), 3, buf.as_mut_ptr().cast(), &mut size, std::ptr::null_mut(), 0) };
         if ok != 0 || size < 4 {
-            return false;
+            return None;
         }
-        let data = &buf[..size];
+        Some(f(&buf[..size]))
+    })
+}
+
+/// The path process `pid` was started by (the exec path in `KERN_PROCARGS2`, the first field after argc) into `out`;
+/// `None` when it cannot be read, is empty or does not fit.
+#[cfg(target_os = "macos")]
+fn exec_path(pid: u32, out: &mut [u8; 4096]) -> Option<usize> {
+    with_procargs(pid, |data| {
+        let path = &data[4..];
+        let n = path.iter().position(|b| *b == 0).unwrap_or(path.len());
+        (n > 0 && n <= out.len()).then(|| {
+            out[..n].copy_from_slice(&path[..n]);
+            n
+        })
+    })
+    .flatten()
+}
+
+/// Process `pid`'s argv into `out`, NUL-separated (no trailing NUL). macOS: from `KERN_PROCARGS2` ([`with_procargs`]).
+#[cfg(target_os = "macos")]
+fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
+    out.clear();
+    with_procargs(pid, |data| {
         let argc = i32::from_ne_bytes([data[0], data[1], data[2], data[3]]).max(0) as usize;
         let mut i = 4;
         while i < data.len() && data[i] != 0 {
@@ -387,8 +443,8 @@ fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
         }
         let end = if seen == argc { i.saturating_sub(1) } else { i };
         out.extend_from_slice(&data[start..end.max(start)]);
-        true
     })
+    .is_some()
 }
 
 /// Linux: `/proc/<pid>/cmdline`.
@@ -1147,6 +1203,13 @@ mod tests {
             // self-update replaces that same file, so the foreground process keeps this path
             ("/Users/me/.local/bin/agy", Some("agy")),
             ("C:\\Users\\me\\AppData\\Local\\agy\\bin\\agy.exe", Some("agy")),
+            // a running agy that updated itself keeps the moved-aside binary (`agy.<digits>.old`); nothing looser
+            ("/Users/me/.local/bin/agy.1795942766518808000.old", Some("agy")),
+            ("/Users/me/.local/bin/agy..old", None),
+            ("/Users/me/.local/bin/agy.12a.old", None),
+            ("/Users/me/.local/bin/agy.123", None),
+            ("/Users/me/.local/bin/xagy.123.old", None),
+            ("/Users/me/.local/bin/agy.123.old.bak", None),
             ("/Applications/DeepSeek Harness.app/Contents/Resources/runtime/cli/bin/dsh", Some("dsh")),
         ];
         for (path, want) in table {
@@ -1890,6 +1953,79 @@ mod tests {
             let _ = c.wait();
         }
         assert_eq!(agy_conversation(one.id(), &home), None);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Not a check on its own: with `OMHER_FG_STAND_IN` set, the copy of this test binary that
+    /// [`an_agy_that_replaced_itself_while_running_still_names_its_conversation`] starts holds that file open for 30 s.
+    #[cfg(unix)]
+    #[test]
+    fn stand_in_holds_a_file_open() {
+        let Some(path) = std::env::var_os("OMHER_FG_STAND_IN") else { return };
+        let _held = std::fs::File::open(path).unwrap();
+        std::thread::sleep(std::time::Duration::from_secs(30));
+    }
+
+    /// A native Antigravity stand-in (a copy of this test binary named `agy`) whose program is moved aside to
+    /// `agy.<digits>.old` and then deleted while it runs, as agy 1.5.20's self-update does: it is still Antigravity
+    /// and still names the conversation it holds open, at every step. The same stand-in under another name, deleted
+    /// the same way, is no agent: the fallback goes through the same allow-list and nothing looser.
+    #[cfg(unix)]
+    #[test]
+    fn an_agy_that_replaced_itself_while_running_still_names_its_conversation() {
+        let tmp = std::env::temp_dir().join(format!("omher-fg-agy-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let dir = home.join(".gemini/antigravity-cli/conversations");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "5d4c3b2a-1f0e-4d9c-8b7a-695847362514";
+        let conv = dir.join(format!("{id}.db"));
+        std::fs::write(&conv, "x").unwrap();
+        let start = |name: &str| {
+            let bin = tmp.join(name);
+            std::fs::create_dir_all(&bin).unwrap();
+            let exe = bin.join(name);
+            std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
+            let child = std::process::Command::new(&exe)
+                .args(["fg::tests::stand_in_holds_a_file_open", "--exact", "--test-threads=1", "--quiet"])
+                .env("OMHER_FG_STAND_IN", &conv)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            (child, exe)
+        };
+        let (mut agy, exe) = start("agy");
+        let pid = agy.id();
+        let holds = || open_paths(pid).iter().any(|p| p.ends_with(format!("{id}.db"))).then(String::new);
+        assert!(wait_for(holds).is_some(), "the stand-in never opened its conversation");
+        assert_eq!(Probe::default().agent(pid), Some("agy"), "as started");
+        assert_eq!(agy_conversation(pid, &home).as_deref(), Some(id));
+        // the update moves the running program aside, then deletes it
+        let old = exe.with_file_name("agy.1795942766518808000.old");
+        std::fs::rename(&exe, &old).unwrap();
+        assert_eq!(Probe::default().agent(pid), Some("agy"), "moved aside");
+        assert_eq!(agy_conversation(pid, &home).as_deref(), Some(id));
+        std::fs::remove_file(&old).unwrap();
+        let mut gone = [0u8; 4096];
+        if cfg!(target_os = "macos") {
+            assert_eq!(exe_path(pid, &mut gone), None, "macOS names no program for a deleted one");
+        }
+        assert_eq!(Probe::default().agent(pid), Some("agy"), "deleted");
+        assert_eq!(agy_conversation(pid, &home).as_deref(), Some(id));
+        // another program deleted the same way stays no agent
+        let (mut other, other_exe) = start("notagy");
+        let opid = other.id();
+        assert!(wait_for(|| open_paths(opid).iter().any(|p| p.ends_with(format!("{id}.db"))).then(String::new)).is_some());
+        std::fs::remove_file(&other_exe).unwrap();
+        assert_eq!(Probe::default().agent(opid), None);
+        assert_eq!(agy_conversation(opid, &home), None);
+        for c in [&mut agy, &mut other] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        // an ended process is nothing, by either path
+        assert_eq!(Probe::default().agent(pid), None);
         let _ = std::fs::remove_dir_all(&tmp);
     }
 
