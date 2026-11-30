@@ -18,7 +18,9 @@ Order, per message in a Slack or Discord group, channel or thread chat:
 2. Addressed to the bot: a real mention of the bot, a reply to the bot's own
    message, Hermes' `reply_expected is True`, or a call by one of the bot's
    names at the start or end. Unmutes the thread and passes.
-3. Muted thread: skipped.
+3. Muted thread: skipped, with a 🔇 reaction on a skipped message that would
+   otherwise have opened a turn, so the person can see why no answer comes. A mute the model set (a judged room's
+   ``[SHUTUP]``) lapses after an hour; one a quiet word set does not.
 4. Not for the bot (`on` only): R1, the message opens with a real mention of
    someone else; R2, it calls a configured other name at its start, or at its
    end after punctuation, and nothing in it names the bot or says "you".
@@ -32,7 +34,8 @@ known to be addressed to the bot, ``[SILENT]`` when it is not for the bot.
 Steps 2, 3 and R1 stand.
 
 Only senders Hermes authorizes are gated. Every skip is appended to a bounded
-log so a wrong skip can be found. Mutes have no expiry. Records live in the
+log so a wrong skip can be found. Mutes a quiet word set have no expiry;
+mutes the model set lapse after `JUDGED_MUTE_TTL_SECONDS`. Records live in the
 owning profile's OMH home: ``runtime/messenger_gate.json`` (mutes) and
 ``runtime/messenger_gate_skips.jsonl`` (skips).
 
@@ -75,6 +78,11 @@ MUTE_LOCK_SECONDS = 2.0
 SKIP_TEXT_CHARS = 120
 SLACK_ACK_EMOJI = "saluting_face"
 DISCORD_ACK_EMOJI = "\U0001fae1"
+# On a message a muted thread skipped: the person sees why no answer comes, and how to undo it.
+SLACK_MUTED_EMOJI = "mute"
+DISCORD_MUTED_EMOJI = "\U0001f507"
+# A mute the model's `[SHUTUP]` set lapses after this; a quiet word the person typed never does.
+JUDGED_MUTE_TTL_SECONDS = 60 * 60
 
 REASON_QUIET = "omh_messenger_quiet"
 REASON_MUTED = "omh_messenger_muted_thread"
@@ -381,6 +389,20 @@ def write_mute(omh_home: Path, key: str, record: dict[str, Any] | None) -> bool:
     return True
 
 
+def mute_active(record: object, now: float) -> bool:
+    """Whether a stored mute still holds at `now`.
+
+    A mute the person set with a quiet word holds until they address the bot. One the model set by
+    answering ``[SHUTUP]`` (``judged``) is the model's reading of a message, which can be wrong, so it
+    lapses after `JUDGED_MUTE_TTL_SECONDS`: a misread never silences a thread for good.
+    """
+    if not isinstance(record, dict):
+        return False
+    if record.get("judged") is not True:
+        return True
+    return now - _stamp(record) < JUDGED_MUTE_TTL_SECONDS
+
+
 def _stamp(record: object) -> float:
     value = record.get("muted_ts") if isinstance(record, dict) else None
     return float(value) if isinstance(value, (int, float)) else 0.0
@@ -627,8 +649,10 @@ def gated(event: object) -> bool:
 # --- the 🫡 acknowledgement ------------------------------------------------------------
 
 
-def ack_call(adapter: object, event: object, platform: str) -> object | None:
+def ack_call(adapter: object, event: object, platform: str, *, muted: bool = False) -> object | None:
     """The pending 🫡 reaction on the quiet message, for the hook to await; None when there is none.
+
+    With `muted`, the 🔇 reaction instead, on a message a muted thread skipped.
 
     Uses the adapter's private ``_add_reaction`` (Hermes has no public
     reaction API for plugins) and honours its ``_reactions_enabled()``. A
@@ -647,9 +671,9 @@ def ack_call(adapter: object, event: object, platform: str) -> object | None:
         if platform == "slack":
             source = getattr(event, "source", None)
             pending = react(getattr(source, "chat_id", ""), getattr(event, "message_id", None),
-                            SLACK_ACK_EMOJI, _slack_team(source, raw))
+                            SLACK_MUTED_EMOJI if muted else SLACK_ACK_EMOJI, _slack_team(source, raw))
         else:
-            pending = react(raw, DISCORD_ACK_EMOJI)
+            pending = react(raw, DISCORD_MUTED_EMOJI if muted else DISCORD_ACK_EMOJI)
     except (AttributeError, LookupError, OSError, RuntimeError, TypeError, ValueError):
         return None
     return pending if inspect.isawaitable(pending) else None
@@ -707,8 +731,12 @@ def gate_event(event: object, gateway: object, *, hermes_home: Path | None = Non
     )
     mutes = read_mutes(omh_home)
     judged = judged_room(gateway, source, hermes_home)
-    decision = decide(message, muted=key in mutes, mode=settings["mode"], judged=judged)
     tick = float(now if now is not None else time.time())
+    if key in mutes and not mute_active(mutes[key], tick):
+        # A lapsed judged mute: cleared, so the thread reads as it did before the misread.
+        write_mute(omh_home, key, None)
+        del mutes[key]
+    decision = decide(message, muted=key in mutes, mode=settings["mode"], judged=judged)
     if decision.action in ("allow", "unmute"):
         if decision.action == "unmute" and key in mutes:
             write_mute(omh_home, key, None)
@@ -725,4 +753,7 @@ def gate_event(event: object, gateway: object, *, hermes_home: Path | None = Non
     if decision.action == "mute":
         if write_mute(omh_home, key, {"muted_ts": tick, "by": entry["user_id"]}):
             return skip, ack_call(adapter, event, platform)
+    if decision.reason == REASON_MUTED and decide(message, muted=False, mode=settings["mode"], judged=judged).action == "allow":
+        # Only on a message that would have opened a turn: one meant for someone else gets no 🔇.
+        return skip, ack_call(adapter, event, platform, muted=True)
     return skip, None
