@@ -61,6 +61,7 @@ describe("which links name a pull request", () => {
       { kind: "activity", id: "x", text: "https://github.com/o/r/pull/4" },
       { kind: "assistant", id: "a2", text: "also https://github.com/a/b/pull/5" },
       { kind: "assistant", id: "a3", text: "back on https://github.com/o/r/pull/2, then https://github.com/c/d/pull/6" },
+      { kind: "assistant", id: "p1", previewOnly: true, text: "https://github.com/o/r/pull/7" },
     ];
     expect(namedPrs(items).map((p) => [p.repo, p.number, p.at])).toEqual([
       ["c/d", 6, "a3"],

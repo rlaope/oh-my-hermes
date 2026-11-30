@@ -1,4 +1,4 @@
-"""A bot's Hermes Kanban items (BOUNDARY rule 73): `hermes -p <bot> kanban list|show --json` read, and the person's
+"""A bot's Hermes Kanban items (BOUNDARY rule 74): `hermes -p <bot> kanban list|show --json` read, and the person's
 own `kanban comment` and `kanban unblock`, each one fixed argv. The fixtures in fixtures/kanban-v0235 are what Hermes
 v0.23.5's own CLI printed on a temp board (fixtures/kanban-v0235/make.sh, run against the v0.23.5 checkout with
 HERMES_HOME, HERMES_KANBAN_HOME and HERMES_KANBAN_DB all in a temp folder); only this computer's host name and temp

@@ -107,7 +107,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "term.git_stamps": { send: "never", key: HERE, why: "folders are TERMINALS folders of this computer (rule 62)" },
   "term.git_status": { send: "never", key: HERE, why: "folder is a TERMINALS folder of this computer (rule 62)" },
   "accounts.list": ok("no fields"),
-  "accounts.pool": ok("bot name only; the server's Hermes lists its own pool (rule 72)"),
+  "accounts.pool": ok("bot name only; the server's Hermes lists its own pool (rule 73)"),
   "accounts.add": ok("a CLI id and a label the person typed"),
   "accounts.set_active": ok("ids the server listed"),
   "accounts.remove": ok("ids the server listed"),
@@ -119,7 +119,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "thread.remove": ok("a thread id the server listed"),
   "thread.prs": ok("a thread id the server listed"),
   "runs.node_session": ok("run, node or ref ids the server's own reads named"),
-  // rule 73: a bot's Kanban items, read and commented on by the Hermes the bridge runs with (the server's, there)
+  // rule 74: a bot's Kanban items, read and commented on by the Hermes the bridge runs with (the server's, there)
   "kanban.list": ok("bot name only"),
   "kanban.show": ok("a task id the server listed"),
   "kanban.comment": ok("a task id the server listed and the text the person typed"),

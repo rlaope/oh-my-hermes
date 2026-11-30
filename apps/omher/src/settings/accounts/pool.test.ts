@@ -1,4 +1,4 @@
-// Subscriptions your bots use (BOUNDARY rule 72): the words a row shows, which rows get Remove, the Hermes version note
+// Subscriptions your bots use (BOUNDARY rule 73): the words a row shows, which rows get Remove, the Hermes version note
 // and the Claude summary + route line that join Claude Code's logins, CLIProxyAPI's and the bot's Hermes pool.
 import { describe, expect, it } from "vitest";
 import type { AccountGroup } from "../../lib/protocol";

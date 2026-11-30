@@ -74,7 +74,7 @@ pub enum Form {
     SignIn,
 }
 
-// ---------------------------------------------------------------- a bot's credential pool (rule 72)
+// ---------------------------------------------------------------- a bot's credential pool (rule 73)
 
 /// The providers whose Add in Settings › Accounts opens Hermes' own OAuth sign-in (`--type oauth`), as Hermes names
 /// them; any other provider's Add is `--type api-key`. `anthropic` is here (unlike `SIGN_IN`): the page says first
@@ -185,7 +185,7 @@ fn run_pool(args: &[String]) -> Result<Option<bool>, String> {
     }
 }
 
-/// Settings › Accounts › a bot's subscriptions › Add (rule 72): the system terminal with `hermes -p <profile> auth add
+/// Settings › Accounts › a bot's subscriptions › Add (rule 73): the system terminal with `hermes -p <profile> auth add
 /// <provider> --type oauth|api-key`. Refused on a server (rule 47) before anything else.
 #[tauri::command]
 pub(crate) async fn hermes_pool_add(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String, oauth: bool) -> Result<(), String> {
@@ -193,7 +193,7 @@ pub(crate) async fn hermes_pool_add(shell: tauri::State<'_, crate::Shell>, profi
     tauri::async_runtime::spawn_blocking(move || open_pool_add(&profile, &provider, oauth)).await.map_err(|e| e.to_string())?
 }
 
-/// … › Reset (rule 72): `hermes -p <profile> auth reset <provider>`, no terminal; only whether it worked comes back
+/// … › Reset (rule 73): `hermes -p <profile> auth reset <provider>`, no terminal; only whether it worked comes back
 /// (null: a Windows shim, run in the system terminal instead, `pool_run`).
 #[tauri::command]
 pub(crate) async fn hermes_pool_reset(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String) -> Result<Option<bool>, String> {
@@ -201,7 +201,7 @@ pub(crate) async fn hermes_pool_reset(shell: tauri::State<'_, crate::Shell>, pro
     tauri::async_runtime::spawn_blocking(move || run_pool(&pool_reset_args(&profile, &provider)?)).await.map_err(|e| e.to_string())?
 }
 
-/// … › Remove, after the page's confirm (rule 72): `hermes -p <profile> auth remove <provider> <entry id>`, no terminal
+/// … › Remove, after the page's confirm (rule 73): `hermes -p <profile> auth remove <provider> <entry id>`, no terminal
 /// (a Windows shim: the system terminal, as Reset).
 #[tauri::command]
 pub(crate) async fn hermes_pool_remove(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String, entry: String) -> Result<Option<bool>, String> {
@@ -301,7 +301,7 @@ pub fn open(form: Form, provider: &str) -> Result<(), String> {
 }
 
 /// Settings › Accounts › a bot's subscriptions › Add: the system terminal running exactly
-/// `hermes -p <profile> auth add <provider> --type oauth|api-key` (rule 72; `pool_add_args`).
+/// `hermes -p <profile> auth add <provider> --type oauth|api-key` (rule 73; `pool_add_args`).
 pub fn open_pool_add(profile: &str, provider: &str, oauth: bool) -> Result<(), String> {
     let args = pool_add_args(profile, provider, oauth)?;
     open_terminal(&args)

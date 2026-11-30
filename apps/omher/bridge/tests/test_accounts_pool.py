@@ -1,4 +1,4 @@
-"""A bot's credential pool (BOUNDARY rule 72): Hermes' own `hermes -p <bot> auth list`, read line by line. Only
+"""A bot's credential pool (BOUNDARY rule 73): Hermes' own `hermes -p <bot> auth list`, read line by line. Only
 headers, rows and free-tier lines are kept; notes, the external-logins notice and an interrupted update's recovery lines
 are dropped, and nothing token-shaped leaves the bridge. The op tests use a temp Hermes home and a fake runner; no real
 Hermes runs here."""
@@ -221,7 +221,7 @@ class Op(unittest.TestCase):
 
 
 class CpaConfig(unittest.TestCase):
-    """Rules 18 and 72: `cpa_config` is the one reader of CLIProxyAPI's `config.yaml`; it keeps only `auth_dir` and
+    """Rules 18 and 73: `cpa_config` is the one reader of CLIProxyAPI's `config.yaml`; it keeps only `auth_dir` and
     `port` and clears what it parsed, so a key stored in that file never leaves it."""
 
     MARK = "synthetic-review-marker"

@@ -14,6 +14,10 @@ part of the `omh` Python package.
 
 Boundary: [`docs/OMHER-BOUNDARY.md`](../../docs/OMHER-BOUNDARY.md).
 
+When Hermes sends a public progress update during a turn, the main chat and threads show it as a separate
+live note, not part of the final reply. Raw Hermes reasoning stays hidden. These notes are not reconstructed
+when the app reloads chat history. Hermes controls whether it sends them (`display.interim_assistant_messages`).
+
 ## Install
 
 **One command.** It installs Hermes Agent and oh-my-hermes if they are missing, then omher

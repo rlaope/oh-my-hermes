@@ -1,4 +1,4 @@
-// The four ops this lane adds to the bridge protocol (BOUNDARY rule 73): `kanban.list` and `kanban.show` (reads), and
+// The four ops this lane adds to the bridge protocol (BOUNDARY rule 74): `kanban.list` and `kanban.show` (reads), and
 // the person's own `kanban.comment` and `kanban.unblock`. Its own small connection, as src/harness/client.ts keeps one,
 // so the Items view never touches the store's client or its events.
 import { BridgeClient } from "../lib/bridge";

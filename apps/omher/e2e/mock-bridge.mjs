@@ -89,7 +89,7 @@
 // state?, exit?, count?, failed?} (background processes of `bot` finished, one or a batch: `process.done` with the
 // line's id, then the turn it wakes). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
 // bot_in / process_done), as the bridge's chat_messages makes them.
-// Kanban items (BOUNDARY rule 73): kanban.list / kanban.show answer the shapes the bridge makes of Hermes v0.23.5's
+// Kanban items (BOUNDARY rule 74): kanban.list / kanban.show answer the shapes the bridge makes of Hermes v0.23.5's
 // `kanban list|show --json` (bridge/tests/fixtures/kanban-v0235, through kanban_task / kanban_show), for `kami`; the
 // task id is checked as the bridge checks it; kanban.comment appends a comment and kanban.unblock turns a blocked task
 // ready. mock.kanban {hermes?: version} answers `old_hermes` for a version before 0.21.4.
@@ -966,7 +966,7 @@ function accountsList() {
   };
 }
 const acctUpdate = () => setTimeout(() => broadcast({ event: "accounts.update", bot: "" }), 0);
-// A bot's Hermes credential pool (accounts.pool, BOUNDARY rule 72), shaped as the real bridge parses
+// A bot's Hermes credential pool (accounts.pool, BOUNDARY rule 73), shaped as the real bridge parses
 // `hermes -p <bot> auth list`: Kami and Friren reach Claude through a local CLIProxyAPI (claude-proxy), so their pool
 // is codex + openrouter (one env row, one manual in use); the default bot ("Hermes") runs on anthropic with one
 // exhausted Claude row (its reason names the 5-hour window), one that needs signing in again, and Nous' free tier. mock.pool {bot, ...}
@@ -1010,7 +1010,7 @@ function acctFind(p) {
   return a;
 }
 
-// ---- Kanban items (rule 73) -------------------------------------------------------------------------------------
+// ---- Kanban items (rule 74) -------------------------------------------------------------------------------------
 const KANBAN_ID = /^t_[0-9a-f]{8}$/;
 const KANBAN_SEED = () => {
   const at = Math.floor(now());
@@ -1025,7 +1025,7 @@ const KANBAN_SEED = () => {
       events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "dependency_wait", line: "", at: at - 3500 }] },
     t_6cd3d41f: { ...t("t_6cd3d41f", "Review the waiting line copy", "review", { started_at: at - 800 }), parents: [], children: [], summary: "Copy drafted in en/ko/ja/zh", comments: [],
       events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "review_requested", line: "Copy drafted in en/ko/ja/zh", at: at - 700 }] },
-    t_77513121: { ...t("t_77513121", "Pin BOUNDARY rule 73", "done", { body: "Done means: rule 73 documented and pinned by tests.", result: "Rule 73 added", started_at: at - 500, completed_at: at - 300,
+    t_77513121: { ...t("t_77513121", "Pin BOUNDARY rule 74", "done", { body: "Done means: rule 74 documented and pinned by tests.", result: "Rule 73 added", started_at: at - 500, completed_at: at - 300,
       pr: { url: "https://github.com/rlaope/oh-my-hermes/pull/3290", repo: "rlaope/oh-my-hermes", number: 3290 } }), parents: [], children: [], summary: "Rule 73 added", comments: [],
       events: [{ kind: "created", line: "", at: at - 3600 }, { kind: "completed", line: "Rule 73 added", at: at - 300 }] },
     t_b9942ebd: { ...t("t_b9942ebd", "Retry the nightly build", "scheduled", { waiting: "after the 18:00 quota reset" }), parents: [], children: [], summary: null, comments: [],

@@ -1,4 +1,4 @@
-// Settings › Accounts › Subscriptions your bots use (BOUNDARY rule 72) against the mock bridge: each bot's Hermes pool
+// Settings › Accounts › Subscriptions your bots use (BOUNDARY rule 73) against the mock bridge: each bot's Hermes pool
 // in rows with the in-use mark and statuses in words, the Claude summary and route line, Add opening Hermes' own
 // `auth add` (the argv shown), Remove behind a confirm, an env row with no Remove, the Hermes < 0.23.5 note, and on a
 // server no Add, Reset or Remove. A plain browser has no desktop shell: `window.__omherPoolHost` records the calls.

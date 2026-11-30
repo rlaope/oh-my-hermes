@@ -282,6 +282,7 @@ class FoldTests(unittest.TestCase):
         app._on_input(Key(DOWN))
         for _ in range(10):
             app._on_input(Key(UP))
+        app._on_input(Key(DOWN))  # the top row is the run's own; the done row is the one under it
         self.assertEqual(app.tree_selected, "settled:layer 1")
         app._on_input(Key(RIGHT))
         self.assertEqual(app.tree_selected, "layer:layer 1", "the first of its layers is highlighted")

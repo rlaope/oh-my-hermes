@@ -1,4 +1,4 @@
-// Tasks › Items (BOUNDARY rule 73): a bot's Hermes Kanban tasks, grouped by status, each opening its item page (Done
+// Tasks › Items (BOUNDARY rule 74): a bot's Hermes Kanban tasks, grouped by status, each opening its item page (Done
 // means, links, activity), a comment that sends one `kanban.comment`, and Unblock on a blocked task (one
 // `kanban.unblock`). Hermes older than 0.21.4 shows "Needs Hermes 0.21.4" and asks nothing.
 // Shots (the list, an item): OMHER_SHOTS=<dir>.
@@ -123,7 +123,7 @@ test("Hermes older than 0.21.4: the view says so and lists nothing", async ({ pa
   expect((await kanbanCalls()).map((c) => c.op)).toEqual(["kanban.list"]);
 });
 
-test("a running item says it waits on a spent subscription, from the bot's accounts.pool read (rule 72)", async ({ page }) => {
+test("a running item says it waits on a spent subscription, from the bot's accounts.pool read (rule 73)", async ({ page }) => {
   const back = Math.floor(Date.now() / 1000) + 2 * 3600;
   const row = (n: number, entry_id: string, retry_at: number) =>
     ({ n, label: `claude-max-${n}`, auth_type: "oauth", entry_id, priority: n - 1, source: "hermes_pkce", status: "exhausted", reason: "usage_limit (429)", retry_at_text: "2h", retry_at, current: n === 1 });

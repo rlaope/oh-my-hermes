@@ -35,6 +35,13 @@ is one of its nodes whose child is running. With none, the first of:
 And, a child running or not, a node open past the stuck mark (the profile's
 ``dag_stuck_after_s``, ``0`` turns it off): ``omh_dag action=status``.
 
+A run the person paused from the OMH TUI (`dag_pause`) is named once too, a
+child running or not, and with no call to make: the line says it is paused,
+that nothing is to be dispatched, and the key that resumes it. A run with
+nothing else to move and a node whose child the person stopped is named the
+same way. Neither is a reason a resumed session goes on with by itself
+(`RESUMABLE_REASONS`): only the person's resume moves such a run.
+
 Not named: a node out within ``dag_stale_after_s`` (its child may still be
 starting), a parked node whose ``wake_at`` is ahead, and a node exported to a
 coding owner or left to the parent (``lane`` fanout or parent), which its
@@ -88,9 +95,11 @@ MAX_FINISHED_RECORDS: Final = 512
 MAX_NODES_NAMED: Final = 3
 REASONS: Final = (
     "returned", "lost", "parked_due", "out_no_child", "ready_idle", "ready_held", "needs_repair", "stuck",
+    "paused", "stopped",
 )
 # The reasons a resumed session goes on with by itself (`waiting_run`): work a turn moves with no node running.
-# Not ``needs_repair`` (repair or cancel is the person's call) nor ``stuck`` (a node may still be running).
+# Not ``needs_repair`` (repair or cancel is the person's call) nor ``stuck`` (a node may still be running), and
+# never ``paused`` or ``stopped``: the person holds that run, and only their own resume moves it.
 RESUMABLE_REASONS: Final = ("returned", "lost", "parked_due", "out_no_child", "ready_idle")
 
 _lock = threading.Lock()
@@ -106,10 +115,14 @@ def wake_needed(
 
     With no node running: ``returned`` (unsettled), ``lost`` (`dag_run.lost_for_good`), then what
     `dag_run.offerable` would hand out now, by state: ``parked_due``, ``out_no_child``, ``ready_idle``; then
-    ``needs_repair`` (`dag_run.run_state`), its failed or blocked nodes with a repair cycle left.
-    Running or not: ``stuck`` from `dag_run.stuck`.
+    ``needs_repair`` (`dag_run.run_state`), its failed or blocked nodes with a repair cycle left; then ``stopped``,
+    the nodes whose child the person stopped (no call moves them: the line says so).
+    Running or not: ``paused`` first (the person holds the run; its nodes are the stopped ones), and ``stuck`` from
+    `dag_run.stuck`.
     """
     states = {node_id: str(info["state"]) for node_id, info in derived.items()}
+    if dag_run.run_state(record, derived) == dag_run.PAUSED:
+        return "paused", dag_run.stopped_nodes(record, derived)
     if "running" not in states.values():
         returned = [node_id for node_id, state in states.items() if state == "returned"]
         if returned:
@@ -125,6 +138,9 @@ def wake_needed(
         if dag_run.run_state(record, derived) == "needs_repair":
             return "needs_repair", [node_id for node_id in dag_run.open_failures(record, derived)
                                     if dag_run.cycles_left(record, node_id) > 0]
+        stopped = dag_run.stopped_nodes(record, derived)
+        if stopped:
+            return "stopped", stopped
     found = dag_run.stuck(record, derived, now, limits=limits)
     if found:
         return "stuck", [node_id for node_id, _age in found]
@@ -140,6 +156,15 @@ def open_run_text(reason: str, run: str, nodes: list[str], mark: str) -> str:
     it, each = ("it", "it") if one else ("them", "each")
     idle = "no node of this run is running"
     head = f"[OMH dag] Run {run}:"
+    if reason == "paused":
+        held = f" ({named} stopped mid-work)" if nodes else ""
+        return (f"{head} the person paused it{held}. Dispatch nothing for it, do not redo or work around its nodes, "
+                f"and do not cancel it: it moves only when they resume it with {dag_run.RESUME_HOW}. If they ask you "
+                "to continue it, tell them that key.")
+    if reason == "stopped":
+        return (f"{head} the person stopped the child of {named}, and {idle}. {'It is' if one else 'They are'} "
+                f"neither accepted nor failed: do not settle, repair or redo {it}. {'It runs' if one else 'They run'} "
+                f"again only when the person resumes with {dag_run.RESUME_HOW}; tell them so.")
     if reason == "returned":
         return (f"{head} {named} came back and {'is' if one else 'are'} not settled, and {idle}. Read "
                 f"{'its handoff' if one else 'each handoff'} and call omh_dag action=settle run={run} for {each}; "

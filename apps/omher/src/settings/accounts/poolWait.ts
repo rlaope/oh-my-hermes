@@ -1,4 +1,4 @@
-// The last `accounts.pool` read per bot (BOUNDARY rule 72), kept so Tasks › Items (rule 73) can say that a running
+// The last `accounts.pool` read per bot (BOUNDARY rule 73), kept so Tasks › Items (rule 74) can say that a running
 // item waits on a spent subscription. Subscriptions your bots use notes each read it makes, and so does the Items view
 // when it lists a running item. Only the parsed rows the bridge sends are kept, never a key. Nothing here talks to the
 // bridge.

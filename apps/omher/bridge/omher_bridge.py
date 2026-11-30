@@ -3536,7 +3536,7 @@ def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int |
     return code, text
 
 
-# ---------------------------------------------------------------- Hermes Kanban items (BOUNDARY rule 73)
+# ---------------------------------------------------------------- Hermes Kanban items (BOUNDARY rule 74)
 # A bot's ongoing work as Hermes keeps it on its Kanban board, read through Hermes' own `kanban list|show --json` (the
 # JSON `hermes_cli/kanban_output.py` `_task_to_dict` and `kanban.py` `_cmd_show` print). omher never opens kanban.db.
 # The only writes are the person's own: one comment (`kanban comment`) and one unblock (`kanban unblock`) per click.
@@ -4205,7 +4205,7 @@ def fallback_chain(profile_dir: Path) -> dict:
     return {"chain": chain, "editable": editable}
 
 
-# ---------------------------------------------------------------- a bot's credential pool (BOUNDARY rule 72)
+# ---------------------------------------------------------------- a bot's credential pool (BOUNDARY rule 73)
 # The subscriptions Hermes itself rotates for a bot: one fixed `hermes -p <bot> auth list` (Hermes has no `--json` for
 # it), run as rule 41 runs Hermes' commands, read line by line. Only a provider header (`<provider> (<k> credentials):`),
 # a row (`  #<n>  <label> <auth_type> id=<id> priority=<p> <source>[ <status>] [←]`) and a free-tier line
@@ -4315,7 +4315,7 @@ def pool_list_argv(hermes: str, bot: str) -> list[str]:
 
 
 def run_hermes_pool_list(hermes: str, bot: str, home: Path, timeout: float) -> tuple[int | None, str]:
-    """Rule 72: one `hermes -p <bot> auth list` (pool_list_argv) through `_run_hermes_argv`."""
+    """Rule 73: one `hermes -p <bot> auth list` (pool_list_argv) through `_run_hermes_argv`."""
     return _run_hermes_argv(pool_list_argv(hermes, bot), home, timeout)
 
 
@@ -6828,7 +6828,7 @@ def omher_accounts_root(user_home: Path | None = None) -> Path:
 
 
 def cpa_config(user_home: Path) -> dict:
-    """The one reader of a local CLIProxyAPI's `config.yaml` (rules 18 and 72): `{auth_dir, port}` and nothing else.
+    """The one reader of a local CLIProxyAPI's `config.yaml` (rules 18 and 73): `{auth_dir, port}` and nothing else.
     `auth_dir` is where its auth files sit (`oauth.auth-dir` or `auth-dir`, a path string, `~` meaning this home;
     else `~/.cli-proxy-api`), None when there is no config; `port` is what it listens on (`server.port` or the older
     top-level `port`, 1-65535), None when it names none. The file is parsed fresh, never through `_load_yaml`'s cache,
@@ -8039,8 +8039,8 @@ def unwrap_steer(text: str) -> tuple[str, bool]:
 
 def _turn_answers(rows, running: bool = False) -> set[int]:
     """The index of each turn's answer: its last assistant row with text. Hermes stores the commentary it writes
-    beside its tool calls ("Now I'll run the tests") as assistant rows of their own; the live chat never shows them
-    as bubbles (the activity line stands for that work), so a reopened chat does not either: one bubble per turn.
+    beside its tool calls ("Now I'll run the tests") as assistant rows of their own. A live `message.interim` is
+    separate from these saved answers; reopening a chat does not reconstruct progress notes from those rows.
     A turn still `running` has no answer yet: its rows so far are all commentary."""
     keep: set[int] = set()
     last = None
@@ -8863,9 +8863,9 @@ PEER_REFUSED = {
     # rule 71: a bot's backup model is in its own config, set on the computer it runs on
     "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
     "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
-    # rule 72: a bot's credential pool is read by that computer's Hermes
+    # rule 73: a bot's credential pool is read by that computer's Hermes
     "accounts.pool": "A bot's subscriptions are read on the computer it runs on; {label}'s bots run on another one.",
-    # rule 73: a bot's Kanban board is read and written by the Hermes on the computer it runs on
+    # rule 74: a bot's Kanban board is read and written by the Hermes on the computer it runs on
     "kanban.list": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
     "kanban.show": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
     "kanban.comment": "A bot's Kanban items are read on the computer it runs on; {label}'s bots run on another one.",
@@ -10149,22 +10149,34 @@ class Bridge:
                     await out("session.title", title=_one_line(name, CLI_TITLE))
             elif isinstance(title, str) and title.strip() and not title.startswith(FOLDER_CHAT_PREFIX):
                 await out("session.title", title=_one_line(title, CLI_TITLE))
-        elif typ == "message.delta":
+        elif typ in ("message.delta", "message.interim"):
             text = p.get("text")
-            if isinstance(text, str) and text:
-                await self._begin_turn(conn, chat)
+            interim = typ == "message.interim"
+            if interim and chat is None:
+                # an answer Hermes hands over whole mid-turn (already_streamed: its deltas came before) closes the
+                # answer streamed so far for the thread blocks (rule 39), as on main
+                self._split_flush(conn)
+                if isinstance(text, str) and not p.get("already_streamed"):
+                    conn.split_said = text
+                    self._split_flush(conn)
+            if text is None and not interim and chat is None:
+                self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
+                return
+            if not isinstance(text, str) or not (text.strip() if interim else text):
+                return
+            # Newer Hermes identifies the stream segment a commentary event seals. Older versions
+            # still supply the text and whether it was streamed already.
+            turn_id, segment = p.get("turn_id"), p.get("segment")
+            segment_id = (f"progress-{turn_id}-{segment}" if isinstance(turn_id, str) and turn_id
+                          and type(segment) is int and segment >= 0 else None)
+            await self._begin_turn(conn, chat)
+            if interim:
+                await out("progress", id=segment_id or f"progress-{uuid.uuid4().hex}", text=text,
+                          already_streamed=p.get("already_streamed") is True)
+            else:
                 if chat is None:
                     self._split_take(conn, p, text)
-                await out("delta", text=text)
-            elif text is None and chat is None:
-                self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
-        elif typ == "message.interim" and chat is None:
-            # an answer Hermes hands over whole mid-turn (already_streamed: its deltas came before)
-            self._split_flush(conn)
-            text = p.get("text")
-            if isinstance(text, str) and not p.get("already_streamed"):
-                conn.split_said = text
-                self._split_flush(conn)
+                await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
             # Hermes' canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream
             # was the delivery): the final answer is then the one streamed since the last boundary
@@ -10187,9 +10199,14 @@ class Bridge:
             elif chat.kind == "thread" and text.strip():
                 chat.last = [ln for ln in text.strip().splitlines() if ln.strip()][-1]
                 chat.last_at = time.time()
-            if text.strip():
+            settles_progress = (status not in ("interrupted", "error") and
+                                (p.get("response_previewed") is True or p.get("response_reused") is True))
+            # An explicit null can mean the reply was already delivered. An empty string can
+            # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
+            if text.strip() or (settles_progress and "text" in p and raw is None):
                 watch = await self._watch_tag(conn, turn) if chat is None else None
-                await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}))
+                await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
+                          **({"settles_progress": True} if settles_progress else {}))
             if status == "interrupted":
                 await self._end_turn(conn, "interrupted", chat=chat)
             elif status == "error":
@@ -12352,7 +12369,7 @@ class Bridge:
         return await self._fallback_read(self._profile_bot(p))
 
     async def op_accounts_pool(self, p) -> dict:
-        """Rule 72: a bot's credential pool, Hermes' own `hermes -p <bot> auth list` read line by line (parse_auth_list),
+        """Rule 73: a bot's credential pool, Hermes' own `hermes -p <bot> auth list` read line by line (parse_auth_list),
         with the Hermes version and whether the bot's provider is a local CLIProxyAPI (`via_cpa`). The page sends only
         the bot; the profile comes from the bridge's own bot list. Nothing is written and nothing else runs."""
         bot = self._profile_bot(p)
@@ -12434,7 +12451,7 @@ class Bridge:
             line = said or f"Hermes exited with code {code}."
         return {"outcome": "failed", "line": line, **after}
 
-    # ------------------------------------------------------------ Hermes Kanban items (BOUNDARY rule 73)
+    # ------------------------------------------------------------ Hermes Kanban items (BOUNDARY rule 74)
 
     def _kanban_hermes(self) -> str:
         version = ""

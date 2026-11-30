@@ -74,7 +74,7 @@ describe("Kanban items", () => {
   });
 });
 
-describe("poolWaitText: the pool lane's accounts.pool read (rule 72) behind a running item's line", () => {
+describe("poolWaitText: the pool lane's accounts.pool read (rule 73) behind a running item's line", () => {
   afterEach(() => clearPoolReads());
   const NOW = Math.floor(new Date(2026, 10, 30, 15, 0).getTime() / 1000);
   const at18 = Math.floor(new Date(2026, 10, 30, 18, 0).getTime() / 1000);

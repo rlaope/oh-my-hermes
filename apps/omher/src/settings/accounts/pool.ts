@@ -1,4 +1,4 @@
-// Settings › Accounts › Subscriptions your bots use (BOUNDARY rule 72): what one bot's Hermes rotates (its credential
+// Settings › Accounts › Subscriptions your bots use (BOUNDARY rule 73): what one bot's Hermes rotates (its credential
 // pool, `hermes -p <bot> auth list` read by the bridge), in words, plus a Claude summary that joins what omher already
 // knows (Claude Code's own logins and CLIProxyAPI's, rule 18) with the bot's Hermes `anthropic` rows, and the route the
 // bot's Claude really takes. Pure functions only; the page and the desktop shell's fixed forms live elsewhere.
@@ -99,7 +99,7 @@ export function statusWords(c: PoolCredential, provider: string, now: number): s
   return c.reason || t("pool.unknown");
 }
 
-/** Tasks › Items' line for a running item (rule 73 reading rule 72's pool): "waiting on usage limit · back at 18:00"
+/** Tasks › Items' line for a running item (rule 74 reading rule 73's pool): "waiting on usage limit · back at 18:00"
  *  when every credential of the bot's own provider is spent (Hermes rotates while one still works) and at least one
  *  says when it is back; the soonest one is named. Null for a bot through CLIProxyAPI (Hermes' pool is not used). */
 export function poolWaitWords(read: PoolRead | null | undefined, now: number): string | null {

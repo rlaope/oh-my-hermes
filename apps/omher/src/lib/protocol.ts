@@ -813,7 +813,7 @@ export interface OpMap {
   "usage.read": { params: Record<string, never>; result: { providers: UsageProvider[] } };
   /** The coding CLIs on this computer with their logins: the CLI's own home first, then omher's added ones. */
   "accounts.list": { params: Record<string, never>; result: { groups: AccountGroup[] } };
-  /** A bot's Hermes credential pool (`hermes -p <bot> auth list`, BOUNDARY rule 72): rows only, nothing token-shaped. */
+  /** A bot's Hermes credential pool (`hermes -p <bot> auth list`, BOUNDARY rule 73): rows only, nothing token-shaped. */
   "accounts.pool": { params: { bot: string }; result: import("../settings/accounts/pool").PoolRead };
   /** A new empty folder ~/.omher/accounts/<cli>/<id>/; the app then runs the CLI's own sign-in with it. */
   "accounts.add": { params: { cli: AccountCli; label: string }; result: { id: string; dir: string } };
@@ -1088,8 +1088,10 @@ export type BridgeEvent =
       seconds?: number;
     })
   | (EventBase & { event: "skill"; name: string })
-  | (EventBase & { event: "delta"; text: string })
-  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag })
+  | (EventBase & { event: "delta"; text: string; segment_id?: string })
+  /** Public Hermes commentary; seals the live segment without ending the turn. */
+  | (EventBase & { event: "progress"; id: string; text: string; already_streamed: boolean })
+  | (EventBase & { event: "message"; id: string; text: string; watch?: WatchTag; settles_progress?: boolean })
   /** A command's answer that came while a turn runs (`chat.command`): a note in the chat, not the turn's answer. */
   | (EventBase & { event: "command.output"; id: string; text: string; /** the command as typed, e.g. `/usage` */ command?: string })
   /** A folder chat's name from Hermes (its titler or /title); `session` names the folder chat. */

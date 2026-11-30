@@ -1,4 +1,4 @@
-// Settings › Accounts › Subscriptions your bots use (BOUNDARY rule 72): one block per bot with the credentials its
+// Settings › Accounts › Subscriptions your bots use (BOUNDARY rule 73): one block per bot with the credentials its
 // Hermes rotates (`hermes -p <bot> auth list`, read by the bridge: `accounts.pool`), a Claude summary that joins
 // Claude Code's own logins, CLIProxyAPI's (rule 18) and the bot's Hermes `anthropic` rows, and one line saying which
 // path the bot's Claude takes. Add opens the system terminal with Hermes' own `auth add`; Reset and Remove run Hermes'

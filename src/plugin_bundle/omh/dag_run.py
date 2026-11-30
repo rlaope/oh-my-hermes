@@ -1,9 +1,10 @@
 """`omh_dag/v1`: one dag-ulw run, its nodes, attempts and repair cycles, and what is ready next.
 
-The `omh_dag` tool (`tools/dag_tool.py`) is the only writer; the delegation
-graph (`delegation_graph.py`) reads it. Hermes runs every node: the parent
-agent dispatches the ready nodes with its own `delegate_task`, and nothing
-here executes, delegates or calls a model.
+The `omh_dag` tool (`tools/dag_tool.py`) writes it, and so does the person's
+own pause and resume from the OMH TUI (`dag_pause.py`), under the same lock;
+the delegation graph (`delegation_graph.py`) reads it. Hermes runs every node:
+the parent agent dispatches the ready nodes with its own `delegate_task`, and
+nothing here executes, delegates or calls a model.
 
 The record
 ----------
@@ -67,6 +68,22 @@ decides once and the record keeps the answer): its verify node never rides in
 a ``delegate_task`` call but comes back under ``for_parent``, for the parent's
 own turn, so the run costs one child fewer. `settle_many` closes several
 nodes' attempts in one call, all of them or none.
+
+The person can pause a run, and stop one child of it
+----------------------------------------------------
+From the OMH TUI only, and never the parent agent (`dag_pause.py`). Before the
+TUI asks Hermes to interrupt a child, the open attempt records who was asked
+to stop and when (``stop_asked``: the time and the subagent ids). A child
+Hermes then reports ``interrupted`` is the person's stop only when that record
+names it and its stop was observed after the ask: its node is ``interrupted``
+(`STOPPED`), neither accepted nor failed, never offered and never repaired.
+``interrupted`` with no such record, a stop observed before the ask, and any
+other failure status stay ``returned`` on the failure path they were on. A
+paused run (``paused_at``) hands out nothing by any road (`offerable`).
+`resume` closes each stopped attempt with the internal outcome `STOPPED`, so
+the node goes out again as a fresh attempt that takes a new token and binds
+none of the old children (``not_children``), and that spends no repair cycle
+and no provider retry: neither count reads that outcome.
 """
 
 from __future__ import annotations
@@ -267,6 +284,19 @@ _BASE: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/@-]{0,63}$")
 SATISFIED: Final = frozenset({"accepted", "repaired", CARRIED})
 OPEN: Final = frozenset({"handed_out", "running", "returned"})
 LIVE: Final = OPEN | {"parked"}
+# A node whose child the person stopped (`stopped_by_person`), and the internal outcome `resume` closes its attempt
+# with. Not `OPEN`: nothing settles it. Not a failure: no repair answers it. It waits for the person's resume.
+STOPPED: Final = "interrupted"
+STOPPED_REASON: Final = "stopped by the person; runs again once they resume"
+# The run state while the person holds it (``paused_at``): not finished, and nothing is handed out.
+PAUSED: Final = "paused"
+# The subagent ids one attempt's ``stop_asked`` and ``not_children`` keep, newest last.
+MAX_STOP_TARGETS: Final = 8
+MAX_SUBAGENT_ID_CHARS: Final = 120
+# How the person resumes, as every surface that names a pause says it: the one control there is.
+RESUME_HOW: Final = "r on the run row in the OMH TUI"
+# The outcomes that close an attempt and leave its node to go out again as a new one.
+_REOPENING: Final = ("retry", "escalated", STOPPED)
 
 
 @dataclass(frozen=True)
@@ -349,6 +379,9 @@ def _record_shape_ok(raw: object) -> bool:
         return False
     # The fast mark `define` decided once (`fast_ineligible`); a run defined without it has no key.
     if "fast" in raw and not isinstance(raw["fast"], bool):
+        return False
+    # The person's pause (`pause`); a run never paused, or resumed since, has no key.
+    if "paused_at" in raw and _number(raw["paused_at"]) is None:
         return False
     # The coding owners the defining request named (`dag_tool._define`); only `define` writes them.
     owners = raw.get("owners", [])
@@ -1050,15 +1083,20 @@ def attempt_open(attempt: object) -> bool:
     return isinstance(attempt, Mapping) and attempt.get("settled_at") is None and not attempt.get("outcome")
 
 
-def parent_lane_open(record: Mapping[str, Any]) -> list[str]:
+def parent_lane_open(record: Mapping[str, Any], *, through_pause: bool = False) -> list[str]:
     """A fast run's verify nodes whose attempt is out on the parent lane right now, in record order.
 
     ``[]`` for a run that is not fast or is cancelled. What the write guard binds the parent to
     (`dag_scope_guard`) and what `ready` counts before it hands the parent another check. A node a later repair
     group superseded is left out though its attempt was never closed: `settle` refuses it as not out, so nothing
     could ever release it.
+
+    A run the person paused answers ``[]`` too: it asks nothing of the parent (`settle` refuses its node until the
+    resume), so the guard does not hold the parent's writes to a check it cannot settle. ``through_pause`` reads
+    the attempt as open all the same, for `ready`'s count: the check is the parent's again at the resume, so no
+    other run's check is handed to the parent meanwhile.
     """
-    if record.get("cancelled_at") is not None:
+    if record.get("cancelled_at") is not None or (record.get("paused_at") is not None and not through_pause):
         return []
     mine = set(parent_nodes(record))
     found = []
@@ -1223,8 +1261,35 @@ def attempt_child(attempt: Mapping[str, Any], children: Sequence[Mapping[str, An
     out = _number(attempt.get("handed_out_at")) or 0.0
     # A short park can end within the normal binding slack: its old child must not take the fresh attempt.
     slack = 0.0 if attempt.get("resume_handle") else BIND_SLACK_SECONDS
-    matched = [child for child in children if (_number(child.get("started_at")) or 0.0) >= out - slack]
+    # Nor must a child of an attempt the person stopped, however soon the resume came (`resume`).
+    barred = attempt.get("not_children")
+    barred = barred if isinstance(barred, list) else []
+    matched = [child for child in children if (_number(child.get("started_at")) or 0.0) >= out - slack
+               and child.get("subagent_id") not in barred]
     return matched[-1] if matched else None
+
+
+def stop_targets(attempt: Mapping[str, Any]) -> list[str]:
+    """The subagent ids the person asked to stop for this attempt (``stop_asked``), or ``[]``."""
+    asked = attempt.get("stop_asked")
+    listed = asked.get("children") if isinstance(asked, Mapping) else None
+    return [item for item in listed if isinstance(item, str)] if isinstance(listed, list) else []
+
+
+def stopped_by_person(attempt: Mapping[str, Any], child: Mapping[str, Any]) -> bool:
+    """Whether ``child``'s stop is the one the person asked for, by the record and nothing else.
+
+    All of: the attempt recorded an ask (``stop_asked``) that names this child, Hermes reports the child
+    ``interrupted``, and it observed that stop no earlier than the ask. Hermes gives ``interrupted`` for its own cuts
+    too, so the status alone proves nothing; a timeout or a failure after the ask is that failure.
+    """
+    asked = attempt.get("stop_asked")
+    stop = child.get("stop")
+    if not isinstance(asked, Mapping) or not isinstance(stop, Mapping) or stop.get("status") != "interrupted":
+        return False
+    at, observed = _number(asked.get("at")), _number(stop.get("observed_at"))
+    return (at is not None and observed is not None and observed >= at
+            and child.get("subagent_id") in stop_targets(attempt))
 
 
 def _root(node: Mapping[str, Any]) -> str:
@@ -1271,7 +1336,7 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
         attempts = node.get("attempts") or []
         last = attempts[-1] if attempts else None
         info: dict[str, Any] = {"child": None, "attempts": len(attempts), "waits_on": [], "held_by": []}
-        if last is None or last.get("outcome") in ("retry", "escalated"):
+        if last is None or last.get("outcome") in _REOPENING:
             info["state"] = "pending"
         elif last.get("outcome") == CARRIED:
             info["state"] = CARRIED
@@ -1289,7 +1354,7 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
             if child is None:
                 info["state"] = "handed_out"
             elif isinstance(child.get("stop"), Mapping):
-                info["state"] = "returned"
+                info["state"] = STOPPED if stopped_by_person(last, child) else "returned"
             else:
                 info["state"] = "running"
         base[node_id] = info
@@ -1321,7 +1386,7 @@ def derive(record: Mapping[str, Any], children: Sequence[Mapping[str, Any]], now
     dead = {node_id for node_id, info in base.items() if info["state"] in ("failed", "blocked")}
     for node_id, info in base.items():
         if info["state"] != "pending":
-            if cancelled and info["state"] in LIVE:
+            if cancelled and (info["state"] in LIVE or info["state"] == STOPPED):
                 info["state"] = "cancelled"
             continue
         parents = nodes[node_id]["depends_on"]
@@ -1349,18 +1414,22 @@ def open_failures(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
 
 
 def run_state(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> str:
-    """``done``, ``cancelled``, ``running``, ``needs_repair`` (failures, a cycle left) or ``stopped`` (none left)."""
+    """``done``, ``cancelled``, ``paused`` (the person holds it), ``running``, ``needs_repair`` (failures, a cycle
+    left) or ``stopped`` (none left). A node the person stopped keeps an unpaused run ``running``: it is not over and
+    not failed, and it waits for them."""
     if record.get("cancelled_at") is not None:
         return "cancelled"
     live = [info for info in derived.values() if info["state"] != "superseded"]
     if all(info["state"] in SATISFIED for info in live):
         return "done"
+    if record.get("paused_at") is not None:
+        return PAUSED
     if any(info["state"] in LIVE or info["state"] == "ready" for info in live):
         return "running"
     failures = open_failures(record, derived)
     if any(cycles_left(record, node_id) > 0 for node_id in failures):
         return "needs_repair"
-    return "stopped"
+    return "running" if any(info["state"] == STOPPED for info in live) else "stopped"
 
 
 def goal_verdict(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> tuple[str, list[str]]:
@@ -1492,8 +1561,10 @@ def counts(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) 
     failures = open_failures(record, derived)
     labels = {str(node["id"]): str(node["label"]) for node in record["nodes"]}
     carried = sum(1 for info in live.values() if info["state"] == CARRIED)
+    stopped = sum(1 for info in live.values() if info["state"] == STOPPED)
     return {
         **({"carried": carried} if carried else {}),
+        **({"stopped": stopped} if stopped else {}),  # by the person (`stopped_by_person`): no failure, no repair
         "total": len(live),
         "done": sum(1 for info in live.values() if info["state"] in SATISFIED),
         "running": sum(1 for info in live.values() if info["state"] == "running"),
@@ -1524,6 +1595,10 @@ def status_line(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, An
         parts.append(f"carried {tally['carried']} of {tally['total']} nodes from {record.get('carried_from')}")
     if tally["parked"]:
         parts.append(f"{tally['parked']} parked")
+    if tally.get("stopped"):
+        parts.append(f"{tally['stopped']} stopped by the person")
+    if record.get("paused_at") is not None and record.get("cancelled_at") is None:
+        parts.append("paused")
     if tally["failed"]:
         parts.append(f"{tally['failed']} failed ({tally['first_failure']})")
     unchecked = sum(1 for node in record["nodes"]
@@ -1555,7 +1630,14 @@ def _layer_index(record: Mapping[str, Any]) -> dict[str, int]:
 
 def offerable(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], now: float, *,
               limits: Limits = DEFAULT_LIMITS) -> list[str]:
-    """Nodes to hand out now: ready ones, ones whose child a restart ended, and ones no child ever took."""
+    """Nodes to hand out now: ready ones, ones whose child a restart ended, and ones no child ever took.
+
+    None while the person holds the run (``paused_at``): every road a node leaves by (a `delegate_task` call, a
+    coding owner's export, the parent lane) starts from this list, so a pause closes them all here. A node the person
+    stopped (`STOPPED`) is never in it either: only their `resume` reopens it.
+    """
+    if record.get("paused_at") is not None:
+        return []
     order = _layer_index(record)
     nodes = []
     for node in record["nodes"]:
@@ -1590,6 +1672,172 @@ def lost_for_good(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, 
             and int(node["attempts"][-1].get("lost", 0)) >= limits.max_lost_reoffers]
 
 
+def stopped_nodes(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    """The nodes whose child the person stopped and that wait for their resume, in record order."""
+    return [str(node["id"]) for node in record["nodes"] if derived[str(node["id"])]["state"] == STOPPED]
+
+
+def paused_say(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]]) -> str:
+    """What the parent is told of a run the person holds, or of nodes they stopped; ``""`` when neither."""
+    stopped = stopped_nodes(record, derived)
+    one = len(stopped) == 1
+    named = f"{'node' if one else 'nodes'} {', '.join(stopped)}"
+    if record.get("paused_at") is not None and record.get("cancelled_at") is None:
+        held = f" ({named} stopped mid-work)" if stopped else ""
+        return (f"The person paused this run{held}: nothing is handed out and nothing is dispatched until they "
+                f"resume it with {RESUME_HOW}. Do not dispatch, redo or work around it, and do not cancel it; settle "
+                "only a node whose child came back on its own. If they ask you to continue, say that key.")
+    if stopped:
+        return (f"The person stopped the child of {named}: {'it is' if one else 'they are'} neither accepted nor "
+                f"failed, and {'is' if one else 'are'} not offered again until they resume with {RESUME_HOW}. Do not "
+                f"settle, repair or redo {'it' if one else 'them'}; the rest of the run goes on.")
+    return ""
+
+
+def _subagent_ids(value: object) -> list[str]:
+    """``value`` as a list of plausible subagent ids: short one-line strings, in order, each once."""
+    found: list[str] = []
+    for item in value if isinstance(value, (list, tuple)) else []:
+        if (isinstance(item, str) and 0 < len(item) <= MAX_SUBAGENT_ID_CHARS and not _CONTROL.search(item)
+                and item not in found):
+            found.append(item)
+    return found
+
+
+def _ask_stop(attempt: dict[str, Any], targets: Sequence[str], now: float) -> None:
+    """Record on an open attempt that the person asked to stop ``targets``. The first ask's time stands: a child
+    named later started after it, so its stop is after it too."""
+    asked = attempt.get("stop_asked")
+    at = _number(asked.get("at")) if isinstance(asked, Mapping) else None
+    merged = stop_targets(attempt)
+    merged.extend(target for target in targets if target not in merged)
+    attempt["stop_asked"] = {"at": now if at is None else at, "children": merged[-MAX_STOP_TARGETS:]}
+
+
+def _live_children(children: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The subagent ids among ``children`` that may still be running: no stop, not ended by a restart, and not one
+    Hermes holds for its own resume (no interrupt reaches that one)."""
+    return [str(child["subagent_id"]) for child in children
+            if child.get("subagent_id") and not isinstance(child.get("stop"), Mapping) and not child.get("lost")
+            and not isinstance(child.get("waiting_resume"), Mapping)]
+
+
+def pause(record: dict[str, Any], children: Sequence[Mapping[str, Any]], now: float, *,
+          also: Mapping[str, object] | None = None) -> dict[str, Any]:
+    """Hold the run for the person and record which children they asked to stop. Stops nothing: the caller asks
+    Hermes to interrupt the children this returns, after the record is written.
+
+    The children are this run's own and no other's: every ledger child bound to one of its nodes that may still be
+    running, and the ones ``also`` names per node id (children the TUI knows that have not started yet, so the ledger
+    does not hold them). Each open attempt no coding owner and no parent lane holds records the ask (``stop_asked``),
+    with no child when none took it yet. Pausing a paused run names and records the children again, so one that
+    started since can be stopped too. Returns ``children`` as ``[{node, subagent_id}]``, ``resuming`` (nodes whose
+    child Hermes will resume on its own, which no interrupt reaches) and ``already``.
+    """
+    if record.get("cancelled_at") is not None:
+        raise DagRefusal("run_cancelled", "The run was cancelled; there is nothing to pause.")
+    derived = derive(record, children, now)
+    if run_state(record, derived) in FINISHED_STATES:
+        raise DagRefusal("run_finished", "The run is over; there is nothing to pause.")
+    bound = bound_children(children, str(record["run"]))
+    named = also if isinstance(also, Mapping) else {}
+    found: list[dict[str, str]] = []
+    seen: set[str] = set()
+    for node in record["nodes"]:
+        node_id = str(node["id"])
+        targets = _live_children(bound.get(node_id, []))
+        targets.extend(target for target in _subagent_ids(named.get(node_id)) if target not in targets)
+        attempts = node.get("attempts") or []
+        last = attempts[-1] if attempts else None
+        if (isinstance(last, dict) and attempt_open(last) and last.get("lane") not in ("fanout", "parent")
+                and derived[node_id]["state"] in ("handed_out", "running")):
+            _ask_stop(last, targets, now)
+        for target in targets:
+            if target not in seen:
+                seen.add(target)
+                found.append({"node": node_id, "subagent_id": target})
+    already = record.get("paused_at") is not None
+    if not already:
+        record["paused_at"] = now
+    record["updated_at"] = now
+    return {"children": found, "already": already,
+            "resuming": [str(node["id"]) for node in record["nodes"] if derived[str(node["id"])].get("waiting_resume")]}
+
+
+def mark_stop(record: dict[str, Any], children: Sequence[Mapping[str, Any]], node_id: str, subagent_id: object,
+              now: float) -> None:
+    """Record that the person asked to stop one child of one node, before the TUI asks Hermes to interrupt it.
+
+    Refused, and nothing recorded, when the node has no attempt out, when the ledger holds that child under another
+    node or run, or when it already stopped: a stop Hermes observed before the ask is never the person's. A child the
+    ledger does not hold yet (one still queued) is recorded, so its stop is read as theirs once it starts.
+    """
+    if record.get("cancelled_at") is not None:
+        raise DagRefusal("run_cancelled", "The run was cancelled; nothing in it is out.")
+    nodes = {str(node["id"]): node for node in record["nodes"]}
+    if node_id not in nodes:
+        raise DagRefusal("unknown_node", f"Node {node_id} is not in run {record['run']}.")
+    targets = _subagent_ids([subagent_id])
+    if not targets:
+        raise DagRefusal("invalid_subagent", "Name the child to stop.")
+    attempts = nodes[node_id].get("attempts") or []
+    last = attempts[-1] if attempts else None
+    state = derive(record, children, now)[node_id]["state"]
+    if not isinstance(last, dict) or not attempt_open(last) or state not in ("handed_out", "running"):
+        raise DagRefusal("node_not_out", f"Node {node_id} has no child running; there is nothing to stop.")
+    known = [child for child in children if child.get("subagent_id") == targets[0]]
+    mine = [child for child in bound_children(children, str(record["run"])).get(node_id, [])
+            if child.get("subagent_id") == targets[0]]
+    if known and not mine:
+        raise DagRefusal("child_not_bound", f"That child does not run node {node_id}.")
+    if mine and targets[0] not in _live_children(mine):
+        raise DagRefusal("child_not_running", f"Node {node_id}'s child is not running; there is nothing to stop.")
+    _ask_stop(last, targets, now)
+    record["updated_at"] = now
+
+
+def resume(record: dict[str, Any], children: Sequence[Mapping[str, Any]], now: float) -> dict[str, Any]:
+    """The person's resume: lift the pause, and close each attempt they stopped so its node goes out again.
+
+    Closed with the internal outcome `STOPPED` (no failure: `_root_failures` and `retry_count` do not read it): an
+    attempt whose child the person stopped (`stopped_by_person`), and one the pause found out with no child that
+    still has none, so it is offered at once and not after the stale mark. Every child the ledger holds for such a
+    node joins the attempt's ``stop_asked``, which the next attempt will not bind (`_barred_children`). Left as it
+    is: a node whose child was asked to stop and has not reported it (``stopping``; it reads `STOPPED` once it does,
+    and waits for another resume), one Hermes holds for its own resume, and anything on the failure path. Returns
+    ``redo`` as ``[(node id, the closed attempt's number)]``, ``stopping`` and ``was_paused``.
+    """
+    if record.get("cancelled_at") is not None:
+        raise DagRefusal("run_cancelled", "The run was cancelled; it cannot be resumed.")
+    derived = derive(record, children, now)
+    bound = bound_children(children, str(record["run"]))
+    redo: list[tuple[str, int]] = []
+    stopping: list[str] = []
+    for node in record["nodes"]:
+        node_id = str(node["id"])
+        attempts = node.get("attempts") or []
+        last = attempts[-1] if attempts else None
+        if not isinstance(last, dict) or not attempt_open(last) or not isinstance(last.get("stop_asked"), Mapping):
+            continue
+        info = derived[node_id]
+        # Out with no child: the parent's turn was stopped before it dispatched the node, or the child was queued
+        # and its interrupt left no ledger row. Either way nothing runs for it, so it goes out again.
+        idle = (info["state"] == "handed_out" and last.get("lane") not in ("fanout", "parent")
+                and not info.get("waiting_resume"))
+        if info["state"] == STOPPED or idle:
+            _ask_stop(last, [str(child["subagent_id"]) for child in bound.get(node_id, []) if child.get("subagent_id")],
+                      now)
+            last.update(settled_at=now, outcome=STOPPED, reason=STOPPED_REASON, provider_error=False)
+            redo.append((node_id, int(last.get("n") or len(attempts))))
+        elif info["state"] == "running":
+            stopping.append(node_id)
+    was_paused = record.pop("paused_at", None) is not None
+    if not was_paused and not redo:
+        raise DagRefusal("nothing_to_resume", "This run is not paused and no node of it was stopped by the person.")
+    record["updated_at"] = now
+    return {"redo": redo, "stopping": stopping, "was_paused": was_paused}
+
+
 def opened_at(attempt: Mapping[str, Any]) -> float:
     """When the attempt first went out. Offering a node again moves ``handed_out_at`` but not this, so a node that
     keeps being offered and never taken still shows how long it has been open."""
@@ -1610,8 +1858,8 @@ def stuck(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], n
     whose child Hermes will resume (a usage limit can hold it for hours), and one exported to a coding owner or
     left to the parent, which no delegate_task child runs.
     """
-    if limits.stuck_after_s <= 0:
-        return []
+    if limits.stuck_after_s <= 0 or record.get("paused_at") is not None:
+        return []  # a run the person holds is open because they said so, not because a child went quiet
     lanes = {str(node["id"]): (node.get("attempts") or [{}])[-1].get("lane") for node in record["nodes"]}
     found = [(node_id, age) for node_id, age in open_for(record, derived, now).items()
              if age > limits.stuck_after_s and not derived[node_id].get("lost")
@@ -1708,9 +1956,36 @@ def resume_handle_for(attempts: Sequence[Mapping[str, Any]]) -> str:
     previous = attempts[-1]
     if previous.get("outcome") == "parked":
         return str(previous.get("handle") or "")
-    if previous.get("outcome") == "retry":
+    if previous.get("outcome") in ("retry", STOPPED):
+        # The person's stop replaces the attempt without ending the wait either.
         return str(previous.get("resume_handle") or "")
     return ""
+
+
+def _past_stops(attempts: Sequence[Mapping[str, Any]]) -> list[Mapping[str, Any]]:
+    """``attempts`` without the latest ones the person stopped: what the next attempt follows on from."""
+    kept = list(attempts)
+    while kept and kept[-1].get("outcome") == STOPPED:
+        kept.pop()
+    return kept
+
+
+def on_fallback(attempts: Sequence[Mapping[str, Any]]) -> bool:
+    """Whether a new attempt goes out on the route's fallback: the attempt it follows closed on a provider error.
+
+    An attempt the person stopped is looked past, so a node on its fallback stays there, and one on its first route
+    does not move to the fallback because the person paused it.
+    """
+    kept = _past_stops(attempts)
+    return bool(kept) and kept[-1].get("outcome") == "retry"
+
+
+def _barred_children(attempts: Sequence[Mapping[str, Any]]) -> list[str]:
+    """The children a new attempt must not bind: the ones of the attempts the person stopped right before it."""
+    barred: list[str] = []
+    for item in attempts[len(_past_stops(attempts)):]:
+        barred.extend(target for target in stop_targets(item) if target not in barred)
+    return barred[-MAX_STOP_TARGETS:]
 
 
 def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool = False, token: bool = False,
@@ -1736,12 +2011,14 @@ def hand_out(node: dict[str, Any], derived_state: str, now: float, *, lost: bool
         if lost:
             attempts[-1]["lost"] = int(attempts[-1].get("lost", 0)) + 1
         return attempts[-1]
-    fallback = bool(attempts) and attempts[-1].get("outcome") == "retry"
-    attempt = {"n": len(attempts) + 1, "handed_out_at": now, "fallback": fallback,
+    attempt = {"n": len(attempts) + 1, "handed_out_at": now, "fallback": on_fallback(attempts),
                "settled_at": None, "outcome": "", "reason": "", "provider_error": False}
     handle = resume_handle_for(attempts)
     if handle:
         attempt["resume_handle"] = handle
+    barred = _barred_children(attempts)
+    if barred:
+        attempt["not_children"] = barred
     if token:
         attempt["token"] = secrets.token_hex(ATTEMPT_TOKEN_BYTES)
     if selected is not None:
@@ -1822,6 +2099,36 @@ def _leftovers_line(record: Mapping[str, Any], node: Mapping[str, Any]) -> str:
             "editing; keep what is right, undo what is wrong in your SCOPE.")
 
 
+def stopped_handoff_name(node_id: str, attempt: int) -> str:
+    """The file a stopped attempt's partial report is set aside as, beside the node's handoff (`resume`)."""
+    return f"{node_id}.stopped-{attempt}.md"
+
+
+def _stopped_line(record: Mapping[str, Any], node: Mapping[str, Any], stopped: Mapping[str, Any],
+                  omh_home: Path) -> str:
+    """What a fresh attempt is told when the person stopped the one before it: nothing of that attempt was accepted
+    and nothing was rolled back, so it looks before it writes and repeats no side effect."""
+    handoff = node_handoff(record, omh_home, str(node["id"]))
+    # `shlex.quote` is POSIX shell quoting; a Windows shell reads those quotes differently.
+    shown, left = _fit([shlex.quote(path) for path in node["write_scope"]], LEFTOVER_PATHS_CHARS, " ")
+    more = f" (+{left} more paths)" if left else ""
+    look = (f"if this is a git checkout, inspect `git status --short -- {' '.join(shown)}`{more} and `git diff HEAD` "
+            "on the same paths" if shown else "look at what your SCOPE holds now")
+    # Only a handoff on this host is ever set aside (`dag_tool.set_aside_handoff`), after the resume was recorded:
+    # whether it was is read from the file being there, the one thing this module reads of a handoff.
+    aside = Path(handoff).with_name(stopped_handoff_name(str(node["id"]), int(stopped.get("n") or 0)))
+    if not record.get("handoff_root") and aside.is_file() and not aside.is_symlink():
+        report = f"Its partial report is at {aside}: read it for what was done, not as a result."
+    else:
+        report = (f"If {handoff} is already there it is that attempt's partial report: read it for what was done, "
+                  "then replace it with your own.")
+    return ("The person stopped this node's earlier attempt mid-work. Nothing of it was accepted and nothing was "
+            f"rolled back, so its edits may be on disk half done: before you change anything, {look}. {report} Keep "
+            "what is right, finish or redo the rest, and do not repeat a side effect that already happened (a commit, "
+            "a push, a migration, a message sent): check for it first. Then run VERIFY yourself; nothing the stopped "
+            "attempt reported counts.")
+
+
 def task_for(
     record: Mapping[str, Any], node: Mapping[str, Any], omh_home: Path, derived: Mapping[str, Mapping[str, Any]]
 ) -> dict[str, str]:
@@ -1851,8 +2158,11 @@ def task_for(
     if attempts and attempts[-1].get("resume_handle"):
         lines.extend([f"Resume the still-running wait: {attempts[-1]['resume_handle']}. "
                       "Check its result before starting any replacement work.", ""])
-    # A provider-error retry replaces the attempt it follows, so the brief looks past it to the escalated one.
-    closed = [item for item in attempts if item.get("outcome") and item.get("outcome") != "retry"]
+    if len(attempts) > 1 and attempts[-2].get("outcome") == STOPPED:
+        lines.extend([_stopped_line(record, node, attempts[-2], omh_home), ""])
+    # A provider-error retry replaces the attempt it follows, and so does the person's stop, so the brief looks past
+    # both to the escalated one.
+    closed = [item for item in attempts if item.get("outcome") and item.get("outcome") not in ("retry", STOPPED)]
     if closed and closed[-1].get("outcome") == "escalated":
         escalated = closed[-1]
         question = str(escalated.get("reason") or "").rstrip()
@@ -2072,8 +2382,7 @@ def calls_for(
         if node_id in skipped:
             continue
         node = nodes[node_id]
-        attempts = node.get("attempts") or []
-        fallback = bool(attempts) and attempts[-1].get("outcome") == "retry"
+        fallback = on_fallback(node.get("attempts") or [])
         identity = str(node.get("identity") or "")
         selected = resolve_identity(identity, omh_home) if identity else None
         if identity and selected is None:
@@ -2173,6 +2482,19 @@ def settle(
     if outcome not in OUTCOMES:
         raise DagRefusal("invalid_outcome", "Settle a node as accepted, failed, blocked, parked or escalated.")
     info = derived[node_id]
+    if info["state"] == STOPPED:
+        raise DagRefusal(
+            "stopped_by_person",
+            f"The person stopped node {node_id}'s child, so its work is neither accepted nor failed and nothing "
+            f"settles it: it runs again as a fresh attempt once they resume the run ({RESUME_HOW}). Do not settle, "
+            "repair or redo it yourself.")
+    if record.get("paused_at") is not None and info["state"] != "returned":
+        # A child that came back by itself is settled as ever (its outcome is a fact, and nothing is handed out on
+        # it). Anything still out is not: a child asked to stop that has not reported it, or the parent's own lane.
+        raise DagRefusal(
+            "run_paused",
+            f"The person paused this run, and node {node_id} is still out, so nothing settles it now: they resume "
+            f"the run with {RESUME_HOW}. Do not work on it, settle it or work around the pause.")
     if info["state"] not in OPEN:
         raise DagRefusal("node_not_out", f"Node {node_id} is {info['state']}, not out with a child; nothing to settle.")
     if outcome == "parked" and sum(1 for item in nodes[node_id]["attempts"]
@@ -2220,10 +2542,13 @@ def settle(
         else:
             found, unread = read_handoff()
         if outcome == "accepted" and not found and not unread:
+            attempts = nodes[node_id]["attempts"]
+            after_stop = (" of this attempt (what the attempt the person stopped left does not count)"
+                          if len(attempts) > 1 and attempts[-2].get("outcome") == STOPPED else "")
             raise DagRefusal(
                 "handoff_missing",
-                f"Node {node_id} has no handoff file, and the nodes after it read one. Write it from the child's "
-                "result, or settle the node failed.",
+                f"Node {node_id} has no handoff file{after_stop}, and the nodes after it read one. Write it from "
+                "the child's result, or settle the node failed.",
             )
         if outcome == "accepted" and unread == HANDOFF_UNREADABLE:
             raise DagRefusal(
@@ -2471,6 +2796,10 @@ def repair(
         raise DagRefusal("unknown_node", f"Node {node_id} is not in run {record['run']}.")
     if record.get("cancelled_at") is not None:
         raise DagRefusal("run_cancelled", "The run was cancelled; start a new run instead.")
+    if record.get("paused_at") is not None:
+        raise DagRefusal(
+            "run_paused", f"The person paused this run, so no node is added to it now: they resume it with "
+                          f"{RESUME_HOW}.")
     if derived[node_id]["state"] not in ("failed", "blocked"):
         raise DagRefusal("not_failed", f"Node {node_id} is {derived[node_id]['state']}; only a failed or blocked node is repaired.")
     root = _root(nodes[node_id])
@@ -2541,6 +2870,10 @@ def extend(
     nodes = {str(node["id"]): node for node in record["nodes"]}
     if record.get("cancelled_at") is not None:
         raise DagRefusal("run_cancelled", "The run was cancelled; start a new run instead.")
+    if record.get("paused_at") is not None:
+        raise DagRefusal(
+            "run_paused", f"The person paused this run, so no node is added to it now: they resume it with "
+                          f"{RESUME_HOW}.")
     state = run_state(record, derived)
     if state != "done":
         raise DagRefusal(

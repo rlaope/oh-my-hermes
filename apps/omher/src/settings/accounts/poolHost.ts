@@ -1,4 +1,4 @@
-// What Subscriptions your bots use asks the desktop shell (BOUNDARY rule 72, src-tauri/src/hermes_auth.rs): Add opens
+// What Subscriptions your bots use asks the desktop shell (BOUNDARY rule 73, src-tauri/src/hermes_auth.rs): Add opens
 // the system terminal with `hermes -p <bot> auth add <provider> --type oauth|api-key`; Reset and Remove run
 // `hermes -p <bot> auth reset <provider>` and `hermes -p <bot> auth remove <provider> <entry id>` with no terminal, and
 // only whether they worked comes back; where Hermes is a Windows `.cmd`/`.bat` shim they open in the same system

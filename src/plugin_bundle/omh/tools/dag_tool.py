@@ -39,6 +39,14 @@ child would work in a worktree of its own made from the parent's HEAD,
 without the earlier nodes' edits. `define` is then refused
 (`worktree_isolation_on`), and for a run defined before, `ready` hands out no
 `delegate_task` call and `status` says why (`worktree_isolation_on`).
+
+A run the person paused from the OMH TUI (`dag_pause`, never an action of
+this tool) hands out nothing here: `ready`, and the hand-out a settle, a
+repair or an extend ends with, return no call, no export and no parent-lane
+node (`dag_run.offerable`), `export` is refused, and every reply says the
+run is paused and how the person resumes it (`dag_run.paused_say`). A node
+whose child the person stopped is refused by `settle`. The tool has no
+action that lifts the pause: that is the person's key.
 """
 from __future__ import annotations
 
@@ -427,6 +435,10 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
                               settled={"extend_round": len(record["extends"]), "extend_nodes": added,
                                        "found_by": record["nodes"][-1]["found_by"]}, budget=budget, limits=limits, ignored=ignored)
+            if record.get("paused_at") is not None and record.get("cancelled_at") is None:
+                raise dag_run.DagRefusal(
+                    "run_paused", f"The person paused this run, so nothing is exported: they resume it with "
+                                  f"{dag_run.RESUME_HOW}.")
             return _export(args, record, path, derived, children, omh_home, now, shown, live=live, limits=limits, ignored=ignored)
     except dag_run.DagRefusal as refusal:
         return _refused(action, refusal.reason, refusal.say)
@@ -856,11 +868,49 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
     if record.get("handoff_root"):
         return backend_handoff(dag_run.node_handoff(record, omh_home, node), task_id)
     path = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node)
+    if _left_by_stopped_attempt(record, path, node):
+        return False, ""
     if path.is_file() and not path.is_symlink():
         return True, ""
     if record.get("backend") not in REMOTE_BACKENDS:
         return False, ""
     return backend_handoff(str(path), task_id)
+
+
+def set_aside_handoff(record: Mapping[str, Any], omh_home: Path, node: str, attempt: int) -> str:
+    """Move the partial handoff a stopped attempt left out of the way, so the fresh attempt's settle cannot find it
+    and call it this attempt's report; returns where it went, or ``""`` when nothing moved.
+
+    On this host only, a plain file only, and never over a file already there: a handoff inside a Docker or SSH
+    terminal stays where it is (the fresh attempt's brief says to replace it, `dag_run._stopped_line`). Nothing is
+    deleted: the file keeps its content beside the node's handoff, as `dag_run.stopped_handoff_name` names it.
+    """
+    if record.get("handoff_root") or record.get("backend") in REMOTE_BACKENDS:
+        return ""
+    path = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node)
+    target = path.with_name(dag_run.stopped_handoff_name(node, attempt))
+    try:
+        if path.is_symlink() or not path.is_file() or target.is_symlink() or target.exists():
+            return ""
+        os.replace(path, target)
+    except OSError:
+        return ""
+    return str(target)
+
+
+def resume_stopped(record: dict[str, Any], path: Path, children: Sequence[Mapping[str, Any]], omh_home: Path,
+                   now: float) -> dict[str, Any]:
+    """The person's resume of one run (`dag_run.resume`), written, then each redone node's partial handoff set aside.
+
+    The record is written first: a resume that cannot be recorded moves no file. Returns ``redo`` (node ids),
+    ``stopping`` and ``was_paused``.
+    """
+    result = dag_run.resume(record, children, now)
+    dag_run.write_run(path, record)
+    for node_id, number in result["redo"]:
+        set_aside_handoff(record, omh_home, node_id, number)
+    return {"redo": [node_id for node_id, _number in result["redo"]], "stopping": list(result["stopping"]),
+            "was_paused": bool(result["was_paused"])}
 
 
 def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
@@ -878,12 +928,42 @@ def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
     if record.get("handoff_root"):
         return backend_criterion_lines(dag_run.node_handoff(record, omh_home, node), task_id)
     path = dag_run.handoff_path(omh_home, str(record["session_id"]), str(record["run"]), node)
+    if _left_by_stopped_attempt(record, path, node):
+        return False, "", []
     if path.is_file() and not path.is_symlink():
         head = _host_head(path)
         return (False, dag_run.HANDOFF_UNREADABLE, []) if head is None else (True, "", dag_run.criterion_lines(head))
     if record.get("backend") not in REMOTE_BACKENDS:
         return False, "", []
     return backend_criterion_lines(str(path), task_id)
+
+
+def _left_by_stopped_attempt(record: Mapping[str, Any], path: Path, node: str) -> bool:
+    """Whether the handoff on this host is what an attempt the person stopped left, not the open attempt's report.
+
+    `set_aside_handoff` moves that file away at the resume; this is the check behind it, for a move that did not
+    happen (a crash between the record's write and the move, a name already taken). The open attempt follows one
+    the person stopped, with nothing between them but provider-error retries (which write no report of their own),
+    and the file was last written more than a second before the first attempt after that stop went out: no child
+    since the stop wrote it, so it counts as missing. The second covers a filesystem that keeps whole seconds. Only
+    a file of this host is dated; a handoff inside a Docker or SSH terminal is not (`dag_run._stopped_line` tells
+    the fresh child to replace it).
+    """
+    if record.get("backend") in REMOTE_BACKENDS:
+        return False
+    attempts = next((item.get("attempts") or [] for item in record["nodes"] if item["id"] == node), [])
+    last_stop = max((index for index, item in enumerate(attempts) if item.get("outcome") == dag_run.STOPPED),
+                    default=None)
+    if last_stop is None or last_stop == len(attempts) - 1:
+        return False
+    since = attempts[last_stop + 1:]
+    if any(item.get("outcome") != "retry" for item in since[:-1]):
+        return False  # a park or an escalation since: its next attempt reads the file on purpose
+    try:
+        written = path.lstat().st_mtime
+    except OSError:
+        return False
+    return written < dag_run.opened_at(since[0]) - 1.0
 
 
 def _host_head(path: Path) -> bytes | None:
@@ -1154,9 +1234,11 @@ def _ready(
         say = " ".join(part for part in (say, _local_say(local_held, backend)) if part)
     # The nodes on the parent lane now: the one-shot budget's (mine) and a fast run's verify node. A fast run's verify
     # node stays named while it waits on the parent, so a later ready call repeats the instruction.
+    # None while the person holds the run: a node already out on the parent's lane waits for their resume too.
     on_parent = [node_id for node_id in fast_nodes
                  if derived[node_id]["state"] == "handed_out"
-                 and (nodes[node_id].get("attempts") or [{}])[-1].get("lane") == "parent"]
+                 and (nodes[node_id].get("attempts") or [{}])[-1].get("lane") == "parent"
+                 and record.get("paused_at") is None]
     for_parent = [*mine, *(node_id for node_id in on_parent if node_id not in mine)]
     if for_parent:
         extra["for_parent"] = for_parent
@@ -1291,7 +1373,9 @@ def _parent_lane_elsewhere(record: Mapping[str, Any], omh_home: Path, hermes_hom
         for other, _path in dag_run.session_runs(omh_home, owner):
             if str(other.get("run")) == str(record["run"]) and str(other.get("session_id")) == session:
                 continue
-            found.extend(f"{node_id} in run {other['run']}" for node_id in dag_run.parent_lane_open(other))
+            # A paused run's check counts: it is the parent's again at the resume, and one check is out at a time.
+            found.extend(f"{node_id} in run {other['run']}"
+                         for node_id in dag_run.parent_lane_open(other, through_pause=True))
     return sorted(found)
 
 
@@ -1561,6 +1645,9 @@ def _result(action: str, record: Mapping[str, Any], derived: Mapping[str, Mappin
                 "are spent. Report the goal as unverified, with what is still open; do not report it met.")
         if criteria is not None:
             say = " ".join(part for part in (say, _criteria_say(criteria)) if part)
+    if state not in dag_run.FINISHED_STATES:
+        # First in whatever the reply says, on every action: the person holds the run, or stopped a node of it.
+        say = " ".join(part for part in (dag_run.paused_say(record, derived), say) if part)
     lost = dag_run.lost_for_good(record, derived, limits=limits)
     if lost:
         # Added to whatever else the reply says, on every action: nothing offers these nodes again.

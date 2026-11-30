@@ -1,4 +1,4 @@
-// A bot's Hermes Kanban items (BOUNDARY rule 73): the tasks Hermes keeps for the bot, as the bridge reads them through
+// A bot's Hermes Kanban items (BOUNDARY rule 74): the tasks Hermes keeps for the bot, as the bridge reads them through
 // `hermes -p <bot> kanban list|show --json`. Pure helpers here: grouping, the status mark, "Done means", the PR chip
 // and the one waiting line. Nothing here talks to the bridge (client.ts does).
 import type { Key } from "../i18n";
@@ -127,7 +127,7 @@ export function doneMeans(t: Pick<KanbanTask, "body">): string {
 export const prLabel = (pr: KanbanPr) => `${pr.repo}#${pr.number}`;
 
 /** The waiting text of a bot whose provider's credential pool is spent, e.g. "waiting on usage limit · back at 18:00",
- *  from the bot's last `accounts.pool` read (rule 72; settings/accounts/poolWait.ts); null when none says so. */
+ *  from the bot's last `accounts.pool` read (rule 73; settings/accounts/poolWait.ts); null when none says so. */
 export function poolWaitText(bot: string): string | null {
   return poolWaitFor(bot);
 }

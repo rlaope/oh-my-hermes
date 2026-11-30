@@ -1,4 +1,4 @@
-// Tasks › Items: a bot's ongoing work as Hermes keeps it on its Kanban board (BOUNDARY rule 73). The list groups the
+// Tasks › Items: a bot's ongoing work as Hermes keeps it on its Kanban board (BOUNDARY rule 74). The list groups the
 // bot's tasks by status; a row opens the item: title, id, status, what "done" means, its links (parent and child
 // tasks, the pull request, the session it came from), its activity, and a comment box. A blocked item has Unblock.
 // The only writes are the person's comment and Unblock, each one bridge call on their own click.
@@ -78,7 +78,7 @@ export function ItemsView() {
     setErr(null);
     try {
       const list = await kanbanList(bot.name);
-      // a running item may wait on a spent subscription: read the bot's pool (rule 72) once, before the list shows
+      // a running item may wait on a spent subscription: read the bot's pool (rule 73) once, before the list shows
       if (list.some((r) => r.status === "running"))
         await withBridge((b) => b.request("accounts.pool", { bot: bot.name })).then(notePool, () => undefined);
       setTasks(list);
