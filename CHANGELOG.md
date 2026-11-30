@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a plugin or automation a bot made in a thread shows in that thread.** The "installed" card (View in
+  Plugins, Turn off) and the new-automation card always went to the bot's main chat, even when a thread's turn made
+  them. Now, when exactly one of the bot's threads ran a turn since the bridge last looked and its main chat did not,
+  the card shows in that thread. If the main chat also ran, or several threads did, it is not known which one made it,
+  so the card stays in the main chat as before. (`apps/omher/bridge/omher_bridge.py`, `src/pages/ChatCards.tsx`)
+
 - **omher: an Antigravity terminal keeps learning its conversation after `agy` updates itself.** agy 1.5.20
   updates itself while it runs: it moves its running program to `agy.<digits>.old` and then deletes it, so macOS names
   no program for that process any more, the row was no longer taken for Antigravity, and its conversation id was never

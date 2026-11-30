@@ -201,6 +201,62 @@ class Threads(BridgeCase):
             rows = {t["thread"]: t["cwd"] for t in ok(await s2.req("thread.list", bot="kami"))["threads"]}
             self.assertEqual(rows, {tid: "/work/restored", other: ""})
 
+    async def test_a_plugin_or_automation_made_by_a_thread_shows_in_that_thread(self):
+        """A plugin folder or cron job that appears while exactly one thread's turn ran (and the main chat's did not)
+        is announced with that thread's ``session``, so its card shows in the thread, not in the main chat. With the
+        main chat's turn also running, or two threads, which chat made it is not known: the main chat, as before."""
+        import json
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.open(env)
+            prof = env.home / "profiles" / "kami"
+            (prof / "cron").mkdir(parents=True, exist_ok=True)
+            (prof / "cron" / "jobs.json").write_text(json.dumps({"jobs": []}))
+            env.bridge.poll_plugins()
+            env.bridge.poll_routines()
+            tid = ok(await s.req("thread.create", bot="kami"))["thread"]
+
+            async def added(name):
+                await s.until(lambda ev: any(e["event"] == "plugin.added" and e["name"] == name for e in ev))
+                return [e for e in s.events if e["event"] == "plugin.added" and e["name"] == name][-1]
+            conn = env.bridge.conns["kami"]
+            th = conn.folders[tid]
+            # the thread's turn runs (the main chat's does not): what appears now is the thread's
+            th.in_turn = True
+            (prof / "plugins" / "catalog-cache").mkdir(parents=True)
+            self.assertEqual(await env.bridge.poll_plugins_once(), 1)
+            (prof / "cron" / "jobs.json").write_text(json.dumps({"jobs": [{"id": "j1", "name": "nightly", "schedule": {"display": "every 1d"}}]}))
+            await env.bridge.poll_routines_once()
+            await s.until(lambda ev: any(e["event"] == "routine.added" for e in ev))
+            plug = await added("catalog-cache")
+            job = [e for e in s.events if e["event"] == "routine.added"][-1]
+            self.assertEqual((plug["name"], plug.get("session")), ("catalog-cache", tid))
+            self.assertEqual(job.get("session"), tid)
+            # a turn that just ended still counts (the folder is seen on the next poll)
+            th.in_turn = False
+            th.turn_seen = env.bridge.clock()
+            (prof / "plugins" / "two").mkdir()
+            await env.bridge.poll_plugins_once()
+            self.assertEqual((await added("two")).get("session"), tid)
+            # the main chat's turn runs too: not known which made it -> main chat (no session)
+            conn.in_turn = True
+            (prof / "plugins" / "three").mkdir()
+            await env.bridge.poll_plugins_once()
+            self.assertNotIn("session", (await added("three")))
+            conn.in_turn = False
+            conn.turn_seen = -1e9
+            # two threads ran: main chat
+            other = ok(await s.req("thread.create", bot="kami"))["thread"]
+            conn.folders[other].in_turn = True
+            (prof / "plugins" / "four").mkdir()
+            await env.bridge.poll_plugins_once()
+            self.assertNotIn("session", (await added("four")))
+            # nothing ran for long (both old): main chat
+            for f in conn.folders.values():
+                f.in_turn, f.turn_seen = False, -1e9
+            (prof / "plugins" / "five").mkdir()
+            await env.bridge.poll_plugins_once()
+            self.assertNotIn("session", (await added("five")))
+
     async def test_send_to_unknown_refused_and_main_cannot_be_removed(self):
         async with ThreadEnv() as env:
             s = await self.open(env)

@@ -197,6 +197,8 @@ RECOVER_POLL = (2.0, 30.0)
 
 class RecoveryUnsupported(Exception):
     """This Hermes' `connect_gateway` cannot dial a discovered owner as-is, so a reattach could start a gateway."""
+# s added to the poll interval when looking back for the turn that made a new plugin or automation (_maker)
+MAKER_GRACE = 15.0
 RESTART_ANYWAY_WINDOW = 600.0  # "Restart anyway" (`--yes`) is taken only this long after Hermes refused
 RESTART_LINES = 12
 _ANSI = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
@@ -9088,6 +9090,7 @@ class FolderChat:
         self.generation = None
         self.revision = 0  # the session's metadata revision as last seen (session.mutate fences rename/archive on it)
         self.in_turn = False
+        self.turn_seen = -1e9  # bridge clock when this chat's turn last started or ended (what it made: _maker)
         self.last_thinking = -1e9
         self.prompts: dict[str, int | None] = {}
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
@@ -9124,6 +9127,7 @@ class Conn:
         self.main_stored: str | None = None
         self.generation = None
         self.in_turn = False
+        self.turn_seen = -1e9  # bridge clock when the main chat's turn last started or ended (_maker)
         self.last_thinking = -1e9
         self.last_elsewhere_emit = -1e9
         self.elsewhere_sig = None
@@ -9616,6 +9620,7 @@ class Bridge:
 
     async def _begin_turn(self, conn: Conn, chat: FolderChat | None = None) -> None:
         t = chat or conn
+        t.turn_seen = self.clock()
         if not t.in_turn:
             t.in_turn = True
             await self._chat_emit(conn, chat, "turn.start")
@@ -9625,6 +9630,7 @@ class Bridge:
     async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None) -> None:
         t = chat or conn
         t.in_turn = False
+        t.turn_seen = self.clock()
         if chat is None:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
         t.prompts.clear()
@@ -12130,6 +12136,23 @@ class Bridge:
             self._routine_state[b["name"]] = {"mtime": mtime, "last": last}
         return ran
 
+    def _maker(self, bot: str) -> dict:
+        """Where a plugin or automation the bot just made is shown: ``{"session": id}`` when exactly one of its threads
+        or folder chats had a turn running since the last poll and its main chat had none (the thread made it, so its
+        card belongs there, not in the main chat); otherwise ``{}``, the main chat, as before. Read only from this
+        bridge's own turn bookkeeping: a folder appearing on disk carries no author."""
+        conn = self.conns.get(bot)
+        if conn is None:
+            return {}
+        since = self.clock() - self.poll_s - MAKER_GRACE
+
+        def ran(t) -> bool:
+            return t.in_turn or t.turn_seen >= since
+        chats = [f for f in conn.folders.values() if ran(f)]
+        if len(chats) != 1 or ran(conn):
+            return {}
+        return {"session": chats[0].id}
+
     def poll_plugins(self) -> list[tuple[str, str]]:
         """(bot, folder name) for each plugin folder that appeared under a profile since the last look."""
         added = []
@@ -12156,7 +12179,7 @@ class Bridge:
             if event == "routine.added":
                 await self.emit(event, bot, routine_id=j["id"], name=j["name"], schedule=j["schedule"],
                                 next_run_at=j["next_run_at"], deliver=j["deliver"], origin=j["origin"],
-                                ts=_to_ts(j.get("created_at")))
+                                ts=_to_ts(j.get("created_at")), **self._maker(bot))
             else:
                 await self.emit(event, bot)
         await self.attach_watch_targets()
@@ -12170,7 +12193,8 @@ class Bridge:
                 entries, _ = self._catalog(self._bot(bot))
                 entry = next((e for e in entries if e["name"] == name), {})
             await self.emit("plugin.added", bot, name=name, title=str(entry.get("title") or ""),
-                            tools=len(entry.get("tools") or []), hooks=len(entry.get("hooks") or []), ts=time.time())
+                            tools=len(entry.get("tools") or []), hooks=len(entry.get("hooks") or []), ts=time.time(),
+                            **self._maker(bot))
             await self.emit("plugins.update", bot)
         return len(added)
 
