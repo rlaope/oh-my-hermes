@@ -16,14 +16,14 @@ describe("parseChannelLink", () => {
 
   it("reads Slack's app link with its team and an archives link without one", () => {
     expect(parseChannelLink("https://app.slack.com/client/T0000000001/C0000000004")).toEqual({ platform: "slack", guild: "T0000000001", chat: "C0000000004" });
-    expect(parseChannelLink("https://sionic.slack.com/archives/G0000000007/p1700000000000100")).toEqual({ platform: "slack", guild: null, chat: "G0000000007" });
+    expect(parseChannelLink("https://example.slack.com/archives/G0000000007/p1700000000000100")).toEqual({ platform: "slack", guild: null, chat: "G0000000007" });
   });
 
   it("refuses DMs, other hosts and anything that is not an id", () => {
     for (const bad of [
       "https://discord.com/channels/@me/1100000000000000010",
       "https://discord.com/channels/1100000000000000001",
-      "https://sionic.slack.com/archives/D0000000001",
+      "https://example.slack.com/archives/D0000000001",
       "https://evil.example/channels/1/2",
       "https://app.slack.com/client/T0000000001/C0000000004%3Brm",
       "https://discord.com.evil.example/channels/11000000000/11000000001",
