@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
+  replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
+  (WinError 5/32). The call then answered `dag_store_unavailable`: "The dag run record could not be reached." It now
+  goes through the store's one jittered backoff, the same one the delivery ledger and `local_store` already use. This
+  was also the Windows CI lane's intermittent `test_dag_fast_path` failure. (`src/plugin_bundle/omh/dag_run.py`)
+
 - **omher: a plugin or automation a bot made in a thread shows in that thread.** The "installed" card (View in
   Plugins, Turn off) and the new-automation card always went to the bot's main chat, even when a thread's turn made
   them. Now, when exactly one of the bot's threads ran a turn since the bridge last looked and its main chat did not,
