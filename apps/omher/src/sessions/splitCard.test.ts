@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Layout } from "../terminal/layout";
-import { CARD_MAX_H, CARD_MIN_H, cardText, cellBoxes, cellState, cellText, clampCardHeight, defaultCardHeight, elapsedLabel } from "./splitCard";
+import { BESIDE_MIN_W, CARD_MAX_H, CARD_MIN_H, cardText, cellBoxes, cellState, cellText, clampCardHeight, defaultCardHeight, elapsedLabel, STACK_LINE_H, STACK_MIN_H, TEXT_HYSTERESIS, type CardLook } from "./splitCard";
 
 const row = (a: Layout, b: Layout, ratio = 0.5): Layout => ({ dir: "row", ratio, a, b });
 const col = (a: Layout, b: Layout, ratio = 0.5): Layout => ({ dir: "col", ratio, a, b });
@@ -69,6 +69,54 @@ describe("cell text placement", () => {
       // a mixed card is what the review found (C1, C5); the card's one answer is that of its tightest cell
       expect([...own]).toContain(card);
     }
+  });
+});
+
+describe("cell text placement while the card is resized", () => {
+  // three cells side by side, all one size: the card's narrowest cell is every cell
+  const three = (w: number, h = 73) => [0, 1, 2].map(() => ({ w, h }));
+  /** The layouts a card goes through as its cells take each width in turn, each from the one before. */
+  const walk = (ws: number[], h = 73) => {
+    let was: CardLook | null = null;
+    return ws.map((w) => (was = cardText(three(w, h), was)).text);
+  };
+
+  it("takes the roomier layout only past its threshold by the margin, and goes back at the threshold", () => {
+    const B = BESIDE_MIN_W;
+    // fresh, the threshold alone decides (a card drawn at rest looks as it always did)
+    expect(cardText(three(B))).toEqual({ text: "beside", lines: true });
+    expect(cardText(three(B - 1)).text).toBe("stack");
+    // widening from stacked: beside from B + margin
+    expect(walk([B - 4, B, B + TEXT_HYSTERESIS - 1, B + TEXT_HYSTERESIS])).toEqual(["stack", "stack", "stack", "beside"]);
+    // narrowing from beside: stacked as soon as the title would not fit, never later
+    expect(walk([B + 10, B, B - 1])).toEqual(["beside", "beside", "stack"]);
+  });
+
+  it("a wobble of a few px around a threshold changes the layout once, not on every move", () => {
+    const B = BESIDE_MIN_W;
+    const ws = [B - 2, B + 1, B - 1, B + 2, B - 2, B + 1, B - 1, B + 2];
+    const seen = walk(ws);
+    expect(new Set(seen)).toEqual(new Set(["stack"]));
+    // once past the margin it stays beside through the same wobble a little wider
+    const out = walk([B + TEXT_HYSTERESIS, ...ws.map((w) => w + 2)]);
+    expect(out.filter((x, i) => i > 0 && x !== out[i - 1]).length).toBeLessThanOrEqual(1);
+  });
+
+  it("the same for height: one line, stacked, and the last line under a stacked title", () => {
+    const narrow = (h: number) => [{ w: 80, h }];
+    let was: CardLook | null = cardText(narrow(STACK_MIN_H - 1));
+    expect(was.text).toBe("line");
+    was = cardText(narrow(STACK_MIN_H + 1), was);
+    expect(was.text).toBe("line");
+    was = cardText(narrow(STACK_MIN_H + TEXT_HYSTERESIS), was);
+    expect(was).toEqual({ text: "stack", lines: false });
+    was = cardText(narrow(STACK_LINE_H + 1), was);
+    expect(was).toEqual({ text: "stack", lines: false });
+    was = cardText(narrow(STACK_LINE_H + TEXT_HYSTERESIS), was);
+    expect(was).toEqual({ text: "stack", lines: true });
+    // going back is at the thresholds themselves
+    expect(cardText(narrow(STACK_LINE_H - 1), was)).toEqual({ text: "stack", lines: false });
+    expect(cardText(narrow(STACK_MIN_H - 1), was).text).toBe("line");
   });
 });
 

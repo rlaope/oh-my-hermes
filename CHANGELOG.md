@@ -30,6 +30,31 @@ All notable changes will be documented here.
   the card shows in that thread. If the main chat also ran, or several threads did, it is not known which one made it,
   so the card stays in the main chat as before. (`apps/omher/bridge/omher_bridge.py`, `src/pages/ChatCards.tsx`)
 
+- **omher: a split's sidebar card rearranges the split by dragging its cells.** Pressing a cell and sliding it did
+  nothing unless it went all the way out onto a pane of the open terminal. The card is now a small map you can drag
+  in: a cell over another cell goes to that cell's nearest side, as a drop on its pane does, and a cell slid toward
+  an edge of the card (or just past it) goes along that whole side of the split, so the middle of three columns slid
+  down ends under the other two at full width. The drop shows on the card and, when the split is on screen, on the
+  main split at real size; Escape or letting go elsewhere changes nothing, and a split out of view is rearranged
+  without opening it. A pane's grip (and the header, the focused pane's grip) can be carried to the card the same
+  way, and a pane dragged by any of them onto the TERMINALS rows or the header of its folder leaves the split: its
+  row comes back where the line shows, or at the end of the folder, and stays there after a restart. The tooltips
+  say so. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`)
+
+- **omher: the split card no longer flickers while the sidebar is resized.** Its cells are laid out in the same frame
+  as the card's new width (they were a frame behind on every move), and a card held right where its cells gain room
+  for the title beside the mark keeps one text layout instead of swapping it on every move.
+  (`src/sessions/splitCard.ts` `cardText`, `src/sessions/SplitLayoutCard.tsx`)
+
+- **omher: a terminal's program hears its new size once per resize drag.** While the sidebar's edge, the side
+  panel's edge, a divider between panes or the bottom panel's edge is dragged, the terminal follows on screen and its
+  program is told the new size once, when the drag ends, instead of every few frames (a two-second drag told it 15
+  to 20 times, and a full-screen agent CLI cleared and repainted its screen each time). Until the drag ends the
+  program keeps its old size, so output it prints meanwhile that depends on the width (a progress bar, `ls` columns)
+  keeps the old width in the scrollback. A resize outside a drag (the window) is told once it has held still for
+  150 ms instead of 32 ms, and a terminal whose box changed while its program was starting tells it at once.
+  (`src/terminal/resizeHold.ts`, `src/sessions/sessions.ts`, `src/terminal/terms.ts`)
+
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
   a reload or a reconnect, found it in neither the transcript nor the queue, so it was gone until the turn saved it.

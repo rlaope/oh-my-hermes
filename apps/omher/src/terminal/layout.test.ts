@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clampRatio, equalize, MAX_PANES, neighbor, paneKey, panesOf, paneRects, parseLayout, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type Layout } from "./layout";
+import { clampRatio, equalize, MAX_PANES, moveToEdge, neighbor, paneKey, panesOf, paneRects, parseLayout, removePane, setRatioAt, splitLayout, stepPane, swapPanes, type Layout } from "./layout";
 
 const key = (k: Partial<{ key: string; code: string; metaKey: boolean; ctrlKey: boolean; altKey: boolean; shiftKey: boolean }>) => ({ key: "", metaKey: false, ctrlKey: false, altKey: false, shiftKey: false, ...k });
 
@@ -127,5 +127,59 @@ describe("a panel tab's pane layout", () => {
     expect(parseLayout({ dir: "row", ratio: 0.5, a: { pane: 1 }, b: { pane: 1 } })).toBeNull();
     expect(parseLayout({ pane: 1.5 })).toBeNull();
     expect(parseLayout("x")).toBeNull();
+  });
+
+  describe("a pane moved to an edge of the whole layout", () => {
+    /** Each pane's rect, rounded, for comparing shapes. */
+    const shape = (l: Layout) => Object.fromEntries([...paneRects(l)].map(([id, r]) => [id, [r.x, r.y, r.w, r.h].map((v) => Math.round(v * 1000) / 1000)]));
+    const row3: Layout = { dir: "row", ratio: 1 / 3, a: { pane: 1 }, b: { dir: "row", ratio: 0.5, a: { pane: 2 }, b: { pane: 3 } } };
+
+    it("two panes: each side, and a no-op where it already is", () => {
+      const two: Layout = { dir: "row", ratio: 0.5, a: { pane: 1 }, b: { pane: 2 } };
+      expect(moveToEdge(two, 2, "down")).toEqual({ dir: "col", ratio: 0.5, a: { pane: 1 }, b: { pane: 2 } });
+      expect(moveToEdge(two, 2, "up")).toEqual({ dir: "col", ratio: 0.5, a: { pane: 2 }, b: { pane: 1 } });
+      expect(moveToEdge(two, 2, "left")).toEqual({ dir: "row", ratio: 0.5, a: { pane: 2 }, b: { pane: 1 } });
+      expect(moveToEdge(two, 2, "right")).toBe(two);
+      expect(moveToEdge(two, 1, "left")).toBe(two);
+      expect(moveToEdge(two, 1, "right")).toEqual({ dir: "row", ratio: 0.5, a: { pane: 2 }, b: { pane: 1 } });
+    });
+
+    it("three columns: the middle one dragged down lies under the other two at full width, a third of the height", () => {
+      const l = moveToEdge(row3, 2, "down");
+      expect(shape(l)).toEqual({ 1: [0, 0, 0.5, 0.667], 3: [0.5, 0, 0.5, 0.667], 2: [0, 0.667, 1, 0.333] });
+      expect(shape(moveToEdge(row3, 2, "up"))).toEqual({ 2: [0, 0, 1, 0.333], 1: [0, 0.333, 0.5, 0.667], 3: [0.5, 0.333, 0.5, 0.667] });
+      expect(shape(moveToEdge(row3, 2, "left"))).toEqual({ 2: [0, 0, 0.333, 1], 1: [0.333, 0, 0.333, 1], 3: [0.667, 0, 0.333, 1] });
+      expect(shape(moveToEdge(row3, 2, "right"))).toEqual({ 1: [0, 0, 0.333, 1], 3: [0.333, 0, 0.333, 1], 2: [0.667, 0, 0.333, 1] });
+      // the first and last columns already are the whole left and right
+      expect(moveToEdge(row3, 1, "left")).toBe(row3);
+      expect(moveToEdge(row3, 3, "right")).toBe(row3);
+    });
+
+    it("the rest keeps its proportions: the room the pane left is shared, not given to one neighbour", () => {
+      // 1 | 2 | 3 at a half, a quarter and a quarter: 2 goes down, 1 and 3 keep 2 : 1
+      const l: Layout = { dir: "row", ratio: 0.5, a: { pane: 1 }, b: { dir: "row", ratio: 0.5, a: { pane: 2 }, b: { pane: 3 } } };
+      expect(shape(moveToEdge(l, 2, "down"))).toEqual({ 1: [0, 0, 0.667, 0.667], 3: [0.667, 0, 0.333, 0.667], 2: [0, 0.667, 1, 0.333] });
+    });
+
+    it("four panes in a 2x2 grid: one goes to each side at a quarter, the others keep their grid", () => {
+      const grid: Layout = { dir: "row", ratio: 0.5, a: { dir: "col", ratio: 0.5, a: { pane: 1 }, b: { pane: 3 } }, b: { dir: "col", ratio: 0.5, a: { pane: 2 }, b: { pane: 4 } } };
+      expect(shape(moveToEdge(grid, 4, "down"))).toEqual({ 1: [0, 0, 0.5, 0.375], 3: [0, 0.375, 0.5, 0.375], 2: [0.5, 0, 0.5, 0.75], 4: [0, 0.75, 1, 0.25] });
+      expect(shape(moveToEdge(grid, 1, "up"))).toEqual({ 1: [0, 0, 1, 0.25], 3: [0, 0.25, 0.5, 0.75], 2: [0.5, 0.25, 0.5, 0.375], 4: [0.5, 0.625, 0.5, 0.375] });
+      expect(shape(moveToEdge(grid, 1, "left"))).toEqual({ 1: [0, 0, 0.25, 1], 3: [0.25, 0, 0.375, 1], 2: [0.625, 0, 0.375, 0.5], 4: [0.625, 0.5, 0.375, 0.5] });
+      expect(shape(moveToEdge(grid, 2, "right"))).toEqual({ 1: [0, 0, 0.375, 0.5], 3: [0, 0.5, 0.375, 0.5], 4: [0.375, 0, 0.375, 1], 2: [0.75, 0, 0.25, 1] });
+      expect(panesOf(moveToEdge(grid, 3, "down"))).toHaveLength(4);
+    });
+
+    it("a pane along a whole edge deeper in the tree is already there; a missing pane or a lone one changes nothing", () => {
+      // 1 | (2 | 3): 3 runs the whole right edge though the root's right part is not 3 alone
+      const nested: Layout = { dir: "row", ratio: 0.5, a: { pane: 1 }, b: { dir: "row", ratio: 0.5, a: { pane: 2 }, b: { pane: 3 } } };
+      expect(moveToEdge(nested, 3, "right")).toBe(nested);
+      // a full-width bottom row that is itself split is not one pane along the edge: its panes can still move there
+      const bottom: Layout = { dir: "col", ratio: 0.5, a: { pane: 1 }, b: { dir: "row", ratio: 0.5, a: { pane: 2 }, b: { pane: 3 } } };
+      expect(shape(moveToEdge(bottom, 3, "down"))).toEqual({ 1: [0, 0, 1, 0.333], 2: [0, 0.333, 1, 0.333], 3: [0, 0.667, 1, 0.333] });
+      expect(moveToEdge(nested, 9, "down")).toBe(nested);
+      const one: Layout = { pane: 1 };
+      expect(moveToEdge(one, 1, "down")).toBe(one);
+    });
   });
 });
