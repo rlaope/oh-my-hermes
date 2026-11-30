@@ -20,12 +20,14 @@ from _local_package import load_local_package
 
 load_local_package()
 
+from memory_recall_fixture import days_from_today
 from project_identity_fixture import PROJECT_IDENTITY, memory_paths as resolve_paths
 
 from omh.workflows import memory
 from omh.workflows.memory import build_handoff_context_pack
 
-CAPTURED_AT = "2026-09-01T00:00:00Z"
+# Relative to the wall clock, because every pack here is built on the wall clock: see `days_from_today`.
+CAPTURED_AT = days_from_today(-10)
 SESSION = "session-a"
 OTHER_SESSION = "session-b"
 

@@ -42,7 +42,7 @@ from omh.plugin_bundle.omh.memory_query_sanitizer import sanitize_memory_query  
 from omh.plugin_bundle.omh.memory_recall_selector import recall_revision  # noqa: E402
 from omh.plugin_bundle.omh.tools.memory_tool import omh_memory_handler  # noqa: E402
 from omh.workflows import memory, memory_recall_incident as incident, memory_recall_incident_model as incident_model  # noqa: E402
-from test_memory_prefetch_canonical import SESSION, approve, provider, rendered_ids  # noqa: E402
+from test_memory_prefetch_canonical import SESSION, approve_live as approve, provider, rendered_ids  # noqa: E402
 from test_memory_provider_hermes_order import hermes_turn  # noqa: E402
 
 _NO_MATCH = "quantum ledger reconciliation"

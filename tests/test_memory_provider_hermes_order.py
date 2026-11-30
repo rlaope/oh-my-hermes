@@ -24,7 +24,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from project_identity_fixture import memory_paths as resolve_paths  # noqa: E402
-from test_memory_prefetch_canonical import approve, provider, rendered_ids  # noqa: E402
+from test_memory_prefetch_canonical import approve_live as approve, provider, rendered_ids  # noqa: E402
 from omh.plugin_bundle.omh.memory_dreaming import consolidation_path, read_dreaming_state  # noqa: E402
 from omh.plugin_bundle.omh.memory_provider import RecallStatus  # noqa: E402
 from omh.workflows.memory import build_project_memory_status  # noqa: E402

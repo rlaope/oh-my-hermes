@@ -27,7 +27,7 @@ from xml.etree import ElementTree
 
 from _local_package import load_local_package
 from _credential_fixtures import AWS_ACCESS_KEY_ID
-from memory_recall_fixture import reviewed, selection
+from memory_recall_fixture import days_from_today, reviewed, selection
 
 load_local_package()
 from project_identity_fixture import PROJECT_IDENTITY, memory_paths as resolve_paths
@@ -61,6 +61,15 @@ def approve(root: Path, summary: str, *, home: str = ".omh", captured_at: str = 
         record = memory.approve_project_memory_candidate(paths, candidate["candidate_id"], approved_by="user")["record"]
         assert isinstance(record, dict)
         return record
+
+
+def approve_live(root: Path, summary: str, **capture: Any) -> dict[str, Any]:
+    """`approve` for a test that recalls on the wall clock: the record is captured ten days ago, not on a fixed date.
+
+    `CAPTURED_AT` belongs to the tests that pass their own clock (`serve`, `now=NOW`). On the wall clock a
+    record captured then is past its review deadline: see `days_from_today`.
+    """
+    return approve(root, summary, captured_at=days_from_today(-10), **capture)
 
 
 def provider(root: Path, *, cwd: Path | None = None, session_id: str = SESSION, **kwargs: Any) -> OmhMemoryProvider:

@@ -15,7 +15,7 @@ from omh.plugin_bundle.omh import memory_provider  # noqa: E402
 from omh.plugin_bundle.omh.memory_prefetch_receipt import build_prefetch_receipt, mark_prefetch_receipt_returned, validate_prefetch_receipt  # noqa: E402
 from omh.plugin_bundle.omh.memory_records import prepare_prefetch_records, read_record_store_snapshot  # noqa: E402
 from omh.plugin_bundle.omh.memory_query_sanitizer import sanitize_memory_query  # noqa: E402
-from test_memory_prefetch_canonical import approve, provider, rendered_ids  # noqa: E402
+from test_memory_prefetch_canonical import approve_live as approve, provider, rendered_ids  # noqa: E402
 from test_memory_provider_hermes_order import hermes_turn  # noqa: E402
 
 
