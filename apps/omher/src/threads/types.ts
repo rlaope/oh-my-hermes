@@ -52,9 +52,12 @@ export type ThreadEvent =
   | { event: "thread.split"; bot: string; thread: string; title: string; message: string }
   /** The answer held an ```omher-thread-route``` block naming an open thread: the main chat asks "Send this to
    *  <title>?". Nothing moves until the person presses Send there. */
-  | { event: "thread.route"; bot: string; thread: string; title: string; message: string };
+  | { event: "thread.route"; bot: string; thread: string; title: string; message: string }
+  /** An ```omher-thread``` block of the answer `message` opened no thread (`stage` create), or its thread was made
+   *  but its task could not be sent there (`stage` send, `thread` set): the main chat says so, with Hermes' reason. */
+  | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send"; error: string; thread?: string };
 
-const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.split", "thread.route"]);
+const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.split", "thread.route", "thread.split_failed"]);
 
 /** A `thread.*` frame (not in lib/protocol's BridgeEvent union), or null. */
 export function threadEvent(ev: { event: string }): ThreadEvent | null {

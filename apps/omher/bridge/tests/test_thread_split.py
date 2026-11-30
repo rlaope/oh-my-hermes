@@ -3,6 +3,7 @@
 event; route = an ask event only, never a thread). FakeGateway only; no Hermes, no model."""
 from __future__ import annotations
 
+import asyncio
 import json
 import sys
 import unittest
@@ -264,6 +265,131 @@ class Effects(BridgeCase):
             self.assertEqual([x for x in c.find("prompt.submit")], [])  # nothing moved without the click
             msg = next(e for e in s.events if e["event"] == "message")
             self.assertEqual(msg["text"], "이건 Nightly 빌드 스레드 이야기 같아요.")
+
+    def stream(self, c, text, turn="turn-1", segment=0, offset=0):
+        """An answer as the canonical gateway streams it to a local viewer: stamped deltas (turn_id/segment/offset)."""
+        for i in range(0, len(text), 40):
+            c.push("message.delta", {"text": text[i:i + 40], "turn_id": turn, "segment": segment, "offset": offset + i})
+
+    async def test_a_streamed_final_answer_with_null_text_opens_its_threads(self):
+        """khope's case 2 (2026-11-30 11:10, row 230080): the turn's FINAL answer held two valid blocks, but Hermes'
+        canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream was the
+        delivery; gateway/session_settlement_recovery.completion_payload). The blocks are in the streamed answer."""
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            ok(await s.req("thread.list", bot="kami"))
+            c = env.clients["kami"]
+            c.push("message.start")
+            self.stream(c, f"두 갈래로 나눌게요.\n\n{open_line(A)}\n\n{open_line(B)}\n\n한 줄 메모.")
+            c.push("message.complete", {"text": None, "status": "complete", "admission_id": "adm-9",
+                                        "persisted_turn": {"row_ids": [230079, 230080], "complete": True,
+                                                           "final_assistant_row_id": 230080}})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 2
+                          and len(c.find("prompt.submit")) == 2)
+            splits = [e for e in s.events if e["event"] == "thread.split"]
+            self.assertEqual([e["title"] for e in splits], [A["title"], B["title"]])
+            self.assertEqual({e["message"] for e in splits}, {"230080"})
+            self.assertEqual([x["text"] for x in c.find("prompt.submit")], [A["task"], B["task"]])
+            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual(len(listed), 2)
+
+    async def test_a_block_answer_that_a_steer_or_a_tool_continued_still_opens_its_thread(self):
+        """A block in an earlier answer of the turn: the bot wrote it, then a steered message (or its own tool call)
+        kept the turn going and the final answer has no block. Exactly one thread, once."""
+        for boundary in ("steer", "tool"):
+            with self.subTest(boundary):
+                async with ThreadEnv(HermesStore()) as env:
+                    s = await self.opened(env)
+                    c = env.clients["kami"]
+                    c.push("message.start")
+                    first = f"스레드로 옮길게요.\n\n{open_line(A)}"
+                    self.stream(c, first)
+                    if boundary == "steer":
+                        c.push("message.delta", {"text": None})  # the segment boundary before the steered input
+                    c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "git status"})
+                    c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+                    self.stream(c, "\n\n이어서 확인했어요.", offset=len(first))
+                    c.push("message.complete", {"text": "이어서 확인했어요.", "status": "complete",
+                                                "persisted_turn": {"final_assistant_row_id": 230025}})
+                    await s.until(lambda ev: any(e["event"] == "thread.split" for e in ev)
+                                  and any(e["event"] == "turn.end" for e in ev) and len(c.find("prompt.submit")) == 1)
+                    await asyncio.sleep(0.05)
+                    self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 1)
+                    self.assertEqual([x["text"] for x in c.find("prompt.submit")], [A["task"]])
+
+    async def test_a_replayed_answer_and_a_repeated_final_open_nothing_twice(self):
+        """Hermes re-sends a turn's frames on a reconnect (same turn_id/segment/offset) and may repeat the streamed
+        answer as the final text: one thread per block, per turn."""
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            c.push("message.start")
+            text = f"나눌게요.\n\n{open_line(A)}"
+            self.stream(c, text)
+            self.stream(c, text)  # the replay
+            c.push("message.delta", {"text": None})
+            c.push("message.complete", {"text": text, "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev) and len(c.find("prompt.submit")) >= 1)
+            await asyncio.sleep(0.1)
+            self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 1)
+            self.assertEqual(len(c.find("prompt.submit")), 1)
+
+    async def test_split_max_and_route_rule_hold_across_the_answers_of_a_turn(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
+            c = env.clients["kami"]
+            c.push("message.start")
+            first = block({"thread": tid}, "omher-thread-route") + "\n" + \
+                "\n".join(block({"title": f"part {n}", "task": "do it"}) for n in range(2))
+            self.stream(c, first)
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})
+            c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+            c.push("message.complete", {"text": "\n".join(block({"title": f"more {n}", "task": "x"}) for n in range(2)),
+                                        "status": "complete"})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3
+                          and any(e["event"] == "turn.end" for e in ev))
+            await asyncio.sleep(0.1)
+            self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 3)  # SPLIT_MAX per turn
+            self.assertNotIn("thread.route", s.kinds())  # a turn that opens threads does not also move the message
+
+    async def test_a_route_in_an_earlier_answer_still_asks(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
+            c = env.clients["kami"]
+            n = len(c.find("session.create"))
+            c.push("message.start")
+            self.stream(c, "그 스레드 얘기 같아요.\n" + open_line({"thread": tid}, "omher-thread-route"))
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "ls"})
+            c.push("tool.complete", {"tool_id": "t1", "name": "terminal", "result": "{}"})
+            c.push("message.complete", {"text": "확인했어요.", "status": "complete"})
+            await s.until(lambda ev: any(e["event"] == "thread.route" for e in ev))
+            self.assertEqual(next(e for e in s.events if e["event"] == "thread.route")["thread"], tid)
+            self.assertEqual(len(c.find("session.create")), n)
+            self.assertEqual(c.find("prompt.submit"), [])
+
+    async def test_a_create_that_fails_is_told_to_the_person(self):
+        """A refused create (or a task that could not be sent) is an event the main chat shows, not a log line only."""
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            real = c.rpc
+
+            async def refuse(method, **params):
+                if method == "session.create" and str(params.get("title", "")).startswith(ob.THREAD_PREFIX):
+                    c.calls.append((method, params))
+                    raise RuntimeError("gateway refused the create")
+                return await real(method, **params)
+            c.rpc = refuse
+            c.push("message.start")
+            c.push("message.complete", {"text": block(A), "status": "complete",
+                                        "persisted_turn": {"final_assistant_row_id": 5}})
+            await s.until(lambda ev: any(e["event"] == "thread.split_failed" for e in ev))
+            failed = next(e for e in s.events if e["event"] == "thread.split_failed")
+            self.assertEqual((failed["title"], failed["message"], failed["stage"]), (A["title"], "5", "create"))
+            self.assertIn("gateway refused the create", failed["error"])
+            self.assertNotIn("thread.split", s.kinds())
 
     async def test_route_to_an_unknown_id_or_the_main_chat_is_ignored(self):
         async with ThreadEnv(HermesStore()) as env:
