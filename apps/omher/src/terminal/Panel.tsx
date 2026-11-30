@@ -16,6 +16,7 @@ import { FindBar } from "../sessions/term/find-bar";
 import { FIND_EVENT, type FindRequest } from "../sessions/term/engine-find";
 import { addTerminalTab, closePane, closeTerminalTab, equalizePanes, focusBeforePanel, focusPane, getTermPanel, leafName, movePane, movePaneFocus, pickTerminalTab, seenTerminalTab, setPaneRatio, splitPane, stepPaneFocus, toggleTerminal, useTermPanel, zoomPane, type TermPane, type TermTab } from "./state";
 import { attachTerm, disposeTerm, dropOnPane, focusTerm, relookTerms, showTerm, wireFileDrop } from "./terms";
+import { beginResizeDrag } from "./resizeHold";
 import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, PANE_MIN_ROWS, PANE_MIN_W, type Layout } from "./layout";
 import { readTermSettings } from "../sessions/term/settings";
 import { useDimStyle } from "../sessions/SplitView";
@@ -144,6 +145,8 @@ function Divider({ tab, path, dir, ratio }: { tab: TermTab; path: string; dir: "
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
         drag.current = true;
+        // the panes follow on screen; their shells hear their sizes once, when the divider is let go
+        beginResizeDrag();
       }}
       onPointerMove={move}
       onPointerUp={end}
@@ -338,6 +341,8 @@ export function TerminalPanel() {
           e.currentTarget.setPointerCapture?.(e.pointerId);
           start.current = { y: e.clientY, h: height };
           setDrag(height);
+          // the terminals above and in it follow on screen; their programs hear the size once, when it is let go
+          beginResizeDrag();
         }}
         onPointerMove={(e: PointerEvent<HTMLDivElement>) => {
           const st = start.current;

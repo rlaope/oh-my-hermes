@@ -15,8 +15,12 @@ All notable changes will be documented here.
   where the line shows, or at the end of the folder, and stays there after a restart. The tooltips say so. Resizing the sidebar no longer makes the
   card flicker: its cells are laid out in the same frame as the card's new width (they were a frame behind on every
   move), and a card held right where its cells gain room for the title beside the mark keeps one text layout instead
-  of swapping it on every move. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`,
-  `src/sessions/splitCard.ts` `cardText`)
+  of swapping it on every move. A terminal's program now hears its new size once per drag of the sidebar's edge, the
+  side panel's edge, a divider between panes or the bottom panel's edge, when the drag ends, instead of every few
+  frames (a two-second drag told it 15 to 20 times, and a full-screen agent CLI cleared and repainted its screen each
+  time); the terminal still follows the drag on screen. A resize outside a drag (the window) is told once it has held
+  still for 150 ms instead of 32 ms. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts`
+  `moveToEdge`, `src/sessions/splitCard.ts` `cardText`, `src/terminal/resizeHold.ts`)
 
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,

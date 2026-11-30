@@ -31,6 +31,7 @@ import { pickTitle } from "./titles";
 import { termActs } from "./termActivity";
 import { clampRatio, isPane, MAX_PANES, paneKey, panesOf, paneRects, PANE_MIN_ROWS, PANE_MIN_W, type Layout, type PaneKey } from "../terminal/layout";
 import { onTermSettings, readTermSettings } from "./term/settings";
+import { beginResizeDrag } from "../terminal/resizeHold";
 import { isMac } from "../app/shortcuts";
 import { composing } from "../lib/ime";
 import { markPaneClosed } from "../app/menuClose";
@@ -237,6 +238,8 @@ function Divider({ at, path, dir, ratio }: { at: string; path: string; dir: "row
         e.preventDefault();
         e.currentTarget.setPointerCapture?.(e.pointerId);
         setDrag(true);
+        // the panes follow the divider on screen; their programs hear their sizes once, when it is let go
+        beginResizeDrag();
       }}
       onPointerMove={(e: PointerEvent<HTMLDivElement>) => {
         if (!drag) return;

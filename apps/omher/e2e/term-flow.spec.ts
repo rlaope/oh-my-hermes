@@ -5,8 +5,8 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
-/** RESIZE_SETTLE_MS in src/sessions/sessions.ts. */
-const SETTLE = 32;
+/** RESIZE_SETTLE_MS in src/terminal/resizeHold.ts. */
+const SETTLE = 150;
 /** One frame of a drag at 60 Hz. */
 const FRAME = 16;
 
