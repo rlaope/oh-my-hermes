@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: pause a whole dag-ulw run, and resume it.** Esc stops the parent's turn only, so the children of a run went
+  on and there was no way to hold them short of cancelling the run for good. The dag tree's top row is now the run's
+  own: `x` twice there pauses the run (interrupts this run's children and no other's, and stops the parent's turn),
+  and `r` resumes it. A paused run hands nothing out, exports nothing, takes no repair or extend node, and is not
+  continued by a child's completion, a reopened session or the open-run nudge; only `r` moves it. Resuming runs just
+  the stopped nodes again, as fresh attempts with a fresh verify token that spend no repair cycle and no provider
+  fallback; accepted nodes and their files stay, the stopped child's partial handoff is set aside (never accepted,
+  never deleted), and the new brief tells the child to check what is already on disk before repeating a side effect.
+  `x` on one node's child records the same intent, so that stop is not read as a failure either; a stop the person did
+  not ask for (a timeout, a provider failure, an interrupt Hermes made) still takes the failure path. After Esc, a
+  line says how many children keep running and where to pause them. The pause notice counts what Hermes answered and
+  never claims a child has stopped. (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/dag_pause.py`,
+  `src/plugin_bundle/omh/tools/dag_tool.py`, `src/tui/agent_view.py`, `src/tui/dag_tree.py`)
+
 - **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
   replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
   (WinError 5/32). The call then answered `dag_store_unavailable`: "The dag run record could not be reached." It now
