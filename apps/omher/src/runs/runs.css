@@ -3,8 +3,9 @@
    Rules: a node is a thin outline on the page with one 2px state line on its left edge. No fill, gradient or glow on
    a node, a line or a header, and no shadow on a node at rest (a soft one only under the pointer or while it is
    dragged). Everything is in the app's own font; monospace is for code and paths only. 6px radii, 12-14px text,
-   selection is gray. The only motion is the boxes appearing one by one, a slow dash on the last stretch into a
-   running node, and a box answering the pointer in 120ms. */
+   selection is gray. The graph's only motion is the boxes appearing one by one, a slow dash on the last stretch into a
+   running node, and a box answering the pointer in 120ms; the blobs under a short plan are apart from it (the end of
+   this file). */
 /* the Plans panel is 460px, and up to 560px of what the window has beyond a 480px chat: three boxes to a row need
    that to say "Opus 5.5 · high" on one line */
 .window.panel-open:has(.pn-wide[data-tab="runs"]) {
@@ -1133,4 +1134,31 @@
 }
 .rn-empty > :first-child {
   color: var(--body);
+}
+
+/* ---------------------------------------------------------------- blobs (PanelBlobs.tsx) */
+/* the scene lies in the scroll box's empty room, under everything in it: the box (given .bl-room by the component) is
+   its containing block and its own stacking context, so the canvas (z-index -1) paints over the panel's background and
+   under the content. It is out of the flow and only as tall as the room left under the content, so it never pushes,
+   covers or scrolls anything. */
+.pn-scroll.bl-room {
+  position: relative;
+  isolation: isolate;
+}
+.bl-scene {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+}
+.bl-scene[data-tier="none"] {
+  display: none;
+}
+.bl-scene canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }

@@ -1,0 +1,169 @@
+// The Plans panel's blobs (blobScene.ts holds what they do and why): a canvas in the empty room under the panel's
+// content, never over it. This component only measures the room, follows the run's nodes and draws. It shows only
+// when the free height under the content reaches SHOW_MIN, and does no work while the window is hidden, while the
+// scene is scrolled or folded out of view, or while the scene has nothing to move: one animation frame loop at most,
+// a timer for the next idle gesture, or nothing. With reduced motion it draws one still scene. Nothing is sent,
+// read or written: the run comes from the panel, the colours from the app's tokens.
+import { useEffect, useMemo, useRef } from "react";
+import type { AgentRun } from "../lib/runs";
+import { actsOf, hash, sceneHeight, sceneNodes, seeded, step, tierOf, type Scene } from "./blobScene";
+import { drawScene, readColours } from "./blobDraw";
+import { reducedMotion } from "./format";
+
+/** The pause after a step before the next frame is asked for, while the scene moves (ms): with the frame's own wait,
+ *  about 30 steps a second on a 60 Hz screen. */
+const FRAME_GAP = 15;
+
+export function PanelBlobs({ run }: { run: AgentRun }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const nodes = useMemo(() => sceneNodes(run.nodes), [run.nodes]);
+  const nodesRef = useRef(nodes);
+  nodesRef.current = nodes;
+  const kick = useRef<() => void>(() => undefined);
+  useEffect(() => kick.current(), [nodes]);
+
+  useEffect(() => {
+    const el = ref.current;
+    const cv = canvas.current;
+    const scroll = el?.closest<HTMLElement>(".pn-scroll");
+    const content = el?.closest<HTMLElement>(".pn-body");
+    const ctx = cv?.getContext("2d");
+    if (!el || !cv || !scroll || !content || !ctx) return;
+    const still = reducedMotion();
+    const rand = seeded(hash(run.id));
+    let scene: Scene | null = null;
+    let room = { w: 0, free: 0, h: -1 };
+    let colours = readColours(el);
+    let dpr = 1;
+    let raf = 0;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let last = 0;
+    let shown = document.visibilityState !== "hidden";
+    let inView = true;
+    const attrs: Record<string, string> = {};
+    const mark = (k: string, v: string) => {
+      if (attrs[k] !== v) el.setAttribute(`data-${k}`, (attrs[k] = v));
+    };
+    // the scroll box holds the scene (runs.css): a class, not a :has() rule, so the scene's own attribute changes
+    // never send the browser back over the panel's styles
+    scroll.classList.add("bl-room");
+    let told = 0;
+
+    const halt = () => {
+      if (raf) cancelAnimationFrame(raf);
+      if (timer) clearTimeout(timer);
+      raf = 0;
+      timer = undefined;
+    };
+    const paint = (now = performance.now()) => {
+      if (!scene) return;
+      drawScene(ctx, scene, colours, dpr);
+      mark("tier", scene.tier);
+      // what the scene is doing, for the specs: four times a second at most while it moves
+      if (scene.wake === 0 && now - told < 250) return;
+      told = now;
+      mark("blobs", String(scene.blobs.length));
+      mark("acts", actsOf(scene));
+      mark("motes", String(scene.particles.filter((p) => p.kind === "mote").length));
+      mark("aura", scene.aura.toFixed(1));
+    };
+    const schedule = () => {
+      if (!scene || scene.wake === null || !shown || !inView) {
+        last = 0;
+        mark("loop", "off");
+        return;
+      }
+      if (scene.wake === 0) {
+        // about 30 steps a second: the motions are slow, and every frame the page renders costs it the same whatever
+        // this draws, so the next frame is asked for only after a pause, not at once
+        timer = setTimeout(() => {
+          timer = undefined;
+          raf = requestAnimationFrame(frame);
+        }, FRAME_GAP);
+        mark("loop", "frame");
+      } else {
+        timer = setTimeout(() => {
+          timer = undefined;
+          raf = requestAnimationFrame(frame);
+        }, scene.wake);
+        mark("loop", "timer");
+      }
+    };
+    const frame = (now: number) => {
+      raf = 0;
+      const dt = last ? now - last : 0;
+      last = now;
+      scene = step(scene, { nodes: nodesRef.current, w: room.w, free: room.free, still }, dt, rand);
+      paint(now);
+      schedule();
+    };
+    // something changed (the nodes, the room, the window came back): one step now, then the scene's own pace
+    kick.current = () => {
+      if (raf) return;
+      if (timer) clearTimeout(timer);
+      timer = undefined;
+      raf = requestAnimationFrame(frame);
+    };
+
+    const measure = () => {
+      const w = scroll.clientWidth;
+      // the scene is out of the flow (absolute), so the content's height is the content alone
+      const free = scroll.clientHeight - content.offsetHeight;
+      const h = sceneHeight(free, w);
+      const tier = tierOf(free, w);
+      if (h !== room.h || w !== room.w) {
+        dpr = Math.min(2, window.devicePixelRatio || 1);
+        el.style.height = `${h}px`;
+        cv.width = Math.round(w * dpr);
+        cv.height = Math.round(h * dpr);
+      }
+      // the attribute hides the scene in the same frame the content grew, before the next step clears it
+      mark("tier", tier);
+      if (room.w === w && room.free === free && room.h === h) return;
+      room = { w, free, h };
+      kick.current();
+    };
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(scroll);
+    ro.observe(content);
+    const io = new IntersectionObserver((es) => {
+      inView = es.some((e) => e.isIntersecting);
+      if (inView) kick.current();
+      else halt();
+    });
+    io.observe(el);
+    const onVis = () => {
+      shown = document.visibilityState !== "hidden";
+      if (shown) kick.current();
+      else {
+        halt();
+        last = 0;
+        mark("loop", "off");
+      }
+    };
+    document.addEventListener("visibilitychange", onVis);
+    // the theme and the colour set live on <html>: a change repaints in the new tokens
+    const mo = new MutationObserver(() => {
+      colours = readColours(el);
+      paint();
+    });
+    mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme", "data-palette"] });
+    return () => {
+      halt();
+      scroll.classList.remove("bl-room");
+      kick.current = () => undefined;
+      ro.disconnect();
+      io.disconnect();
+      mo.disconnect();
+      document.removeEventListener("visibilitychange", onVis);
+    };
+  }, [run.id]);
+
+  return (
+    <div ref={ref} className="bl-scene" aria-hidden="true" data-testid="panel-blobs" data-tier="none" data-loop="off">
+      <canvas ref={canvas} />
+    </div>
+  );
+}

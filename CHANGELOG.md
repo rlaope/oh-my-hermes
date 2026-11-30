@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: blobs in the empty room under a short plan.** When a plan in the Plans panel has a node or two and the
+  panel below it is empty (at least 200 px of free height), small blobs live at its bottom, and what they do is what
+  the plan's nodes do: one blob wanders for each running node; a node that fails, or whose attempt settles as a retry,
+  trips and lies there; when it runs again (its next attempt opens) or a repair node for it starts, another blob
+  notices, hurries over and helps it up; a node that finishes blushes and hops; a parked one sits; with nothing
+  running, the last one or two finished nodes rest, or one idle blob yawns and looks around now and then. With 340 px
+  or more, a faint aura and a few rising motes follow how many nodes run (up to four). At most six blobs. The scene
+  sits under the content and never covers, pushes or scrolls it, takes no click, and goes away as the plan fills the
+  panel. It does no work while the panel is closed or on another tab, in the full view, while the window is hidden or
+  the scene is out of view, and between idle gestures (a timer, not a frame loop); with reduced motion it is one still
+  drawing. Settings › General › Blobs in Plans turns it off (on by default), kept with the rest of Appearance in
+  `omher.look`. Nothing is sent, read, written or run: no change to `docs/OMHER-BOUNDARY.md`.
+  (`apps/omher/src/runs/blobScene.ts`, `apps/omher/src/runs/PanelBlobs.tsx`)
+
 - **omher: continue a Claude Code conversation on another computer.** A running TERMINALS Claude Code row's menu
   offers "Continue on another computer…" while a Remote machine is connected. omher first makes sure the row really
   holds that conversation (the one it started it with, and Claude Code's own list of its sessions), then checks that

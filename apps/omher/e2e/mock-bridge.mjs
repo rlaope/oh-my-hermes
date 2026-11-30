@@ -10,6 +10,7 @@
 // wrote in its own session files), mock.shellRun {session, cwd, title, running?} (a Claude Code conversation typed in a
 // Shell row wrote its record with two subagents),
 // mock.ask {bot, kind: approval|clarify|interview, timeout_ms?} (raise an ask on any bot, e.g. one not open),
+// mock.runSet {bot, run} (a whole run of a bot, first in its list, as the next runs.list / runs.get read it),
 // mock.demo (Kami's live "Docs dark mode" plan on top of his list, its nodes' PRs in mixed states; `--demo` seeds it
 // at start and on every reset), mock.botMade {bot, kind: routine|plugin} (the bot made an automation or installed a
 // plugin from its chat: the bridge's poll would emit routines.update + routine.added, or plugin.added + plugins.update),
@@ -2708,6 +2709,15 @@ const OPS = {
     node.state = needStr(p, "state");
     if (node.state !== "running" && node.state !== "waiting") node.ended = now();
     run.updated = now();
+    return {};
+  },
+  // a whole run of a bot, as its next runs.list and runs.get read it (put first in its list, `updated` now): the Plans
+  // panel's blob specs step one plan through its states this way
+  "mock.runSet": (p) => {
+    const b = needBot(p);
+    const run = p.run;
+    if (!run || typeof run.id !== "string" || !Array.isArray(run.nodes)) throw new OpError("bad_request", "run must be a run with an id and nodes");
+    runs[b.name] = [{ ...structuredClone(run), updated: now() }, ...(runs[b.name] ?? []).filter((r) => r.id !== run.id)];
     return {};
   },
   "mock.demo": () => {

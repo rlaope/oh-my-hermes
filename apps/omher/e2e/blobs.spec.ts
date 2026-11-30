@@ -1,0 +1,204 @@
+// The Plans panel's blobs (runs/PanelBlobs.tsx, runs/blobScene.ts): small creatures in the empty room under a short
+// plan, tied to its nodes' states. They show only with room, never take a click or move the content, go with the
+// Settings switch, stand still under reduced motion, and act out a node failing, being retried and finishing as the
+// mock's plan steps through those states.
+import { expect, test, type Page } from "@playwright/test";
+import { blobPlan, BLOB_BOT, BLOB_RUN, type PlanNode } from "./blob-plan";
+
+const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+
+async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<any>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data));
+      if (msg.id === "b1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "b1", op, ...params }));
+  });
+  ws.close();
+  expect(reply.ok, JSON.stringify(reply)).toBe(true);
+  return reply.result;
+}
+const setPlan = (nodes: PlanNode[]) => mock("mock.runSet", { bot: BLOB_BOT, run: blobPlan(nodes) });
+
+async function mod(page: Page) {
+  return (await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform))) ? "Meta" : "Control";
+}
+/** Friren's chat with the panel open on Plans, showing the blob plan. */
+async function openPlans(page: Page) {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId(`bot-${BLOB_BOT}`).click();
+  await page.keyboard.press(`${await mod(page)}+Period`);
+  await expect(page.getByTestId("window")).toHaveClass(/\bpanel-open\b/);
+  await page.getByTestId("panel-tab-runs").click();
+  await expect(page.locator(`[data-testid="run-graph-box"][data-run="${BLOB_RUN}"]`)).toBeVisible();
+}
+/** Reads the plan again now (the panel's Refresh), instead of waiting for the 3 s poll. */
+const reread = (page: Page) => page.locator(".pn-ref").click();
+const scene = (page: Page) => page.getByTestId("panel-blobs");
+
+test.beforeEach(async () => {
+  await mock("mock.reset");
+});
+
+test("with room under a short plan: blobs, and with one node running an aura; never over the content, never scrolling it", async ({ page }) => {
+  await setPlan([["draft", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-tier", "aura");
+  await expect(scene(page)).toHaveAttribute("data-acts", /n:draft/);
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+  await expect.poll(async () => Number(await scene(page).getAttribute("data-aura"))).toBeGreaterThan(0);
+  const m = await page.evaluate(() => {
+    const el = document.querySelector<HTMLElement>('[data-testid="panel-blobs"]')!;
+    const scroll = el.closest<HTMLElement>(".pn-scroll")!;
+    const body = el.closest<HTMLElement>(".pn-body")!;
+    const kids = [...body.querySelectorAll<HTMLElement>("*")].filter((e) => !el.contains(e) && e.getBoundingClientRect().height > 0);
+    return {
+      top: el.getBoundingClientRect().top,
+      bottom: el.getBoundingClientRect().bottom,
+      contentBottom: Math.max(...kids.map((e) => e.getBoundingClientRect().bottom)),
+      scrollBottom: scroll.getBoundingClientRect().bottom,
+      overflow: scroll.scrollHeight - scroll.clientHeight,
+      events: getComputedStyle(el).pointerEvents,
+      hidden: el.getAttribute("aria-hidden"),
+    };
+  });
+  expect(m.top - m.contentBottom, JSON.stringify(m)).toBeGreaterThanOrEqual(64);
+  expect(Math.abs(m.bottom - m.scrollBottom)).toBeLessThanOrEqual(1);
+  expect(m.overflow).toBe(0);
+  expect(m.events).toBe("none");
+  expect(m.hidden).toBe("true");
+});
+
+test("a plan that fills the panel has no scene, and the aura goes first as it fills", async ({ page }) => {
+  await setPlan([["a", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-tier", "aura");
+  const many = (n: number): PlanNode[] => Array.from({ length: n }, (_, i) => [`n${i}`, i === 0 ? "running" : "waiting"]);
+  const tiers: string[] = [];
+  for (const n of [3, 6, 9, 12, 15]) {
+    await setPlan(many(n));
+    await reread(page);
+    await expect(page.getByTestId("run-node")).toHaveCount(n);
+    tiers.push((await scene(page).getAttribute("data-tier"))!);
+  }
+  expect(tiers.at(-1)).toBe("none");
+  // aura, then blobs alone, then nothing: never back up as the plan grows
+  const rank = { aura: 2, blobs: 1, none: 0 } as Record<string, number>;
+  for (let i = 1; i < tiers.length; i++) expect(rank[tiers[i]], tiers.join(" ")).toBeLessThanOrEqual(rank[tiers[i - 1]]);
+  expect(tiers).toContain("blobs");
+  await expect(scene(page)).toBeHidden();
+  await expect(scene(page)).toHaveAttribute("data-loop", "off");
+});
+
+test("the scene takes no click: the point under it is the panel's own", async ({ page }) => {
+  await setPlan([["a", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-tier", "aura");
+  const hit = await page.evaluate(() => {
+    const r = document.querySelector('[data-testid="panel-blobs"]')!.getBoundingClientRect();
+    const el = document.elementFromPoint(r.left + r.width / 2, r.bottom - 12)!;
+    return { inScene: !!el.closest('[data-testid="panel-blobs"]'), panel: !!el.closest(".pn-scroll") };
+  });
+  expect(hit).toEqual({ inScene: false, panel: true });
+  // a node above it still answers a click
+  await page.getByTestId("run-node").first().click();
+  await expect(page.getByTestId("run-node").first()).toHaveAttribute("aria-pressed", "true");
+});
+
+test("Settings › General › Blobs in Plans turns it off, remembered with the rest of Appearance", async ({ page }) => {
+  await setPlan([["a", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveCount(1);
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  const sw = page.getByTestId("look-blobs");
+  await expect(sw).toHaveAttribute("aria-checked", "true");
+  await sw.click();
+  await expect(sw).toHaveAttribute("aria-checked", "false");
+  // one key, the one Appearance already writes
+  const look = await page.evaluate(() => JSON.parse(localStorage.getItem("omher.look") ?? "{}"));
+  expect(look).toMatchObject({ blobs: false });
+  await page.reload();
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-nav-general").click();
+  await expect(page.getByTestId("look-blobs")).toHaveAttribute("aria-checked", "false");
+  await page.goto("/");
+  await page.getByTestId(`bot-${BLOB_BOT}`).click();
+  if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.keyboard.press(`${await mod(page)}+Period`);
+  await page.getByTestId("panel-tab-runs").click();
+  await expect(page.locator(`[data-testid="run-graph-box"][data-run="${BLOB_RUN}"]`)).toBeVisible();
+  await expect(scene(page)).toHaveCount(0);
+});
+
+test("Settings search finds the switch", async ({ page }) => {
+  await page.goto("/");
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("settings-search").fill("blobs");
+  await page.getByTestId("settings-result").filter({ hasText: "Blobs in Plans" }).click();
+  await expect(page.getByTestId("look-blobs")).toBeVisible();
+});
+
+test("reduced motion: one still frame, no loop, the state shown by pose", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await setPlan([
+    ["a", "running"],
+    ["b", "failed"],
+  ]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-tier", "aura");
+  await expect(scene(page)).toHaveAttribute("data-acts", /down:n:b/);
+  await expect(scene(page)).toHaveAttribute("data-loop", "off");
+  const shot = () => page.evaluate(() => document.querySelector<HTMLCanvasElement>('[data-testid="panel-blobs"] canvas')!.toDataURL());
+  const a = await shot();
+  await page.waitForTimeout(1200);
+  expect(await shot()).toBe(a);
+  await expect(scene(page)).toHaveAttribute("data-motes", "0");
+});
+
+test("a hidden window stops the loop, and it starts again when the window comes back", async ({ page }) => {
+  await setPlan([["a", "running"]]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+  const vis = (state: "hidden" | "visible") =>
+    page.evaluate((s) => {
+      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => s });
+      document.dispatchEvent(new Event("visibilitychange"));
+    }, state);
+  await vis("hidden");
+  await expect(scene(page)).toHaveAttribute("data-loop", "off");
+  await vis("visible");
+  await expect(scene(page)).toHaveAttribute("data-loop", "frame");
+});
+
+test("a node fails (it trips and lies there), is retried (another blob helps it up), and finishes (it blushes)", async ({ page }) => {
+  await setPlan([
+    ["write", "running"],
+    ["check", "running"],
+  ]);
+  await openPlans(page);
+  await expect(scene(page)).toHaveAttribute("data-acts", /n:write/);
+  // attempt 1 settles as a retry and attempt 2 opens, as a dag retry is written: the node never leaves running
+  await setPlan([
+    ["write", "running", { retried: 1 }],
+    ["check", "running"],
+  ]);
+  await reread(page);
+  await expect(scene(page)).toHaveAttribute("data-acts", /(trip|down):n:write/);
+  await expect(scene(page)).toHaveAttribute("data-acts", /(notice|assist|push):n:check/, { timeout: 8000 });
+  await expect(scene(page)).toHaveAttribute("data-acts", /rise:n:write/, { timeout: 10_000 });
+  await expect(scene(page)).toHaveAttribute("data-acts", /(walk|pause):n:write/, { timeout: 8000 });
+  await setPlan([
+    ["write", "done", { retried: 1 }],
+    ["check", "running"],
+  ]);
+  await reread(page);
+  await expect(scene(page)).toHaveAttribute("data-acts", /blush:n:write/);
+  await expect(scene(page)).toHaveAttribute("data-acts", /rest:n:write/, { timeout: 6000 });
+});
