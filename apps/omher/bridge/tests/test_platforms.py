@@ -81,7 +81,7 @@ class Answer(unittest.TestCase):
 class FindAndRun(unittest.TestCase):
     def test_the_one_argv(self):
         home = Path("/h") / ".hermes"
-        # rule 43's entry, rule 44's (the Add bot gallery's templates, test_bot_create) and rule 76's (the Kanban
+        # rule 43's entry, rule 44's (the Add bot gallery's templates, test_bot_create) and rule 77's (the Kanban
         # board, test_kanban_board)
         self.assertEqual(ob.OMH_READS, {"platforms": ("hermes", "platforms"),
                                         "bot_templates": ("profile", "bot-templates", "--json"),

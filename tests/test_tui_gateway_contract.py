@@ -192,7 +192,8 @@ FIXTURES = Path(__file__).resolve().parent / "fixtures" / "tui_gateway"
 
 
 # `panels` reads OMH's own HUD snapshot (`read_omh_hud`), never a gateway frame: its `yolo` and `queued` are OMH's.
-NOT_GATEWAY_READERS = frozenset({"gateway_contract.py", "panels.py"})
+# `dag_history` reads OMH's own saved-run listing (`delegation_graph.list_dag_history`): its `truncated` is OMH's.
+NOT_GATEWAY_READERS = frozenset({"gateway_contract.py", "panels.py", "dag_history.py"})
 
 
 def tui_modules() -> dict[str, ast.Module]:

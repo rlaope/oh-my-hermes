@@ -1,5 +1,5 @@
 // The bot page's sections under its picture and name: its messaging platforms (BOUNDARY rule 43), where it replies
-// (rule 74, read-only, with Advanced: its own app), Persona
+// (rule 75, read-only, with Advanced: its own app), Persona
 // (`SOUL.md`), Memory (Hermes' built-in targets), its Automations, where else it is talking, and its open threads. Persona and memory are files of the bot's own profile,
 // read through `bots.page` when the page opens and on Read again (BOUNDARY rule 42); a bot on another computer is read
 // there by its own bridge. Nothing here writes: Edit opens the bot's main chat with a request in the composer, and
@@ -115,7 +115,7 @@ export function BotSections({ bot }: { bot: Bot }) {
   );
 }
 
-/** Delete bot… (BOUNDARY rule 75): last on the page, after a rule; not offered for `default`, a bot on another
+/** Delete bot… (BOUNDARY rule 76): last on the page, after a rule; not offered for `default`, a bot on another
  *  computer or on a server. */
 function DeleteSection({ bot }: { bot: Bot }) {
   const block = useDeleteBlock(bot);

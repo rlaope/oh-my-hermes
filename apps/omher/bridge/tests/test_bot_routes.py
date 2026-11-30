@@ -1,4 +1,4 @@
-"""Where to reply (BOUNDARY rule 74): `bots.routes` reads the host gateway's Slack and Discord multiplex routes
+"""Where to reply (BOUNDARY rule 75): `bots.routes` reads the host gateway's Slack and Discord multiplex routes
 (`gateway.profile_routes` of the default profile, Hermes' gateway/profile_routing.py) that send to one bot, read-only.
 Every test uses a temp Hermes home: no real config, no real gateway, nothing written."""
 from __future__ import annotations

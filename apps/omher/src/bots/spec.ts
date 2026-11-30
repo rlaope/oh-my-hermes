@@ -5,7 +5,7 @@
 // A step that fails leaves the bot as it is and is written down here as pending, in this computer's storage for the
 // app (`omher.pendingSteps`, bot -> its pending steps), so the bot's page shows it with Retry / Forget. A convenience
 // only: an empty or unreadable store offers nothing. The edits a bot's page sends later (role, speech style) are built
-// here too, and so is the typed-name check of Delete bot (BOUNDARY rule 75).
+// here too, and so is the typed-name check of Delete bot (BOUNDARY rule 76).
 import { isFaceId, type FaceId } from "../ui/Avatar";
 import { CONNECTS, oneLine, PROFILE_NAME, quoted, roleMessage, STYLE_LINE, STYLES, type Connect, type Style } from "../addbot/templates";
 

@@ -1,4 +1,4 @@
-// Delete bot (BOUNDARY rule 75): a dialog that first shows what goes, read-only (its sessions, skills and scheduled
+// Delete bot (BOUNDARY rule 76): a dialog that first shows what goes, read-only (its sessions, skills and scheduled
 // jobs from `bots.info`, the messengers rule 43's read shows connected, its folder), then a field where the person types
 // the bot's profile name; Delete stays off until it matches exactly. Delete sends `bots.delete` with that name, and the
 // bridge runs Hermes' own `hermes -p default profile delete -y <name>`; omher deletes no file itself. Not offered for

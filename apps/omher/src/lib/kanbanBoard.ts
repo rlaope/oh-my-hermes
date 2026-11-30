@@ -1,5 +1,5 @@
 // The Hermes Kanban board as OMH reads it: `bots.kanban_board` -> the bridge's one `omh hermes kanban` (BOUNDARY
-// rule 76), `omh_kanban_board/v1`, every field already checked and clipped by the bridge. Store-free: the caller hands
+// rule 77), `omh_kanban_board/v1`, every field already checked and clipped by the bridge. Store-free: the caller hands
 // in its own request function, so this file names no bridge and keeps no answer. `status` is Hermes' own word;
 // `evidence` is OMH's (`reported done` is the worker's report about itself, `verified` only Hermes' own exact-head PR
 // acceptance), the same words the OMH TUI and `omh coding status` print for the same board.

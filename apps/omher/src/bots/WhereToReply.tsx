@@ -1,4 +1,4 @@
-// A bot's page › Where to reply (BOUNDARY rule 74; rule 23 for the terminal, rule 29 for Restart).
+// A bot's page › Where to reply (BOUNDARY rule 75 for the read, rule 78 for a change; rule 23 for the terminal, rule 29 for Restart).
 // - Assign leads: pick a channel this bot's own sessions already met (labelled as seen before, never a list of every
 //   channel) or paste a Slack/Discord channel link (ids read from the text, nothing fetched), and the app that receives
 //   it (one rule 43's read shows connected on this computer). A preview says what changes and that replies appear as

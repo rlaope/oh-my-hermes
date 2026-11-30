@@ -1,0 +1,94 @@
+{
+  "task": {
+    "id": "t_b9942ebd",
+    "title": "Retry the nightly build",
+    "body": null,
+    "assignee": "default",
+    "status": "scheduled",
+    "priority": 0,
+    "tenant": null,
+    "workspace_kind": "scratch",
+    "workspace_path": null,
+    "branch_name": null,
+    "project_id": null,
+    "created_by": "user",
+    "created_at": 1796021437,
+    "started_at": null,
+    "completed_at": null,
+    "result": null,
+    "skills": [],
+    "max_runtime_seconds": null,
+    "max_retries": null,
+    "model_override": null,
+    "provider_override": null,
+    "session_id": null,
+    "workflow_template_id": null,
+    "current_step_key": null,
+    "completion_contract": "local-only",
+    "last_failure_error": null
+  },
+  "latest_summary": "after the 18:00 quota reset",
+  "parents": [],
+  "children": [],
+  "comments": [
+    {
+      "author": "default",
+      "body": "SCHEDULED: after the 18:00 quota reset",
+      "created_at": 1796021443
+    }
+  ],
+  "events": [
+    {
+      "kind": "created",
+      "payload": {
+        "assignee": "default",
+        "status": "ready",
+        "parents": [],
+        "creator_task_id": null,
+        "tenant": null,
+        "workspace_kind": "scratch",
+        "workspace_path": null,
+        "branch_name": null,
+        "project_id": null,
+        "skills": null,
+        "goal_mode": null,
+        "model_override": null,
+        "provider_override": null
+      },
+      "created_at": 1796021437,
+      "run_id": null
+    },
+    {
+      "kind": "commented",
+      "payload": {
+        "author": "default",
+        "len": 38
+      },
+      "created_at": 1796021443,
+      "run_id": null
+    },
+    {
+      "kind": "scheduled",
+      "payload": {
+        "reason": "after the 18:00 quota reset"
+      },
+      "created_at": 1796021443,
+      "run_id": 5
+    }
+  ],
+  "runs": [
+    {
+      "id": 5,
+      "profile": "default",
+      "step_key": null,
+      "status": "scheduled",
+      "outcome": "scheduled",
+      "summary": "after the 18:00 quota reset",
+      "error": null,
+      "metadata": null,
+      "worker_pid": null,
+      "started_at": 1796021443,
+      "ended_at": 1796021443
+    }
+  ]
+}

@@ -332,6 +332,16 @@ def compaction_ancestors(hermes_home: str, session_id: str) -> dict[str, Any]:
         _close(connection)
 
 
+def conversation_root(connection: Any, session_id: str) -> str:
+    """The first segment of ``session_id``'s conversation (`compaction_ancestors` root), or ``session_id``."""
+    select = _lineage_select(connection)
+    if select is None:
+        return session_id
+    ancestors: list[str] = []
+    _walk_back(connection, select, session_id, ancestors)
+    return ancestors[-1] if ancestors else session_id
+
+
 def conversation_segments(connection: Any, session_id: str) -> set[str]:
     """Every session id of the one conversation ``session_id`` is a segment of.
 

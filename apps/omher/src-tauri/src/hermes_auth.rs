@@ -97,6 +97,141 @@ pub enum Form {
     GatewaySetup,
 }
 
+// ---------------------------------------------------------------- a bot's credential pool (rule 73)
+
+/// The providers whose Add in Settings › Accounts opens Hermes' own OAuth sign-in (`--type oauth`), as Hermes names
+/// them; any other provider's Add is `--type api-key`. `anthropic` is here (unlike `SIGN_IN`): the page says first
+/// that Hermes' Claude sign-in needs a Claude Max plan with extra usage.
+pub const POOL_OAUTH: [&str; 4] = ["anthropic", "openai-codex", "nous", "xai-oauth"];
+
+/// Seconds a reset or remove may take before it is stopped.
+pub const POOL_RUN_SECS: u64 = 30;
+
+/// Hermes' profile id: `^[a-z0-9][a-z0-9_-]{0,63}$` (hermes_constants.PROFILE_ID_RE).
+pub fn valid_profile(id: &str) -> bool {
+    let b = id.as_bytes();
+    !b.is_empty()
+        && b.len() <= 64
+        && (b[0].is_ascii_lowercase() || b[0].is_ascii_digit())
+        && b.iter().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || *c == b'_' || *c == b'-')
+}
+
+/// A pool entry's id as Hermes prints it (`id=b770dd`): 6 to 31 ASCII letters or digits, so it never reads as an
+/// option, an index or a label.
+pub fn valid_entry(id: &str) -> bool {
+    (6..=31).contains(&id.len()) && id.bytes().all(|c| c.is_ascii_alphanumeric())
+}
+
+fn pool_head(profile: &str, provider: &str) -> Result<Vec<String>, String> {
+    if !valid_profile(profile) {
+        return Err("not a profile id".into());
+    }
+    if !valid_provider(provider) {
+        return Err("not a provider id".into());
+    }
+    Ok(vec!["-p".into(), profile.into(), "auth".into()])
+}
+
+/// `-p <profile> auth add <provider> --type oauth|api-key`; `oauth` only for a provider in `POOL_OAUTH`.
+pub fn pool_add_args(profile: &str, provider: &str, oauth: bool) -> Result<Vec<String>, String> {
+    let mut a = pool_head(profile, provider)?;
+    if oauth && !POOL_OAUTH.contains(&provider) {
+        return Err("no Hermes sign-in for this provider".into());
+    }
+    a.extend(["add".into(), provider.into(), "--type".into(), if oauth { "oauth" } else { "api-key" }.into()]);
+    Ok(a)
+}
+
+/// `-p <profile> auth reset <provider>`: Hermes clears the provider's cooldowns.
+pub fn pool_reset_args(profile: &str, provider: &str) -> Result<Vec<String>, String> {
+    let mut a = pool_head(profile, provider)?;
+    a.extend(["reset".into(), provider.into()]);
+    Ok(a)
+}
+
+/// `-p <profile> auth remove <provider> <entry id>`.
+pub fn pool_remove_args(profile: &str, provider: &str, entry: &str) -> Result<Vec<String>, String> {
+    let mut a = pool_head(profile, provider)?;
+    if !valid_entry(entry) {
+        return Err("not a credential id".into());
+    }
+    a.extend(["remove".into(), provider.into(), entry.into()]);
+    Ok(a)
+}
+
+/// How a reset or remove runs for the resolved `hermes`: the program itself with the checked argv and no terminal, or,
+/// for a Windows `.cmd` / `.bat` shim (which only cmd.exe can run), the system terminal Add opens (rule 23), where the
+/// person sees the command run. Never a hidden `cmd /c`. Takes the OS so every branch is tested on any host.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PoolRun {
+    Direct { program: PathBuf, argv: Vec<OsString> },
+    Terminal,
+}
+
+pub fn pool_run(os: Os, hermes: &Path, args: &[String]) -> PoolRun {
+    let shim = os == Os::Windows && hermes.extension().is_some_and(|e| e.eq_ignore_ascii_case("cmd") || e.eq_ignore_ascii_case("bat"));
+    if shim {
+        return PoolRun::Terminal;
+    }
+    PoolRun::Direct { program: hermes.to_path_buf(), argv: args.iter().map(OsString::from).collect() }
+}
+
+/// Run one of the checked pool argv (`pool_reset_args`, `pool_remove_args`): with no terminal (no shell, nothing on
+/// stdin, nothing read back since Hermes' words can name a credential, stopped after `POOL_RUN_SECS`), Ok(Some(true))
+/// when Hermes exited 0; for a Windows shim in the system terminal instead (`pool_run`), Ok(None): the page says the
+/// command runs there.
+fn run_pool(args: &[String]) -> Result<Option<bool>, String> {
+    crate::session_end::may_start()?;
+    let os = Os::current();
+    let dirs = search_dirs(&host_env, os);
+    let hermes = resolve("hermes", &dirs, is_program, os).ok_or("Hermes is not on this computer")?;
+    let (program, argv) = match pool_run(os, &hermes, args) {
+        PoolRun::Terminal => return open_terminal(args).map(|()| None),
+        PoolRun::Direct { program, argv } => (program, argv),
+    };
+    let mut cmd = Command::new(&program);
+    cmd.args(argv).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    crate::bridge::no_console_window(&mut cmd);
+    crate::appimage::host_env(&mut cmd);
+    let mut child = cmd.spawn().map_err(|e| format!("could not start Hermes: {e}"))?;
+    let start = std::time::Instant::now();
+    loop {
+        if let Some(st) = child.try_wait().map_err(|e| e.to_string())? {
+            return Ok(Some(st.success()));
+        }
+        if start.elapsed() > std::time::Duration::from_secs(POOL_RUN_SECS) {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err("Hermes took too long".into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    }
+}
+
+/// Settings › Accounts › a bot's subscriptions › Add (rule 73): the system terminal with `hermes -p <profile> auth add
+/// <provider> --type oauth|api-key`. Refused on a server (rule 47) before anything else.
+#[tauri::command]
+pub(crate) async fn hermes_pool_add(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String, oauth: bool) -> Result<(), String> {
+    crate::refuse_local_hermes_in_remote(&shell.remote)?;
+    tauri::async_runtime::spawn_blocking(move || open_pool_add(&profile, &provider, oauth)).await.map_err(|e| e.to_string())?
+}
+
+/// … › Reset (rule 73): `hermes -p <profile> auth reset <provider>`, no terminal; only whether it worked comes back
+/// (null: a Windows shim, run in the system terminal instead, `pool_run`).
+#[tauri::command]
+pub(crate) async fn hermes_pool_reset(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String) -> Result<Option<bool>, String> {
+    crate::refuse_local_hermes_in_remote(&shell.remote)?;
+    tauri::async_runtime::spawn_blocking(move || run_pool(&pool_reset_args(&profile, &provider)?)).await.map_err(|e| e.to_string())?
+}
+
+/// … › Remove, after the page's confirm (rule 73): `hermes -p <profile> auth remove <provider> <entry id>`, no terminal
+/// (a Windows shim: the system terminal, as Reset).
+#[tauri::command]
+pub(crate) async fn hermes_pool_remove(shell: tauri::State<'_, crate::Shell>, profile: String, provider: String, entry: String) -> Result<Option<bool>, String> {
+    crate::refuse_local_hermes_in_remote(&shell.remote)?;
+    tauri::async_runtime::spawn_blocking(move || run_pool(&pool_remove_args(&profile, &provider, &entry)?)).await.map_err(|e| e.to_string())?
+}
+
 /// The arguments after `hermes` for one form; `id` is the provider id, or the bot id for `GatewaySetup`.
 pub fn form_args(form: Form, provider: &str) -> Result<Vec<String>, String> {
     match form {
@@ -114,13 +249,22 @@ pub fn sh_quote(s: &str) -> String {
 /// The body of the macOS `.command` file: remove itself, then exec `hermes auth add <id>` in the form's argv.
 pub fn command_file(hermes: &Path, form: Form, provider: &str) -> Result<String, String> {
     let args = form_args(form, provider)?;
+    Ok(command_body(hermes, &args))
+}
+
+fn command_body(hermes: &Path, args: &[String]) -> String {
     let line: Vec<String> = std::iter::once(sh_quote(&hermes.to_string_lossy())).chain(args.iter().map(|a| sh_quote(a))).collect();
-    Ok(format!("#!/bin/sh\nrm -f \"$0\"\nexec {}\n", line.join(" ")))
+    format!("#!/bin/sh\nrm -f \"$0\"\nexec {}\n", line.join(" "))
 }
 
 /// Terminal programs to try, in order, as (program, argv). `file` is the macOS `.command` path.
 pub fn launchers(desk: Desk, hermes: &Path, form: Form, provider: &str, file: Option<&Path>) -> Result<Vec<(String, Vec<OsString>)>, String> {
     let args = form_args(form, provider)?;
+    launchers_for(desk, hermes, &args, file)
+}
+
+/// [`launchers`] for arguments one of the checked builders made ([`form_args`] or [`pool_add_args`]).
+fn launchers_for(desk: Desk, hermes: &Path, args: &[String], file: Option<&Path>) -> Result<Vec<(String, Vec<OsString>)>, String> {
     let tail = || -> Vec<OsString> { std::iter::once(hermes.as_os_str().to_owned()).chain(args.iter().map(OsString::from)).collect() };
     let with = |head: &[&str]| -> Vec<OsString> { head.iter().map(OsString::from).chain(tail()).collect() };
     Ok(match desk {
@@ -177,15 +321,27 @@ fn write_command_file(_body: &str) -> Result<PathBuf, String> {
 /// the terminal program has
 /// handed the window off (or exited).
 pub fn open(form: Form, provider: &str) -> Result<(), String> {
-    form_args(form, provider)?;
+    let args = form_args(form, provider)?;
+    open_terminal(&args)
+}
+
+/// Settings › Accounts › a bot's subscriptions › Add: the system terminal running exactly
+/// `hermes -p <profile> auth add <provider> --type oauth|api-key` (rule 73; `pool_add_args`).
+pub fn open_pool_add(profile: &str, provider: &str, oauth: bool) -> Result<(), String> {
+    let args = pool_add_args(profile, provider, oauth)?;
+    open_terminal(&args)
+}
+
+/// The terminal for arguments one of the checked builders made (`form_args`, `pool_add_args`).
+fn open_terminal(args: &[String]) -> Result<(), String> {
     crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let os = Os::current();
     let dirs = search_dirs(&host_env, os);
     let hermes = resolve("hermes", &dirs, is_program, os).ok_or("Hermes is not on this computer")?;
     let desk = Desk::current();
-    let file = if desk == Desk::Mac { Some(write_command_file(&command_file(&hermes, form, provider)?)?) } else { None };
+    let file = if desk == Desk::Mac { Some(write_command_file(&command_body(&hermes, args))?) } else { None };
     let mut last = String::from("no terminal program found");
-    for (program, argv) in launchers(desk, &hermes, form, provider, file.as_deref())? {
+    for (program, argv) in launchers_for(desk, &hermes, args, file.as_deref())? {
         let exe = if desk == Desk::Linux {
             match resolve(&program, &dirs, is_program, os) {
                 Some(p) => p,
@@ -212,6 +368,100 @@ pub fn open(form: Form, provider: &str) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pool_forms_are_fixed_apart_from_the_checked_ids() {
+        let s = |v: &[&str]| v.iter().map(|x| x.to_string()).collect::<Vec<_>>();
+        assert_eq!(pool_add_args("kami", "anthropic", true).unwrap(), s(&["-p", "kami", "auth", "add", "anthropic", "--type", "oauth"]));
+        assert_eq!(pool_add_args("kami", "openrouter", false).unwrap(), s(&["-p", "kami", "auth", "add", "openrouter", "--type", "api-key"]));
+        assert_eq!(pool_reset_args("default", "openai-codex").unwrap(), s(&["-p", "default", "auth", "reset", "openai-codex"]));
+        assert_eq!(pool_remove_args("kami", "openrouter", "c386fc").unwrap(), s(&["-p", "kami", "auth", "remove", "openrouter", "c386fc"]));
+        for id in POOL_OAUTH {
+            assert!(pool_add_args("kami", id, true).is_ok(), "{id}");
+        }
+        assert_eq!(POOL_OAUTH, ["anthropic", "openai-codex", "nous", "xai-oauth"]);
+        // no OAuth form for a provider Hermes has no sign-in for; its api-key form stays
+        for id in ["openrouter", "openai", "claude-proxy", "og"] {
+            assert!(pool_add_args("kami", id, true).is_err(), "{id}");
+            assert!(pool_add_args("kami", id, false).is_ok(), "{id}");
+        }
+        for bad in ["", "Kami", "-p", "--all", "a b", "x;y", "../x", "$(id)", "k\n", &"a".repeat(65)] {
+            assert!(pool_add_args(bad, "anthropic", true).is_err(), "{bad:?}");
+            assert!(pool_reset_args(bad, "anthropic").is_err(), "{bad:?}");
+            assert!(pool_remove_args(bad, "anthropic", "abcdef").is_err(), "{bad:?}");
+        }
+        for bad in ["", "Anthropic", "--type", "a b", "x;y", "$(id)"] {
+            assert!(pool_reset_args("kami", bad).is_err(), "{bad:?}");
+            assert!(pool_remove_args("kami", bad, "abcdef").is_err(), "{bad:?}");
+        }
+        // an entry id is Hermes' own form only: never an index, a label, an option or text with a space
+        for bad in ["", "1", "12345", "--all", "-abcdef", "abc def", "abc;def", "abcdéf", "my label", &"a".repeat(32)] {
+            assert!(pool_remove_args("kami", "anthropic", bad).is_err(), "{bad:?}");
+        }
+        assert!(valid_profile(&"a".repeat(64)));
+    }
+
+    #[test]
+    fn pool_add_uses_the_same_launchers_and_command_file() {
+        let h = Path::new("/usr/local/bin/hermes");
+        let os = |v: &[&str]| v.iter().map(OsString::from).collect::<Vec<_>>();
+        let args = pool_add_args("kami", "anthropic", true).unwrap();
+        let tail = ["/usr/local/bin/hermes", "-p", "kami", "auth", "add", "anthropic", "--type", "oauth"];
+        let win = launchers_for(Desk::Windows, h, &args, None).unwrap();
+        assert_eq!(win, vec![("cmd".to_string(), os(&[&["/c", "start", "", "cmd", "/k"][..], &tail].concat()))]);
+        for (_, argv) in &launchers_for(Desk::Linux, h, &args, None).unwrap() {
+            assert_eq!(&argv[argv.len() - tail.len()..], os(&tail).as_slice());
+        }
+        assert_eq!(
+            command_body(Path::new("/Users/k k/.local/bin/hermes"), &args),
+            "#!/bin/sh\nrm -f \"$0\"\nexec '/Users/k k/.local/bin/hermes' '-p' 'kami' 'auth' 'add' 'anthropic' '--type' 'oauth'\n"
+        );
+    }
+
+    #[test]
+    fn a_windows_shim_runs_reset_and_remove_in_the_system_terminal_never_a_hidden_cmd() {
+        let args = pool_reset_args("kami", "anthropic").unwrap();
+        let rm = pool_remove_args("kami", "openrouter", "c386fc").unwrap();
+        for shim in [r"C:\Users\k\AppData\Local\hermes\bin\hermes.cmd", r"C:\h\HERMES.CMD", r"C:\h\hermes.bat", r"C:\h\hermes.Bat"] {
+            assert_eq!(pool_run(Os::Windows, Path::new(shim), &args), PoolRun::Terminal, "{shim}");
+            assert_eq!(pool_run(Os::Windows, Path::new(shim), &rm), PoolRun::Terminal, "{shim}");
+        }
+        // the terminal it opens is Add's (rule 23): the same launcher, the same fixed argv after the shim
+        let shim = Path::new(r"C:\h\hermes.cmd");
+        let tail: Vec<OsString> = std::iter::once(shim.as_os_str().to_owned()).chain(args.iter().map(OsString::from)).collect();
+        let win = launchers_for(Desk::Windows, shim, &args, None).unwrap();
+        assert_eq!(win.len(), 1);
+        assert_eq!(&win[0].1[win[0].1.len() - tail.len()..], tail.as_slice());
+        // any other Hermes runs itself, with only the checked argv: no cmd.exe, no /c
+        for (os, h) in [(Os::Windows, r"C:\h\hermes.exe"), (Os::Unix, "/usr/local/bin/hermes"), (Os::Unix, "/opt/hermes.cmd")] {
+            let PoolRun::Direct { program, argv } = pool_run(os, Path::new(h), &args) else { panic!("{h} would open a terminal") };
+            assert_eq!(program, PathBuf::from(h));
+            assert_eq!(argv, args.iter().map(OsString::from).collect::<Vec<_>>());
+            assert!(!argv.iter().any(|a| a == "/c" || a.to_string_lossy().eq_ignore_ascii_case("cmd.exe")), "{h}");
+        }
+        let src = include_str!("hermes_auth.rs").replace("\r\n", "\n");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        let run = &src[src.find("fn run_pool(").unwrap()..];
+        let run = &run[..run.find("\n}\n").unwrap()];
+        assert!(!run.contains("cmd.exe") && !run.contains("\"/c\""), "run_pool builds a shell");
+        assert!(run.contains("PoolRun::Terminal => return open_terminal(args)"));
+    }
+
+    #[test]
+    fn every_pool_command_refuses_first_in_remote_mode() {
+        let src = include_str!("hermes_auth.rs").replace("\r\n", "\n");
+        let src = &src[..src.find("#[cfg(test)]").unwrap()];
+        for name in ["hermes_pool_add", "hermes_pool_reset", "hermes_pool_remove"] {
+            let at = src.find(&format!("async fn {name}(")).unwrap_or_else(|| panic!("{name}"));
+            let body = &src[at..];
+            let body = &body[..body.find("\n}\n").unwrap()];
+            let guard = body.find("crate::refuse_local_hermes_in_remote(&shell.remote)?;").unwrap_or_else(|| panic!("{name} has no refusal"));
+            assert!(guard < body.find("spawn_blocking").unwrap(), "{name} refuses only after it started work");
+        }
+        // the pool argv come only from the three builders; the terminal-less runner takes only reset and remove
+        assert_eq!(src.matches("run_pool(&").count(), 2);
+        assert_eq!(src.matches("Command::new(").count(), 2);
+    }
 
     #[test]
     fn provider_ids_are_checked() {

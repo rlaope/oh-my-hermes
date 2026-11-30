@@ -25,6 +25,7 @@ import {
 } from "./PanelTabs";
 import { useNow } from "./useNow";
 import { RunsTab } from "../runs/RunsTab";
+import { NeedsTab, useNeedsCount } from "../needs/NeedsTab";
 import { markTabPicked } from "../chat/parts/PanelButton";
 import "./elsewhere.css";
 import { t as tr } from "../i18n";
@@ -40,6 +41,8 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
   useEffect(() => setDiffPath(null), [bot.name]);
   const row = useRef<HTMLDivElement>(null);
   usePanelRowSweep(() => row.current, s.ui.panelMax);
+  // Needs you is a tab only while a question waits (or while it is the one open)
+  const needs = useNeedsCount(bot.name);
   const head = (
     <div
       ref={row}
@@ -50,7 +53,7 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
       onDoubleClick={onPanelRowDoubleClick}
       data-testid="panel-tabs"
     >
-      {TABS.map((t) => (
+      {TABS.filter((t) => t.id !== "needs" || needs > 0 || tab === "needs").map((t) => (
         <button
           key={t.id}
           type="button"
@@ -88,6 +91,7 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
           {open && tab === "worktrees" && <WorktreesTab bot={bot} onOpenDiff={openDiff} />}
           {open && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
           {open && tab === "runs" && <RunsTab bot={bot} />}
+          {open && tab === "needs" && <NeedsTab bot={bot} />}
         </div>
       </div>
     );

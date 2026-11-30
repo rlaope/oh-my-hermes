@@ -101,3 +101,7 @@ apps/omher/scripts/release-guard-fixtures/** -text
 # Recorded terminal screens (raw pty bytes) that the terminal-agent dialog tests replay byte for byte: never
 # diffed as text (their trailing spaces are the screen) and never converted to CRLF.
 apps/omher/src/sessions/term/fixtures/*.bin binary
+
+# Recorded `hermes auth list` output (the bridge pool parser's fixtures): Hermes ends its listing with a blank line,
+# kept as recorded, so the whitespace gate does not apply to them.
+apps/omher/bridge/tests/fixtures/auth-list/*.txt -whitespace

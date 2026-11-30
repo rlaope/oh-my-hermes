@@ -1,4 +1,4 @@
-"""The Hermes Kanban board (`bots.kanban_board`, BOUNDARY rule 76): one more entry in rule 43's `OMH_READS` table,
+"""The Hermes Kanban board (`bots.kanban_board`, BOUNDARY rule 77): one more entry in rule 43's `OMH_READS` table,
 `omh --hermes-home <root> hermes kanban`, run through `run_omh_read`; the bridge keeps only checked, clipped fields of
 its answer and opens no board itself. No Hermes, no real `omh`: the read is faked."""
 from __future__ import annotations

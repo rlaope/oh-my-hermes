@@ -67,7 +67,7 @@ export interface BotInfo {
   sessions?: number;
 }
 
-/** Delete bot (BOUNDARY rule 75): Hermes' own `hermes -p default profile delete -y <name>`; `line` is Hermes' words. */
+/** Delete bot (BOUNDARY rule 76): Hermes' own `hermes -p default profile delete -y <name>`; `line` is Hermes' words. */
 export interface BotDelete {
   outcome: "ok" | "failed";
   bot?: string;
@@ -852,13 +852,13 @@ export interface OpMap {
    *  [--description <role>]` on this computer (BOUNDARY rule 44). */
   "bots.create": { params: { name: string; description?: string; isolated_auth?: boolean }; result: BotCreate };
   /** Delete bot: Hermes' own `hermes -p default profile delete -y <name>` on this computer, only with `confirm` the
-   *  name the person typed (BOUNDARY rule 75). */
+   *  name the person typed (BOUNDARY rule 76). */
   "bots.delete": { params: { bot: string; confirm: string }; result: BotDelete };
   /** The Hermes Kanban board, every task: OMH's read-only `omh hermes kanban` through rule 43's runner (BOUNDARY
-   *  rule 76). Takes nothing from the page. */
+   *  rule 77). Takes nothing from the page. */
   "bots.kanban_board": { params: Record<string, never>; result: KanbanBoardRead };
   /** Where to reply: the host gateway's Slack and Discord routes (`gateway.profile_routes`) that send to this bot,
-   *  read-only (BOUNDARY rule 74). */
+   *  read-only (BOUNDARY rule 75). */
   "bots.routes": { params: { bot: string }; result: BotRoutes };
   /** Where to reply › Assign, Remove, Replace one route (rule 74): compare before write through Hermes' `config get`,
    *  one entry changed, `config set`, read back. */
@@ -899,6 +899,8 @@ export interface OpMap {
   "usage.read": { params: Record<string, never>; result: { providers: UsageProvider[] } };
   /** The coding CLIs on this computer with their logins: the CLI's own home first, then omher's added ones. */
   "accounts.list": { params: Record<string, never>; result: { groups: AccountGroup[] } };
+  /** A bot's Hermes credential pool (`hermes -p <bot> auth list`, BOUNDARY rule 73): rows only, nothing token-shaped. */
+  "accounts.pool": { params: { bot: string }; result: import("../settings/accounts/pool").PoolRead };
   /** A new empty folder ~/.omher/accounts/<cli>/<id>/; the app then runs the CLI's own sign-in with it. */
   "accounts.add": { params: { cli: AccountCli; label: string }; result: { id: string; dir: string } };
   /** The account new sessions of the CLI start with (running sessions are untouched). */

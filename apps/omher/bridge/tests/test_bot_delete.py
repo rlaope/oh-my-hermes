@@ -1,4 +1,4 @@
-"""Delete bot (BOUNDARY rule 75): one fixed `hermes -p default profile delete -y <name>` through the shared Hermes
+"""Delete bot (BOUNDARY rule 76): one fixed `hermes -p default profile delete -y <name>` through the shared Hermes
 runner, only for the exact name the person typed, the bot from the bridge's own list; refused for `default`, a name
 Hermes keeps, an unknown bot, a bot whose own gateway runs, a bot omher runs a turn for and a bot on another computer.
 Every test uses a temp Hermes home and a fake runner: no real profile, no real `hermes`."""
