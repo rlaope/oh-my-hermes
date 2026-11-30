@@ -2,7 +2,8 @@
 // - ThreadLinkLine: "→ thread: <title>", one per thread the bot opened (or a message the person sent there); a click
 //   opens the thread.
 // - ThreadRouteCard: "Send this to <title>?" [Send there] [Keep here]. Nothing moves until Send there; Keep here only
-//   closes the card. Once answered it collapses to one gray line.
+//   closes the card. Once answered it collapses to one gray line. A thread not opened in this run is opened first;
+//   when that open fails the card says so and Send there stays for another try.
 import "./cards.css";
 import { useState } from "react";
 import { useStore, type ThreadLinkItem, type ThreadRouteItem } from "../../state/store";
@@ -63,7 +64,13 @@ export function ThreadRouteCard({ item }: { item: ThreadRouteItem }) {
         <button type="button" className="card-btn soft" disabled={busy} onClick={() => void answer("keep")} data-testid="thread-route-keep">
           {t("thread.routeKeep")}
         </button>
-        {item.error && <span className="card-err">{t("card.notSent", { error: item.error })}</span>}
+        {item.openError ? (
+          <span className="card-err" data-testid="thread-route-open-failed">
+            {t("thread.routeOpenFailed", { error: item.openError })}
+          </span>
+        ) : (
+          item.error && <span className="card-err">{t("card.notSent", { error: item.error })}</span>
+        )}
       </div>
     </div>
   );

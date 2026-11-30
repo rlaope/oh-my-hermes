@@ -2099,6 +2099,7 @@ export const ko: Record<Key, string> = {
   "thread.routeSent": "{title} 스레드로 보냈어요",
   "thread.routeKept": "여기 뒀어요",
   "thread.routeYours": "내 메시지",
+  "thread.routeOpenFailed": "스레드를 열지 못해 보내지 않았어요 · {error}. 다시 누르면 다시 시도해요.",
   "harness.working": "작업 중: {who}",
   "harness.trail": "현재 위치",
   "harness.openChat": "채팅으로 열기",
