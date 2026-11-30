@@ -6447,6 +6447,7 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         "never a workspace path, a claim lock, a worker id or a run's other metadata.",
         "omher asks no one about its state, which reads as unknown.",
         "(rule 31: the four ops are refused for it)",
+        "A running item shows `poolWaitText`'s line while its bot's subscription waits on a usage limit",
     )
 
     def setUp(self) -> None:
