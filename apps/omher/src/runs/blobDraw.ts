@@ -4,17 +4,10 @@
 // catchlight up and to the right. No node wears a bot's face: the body is the scene's own and the gradient pairs mix
 // the faces' colours. The rest (shadows, dust, the "!", the sweat drop) takes the app's colour tokens. The aura is not
 // drawn here: it is a CSS layer under the canvas (PanelBlobs.tsx, runs.css), so a moving scene never repaints it.
-import { lyingSpan, poseOf, TALL, type Blob, type Particle, type Pose, type Scene } from "./blobScene";
+import { FAMILY, lyingSpan, poseOf, TALL, type Blob, type Particle, type Pose, type Scene } from "./blobScene";
 
 type RGB = [number, number, number];
 
-/** The faces' palette (face-blob, face-ghost, face-mochi, face-star), as four pairs none of the faces uses as is. */
-export const FAMILY: [string, string][] = [
-  ["#f07cc4", "#b83fa8"], // pink into magenta
-  ["#be79d0", "#8f7ff0"], // lilac into violet
-  ["#8f7ff0", "#5fb6e8"], // violet into sky
-  ["#d33c8d", "#be79d0"], // rose into lilac
-];
 /** The faces' eye colour. */
 export const EYE = "#1b1020";
 
@@ -60,7 +53,7 @@ export function readColours(el: Element): BlobColours {
     cheek: [255, 150, 205],
     dust: get("--muted", dark ? [154, 146, 157] : [96, 88, 100]),
     alert: css(get("--rn-amber", [211, 155, 42])),
-    sweat: css(dark ? [150, 205, 245] : parseColour(FAMILY[2][1])!),
+    sweat: css(dark ? [150, 205, 245] : parseColour(FAMILY[3][1])!),
   };
 }
 
@@ -210,6 +203,21 @@ function face(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, dir:
   // the faces' proportions: eyes 0.07 x 0.09 of the width, a third of the width apart, a little under half height
   const ey = -H * 0.46;
   const shift = p.look * W * 0.075;
+  // a body tipped far over keeps its face upright (a fallen blob's squeezed eyes still read as squeezed): past a
+  // small lean the face turns back and drops the body's squash about its centre, all the way once it lies flat
+  const upright = Math.min(1, Math.max(0, (Math.abs(p.rot) - 0.3) / 1.1));
+  ctx.save();
+  if (upright > 0) {
+    ctx.translate(0, ey);
+    ctx.scale(1 + (1 / p.sx - 1) * upright, 1 + (1 / p.sy - 1) * upright);
+    ctx.rotate(-p.rot * upright);
+    ctx.translate(0, -ey);
+  }
+  drawFace(ctx, p, W, H, dir, ey, shift);
+  ctx.restore();
+}
+
+function drawFace(ctx: CanvasRenderingContext2D, p: Pose, W: number, H: number, dir: 1 | -1, ey: number, shift: number) {
   const rx = W * 0.07;
   const ry = W * 0.091;
   ctx.lineCap = "round";

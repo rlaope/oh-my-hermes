@@ -3,6 +3,7 @@ import type { RunNode } from "../lib/runs";
 import {
   actsOf,
   ASSIST_MS,
+  RUN_STRIDE,
   AURA_MIN,
   DIZZY_MS,
   FALLEN,
@@ -285,6 +286,62 @@ describe("size and timing", () => {
       expect(start, `w ${w}`).toBeGreaterThan(0);
       expect(arrive - start, `w ${w}`).toBeLessThanOrEqual(ASSIST_MS + 400);
     }
+  });
+
+  it("a helper runs, never leaps: its stride stays under RUN_STRIDE body widths, and across a very wide room with small blobs it takes at most about 2.2s", () => {
+    const w = 560;
+    const r = seeded(21);
+    const room = { w, free: SHOW_MIN + 10 }; // the smallest blobs, the widest panel
+    let s = play(null, input([node("a", "running"), node("b", "running")], room), 200, r);
+    s.blobs[0].x = s.blobs[0].goal = 70;
+    s.blobs[1].x = s.blobs[1].goal = w - 70;
+    s = play(s, input([node("a", "failed", { falls: 1 }), node("b", "running")], room), TRIP_MS + 50, r);
+    const again = input([node("a", "running", { attempts: 2, falls: 1 }), node("b", "running")], room);
+    let start = -1;
+    let arrive = -1;
+    let stride = 0;
+    let t = 0;
+    play(s, again, 6000, r, (x) => {
+      t += 16;
+      const h = x.blobs.find((b) => b.aid === "n:a" && b.key !== "n:a");
+      if (h?.act === "assist") {
+        if (start < 0) start = t;
+        stride = Math.max(stride, h.stride / h.size);
+      }
+      if (h?.act === "push" && arrive < 0) arrive = t;
+    });
+    expect(stride).toBeLessThanOrEqual(RUN_STRIDE + 1e-9);
+    expect(arrive - start).toBeLessThanOrEqual(2300);
+  });
+});
+
+describe("colours", () => {
+  const tints = (s: Scene) => s.blobs.filter((b) => b.act !== "leave").map((b) => b.tint);
+  it("two and four blobs on screen together all wear different colours, laid out or arriving", () => {
+    for (const n of [2, 4]) {
+      const nodes = Array.from({ length: n }, (_, i) => node(`p${i}`, "running"));
+      const r = seeded(20 + n);
+      // laid out at once
+      expect(new Set(tints(step(null, input(nodes), 0, r))).size).toBe(n);
+      // arriving one by one
+      let s = play(null, input([node("x", "waiting")]), 100, r);
+      for (let i = 1; i <= n; i++) s = play(s, input(nodes.slice(0, i)), 1200, r);
+      s = play(s, input(nodes), 4000, r);
+      expect(new Set(tints(s)).size, `${n} arriving`).toBe(n);
+    }
+  });
+  it("the same inputs give the same colours, and a blob keeps its colour through a fall and a help", () => {
+    const run = () => {
+      const r = seeded(30);
+      let s = play(null, input([node("a", "running"), node("b", "running"), node("c", "running")]), 1000, r);
+      const before = Object.fromEntries(s.blobs.map((b) => [b.key, b.tint]));
+      s = play(s, input([node("a", "failed", { falls: 1 }), node("b", "running"), node("c", "running")]), 1500, r);
+      s = play(s, input([node("a", "running", { attempts: 2, falls: 1 }), node("b", "running"), node("c", "running")]), 6000, r);
+      return { before, after: Object.fromEntries(s.blobs.map((b) => [b.key, b.tint])) };
+    };
+    const one = run();
+    expect(run()).toEqual(one);
+    expect(one.after).toEqual(one.before);
   });
 });
 

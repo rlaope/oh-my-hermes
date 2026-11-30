@@ -37,6 +37,19 @@ export const MAX_PARTICLES = 24;
 export const MAX_MOTES = 16;
 /** The aura's strength follows the running nodes up to this many. */
 export const AURA_LEVELS = 4;
+/** The body colours: the bots' faces' palette (assets/avatars/face-*.svg) as four gradient pairs, top left to bottom
+ *  right, none of them a face's own and all four apart at a glance: pink, violet, periwinkle, sky. */
+export const FAMILY: [string, string][] = [
+  ["#f07cc4", "#d33c8d"],
+  ["#be79d0", "#8f7ff0"],
+  ["#8f7ff0", "#5fb6e8"],
+  ["#a9dcf6", "#5fb6e8"],
+];
+export const TINTS = FAMILY.length;
+const rgbOf = (hex: string) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+/** Each colour's mean, to tell how far apart two of them look. */
+const MEAN = FAMILY.map(([a, b]) => rgbOf(a).map((v, i) => (v + rgbOf(b)[i]) / 2));
+const apart = (i: number, j: number) => Math.hypot(...MEAN[i].map((v, k) => v - MEAN[j][k]));
 /** The aura's strength for n running nodes: 0.4 for one, up to 1 for AURA_LEVELS or more, 0 for none. */
 export const auraOf = (running: number) => (running <= 0 ? 0 : 0.4 + (0.6 * (Math.min(running, AURA_LEVELS) - 1)) / (AURA_LEVELS - 1));
 
@@ -113,8 +126,9 @@ export interface Blob {
   /** Body width, px: `base` (28-32) times the room's scale. */
   size: number;
   base: number;
-  /** px a hop carries it while it runs to help: set so it arrives in about ASSIST_MS. */
+  /** While it runs to help: px a hop carries it, and ms a hop takes (set so it arrives in about ASSIST_MS). */
   stride: number;
+  cadence: number;
   /** Which of the four token colours. */
   tint: number;
   /** Gait phase, 0-1 per hop. */
@@ -180,7 +194,11 @@ export interface Scene {
 export const HOP = 480;
 export const HOP_FAST = 280;
 export const HOP_RUN = 230;
-/** A helper's run takes about this long, whatever the distance (it never runs slower than STEP_FAST a hop). */
+/** The quickest run: a stride of at most RUN_STRIDE body widths, at most every HOP_RUN_MIN ms. */
+export const HOP_RUN_MIN = 120;
+export const RUN_STRIDE = 0.85;
+/** A helper's run takes about this long; across a very wide room, where that would take strides longer than
+ *  RUN_STRIDE, it takes longer instead (about 2.2s across the widest panel). */
 export const ASSIST_MS = 1500;
 // px a hop carries a blob at scale 1 (they grow with the blob): a walker about 19px/s, one leaving about 54px/s
 const STEP = 9;
@@ -239,6 +257,28 @@ const BUSY = new Set<Act>(["trip", "notice", "assist", "push", "rise", "blush", 
 const FAILED = (s: NodeState) => s === "failed" || s === "blocked";
 
 const keyOf = (node: string) => `n:${node}`;
+
+/** A new blob's colour: the one fewest of the blobs on screen wear; among those, the one that looks farthest from the
+ *  colours on screen; then the first from its key's hash on. Blobs together differ, the same scene gives the same
+ *  colours, and a blob keeps its colour for its whole life (a fall and a help too). */
+function pickTint(b: Blob, others: Blob[]): number {
+  const on = others.filter((o) => o !== b).map((o) => o.tint);
+  const used = Array.from({ length: TINTS }, (_, i) => on.filter((t) => t === i).length);
+  const far = (t: number) => (on.length ? Math.min(...on.map((o) => apart(t, o))) : 0);
+  const first = (hash(b.key) >>> 7) % TINTS;
+  let best = first;
+  for (let i = 1; i < TINTS; i++) {
+    const t = (first + i) % TINTS;
+    if (used[t] < used[best] || (used[t] === used[best] && far(t) > far(best) + 1e-9)) best = t;
+  }
+  return best;
+}
+/** Puts a new blob on the scene in the least used colour. */
+function spawn(s: Pick<Scene, "blobs">, b: Blob): Blob {
+  b.tint = pickTint(b, s.blobs);
+  s.blobs.push(b);
+  return b;
+}
 const IDLE = "idle";
 
 function newBlob(key: string, node: string | null, role: Role, act: Act, x: number, r: Rand, scale = 1): Blob {
@@ -257,7 +297,8 @@ function newBlob(key: string, node: string | null, role: Role, act: Act, x: numb
     size: base * scale,
     base,
     stride: 0,
-    tint: (h >>> 7) % 4,
+    cadence: HOP_RUN,
+    tint: (h >>> 7) % TINTS,
     phase: 0,
     wait: Infinity,
     blink: between(r, 1800, 4200),
@@ -367,6 +408,7 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null): Scene {
   // a still scene faces every blob the same way and draws it from its state alone
   const blobs = want.length ? want.map((w, i) => standing(w, xs[i], r, input.still, scale)) : [idleBlob(xs[0], r, input.still, scale)];
   if (input.still) for (const b of blobs) b.dir = 1;
+  blobs.forEach((b, i) => (b.tint = pickTint(b, blobs.slice(0, i))));
   const running = input.nodes.filter((x) => x.state === "running").length;
   const goal = tier === "aura" ? auraOf(running) : 0;
   const s: Scene = {
@@ -533,29 +575,29 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
     } else if (w.kind === "worker") {
       const b = newBlob(key, w.node.id, "worker", "enter", 0, r, s.scale);
       enterFrom(b, s.w, r);
-      s.blobs.push(b);
+      spawn(s, b);
     } else if (w.kind === "fallen") {
       const b = newBlob(key, w.node.id, "worker", "trip", free(s, r), r, s.scale);
       // seen failed already (a slot came free): it lies there; just now: it falls
       if (was && FAILED(was.state)) b.act = "down";
-      s.blobs.push(b);
+      spawn(s, b);
     } else if (w.kind === "rest" && was && was.state !== "done") {
       const b = newBlob(key, w.node.id, "rest", "blush", free(s, r), r, s.scale);
       b.happy = true;
-      s.blobs.push(b);
+      spawn(s, b);
     } else if (w.kind === "rest") {
       const b = newBlob(key, w.node.id, "rest", "enter", 0, r, s.scale);
       b.happy = true;
       enterFrom(b, s.w, r);
-      s.blobs.push(b);
-    } else if (w.kind === "parked") s.blobs.push(newBlob(key, w.node.id, "worker", "sit", free(s, r), r, s.scale));
+      spawn(s, b);
+    } else if (w.kind === "parked") spawn(s, newBlob(key, w.node.id, "worker", "sit", free(s, r), r, s.scale));
     blobs = byKey();
   }
   // nobody: one idle blob comes in to rest
   if (!want.length && !s.blobs.some((b) => b.act !== "leave" && (b.role === "rest" || b.key === IDLE))) {
     const b = newBlob(IDLE, null, "rest", "enter", 0, r, s.scale);
     enterFrom(b, s.w, r);
-    s.blobs.push(b);
+    spawn(s, b);
   }
   for (const b of s.blobs) {
     // a node's blob goes when its node has none any more; the idle one when a node has one
@@ -584,7 +626,7 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
       if (s.blobs.filter((b) => b.act !== "leave").length >= MAX_BLOBS) continue;
       helper = newBlob(`h:${d.node}`, null, "helper", "enter", d.x < s.w / 2 ? -20 : s.w + 20, r, s.scale);
       enterFrom(helper, s.w, r, besideHead(helper, d, s.w));
-      s.blobs.push(helper);
+      spawn(s, helper);
       run(helper, helper.goal);
     } else {
       helper.resume = helper.act === "walk" || helper.act === "enter" ? "pause" : helper.act === "yawn" || helper.act === "look" ? "rest" : helper.act;
@@ -720,7 +762,7 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
       const d = b.aid ? others.get(b.aid) : undefined;
       if (!d) return finishHelp(b, s, r);
       b.goal = besideHead(b, d, s.w);
-      if (walkTo(b, m, HOP_RUN, b.stride)) {
+      if (walkTo(b, m, b.cadence, b.stride)) {
         setAct(b, "push");
         const [a, z] = lyingSpan(d);
         b.dir = (a + z) / 2 >= b.x ? 1 : -1;
@@ -761,11 +803,22 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
   }
 }
 
-/** A helper runs to `goal`: strides long enough to get there in about ASSIST_MS, never shorter than a hurried step. */
+/** A helper runs to `goal`, to get there in about ASSIST_MS: short distances in easy strides, long ones in quicker
+ *  steps rather than longer ones (never past RUN_STRIDE body widths or faster than HOP_RUN_MIN), so it runs, never
+ *  leaps; never slower than a hurried step. */
 function run(b: Blob, goal: number) {
   b.goal = goal;
   b.dir = goal >= b.x ? 1 : -1;
-  b.stride = Math.max(STEP_FAST * kOf(b), Math.abs(goal - b.x) / (ASSIST_MS / HOP_RUN));
+  const dist = Math.abs(goal - b.x);
+  const speed = dist / ASSIST_MS; // px per ms
+  const longest = RUN_STRIDE * b.size;
+  if (speed * HOP_RUN <= longest) {
+    b.cadence = HOP_RUN;
+    b.stride = Math.max(STEP_FAST * kOf(b), speed * HOP_RUN);
+  } else {
+    b.stride = longest;
+    b.cadence = Math.max(HOP_RUN_MIN, longest / speed);
+  }
   setAct(b, "assist");
 }
 
@@ -926,7 +979,8 @@ export function poseOf(b: Blob, still = false): Pose {
     case "leave":
     case "assist": {
       const running = b.act === "assist";
-      const g = gait(b.phase, (running ? 5 : b.act === "leave" ? 4.5 : 3.5) * k);
+      // a quicker run hops lower: it scurries
+      const g = gait(b.phase, (running ? 5 * Math.max(0.5, b.cadence / HOP_RUN) : b.act === "leave" ? 4.5 : 3.5) * k);
       const air = b.phase > 0.18 && b.phase < 0.7 ? Math.sin(((b.phase - 0.18) / 0.52) * Math.PI) : 0;
       // a run leans into it
       const lean = running ? 0.14 + 0.06 * air : 0.05 + (b.act === "leave" ? 0.07 : 0.03) * air;
