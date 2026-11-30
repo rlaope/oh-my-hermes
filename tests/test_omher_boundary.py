@@ -894,7 +894,8 @@ RULES = (
     " folder) and never sets it up again.",
     "omher sets up exactly one briefing job by itself (rule 24), writing only the collector copy"
     " `scripts/channel_watch_omher-brief.py` and its config `channel_watch/omher-brief.json`",
-    "rule 24's one `hermes -p <bot> cron create` for the briefing, the Hermes commands of rules 29, 41, 44",
+    "rule 24's one `hermes -p <bot> cron create` for the briefing, the Hermes commands of rules 29 (`hermes -p <profile>"
+    " gateway restart --detach`), 41 (`hermes -p <bot> mcp install|login|remove <name>`), 44",
     "omher changes a bot's plugins only through Hermes' own `plugins.manage` on that bot's gateway (`list`, `toggle`,"
     " `inspect`, `install` from the curated catalog by name, `update`, `remove`), only when the person presses a button,",
     "`install` carries the pin `inspect` returned.",
@@ -7212,10 +7213,13 @@ class DeleteBotThroughHermesOwnDelete(unittest.TestCase):
         rule10 = next(ln for ln in DOC.read_text(encoding="utf-8").splitlines() if ln.startswith("10. "))
         listed = rule10.split("the Hermes commands of ", 1)[1].split(", the only program the bridge runs is `git`", 1)[0]
         self.assertEqual(listed,
-                         "rules 29, 41, 44 (`hermes -p default profile create <name> --no-alias`), 52 (`hermes computer-use`"
-                         " and `hermes tools enable|disable computer_use`), 71 (`hermes config set fallback_providers`), 73"
-                         " (`hermes auth list`), 74 (`hermes kanban list|show|comment|unblock`) and 76 (`hermes -p default"
-                         " profile delete -y <name>`), and the read-only `omh` of rules 43, 44 and 77")
+                         "rules 29 (`hermes -p <profile> gateway restart --detach`), 41 (`hermes -p <bot> mcp"
+                         " install|login|remove <name>`), 44 (`hermes -p default profile create <name> --no-alias`), 52"
+                         " (`hermes computer-use` and `hermes tools enable|disable computer_use`), 71 (`hermes -p <bot> config"
+                         " set fallback_providers <list>`), 73 (`hermes -p <bot> auth list`), 74 (`hermes kanban"
+                         " list|show|comment|unblock`), 76 (`hermes -p default profile delete -y <name>`) and 78 (`hermes -p"
+                         " default config get gateway.profile_routes --json` and `hermes -p default config set"
+                         " gateway.profile_routes <list>`), and the read-only `omh` of rules 43, 44 and 77")
         argv = ast.unparse(self.fns["profile_delete_argv"])
         self.assertIn("[hermes, '-p', 'default', 'profile', 'delete', '-y', name]", argv)
 

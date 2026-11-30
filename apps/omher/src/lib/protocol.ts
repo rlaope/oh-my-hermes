@@ -860,7 +860,7 @@ export interface OpMap {
   /** Where to reply: the host gateway's Slack and Discord routes (`gateway.profile_routes`) that send to this bot,
    *  read-only (BOUNDARY rule 75). */
   "bots.routes": { params: { bot: string }; result: BotRoutes };
-  /** Where to reply › Assign, Remove, Replace one route (rule 74): compare before write through Hermes' `config get`,
+  /** Where to reply › Assign, Remove, Replace one route (rule 78): compare before write through Hermes' `config get`,
    *  one entry changed, `config set`, read back. */
   "bots.routes_set": { params: BotRoutesSetParams; result: BotRoutesSet };
   /** The bot's skills from its profile folder (read-only), sorted by name. */
