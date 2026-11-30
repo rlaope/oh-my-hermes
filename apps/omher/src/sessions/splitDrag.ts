@@ -18,7 +18,12 @@
 // split: over another cell, that cell's nearest side is the target, as on its pane; toward an outer edge of the card
 // (its own cell's outer part on that edge, the card's edge band, or just past the card) the pane goes along that whole
 // side of the split (splitState `edgeIn`). The preview is drawn on the card and, when that split is the one on screen,
-// on the main split at real size too.
+// on the main split at real size too. A split pane's grip and the main column's header (the focused pane's grip)
+// take the same targets: `cardTargetAt` is every drag's default aim, and it offers the card only to a pane of a split.
+//
+// A pane of a split dragged (by its cell, its grip or the header) onto the TERMINALS rows of its own folder leaves
+// the split there: the row line shows where its row comes back (`leaveTargetAt`), and on the rest of its folder's
+// group, where no row is under the pointer, the line under the folder's last row says it goes to the end.
 import type { PointerEvent as ReactPointerEvent } from "react";
 import { MAX_PANES, panesOf } from "../terminal/layout";
 import { isTerminalRec, type AgentInfo, type SessionRec } from "./agents";
@@ -137,6 +142,11 @@ export function cardTargetAt(x: number, y: number, drag: string): DropTarget | n
   // off its card a pane of the main column comes first: the drag out to the open terminal works as it always did
   const main = onMap ? null : dropTargetAt(x, y, drag);
   if (main) return main;
+  // past the card itself (its map and grip), a row of the folder under the pointer is where the pane leaves the
+  // split for: the margin past the card does not cover it
+  const cardBox = mapEl.closest(".split-card")?.getBoundingClientRect();
+  const offCard = !cardBox || x < cardBox.left || x > cardBox.right || y < cardBox.top || y > cardBox.bottom;
+  if (offCard && rowTargetAt(x, y, drag)) return null;
   const side = cardEdgeAt(map, own.getBoundingClientRect(), x, y);
   if (side) {
     // already that whole side: nothing to show, nothing to do
@@ -203,6 +213,23 @@ export function rowTargetAt(x: number, y: number, drag: string): RowTarget | nul
   return { at, after: y > box.top + box.height / 2, box };
 }
 
+/** Where split pane `drag` would leave its split for, with the pointer at (x, y): next to a TERMINALS row of its own
+ *  folder (`rowTargetAt`), or, elsewhere on its folder's group in the list (no row under the pointer, not on a split
+ *  card), after the folder's last row: the end of the folder. A folder that shows no row draws the line under its
+ *  group, and `at` is `drag` itself (there is no row to go next to). */
+export function leaveTargetAt(x: number, y: number, drag: string): RowTarget | null {
+  const near = rowTargetAt(x, y, drag);
+  if (near) return near;
+  const el = document.elementFromPoint(x, y);
+  const group = el?.closest<HTMLElement>('[data-testid="term-group"]');
+  const me = getSessions().getState().list.find((r) => r.id === drag);
+  if (!group || !me || el?.closest(".split-card") || pathKey(group.dataset.cwd ?? "") !== pathKey(me.cwd)) return null;
+  const rows = [...group.querySelectorAll<HTMLElement>('.ss-row.tr[data-testid^="session-"]')].filter((r) => r.getAttribute("data-testid") !== `session-${drag}`);
+  const last = rows.at(-1);
+  if (last) return { at: last.getAttribute("data-testid")!.slice("session-".length), after: true, box: last.getBoundingClientRect() };
+  return { at: drag, after: true, box: group.getBoundingClientRect() };
+}
+
 /** The half of the target pane the drop would fill. */
 function shadeRect({ box, side }: { box: Box; side: SplitDirName }): Box {
   const { left, top, width, height } = box;
@@ -215,7 +242,7 @@ function shadeRect({ box, side }: { box: Box; side: SplitDirName }): Box {
 const OTHER: Record<SplitDirName, SplitDirName> = { left: "right", right: "left", up: "down", down: "up" };
 
 export interface PressOptions {
-  /** where the drag would drop instead of a pane under the pointer (a header merge: `mergeTargetAt`) */
+  /** where the drag would drop instead of `cardTargetAt`'s target (a header merge: `mergeTargetAt`) */
   aim?: (x: number, y: number) => DropTarget | null;
   /** the element that had the keyboard keeps it once the press is a drag (a press on the header, which takes no
    *  focus, would leave the terminal without it); a plain click is left as it is */
@@ -239,8 +266,9 @@ export function pressToSplit(e: ReactPointerEvent<HTMLElement>, drag: string, on
   let line: HTMLDivElement | null = null;
   let view: HTMLDivElement | null = null;
   const aim = (x: number, y: number) => {
-    target = canSplit ? (o.aim ?? ((px, py) => dropTargetAt(px, py, drag)))(x, y) : null;
-    row = !target && onRow ? rowTargetAt(x, y, drag) : null;
+    target = canSplit ? (o.aim ?? ((px, py) => cardTargetAt(px, py, drag)))(x, y) : null;
+    // a pane of a split leaves it for a place in its folder's rows; a row moves among them
+    row = !target && onRow ? (groupOf(getSplit().groups, drag) ? leaveTargetAt : rowTargetAt)(x, y, drag) : null;
   };
   const showLine = () => {
     if (!row) {

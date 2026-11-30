@@ -3,7 +3,8 @@
 // A cell click focuses that pane, a right-click opens the row menu (Hand to <bot> included), output makes the cell's edge orbit (still under
 // reduced motion), a bell on a cell not in view is quiet news while a bot's request to type makes it wait, the grip sets the card's height (kept after a restart,
 // double-click goes back), a search draws rows instead, and every cell of a card takes one text layout on the rows' icon column.
-// A cell drags inside its card: onto another cell's side, or toward the card's edge for that whole side of the split.
+// A cell drags inside its card: onto another cell's side, or toward the card's edge for that whole side of the split;
+// a pane's grip and the header drag to the card the same way, and a pane dragged onto its folder's rows leaves the split.
 import { expect, test, type Page } from "@playwright/test";
 import { mock, openApp } from "./term-find-helpers";
 import { closeFromSidebar, dragRowOnto, type Side } from "./split-drag-helpers";
@@ -752,4 +753,98 @@ test("the sidebar wobbled where the cells just got room for the title beside the
   await page.mouse.up();
   await expect(cell(page, a)).toHaveAttribute("data-text", "stack");
   expect(await page.evaluate(() => (window as unknown as { __flips: number }).__flips)).toBe(3);
+});
+
+/** Press pane `id`'s grip (top centre of its pane) and move to (x, y) in small steps, holding the button. */
+async function holdGripTo(page: Page, id: string, x: number, y: number) {
+  await pane(page, id).hover();
+  const g = (await page.locator(`[data-testid="split-grip"][data-session="${id}"]`).boundingBox())!;
+  await page.mouse.move(g.x + g.width / 2, g.y + g.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(x, y, { steps: 16 });
+}
+
+/** The TERMINALS rows of folder `cwd`, top to bottom, by session. */
+const rowsOf = (page: Page, cwd: string) => page.locator(`[data-testid="term-group"][data-cwd="${cwd}"] .ss-row.tr`).evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!.slice("session-".length)));
+
+test("a pane's grip carried to its split's card: dropped at the card's bottom it lies across the bottom; the header does the same onto a cell's side", async ({ page }) => {
+  await openApp(page);
+  const [a, b, c] = await sessions(page, ["/w/a", "/w/b", "/w/c"]);
+  await threeColumns(page, [a, b, c]);
+  const map = (await page.locator(".sc-map").boundingBox())!;
+  // c's grip, from the main split to just under the card's map (the card's own grip band)
+  await holdGripTo(page, c, map.x + map.width / 2, map.y + map.height + 4);
+  const shade = page.getByTestId("split-drop");
+  await expect(shade).toHaveAttribute("data-edge", "");
+  await expect(shade).toHaveAttribute("data-side", "down");
+  await expect(shade).toHaveAttribute("data-session", c);
+  await expect(page.getByTestId("split-drop-view")).toHaveAttribute("data-side", "down");
+  await page.mouse.up();
+  const split = (await page.getByTestId("session-split").boundingBox())!;
+  await expect.poll(async () => {
+    const p = await paneBoxes(page);
+    return { top: p[a]!.y === p[b]!.y, cUnder: p[c]!.y > p[a]!.y + p[a]!.h - 3, cFull: Math.abs(p[c]!.w - split.width) < 3 };
+  }).toEqual({ top: true, cUnder: true, cFull: true });
+  // the header (the focused pane's grip: c's now) onto the left part of a's cell: c goes left of a
+  await expect(pane(page, c)).toHaveAttribute("data-focused", "true");
+  const h = (await page.getByTestId("session-title").boundingBox())!;
+  const ra = (await cell(page, a).boundingBox())!;
+  await page.mouse.move(h.x + h.width + 30, h.y + h.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(ra.x + ra.width * 0.25, ra.y + ra.height / 2, { steps: 16 });
+  await expect(shade).toHaveAttribute("data-side", "left");
+  await expect(shade).toHaveAttribute("data-session", a);
+  await page.mouse.up();
+  await expect.poll(async () => {
+    const p = await paneBoxes(page);
+    return p[c]!.x < p[a]!.x && Math.abs(p[c]!.y - p[a]!.y) < 3;
+  }).toBe(true);
+});
+
+test("a pane dragged onto its folder's rows leaves the split, its row where the line showed (kept after a restart); onto the rest of its folder, at the end; Escape changes nothing", async ({ page }) => {
+  await openApp(page);
+  // one folder: a, b, c in a split, d and e rows
+  const [a, b, c, d, e] = await sessions(page, ["/w/a", "/w/a", "/w/a", "/w/a", "/w/a"]);
+  await threeColumns(page, [a, b, c]);
+  const group = "/w/a";
+  const before = await rowsOf(page, group);
+  expect(before.sort()).toEqual([d, e].sort());
+  const [first, second] = await rowsOf(page, group);
+  // Escape over a row: no line, nothing moves
+  const r2 = (await page.getByTestId(`session-${second}`).boundingBox())!;
+  await holdGripTo(page, b, r2.x + r2.width / 2, r2.y + r2.height * 0.25);
+  const line = page.getByTestId("row-drop");
+  await expect(line).toHaveAttribute("data-session", second!);
+  await expect(line).toHaveAttribute("data-after", "false");
+  await page.keyboard.press("Escape");
+  await expect(line).toHaveCount(0);
+  await page.mouse.up();
+  await expect(card(page)).toHaveAttribute("data-panes", "3");
+  // b's grip onto the upper half of the second row: b leaves the split, its row goes between the two
+  await holdGripTo(page, b, r2.x + r2.width / 2, r2.y + r2.height * 0.25);
+  await expect(line).toHaveAttribute("data-session", second!);
+  // no split preview at the same time: the line is the only drop shown
+  await expect(page.getByTestId("split-drop")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(line).toHaveCount(0);
+  await expect(card(page)).toHaveAttribute("data-panes", "2");
+  await expect(page.getByTestId(`session-${b}`)).toBeVisible();
+  await expect.poll(() => rowsOf(page, group)).toEqual([first, b, second]);
+  // its session still runs, and a restart keeps the row where it was put
+  await expect(page.getByTestId(`session-${b}`)).toHaveAttribute("data-status", "running");
+  await page.evaluate(() => sessionStorage.setItem("__kept", "1"));
+  await page.reload();
+  await expect(card(page)).toHaveAttribute("data-panes", "2");
+  await expect.poll(() => rowsOf(page, group)).toEqual([first, b, second]);
+  // a's cell dropped on the folder's header (its group, no row under the pointer): out of the split, which ends (two
+  // panes less one), and a's row at the end of the folder's rows, under the line; c, the split's last pane, is a row
+  // again in its own place
+  const head = (await page.locator(`[data-testid="term-group"][data-cwd="${group}"] [data-testid="term-group-head"]`).boundingBox())!;
+  await holdCellTo(page, a, head.x + head.width / 2, head.y + head.height / 2);
+  await expect(line).toHaveAttribute("data-session", second!);
+  await expect(line).toHaveAttribute("data-after", "true");
+  await page.mouse.up();
+  await expect(card(page)).toHaveCount(0);
+  await expect.poll(async () => (await rowsOf(page, group)).filter((x) => x !== c)).toEqual([first, b, second, a]);
+  expect((await rowsOf(page, group)).sort()).toEqual([a, b, c, d, e].sort());
 });

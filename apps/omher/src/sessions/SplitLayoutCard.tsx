@@ -17,8 +17,7 @@ import { flushSync } from "react-dom";
 import { t } from "../i18n";
 import { termActivity, termFallbackName, termMarkAgent, termStatus, splitPaneName, type AgentInfo, type SessionRec, type Unseen } from "./agents";
 import { TermRowMark } from "./TermRowMark";
-import { dropFromCard, focusSplitPane } from "./SplitView";
-import { cardTargetAt, pressToSplit } from "./splitDrag";
+import { focusSplitPane, pressPane } from "./SplitView";
 import { groupSessions, setMapHeight, type SplitGroup } from "./splitState";
 import { CARD_MAX_H, CARD_MIN_H, cardText, type CardLook, cellBoxes, cellState, clampCardHeight, defaultCardHeight, elapsedLabel, GRIP_STEP, type CellState, type CellText } from "./splitCard";
 import { usePendingRequests } from "./termShare";
@@ -110,9 +109,9 @@ const SplitCell = memo(function SplitCell({ rec, x, y, w, h, text, lines, focuse
       data-text={text}
       onPointerDown={(e) => {
         // a cell dragged onto another cell's side, toward an edge of the card, or onto the open terminal moves that
-        // pane there (splitDrag.ts cardTargetAt); a press that stays put clicks
+        // pane there; onto its folder's rows it leaves the split (splitDrag.ts); a press that stays put clicks
         if (editing || (e.target as Element).closest("[role=menu], [role=separator]")) return;
-        pressToSplit(e, rec.id, (d) => dropFromCard(rec.id, d), undefined, { aim: (x, y) => cardTargetAt(x, y, rec.id) });
+        pressPane(e, rec.id);
       }}
       onContextMenu={(e) => {
         if (editing) return;
