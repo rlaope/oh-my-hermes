@@ -792,5 +792,36 @@ class KanbanHudMergeTests(unittest.TestCase):
         self.assertNotIn("[global]", running)
 
 
+class WholeBoardQuery(unittest.TestCase):
+    """`_query_tasks(whole_board=True)`: every status, newest first, the PR contract and the typed block kind beside
+    the lane columns; a board without them is refused by the whole-board read only, never by the HUD's."""
+
+    def setUp(self) -> None:
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.db = Path(self.temp.name) / "kanban.db"
+
+    def test_every_status_with_the_contract_and_block_kind(self) -> None:
+        build_board(self.db, [task("t_old", "archived", created_at=NOW - 9000, completed_at=NOW - 8000),
+                              task("t_new", "blocked", created_at=NOW - 10)],
+                    runs=[{"task_id": "t_new", "status": "blocked", "started_at": NOW - 9, "outcome": "blocked"}])
+        with closing(sqlite3.connect(self.db)) as connection, connection:
+            connection.execute("ALTER TABLE tasks ADD COLUMN completion_contract TEXT")
+            connection.execute("ALTER TABLE tasks ADD COLUMN block_kind TEXT")
+            connection.execute("UPDATE tasks SET completion_contract = 'o/r', block_kind = 'capability' WHERE id = 't_new'")
+        rows = reader._query_tasks(self.db, now=NOW, whole_board=True)
+        self.assertEqual([row["id"] for row in rows], ["t_new", "t_old"])  # the long-finished one too
+        self.assertEqual((rows[0]["completion_contract"], rows[0]["block_kind"]), ("o/r", "capability"))
+        self.assertEqual((rows[0]["run_outcome"], rows[0]["run_count"], rows[1]["run_count"]), ("blocked", 1, 0))
+        # the HUD's own read is unchanged: only the open lane
+        self.assertEqual([row["id"] for row in reader._query_tasks(self.db, now=NOW)], ["t_new"])
+
+    def test_a_board_without_the_board_columns(self) -> None:
+        build_board(self.db, [task("t_one", "ready")])
+        self.assertIsNone(reader._query_tasks(self.db, now=NOW, whole_board=True))
+        self.assertEqual(reader.board_schema_state(self.db), "old")
+        self.assertEqual(len(reader._query_tasks(self.db, now=NOW)), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
