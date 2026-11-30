@@ -77,7 +77,7 @@ test("each bot's pool: rows, in-use mark, priority and source in words; the rout
   await expect(hermes.getByTestId("pool-free")).toContainText("Nous · free tier");
   // nothing token-shaped or Hermes' raw status text on the page
   const text = await page.getByTestId("accounts-pools").innerText();
-  for (const gone of ["sk-", "eyJ", "usage_limit", "invalid_grant", "(429)", "re-auth may be required"]) expect(text).not.toContain(gone);
+  for (const gone of ["sk-", "eyJ", "five_hour", "invalid_grant", "(429)", "re-auth may be required"]) expect(text).not.toContain(gone);
 });
 
 test("statuses in words: the 5-hour limit with its time back, and Sign in again", async ({ page }) => {
@@ -93,6 +93,25 @@ test("statuses in words: the 5-hour limit with its time back, and Sign in again"
   await page.getByTestId("pool-reset").click();
   await expect(page.getByTestId("pool-default").getByTestId("pool-note")).toHaveText("Hermes cleared the cooldown.");
   expect(await calls(page)).toEqual([["reset", "default", "anthropic"]]);
+});
+
+test("the limit window comes from Hermes' reason: a weekly limit with 2 h left stays weekly, no reason names none", async ({ page }) => {
+  const at = Math.floor(Date.now() / 1000) + 2 * 3600;
+  const spent = (label: string, entry_id: string, reason?: string) => ({
+    n: 1, label, auth_type: "oauth", entry_id, priority: 0, source: "hermes_pkce", status: "exhausted", retry_at_text: "2h", retry_at: at, current: false, ...(reason ? { reason } : {}),
+  });
+  await mock("mock.pool", {
+    bot: "default",
+    read: { provider: "anthropic", via_cpa: false, version: "0.23.5", free: [], providers: [{ id: "anthropic", credentials: [
+      spent("week-login", "a1a1a1", "rate-limited seven_day (429)"),
+      spent("five-login", "b2b2b2", "rate-limited five_hour (429)"),
+      spent("bare-login", "c3c3c3"),
+    ] }] },
+  });
+  await openAccounts(page);
+  await expect(rowOf(page, "default", "anthropic", "week-login").getByTestId("pool-status")).toHaveText(/^weekly limit · back at \d\d:\d\d$/);
+  await expect(rowOf(page, "default", "anthropic", "five-login").getByTestId("pool-status")).toHaveText(/^5-hour limit · back at \d\d:\d\d$/);
+  await expect(rowOf(page, "default", "anthropic", "bare-login").getByTestId("pool-status")).toHaveText(/^limit reached · back at \d\d:\d\d$/);
 });
 
 test("an env row says set in environment and has no Remove; a manual row's Remove asks first", async ({ page }) => {

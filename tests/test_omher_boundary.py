@@ -1131,6 +1131,10 @@ RULES = (
     " remove <provider> <entry id>`, both in the desktop shell with no terminal (`hermes_pool_reset`,"
     " `hermes_pool_remove`: no shell, nothing on stdin, stdout and stderr discarded, stopped after 30 seconds), and only"
     " whether Hermes exited 0 comes back.",
+    # rule 72: the limit window only from Hermes' reason; a borrowed Claude Code login is named in the route
+    "the limit's window is named only from the plan window Hermes' reason carries (`five_hour` is the 5-hour limit,"
+    " `seven_day` and a family window such as `seven_day_opus` the weekly limit), never guessed from the time left, else"
+    " it reads `limit reached · back at 18:00`;",
     "A row whose source is an environment variable (`env:`) says set in environment and has no Remove, since Hermes"
     " cannot remove it.",
     "Each of the three commands asks rule 47's refusal first, so on a server the section shows the server's list (its"

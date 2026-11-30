@@ -968,7 +968,7 @@ const acctUpdate = () => setTimeout(() => broadcast({ event: "accounts.update", 
 // A bot's Hermes credential pool (accounts.pool, BOUNDARY rule 72), shaped as the real bridge parses
 // `hermes -p <bot> auth list`: Kami and Friren reach Claude through a local CLIProxyAPI (claude-proxy), so their pool
 // is codex + openrouter (one env row, one manual in use); the default bot ("Hermes") runs on anthropic with one
-// exhausted Claude row (5-hour window), one that needs signing in again, and Nous' free tier. mock.pool {bot, ...}
+// exhausted Claude row (its reason names the 5-hour window), one that needs signing in again, and Nous' free tier. mock.pool {bot, ...}
 // overrides one bot's answer.
 const POOL_ROWS = {
   "openai-codex": () => [
@@ -981,7 +981,7 @@ const POOL_ROWS = {
   ],
   anthropic: () => [
     { n: 1, label: "claude-max-a", auth_type: "oauth", entry_id: "a1b2c3", priority: 0, source: "hermes_pkce", status: "exhausted",
-      reason: "rate-limited usage_limit (429)", retry_at_text: "2h 14m", retry_at: now() + 2 * 3600 + 14 * 60, current: true },
+      reason: "rate-limited five_hour (429)", retry_at_text: "2h 14m", retry_at: now() + 2 * 3600 + 14 * 60, current: true },
     { n: 2, label: "claude-max-b", auth_type: "oauth", entry_id: "d4e5f6", priority: 1, source: "claude_code", status: "dead",
       reason: "auth failed invalid_grant (401)", current: false },
   ],

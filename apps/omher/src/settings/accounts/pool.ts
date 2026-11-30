@@ -69,7 +69,18 @@ export function addCommand(bot: string, provider: string): string {
 /** Whether the page may hand these ids to the shell (it checks them again). */
 export const validIds = (bot: string, provider: string): boolean => PROFILE_ID.test(bot) && PROVIDER_ID.test(provider);
 
-/** "5-hour limit · back at 18:00", "Sign in again", or the reason Hermes gave; "" for a row that works. */
+/** The plan window Hermes' reason names: Claude's 429 names the refusing window (`five_hour`, `seven_day`, a family
+ *  one such as `seven_day_opus`) and Hermes keeps it as the row's `last_error_reason`, which `auth list` prints in the
+ *  status text the bridge keeps as `reason`. Null when the reason names none: the time left cannot tell the window. */
+export function limitWindow(reason: string | undefined): "5h" | "week" | null {
+  const r = (reason ?? "").toLowerCase();
+  if (/(?<![a-z0-9_])five_hour(?![a-z0-9_])/.test(r)) return "5h";
+  if (/(?<![a-z0-9_])seven_day(?:_[a-z0-9]+)?(?![a-z0-9_])/.test(r)) return "week";
+  return null;
+}
+
+/** "5-hour limit · back at 18:00", "Sign in again", or the reason Hermes gave; "" for a row that works. The window is
+ *  named only from Hermes' reason (`limitWindow`), else "limit reached". */
 export function statusWords(c: PoolCredential, provider: string, now: number): string {
   if (c.status === "ok") return "";
   if (c.status === "dead") return c.auth_type === "oauth" ? t("pool.signInAgain") : t("pool.keyRefused");
@@ -77,8 +88,8 @@ export function statusWords(c: PoolCredential, provider: string, now: number): s
     const wait = c.retry_at !== undefined ? c.retry_at - now : null;
     if (wait !== null && wait <= 0) return t("pool.readyToRetry");
     const sub = provider === "anthropic" || provider === "openai-codex";
-    const what =
-      wait === null || !sub ? t("pool.limited") : wait <= 5 * 3600 ? t("pool.limit5h") : wait <= 7 * 86400 ? t("pool.limitWeek") : t("pool.limited");
+    const window = sub ? limitWindow(c.reason) : null;
+    const what = window === "5h" ? t("pool.limit5h") : window === "week" ? t("pool.limitWeek") : t("pool.limited");
     return c.retry_at !== undefined ? t("pool.backAt", { what, at: clock(c.retry_at, now) }) : what;
   }
   return c.reason || t("pool.unknown");

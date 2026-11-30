@@ -8,6 +8,7 @@ import {
   canRemove,
   claudeSummary,
   isEnvRow,
+  limitWindow,
   needsUpdate,
   routeLine,
   sourceWords,
@@ -30,12 +31,24 @@ const acct = (id: string, email: string, extra: Partial<AccountGroup["accounts"]
 
 describe("statusWords", () => {
   it("says nothing for a row that works", () => expect(statusWords(row(), "anthropic", NOW)).toBe(""));
-  it("names the 5-hour limit and when it is back", () => {
-    const text = statusWords(row({ status: "exhausted", retry_at_text: "2h 14m", retry_at: NOW + 2 * 3600 + 14 * 60 }), "anthropic", NOW);
+  it("names the 5-hour limit from Hermes' five_hour reason, and when it is back", () => {
+    const text = statusWords(row({ status: "exhausted", reason: "rate-limited five_hour (429)", retry_at_text: "2h 14m", retry_at: NOW + 2 * 3600 + 14 * 60 }), "anthropic", NOW);
     expect(text).toMatch(/^5-hour limit · back at \d\d:\d\d$/);
   });
-  it("names a longer wait the weekly limit", () => {
-    expect(statusWords(row({ status: "exhausted", retry_at: NOW + 3 * 86400 }), "openai-codex", NOW)).toMatch(/^weekly limit · back at /);
+  it("a weekly reason with 2 h left stays the weekly limit: the window comes from the reason, not the time left", () => {
+    for (const reason of ["rate-limited seven_day (429)", "rate-limited seven_day_opus (429)", "seven_day"]) {
+      expect(statusWords(row({ status: "exhausted", reason, retry_at_text: "2h", retry_at: NOW + 2 * 3600 }), "anthropic", NOW), reason).toMatch(/^weekly limit · back at /);
+    }
+    expect(statusWords(row({ status: "exhausted", reason: "rate-limited seven_day (429)", retry_at: NOW + 3 * 86400 }), "openai-codex", NOW)).toMatch(/^weekly limit · back at /);
+  });
+  it("no window in the reason says only that the limit is reached, whatever the time left", () => {
+    for (const reason of [undefined, "", "rate-limited usage_limit (429)", "rate-limited (429)", "five_hours_x", "not_seven_day"]) {
+      expect(statusWords(row({ status: "exhausted", reason, retry_at: NOW + 2 * 3600 }), "anthropic", NOW), String(reason)).toMatch(/^limit reached · back at \d\d:\d\d$/);
+      expect(statusWords(row({ status: "exhausted", reason, retry_at: NOW + 3 * 86400 }), "anthropic", NOW), String(reason)).toMatch(/^limit reached · back at /);
+    }
+    expect(limitWindow("rate-limited five_hour (429)")).toBe("5h");
+    expect(limitWindow("SEVEN_DAY_OPUS")).toBe("week");
+    expect(limitWindow("usage_limit")).toBeNull();
   });
   it("a provider without subscription windows just says the limit", () => {
     expect(statusWords(row({ status: "exhausted", retry_at: NOW + 600 }), "openrouter", NOW)).toMatch(/^limit reached · back at /);
