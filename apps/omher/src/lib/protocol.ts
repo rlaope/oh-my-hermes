@@ -2,6 +2,7 @@
 // The UI only ever talks to the bridge (real: Python, mock: e2e/mock-bridge.mjs).
 
 import type { AgentRunSummary, CliAgent, CliAgentStatus, NodePr, RunDetail } from "./runs";
+import type { KanbanBoardRead } from "./kanbanBoard";
 
 export type BotStatus = "online" | "offline" | "starting";
 
@@ -793,6 +794,9 @@ export interface OpMap {
   /** Delete bot: Hermes' own `hermes -p default profile delete -y <name>` on this computer, only with `confirm` the
    *  name the person typed (BOUNDARY rule 75). */
   "bots.delete": { params: { bot: string; confirm: string }; result: BotDelete };
+  /** The Hermes Kanban board, every task: OMH's read-only `omh hermes kanban` through rule 43's runner (BOUNDARY
+   *  rule 76). Takes nothing from the page. */
+  "bots.kanban_board": { params: Record<string, never>; result: KanbanBoardRead };
   /** The bot's skills from its profile folder (read-only), sorted by name. */
   "skills.list": { params: { bot: string }; result: { skills: Skill[] } };
   /** The slash commands Hermes answers for this bot, from Hermes' own registry (read-only). */

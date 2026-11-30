@@ -160,6 +160,10 @@ const HISTORY_SEED = {
 
 // media.read serves these tiny real files (e2e/fixtures/media) for the paths the seeded answers name.
 const MEDIA_DIR = join(dirname(fileURLToPath(import.meta.url)), "fixtures", "media");
+// rule 76's board, as the bridge's kanban_board_rows keeps it (the K4 parity fixture the vitest pins byte for byte)
+const KANBAN_BOARD = JSON.parse(
+  readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "src", "lib", "__fixtures__", "kanban-board.json"), "utf8"),
+).read.board;
 const MEDIA_TYPES = { png: "image/png", mp4: "video/mp4", zip: "application/zip" };
 const mediaLines = (text) =>
   text
@@ -1890,6 +1894,8 @@ const OPS = {
     const seed = b.host ? remotePage : (BOT_PAGE_SEED[b.name] ?? (() => ({ soul: pageFile("SOUL.md", "missing"), memory: [memTarget("memory", "MEMORY.md", "missing", [], 2200), memTarget("user", "USER.md", "missing", [], 1375)] })));
     return seed();
   },
+  // the Hermes Kanban board (rule 76): the bridge's checked answer, from the same fixture the vitest pins
+  "bots.kanban_board": () => ({ omh: "ok", board: structuredClone(KANBAN_BOARD) }),
   "bots.templates": () =>
     templatesOmh === "ok" ? { omh: "ok", templates: structuredClone(TEMPLATE_SEED) } : { omh: templatesOmh, templates: [] },
   "bots.create": (p) => {
