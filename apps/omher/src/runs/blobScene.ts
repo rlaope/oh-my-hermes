@@ -55,23 +55,26 @@ export const TINTS = FAMILY.length;
 /** Sprouts: the gap between two (px at scale 1; they never shrink: a room with no slot left gets no more), their own
  *  cap, their pop, when a finished blob's sprout pops (after its blush's hops), and their occasional sway (one at a
  *  time, on a timer, so a scene at rest stays at rest). */
-export const SPROUT_GAP = 20;
-/** A resting blob's next gesture (a yawn, a look around, a shuffle) comes after this long: a scene at rest is calm. */
+export const SPROUT_GAP = 24;
+/** A resting blob's next gesture (a yawn, a look around) comes after this long: a scene at rest is calm. */
 const REST_GESTURE: [number, number] = [6000, 14000];
 export const MAX_SPROUTS = 24;
 export const SPROUT_POP = 480;
 export const SPROUT_AT = 1200;
 export const SWAY_MS = 1100;
 const SWAY_EVERY: [number, number] = [12000, 24000];
-/** A resting blob's gestures (a yawn, a look around, a little shuffle): one at a time in a scene, and no sprout sways
- *  meanwhile. */
+/** A resting blob's gestures (a yawn, a look around), and a step aside off a sprout: one at a time in a scene, and no
+ *  sprout sways meanwhile. */
 const GESTURES = new Set<Act>(["yawn", "look"]);
 const gesturing = (b: Blob) => GESTURES.has(b.act) || (b.role === "rest" && b.act === "walk");
 /** The slow motions of a scene at rest (a yawn, a look around, a sway) are drawn about 15 times a second, not every
  *  frame: the next step is a timer this long. */
 export const GENTLE_MS = 66;
 /** A glance: how long the eyes stay turned, how near an event has to be, and the rest before the next one. */
-export const GLANCE_MS = 700;
+export const GLANCE_MS = 900;
+/** How far a glance turns the eyes: the pose's look this far gives a pupil travel of a third of the eye spacing
+ *  (blobDraw.ts moves the eyes 0.075 of the body's width per unit of look, and they sit 0.33 of it apart). */
+export const GLANCE_LOOK = 1.47;
 const GLANCE_R = 170;
 const GLANCE_NEAR = 70;
 const GLANCE_COOL = 2500;
@@ -203,6 +206,8 @@ export interface Blob {
   happy: boolean;
   /** What a helper goes back to once it has helped. */
   resume: Act | null;
+  /** What a blob stepping aside (off a sprout) goes back to once there. */
+  settle: Act | null;
   /** A glance: where its eyes turn (px along the ground, or following the blob `gazeKey`), for how long (ms left of
    *  `gazeLen`), and how long before it glances again. Eyes only. */
   gazeX: number;
@@ -406,6 +411,7 @@ function newBlob(key: string, node: string | null, role: Role, act: Act, x: numb
     aid: null,
     happy: false,
     resume: null,
+    settle: null,
     gazeX: 0,
     gazeKey: null,
     gazeFor: 0,
@@ -550,18 +556,24 @@ function placed(input: SceneInput, rand: Rand, prev: Scene | null, tier: Tier): 
   // the sprouts of the nodes already done, grown: a panel opened on a half-done plan shows them at once, no popping
   growSprouts(s, input.nodes);
   for (const sp of s.sprouts) sp.pop = SPROUT_POP;
+  // and nobody laid out standing on one
+  for (const b of s.blobs) {
+    const x = clearOf(s, b);
+    if (x !== null) b.x = b.goal = x;
+  }
   s.wake = input.still ? null : wakeOf(s);
   return s;
 }
 
 // ---------------------------------------------------------------------------------------------------------- sprouts
-/** How large a sprout is for the room: 10px tall at scale 1, 14px at 1.5. */
-export const sproutSize = (scale: number) => 10 + 8 * (scale - 1);
+/** How large a sprout is for the room: 12px tall at scale 1, 16px at 1.5. */
+export const sproutSize = (scale: number) => 12 + 8 * (scale - 1);
 const SPROUT_MARGIN = 18;
-const sproutGap = (scale: number) => SPROUT_GAP * (sproutSize(scale) / 10);
-/** The ground the blobs stand on (lane 0 at the front, each lane 3px further back), above a strip at the front edge
- *  where the sprouts grow, so a sprout is never under a blob nor in front of its face. Particles start from it too. */
-export const groundY = (s: Pick<Scene, "h" | "scale">, lane = 0) => s.h - 6 - sproutSize(s.scale) - lane * 3;
+const sproutGap = (scale: number) => SPROUT_GAP * (sproutSize(scale) / 12);
+/** The ground the blobs and the sprouts stand on (lane 0 at the front, each lane 3px further back): one sprout's
+ *  height and 4px above the panel's bottom edge, so nothing standing on it is ever cut by that edge. Particles start
+ *  from it too. */
+export const groundY = (s: Pick<Scene, "h" | "scale">, lane = 0) => s.h - sproutSize(s.scale) - 4 - lane * 3;
 /** How many sprouts the room has a place for (never more than MAX_SPROUTS). */
 export const sproutSlots = (w: number, scale: number) => Math.max(0, Math.min(MAX_SPROUTS, Math.floor((w - 2 * SPROUT_MARGIN) / sproutGap(scale))));
 /** A sprout's place along the ground, px. */
@@ -617,6 +629,23 @@ function swaySprouts(s: Scene, dt: number, r: Rand) {
   if (s.blobs.some(gesturing)) return void (s.swayIn = between(r, 1500, 3000));
   grown[Math.floor(r() * grown.length)].sway = 0;
   s.swayIn = between(r, SWAY_EVERY[0], SWAY_EVERY[1]);
+}
+
+/** The acts a blob stays in for a while, standing still: it must not stand on a sprout in one. */
+const SETTLED = new Set<Act>(["rest", "sit", "mope"]);
+/** Where a blob standing on a sprout goes to stand clear of every sprout (and of the other blobs), the nearest spot in
+ *  the roaming room; null when it stands clear already, or there is no such spot. */
+function clearOf(s: Scene, b: Blob): number | null {
+  if (!s.sprouts.length) return null;
+  // the leaves reach 0.6 of a sprout's height either side of its stem
+  const half = sproutSize(s.scale) * 0.6;
+  const onSprout = (x: number) => s.sprouts.some((sp) => Math.abs(sproutX(sp, s) - x) < b.size / 2 + half + 3);
+  if (!onSprout(b.x)) return null;
+  const [a, z] = roam(s.w, b.size);
+  const crowded = (x: number) => s.blobs.some((o) => o !== b && o.act !== "leave" && Math.abs(o.x - x) < (o.size + b.size) * 0.45);
+  for (let d = 4; d < s.w; d += 4)
+    for (const x of [b.x - d, b.x + d]) if (x >= a && x <= z && !onSprout(x) && !crowded(x)) return x;
+  return null;
 }
 
 // ---------------------------------------------------------------------------------------------------------- glances
@@ -968,6 +997,16 @@ export function step(prev: Scene | null, input: SceneInput, dt: number, r: Rand)
   s.blobs = s.blobs.filter((b) => !(b.act === "leave" && (b.x < -b.size - 4 || b.x > s.w + b.size + 4)));
   endingStep(s, dt, r);
   for (const sp of growSprouts(s, input.nodes)) glance(s, sproutX(sp, s), null, null);
+  // a blob that settles on a sprout (resting, sitting, sitting sadly) steps aside: no sprout is hidden for good
+  for (const b of s.blobs) {
+    if (!SETTLED.has(b.act)) continue;
+    const x = clearOf(s, b);
+    if (x === null) continue;
+    b.settle = b.act;
+    b.goal = x;
+    b.dir = x >= b.x ? 1 : -1;
+    setAct(b, "walk");
+  }
   swaySprouts(s, dt, r);
   particles(s, input, dt, r);
   const running = input.nodes.filter((n) => n.state === "running").length;
@@ -1034,6 +1073,13 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
   switch (b.act) {
     case "walk":
       if (walkTo(b, m, HOP, STEP * k)) {
+        if (b.settle) {
+          // stepped aside off a sprout: back to resting, sitting or sitting sadly
+          setAct(b, b.settle);
+          b.wait = b.settle === "rest" ? between(r, ...REST_GESTURE) : Infinity;
+          b.settle = null;
+          break;
+        }
         setAct(b, b.role === "worker" ? "pause" : "rest");
         b.wait = b.role === "worker" ? between(r, 600, 2200) : between(r, ...REST_GESTURE);
       }
@@ -1060,17 +1106,8 @@ function advance(b: Blob, s: Scene, dt: number, r: Rand, nodes: Map<string, Scen
         break;
       }
       if (b.wait <= 0) {
-        const busy = [...nodes.values()].some((n) => n.state === "running");
-        const g = r();
-        if (g < 0.36) setAct(b, "look");
-        else if (g < 0.66) setAct(b, "yawn");
-        else if (!busy) {
-          // a short shuffle to a nearby spot
-          const [a, z] = roam(s.w, 32 * s.scale);
-          b.goal = clamp(b.x + (r() < 0.5 ? -1 : 1) * between(r, 10, 34), a, z);
-          b.dir = b.goal >= b.x ? 1 : -1;
-          setAct(b, "walk");
-        } else setAct(b, "look");
+        // a look around or a yawn, slow and small; a resting blob does not wander off (it would step on sprouts)
+        setAct(b, r() < 0.55 ? "look" : "yawn");
         b.wait = Infinity;
       }
       break;
@@ -1462,13 +1499,13 @@ function basePose(b: Blob, still: boolean): Pose {
 const LOOKING = new Set<Eyes>(["open", "wide", "sleepy", "sad"]);
 function withGaze(p: Pose, b: Blob): Pose {
   if (b.gazeFor <= 0 || !LOOKING.has(p.eyes)) return p;
-  const toward = clamp((b.gazeX - b.x) / (b.size * 1.2), -1, 1);
+  const toward = b.gazeX >= b.x ? GLANCE_LOOK : -GLANCE_LOOK;
   const k = Math.min(1, (b.gazeLen - b.gazeFor) / 140, b.gazeFor / 180);
   // the failure ending's look is more than a glance: the eyes all the way, and the body leaning a little toward it
   if (b.gazeLen === LOOK_SAD_MS) {
     const side = b.gazeX >= b.x ? 1 : -1;
     const e = Math.min(1, (b.gazeLen - b.gazeFor) / 300, b.gazeFor / 400);
-    return { ...p, look: p.look + (side - p.look) * e, rot: p.rot + side * 0.07 * e, pivot: side * PIVOT, sy: p.sy * (1 - 0.03 * e) };
+    return { ...p, look: p.look + (side * GLANCE_LOOK - p.look) * e, rot: p.rot + side * 0.07 * e, pivot: side * PIVOT, sy: p.sy * (1 - 0.03 * e) };
   }
   return { ...p, look: p.look + (toward - p.look) * k };
 }

@@ -11,6 +11,7 @@ import {
   SPROUT_AT,
   SPROUT_POP,
   settledOf,
+  groundY,
   sproutSize,
   sproutSlots,
   sproutX,
@@ -241,7 +242,12 @@ describe("states", () => {
     expect(cheeks).toBe(1);
     expect(lift).toBeGreaterThan(6);
     expect(hearts).toBe(1);
-    expect(blob(s, "n:a")!.act).toBe("rest");
+    // its sprout came up where it stood: it steps aside off it, then rests
+    s = play(s, input([node("a", "done", { ended: 5 }), node("b", "running")]), 4000, r);
+    const a = blob(s, "n:a")!;
+    expect(a.act).toBe("rest");
+    const sp = s.sprouts.find((q) => q.node === "a")!;
+    expect(Math.abs(sproutX(sp, s) - a.x)).toBeGreaterThan(a.size / 2);
   });
 
   it("parked sits; cancelled walks away and is gone", () => {
@@ -856,5 +862,58 @@ describe("glances", () => {
     const during = poseOf(b);
     expect(during.look).toBeGreaterThan(before.look);
     expect({ ...during, look: 0 }).toEqual({ ...before, look: 0 });
+  });
+});
+
+describe("the ground", () => {
+  it("blobs and sprouts stand on one ground, a whole sprout and 4px above the bottom edge, at every room size", () => {
+    for (const free of [SHOW_MIN, 300, 420, 700]) {
+      const r = seeded(70);
+      const s = step(null, input([node("a", "done", { ended: 1 }), node("b", "running")], { free }), 0, r);
+      expect(s.h - groundY(s), `${free}`).toBe(sproutSize(s.scale) + 4);
+      expect(sproutSize(s.scale)).toBeGreaterThanOrEqual(12);
+      expect(sproutSize(s.scale)).toBeLessThanOrEqual(16);
+    }
+  });
+
+  it("no blob settles on a sprout: whatever happens, a resting, sitting or sad blob stands clear of every sprout", () => {
+    for (const seed of [1, 2, 3]) {
+      const r = seeded(500 + seed);
+      const pick = seeded(600 + seed);
+      const nodes = ["a", "b", "c", "d", "e"].map((id) => node(id, "running"));
+      let next = 0;
+      let s = step(null, input(nodes), 0, r);
+      let settledOn = 0;
+      for (let t = 0; t < 90_000; t += 16) {
+        if (t >= next) {
+          next = t + 2000 + pick() * 4000;
+          const n = nodes[Math.floor(pick() * nodes.length)];
+          const st = (["running", "done", "done", "failed", "parked"] as const)[Math.floor(pick() * 5)];
+          n.state = st;
+          if (st === "failed") n.falls += 1;
+          if (st === "running") n.attempts += 1;
+          if (st === "done") n.ended = t;
+        }
+        s = step(s, input(nodes.map((n) => ({ ...n }))), 16, r);
+        // a blob that has been settled a second or more stands clear of the sprouts
+        for (const b of s.blobs)
+          if ((b.act === "rest" || b.act === "sit" || b.act === "mope") && b.at > 1000)
+            for (const sp of s.sprouts) if (Math.abs(sproutX(sp, s) - b.x) < b.size / 2) settledOn++;
+      }
+      expect(settledOn, `seed ${seed}`).toBe(0);
+    }
+  });
+
+  it("a glance turns the pupils a third of the eye spacing, for 0.9 s", () => {
+    expect(GLANCE_MS).toBe(900);
+    const r = seeded(71);
+    const s = play(null, input([node("a", "running"), node("b", "waiting")], { free: 300 }), 100, r);
+    const b = s.blobs[0];
+    b.gazeX = b.x + 200;
+    b.gazeKey = null;
+    b.gazeLen = GLANCE_MS;
+    b.gazeFor = GLANCE_MS / 2;
+    // blobDraw moves the eyes 0.075 of the width per unit of look; they sit 0.33 of it apart
+    expect(poseOf(b).look * 0.075).toBeCloseTo(0.33 / 3, 2);
   });
 });

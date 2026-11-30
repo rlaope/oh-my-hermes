@@ -73,11 +73,11 @@ export function drawScene(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColour
   ctx.clearRect(0, 0, s.w, s.h);
   if (s.tier === "none") return;
   for (const p of s.particles) if (p.kind === "mote") particle(ctx, s, c, p);
+  // the sprouts stand on the ground with the blobs, behind them: a blob may walk past one, and none settles on one
+  for (const sp of s.sprouts) sprout(ctx, s, sp);
   const order = [...s.blobs].sort((a, b) => a.lane - b.lane);
   for (const b of order) shadow(ctx, s, c, b, poseOf(b, s.still));
   for (const b of order) blob(ctx, s, c, b, poseOf(b, s.still));
-  // the sprouts grow in the strip along the front edge of the ground, below the blobs' feet
-  for (const sp of s.sprouts) sprout(ctx, s, sp);
   for (const p of s.particles) if (p.kind !== "mote") particle(ctx, s, c, p);
 }
 
@@ -119,12 +119,12 @@ function particle(ctx: CanvasRenderingContext2D, s: Scene, c: BlobColours, p: Pa
   ctx.restore();
 }
 
-/** A sprout: a short curved stem and two leaves in its blob's gradient, no outline, at the front edge of the ground.
- *  It pops up out of the ground with a little overshoot, and now and then sways once. */
+/** A sprout: a short curved stem and two leaves in its blob's gradient, no outline, standing on the ground. It pops up
+ *  out of the ground with a little overshoot, and now and then sways once. */
 function sprout(ctx: CanvasRenderingContext2D, s: Scene, sp: Sprout) {
   const H = sproutSize(s.scale);
   const x = sproutX(sp, s);
-  const g = s.h - 1.5;
+  const g = groundY(s);
   const [from, to] = FAMILY[sp.tint % FAMILY.length];
   const u = Math.min(1, sp.pop / SPROUT_POP);
   const grow = sp.pop >= SPROUT_POP ? 1 : 1 + 2.4 * Math.pow(u - 1, 3) + 1.4 * Math.pow(u - 1, 2);
