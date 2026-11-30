@@ -2,8 +2,8 @@
 // makes it redraw (SIGWINCH: a full-screen agent CLI clears and repaints its screen), so a slow drag that told it its
 // size every few frames made it repaint many times a second. While the sidebar's edge, the side panel's edge or a
 // divider between split panes is dragged, the terminals follow on screen and their programs hear nothing; when the
-// drag ends (let go, the window losing focus), each terminal whose size changed is told once. Typing still goes
-// through during a drag.
+// drag ends (let go, the window losing focus), each terminal whose size changed is told once, and one whose size did
+// not change is told nothing. Typing still goes through during a drag.
 import { expect, test, type Page } from "@playwright/test";
 import { mock, openApp } from "./term-find-helpers";
 import { dragRowOnto, openFromSidebar } from "./split-drag-helpers";
@@ -85,6 +85,18 @@ test("a divider between three panes dragged for two seconds: no pane's program h
   await expect.poll(() => resizesBy(page, ids, from)).toEqual(each(ids, 1));
   await page.waitForTimeout(500);
   expect(await resizesBy(page, ids, from)).toEqual(each(ids, 1));
+  // a drag that leaves every pane's size as it was (the divider held and moved along itself): nothing is sent
+  const still = await resizeCounts(page, ids);
+  const d2 = (await page.locator('[data-testid="split-divider"]').first().boundingBox())!;
+  await page.mouse.move(d2.x + d2.width / 2, d2.y + 100);
+  await page.mouse.down();
+  for (let i = 1; i <= 20; i++) {
+    await page.mouse.move(d2.x + d2.width / 2, d2.y + 100 + i * 10);
+    await page.waitForTimeout(30);
+  }
+  await page.mouse.up();
+  await page.waitForTimeout(500);
+  expect(await resizesBy(page, ids, still)).toEqual(each(ids, 0));
 });
 
 test("the sidebar's edge dragged for two seconds with a terminal open: its program hears one size, at the end; the window losing focus ends the drag at once", async ({ page }) => {
