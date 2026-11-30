@@ -840,9 +840,13 @@ test("a pane dragged onto its folder's rows leaves the split, its row where the 
   // panes less one), and a's row at the end of the folder's rows, under the line; c, the split's last pane, is a row
   // again in its own place
   const head = (await page.locator(`[data-testid="term-group"][data-cwd="${group}"] [data-testid="term-group-head"]`).boundingBox())!;
-  await holdCellTo(page, a, head.x + head.width / 2, head.y + head.height / 2);
+  // the header is one target, its top and its lower half alike (never the card's top edge, though the card is near)
+  await holdCellTo(page, a, head.x + head.width / 2, head.y + head.height * 0.2);
+  await expect(line).toHaveAttribute("data-session", second!);
+  await page.mouse.move(head.x + head.width / 2, head.y + head.height * 0.85, { steps: 4 });
   await expect(line).toHaveAttribute("data-session", second!);
   await expect(line).toHaveAttribute("data-after", "true");
+  await expect(page.getByTestId("split-drop")).toHaveCount(0);
   await page.mouse.up();
   await expect(card(page)).toHaveCount(0);
   await expect.poll(async () => (await rowsOf(page, group)).filter((x) => x !== c)).toEqual([first, b, second, a]);

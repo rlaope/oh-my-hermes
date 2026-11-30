@@ -142,11 +142,12 @@ export function cardTargetAt(x: number, y: number, drag: string): DropTarget | n
   // off its card a pane of the main column comes first: the drag out to the open terminal works as it always did
   const main = onMap ? null : dropTargetAt(x, y, drag);
   if (main) return main;
-  // past the card itself (its map and grip), a row of the folder under the pointer is where the pane leaves the
-  // split for: the margin past the card does not cover it
+  // past the card itself (its map and grip), a row of the pane's folder, or that folder's header (one target whole,
+  // never half leave and half the card's top edge), is where the pane leaves the split for: the margin past the card
+  // does not cover them
   const cardBox = mapEl.closest(".split-card")?.getBoundingClientRect();
   const offCard = !cardBox || x < cardBox.left || x > cardBox.right || y < cardBox.top || y > cardBox.bottom;
-  if (offCard && rowTargetAt(x, y, drag)) return null;
+  if (offCard && (rowTargetAt(x, y, drag) || ownFolderHead(x, y, drag))) return null;
   const side = cardEdgeAt(map, own.getBoundingClientRect(), x, y);
   if (side) {
     // already that whole side: nothing to show, nothing to do
@@ -211,6 +212,14 @@ export function rowTargetAt(x: number, y: number, drag: string): RowTarget | nul
   if (!from || !to || pathKey(from.cwd) !== pathKey(to.cwd)) return null;
   const box = el.getBoundingClientRect();
   return { at, after: y > box.top + box.height / 2, box };
+}
+
+/** Whether (x, y) is on the header of session `drag`'s own folder in TERMINALS. */
+function ownFolderHead(x: number, y: number, drag: string): boolean {
+  const head = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-testid="term-group-head"]');
+  const cwd = head?.closest<HTMLElement>('[data-testid="term-group"]')?.dataset.cwd;
+  const me = getSessions().getState().list.find((r) => r.id === drag);
+  return !!head && !!me && cwd !== undefined && pathKey(cwd) === pathKey(me.cwd);
 }
 
 /** Where split pane `drag` would leave its split for, with the pointer at (x, y): next to a TERMINALS row of its own

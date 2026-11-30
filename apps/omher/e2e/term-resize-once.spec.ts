@@ -39,6 +39,30 @@ const resizesBy = async (page: Page, ids: string[], base: Record<string, number>
   return Object.fromEntries(ids.map((id) => [id, now[id]! - (base[id] ?? 0)]));
 };
 
+/** Session `id`'s terminal's size as xterm has it now. */
+const xtermSize = (page: Page, id: string) =>
+  page.evaluate((i) => {
+    type T = { element?: HTMLElement; cols: number; rows: number };
+    const t = [...((window as unknown as { __omherTerms?: Set<T> }).__omherTerms ?? [])].find((x) => x.element?.closest(`[data-testid="terminal"][data-session="${i}"]`));
+    return t ? { cols: t.cols, rows: t.rows } : null;
+  }, id);
+
+/** The last size session `id`'s program was told. */
+const lastSent = async (page: Page, id: string) => {
+  const pty = await ptyOf(page, id);
+  const r = (await calls(page)).filter((c) => c.op === "resize" && c.id === pty).at(-1);
+  return r ? { cols: r.cols, rows: r.rows } : null;
+};
+
+/** Every session's program was last told the size its terminal has now (the size the drag ended on, not a stale one). */
+async function toldNow(page: Page, ids: string[]) {
+  for (const id of ids) {
+    const x = await xtermSize(page, id);
+    expect(x).not.toBeNull();
+    expect(await lastSent(page, id), id).toEqual(x);
+  }
+}
+
 /** Press at `from`, then move `dx` px in `n` steps `gap` ms apart (a slow hand: about 2 s), holding the button. */
 async function slowDrag(page: Page, from: { x: number; y: number }, dx: number, n = 44, gap = 45) {
   await page.mouse.move(from.x, from.y);
@@ -85,6 +109,7 @@ test("a divider between three panes dragged for two seconds: no pane's program h
   await expect.poll(() => resizesBy(page, ids, from)).toEqual(each(ids, 1));
   await page.waitForTimeout(500);
   expect(await resizesBy(page, ids, from)).toEqual(each(ids, 1));
+  await toldNow(page, ids);
   // a drag that leaves every pane's size as it was (the divider held and moved along itself): nothing is sent
   const still = await resizeCounts(page, ids);
   const d2 = (await page.locator('[data-testid="split-divider"]').first().boundingBox())!;
@@ -112,6 +137,7 @@ test("the sidebar's edge dragged for two seconds with a terminal open: its progr
   await expect.poll(() => resizesBy(page, [id], from)).toEqual({ [id]: 1 });
   await page.waitForTimeout(500);
   expect(await resizesBy(page, [id], from)).toEqual({ [id]: 1 });
+  await toldNow(page, [id]);
   // again, and another app comes forward mid-drag: the size goes out then, once
   from = await resizeCounts(page, [id]);
   const r2 = (await page.getByTestId("sidebar-resizer").boundingBox())!;
@@ -122,6 +148,7 @@ test("the sidebar's edge dragged for two seconds with a terminal open: its progr
   await page.mouse.up();
   await page.waitForTimeout(500);
   expect(await resizesBy(page, [id], from)).toEqual({ [id]: 1 });
+  await toldNow(page, [id]);
 });
 
 test("the side panel's edge dragged for two seconds beside a terminal: its program hears one size, at the end", async ({ page }) => {
@@ -141,4 +168,61 @@ test("the side panel's edge dragged for two seconds beside a terminal: its progr
   await expect.poll(() => resizesBy(page, [id], from)).toEqual({ [id]: 1 });
   await page.waitForTimeout(500);
   expect(await resizesBy(page, [id], from)).toEqual({ [id]: 1 });
+  await toldNow(page, [id]);
+});
+
+/** Hold the next `start` of the agent host (`agent`) or the login-shell host (`shell`) until `__omherStartGo()`. */
+async function gateStart(page: Page, which: "agent" | "shell") {
+  await page.evaluate(async (k) => {
+    const m = k === "agent" ? await import("/src/sessions/host.ts" as string) : await import("/src/terminal/host.ts" as string);
+    const host = k === "agent" ? m.getHost() : m.getShellHost();
+    const real = host.start.bind(host);
+    const w = window as unknown as { __omherStartGo?: () => void };
+    host.start = (...args: unknown[]) => {
+      host.start = real;
+      return new Promise((res, rej) => {
+        w.__omherStartGo = () => void real(...args).then(res, rej);
+      });
+    };
+  }, which);
+}
+
+/** Narrow session `id`'s terminal box by `px` while its start is held, and let the start go as soon as xterm has
+ *  refitted (a fit that landed while the start was on its way, its size still settling). */
+async function narrowThenStart(page: Page, id: string, px: number) {
+  const before = await xtermSize(page, id);
+  await term(page, id).evaluate(async (el, p) => {
+    (el as HTMLElement).style.maxWidth = `${el.getBoundingClientRect().width - p}px`;
+    const screen = el.querySelector<HTMLElement>(".xterm-screen")!;
+    const w0 = screen.style.width;
+    for (let i = 0; i < 30 && screen.style.width === w0; i++) await new Promise((r) => requestAnimationFrame(r));
+    (window as unknown as { __omherStartGo: () => void }).__omherStartGo();
+  }, px);
+  expect(await xtermSize(page, id)).not.toEqual(before);
+}
+
+test("a terminal whose box changed while its program was starting tells it its size the moment it starts, not a settle later: a new session and a pane made by a split", async ({ page }) => {
+  await openApp(page);
+  // a Claude Code session: its start is held, and its box narrows meanwhile
+  await gateStart(page, "agent");
+  const a = await start(page, "/w/a", "claude");
+  await expect(term(page, a).locator(".xterm-screen")).toBeVisible();
+  await page.waitForTimeout(200);
+  await narrowThenStart(page, a, 240);
+  // well inside RESIZE_SETTLE_MS (150 ms) of the start: the size it has now
+  await page.waitForTimeout(60);
+  expect(await lastSent(page, a)).toEqual(await xtermSize(page, a));
+
+  // a pane made by the split key: a new Shell, its start held the same way
+  const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
+  await gateStart(page, "shell");
+  await term(page, a).locator(".xterm-helper-textarea").focus();
+  await page.keyboard.press(mac ? "Meta+d" : "Control+Shift+D");
+  await expect(page.getByTestId("split-pane")).toHaveCount(2);
+  const b = (await page.locator('[data-testid="split-pane"][data-focused="true"]').getAttribute("data-session"))!;
+  await expect(term(page, b).locator(".xterm-screen")).toBeVisible();
+  await page.waitForTimeout(200);
+  await narrowThenStart(page, b, 80);
+  await page.waitForTimeout(60);
+  expect(await lastSent(page, b)).toEqual(await xtermSize(page, b));
 });

@@ -144,4 +144,27 @@ describe("a terminal's size to its program", () => {
     c.run(RESIZE_SETTLE_MS);
     expect(sent()).toBe(2);
   });
+
+  it("what goes out is the size the terminal has when it goes out: the last of the drag, never its first", () => {
+    const w = win();
+    const hold = createResizeHold(w);
+    const c = clock();
+    let size = 80;
+    const got: number[] = [];
+    const s = sizeSender(() => got.push(size), hold, RESIZE_SETTLE_MS, c.timers);
+    hold.begin();
+    for (const n of [90, 100, 110, 104]) {
+      size = n;
+      s.changed();
+    }
+    w.dispatchEvent(new Event("pointerup"));
+    expect(got).toEqual([104]);
+    // outside a drag too: the size it has when the wait ends
+    size = 70;
+    s.changed();
+    size = 60;
+    s.changed();
+    c.run(RESIZE_SETTLE_MS);
+    expect(got).toEqual([104, 60]);
+  });
 });

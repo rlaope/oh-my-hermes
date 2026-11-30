@@ -74,7 +74,7 @@ import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, reve
 import { afterRemoteExit, isOn, isRemote, RTERM, SERVER } from "./rterm";
 import { getPeersHost } from "../peers/host";
 import { dropKept, isKept, keepSupported, type KeepRow } from "./kept";
-import { sizeSender, type SizeSender } from "../terminal/resizeHold";
+import { resizeHold, sizeSender, type SizeSender } from "../terminal/resizeHold";
 import { asRefusal, busyState, isConvId, refusalText, type MoveChecked, type MovedConv, type MoveOutcome, type MoveSent } from "./convMove";
 
 /** The Accounts CLI a session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
@@ -2097,7 +2097,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       // nothing was drawn by the program yet: no screen of its to redraw; a kept one's screen was drawn in the terminal
       // omher had before, so it is told its size again (one off and back when it is the same) and redraws here
       t.reflowed = !!keptSize;
-      if (!t.size.pending()) tellSize(t);
+      // at once, a size waiting to settle included (a fit while the start was on its way): a program that draws its
+      // first screen quickly draws it at the right size; only a resize drag still in progress holds it to its end
+      if (!(t.size.pending() && resizeHold.held())) {
+        t.size.cancel();
+        tellSize(t);
+      }
       if (!ofChat) patchRec(id, { status: "running", ...(remote && rec(id)?.remote?.state !== "connected" ? { remote: { state: "connecting" as const } } : {}) });
       if (!ofChat && learns(r.agent) && !rec(id)?.agentSession) findTermId(id, t, run, hostId, ID_ASK_FIRST_MS);
     } catch (e) {

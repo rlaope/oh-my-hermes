@@ -11,16 +11,23 @@ All notable changes will be documented here.
   down ends under the other two at full width. The drop shows on the card and, when the split is on screen, on the
   main split at real size; Escape or letting go elsewhere changes nothing, and a split out of view is rearranged
   without opening it. A pane's grip (and the header, the focused pane's grip) can be carried to the card the same
-  way, and a pane dragged by any of them onto the TERMINALS rows of its folder leaves the split: its row comes back
-  where the line shows, or at the end of the folder, and stays there after a restart. The tooltips say so. Resizing the sidebar no longer makes the
-  card flicker: its cells are laid out in the same frame as the card's new width (they were a frame behind on every
-  move), and a card held right where its cells gain room for the title beside the mark keeps one text layout instead
-  of swapping it on every move. A terminal's program now hears its new size once per drag of the sidebar's edge, the
-  side panel's edge, a divider between panes or the bottom panel's edge, when the drag ends, instead of every few
-  frames (a two-second drag told it 15 to 20 times, and a full-screen agent CLI cleared and repainted its screen each
-  time); the terminal still follows the drag on screen. A resize outside a drag (the window) is told once it has held
-  still for 150 ms instead of 32 ms. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts`
-  `moveToEdge`, `src/sessions/splitCard.ts` `cardText`, `src/terminal/resizeHold.ts`)
+  way, and a pane dragged by any of them onto the TERMINALS rows or the header of its folder leaves the split: its
+  row comes back where the line shows, or at the end of the folder, and stays there after a restart. The tooltips
+  say so. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`)
+
+- **omher: the split card no longer flickers while the sidebar is resized.** Its cells are laid out in the same frame
+  as the card's new width (they were a frame behind on every move), and a card held right where its cells gain room
+  for the title beside the mark keeps one text layout instead of swapping it on every move.
+  (`src/sessions/splitCard.ts` `cardText`, `src/sessions/SplitLayoutCard.tsx`)
+
+- **omher: a terminal's program hears its new size once per resize drag.** While the sidebar's edge, the side
+  panel's edge, a divider between panes or the bottom panel's edge is dragged, the terminal follows on screen and its
+  program is told the new size once, when the drag ends, instead of every few frames (a two-second drag told it 15
+  to 20 times, and a full-screen agent CLI cleared and repainted its screen each time). Until the drag ends the
+  program keeps its old size, so output it prints meanwhile that depends on the width (a progress bar, `ls` columns)
+  keeps the old width in the scrollback. A resize outside a drag (the window) is told once it has held still for
+  150 ms instead of 32 ms, and a terminal whose box changed while its program was starting tells it at once.
+  (`src/terminal/resizeHold.ts`, `src/sessions/sessions.ts`, `src/terminal/terms.ts`)
 
 - **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
   message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
