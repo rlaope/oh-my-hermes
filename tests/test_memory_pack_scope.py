@@ -32,6 +32,11 @@ OTHER_SESSION = "session-b"
 
 def approve(root: Path, summary: str, **capture: Any) -> dict[str, Any]:
     paths = resolve_paths(root / ".omh", root / ".hermes")
+    # The review cadence is explicit: capture runs at the frozen CAPTURED_AT, but the read path checks staleness
+    # against the real clock, so the default 90-day deadline from that date would drop every record from the
+    # pack once the real date passes it. The longest cadence a record can carry keeps these records current.
+    # A test about the default cadence passes stale_after_days=None.
+    capture.setdefault("stale_after_days", memory.MAX_RETENTION_DAYS)
     with patch.object(memory, "utc_now", return_value=CAPTURED_AT):
         candidate = memory.capture_project_memory_candidate(paths, summary, **capture)["candidate"]
         assert isinstance(candidate, dict)

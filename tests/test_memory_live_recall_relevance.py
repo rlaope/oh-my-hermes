@@ -462,7 +462,9 @@ class ToolRecallRelevanceTests(unittest.TestCase):
         return json.loads(omh_memory_handler({"action": "confirm", "record_id": record_id}, cwd=str(self.root), session_id=SESSION))
 
     def test_confirming_an_open_record_serves_it_once_more(self) -> None:
-        record = approve(self.root, "Which license should the SDK carry", unresolved=True)
+        # captured now, not at CAPTURED_AT: an open record's one-year ceiling counts from its capture, and the read
+        # path checks it against the real clock
+        record = approve(self.root, "Which license should the SDK carry", unresolved=True, captured_at=memory.utc_now())
         self.assertEqual(rendered_ids(hermes_turn(self.live, 1, "sdk license?")), [record["record_id"]])
         self.assertEqual(rendered_ids(hermes_turn(self.live, 2, "sdk license?")), [])
         self.assertEqual(self.confirm(record["record_id"])["status"], "confirmed")
@@ -471,7 +473,7 @@ class ToolRecallRelevanceTests(unittest.TestCase):
         self.assertEqual(rendered_ids(hermes_turn(self.live, 4, "sdk license?")), [])
 
     def test_a_record_shown_at_an_older_revision_is_withheld_on_unanswered_turns(self) -> None:
-        record = approve(self.root, "Which license should the SDK carry", unresolved=True)
+        record = approve(self.root, "Which license should the SDK carry", unresolved=True, captured_at=memory.utc_now())
         hermes_turn(self.live, 1, "sdk license?")
         self.assertEqual(self.confirm(record["record_id"])["status"], "confirmed")
         # Unanswered turns: the revised record is withheld, then held as withheld.
