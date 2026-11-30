@@ -1172,6 +1172,9 @@ export const zh: Record<Key, string> = {
   "set.addToList": "添加到列表",
   "set.inList": "已在列表",
   "ab.none": "没有找到 Hermes 配置档",
+  "ab.search": "搜索机器人",
+  "ab.noMatch": "没有与“{q}”匹配的机器人",
+  "ab.group": "{prefix} · {n} 个",
 
   // accounts, usage, update, sidebar, time units (i18n 0.2.5)
   "unit.s": "{n} 秒",

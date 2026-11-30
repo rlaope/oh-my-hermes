@@ -1175,6 +1175,9 @@ export const en = {
   "set.addToList": "Add to list",
   "set.inList": "In list",
   "ab.none": "No Hermes profiles found",
+  "ab.search": "Search bots",
+  "ab.noMatch": "No bot matches “{q}”",
+  "ab.group": "{prefix} · {n}",
 
   // accounts, usage, update, sidebar, time units (i18n 0.2.5)
   "unit.s": "{n}s",

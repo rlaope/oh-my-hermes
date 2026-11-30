@@ -2717,11 +2717,13 @@ const OPS = {
   // a bot whose main chat has no messages yet (first run)
   // termui: `n` extra local bots (bot01…), each with a short main chat, for the many-rows sidebar scroll test
   "mock.manyBots": (p) => {
-    const n = Math.max(0, Math.min(40, Number(p.n) || 0));
+    // `names`: these profile names instead of bot01..botNN (a real machine's scratch profiles: `h2h5-glm-omn`, ...)
+    const given = Array.isArray(p.names) ? p.names.filter((x) => typeof x === "string" && PROFILE_NAME.test(x)).slice(0, 40) : null;
+    const n = given ? given.length : Math.max(0, Math.min(40, Number(p.n) || 0));
     const names = [];
     for (let i = 1; i <= n; i++) {
-      const name = `bot${String(i).padStart(2, "0")}`;
-      bots[name] = { ...BOT_SEED[1], name, display_name: `Bot ${String(i).padStart(2, "0")}`, running: false };
+      const name = given ? given[i - 1] : `bot${String(i).padStart(2, "0")}`;
+      bots[name] = { ...BOT_SEED[1], name, display_name: given ? name : `Bot ${String(i).padStart(2, "0")}`, running: false };
       models[name] = { model: BOT_SEED[1].model, provider: BOT_SEED[1].provider, reasoning: "medium" };
       history[name] = [{ id: `seed-${name}-0`, role: "assistant", text: `Bot ${i} is ready.`, ts: now() - i * 60 }];
       names.push(name);

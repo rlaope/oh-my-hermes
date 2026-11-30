@@ -1172,6 +1172,9 @@ export const ko: Record<Key, string> = {
   "set.addToList": "목록에 추가",
   "set.inList": "목록에 있음",
   "ab.none": "Hermes 프로필이 없어요",
+  "ab.search": "봇 검색",
+  "ab.noMatch": "“{q}” 검색 결과가 없어요",
+  "ab.group": "{prefix} · {n}개",
 
   // accounts, usage, update, sidebar, time units (i18n 0.2.5)
   "unit.s": "{n}초",

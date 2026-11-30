@@ -1172,6 +1172,9 @@ export const ja: Record<Key, string> = {
   "set.addToList": "リストに追加",
   "set.inList": "リストにあり",
   "ab.none": "Hermes プロファイルが見つかりません",
+  "ab.search": "ボットを検索",
+  "ab.noMatch": "「{q}」に一致するボットはありません",
+  "ab.group": "{prefix} · {n}件",
 
   // accounts, usage, update, sidebar, time units (i18n 0.2.5)
   "unit.s": "{n}秒",

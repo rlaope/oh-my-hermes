@@ -55,7 +55,8 @@ test("fresh start: only the default bot; + lists the others; Add brings Friren i
   await page.getByRole("button", { name: "Add a bot" }).click();
   const pop = page.getByTestId("addbot");
   await expect(pop.locator(".ab-h")).toHaveText("Add a bot");
-  await expect(pop.locator(".ab-row")).toHaveCount(3);
+  // kami and friren; OMH's own runtime profile (omh-tui) is never offered
+  await expect(pop.locator(".ab-row")).toHaveCount(2);
   await expect(page.getByTestId("addbot-default")).toHaveCount(0);
   await expect(page.getByTestId("addbot-friren")).toContainText("Friren");
   await expect(page.getByTestId("addbot-friren")).toContainText("Sonnet 5.5");

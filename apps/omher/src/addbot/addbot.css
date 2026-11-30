@@ -6,10 +6,71 @@
   letter-spacing: 0.07em;
   padding: 4px 6px 0;
 }
+/* the popover never runs past the window (fit.ts sets its max-height): the list scrolls inside it, and New bot and
+   SSH stay pinned below the list */
+.ui-pop.ab-pop {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.ab-in {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  flex: 1 1 auto;
+}
+.ab-in-scroll {
+  overflow-y: auto;
+}
 .ab-list {
   display: flex;
   flex-direction: column;
   gap: 1px;
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.ab-foot {
+  flex: none;
+}
+.ab-search {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  margin: 6px 2px 4px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: 1px solid var(--line);
+  background: var(--raise);
+  color: var(--quiet);
+  flex: none;
+}
+.ab-search input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 12px;
+}
+.ab-grow {
+  width: 100%;
+  min-height: 30px;
+  text-align: left;
+  color: var(--ink);
+}
+.ab-gic {
+  width: 22px;
+  display: grid;
+  place-items: center;
+  color: var(--muted);
+  flex: none;
+}
+.ab-nested {
+  padding-left: 18px;
 }
 .ab-empty {
   display: flex;
@@ -94,7 +155,6 @@
 }
 .ab-ssh .ssh-ic {
   flex: none;
-  width: 22px;
   color: var(--muted);
 }
 .ab-ssh .ab-s {
