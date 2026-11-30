@@ -35,6 +35,7 @@ provides_tools:
   - omh_status
   - omh_team
   - omh_todo
+  - omh_ui
 provides_hooks:
   - on_session_end
   - on_session_start

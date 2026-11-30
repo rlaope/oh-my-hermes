@@ -265,6 +265,7 @@ def register(ctx: _PluginContext) -> None:
     from .tools.status_tool import OMH_STATUS_SCHEMA, omh_status_handler
     from .tools.team_tool import OMH_TEAM_SCHEMA, omh_team_handler
     from .tools.todo_tool import OMH_TODO_SCHEMA, omh_todo_handler
+    from .tools.ui_tool import OMH_UI_SCHEMA, omh_ui_handler
 
     _ = ctx.register_tool(
         "omh_agent_board",
@@ -485,6 +486,13 @@ def register(ctx: _PluginContext) -> None:
         OMH_TODO_SCHEMA,
         omh_todo_handler,
         description=OMH_TODO_SCHEMA["description"],
+    )
+    _ = ctx.register_tool(
+        "omh_ui",
+        _TOOLSET,
+        OMH_UI_SCHEMA,
+        omh_ui_handler,
+        description=OMH_UI_SCHEMA["description"],
     )
     _ = ctx.register_hook("on_session_end", on_session_end)
     _ = ctx.register_hook("pre_llm_call", pre_llm_call)

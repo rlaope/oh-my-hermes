@@ -327,6 +327,14 @@ the current conversation. The pager does not open links, read a remote backend,
 send prompts, or change runs. The terminal renders a static A2UI v1 Basic Catalog
 subset (`Card`, `Column`, `Text`, `Divider`) with inert Markdown fallback.
 
+The model's `omh_ui` tool shows a read-only panel under its call row, drawn from
+the call's own `tool.start` arguments: `Card`, `Column`, `Row`, `List`,
+`Divider` and `Text` from the same Basic Catalog. The panel has no buttons,
+inputs, actions or data binding; asking the person stays with `clarify`. `Text`
+is Markdown with link targets dropped. A tree the handler refuses (unknown
+component, missing child, a cycle, over 64 records or 8 levels) draws nothing
+beyond the call's `✗` row, and the model gets the reason back.
+
 Two keys in the agent list, and in the tree on the highlighted node's
 child, act on that agent, and only on the person's keypress: `x` interrupts it
 (`subagent.interrupt`) once a second `x` confirms, and `s` steers it
