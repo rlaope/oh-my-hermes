@@ -1909,5 +1909,50 @@ class VerifyAttributionAndRepairLeftoversTests(unittest.TestCase):
         self.assertNotIn("Commit only your own SCOPE paths", check)
 
 
+class RecordReplaceOnWindowsTests(unittest.TestCase):
+    """Windows denies `os.replace` while another settle or ready has the run record open (WinError 5/32). The record's
+    write takes the store's one jittered backoff, as the delivery ledger and `local_store` do; without it two runs of
+    one conversation settling at once on Windows answered `dag_store_unavailable` (test_dag_fast_path's overlapping
+    settles, seen on the Windows CI lane)."""
+
+    def test_the_record_replace_goes_through_the_windows_backoff(self) -> None:
+        import tempfile
+        from omh.plugin_bundle.omh import awareness_delivery
+        calls: list[object] = []
+
+        def recording(operation):
+            calls.append(operation)
+            operation()
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(dag_run, "_with_windows_retry", side_effect=recording):
+            path = Path(tmp) / "run.json"
+            dag_run.write_run(path, {"run": "r1"})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"run": "r1"})
+        self.assertEqual(len(calls), 1)
+        self.assertIs(dag_run._with_windows_retry, awareness_delivery._with_windows_retry)
+
+    def test_a_denied_replace_is_retried_on_windows_and_the_record_lands(self) -> None:
+        import tempfile
+        real = os.replace
+        denied = [2]
+
+        def flaky(src, dst):
+            if denied[0]:
+                denied[0] -= 1
+                raise PermissionError(5, "Access is denied")
+            return real(src, dst)
+
+        from omh.plugin_bundle.omh import awareness_delivery
+        # os.name is read by the backoff only (patching the module-wide os.name would break pathlib here)
+        with tempfile.TemporaryDirectory() as tmp, patch.object(dag_run.os, "replace", flaky), \
+                patch.object(awareness_delivery, "os", type("NtOs", (), {"name": "nt"})), \
+                patch.object(awareness_delivery.time, "sleep"):
+            path = Path(tmp) / "run.json"
+            dag_run.write_run(path, {"run": "r2"})
+            self.assertEqual(json.loads(path.read_text(encoding="utf-8")), {"run": "r2"})
+            self.assertEqual([p.name for p in Path(tmp).iterdir()], ["run.json"])  # no temporary left behind
+        self.assertEqual(denied[0], 0)
+
+
 if __name__ == "__main__":
     unittest.main()
