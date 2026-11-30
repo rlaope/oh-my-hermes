@@ -484,6 +484,20 @@ All notable changes will be documented here.
   `.omh` or `$OMH_HOME` (`cd ~/.omh && rm -rf */*`, `find ~/.omh -name '*' -delete`). (#3271 by @probepark;
   `src/plugin_bundle/omh/pr_delivery_gate.py`)
 
+- **omher: a bot's backup model, set from Settings and named when Hermes switches.** Hermes can go on with another
+  model when a bot's own cannot respond (rate limits, outages, failed sign-ins), but omher neither showed nor set that
+  list. A bot's page now has Backup model under its model: the list in Hermes' order, Remove on each, and Add backup
+  model, which picks from the models the chat's model picker lists for that bot, leaving out any the bridge would
+  refuse (an id any YAML reader could take for a number, a date or a yes/no), also under another name Hermes reads as
+  the same provider (`openai` is `openrouter`). A change runs Hermes' own
+  `hermes -p <bot> config set fallback_providers <list>` and shows the list read back from the bot's config; it
+  applies from the next turn. Only each entry's provider and model are read out, and a list written by hand in Hermes'
+  config (an endpoint or key of its own, the legacy `fallback_model`) is shown read-only and never rewritten; a list
+  changed elsewhere since the page read it is not written over, and the page shows it as it is now. Each time Hermes
+  switches a turn to a backup model, the chat keeps a quiet row there with Hermes' own sentence (a walk down the list
+  leaves one per step), until a reload. A bot on another computer and remote-only mode are set where the bot runs.
+  (`docs/OMHER-BOUNDARY.md` rule 71; `apps/omher/src/settings/BackupModel.tsx`)
+
 - **omher: speak to a bot, and hear its answer.** A microphone in the composer of a bot's main chat and its threads
   records in omher's own window; the bot's own Hermes turns the recording into text, which lands in the draft at the
   caret and is never sent by omher. A recording stops by itself after 3 minutes. An answer's new speaker button, beside
@@ -689,6 +703,14 @@ All notable changes will be documented here.
   the open lands; a thread already open is not opened again. When the open fails the message is not sent, the card says
   the thread could not be opened and to press again, and the button stays; pressing several times sends once. Closes
   #3280. (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/ThreadNotes.tsx`, `apps/omher/src/i18n/*.ts`)
+- **omher: threads the bot asks for open again.** The bot's ```omher-thread``` blocks opened no thread in the main
+  chat. Hermes ends a turn it streamed to omher with an empty final text (the stream already carried the answer), and
+  the bridge read blocks only from that final text. It now reads them from every answer of the turn as it streams:
+  the answer before a tool call, the one a mid-turn message continued, and the last one. Each answer is acted on once,
+  at most three threads per turn, and a route block still only asks when the turn opened no thread. A thread that
+  could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
+  a log line only. The threads note tells the bot to end its turn right after writing the blocks.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
 
 ## 5.0.1 - 2026-11-26
 

@@ -9,6 +9,7 @@ the default project pack carried every session's thread records.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -25,13 +26,20 @@ from project_identity_fixture import PROJECT_IDENTITY, memory_paths as resolve_p
 from omh.workflows import memory
 from omh.workflows.memory import build_handoff_context_pack
 
-CAPTURED_AT = "2026-09-01T00:00:00Z"
+# Captured ten days before the real clock: the pack builder judges records against the real time, and a fixed
+# date ages past the 90-day review cadence (it did on 2026-11-30, failing every pack test).
+CAPTURED_AT = (datetime.now(timezone.utc) - timedelta(days=10)).strftime("%Y-%m-%dT%H:%M:%SZ")
 SESSION = "session-a"
 OTHER_SESSION = "session-b"
 
 
 def approve(root: Path, summary: str, **capture: Any) -> dict[str, Any]:
     paths = resolve_paths(root / ".omh", root / ".hermes")
+    # The review cadence is explicit: capture runs at the frozen CAPTURED_AT, but the read path checks staleness
+    # against the real clock, so the default 90-day deadline from that date would drop every record from the
+    # pack once the real date passes it. The longest cadence a record can carry keeps these records current.
+    # A test about the default cadence passes stale_after_days=None.
+    capture.setdefault("stale_after_days", memory.MAX_RETENTION_DAYS)
     with patch.object(memory, "utc_now", return_value=CAPTURED_AT):
         candidate = memory.capture_project_memory_candidate(paths, summary, **capture)["candidate"]
         assert isinstance(candidate, dict)

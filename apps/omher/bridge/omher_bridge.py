@@ -3476,7 +3476,7 @@ def _windows_kill_tree(pid: int) -> None:
 
 def _stop_run(proc, windows: bool | None = None, tree_killer=None) -> None:
     """End a run the bridge started past its time (rule 41's `hermes mcp`, rule 43's `omh` read, rule 44's `hermes profile create`, rule 52's
-    computer-use commands): on POSIX its whole
+    computer-use commands, rule 71's `hermes config set`): on POSIX its whole
     process group (it was started in a session of its own, so this reaches nothing else), on Windows its whole process tree
     (rule 49; the child is a launcher such as hermes.cmd) and then the child itself. `windows` and `tree_killer` are for tests.
     The wait after is bounded, so the run's bot is never left busy."""
@@ -3503,9 +3503,9 @@ def run_hermes_profile_create(hermes: str, name: str, home: Path, timeout: float
 
 def _run_hermes_argv(argv: list[str], home: Path, timeout: float) -> tuple[int | None, str]:
     """Run one pinned Hermes argv and return (exit code, its output); the code is None for a run stopped at *timeout*
-    (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create and
-    run_hermes_computer call it, each with its own checked argv (mcp_argv, profile_create_argv, computer_argv). No
-    shell, nothing on stdin (so Hermes asks nothing:
+    (`_stop_run`), whose output so far is still returned. Only run_hermes_mcp, run_hermes_profile_create,
+    run_hermes_computer and run_hermes_fallback call it, each with its own checked argv (mcp_argv, profile_create_argv,
+    computer_argv, fallback_argv). No shell, nothing on stdin (so Hermes asks nothing:
     a value it needs is refused in its own words), the Hermes root as HERMES_HOME, none of the gateway's own markers
     and no TUI gateway address (so Hermes acts here, not through a gateway the address names), and UTF-8 output on
     every system. The output goes to a temporary file, not a pipe, so a helper Hermes left running (a browser it
@@ -3866,6 +3866,171 @@ def computer_switch(described) -> str:
         if isinstance(row, dict) and row.get("name") == COMPUTER_TOOLSET and isinstance(row.get("enabled"), bool):
             return "on" if row["enabled"] else "off"
     return "unknown"
+
+
+# ---------------------------------------------------------------- a bot's backup model (BOUNDARY rule 71)
+# Hermes' own fallback chain, `fallback_providers` in the profile's config.yaml, read from that file as Hermes'
+# `get_fallback_chain` (hermes_cli/fallback_config.py) reads it, of which only each entry's provider and model leave
+# the bridge; written only through Hermes' own `hermes -p <bot> config set fallback_providers <list>` on a press. The
+# list goes as a YAML flow literal of plain scalars (`[{provider: x, model: y}]`), which Hermes' `config set` parses
+# with its YAML loader: on Windows `hermes` can be the `hermes.cmd` shim, whose arguments cmd.exe reads, and cmd.exe
+# does not take the `\"` that `subprocess` writes for a double quote inside an argument, so the literal holds no quote.
+FALLBACK_KEY = "fallback_providers"
+FALLBACK_MAX = 4            # backup models a bot gets from omher
+FALLBACK_SHOWN = 16         # entries of a chain written elsewhere that the page lists
+FALLBACK_TIMEOUT = 60.0     # seconds `hermes config set` may take
+PROVIDER_IDS_MAX = 256      # providers whose id models.options keeps (emptied when full)
+# a provider or a model id: letters, digits and `. _ : / @ -`, a letter or digit at both ends, so it never reads as an
+# option, a YAML indicator or a cmd.exe metacharacter
+FALLBACK_VALUE = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9._:/@-]{0,126}[A-Za-z0-9])?")
+# A FALLBACK_VALUE that some YAML 1.1 or 1.2 loader reads as a plain scalar other than text, whichever loader it is:
+# the interpreter running the bridge can import another one than the `hermes` that parses the value (ruamel in YAML
+# 1.1 mode reads `1e3` as a float, PyYAML as text). Bool and null words in any case; an integer or float in any
+# notation (underscores, a dot, an exponent with or without one, hex, octal, binary, sexagesimal, `.inf`, `.nan`);
+# a date or a timestamp. Checked by form, before the read-back through the loader the bridge has.
+FALLBACK_WORDS = frozenset({"y", "n", "yes", "no", "on", "off", "true", "false", "null"})
+FALLBACK_NOT_TEXT = re.compile(
+    r"[-+]?(?:"
+    r"[0-9][0-9_]*(?::[0-9_]+)*(?:\.[0-9_]*)?(?:e[-+]?[0-9_]+)?"  # decimal, leading-zero octal, sexagesimal, floats
+    r"|\.[0-9][0-9_]*(?:e[-+]?[0-9_]+)?"                          # a float without its integer part
+    r"|0x[0-9a-f_]+|0o[0-7_]+|0b[01_]+"                           # hex, octal, binary
+    r"|\.(?:inf|nan)"                                             # infinity and not-a-number
+    r")"
+    r"|[0-9]{4}-[0-9]{1,2}-[0-9]{1,2}(?:t[0-9]{1,2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]*)?(?:z|[-+][0-9]{1,2}(?::[0-9]{2})?)?)?",
+    re.IGNORECASE)
+
+
+def fallback_text(value: str) -> bool:
+    """Whether *value*, a FALLBACK_VALUE, reads as that text in every YAML loader (FALLBACK_WORDS, FALLBACK_NOT_TEXT)."""
+    return value.lower() not in FALLBACK_WORDS and not FALLBACK_NOT_TEXT.fullmatch(value)
+
+
+def fallback_provider_id(provider: str) -> str:
+    """*provider* as Hermes' fallback chain compares it (`_entry_identity`): through Hermes' own `normalize_provider`,
+    so an alias is its canonical id (`opencode-zen` is `opencode`); lowercased, as Hermes' own guard falls back, where
+    that module does not import (absent, or broken while it loads) or the call fails (it scans the profiles' provider
+    overlays, which can raise anything)."""
+    return provider_lookup(provider)[0]
+
+
+def provider_lookup(provider: str) -> tuple[str, bool]:
+    """fallback_provider_id's id for *provider*, and whether Hermes' `normalize_provider` gave it (False for the
+    lowercase fallback): only an id Hermes gave may be kept, since the next call can answer otherwise."""
+    try:
+        from hermes_cli.providers import normalize_provider
+    except Exception:  # noqa: BLE001 - absent from this interpreter's path, or raising its own error as it loads
+        return provider.strip().lower(), False
+    try:
+        return normalize_provider(provider), True
+    except Exception:  # noqa: BLE001 - Hermes' overlay scan reads profiles and plugins and raises its own errors
+        return provider.strip().lower(), False
+
+
+def fallback_literal(chain: list[dict]) -> str:
+    """The value `config set` gets for *chain*: a YAML flow list of `{provider: <id>, model: <id>}`, no quote in it."""
+    return "[" + ", ".join(f"{{provider: {e['provider']}, model: {e['model']}}}" for e in chain) + "]"
+
+
+def fallback_check(chain) -> list[dict]:
+    """*chain* as the page sent it, checked: a list of at most FALLBACK_MAX entries of exactly a provider and a model,
+    each a FALLBACK_VALUE that no YAML loader reads as anything but text (fallback_text: never `1.0`, `1e3`, `true`,
+    `null`, `12:30`, `2024-01-01`) and that the loader the bridge has reads back as that same text, no entry twice.
+    Returns fresh two-key dicts; raises ValueError."""
+    import warnings
+    if not isinstance(chain, list) or len(chain) > FALLBACK_MAX:
+        raise ValueError(f"a backup chain is a list of at most {FALLBACK_MAX} models")
+    out, seen = [], set()
+    for e in chain:
+        if not isinstance(e, dict) or set(e) != {"provider", "model"}:
+            raise ValueError("each backup model is a provider and a model, nothing else")
+        for k in ("provider", "model"):
+            if not isinstance(e[k], str) or not FALLBACK_VALUE.fullmatch(e[k]):
+                raise ValueError(f"not a {k} id omher sets: {str(e[k])[:80]!r}")
+            if not fallback_text(e[k]):
+                raise ValueError(f"{e[k]} would not read as text in Hermes' config")
+        route = (fallback_provider_id(e["provider"]), e["model"].lower())
+        if route in seen:
+            raise ValueError(f"{e['provider']} · {e['model']} is listed twice")
+        seen.add(route)
+        out.append({"provider": e["provider"], "model": e["model"]})
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # ruamel warns about YAML 1.1 floats such as `1e3`
+        try:
+            parsed = _yaml_safe_load(fallback_literal(out))
+        except Exception:  # noqa: BLE001 - ruamel and PyYAML raise their own error classes
+            parsed = None
+    if parsed != out:
+        bad = next((e for i, e in enumerate(out) if not isinstance(parsed, list) or i >= len(parsed) or parsed[i] != e), out[0])
+        raise ValueError(f"{bad['provider']} · {bad['model']} would not read back as text in Hermes' config")
+    return out
+
+
+def fallback_argv(hermes: str, bot: str, chain) -> list[str]:
+    """`hermes -p <bot> config set fallback_providers <literal>` as a fixed argv. The profile is checked here and is one
+    argv element, the chain through fallback_check; the key is the bridge's own constant. `-p` always: without it
+    Hermes follows its sticky `active_profile` file."""
+    if not isinstance(bot, str) or not PROFILE_ID.fullmatch(bot):
+        raise ValueError(f"not a profile id: {bot!r}")
+    return [hermes, "-p", bot, "config", "set", FALLBACK_KEY, fallback_literal(fallback_check(chain))]
+
+
+def run_hermes_fallback(hermes: str, bot: str, chain: list[dict], home: Path, timeout: float) -> tuple[int | None, str]:
+    """Rule 71: one `hermes -p <bot> config set fallback_providers <list>` (fallback_argv) through `_run_hermes_argv`."""
+    return _run_hermes_argv(fallback_argv(hermes, bot, chain), home, timeout)
+
+
+def fallback_chain(profile_dir: Path) -> dict:
+    """The bot's backup models in Hermes' order (`get_fallback_chain`: `fallback_providers`, then the legacy
+    `fallback_model`; an entry without both a provider and a model is skipped, a route listed again is dropped), each
+    as `{provider, model}` and nothing else. An entry with any other field (`base_url`, `api_mode`, `api_key`, `key_env`
+    and the rest) or a value omher could not write back is `{provider, model, custom: true}`: no other field of it ever
+    leaves the bridge. `editable` is false when the chain holds such an entry, comes from `fallback_model`, holds what
+    Hermes skips or is longer than the page lists, since rewriting the list would drop that. The file is parsed by the
+    loader `_load_yaml` uses, but read fresh, so a config that does not parse raises instead of reading as no chain."""
+    path = profile_dir / "config.yaml"
+    cfg = _yaml_safe_load(path.read_text(encoding="utf-8")) if path.is_file() else {}
+    if cfg is None:
+        cfg = {}
+    if not isinstance(cfg, dict):
+        raise ValueError("config.yaml is not a mapping")
+    chain: list[dict] = []
+    editable, seen = True, set()
+    for key in (FALLBACK_KEY, "fallback_model"):
+        raw = cfg.get(key)
+        if raw is None or raw == [] or raw == {}:
+            continue
+        if key != FALLBACK_KEY:
+            editable = False  # the legacy key: omher writes only fallback_providers
+        entries = [raw] if isinstance(raw, dict) else raw if isinstance(raw, list) else None
+        if entries is None:
+            editable = False
+            continue
+        for e in entries:
+            provider = str(e.get("provider") or "").strip() if isinstance(e, dict) else ""
+            model = str(e.get("model") or "").strip() if isinstance(e, dict) else ""
+            if not provider or not model:
+                editable = False
+                continue
+            route = (fallback_provider_id(provider), model.lower(), str(e.get("base_url") or "").strip().rstrip("/").lower())
+            if route in seen:
+                editable = False
+                continue
+            seen.add(route)
+            if len(chain) == FALLBACK_SHOWN:
+                editable = False
+                continue
+            row = {"provider": _platform_text(provider, 128), "model": _platform_text(model, 128)}
+            if set(e) != {"provider", "model"} or not all(
+                    isinstance(e[k], str) and FALLBACK_VALUE.fullmatch(e[k]) for k in ("provider", "model")):
+                row["custom"] = True
+                editable = False
+            chain.append(row)
+    if editable:
+        try:  # a chain omher could not send back as it reads (more than FALLBACK_MAX, a value YAML reads as no text)
+            fallback_check(chain)
+        except ValueError:
+            editable = False
+    return {"chain": chain, "editable": editable}
 
 
 # ---------------------------------------------------------------- voice (BOUNDARY rule 54)
@@ -8313,6 +8478,9 @@ PEER_REFUSED = {
     "voice.info": "Voice works with bots on this computer only; {label}'s bots run on another one.",
     "voice.transcribe": "Voice works with bots on this computer only; {label}'s bots run on another one.",
     "voice.speak": "Voice works with bots on this computer only; {label}'s bots run on another one.",
+    # rule 71: a bot's backup model is in its own config, set on the computer it runs on
+    "fallback.get": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
+    "fallback.set": "A bot's backup model is set on the computer it runs on; {label}'s bots run on another one.",
 }
 
 
@@ -8577,13 +8745,14 @@ def thread_name(title: str) -> str:
 THREAD_HINT_HEAD = "[omher] Open threads:"
 # Both rules show the block written on one line (fence, JSON, fence), the shape the model then copies. Shown inline
 # without saying so, it often put the JSON on the opening fence line and closed the fence on the next line;
-# split_blocks accepts that shape as well. Sizes: SPLIT 284 + ROUTE 174 characters; the note with no open thread
-# is 312, with one open thread at most ~640; past that thread_hint shortens last lines and drops the oldest rows to
-# stay under THREAD_HINT_MAX.
+# split_blocks accepts that shape as well. The rule also says to end the turn right after the blocks: work done in
+# main after them is work the thread should have done (the bridge acts on blocks in any answer of the turn).
+# Sizes: SPLIT 321 + ROUTE 174 characters; the note with no open thread is 349, with one open thread at most ~670;
+# past that thread_hint shortens last lines and drops the oldest rows to stay under THREAD_HINT_MAX.
 THREAD_HINT_SPLIT = ("If this request has several independent parts or is long work, reply with one fenced block per "
                      "part, written on one line as ```omher-thread {\"title\": \"...\", \"task\": \"...\"}``` "
-                     "(max 3), and a one-line note; omher opens a thread for each. Answer simple questions "
-                     "directly, with no block.")
+                     "(max 3) and a one-line note, then end your turn with no tool call; omher opens a thread for "
+                     "each. Answer simple questions directly, with no block.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
 THREAD_HINT_MAX = 900  # characters of the whole note
@@ -8968,6 +9137,16 @@ class Conn:
         self.threads: dict[str, dict] = {}  # threads `thread.list` found (stored id -> row): what `thread.open` takes
         self.threads_shown = False  # an app that shows threads read them: main-chat turns carry the threads note
         self.split_done: set[str] = set()  # answers whose thread blocks were acted on (never twice)
+        # the main-chat turn's blocks, read from every answer of the turn, not only its final text (`_split_answer`):
+        # the answer being streamed, the stream offsets already read (a replayed frame is read once), the blocks acted
+        # on this turn (SPLIT_MAX per turn; the same block in two answers opens one thread), the turn's first route
+        # (sent at the turn's end, only when the turn opened no thread), the turn's tag and its answers so far
+        self.split_said = ""
+        self.split_marks: dict[tuple[str, int], int] = {}
+        self.split_keys: set[str] = set()
+        self.split_route: tuple[str, dict] | None = None
+        self.split_tag = ""
+        self.split_n = 0
         self.lost_turns: dict[str, int] = {}  # main-chat turns Hermes lost in a restart (pending_turns): id -> generation
         self.queued_seen: dict[str, float] = {}  # queued main-chat admission id -> when this bridge first saw it
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
@@ -9077,6 +9256,7 @@ class Bridge:
             "computer.grant": self.op_computer_grant,
             "voice.info": self.op_voice_info, "voice.transcribe": self.op_voice_transcribe,
             "voice.speak": self.op_voice_speak,
+            "fallback.get": self.op_fallback_get, "fallback.set": self.op_fallback_set,
             "bots.restart": self.op_bots_restart, "bots.restart_scope": self.op_bots_restart_scope,
             "peers.probe": self.op_peers_probe, "peers.attach": self.op_peers_attach, "peers.detach": self.op_peers_detach,
         }
@@ -9086,6 +9266,8 @@ class Bridge:
         self._restarting: set[str] = set()      # bots whose restart command runs now
         self._apps_busy: set[str] = set()       # bots whose `hermes mcp` run (rule 41) runs now
         self._computer_busy = False             # a computer-use command (rule 52) runs now
+        self._fallback_busy: set[str] = set()   # bots whose `hermes config set fallback_providers` (rule 71) runs now
+        self._provider_ids: dict[str, str] = {}  # models.options: provider slug -> fallback_provider_id, clipped
         self._creating = False                  # a `hermes profile create` (rule 44) runs now
         self._refused: dict[str, float] = {}     # bot -> when Hermes last refused its restart (live work)
         self._reattaching: set[str] = set()     # bots that omher's own restart attaches again (`_reattach`)
@@ -9443,6 +9625,8 @@ class Bridge:
     async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None) -> None:
         t = chat or conn
         t.in_turn = False
+        if chat is None:
+            conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
@@ -9469,6 +9653,8 @@ class Bridge:
                     while len(t.woken) > BOT_ACKED_MAX:
                         t.woken.pop(next(iter(t.woken)))
                 await self._wake_notice(conn, chat, params, p)
+                if chat is None:  # a new turn (also after a dropped one that never ended): its own blocks only
+                    conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
             await self._begin_turn(conn, chat)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
@@ -9484,7 +9670,8 @@ class Bridge:
         elif typ == "status.update":
             text = p.get("text")
             if isinstance(text, str) and text.strip():
-                await out("status", text=text.strip())
+                # Hermes' own `fallback` kind: it switched this turn to the bot's backup model (rule 71)
+                await out("status", text=text.strip(), **({"fallback": True} if p.get("kind") == "fallback" else {}))
         elif typ in ("thinking.delta", "reasoning.delta"):
             now = self.clock()
             if now - t.last_thinking >= THINKING_MIN_GAP:
@@ -9492,6 +9679,8 @@ class Bridge:
                 await out("thinking")
         elif typ == "tool.start":
             await self._begin_turn(conn, chat)
+            if chat is None:
+                self._split_flush(conn)  # the answer before a tool call is an answer of the turn too
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
             context = p.get("context") if isinstance(p.get("context"), str) else ""
@@ -9567,6 +9756,16 @@ class Bridge:
         elif typ in ("message.delta", "message.interim"):
             text = p.get("text")
             interim = typ == "message.interim"
+            if interim and chat is None:
+                # an answer Hermes hands over whole mid-turn (already_streamed: its deltas came before) closes the
+                # answer streamed so far for the thread blocks (rule 39), as on main
+                self._split_flush(conn)
+                if isinstance(text, str) and not p.get("already_streamed"):
+                    conn.split_said = text
+                    self._split_flush(conn)
+            if text is None and not interim and chat is None:
+                self._split_flush(conn)  # Hermes' segment boundary: the answer so far is closed
+                return
             if not isinstance(text, str) or not (text.strip() if interim else text):
                 return
             # Newer Hermes identifies the stream segment a commentary event seals. Older versions
@@ -9579,19 +9778,29 @@ class Bridge:
                 await out("progress", id=segment_id or f"progress-{uuid.uuid4().hex}", text=text,
                           already_streamed=p.get("already_streamed") is True)
             else:
+                if chat is None:
+                    self._split_take(conn, p, text)
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
+            # Hermes' canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream
+            # was the delivery): the final answer is then the one streamed since the last boundary
             raw = p.get("text")
             text = raw if isinstance(raw, str) else ""
             turn = p.get("persisted_turn") if isinstance(p.get("persisted_turn"), dict) else {}
             mid = turn.get("final_assistant_row_id") or p.get("admission_id") or uuid.uuid4().hex
             status = p.get("status")
-            creates, route = [], None
-            if chat is None and status not in ("interrupted", "error") and "omher-thread" in text:
-                creates, route, text = split_blocks(text)
-                if route and creates:
-                    route = None  # a turn that opens threads does not also move the message
-            elif chat is not None and chat.kind == "thread" and text.strip():
+            if chat is None:
+                said = raw if isinstance(raw, str) else conn.split_said
+                conn.split_said = ""
+                if status not in ("interrupted", "error") and "omher-thread" in said:
+                    creates, route, shown = split_blocks(said)
+                    if isinstance(raw, str):
+                        text = shown
+                    self._split_answer(conn, str(mid), creates, route)
+                if status not in ("interrupted", "error") and conn.split_route and not conn.split_keys:
+                    rid, route = conn.split_route  # a turn that opens threads does not also move the message
+                    self._spawn(self._split_effects(conn, rid, [], route))
+            elif chat.kind == "thread" and text.strip():
                 chat.last = [ln for ln in text.strip().splitlines() if ln.strip()][-1]
                 chat.last_at = time.time()
             settles_progress = (status not in ("interrupted", "error") and
@@ -9602,9 +9811,6 @@ class Bridge:
                 watch = await self._watch_tag(conn, turn) if chat is None else None
                 await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
                           **({"settles_progress": True} if settles_progress else {}))
-            if (creates or route) and str(mid) not in conn.split_done:
-                conn.split_done.add(str(mid))
-                self._spawn(self._split_effects(conn, str(mid), creates, route))
             if status == "interrupted":
                 await self._end_turn(conn, "interrupted", chat=chat)
             elif status == "error":
@@ -10702,11 +10908,53 @@ class Bridge:
         r = conn.threads.get(tid)
         return thread_name(r.get("title") or "") if r is not None else None
 
+    def _split_take(self, conn: Conn, p: dict, text: str) -> None:
+        """One streamed piece of the main chat's answer, kept for its blocks. A frame Hermes sends again (a reconnect
+        replay with the same ``turn_id``/``segment`` and an ``offset`` already read) is read once."""
+        tid, seg, off = p.get("turn_id"), p.get("segment"), p.get("offset")
+        if isinstance(tid, str) and type(seg) is int and type(off) is int:
+            end = conn.split_marks.get((tid, seg), 0)
+            if off < end:
+                return
+            conn.split_marks[(tid, seg)] = off + len(text.encode("utf-16-le", errors="surrogatepass")) // 2
+            while len(conn.split_marks) > 64:
+                conn.split_marks.pop(next(iter(conn.split_marks)))
+        conn.split_said += text
+
+    def _split_flush(self, conn: Conn) -> None:
+        """The answer streamed so far ended (a tool call, Hermes' segment boundary, an interim answer): its blocks."""
+        said, conn.split_said = conn.split_said, ""
+        if "omher-thread" in said:
+            conn.split_tag = conn.split_tag or uuid.uuid4().hex[:12]
+            conn.split_n += 1
+            creates, route, _ = split_blocks(said)
+            self._split_answer(conn, f"turn-{conn.split_tag}-{conn.split_n}", creates, route)
+
+    def _split_answer(self, conn: Conn, aid: str, creates: list[dict], route: dict | None) -> None:
+        """One answer's blocks, once per answer id. Threads open at once, at most SPLIT_MAX per turn, a block the
+        turn already acted on (the final text repeating a streamed answer) never again. A route waits for the turn's
+        end and goes only when the turn opened no thread; the turn's first route counts."""
+        if aid in conn.split_done:
+            return
+        conn.split_done.add(aid)
+        fresh = []
+        for block in creates:
+            key = json.dumps(block, sort_keys=True, ensure_ascii=False)
+            if key not in conn.split_keys and len(conn.split_keys) < SPLIT_MAX:
+                conn.split_keys.add(key)
+                fresh.append(block)
+        if route and not creates and conn.split_route is None:
+            conn.split_route = (aid, route)
+        if fresh:
+            self._spawn(self._split_effects(conn, aid, fresh, None))
+
     async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None) -> None:
         """What a main-chat answer's blocks do. Each ``omher-thread`` block: a thread made for it, its task sent
         there, and one `thread.split` event (the app's link line). A route block to an open thread: one
         `thread.route` event (the app's "Send this to …?" card); nothing is sent until the person presses Send there.
-        A route never creates a thread; one to an id that is not an open thread is ignored."""
+        A route never creates a thread; one to an id that is not an open thread is ignored. A thread that could not
+        be made, or whose task could not be sent, is told to the person: one `thread.split_failed` event (the main
+        chat's error line) with the block's title, the step that failed and Hermes' reason."""
         if route is not None:
             title = self._thread_title(conn, route["thread"])
             if title is not None:
@@ -10714,13 +10962,18 @@ class Bridge:
             return
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
         for n, block in enumerate(creates):
+            stage, tid = "create", ""
             try:
                 made = await self.op_thread_create({"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}"})
                 tid = made["thread"]
                 await self.emit("thread.split", conn.name, thread=tid, title=made["title"] or block["title"], message=mid)
+                stage = "send"
                 await self.op_chat_send({"bot": conn.name, "session": tid, "text": block["task"]})
-            except Exception:
+            except Exception as e:
                 log.exception("opening a thread from the bot's answer failed")
+                await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage=stage,
+                                error=mask_secrets(_one_line(str(e) or type(e).__name__, 200)),
+                                **({"thread": tid} if tid else {}))
 
     async def op_thread_remove(self, p) -> dict:
         """Take a thread out of the bot's list: interrupt it when it runs, withdraw the asks it holds, then archive it
@@ -10763,6 +11016,22 @@ class Bridge:
             models = [m if isinstance(m, str) else str(m.get("id") or m.get("name") or "") for m in pr.get("models") or []]
             providers.append({"slug": str(pr.get("slug") or ""), "name": str(pr.get("name") or pr.get("slug") or ""),
                               "models": [m for m in models if m]})
+        # each provider as a bot's backup chain compares it (rule 71), so the backup picker offers no alias of a model
+        # already listed or of the bot's own; worked out once per provider for the bridge's life (Hermes'
+        # normalize_provider scans the profiles' overlays), not each time the chat's model picker opens. Only an id
+        # Hermes gave is kept: a lowercase fallback (the lookup failed) is worked out again next time, as fallback.set
+        # works out its ids fresh
+        ids = {pr["slug"]: self._provider_ids[pr["slug"]] for pr in providers if pr["slug"] in self._provider_ids}
+        missing = [s for s in dict.fromkeys(pr["slug"] for pr in providers) if s not in ids]
+        if missing:
+            looked = await asyncio.to_thread(lambda: {s: provider_lookup(s) for s in missing})
+            ids.update({s: _platform_text(i, 128) for s, (i, _) in looked.items()})
+            fresh = {s: ids[s] for s, (_, answered) in looked.items() if answered}
+            if len(self._provider_ids) + len(fresh) > PROVIDER_IDS_MAX:
+                self._provider_ids.clear()
+            self._provider_ids.update(fresh)
+        for pr in providers:
+            pr["id"] = ids[pr["slug"]]
         reasoning = conn.bot["reasoning"]
         sess_model = sess_provider = wire = ""
         if conn.main_id:
@@ -11603,8 +11872,8 @@ class Bridge:
         return state, "" if state != "unknown" else "unread"
 
     def _profile_bot(self, p) -> dict:
-        """The page's bot from the bridge's own list, whose name Hermes takes as a profile id: computer use (rule 52)
-        and voice (rule 54) read the bot only through here."""
+        """The page's bot from the bridge's own list, whose name Hermes takes as a profile id: computer use (rule 52),
+        voice (rule 54) and backup models (rule 71) read the bot only through here."""
         bot = self._bot(p.get("bot"))
         if not PROFILE_ID.fullmatch(bot["name"]):
             raise BridgeError("bad_request", f"{bot['name']} is not a profile id Hermes accepts")
@@ -11681,6 +11950,91 @@ class Bridge:
         if sys.platform != "darwin":
             raise BridgeError("bad_request", "Only macOS asks for computer-use permissions.")
         return await self._computer_driver("grant")
+
+    # ------------------------------------------------------------ a bot's backup model (BOUNDARY rule 71)
+    # Read: the profile's `fallback_providers` from its config.yaml, provider and model only. A press runs one fixed
+    # fallback_argv per bot at a time, and the page gets the chain read back from the file, what Hermes stored.
+
+    async def _fallback_read(self, bot: dict) -> dict:
+        """The chain (fallback_chain) and `ids`: each provider of it and the bot's own, as the checks compare it
+        (fallback_provider_id), so the page offers nothing `fallback.set` refuses as listed twice or the bot's own."""
+        try:
+            read = await asyncio.to_thread(fallback_chain, bot["path"])
+        except Exception as e:  # noqa: BLE001 - an unreadable file, or ruamel's or PyYAML's own parse error
+            raise BridgeError("unreadable", f"omher could not read {bot['display_name']}'s config.yaml, so it shows and "
+                                            "changes no backup model") from e
+        names = {e["provider"] for e in read["chain"]} | {bot["provider"]}
+        ids = await asyncio.to_thread(lambda: {n: _platform_text(fallback_provider_id(n), 128) for n in names})
+        return {**read, "ids": ids}
+
+    async def op_fallback_get(self, p) -> dict:
+        return await self._fallback_read(self._profile_bot(p))
+
+    async def op_fallback_set(self, p) -> dict:
+        """Set a bot's backup models: `hermes -p <bot> config set fallback_providers <list>`, then the chain read back.
+        The page sends the bot, the whole list of `{provider, model}` (empty clears it) and `base`, the list it read and
+        built that from: when the file holds another list now (changed elsewhere since), nothing runs. The key is the
+        bridge's."""
+        bot = self._profile_bot(p)
+        name = bot["name"]
+        try:
+            chain = fallback_check(p.get("chain"))
+        except ValueError as e:
+            raise BridgeError("bad_request", str(e)) from None
+        base = p.get("base")
+        if not isinstance(base, list) or not all(isinstance(e, dict) for e in base):
+            raise BridgeError("bad_request", "base is the list of backup models the page read")
+        base = [{"provider": e.get("provider"), "model": e.get("model")} for e in base]
+
+        def own_model() -> dict | None:
+            primary = (fallback_provider_id(bot["provider"]), bot["model"].lower())
+            return next((e for e in chain if (fallback_provider_id(e["provider"]), e["model"].lower()) == primary), None)
+
+        # one run per bot: taken before the first await, since frames are handled concurrently
+        if name in self._fallback_busy:
+            raise BridgeError("busy", f"omher is still saving {bot['display_name']}'s backup models")
+        self._fallback_busy.add(name)
+        release = True
+        try:
+            # fallback_provider_id scans the profiles' provider overlays: off the event loop, as _fallback_read does
+            own = await asyncio.to_thread(own_model)
+            if own:
+                raise BridgeError("bad_request", f"{own['provider']} · {own['model']} is {bot['display_name']}'s own "
+                                                 "model; a backup model is another one")
+            now = await self._fallback_read(bot)
+            if not now["editable"]:
+                raise BridgeError("not_editable", f"{bot['display_name']}'s backup models were written in Hermes' config, "
+                                                  "and omher does not rewrite them")
+            if [{"provider": e["provider"], "model": e["model"]} for e in now["chain"]] != base:
+                raise BridgeError("changed", f"{bot['display_name']}'s backup models were changed elsewhere since they were "
+                                             "read; read them again")
+            hermes = hermes_path()
+            if not hermes:
+                raise BridgeError("no_hermes", "Hermes is not on this computer.")
+            run = asyncio.ensure_future(
+                asyncio.to_thread(run_hermes_fallback, hermes, name, chain, self.home, FALLBACK_TIMEOUT))
+            try:
+                code, output = await asyncio.shield(run)
+            except asyncio.CancelledError:
+                # the frame is cancelled but `hermes` runs on in its thread: the bot stays taken until that run ends
+                release = False
+                run.add_done_callback(lambda f: (self._fallback_busy.discard(name), f.cancelled() or f.exception()))
+                raise
+            # read back before the bot is free again, so a second set cannot write in between
+            after = await self._fallback_read(bot)
+        finally:
+            if release:
+                self._fallback_busy.discard(name)
+        if code == 0 and after["editable"] and after["chain"] == chain:
+            return {"outcome": "ok", **after}
+        said = hermes_said(output)
+        if code is None:
+            line = f"Hermes did not finish in {int(FALLBACK_TIMEOUT)} seconds." + (f"\n{said}" if said else "")
+        elif code == 0:
+            line = f"Hermes finished, but {bot['display_name']}'s config.yaml reads another list."
+        else:
+            line = said or f"Hermes exited with code {code}."
+        return {"outcome": "failed", "line": line, **after}
 
     # ------------------------------------------------------------ voice (BOUNDARY rule 54)
     # The page sends a bot's name and either a recording (its bytes and type) or an answer's text and a part number.

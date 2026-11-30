@@ -80,3 +80,30 @@ it("two newThreadWith calls while the first create is out make two threads, each
   expect(sends).toContainEqual({ bot: "kami", session: a, text: "A" });
   expect(sends).toContainEqual({ bot: "kami", session: b, text: "B" });
 });
+
+it("a block the bridge could not open as a thread says so in the bot's main chat", async () => {
+  let emit: (e: BridgeEvent) => void = () => {};
+  const bridge: BridgeLike = {
+    connect: async () => {},
+    onAny: (h: (e: BridgeEvent) => void) => ((emit = h), () => {}),
+    onStatus: (_h: (s: BridgeStatus) => void) => () => {},
+    request: (async (op: string) => {
+      if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
+      if (op === "bots.list")
+        return { bots: [{ name: "kami", display_name: "Kami", is_default: false, model: "m", provider: "p", description: "", status: "online", running: false }] };
+      if (op === "chat.open") return { session_id: "s-kami", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
+      if (op === "thread.list") return { threads: [] };
+      return {};
+    }) as BridgeLike["request"],
+  };
+  const store = createStore(bridge);
+  await store.actions.init();
+  await settle();
+  const said = () =>
+    (store.getState().chats.kami?.items ?? []).filter((i) => i.kind === "system").map((i) => (i as { text: string }).text);
+  emit({ event: "thread.split_failed", bot: "kami", title: "릴리스", message: "230080", stage: "create", error: "gateway refused" } as unknown as BridgeEvent);
+  emit({ event: "thread.split_failed", bot: "kami", title: "노트", message: "230080", stage: "send", error: "no such folder chat", thread: "th9" } as unknown as BridgeEvent);
+  await settle();
+  expect(said().some((l) => l.includes("릴리스") && l.includes("gateway refused"))).toBe(true);
+  expect(said().some((l) => l.includes("노트") && l.includes("no such folder chat") && /task|작업/.test(l))).toBe(true);
+});

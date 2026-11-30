@@ -210,8 +210,21 @@ export function Timeline({
         return <BriefNotice bot={bot} />;
       case "system":
         return (
-          <div className="line sys" data-testid="system-line">
-            <span className="line-t">{it.text}</span>
+          <div
+            className={`line sys${it.detail ? " sys-d" : ""}`}
+            data-testid={it.notice === "fallback" ? "backup-notice" : "system-line"}
+          >
+            {it.detail ? (
+              <span className="sys-b">
+                {/* a backup-model switch: omher's title, in the language the page shows now */}
+                <span className="line-t">{it.notice === "fallback" ? t("backup.switched") : it.text}</span>
+                <span className="sys-detail" data-testid="system-detail">
+                  {it.detail}
+                </span>
+              </span>
+            ) : (
+              <span className="line-t">{it.text}</span>
+            )}
           </div>
         );
       case "botAsk":
