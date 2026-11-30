@@ -10,6 +10,14 @@ All notable changes will be documented here.
   are not rebuilt when a chat is reopened. Thread blocks in such a note still open their threads (BOUNDARY rule 72).
   (#3295 by @davidrobertson; `apps/omher/bridge/omher_bridge.py`, `src/state/store.ts`)
 
+- **omher: an Antigravity terminal keeps learning its conversation after `agy` updates itself.** agy 1.5.20
+  updates itself while it runs: it moves its running program to `agy.<digits>.old` and then deletes it, so macOS names
+  no program for that process any more, the row was no longer taken for Antigravity, and its conversation id was never
+  learned (it came back paused after a restart). Only when macOS answers that the program file is gone, omher now
+  takes the path the process was started by, as the kernel keeps it, and matches it against the same allow-list;
+  the moved-aside `agy.<digits>.old` counts too, and nothing looser. The id is still only the conversation file that
+  `agy` itself holds open.
+
 - **PR delivery gate: a bare `*` is no longer the grant store, unless it can still reach it.** The gate that keeps a
   bot from turning the PR delivery grant on or off read any glob part `pr_delivery` matched as the store, a bare `*`
   included, so `mysql -e "select count(*) ..."` and `ls *` were refused with "Only the person turns the PR delivery
