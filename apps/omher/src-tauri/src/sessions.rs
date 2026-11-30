@@ -157,8 +157,8 @@ pub const TERM_GIVES_ID: [&str; 6] = ["claude", "gemini", "qwen", "grok", "copil
 
 /// The argument before the id that continues agent `id`'s conversation in its own terminal UI: `--resume` (Claude
 /// Code; Gemini CLI, Qwen Code and Grok, an id omher gave it), `resume` (Codex, a thread id it wrote), `--conversation`
-/// (Antigravity CLI 1.5.18 `agy --help`: "Resume a previous conversation by ID", the id its workspace cache named:
-/// [`Sessions::agy_conversation`]) or the chat-era `--session` (OmO). Copilot CLI and pi continue by the same
+/// (Antigravity CLI 1.5.18 `agy --help`: "Resume a previous conversation by ID", the id of the conversation file its
+/// own process held open: [`Sessions::agy_conversation`]) or the chat-era `--session` (OmO). Copilot CLI and pi continue by the same
 /// `--session-id` that started them; every other agent has none.
 fn terminal_resume_flag(id: &str) -> Option<&'static str> {
     Some(match id {
@@ -205,11 +205,6 @@ pub fn terminal_env(id: &str, link: Option<&str>) -> Result<Vec<(String, String)
         return Err("not a terminal link id".into());
     }
     Ok(vec![("OMHER_TERMINAL_LINK".into(), link.into())])
-}
-
-/// The person's home folder (`HOME`, `USERPROFILE` on Windows), as the shell's commands read it.
-pub(crate) fn user_home_dir() -> Option<PathBuf> {
-    std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).filter(|v| !v.is_empty()).map(PathBuf::from)
 }
 
 /// `8-4-4-4-12` hex digits, nothing else.
@@ -887,15 +882,27 @@ struct Live {
     /// The account home variable it was started with (`account_env`): its Codex home, for
     /// [`Sessions::codex_conversation`].
     account_env: Vec<(String, String)>,
-    /// The folder it started in and when (just before its program was spawned), for
-    /// [`Sessions::agy_conversation`].
-    cwd: PathBuf,
-    started: std::time::SystemTime,
-    /// An Antigravity row: the id Antigravity's workspace cache named for its folder right before its program started
-    /// (`fg::agy_cache_entry`), never taken as its own.
-    agy_before: Option<String>,
     /// A Shell row that may ask to be restarted: how it ended, for its record ([`crate::program_resume::TapState`]).
     resume: Option<Arc<crate::program_resume::TapState>>,
+    /// ...and the token its program reports with, which crosses to the next omher with the row (rule 69)
+    resume_token: Option<String>,
+    /// A program this omher did not start (taken back from the keeper, rule 69): its start (microseconds since the
+    /// epoch), so it is signalled only while its pid is still that program ([`still_ours`]); `None` for omher's own
+    /// children, which it waits for.
+    start: Option<i64>,
+    /// A shell session (the bottom panel, a TERMINALS Shell row): the shell it started (its real path and the name it
+    /// was started by), so the shell's own prompt is told from a program that replaced it by `exec`
+    /// ([`crate::fg::Probe::other`]).
+    shell: Option<Arc<crate::fg::ShellProgram>>,
+    /// A TERMINALS Claude Code session: the conversation this shell started it with (its `--session-id` or `--resume`
+    /// id, [`recorded_conv`]), the one a move to another computer may name (rule 70). None for anything else.
+    conv: Option<String>,
+}
+
+/// The conversation a TERMINALS session of `agent_id` is started with, as [`terminal_args`] passes it: Claude Code's
+/// new `--session-id` or the id it `--resume`s, in lower case; None for another agent or no id.
+pub fn recorded_conv(agent_id: &str, new_session: Option<&str>, resume: Option<&str>) -> Option<String> {
+    (agent_id == "claude").then(|| new_session.or(resume)).flatten().filter(|c| is_uuid(c)).map(str::to_ascii_lowercase)
 }
 
 /// A Shell row's part in Program Resume: its link id, the record store, and whether to bring back its record now.
@@ -995,9 +1002,13 @@ struct FgWatch {
     every: Duration,
     /// ...and at least this often without
     idle: Duration,
-    on_change: Box<dyn FnMut(Option<&'static str>) + Send>,
+    on_change: Box<dyn FnMut(Option<&'static str>, bool, bool) + Send>,
     probe: crate::fg::Probe,
     last: Option<&'static str>,
+    /// the last look found a program other than the session's own in front (a command its shell runs)
+    other: bool,
+    /// ...or, for a shell session, could not tell (`other` is true then too)
+    unsure: bool,
     /// [`Out::io`] at the last probe, and when that was (`None`: not probed yet)
     io: u64,
     probed: Option<Instant>,
@@ -1029,7 +1040,8 @@ impl Sessions {
     }
 
     /// Start `argv` in a new pseudo-terminal in `cwd`. Crate-internal: the app reaches it only through
-    /// [`Sessions::start_agent`], so argv always comes from the allow-list (tests use it directly).
+    /// [`Sessions::start_agent`], so argv always comes from the allow-list, and for a row on another computer through
+    /// rterm.rs's fixed `ssh` argv (`rterm_start`, rule 68); tests use it directly.
     pub(crate) fn spawn<F>(
         &self,
         argv: Vec<OsString>,
@@ -1061,6 +1073,7 @@ impl Sessions {
     where
         F: FnMut(Output) + Send + 'static,
     {
+        crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         if !cwd.is_absolute() || !cwd.is_dir() {
             return Err(format!("not a folder: {}", cwd.display()));
         }
@@ -1070,11 +1083,10 @@ impl Sessions {
             cmd.env(crate::program_resume::TOKEN_ENV, token);
         }
         let pair = native_pty_system().openpty(clamp_size(cols, rows)).map_err(|e| e.to_string())?;
-        let started = std::time::SystemTime::now();
         let mut child = pair.slave.spawn_command(cmd).map_err(|e| e.to_string())?;
         drop(pair.slave); // only the child holds the terminal side, so its exit ends our reads
         let reader = pair.master.try_clone_reader().map_err(|e| e.to_string())?;
-        let mut writer = pair.master.take_writer().map_err(|e| e.to_string())?;
+        let writer = pair.master.take_writer().map_err(|e| e.to_string())?;
         let killer = child.clone_killer();
         let pid = child.process_id();
         let exited = Arc::new(AtomicBool::new(false));
@@ -1082,27 +1094,14 @@ impl Sessions {
 
         let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
         let out = Out::new(self.marks);
+        let resume_token = program.as_ref().map(|(token, ..)| token.clone());
         let resume = program.map(|(token, key, store)| {
             let state = Arc::new(crate::program_resume::TapState { end: std::sync::atomic::AtomicU8::new(crate::program_resume::LIVE), exited: exited.clone(), key: Some(key), run: crate::program_resume::new_run(), store });
             crate::program_resume::Tap::new(token, pid, state)
         });
         let resume_state = resume.as_ref().map(|t| t.state.clone());
         spawn_reader(id, reader, sink.clone(), out.clone(), resume);
-        let (input, queued) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
-        let writer_done = Arc::new(AtomicBool::new(false));
-        {
-            let (done, out) = (writer_done.clone(), out.clone());
-            named(format!("omher-pty-{id}-writer"), move || {
-                for chunk in queued {
-                    if writer.write_all(&chunk).and_then(|_| writer.flush()).is_err() {
-                        break;
-                    }
-                    out.io.fetch_add(1, Ordering::Relaxed);
-                }
-                drop(writer);
-                done.store(true, Ordering::SeqCst);
-            });
-        }
+        let (input, writer_done) = spawn_writer(id, writer, out.clone());
         {
             let (exited, out, resume) = (exited.clone(), out.clone(), resume_state.clone());
             named(format!("omher-pty-{id}-wait"), move || {
@@ -1122,7 +1121,7 @@ impl Sessions {
                 }
             });
         }
-        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), cwd: cwd.to_path_buf(), started, agy_before: None, resume: resume_state });
+        self.live.lock().unwrap().insert(id, Live { master: pair.master, input, writer_done, killer, pid, exited, out, account_env: account_env.to_vec(), resume: resume_state, resume_token, start: None, shell: None, conv: None });
         Ok(id)
     }
 
@@ -1130,7 +1129,9 @@ impl Sessions {
     /// exists. `account_env` is `accounts::session_env` for that agent: the chosen account's home variable,
     /// or nothing. `new_session` (the agents of [`TERM_GIVES_ID`]) names the new conversation, `resume` continues
     /// one in the agent's own terminal UI ([`terminal_args`]); `link` (oh-my-hermes only) is the row's link id,
-    /// passed as `OMHER_TERMINAL_LINK` ([`terminal_env`]).
+    /// passed as `OMHER_TERMINAL_LINK` ([`terminal_env`]); `hooks` is Settings › Terminal "Claude Code hooks"
+    /// (claude_hooks.rs, rule 66).
+    #[allow(clippy::too_many_arguments)]
     pub fn start_agent<F>(
         &self,
         agent_id: &str,
@@ -1139,6 +1140,7 @@ impl Sessions {
         resume: Option<&str>,
         link: Option<&str>,
         account_env: &[(String, String)],
+        hooks: bool,
         cols: u16,
         rows: u16,
         sink: F,
@@ -1155,17 +1157,25 @@ impl Sessions {
         env.extend(terminal_env(agent_id, link)?);
         let (mut argv, path_env) = launch_for(agent_id)?;
         argv.extend(extra);
-        // a new Antigravity row: what its folder's entry in Antigravity's cache was before it starts (rule 50)
-        let agy_before = (agent_id == "agy" && resume.is_none()).then(|| user_home_dir().and_then(|h| crate::fg::agy_cache_entry(&h, cwd))).flatten();
         // Claude Code's status line runs omher's relay, which records the usage it reports and runs the person's own
         // status line unchanged (`claude_usage.rs`; Claude Code with the person's own status line, on macOS and Linux
-        // outside an AppImage)
-        argv.extend(crate::claude_usage::terminal_args(agent_id, cwd, account_env, &crate::claude_usage::RelayHost::current()));
+        // outside an AppImage); with the hooks switch on, the same `--settings` also holds hooks that run omher's hook
+        // relay (`claude_hooks.rs`, rule 66)
+        let host = crate::claude_usage::RelayHost::current();
+        argv.extend(crate::claude_hooks::with_hooks(crate::claude_usage::terminal_args(agent_id, cwd, account_env, &host), agent_id, hooks, &host));
         let id = self.spawn(argv, cwd, Some(path_env), &env, cols, rows, sink)?;
+        // what this session's Claude Code holds, as this shell started it (rule 70's tie)
         if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
-            l.agy_before = agy_before;
+            l.conv = recorded_conv(agent_id, new_session, resume);
         }
         Ok(id)
+    }
+
+    /// The conversation this shell started session `id`'s Claude Code with ([`recorded_conv`]), while it runs; None for
+    /// a session it did not start that way (another agent, a Shell row, a row kept across an update) or one that ended.
+    pub fn claude_conv(&self, id: u32) -> Option<String> {
+        let g = self.live.lock().unwrap();
+        g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst)).and_then(|l| l.conv.clone())
     }
 
     /// The conversation the Codex in the foreground of session `id` holds open ([`crate::fg::codex_conversation`]), in
@@ -1179,6 +1189,26 @@ impl Sessions {
         };
         let root = crate::past_chats::cli_home(user_home, "codex", &env, &|k| std::env::var(k).ok())?;
         crate::fg::codex_conversation(fg, &root)
+    }
+
+    /// What agent_state.rs needs of session `id` to read what its Claude Code or Codex (`agent`) is doing: the CLI home
+    /// the session's account uses (rule 30's [`crate::past_chats::cli_home`]), that account variable, and its
+    /// foreground process tree ([`crate::fg::tree`]). `None` once the session ended.
+    pub fn agent_seen(&self, id: u32, agent: &str, user_home: &Path) -> Option<crate::agent_state::RowSeen> {
+        let (fg, env) = {
+            let g = self.live.lock().unwrap();
+            let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
+            (l.foreground(), l.account_env.clone())
+        };
+        let home = crate::past_chats::cli_home(user_home, agent, &env, &|k| std::env::var(k).ok())?;
+        Some(crate::agent_state::RowSeen { home, account_env: env, tree: fg.map(crate::fg::tree).unwrap_or_default() })
+    }
+
+    /// The pid of session `id`'s own program while it runs, the root of the process tree whose listening ports its row
+    /// shows (ports.rs); `None` once it ended or when the system gave none.
+    pub fn program_pid(&self, id: u32) -> Option<u32> {
+        let g = self.live.lock().unwrap();
+        g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?.pid.filter(|p| *p > 1)
     }
 
     /// The conversation the Claude Code in the foreground of session `id` (a Shell row where the person typed `claude`)
@@ -1195,33 +1225,74 @@ impl Sessions {
         crate::fg::claude_conversation(fg, &root)
     }
 
-    /// The conversation the Antigravity CLI in the foreground of session `id` (a TERMINALS `agy` row) is on
-    /// ([`crate::fg::agy_conversation`]): the one Antigravity's own workspace cache names for the folder the session
-    /// started in, written since the session started and not the one it named there before; `None` while there is none, or once the session ended. Only the
-    /// id comes back.
+    /// The conversation the Antigravity CLI in the foreground of session `id` (a TERMINALS `agy` row) holds open
+    /// ([`crate::fg::agy_conversation`]): its own `<home>/.gemini/antigravity-cli/conversations/<uuid>.db`; `None` while
+    /// it holds none, or once the session ended. Only the id comes back.
     pub fn agy_conversation(&self, id: u32, user_home: &Path) -> Option<String> {
-        let (fg, cwd, started, before) = {
+        let fg = {
             let g = self.live.lock().unwrap();
             let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
-            (l.foreground()?, l.cwd.clone(), l.started, l.agy_before.clone())
+            l.foreground()?
         };
-        crate::fg::agy_conversation(fg, user_home, &cwd, started, before.as_deref())
+        crate::fg::agy_conversation(fg, user_home)
     }
 
-    /// Whether the shell of session `id` is itself in its terminal's foreground now, nothing it started in front (a
-    /// fresh look, not the last `session-fg`): unix, the pseudo-terminal's foreground process group is led by the
-    /// shell; Windows, no known CLI runs in the session's process tree. False once the session ended or is gone.
-    pub fn shell_in_front(&self, id: u32) -> bool {
-        let (fg, pid) = {
+    /// The executables of session `id`'s foreground process tree ([`crate::fg::front_programs`]), for file links
+    /// (file_links.rs, rule 60); `None` once the session ended, or when that tree cannot be read whole.
+    pub fn front_programs(&self, id: u32) -> Option<Vec<String>> {
+        let fg = {
             let g = self.live.lock().unwrap();
-            let Some(l) = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst)) else { return false };
-            (l.foreground(), l.pid)
+            let l = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst))?;
+            l.foreground()?
         };
-        let (Some(fg), Some(pid)) = (fg, pid) else { return false };
+        crate::fg::front_programs(fg)
+    }
+
+    /// Whether the shell of session `id` is itself in its terminal's foreground now, nothing it started in front and
+    /// nothing in its place (a fresh look, not the last `session-fg`): unix, the pseudo-terminal's foreground process
+    /// group is led by the shell's own process and that process still runs a shell (`exec ssh host` keeps the pid and
+    /// the group: [`crate::fg::Probe::other`] reads its executable and, for an interpreter, its command line; process
+    /// metadata only, nothing is started); Windows, no known CLI runs in the session's process tree and the shell has
+    /// no child process (any command it runs, a background one too: Windows cannot tell them apart). `Some(false)`
+    /// once the session ended or is gone; `None` when it cannot be told (the foreground, the pid or the program could
+    /// not be read), which a caller never takes for the shell alone.
+    pub fn shell_in_front(&self, id: u32) -> Option<bool> {
+        let (fg, pid, shell) = {
+            let g = self.live.lock().unwrap();
+            let Some(l) = g.get(&id).filter(|l| !l.exited.load(Ordering::SeqCst)) else { return Some(false) };
+            (l.foreground(), l.pid, l.shell.clone())
+        };
+        let (fg, pid) = (fg?, pid?);
         #[cfg(unix)]
-        return fg == pid;
+        return {
+            let mut probe = crate::fg::Probe::default();
+            probe.argv_always = true;
+            if fg == pid {
+                // reads the program the shell's process runs now and its command line
+                let _ = probe.agent(fg);
+            }
+            probe.other(Some(fg), Some(pid), shell.as_deref()).map(|other| !other)
+        };
+        // Windows has no foreground group: the shell is alone in front when no CLI runs under it and it has no child
+        // process that is no console host (`Probe::other`, as `session-fg`'s `other` reads it)
         #[cfg(not(unix))]
-        return crate::fg::Probe::default().agent(fg).is_none() && fg == pid;
+        return {
+            let _ = shell;
+            let mut probe = crate::fg::Probe::default();
+            Some(probe.agent(fg).is_none() && probe.other(None, None, None) == Some(false) && fg == pid)
+        };
+    }
+
+    /// Session `id` runs shell `argv0` (its real path, else the path as given, and the file name it was started by):
+    /// the foreground watcher and [`Sessions::shell_in_front`] tell the shell's own prompt from a program `exec` put in
+    /// its place.
+    fn mark_shell(&self, id: u32, argv: &[OsString]) {
+        let Some(p) = argv.first().map(Path::new) else { return };
+        let path = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+        let name = p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Some(l) = self.live.lock().unwrap().get_mut(&id) {
+            l.shell = Some(Arc::new(crate::fg::ShellProgram { path, name }));
+        }
     }
 
     /// Start the terminal panel's shell ([`shell_argv`]: the person's login shell, never a program the page names)
@@ -1239,15 +1310,19 @@ impl Sessions {
         let etc_shells = std::fs::read_to_string("/etc/shells").unwrap_or_default();
         let (argv, missing) = shell_argv_for(shell, &host_env, &etc_shells, is_program_file, Os::current())?;
         let at = shell_cwd(cwd, home);
-        Ok((self.spawn(argv, &at, None, &env, cols, rows, sink)?, at, missing))
+        let started = argv.clone();
+        let id = self.spawn(argv, &at, None, &env, cols, rows, sink)?;
+        self.mark_shell(id, &started);
+        Ok((id, at, missing))
     }
 
     /// [`Sessions::start_shell`] for a TERMINALS Shell row that may ask to be restarted ([`ShellResume`]): its shell
     /// gets an `OSC7577_TOKEN` and its reports are kept under the row's link id; with `take`, the record that row kept
     /// leaves the store before the shell starts, and the line that brings it back comes with the answer
     /// ([`crate::program_resume::typed_line`]: omher's own program and a one-use launch file, never the command).
+    /// `integrate`: load omher's shell integration ([`crate::shell_init`]) when the shell is one it knows.
     #[allow(clippy::too_many_arguments)]
-    pub fn start_shell_resumable<F>(&self, cwd: Option<&str>, shell: Option<&str>, link: Option<&str>, resume: Option<ShellResume>, home: &Path, cols: u16, rows: u16, sink: F) -> Result<ShellStart, String>
+    pub fn start_shell_resumable<F>(&self, cwd: Option<&str>, shell: Option<&str>, link: Option<&str>, resume: Option<ShellResume>, integrate: bool, home: &Path, cols: u16, rows: u16, sink: F) -> Result<ShellStart, String>
     where
         F: FnMut(Output) + Send + 'static,
     {
@@ -1269,7 +1344,16 @@ impl Sessions {
             }
         }
         let program = resume.map(|r| (r.key, r.store));
-        let id = self.spawn_cmd_with(command_for(argv, &at, None, &env), &at, &env, program, cols, rows, sink)?;
+        // Shell integration (rule 67, `integrate`: Settings › Terminal): omher's own script loaded into this zsh, bash
+        // or PowerShell by arguments and variables; any other shell, or a file that is not right, starts as before
+        let init = if integrate { crate::shell_init::for_shell(&argv, home) } else { None };
+        let started = init.as_ref().map_or(argv, |p| p.argv.clone());
+        let mut cmd = command_for(started.clone(), &at, None, &env);
+        if let Some(p) = &init {
+            p.apply(&mut cmd);
+        }
+        let id = self.spawn_cmd_with(cmd, &at, &env, program, cols, rows, sink)?;
+        self.mark_shell(id, &started);
         let (resume_line, resume_label) = line.unzip();
         Ok(ShellStart { id, cwd: at, missing, resume_line, resume_label })
     }
@@ -1328,6 +1412,24 @@ impl Sessions {
         }
     }
 
+    /// Stop session `id` as [`Self::close`] does (the same signals and grace) and wait for its program to end, up to
+    /// `more` after that grace: a conversation moving to another computer (rule 70) is read only once its CLI is gone.
+    /// True when it ended; false when it is still there, or when no such session ran (nothing was stopped: the move,
+    /// which asked for this one, is refused).
+    pub fn close_wait(&self, id: u32, more: Duration) -> bool {
+        let Some(s) = self.live.lock().unwrap().remove(&id) else { return false };
+        if let Some(r) = &s.resume {
+            r.closed();
+        }
+        let exited = Arc::clone(&s.exited);
+        stop(s, Duration::from_millis(1500));
+        let until = Instant::now() + more;
+        while !exited.load(Ordering::SeqCst) && Instant::now() < until {
+            thread::sleep(Duration::from_millis(25));
+        }
+        exited.load(Ordering::SeqCst)
+    }
+
     /// Stop every session now (the app is quitting).
     pub fn close_all(&self) {
         let all: Vec<(u32, Live)> = self.live.lock().unwrap().drain().collect();
@@ -1343,9 +1445,175 @@ impl Sessions {
         }
     }
 
+    /// Restart to update keeps terminals (BOUNDARY rule 69, keep.rs): from now on what the programs of sessions `ids`
+    /// print is held for the keeper instead of handed to the page, and this waits up to `limit` for the page to draw
+    /// what it was already sent, so the terminal history it saves next ends exactly where the keeper begins. Sessions
+    /// that ended, or whose input is gone, are left out. The ids held.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn hold(&self, ids: &[u32], limit: Duration) -> Vec<u32> {
+        let outs: Vec<(u32, Arc<Out>)> = {
+            let g = self.live.lock().unwrap();
+            ids.iter().filter_map(|id| g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst) && !l.writer_done.load(Ordering::SeqCst)).map(|l| (*id, l.out.clone()))).collect()
+        };
+        for (_, o) in &outs {
+            o.hold.waking.store(true, Ordering::SeqCst);
+            o.hold.on.store(true, Ordering::SeqCst);
+            o.flow.hold(true);
+        }
+        let until = Instant::now() + limit;
+        while Instant::now() < until && !outs.iter().all(|(_, o)| o.drawn()) {
+            thread::sleep(Duration::from_millis(10));
+        }
+        outs.into_iter().map(|(id, _)| id).collect()
+    }
+
+    /// The install failed and omher runs on: the held sessions go back to the page, what they held first (their
+    /// readers hand it on before anything newer; a reader blocked in a read is woken for it).
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    pub fn unhold(&self, ids: &[u32]) {
+        let outs: Vec<Arc<Out>> = {
+            let g = self.live.lock().unwrap();
+            ids.iter().filter_map(|id| g.get(id).map(|l| l.out.clone())).collect()
+        };
+        for o in outs {
+            {
+                let mut b = o.hold.bytes.lock().unwrap();
+                o.hold.on.store(false, Ordering::SeqCst);
+                *o.hold.back.lock().unwrap() = Some(std::mem::take(&mut *b));
+            }
+            o.flow.hold(false);
+            #[cfg(target_os = "macos")]
+            o.hold.wake_until(|| o.hold.back.lock().unwrap().is_none(), Duration::from_millis(200));
+            o.hold.waking.store(false, Ordering::SeqCst);
+        }
+    }
+
+    /// The exit after the install (keep.rs): stop the readers of `rows` (session id, link id), hand their masters and
+    /// what they held to `keeper`, and on its answer forget them without hanging them up (their writers are never
+    /// dropped: a pty writer's drop types a newline and Ctrl+D into the program). Rows the keeper does not take, and
+    /// every other session, are stopped by [`Sessions::close_all`] as at every quit. How many were handed over.
+    #[cfg(target_os = "macos")]
+    pub fn hand_over(&self, keeper: &mut crate::keep::Keeper, rows: &[(u32, String)]) -> usize {
+        use crate::keep::{ResumeOf, Row, ShellOf};
+        // each: the session, its row, its master and what it held
+        type Picked = (u32, Row, std::os::fd::RawFd, Vec<u8>);
+        let mut picked: Vec<Picked> = Vec::new();
+        for (id, link) in rows {
+            let out = {
+                let g = self.live.lock().unwrap();
+                match g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst) && l.out.hold.on.load(Ordering::SeqCst)) {
+                    Some(l) => l.out.clone(),
+                    None => continue,
+                }
+            };
+            out.hold.waking.store(true, Ordering::SeqCst);
+            out.hold.stop.store(true, Ordering::SeqCst);
+            if !out.hold.wake_until(|| out.hold.ended.load(Ordering::SeqCst), Duration::from_secs(1)) {
+                continue;
+            }
+            let g = self.live.lock().unwrap();
+            let Some(l) = g.get(id).filter(|l| !l.exited.load(Ordering::SeqCst)) else { continue };
+            let (Some(pid), Some(fd), Ok(size)) = (l.pid, l.master.as_raw_fd(), l.master.get_size()) else { continue };
+            // its start, which every later signal checks first (a row whose start cannot be read is left out)
+            let Some(start) = crate::program_resume::proc_info(pid).map(|p| p.start).filter(|s| *s > 0) else { continue };
+            let held = std::mem::take(&mut *l.out.hold.bytes.lock().unwrap());
+            let shell = l.shell.as_ref().map(|s| ShellOf { path: s.path.to_string_lossy().into_owned(), name: s.name.clone() });
+            let resume = match (&l.resume, &l.resume_token) {
+                (Some(st), Some(token)) => st.key.clone().map(|key| ResumeOf { token: token.clone(), key, run: st.run }),
+                _ => None,
+            };
+            let row = Row { link: link.clone(), pid, start, cols: size.cols.clamp(2, 1000), rows: size.rows.clamp(2, 500), env: l.account_env.clone(), shell, resume, out: held.len() as u32, ended: false };
+            // a row that cannot cross (a field out of bounds, a link id twice) is left out alone: it stays here and the
+            // quit stops it, and the others still cross
+            if crate::keep::check_rows(std::slice::from_ref(&row), held.len(), 1).is_err() || picked.iter().any(|p| p.1.link == row.link) {
+                continue;
+            }
+            picked.push((*id, row, fd, held));
+        }
+        if picked.is_empty() {
+            return 0;
+        }
+        let out: Vec<u8> = picked.iter().flat_map(|p| p.3.iter().copied()).collect();
+        let fds: Vec<std::os::fd::RawFd> = picked.iter().map(|p| p.2).collect();
+        let rows: Vec<Row> = picked.iter().map(|p| p.1.clone()).collect();
+        if !keeper.give(rows, &out, &fds) {
+            return 0;
+        }
+        let mut g = self.live.lock().unwrap();
+        for (id, ..) in &picked {
+            if let Some(l) = g.remove(id) {
+                // its record stays for the program that goes on (as at any quit)
+                if let Some(r) = &l.resume {
+                    r.quitting();
+                }
+                // nothing of it is dropped: its writer would type into the program, and the keeper holds the master now
+                std::mem::forget(l);
+            }
+        }
+        picked.len()
+    }
+
+    /// A terminal taken back from the keeper (rule 69): the session goes on with its program, which this omher did not
+    /// start. What the keeper buffered is handed on first, then what the program prints; input, acknowledgement,
+    /// resize, the foreground probe and close work as for any session (by its pid and the master's process group). Its
+    /// end is seen by its pid going away (checked every 200 ms) and comes with no exit code. `store`: Program Resume's,
+    /// so the reports of a Shell row's program still count.
+    #[cfg(target_os = "macos")]
+    pub fn adopt<F>(&self, taken: crate::keep::Taken, store: Option<Arc<crate::program_resume::Store>>, sink: F) -> Result<u32, String>
+    where
+        F: FnMut(Output) + Send + 'static,
+    {
+        let crate::keep::Taken { row, fd, out: buffered } = taken;
+        let master: Box<dyn MasterPty + Send> = Box::new(crate::keep::AdoptedMaster::new(fd));
+        let reader = master.try_clone_reader().map_err(|e| e.to_string())?;
+        let reader: Box<dyn Read + Send> = Box::new(std::io::Cursor::new(buffered).chain(reader));
+        let writer = master.take_writer().map_err(|e| e.to_string())?;
+        let (pid, start) = (row.pid, row.start);
+        let exited = Arc::new(AtomicBool::new(false));
+        let sink: Sink = Arc::new(Mutex::new(Box::new(sink)));
+        let id = self.next.fetch_add(1, Ordering::SeqCst) + 1;
+        let out = Out::new(self.marks);
+        let resume = match (row.resume, store) {
+            (Some(r), Some(store)) if crate::program_resume::supported() => {
+                let state = Arc::new(crate::program_resume::TapState { end: std::sync::atomic::AtomicU8::new(crate::program_resume::LIVE), exited: exited.clone(), key: Some(r.key), run: r.run, store });
+                Some((r.token.clone(), crate::program_resume::Tap::new(r.token, Some(pid), state)))
+            }
+            _ => None,
+        };
+        let (resume_token, tap) = resume.map(|(t, tap)| (Some(t), Some(tap))).unwrap_or((None, None));
+        let resume_state = tap.as_ref().map(|t| t.state.clone());
+        spawn_reader(id, reader, sink.clone(), out.clone(), tap);
+        let (input, writer_done) = spawn_writer(id, writer, out.clone());
+        {
+            let (exited, out, resume, ended) = (exited.clone(), out.clone(), resume_state.clone(), row.ended);
+            named(format!("omher-pty-{id}-wait"), move || {
+                // not this omher's child: its end is its pid going away, or becoming another process (the system reaps
+                // it)
+                while !ended && !crate::keep::program_gone(pid, start) {
+                    thread::sleep(Duration::from_millis(200));
+                }
+                exited.store(true, Ordering::SeqCst);
+                if let Some(r) = &resume {
+                    r.program_ended();
+                }
+                out.flow.drain(Duration::from_millis(120));
+                if let Ok(mut f) = sink.lock() {
+                    f(Output::Exit(None));
+                }
+            });
+        }
+        let killer: Box<dyn ChildKiller + Send + Sync> = Box::new(crate::keep::PidKiller(pid, start));
+        let shell = row.shell.map(|s| Arc::new(crate::fg::ShellProgram { path: PathBuf::from(s.path), name: s.name }));
+        self.live.lock().unwrap().insert(id, Live { master, input, writer_done, killer, pid: Some(pid), exited, out, account_env: row.env, resume: resume_state, resume_token, start: Some(start), shell, conv: None });
+        Ok(id)
+    }
+
     /// Watch which agent CLI runs in session `id`'s foreground ([`crate::fg`]): `on_change` gets the agent id (or
-    /// `None`: a shell, any other program) only when it differs from the last one it got; it starts from `None`. The
-    /// watch ends when the session ends or is closed, handing on `None` then if an agent was shown.
+    /// `None`: a shell, any other program) and whether any program other than the session's own is in front
+    /// ([`crate::fg::Probe::other`]: a command its shell runs, an agent too), and whether, for a shell session, that
+    /// could not be told (then the second is true as well), only when any differs from the last it got; it starts from
+    /// `(None, false, false)`. The watch ends when the session ends or is closed, handing on `(None, false, false)` then
+    /// if it had handed on anything else.
     ///
     /// One thread (`omher-fg`) watches every session; it starts with the first watch and ends when none is left. It
     /// wakes every `every` and looks at a session's foreground process only when its terminal had output or input since
@@ -1355,9 +1623,9 @@ impl Sessions {
     /// process groups (unix) or the programs' pids (Windows); processes are read outside it.
     pub fn watch_foreground<F>(self: &Arc<Self>, id: u32, every: Duration, on_change: F)
     where
-        F: FnMut(Option<&'static str>) + Send + 'static,
+        F: FnMut(Option<&'static str>, bool, bool) + Send + 'static,
     {
-        let w = FgWatch { id, every, idle: every * FG_IDLE_TICKS, on_change: Box::new(on_change), probe: crate::fg::Probe::default(), last: None, io: 0, probed: None };
+        let w = FgWatch { id, every, idle: every * FG_IDLE_TICKS, on_change: Box::new(on_change), probe: crate::fg::Probe::default(), last: None, other: false, unsure: false, io: 0, probed: None };
         let mut inbox = self.fg.lock().unwrap();
         inbox.pending.push(w);
         if !inbox.running {
@@ -1370,6 +1638,22 @@ impl Sessions {
     #[cfg(test)]
     pub fn count(&self) -> usize {
         self.live.lock().unwrap().len()
+    }
+
+    /// How many bytes session `id` holds for the keeper now (keep.rs's tests).
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn held_len(&self, id: u32) -> Option<usize> {
+        let out = self.live.lock().unwrap().get(&id)?.out.clone();
+        let n = out.hold.bytes.lock().unwrap().len();
+        Some(n)
+    }
+
+    /// Session `id`'s master descriptor and its terminal's foreground process group (keep.rs's tests).
+    #[cfg(all(test, target_os = "macos"))]
+    pub(crate) fn master_of(&self, id: u32) -> Option<(std::os::fd::RawFd, Option<i32>)> {
+        let g = self.live.lock().unwrap();
+        let l = g.get(&id)?;
+        Some((l.master.as_raw_fd()?, l.master.process_group_leader()))
     }
 
     /// Bytes session `id`'s page was handed and has not acknowledged.
@@ -1389,8 +1673,9 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
         s.fg_stats.threads.fetch_add(1, Ordering::SeqCst);
     }
     let mut watches: Vec<FgWatch> = Vec::new();
-    // (the session ended or is gone, else its foreground pid and its I/O count), per watch, read under the lock
-    let mut seen: Vec<Option<(Option<u32>, u64)>> = Vec::new();
+    // (the session ended or is gone, else its foreground pid, its own program's pid, its I/O count and the shell it
+    // started), per watch, read under the lock
+    let mut seen: Vec<Option<(Option<u32>, Option<u32>, u64, Option<Arc<crate::fg::ShellProgram>>)>> = Vec::new();
     loop {
         let Some(s) = sessions.upgrade() else { break };
         {
@@ -1413,20 +1698,21 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
         {
             let g = s.live.lock().unwrap();
             seen.extend(watches.iter().map(|w| match g.get(&w.id) {
-                Some(l) if !l.exited.load(Ordering::SeqCst) => Some((l.foreground(), l.out.io.load(Ordering::Relaxed))),
+                Some(l) if !l.exited.load(Ordering::SeqCst) => Some((l.foreground(), l.pid, l.out.io.load(Ordering::Relaxed), l.shell.clone())),
                 _ => None,
             }));
         }
         let now = Instant::now();
         let mut i = 0;
         for at in seen.iter() {
-            let Some((pid, io)) = *at else {
+            let Some((pid, own, io, shell)) = at else {
                 let mut gone = watches.remove(i);
-                if gone.last.is_some() {
-                    (gone.on_change)(None);
+                if gone.last.is_some() || gone.other {
+                    (gone.on_change)(None, false, false);
                 }
                 continue;
             };
+            let (pid, own, io) = (*pid, *own, *io);
             let w = &mut watches[i];
             i += 1;
             // a little slack: a wake that comes a hair early still counts as the idle look
@@ -1441,18 +1727,29 @@ fn fg_watcher(sessions: std::sync::Weak<Sessions>) {
             w.probed = Some(now);
             #[cfg(test)]
             s.fg_stats.probes.fetch_add(1, Ordering::SeqCst);
+            // a shell session's probe reads the command line of whatever is in front ([`crate::fg::Probe::other`])
+            #[cfg(unix)]
+            {
+                w.probe.argv_always = shell.is_some();
+            }
             let agent = pid.and_then(|p| w.probe.agent(p));
-            if agent != w.last {
+            // a shell session whose front cannot be told reads as another program in front, never as the shell
+            // alone, and says it could not tell (a bot's prompt waits on that instead of being refused)
+            let seen = w.probe.other(pid, own, shell.as_deref());
+            let (other, unsure) = (seen.unwrap_or(true), seen.is_none());
+            if agent != w.last || other != w.other || unsure != w.unsure {
                 w.last = agent;
-                (w.on_change)(agent);
+                w.other = other;
+                w.unsure = unsure;
+                (w.on_change)(agent, other, unsure);
             }
         }
         drop(s);
     }
     // the app is gone: every watch ends
     for mut w in watches {
-        if w.last.is_some() {
-            (w.on_change)(None);
+        if w.last.is_some() || w.other {
+            (w.on_change)(None, false, false);
         }
     }
     #[cfg(test)]
@@ -1519,30 +1816,57 @@ pub(crate) static PTY_READ_BYTES: std::sync::atomic::AtomicU64 = std::sync::atom
 /// dozen Channel sends instead of one per KB. The reader holds off while the page is behind ([`Flow`]).
 fn spawn_reader(id: u32, mut reader: Box<dyn Read + Send>, sink: Sink, out: Arc<Out>, mut resume: Option<crate::program_resume::Tap>) {
     {
-        let out = out.clone();
-        named(format!("omher-pty-{id}-reader"), move || {
-            let mut buf = [0u8; 16 * 1024];
-            // Once the session is closed, what is left is read and dropped instead of handed on: closing a
-            // pseudo-terminal can wait until its output has been read (ConPTY, documented for ClosePseudoConsole).
-            let mut forward = true;
-            loop {
-                forward = forward && out.flow.may_read();
-                match reader.read(&mut buf) {
-                    Ok(0) | Err(_) => break,
-                    Ok(n) => {
-                        #[cfg(all(test, unix))]
-                        PTY_READ_BYTES.fetch_add(n as u64, Ordering::SeqCst);
-                        out.io.fetch_add(1, Ordering::Relaxed);
-                        // Program Resume reports are read here and nowhere else; the bytes go on to the page unchanged
+        let h = named(format!("omher-pty-{id}-reader"), {
+            let out = out.clone();
+            move || {
+                let mut buf = [0u8; 16 * 1024];
+                // Once the session is closed, what is left is read and dropped instead of handed on: closing a
+                // pseudo-terminal can wait until its output has been read (ConPTY, documented for ClosePseudoConsole).
+                let mut forward = true;
+                loop {
+                    // rule 69: the hand-over to the keeper stops this reader for good; a hold called off gives back
+                    // what it held, first
+                    if out.hold.stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    if let Some(back) = out.hold.given_back() {
                         if let Some(t) = resume.as_mut() {
-                            t.feed(&buf[..n]);
+                            t.feed(&back);
                         }
-                        forward = forward && out.pipe.push(&buf[..n]);
+                        forward = forward && out.pipe.push(&back);
+                    }
+                    forward = forward && out.flow.may_read();
+                    let room = out.hold.room(buf.len());
+                    if out.hold.stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    match reader.read(&mut buf[..room]) {
+                        Ok(0) => break,
+                        // a held session's reader is woken from its read by a signal (`Hold::wake_until`)
+                        Err(e) if e.kind() == std::io::ErrorKind::Interrupted && out.hold.woken() => continue,
+                        Err(_) => break,
+                        Ok(n) => {
+                            #[cfg(all(test, unix))]
+                            PTY_READ_BYTES.fetch_add(n as u64, Ordering::SeqCst);
+                            out.io.fetch_add(1, Ordering::Relaxed);
+                            // held for the keeper (rule 69): not handed to the page, and read for Program Resume by
+                            // whichever omher hands it on
+                            if out.hold.take(&buf[..n]) {
+                                continue;
+                            }
+                            // Program Resume reports are read here and nowhere else; the bytes go on to the page unchanged
+                            if let Some(t) = resume.as_mut() {
+                                t.feed(&buf[..n]);
+                            }
+                            forward = forward && out.pipe.push(&buf[..n]);
+                        }
                     }
                 }
+                out.hold.ended.store(true, Ordering::SeqCst);
+                out.pipe.end();
             }
-            out.pipe.end();
         });
+        *out.hold.thread.lock().unwrap() = Some(h);
     }
     named(format!("omher-pty-{id}-coalesce"), move || {
         while let Some(b) = out.pipe.take(COALESCE_WINDOW) {
@@ -1563,11 +1887,19 @@ struct Out {
     flow: Flow,
     /// Bumped by every PTY read and every write: the foreground watcher looks again soon after a change.
     io: AtomicU64,
+    /// Restart to update with terminals kept (rule 69): what the reader holds for the keeper instead of handing on.
+    hold: Hold,
 }
 
 impl Out {
     fn new(marks: (u64, u64)) -> Arc<Out> {
-        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0) })
+        Arc::new(Out { pipe: Pipe::new(COALESCE_BYTES), flow: Flow::new(marks), io: AtomicU64::new(0), hold: Hold::default() })
+    }
+
+    /// Everything handed on so far is drawn: nothing waits to go to the page and the page acknowledged it all.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn drawn(&self) -> bool {
+        self.pipe.state.lock().unwrap().buf.is_empty() && self.flow.state.lock().unwrap().unacked == 0
     }
 
     /// The session is closed: nothing more is handed on, and nothing holds the reader back.
@@ -1575,6 +1907,126 @@ impl Out {
         self.pipe.close();
         self.flow.close();
     }
+}
+
+/// A session's output held for the keeper (BOUNDARY rule 69, keep.rs) while Restart to update installs: from
+/// [`Sessions::hold`] the reader puts what it reads here instead of handing it to the page (at most
+/// [`crate::keep::OUT_CAP`]; past it the reader waits, so the program waits on its terminal as a paused page holds it
+/// back). The hand-over stops the reader for good (`stop`); a hold called off gives the bytes back to the reader, which
+/// hands them on before anything it reads later. Nothing of this runs unless a Restart to update keeps terminals.
+#[derive(Default)]
+struct Hold {
+    on: AtomicBool,
+    stop: AtomicBool,
+    /// the reader thread has ended
+    ended: AtomicBool,
+    /// a hold or a stop is under way, so an interrupted read is the wake-up, not an error
+    waking: AtomicBool,
+    bytes: Mutex<Vec<u8>>,
+    /// called off: these go to the page before anything read later
+    back: Mutex<Option<Vec<u8>>>,
+    /// the reader thread, so a signal can wake it from a blocked read (macOS); never joined, kept so its id stays valid
+    /// while it is signalled
+    thread: Mutex<Option<thread::JoinHandle<()>>>,
+}
+
+impl Hold {
+    /// The reader read `b`: held when a hold is on (true), else the caller hands it on (false).
+    fn take(&self, b: &[u8]) -> bool {
+        let mut g = self.bytes.lock().unwrap();
+        if !self.on.load(Ordering::SeqCst) {
+            return false;
+        }
+        g.extend_from_slice(b);
+        true
+    }
+
+    /// How much the next read may take, at most `n`: while a hold is on, only what still fits under
+    /// [`crate::keep::OUT_CAP`], waiting while nothing does, so what is held reaches the cap exactly and never passes it
+    /// (the hand-over refuses more) and the program waits on its terminal meanwhile, as at the keeper. Without a hold,
+    /// `n` after one load. Never 0 unless a stop is under way (the reader then ends without reading).
+    fn room(&self, n: usize) -> usize {
+        loop {
+            if !self.on.load(Ordering::SeqCst) || self.stop.load(Ordering::SeqCst) {
+                return n;
+            }
+            let held = self.bytes.lock().unwrap().len();
+            if held < crate::keep::OUT_CAP {
+                return n.min(crate::keep::OUT_CAP - held);
+            }
+            thread::sleep(Duration::from_millis(20));
+        }
+    }
+
+    fn woken(&self) -> bool {
+        self.waking.load(Ordering::SeqCst)
+    }
+
+    /// What a hold called off gives back, once.
+    fn given_back(&self) -> Option<Vec<u8>> {
+        self.back.lock().unwrap().take().filter(|b| !b.is_empty())
+    }
+
+    /// Wake the reader from a blocked read (a no-op signal without `SA_RESTART`: the read returns `EINTR`), again every
+    /// 2 ms until `done` or `limit`: a signal sent just before the thread entered its read would otherwise be lost.
+    #[cfg(target_os = "macos")]
+    fn wake_until(&self, done: impl Fn() -> bool, limit: Duration) -> bool {
+        use std::os::unix::thread::JoinHandleExt;
+        wake_handler();
+        let t = self.thread.lock().unwrap().as_ref().map(|h| h.as_pthread_t());
+        let until = Instant::now() + limit;
+        while !done() {
+            if Instant::now() >= until {
+                return false;
+            }
+            if let Some(t) = t.filter(|_| !self.ended.load(Ordering::SeqCst)) {
+                // SAFETY: the thread's handle is held (never joined or detached), so its id stays valid
+                unsafe {
+                    libc::pthread_kill(t, WAKE);
+                }
+            }
+            thread::sleep(Duration::from_millis(2));
+        }
+        true
+    }
+}
+
+/// The signal that wakes a held session's reader: SIGURG is ignored by default and nothing in omher uses it.
+#[cfg(target_os = "macos")]
+const WAKE: libc::c_int = libc::SIGURG;
+
+/// A handler for [`WAKE`] that does nothing, installed without `SA_RESTART` so a blocked read returns `EINTR`; once,
+/// at the first hold.
+#[cfg(target_os = "macos")]
+fn wake_handler() {
+    extern "C" fn nothing(_: libc::c_int) {}
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: a zeroed sigaction with a handler that touches nothing
+        unsafe {
+            let mut sa: libc::sigaction = std::mem::zeroed();
+            sa.sa_sigaction = nothing as extern "C" fn(libc::c_int) as usize;
+            libc::sigaction(WAKE, &sa, std::ptr::null_mut());
+        }
+    });
+}
+
+/// The writer thread of session `id`: what `input` gets, written in order. Its end is reported in the flag.
+fn spawn_writer(id: u32, mut writer: Box<dyn Write + Send>, out: Arc<Out>) -> (SyncSender<Vec<u8>>, Arc<AtomicBool>) {
+    let (input, queued) = mpsc::sync_channel::<Vec<u8>>(INPUT_QUEUE);
+    let writer_done = Arc::new(AtomicBool::new(false));
+    let done = writer_done.clone();
+    named(format!("omher-pty-{id}-writer"), move || {
+        for chunk in queued {
+            if writer.write_all(&chunk).and_then(|_| writer.flush()).is_err() {
+                break;
+            }
+            out.io.fetch_add(1, Ordering::Relaxed);
+        }
+        drop(writer);
+        done.store(true, Ordering::SeqCst);
+    });
+    (input, writer_done)
 }
 
 /// Bytes on their way from the thread that reads the PTY to the thread that hands messages to the sink. At most
@@ -1683,6 +2135,8 @@ struct FlowState {
     closed: bool,
     /// the end of the program's output was read and all of it handed on
     done: bool,
+    /// held for the keeper (rule 69): what is read does not go to the page, so the page's pace does not hold it back
+    held: bool,
 }
 
 impl Flow {
@@ -1713,10 +2167,17 @@ impl Flow {
     /// closed: the reader then reads on to the end without handing anything on.
     fn may_read(&self) -> bool {
         let mut s = self.state.lock().unwrap();
-        while s.paused && !s.draining && !s.closed {
+        while s.paused && !s.draining && !s.closed && !s.held {
             s = self.changed.wait(s).unwrap();
         }
         !s.closed
+    }
+
+    /// A hold for the keeper begins or is called off.
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+    fn hold(&self, on: bool) {
+        self.state.lock().unwrap().held = on;
+        self.changed.notify_all();
     }
 
     fn close(&self) {
@@ -1780,12 +2241,13 @@ pub(crate) fn coalesce(rx: Receiver<Vec<u8>>, max: usize, window: Duration, mut 
 /// is waited for only briefly: it ends once the terminal is gone, and nothing here waits on it for long.
 fn stop(mut s: Live, grace: Duration) {
     s.out.close();
-    // A program that already ended is not signalled: its pid may belong to someone else by now.
-    if !s.exited.load(Ordering::SeqCst) {
+    // A program that already ended is not signalled: its pid may belong to someone else by now (for a program omher
+    // did not start, also not once its pid is another process: `still_ours`).
+    if !s.exited.load(Ordering::SeqCst) && still_ours(s.pid, s.start) {
         signal_group(s.pid, false);
         let _ = s.killer.kill();
     }
-    let Live { master, input, writer_done, exited, pid, .. } = s;
+    let Live { master, input, writer_done, exited, pid, start, .. } = s;
     drop(input); // the writer thread ends after the write it is in, if any
     let wait = |flag: &AtomicBool, limit: Duration| {
         let deadline = Instant::now() + limit;
@@ -1794,11 +2256,21 @@ fn stop(mut s: Live, grace: Duration) {
         }
         flag.load(Ordering::SeqCst)
     };
-    if !wait(&exited, grace) {
+    if !wait(&exited, grace) && still_ours(pid, start) {
         signal_group(pid, true);
     }
     drop(master);
     wait(&writer_done, Duration::from_millis(200));
+}
+
+/// Whether `pid` is still the session's own program: always for one omher started (it is omher's child, so its pid is
+/// not reused before omher waited for it), and for one taken back from the keeper (`start`) only while the process with
+/// that pid has that start.
+fn still_ours(pid: Option<u32>, start: Option<i64>) -> bool {
+    match (pid, start) {
+        (Some(p), Some(st)) => crate::program_resume::proc_info(p).is_some_and(|i| i.start == st),
+        _ => true,
+    }
 }
 
 /// SIGHUP (or SIGKILL when `hard`) to the session's process group. The child is a session leader (the
@@ -2086,7 +2558,7 @@ mod tests {
             assert!(resume_args(agent, id).is_err(), "{agent}");
         }
         let s = Sessions::default();
-        assert!(s.start_agent("claude", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("claude", &std::env::temp_dir(), None, Some("--yolo"), None, &[], false, 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
     }
 
@@ -2143,7 +2615,7 @@ mod tests {
         assert_eq!(dsh_harness(&env, &dirs, fs_of(&[&bot, &shim]), same, Os::Windows), None);
         // and DeepSeek Harness never opens in a terminal session
         let s = Sessions::default();
-        assert!(s.start_agent("dsh", &std::env::temp_dir(), None, None, None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("dsh", &std::env::temp_dir(), None, None, None, &[], false, 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
     }
 
@@ -2199,8 +2671,8 @@ mod tests {
             }
         }
         let s = Sessions::default();
-        assert!(s.start_agent("claude", &std::env::temp_dir(), Some("--dangerously-skip-permissions"), None, None, &[], 80, 24, |_| {}).is_err());
-        assert!(s.start_agent("codex", &std::env::temp_dir(), None, Some("--yolo"), None, &[], 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("claude", &std::env::temp_dir(), Some("--dangerously-skip-permissions"), None, None, &[], false, 80, 24, |_| {}).is_err());
+        assert!(s.start_agent("codex", &std::env::temp_dir(), None, Some("--yolo"), None, &[], false, 80, 24, |_| {}).is_err());
         assert_eq!(s.count(), 0);
     }
 
@@ -2225,8 +2697,8 @@ mod tests {
         // refused before a program is looked up or a process exists
         let s = Sessions::default();
         let tmp = std::env::temp_dir();
-        assert_eq!(s.start_agent("claude", &tmp, None, None, Some("abcdefgh23"), &[], 80, 24, |_| {}).unwrap_err(), "claude sessions are not given a terminal link");
-        assert_eq!(s.start_agent("omh", &tmp, None, None, Some("NOT-A-LINK"), &[], 80, 24, |_| {}).unwrap_err(), "not a terminal link id");
+        assert_eq!(s.start_agent("claude", &tmp, None, None, Some("abcdefgh23"), &[], false, 80, 24, |_| {}).unwrap_err(), "claude sessions are not given a terminal link");
+        assert_eq!(s.start_agent("omh", &tmp, None, None, Some("NOT-A-LINK"), &[], false, 80, 24, |_| {}).unwrap_err(), "not a terminal link id");
         assert_eq!(s.count(), 0);
     }
 
@@ -2261,7 +2733,7 @@ mod tests {
     fn start_agent_accepts_every_allow_listed_agent_for_a_terminal_except_dsh() {
         let s = Sessions::default();
         for a in AGENTS.iter().chain(crate::acp_agents::ACP_LIST.iter().map(|e| &e.agent)) {
-            let err = s.start_agent(a.id, Path::new("relative/dir"), None, None, None, &[], 80, 24, |_| {}).unwrap_err();
+            let err = s.start_agent(a.id, Path::new("relative/dir"), None, None, None, &[], false, 80, 24, |_| {}).unwrap_err();
             if a.id == "dsh" {
                 assert!(err.contains("no terminal view"), "{err}");
             } else {
@@ -2277,7 +2749,7 @@ mod tests {
         let s = Sessions::default();
         let tmp = std::env::temp_dir();
         for bad in ["/bin/sh", "kilo"] {
-            let err = s.start_agent(bad, &tmp, None, None, None, &[], 80, 24, |_| {}).unwrap_err();
+            let err = s.start_agent(bad, &tmp, None, None, None, &[], false, 80, 24, |_| {}).unwrap_err();
             assert_eq!(err, format!("unknown agent \"{bad}\""));
         }
         assert_eq!(s.count(), 0);
@@ -2731,8 +3203,26 @@ mod tests {
             .unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let o = seen.clone();
-        s.watch_foreground(id, Duration::from_millis(50), move |a| o.lock().unwrap().push(a));
+        s.watch_foreground(id, Duration::from_millis(50), move |a, _, _| o.lock().unwrap().push(a));
         (id, seen, exited)
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_its_shell_runs_is_another_program_in_front_until_it_ends() {
+        let s = Sessions::new();
+        let argv = vec!["/bin/sh".into(), "-c".into(), "set -m; sleep 1; sleep 2".into()];
+        let id = s.spawn(argv, &std::env::temp_dir().canonicalize().unwrap(), None, &[], 80, 24, |_| {}).unwrap();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let o = seen.clone();
+        s.watch_foreground(id, Duration::from_millis(50), move |a, other, _| o.lock().unwrap().push((a, other)));
+        thread::sleep(Duration::from_millis(800));
+        // a shell with job control hands the terminal to the command it runs: no agent, another program in front
+        assert_eq!(seen.lock().unwrap().first(), Some(&(None, true)));
+        s.close(id);
+        thread::sleep(Duration::from_millis(300));
+        // the watch ends handing on nothing in front
+        assert_eq!(seen.lock().unwrap().last(), Some(&(None, false)));
     }
 
     #[cfg(unix)]
@@ -2861,7 +3351,7 @@ mod tests {
         let ids: Vec<u32> = (0..20)
             .map(|_| {
                 let id = s.spawn(argv(), &std::env::temp_dir().canonicalize().unwrap(), None, &[], 80, 24, |_| {}).unwrap();
-                s.watch_foreground(id, Duration::from_secs(1), |_| {});
+                s.watch_foreground(id, Duration::from_secs(1), |_, _, _| {});
                 id
             })
             .collect();
@@ -3427,7 +3917,7 @@ mod tests {
         for bad in ["shell", "zsh", "/bin/zsh", "bash -l", "powershell.exe", "cmd"] {
             assert!(agent(bad).is_none(), "{bad}");
             assert!(launch_for(bad).is_err(), "{bad}");
-            assert!(s.start_agent(bad, &std::env::temp_dir(), None, None, None, &[], 80, 24, |_| {}).unwrap_err().contains("unknown agent"));
+            assert!(s.start_agent(bad, &std::env::temp_dir(), None, None, None, &[], false, 80, 24, |_| {}).unwrap_err().contains("unknown agent"));
         }
         assert_eq!(s.count(), 0);
     }
@@ -3489,7 +3979,7 @@ mod tests {
         let out = Arc::new(Mutex::new(Vec::<u8>::new()));
         let o = out.clone();
         let started = s
-            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), &home, 120, 24, move |ev| {
+            .start_shell_resumable(Some(work.to_str().unwrap()), None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: false }), false, &home, 120, 24, move |ev| {
                 if let Output::Data(b) = ev {
                     o.lock().unwrap().extend(b);
                 }
@@ -3508,7 +3998,7 @@ mod tests {
         assert!(store.get(key).is_some());
         // omher starts again; the row comes back and its shell is started to bring the record back
         let s = Sessions::default();
-        let again = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), &home, 120, 24, |_| {}).unwrap();
+        let again = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), false, &home, 120, 24, |_| {}).unwrap();
         // one-shot: gone from memory and from the file before it runs (opening the store also clears launch files, so
         // the file is read directly here)
         assert!(store.get(key).is_none());
@@ -3525,7 +4015,7 @@ mod tests {
             assert!(!work.join("pwned").exists() && !base.join("pwned").exists() && !home.join("pwned").exists());
         }
         // a second start takes nothing: a failed or finished resume is not tried again
-        let third = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), &home, 120, 24, |_| {}).unwrap();
+        let third = s.start_shell_resumable(None, None, Some(key), Some(ShellResume { key: key.into(), store: store.clone(), take: true }), false, &home, 120, 24, |_| {}).unwrap();
         assert!(third.resume_line.is_none());
         s.close_all();
         let _ = std::fs::remove_dir_all(&base);
@@ -3546,7 +4036,7 @@ mod tests {
             let out = Arc::new(Mutex::new(Vec::<u8>::new()));
             let o = out.clone();
             let st = s
-                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, &home, 120, 24, move |ev| {
+                .start_shell_resumable(None, None, Some("q2w3e4r5t6"), r, false, &home, 120, 24, move |ev| {
                     if let Output::Data(b) = ev {
                         o.lock().unwrap().extend(b);
                     }
@@ -3588,11 +4078,163 @@ mod tests {
         s.write(id, b"echo \"link:$OMHER_TERMINAL_LINK:\"\r").unwrap();
         assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("link:q2w3e4r5t6:")), "{:?}", String::from_utf8_lossy(&out.lock().unwrap()));
         // the shell is in front at its prompt; a program it runs in the foreground is not the shell
-        assert!(wait_for(|| s.shell_in_front(id)));
+        assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
         s.write(id, b"sleep 5\r").unwrap();
-        assert!(wait_for(|| !s.shell_in_front(id)));
+        assert!(wait_for(|| s.shell_in_front(id) == Some(false)));
         s.close(id);
-        assert!(!s.shell_in_front(id), "gone");
-        assert!(!s.shell_in_front(9_999));
+        assert_eq!(s.shell_in_front(id), Some(false), "gone");
+        assert_eq!(s.shell_in_front(9_999), Some(false));
+    }
+
+    /// A shell replaced by `exec` keeps its pid and its terminal's foreground group: replaced by another shell
+    /// (`exec /bin/sh`) it is still the shell itself in front, replaced by any other program (`exec ssh host`, here
+    /// `exec sleep`) it is not, and the foreground watcher says another program is in front (confirm review N1).
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_replaced_by_exec_is_the_shell_only_while_a_shell_runs_there() {
+        let home = std::env::temp_dir();
+        let s = Arc::new(Sessions::default());
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let o = out.clone();
+        let (id, _, _) = s
+            .start_shell(None, None, None, &home, 120, 24, move |ev| {
+                if let Output::Data(b) = ev {
+                    o.lock().unwrap().extend(b);
+                }
+            })
+            .unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let w = seen.clone();
+        s.watch_foreground(id, Duration::from_millis(50), move |_, other, _| w.lock().unwrap().push(other));
+        let printed = |t: &str| String::from_utf8_lossy(&out.lock().unwrap()).contains(t);
+        s.write(id, b"echo \"rea\"\"dy\"\r").unwrap();
+        assert!(wait_for(|| printed("ready")));
+        assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
+        // another shell in its place: still the shell itself
+        s.write(id, b"exec /bin/sh\r").unwrap();
+        // typed again until it prints, with a line feed: keys that reach the terminal while the old shell's line
+        // editor still holds it raw keep their carriage return, which is no end of line to the new shell (Linux)
+        let polls = std::sync::atomic::AtomicU32::new(0);
+        assert!(wait_for(|| {
+            if polls.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % 25 == 0 {
+                s.write(id, b"echo \"s\"\"h-in\"\n").unwrap();
+            }
+            printed("sh-in")
+        }));
+        assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
+        // a shell told to run commands has no prompt and no job control: what it runs stays in its own group
+        // (second pass A1)
+        s.write(id, b"exec /bin/sh -c 'sleep 30; :'\r").unwrap();
+        assert!(wait_for(|| s.shell_in_front(id) == Some(false)));
+        s.close(id);
+    }
+
+    /// The same, with a program that is no shell in the shell's place.
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_replaced_by_a_program_is_not_the_shell() {
+        let home = std::env::temp_dir();
+        let s = Arc::new(Sessions::default());
+        let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+        let o = out.clone();
+        let (id, _, _) = s
+            .start_shell(None, None, None, &home, 120, 24, move |ev| {
+                if let Output::Data(b) = ev {
+                    o.lock().unwrap().extend(b);
+                }
+            })
+            .unwrap();
+        let seen = Arc::new(Mutex::new(Vec::<bool>::new()));
+        let w = seen.clone();
+        s.watch_foreground(id, Duration::from_millis(50), move |_, other, _| w.lock().unwrap().push(other));
+        s.write(id, b"echo \"rea\"\"dy\"\r").unwrap();
+        assert!(wait_for(|| String::from_utf8_lossy(&out.lock().unwrap()).contains("ready")));
+        assert!(wait_for(|| s.shell_in_front(id) == Some(true)));
+        // a program that is no shell in its place, same pid, same group: not the shell
+        s.write(id, b"exec sleep 30\r").unwrap();
+        assert!(wait_for(|| s.shell_in_front(id) == Some(false)));
+        assert!(wait_for(|| seen.lock().unwrap().last() == Some(&true)), "{:?}", seen.lock().unwrap());
+        s.close(id);
+    }
+
+    /// A zsh and a bash started with omher's shell integration (rule 67: bash as `bash --posix -l` with its script in a
+    /// variable, zsh with its folder) still read as the shell itself at their prompt, and still not once `exec` put a
+    /// shell told to run a command or another program in their place: the foreground check of rule 11 gives the same
+    /// answers as without it. pwsh, started `-l -NoExit -Command <omher's script>`, never reads as the shell itself (it
+    /// has no job control; review M2 of wave 4), not even at its prompt. Each shell where `/etc/shells` lists it here
+    /// (bash only from version 5.1).
+    #[cfg(unix)]
+    #[test]
+    fn a_shell_with_omhers_integration_is_still_the_shell_only_at_its_prompt() {
+        let home = std::env::temp_dir().join(format!("omher-si-fg-{}", std::process::id()));
+        std::fs::create_dir_all(&home).unwrap();
+        let s = Arc::new(Sessions::default());
+        let mut ran = vec![];
+        for e in s.shells() {
+            // PowerShell: never the shell itself, at its prompt too. Each check prints LOADED-YES or LOADED-NO, so a
+            // failure tells a missing function from a shell that never answered.
+            let (loaded, replace, at_prompt) = match e.label.as_str() {
+                "zsh" => ("typeset -f _omher_si_cwd >/dev/null && echo \"LOADED\"\"-YES\" || echo \"LOADED\"\"-NO\"", Some("exec /bin/sh -c 'sleep 30; :'"), true),
+                "bash" => ("declare -F __omher_si_cwd >/dev/null && echo \"LOADED\"\"-YES\" || echo \"LOADED\"\"-NO\"", Some("exec sleep 30"), true),
+                "pwsh" => ("if (Get-Command __omher_si_cwd -ErrorAction Ignore) { 'LOADED'+'-YES' } else { 'LOADED'+'-NO' }", None, false),
+                _ => continue,
+            };
+            if crate::shell_init::for_shell(&e.argv(), &home).is_none() {
+                continue; // macOS's /bin/bash 3.2: no integration
+            }
+            let out = Arc::new(Mutex::new(Vec::<u8>::new()));
+            let o = out.clone();
+            let id = s
+                .start_shell_resumable(None, Some(&e.id), None, None, true, &home, 120, 24, move |ev| {
+                    if let Output::Data(b) = ev {
+                        o.lock().unwrap().extend(b);
+                    }
+                })
+                .unwrap()
+                .id;
+            let text = || String::from_utf8_lossy(&out.lock().unwrap()).into_owned();
+            // the terminal's answer to a cursor position request (PowerShell's line editor asks, and waits for it), as
+            // xterm gives in omher
+            let asked = std::sync::atomic::AtomicUsize::new(0);
+            let answer = || {
+                let n = text().matches("\x1b[6n").count();
+                while asked.load(std::sync::atomic::Ordering::SeqCst) < n {
+                    let _ = s.write(id, b"\x1b[1;1R");
+                    asked.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                }
+            };
+            let transcript = || {
+                let t = text();
+                let tail: String = t.chars().rev().take(4000).collect::<Vec<_>>().into_iter().rev().collect();
+                let failed = crate::shell_init::psreadline_failure(&t).map(|x| format!(" PSReadLine failed: {x};")).unwrap_or_default();
+                format!("{}{failed} ({} bytes, last 4000 characters): {tail:?}", e.path, t.len())
+            };
+            // the line editor reads at the `n`th prompt (as crate::shell_init::line_editor_reads): after the `n`th
+            // folder report omher's script sends at every prompt (also when another integration sends the marks), zle
+            // or readline drew the prompt's end mark (`MARK_B`), or PSReadLine asked where the cursor is (`ESC[6n`, answered
+            // above). Nothing is typed before: a line typed earlier lands before the line editor (CI macOS: pwsh dropped
+            // its Enter). PowerShell's predictions stay as this computer's profile has them; the check's answer is a
+            // line of its own either way.
+            let reads = |n: usize| {
+                let t = text();
+                let Some((at, _)) = t.match_indices("\x1b]7;file://").nth(n - 1) else { return false };
+                let after = &t[at..];
+                if e.label == "pwsh" { after.contains("\x1b[6n") } else { after.contains(crate::shell_init::MARK_B) }
+            };
+            assert!(wait_for(|| { answer(); reads(1) }), "the line editor never read at the first prompt: {}", transcript());
+            s.write(id, format!("{loaded}\r").as_bytes()).unwrap();
+            assert!(wait_for(|| { answer(); text().contains("LOADED-") }), "no answer to the check: {}", transcript());
+            assert!(text().contains("LOADED-YES"), "the shell has no omher function: {}", transcript());
+            assert!(wait_for(|| { answer(); s.shell_in_front(id) == Some(at_prompt) }), "{}", transcript());
+            if let Some(replace) = replace {
+                assert!(wait_for(|| { answer(); reads(2) }), "the line editor never read at the second prompt: {}", transcript());
+                s.write(id, format!("{replace}\r").as_bytes()).unwrap();
+                assert!(wait_for(|| s.shell_in_front(id) == Some(false)), "{}", e.path);
+            }
+            s.close(id);
+            ran.push(e.path.clone());
+        }
+        eprintln!("shells with the integration looked at: {ran:?} of {:?}", s.shells().iter().map(|e| &e.path).collect::<Vec<_>>());
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

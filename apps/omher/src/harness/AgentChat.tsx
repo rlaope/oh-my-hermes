@@ -5,8 +5,9 @@
 // calls are our step rows between the bubbles, in order, each opening to its full input and result; its own children
 // are our subagent rows, a click opens their chat in place (breadcrumb Kami › child › grandchild). The last left
 // bubble is its answer; the parent's acceptance is not part of the child's session and never shows. No composer, no
-// edit, no resend. An interrupt, a compaction or an API error is one dim status line between them. Polls every 3 s
-// while the session runs.
+// edit, no resend. An interrupt, a compaction or an API error is one dim status line between them, and a Claude Code
+// turn that ended with jobs still running in the background ends on one ("Turn ended · waiting on 2 background jobs").
+// Polls every 3 s while the session runs, and while such jobs are out (the bridge then says it runs).
 import { useEffect, useRef, useState } from "react";
 import { Bubble } from "../chat/parts/Bubble";
 import { StepRow } from "../chat/activity/Activity.slot";

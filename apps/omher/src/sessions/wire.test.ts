@@ -27,6 +27,21 @@ describe("session-fg", () => {
     expect(got).toEqual(["pi"]);
     off();
   });
+  it("carries whether another program is in front, early events too; anything but true is no", () => {
+    const got: [string | null, boolean][] = [];
+    dispatchSessionFg({ id: 105, agent: null, other: true });
+    const off = onSessionFg(105, (a, o) => got.push([a, o]));
+    dispatchSessionFg({ id: 105, agent: "claude", other: true });
+    dispatchSessionFg({ id: 105, agent: null });
+    dispatchSessionFg({ id: 105, agent: null, other: "yes" as unknown as boolean });
+    expect(got).toEqual([
+      [null, true],
+      ["claude", true],
+      [null, false],
+      [null, false],
+    ]);
+    off();
+  });
   it("an empty agent is the shell", () => {
     const got: (string | null)[] = [];
     const off = onSessionFg(104, (x) => got.push(x));

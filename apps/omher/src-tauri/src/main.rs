@@ -6,7 +6,15 @@ fn main() {
     if let Some(code) = omher_lib::resume_exec(&args) {
         std::process::exit(code);
     }
+    // Restart to update's keeper of the TERMINALS programs (rule 69): handled before anything of the app starts
+    if let Some(code) = omher_lib::terminal_keeper(&args) {
+        std::process::exit(code);
+    }
     if let Some(code) = omher_lib::statusline_relay(&args) {
+        std::process::exit(code);
+    }
+    // its hooks run this binary as a relay too (rule 66): handled before anything of the app starts
+    if let Some(code) = omher_lib::claude_hook_relay(&args) {
         std::process::exit(code);
     }
     omher_lib::run()

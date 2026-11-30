@@ -7,10 +7,19 @@
 // the rest (then the list scrolls).
 // A Claude Code or Codex in a TERMINALS row stopped on its permission dialog or a choice menu is an ask too
 // (sessions/termAsks.ts), in the same time order: the row's agent mark, the dialog's one line; its item opens that
-// row with the keyboard in its terminal, where 1/2/3 or Enter answer it.
+// row with the keyboard in its terminal, where 1/2/3 or Enter answer it. When its menu read whole, the entry also
+// shows the dialog's context and its options: a click on a once-only option (or 1, 2, 3 while the entry has the focus)
+// answers it from here (sessions.ts `answerTermAsk`: arrow keys and Enter, only while that same menu is on screen),
+// Dismiss sends Esc where the dialog offers it, and an option that would change the agent's own rules or wants typed
+// text is shown but answered in the terminal.
 // A thread whose pull request is open with failing checks is listed too, after the asks, with its own reason
 // ("checks failing on #12", tag Checks); its item opens the thread. It is a display only: the thread's own state is
 // untouched, and ⌘J still steps through the asks alone. It leaves when the checks pass or the PR is merged or closed.
+// Two TERMINALS rows whose agents edited the same file within 10 minutes are listed too, one entry per pair, after the
+// asks (sessions/editOverlap.ts, rule 64): the files, Focus for each row and Dismiss. A display only, like a failing
+// pull request: ⌘J steps through the asks alone and the Dock count does not include it.
+// The restore question after an unclean end, left for later (app/restoreAsk.ts), is listed first, with its own tag
+// (Restore) and the number of saved terminals it holds; its item opens the question again.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
@@ -18,8 +27,13 @@ import { askFrom, askText, isSessionChat, useStore, type Ask } from "../state/st
 import { SessionFace } from "../sessions/SessionFace";
 import { AgentMark } from "../sessions/AgentMark";
 import { termAskKey, useTermAsks, type TermAsk } from "../sessions/termAsks";
+import { getSessions } from "../sessions/sessions";
+import { choiceIndexForKey } from "../chat/cards/choices";
 import { Avatar, ChevronDown } from "../ui";
 import type { FailingThread } from "../threads/prs";
+import { useOverlapPairs } from "../sessions/editOverlap";
+import { OverlapEntry, overlapName } from "../sessions/OverlapMark";
+import { reopen, useRestoreAsk } from "../app/restoreAsk";
 
 /** An ask as one plain line, with `code` spans set in mono instead of showing raw backticks. */
 export function AskLine({ text }: { text: string }) {
@@ -56,8 +70,73 @@ export function glued(text: string): ReactNode[] {
   });
 }
 
+/** A terminal ask's context and options, answered from the list (sessions.ts `answerTermAsk`). A click the screen no
+ *  longer matches sends nothing and the entry shows what is there now. */
+function TermAskActs({ x }: { x: TermAsk }) {
+  const m = x.menu;
+  if (!m) return null;
+  const answer = (pick: number | "dismiss") => void getSessions().answerTermAsk(x.session, m.key, pick);
+  return (
+    <div
+      className="needs-acts"
+      role="group"
+      aria-label={x.title}
+      data-testid="needs-term-acts"
+      data-term={x.session}
+      onKeyDown={(e) => {
+        const i = choiceIndexForKey(e, m.options.length);
+        if (i < 0 || !m.options[i]!.once) return;
+        e.preventDefault();
+        answer(i);
+      }}
+    >
+      {!!x.context?.length && (
+        <span className="needs-ctx" data-testid="needs-term-context">
+          {x.context.slice(-3).join("\n")}
+        </span>
+      )}
+      {x.unsent && (
+        <span className="needs-ctx" role="status" data-testid="needs-term-unsent">
+          {t("needs.termNotSent")}
+        </span>
+      )}
+      {m.options.map((o, i) => (
+        <button
+          key={o.n}
+          type="button"
+          className={`needs-opt${i === m.cursor ? " cur" : ""}`}
+          data-testid="needs-term-opt"
+          data-n={o.n}
+          disabled={!o.once}
+          title={o.once ? o.note || undefined : t("needs.termInTerminal")}
+          onClick={() => answer(i)}
+        >
+          <span className="needs-opt-n">{o.n}</span>
+          {o.label}
+        </button>
+      ))}
+      {m.esc && (
+        <button type="button" className="needs-opt dismiss" data-testid="needs-term-dismiss" onClick={() => answer("dismiss")}>
+          {t("needs.termDismiss")}
+        </button>
+      )}
+    </div>
+  );
+}
+
 /** Asks the list shows before its "+N more" row: three two-line entries fit without cutting one. */
 const SHOW = 3;
+
+/** What the list shows before "+N more": the restore question's entry first (it counts toward the three), then the
+ *  asks, the same-file pairs and the failing pull requests, in that order; `more` is what is left. */
+export function needsShown<E, O, P>(restore: boolean, entries: E[], overlaps: O[], prs: P[], all: boolean): { shown: E[]; shownOverlaps: O[]; shownPrs: P[]; more: number } {
+  const room = SHOW - (restore ? 1 : 0);
+  const fits = all || entries.length + overlaps.length + prs.length <= room;
+  const shown = fits ? entries : entries.slice(0, room);
+  const shownOverlaps = fits ? overlaps : overlaps.slice(0, Math.max(0, room - shown.length));
+  const shownPrs = fits ? prs : prs.slice(0, Math.max(0, room - shown.length - shownOverlaps.length));
+  return { shown, shownOverlaps, shownPrs, more: entries.length + overlaps.length + prs.length - shown.length - shownOverlaps.length - shownPrs.length };
+}
 
 /** A failing pull request's line in the strip and the list: "checks failing on #12". */
 export const prReason = (f: Pick<FailingThread, "pr">) => t("needs.prFailing", { n: f.pr.number });
@@ -73,16 +152,23 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   const [all, setAll] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   const terms = useTermAsks();
+  const ask = useRestoreAsk();
+  // the restore question waits here only while its card is closed and no undo window is counting down
+  const restore = ask && !ask.open && ask.goneUntil === null ? ask : null;
+  const overlaps = useOverlapPairs();
   const now = useNow(asks.length + terms.length > 0, 5_000);
   // bot asks and terminal agents' asks, oldest first
   const entries: ({ bot: Ask } | { term: TermAsk })[] = [...asks.map((a) => ({ bot: a, ts: a.ts })), ...terms.map((x) => ({ term: x, ts: x.ts }))].sort((a, b) => a.ts - b.ts);
-  const total = entries.length + prs.length;
+  const total = (restore ? 1 : 0) + entries.length + overlaps.length + prs.length;
   useEffect(() => {
     if (!open) setAll(false);
   }, [open]);
-  // "+N more" leaves with the click: the focus goes to the first ask it showed
+  // "+N more" leaves with the click: the focus goes to the first entry it showed; a same-file pair's header is no
+  // button, so its first button (Focus) takes it
   useEffect(() => {
-    if (all) ref.current?.querySelectorAll<HTMLButtonElement>(".needs-item")[SHOW]?.focus();
+    if (!all) return;
+    const item = ref.current?.querySelectorAll<HTMLElement>(".needs-item")[SHOW];
+    (item?.matches("button") ? item : item?.closest(".needs-term")?.querySelector<HTMLButtonElement>("button"))?.focus();
   }, [all]);
   useEffect(() => {
     if (!open) return;
@@ -98,10 +184,11 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   if (!total) return null;
   const name = (bot: string) => askFrom(s, bot);
   const n = total;
-  const shown = all || entries.length <= SHOW ? entries : entries.slice(0, SHOW);
-  const shownPrs = all || entries.length + prs.length <= SHOW ? prs : prs.slice(0, Math.max(0, SHOW - shown.length));
-  // who waits, in the list's order (asks oldest first, then the failing pull requests)
-  const line = stripText(n, [...entries.map((e) => ("bot" in e ? name(e.bot.bot) : e.term.name)), ...prs.map((f) => prWho(s, f, name(f.bot)))]);
+  const { shown, shownOverlaps, shownPrs, more } = needsShown(!!restore, entries, overlaps, prs, all);
+  // who waits, in the list's order (the restore question, the asks oldest first, then the rows editing the same file,
+  // then the failing pull requests)
+  const agents = getSessions().getState().agents;
+  const line = stripText(n, [...(restore ? [t("restore.who")] : []), ...entries.map((e) => ("bot" in e ? name(e.bot.bot) : e.term.name)), ...overlaps.flatMap((p) => [overlapName(p.a, agents), overlapName(p.b, agents)]), ...prs.map((f) => prWho(s, f, name(f.bot)))]);
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘J" : "Ctrl+J";
   return (
     <div
@@ -140,38 +227,71 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
           aria-label={t("needs.list")}
           data-testid="needs-list"
         >
+          {restore && (
+            <button
+              type="button"
+              role="listitem"
+              className="needs-item"
+              data-testid="needs-restore"
+              onClick={() => {
+                setOpen(false);
+                reopen();
+              }}
+            >
+              <span className="ss-face" style={{ width: 20, height: 20 }} aria-hidden="true" />
+              <span className="needs-m">
+                <span className="needs-r1">
+                  <span className="needs-b">{t("restore.who")}</span>
+                  <span className="needs-tag" data-testid="needs-tag">
+                    {t("restore.tag")}
+                  </span>
+                </span>
+                <span className="needs-q">{t("restore.waiting", { n: restore.rows.length })}</span>
+              </span>
+            </button>
+          )}
           {shown.map((e) => {
             if ("term" in e) {
               const x = e.term;
               return (
-                <button
-                  key={termAskKey(x.session)}
-                  type="button"
-                  role="listitem"
-                  className="needs-item"
-                  data-testid="needs-item"
-                  data-term={x.session}
-                  onClick={() => {
-                    setOpen(false);
-                    void s.jumpToAsk(termAskKey(x.session), x.id);
-                  }}
-                >
-                  <span className="ss-face" style={{ width: 20, height: 20 }} data-testid="session-face">
-                    <AgentMark agent={x.agent} size={11} />
-                  </span>
-                  <span className="needs-m">
-                    <span className="needs-r1">
-                      <span className="needs-b">{x.name}</span>
-                      <span className="needs-tag" data-testid="needs-tag">
-                        {x.kind === "approve" ? t("needs.approve") : t("needs.question")}
+                <div key={termAskKey(x.session)} className="needs-term">
+                  <button
+                    type="button"
+                    role="listitem"
+                    className="needs-item"
+                    data-testid="needs-item"
+                    data-term={x.session}
+                    onKeyDown={(ev) => {
+                      // 1, 2, 3 on the entry pick as they do on its options (never typed into the terminal)
+                      const m = x.menu;
+                      const i = m ? choiceIndexForKey(ev, m.options.length) : -1;
+                      if (i < 0 || !m!.options[i]!.once) return;
+                      ev.preventDefault();
+                      void getSessions().answerTermAsk(x.session, m!.key, i);
+                    }}
+                    onClick={() => {
+                      setOpen(false);
+                      void s.jumpToAsk(termAskKey(x.session), x.id);
+                    }}
+                  >
+                    <span className="ss-face" style={{ width: 20, height: 20 }} data-testid="session-face">
+                      <AgentMark agent={x.agent} size={11} />
+                    </span>
+                    <span className="needs-m">
+                      <span className="needs-r1">
+                        <span className="needs-b">{x.name}</span>
+                        <span className="needs-tag" data-testid="needs-tag">
+                          {x.kind === "approve" ? t("needs.approve") : t("needs.question")}
+                        </span>
+                        <span className="needs-age">{age(x.ts, now)}</span>
                       </span>
-                      <span className="needs-age">{age(x.ts, now)}</span>
+                      <span className="needs-q" title={x.title}>
+                        {x.title}
+                      </span>
                     </span>
-                    <span className="needs-q" title={x.title}>
-                      {x.title}
-                    </span>
-                  </span>
-                </button>
+                  </button>
+                  <TermAskActs x={x} />
+                </div>
               );
             }
             const a = e.bot;
@@ -203,6 +323,9 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
               </button>
             );
           })}
+          {shownOverlaps.map((p) => (
+            <OverlapEntry key={`overlap:${p.key}`} pair={p} onFocus={() => setOpen(false)} />
+          ))}
           {shownPrs.map((f) => (
             <button
               key={`pr:${f.bot}:${f.thread}`}
@@ -230,9 +353,9 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
               </span>
             </button>
           ))}
-          {shown.length + shownPrs.length < n && (
+          {more > 0 && (
             <button type="button" className="needs-more" onClick={() => setAll(true)} data-testid="needs-more">
-              {t("needs.more", { n: n - shown.length - shownPrs.length })}
+              {t("needs.more", { n: more })}
             </button>
           )}
         </div>

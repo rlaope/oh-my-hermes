@@ -13,7 +13,7 @@
 // Line 1 is the session's name (the person's, the agent's own title, a summary of the first message, else the
 // folder) and line 2 the folder and the agent. Double-click the name, or right-click › Rename, to name it. A TERMINALS
 // row dragged onto the open terminal splits it there (splitDrag.ts).
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type PointerEvent as ReactPointerEvent, type RefObject } from "react";
+import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from "react";
 import { getStore, useStore } from "../state/store";
 import { CloseIcon, LiveRing, PlusIcon, Popover, TypingDots } from "../ui";
 import { busyFor, shortTime } from "../app/time";
@@ -23,6 +23,7 @@ import { AgentMark } from "./AgentMark";
 import { agentDef, agentLabel, draftFolder, folderChoices, folderName, hermesOnly, installLine, isNews, isTerminalRec, menuFocus, menuOrder, missingNote, parentPath, SHELL, splitPaneName, termActivity, termFallbackName, terminalAgents, termMarkAgent, termStatus, tildePath, type AgentId, type AgentInfo, type RowMark, type SessionRec, type TermStatus, type Unseen } from "./agents";
 import { useServerMode } from "../app/remote";
 import { TermRowMark } from "./TermRowMark";
+import { TermOverlapMark } from "./OverlapMark";
 import { SplitGlyph, splitWith, useSplit, useSplitPrune } from "./SplitView";
 import { SplitCard, type RowMenuKit } from "./SplitLayoutCard";
 import { pressToSplit } from "./splitDrag";
@@ -30,13 +31,18 @@ import { groupOf, groupSessions, paneOf } from "./splitState";
 import type { Layout } from "../terminal/layout";
 import { usePendingRequests } from "./termShare";
 import { useTermAsked } from "./termAsks";
-import { countRender, useAnyFlowing, useTermFace } from "./termActivity";
+import { agentStateOf, stateLine, useAgentState, useAgentStatesVersion } from "./agentState";
+import { PortChips, PortMenuLines, PortStopConfirm, portMenuRows, portsWidth, stopPort, useRowPorts } from "./PortChips";
+import type { TermPort } from "./termPorts";
+import { countRender, flowing, useAnyFlowing, useTermFace } from "./termActivity";
+import { agentWorking, gitFace, useFolderGit } from "./folderGit";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
 import { getHost, type PastChat } from "./host";
 import { getSessions, useSessions } from "./sessions";
 import { pickTitle } from "./titles";
+import { pastRunning } from "./pastRunning";
 import { onOpenNewSessionMenu, openNewSessionMenu, useShells } from "./newMenu";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { TermLinkGone } from "./termLinkOpen";
@@ -46,6 +52,9 @@ import type { Account, AccountCli, AccountGroup } from "../lib/protocol";
 import { useAccounts } from "../settings/accounts/useAccounts";
 import { accountForNewSessions } from "../settings/accounts/rules";
 import { CloseToasts } from "./CloseToasts";
+import { askEndRemote, RemoteEndAsk, RemoteTermItems, remoteStateLine, useRemoteTick } from "./RemoteTerm";
+import { askMoveConv, canMoveNow, MoveConvAsk } from "./MoveConv";
+import { isRemote } from "./rterm";
 import { matchesSearch, searchKey } from "../lib/textMatch";
 
 /** The Accounts CLI a new session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
@@ -125,6 +134,10 @@ export function SessionsHeader() {
       </span>
       <TermLinkGone />
       <CloseToasts />
+      {/* End session's question for a row on another computer (rule 68): here, so it outlives the row it closes */}
+      <RemoteEndAsk />
+      {/* Continue on another computer's dialog (rule 70): here too, so it outlives the row a move closes */}
+      <MoveConvAsk />
     </div>
   );
 }
@@ -504,6 +517,8 @@ function NewSessionMenu({ onClose, trigger, initialFolder }: { onClose: () => vo
             })}
           </div>
         )}
+        {/* a terminal on each connected Remote machine, or on the server (rule 68) */}
+        {ready && <RemoteTermItems onPick={() => close("pick")} />}
         {(parts?.shown ?? []).map(row)}
         {parts && parts.more.length > 0 && (
           <button
@@ -730,18 +745,25 @@ function PastList({ agent, folder, onBack, onPick }: { agent: PastAgent; folder:
           {shown.map((c) => {
             const said = pastSaid(c);
             const fork = pastFork(c);
+            // open now: in a TERMINALS row here (picking it opens that row), or elsewhere (it cannot be opened twice)
+            const run = pastRunning(c, ss.list, ss.agents);
+            const runLine = run?.where === "here" ? t("ss.past.runHere", { name: run.name }) : run ? t("ss.past.runElsewhere") : "";
+            const runShort = run?.where === "elsewhere" ? t("ss.past.runAway") : runLine;
             return (
               <button
                 key={c.id}
                 type="button"
                 role="menuitem"
-                className="ss-item ss-past-row"
-                title={[c.title, fork, said, c.cwd].filter(Boolean).join("\n")}
+                className={`ss-item ss-past-row${run?.where === "elsewhere" ? " ss-past-away" : ""}`}
+                aria-disabled={run?.where === "elsewhere" || undefined}
+                title={[c.title, fork, runLine, said, c.cwd].filter(Boolean).join("\n")}
                 onClick={() => {
+                  if (run?.where === "elsewhere") return;
                   onPick();
                   getSessions().continuePast(c);
                 }}
                 data-testid={`session-past-row-${c.id}`}
+                data-running={run?.where}
               >
                 <span className="ss-n ss-n-as">
                   <span className="ss-head">
@@ -751,11 +773,22 @@ function PastList({ agent, folder, onBack, onPick }: { agent: PastAgent; folder:
                         {fork}
                       </span>
                     )}
+                    {run && (
+                      <span className="ss-past-run" data-testid="session-past-running">
+                        {t("ss.past.running")}
+                      </span>
+                    )}
                   </span>
-                  {said && (
-                    <span className="ss-as ss-past-said" data-testid="session-past-said">
-                      {said}
+                  {run ? (
+                    <span className="ss-as ss-past-said" data-testid="session-past-where">
+                      {runShort}
                     </span>
+                  ) : (
+                    said && (
+                      <span className="ss-as ss-past-said" data-testid="session-past-said">
+                        {said}
+                      </span>
+                    )
                   )}
                   <span className="ss-as">
                     {tildePath(c.cwd, ss.home)} · {ageOf(c.at)}
@@ -861,6 +894,8 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
   // sessions a bot asks to type into: a collapsed folder's amber dot counts only these waits, never a ring
   const pending = usePendingRequests();
   const asks = useMemo(() => new Set(pending.map((r) => r.sessionId)), [pending]);
+  // a row's resolved state feeds its collapsed folder's summary: read again when one changes
+  useAgentStatesVersion();
   const [confirm, setConfirm] = useState<string | null>(null);
   const [refocus, setRefocus] = useState<string | null>(null);
   // the header's x asks here (askCloseRow): its row's folder opens so the question shows
@@ -1025,8 +1060,9 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
             index={gi}
             all={all.map((x) => x.cwd)}
             added={isAddedFolder(folders, g.cwd)}
-            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], 0)))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
+            summary={{ ...folderSummary(members.map((r) => (asks.has(r.id) ? "bell" : termStatus(r, ss.unseen[r.id], agentStateOf(r.id))))), running: members.filter((r) => (r.status === "running" || r.status === "starting") && termMarkAgent(r) !== null).length }}
             flowIds={shut ? members.filter((r) => (r.status === "running" || r.status === "starting") && !isNews(ss.unseen[r.id])).map((r) => r.id) : NO_IDS}
+            agentWork={agentWorking(members.filter((r) => r.status === "running" || r.status === "starting").map((r) => agentStateOf(r.id)))}
           />
           {!shut &&
             mine.map((c) => {
@@ -1132,14 +1168,21 @@ const NO_IDS: readonly string[] = [];
  *  their live summary (the spinner while one prints, the amber dot while one waits for you, a red dot when one
  *  failed). Right-click: New terminal here, Collapse others, Show in Finder, New folder…, and for a folder the person
  *  added (`added`) Remove from list. Drag to reorder. */
-function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[] }) {
+function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds, agentWork }: { cwd: string; home: string | null; shut: boolean; index: number; all: string[]; added: boolean; summary: ReturnType<typeof folderSummary> & { running: number }; flowIds: readonly string[]; agentWork: boolean }) {
   // the spinner: output flows in one of its running sessions that is not waiting for the person (termStatus's
   // "busy"), followed here and not through the list
+  // (or its Claude Code or Codex says it works: the base summary, from each row's resolved state)
   const busy = useAnyFlowing(flowIds);
-  const summary = { ...base, busy };
+  const summary = { ...base, busy: busy || base.busy };
   const [branch, setBranch] = useState("");
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const drag = useFolderDrag(cwd, all);
+  // the repository's git state (rule 62, folderGit.ts): read while this header is on screen, again soon after the
+  // agent in one of its terminals says it stopped working (its own state, never output flowing); null (off, not a
+  // repository, a read that failed) keeps the HEAD branch below
+  const headRef = useRef<HTMLDivElement>(null);
+  const git = useFolderGit(cwd, headRef, agentWork);
+  const face = git && gitFace(git);
   useEffect(() => {
     let live = true;
     if (cwd)
@@ -1157,6 +1200,7 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
   const toggle = () => setFolderPrefs(toggleFolder(getFolderPrefs(), cwd));
   return (
     <div
+      ref={headRef}
       className={`tg-h${index === 0 ? " first" : ""}`}
       title={tildePath(cwd, home)}
       data-testid="term-group-head"
@@ -1199,11 +1243,23 @@ function FolderHead({ cwd, home, shut, index, all, added, summary: base, flowIds
             header's tooltip */}
         <span className="tg-b" data-testid="term-group-path">
           {parentPath(tildePath(cwd, home)) || tildePath(cwd, home)}
-          {branch && (
+          {face ? (
             <>
               {" · "}
-              <span data-testid="term-group-branch">{branch}</span>
+              <span className="tg-git" title={face.tip} data-testid="term-group-git">
+                <span data-testid="term-group-branch">{face.name}</span>
+                {face.changed && <span className="tg-gc" data-testid="term-group-changed">{face.changed}</span>}
+                {face.ahead && <span className="tg-ga" data-testid="term-group-ahead">{face.ahead}</span>}
+                {face.behind && <span className="tg-ga" data-testid="term-group-behind">{face.behind}</span>}
+              </span>
             </>
+          ) : (
+            branch && (
+              <>
+                {" · "}
+                <span data-testid="term-group-branch">{branch}</span>
+              </>
+            )
           )}
         </span>
       </button>
@@ -1340,10 +1396,14 @@ export function rowMenuItems(rec: Pick<SessionRec, "cwd" | "agentSession">): Row
 }
 /** A TERMINALS row's menu: Rename, Reveal, Open in the system terminal, Copy link (its `omher://terminal/…`),
  *  Hand to <bot> (its folder, when a bot of this computer is online: `canHand`), New terminal here, Close. */
-export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId">, canHand = false): RowAction[] {
-  return ["rename", ...(rec.cwd ? (["reveal", "terminal"] as const) : []), ...(rec.linkId ? (["link"] as const) : []), ...(rec.cwd && canHand ? (["hand"] as const) : []), "here", "close"];
+export function termMenuItems(rec: Pick<SessionRec, "cwd" | "linkId"> & Partial<Pick<SessionRec, "agent" | "on">>, canHand = false, canMove = false): RowAction[] {
+  // a row on another computer (rule 68): its folder is this computer's home, so no Reveal, system terminal, Hand or New
+  // terminal here; End session ends its tmux session there
+  if (isRemote({ agent: rec.agent ?? "", on: rec.on })) return ["rename", ...(rec.linkId ? (["link"] as const) : []), "end", "close"];
+  // Continue on another computer (rule 70): a Claude Code row's conversation, when convMove.ts `canMove` says so
+  return ["rename", ...(rec.cwd ? (["reveal", "terminal"] as const) : []), ...(rec.linkId ? (["link"] as const) : []), ...(rec.cwd && canHand ? (["hand"] as const) : []), ...(canMove ? (["move"] as const) : []), "here", "close"];
 }
-export type RowAction = "rename" | "reveal" | "terminal" | "copy" | "link" | "hand" | "here" | "close";
+export type RowAction = "rename" | "reveal" | "terminal" | "copy" | "link" | "hand" | "move" | "here" | "end" | "close";
 
 /** \"Show in Finder\" on macOS, \"Show in Explorer\" on Windows, \"Show in file manager\" elsewhere. */
 const revealWord = () => {
@@ -1358,7 +1418,9 @@ const ROW_ACTION_LABEL: Record<RowAction, () => string> = {
   copy: () => t("ss.menu.copyId"),
   link: () => t("tlink.copy"),
   hand: handLabel,
+  move: () => t("cmove.menu"),
   here: () => t("term.here"),
+  end: () => t("rterm.end"),
   close: () => t("ss.close"),
 };
 const ROW_ACTION_ID: Record<RowAction, string> = {
@@ -1368,13 +1430,15 @@ const ROW_ACTION_ID: Record<RowAction, string> = {
   copy: "session-copy-id",
   link: "session-copy-link",
   hand: "session-hand",
+  move: "session-move",
   here: "session-new-here",
+  end: "session-remote-end",
   close: "session-menu-close",
 };
 
 /** Right-click menu of a session row (rowMenuItems). Placed at the pointer, inside the window. Arrow keys move,
  *  Home / End jump, Enter picks, Esc closes and gives the keyboard back to `back` (the row or cell that opened it). */
-export function SessionMenu({ at, name, actions, onPick, onDismiss, back }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null }) {
+export function SessionMenu({ at, name, actions, onPick, onDismiss, back, extra }: { at: { x: number; y: number }; name: string; actions: RowAction[]; onPick: (a: RowAction) => void; onDismiss: () => void; back?: () => HTMLElement | null; extra?: (dismiss: () => void) => ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {
     ref.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -1408,6 +1472,8 @@ export function SessionMenu({ at, name, actions, onPick, onDismiss, back }: { at
         btns[to % btns.length]?.focus();
       }}
     >
+      {/* a TERMINALS row's listening ports (PortChips.tsx), above its own items */}
+      {extra?.(onDismiss)}
       {actions.map((a) => (
         <button
           key={a}
@@ -1447,6 +1513,8 @@ function termRowAct(rec: SessionRec, a: RowAction, rename: () => void, close: (r
   else if (a === "terminal") void sx.openTerminal(rec.id);
   else if (a === "link") void sx.copyLink(rec.id);
   else if (a === "here") sx.startTerminal(rec.agent, rec.cwd, rec.shell);
+  else if (a === "end") askEndRemote(rec);
+  else if (a === "move") askMoveConv(rec);
   else if (a === "close") close(rec);
 }
 
@@ -1494,7 +1562,7 @@ function NameInput({ initial, auto, onDone }: { initial: string; auto: boolean; 
 /** A TERMINALS session's menu items, a row's and a split card cell's alike: Hand to <bot> while a bot of this computer
  *  is online. Read, not subscribed: the row or cell re-renders when its menu opens, which is when the bots are looked
  *  at. */
-export const termItems = (rec: SessionRec) => termMenuItems(rec, handBots(getStore().getSnapshot().bots).length > 0);
+export const termItems = (rec: SessionRec) => termMenuItems(rec, handBots(getStore().getSnapshot().bots).length > 0, canMoveNow(rec));
 
 /** Hand to <bot> of TERMINALS session `rec`, from a row or a split card cell: the folder the session started in
  *  (never one its shell reported later through OSC 7, which stays in the page). */
@@ -1584,19 +1652,35 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   // so does its Claude Code or Codex stopped on a permission or choice dialog (termAsks.ts)
   const dialog = useTermAsked(rec.id);
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id) || dialog;
-  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, lastOut: act.progress ? now : act.lastOut }, unseen, now);
+  // what its Claude Code or Codex says it does (agentState.ts): needs you, done, limited, signed out, an error
+  const agentSt = useAgentState(rec.id);
+  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowing(act, now) }, unseen, live ? agentSt : null);
+  const why = live ? stateLine(agentSt) : "";
   // the folder its shell reports now (OSC 7), when that is not the folder it started in (its group's header)
   const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;
+  // a row on another computer (rule 68): the shell mark, no CLI of its own, its connection on line 2
+  const remoteRow = isRemote(rec);
   const markAgent = termMarkAgent(rec);
   const age = ageMs(act.lastOut ?? rec.startedAt, now);
   const activity = termActivity({ agent: rec.agent, fgAgent: rec.fgAgent, lastLine: act.lastLine, oscTitle: act.oscTitle });
+  // its state's reason ("Limited until 9pm", "Signed out: sign in again", an error) takes the last line's place
+  if (why) activity.line = why;
+  // its connection on line 2; while it waits, the countdown steps every second (useRemoteTick)
+  const tick = useRemoteTick(remoteRow && rec.remote?.state === "waiting");
+  const link = remoteRow ? remoteStateLine(rec, Math.max(now, tick)) : "";
+  if (link) activity.line = link;
+  // its conversation is moving to another computer (rule 70)
+  if (rec.moving) activity.line = t("cmove.movingTo", { computer: rec.moving });
   // a CLI runs in it: the card's thin amber lane on its left edge (the folder summary's "running" counts the same)
   const running = live && markAgent !== null;
   const [hand, setHand] = useState<{ x: number; y: number } | null>(null);
+  // the TCP ports its programs listen on (PortChips.tsx, rule 61): chips on line 2, all of them in its menu
+  const ports = useRowPorts(rec.id, rec.status === "running" && !remoteRow);
+  const [stopAsk, setStopAsk] = useState<{ p: TermPort; at: { x: number; y: number } } | null>(null);
   const actions = termItems(rec);
   // Hand to <bot> opens its card at the menu's place (a split card's cells do the same); every other item is the
   // shared row action
-  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : termRowAct(rec, a, () => setEditing(true), onClose));
+  const pick = (a: RowAction) => (a === "hand" ? setHand(menu) : a === "end" ? askEndRemote(rec, menu, opener) : a === "move" ? askMoveConv(rec, menu, opener) : termRowAct(rec, a, () => setEditing(true), onClose));
   // the row's face: the keyboard goes back to it when its menu or Hand card closes
   const opener = () => wrap.current?.querySelector<HTMLElement>(".ss-open") ?? null;
   const endEdit = (name: string | null | undefined) => {
@@ -1636,6 +1720,8 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
       </span>
       {/* line 2, muted: the CLI, then what it last printed (else the title it set) */}
       <span className="tr-sub" data-testid="term-meta" title={activity.line || undefined}>
+        {/* its agent edited a file another row's agent edited too (editOverlap.ts, rule 64) */}
+        {live && !remoteRow && <TermOverlapMark id={rec.id} agents={agents} />}
         <span className="tr-cli">{activity.cli}</span>
         {movedTo && (
           <>
@@ -1652,7 +1738,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
             <span className="tr-dot" aria-hidden="true">
               ·
             </span>
-            <span className="tr-line" data-testid="term-line">
+            <span className="tr-line" data-testid="term-line" data-why={why ? "true" : undefined}>
               {activity.line}
             </span>
           </>
@@ -1663,12 +1749,17 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   return (
     <div
       ref={wrap}
-      className={`ss-row tr${active ? " active" : ""}${running ? " run" : ""}${menu ? " menu-open" : ""}${split ? (active ? " split-focus" : away ? " split split-away" : " split") : ""}`}
+      className={`ss-row tr${active ? " active" : ""}${running ? " run" : ""}${menu ? " menu-open" : ""}${split ? (active ? " split-focus" : away ? " split split-away" : " split") : ""}${ports.length ? " has-ports" : ""}`}
+      style={ports.length ? ({ "--ports-w": `${portsWidth(ports)}px` } as CSSProperties) : undefined}
       data-split={split ? (active ? "focused" : away ? "away" : "in") : undefined}
       data-testid={`session-${rec.id}`}
       data-status={rec.status}
       data-term-status={status ?? "idle"}
+      data-agent-state={live && agentSt ? agentSt.state : undefined}
+      data-wait={live && agentSt?.wait ? agentSt.wait : undefined}
       data-fg={rec.fgAgent ?? undefined}
+      data-remote={remoteRow ? (rec.remote?.state ?? "idle") : undefined}
+      data-on={remoteRow ? rec.on : undefined}
       onPointerDown={(e) => {
         // a drag onto the open terminal puts this session in a pane there (a press that stays put is a click)
         if (editing || (e.target as Element).closest(".ss-x, [role=menu]")) return;
@@ -1684,7 +1775,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
         if (editing) return;
         e.preventDefault();
         // counted now, not at the last render: a bot that came online since adds the Hand row
-        setMenu(menuSpot(e, wrap.current, termItems(rec).length));
+        setMenu(menuSpot(e, wrap.current, termItems(rec).length + portMenuRows(ports)));
       }}
     >
       {editing ? (
@@ -1696,12 +1787,24 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
           {body}
         </button>
       )}
+      {!editing && <PortChips ports={ports} onMore={(e) => setMenu(menuSpot(e, wrap.current, termItems(rec).length + portMenuRows(ports)))} />}
       {!editing && (
         <button type="button" className="ss-x" aria-label={t("ss.close")} title={t("ss.close")} onClick={() => onClose(rec)} data-testid="session-close">
           <CloseIcon />
         </button>
       )}
-      {menu && <SessionMenu at={menu} name={title.title} actions={actions} onPick={pick} onDismiss={() => setMenu(null)} back={opener} />}
+      {menu && (
+        <SessionMenu
+          at={menu}
+          name={title.title}
+          actions={actions}
+          onPick={pick}
+          onDismiss={() => setMenu(null)}
+          back={opener}
+          {...(ports.length ? { extra: (dismiss: () => void) => <PortMenuLines ports={ports} dismiss={dismiss} onStop={(p) => setStopAsk({ p, at: menu })} /> } : {})}
+        />
+      )}
+      {stopAsk && <PortStopConfirm at={stopAsk.at} port={stopAsk.p} stop={() => stopPort(rec.id, stopAsk.p)} back={opener} onClose={() => setStopAsk(null)} />}
       {hand && <TermHand at={hand} rec={rec} back={opener} onClose={() => setHand(null)} />}
     </div>
   );

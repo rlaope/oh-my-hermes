@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it } from "vitest";
-import { cleanTermFont, onTermSettings, parseTermSettings, readTermSettings, resetTermSettings, TERM_DEFAULTS, TERM_KEY, TERM_SCROLLBACKS, writeTermSettings } from "./settings";
+import { cleanTermFont, onTermSettings, parseTermSettings, readTermSettings, resetTermSettings, TERM_DEFAULTS, TERM_KEY, TERM_SCROLLBACKS, writeTermSettings, shellIntegrationDefault } from "./settings";
 
 describe("terminal settings", () => {
   beforeEach(() => {
@@ -122,6 +122,18 @@ describe("terminal settings", () => {
     expect(parseTermSettings({}).programResume).toBe(true);
     expect(parseTermSettings({ programResume: false }).programResume).toBe(false);
     expect(parseTermSettings({ programResume: "no" }).programResume).toBe(true);
+    // shell integration (rule 67): off by default on Windows only (review S9 of wave 4)
+    expect(shellIntegrationDefault("MacIntel")).toBe(true);
+    expect(shellIntegrationDefault("Linux x86_64")).toBe(true);
+    expect(shellIntegrationDefault("Win32")).toBe(false);
+    // the default is this computer's, so the test holds on a Windows runner too; a stored boolean is kept either
+    // way, anything else is the default
+    const dflt = shellIntegrationDefault(navigator.platform);
+    expect(TERM_DEFAULTS.shellIntegration).toBe(dflt);
+    expect(parseTermSettings({}).shellIntegration).toBe(dflt);
+    expect(parseTermSettings({ shellIntegration: false }).shellIntegration).toBe(false);
+    expect(parseTermSettings({ shellIntegration: true }).shellIntegration).toBe(true);
+    expect(parseTermSettings({ shellIntegration: 0 }).shellIntegration).toBe(dflt);
   });
 
   it("a change is saved, read back after a restart, and handed to listeners until they leave", () => {

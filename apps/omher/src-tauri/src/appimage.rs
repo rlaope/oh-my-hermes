@@ -59,6 +59,11 @@ fn appdir() -> Option<OsString> {
     appdir_from(|k| std::env::var_os(k))
 }
 
+/// Whether omher runs as a Linux AppImage now (the updater's own test for what it can replace, updates.rs).
+pub(crate) fn in_appimage() -> bool {
+    appdir().is_some()
+}
+
 /// A command omher is about to start: the whole environment the child would get, and a way to change it.
 pub(crate) trait HostCommand {
     fn child_env(&self) -> Vec<(OsString, OsString)>;
@@ -123,6 +128,7 @@ mod imp {
 
     /// Hand `target` (a URL or an absolute file path) to the desktop's default handler.
     pub(crate) fn open(target: &str) -> Result<(), String> {
+        crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         let Some(appdir) = super::appdir() else {
             return if target.starts_with('/') {
                 tauri_plugin_opener::open_path(target, None::<&str>).map_err(|e| e.to_string())

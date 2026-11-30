@@ -20,6 +20,7 @@ import { liveFaceRow } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
+import { BotAskCard, BotInBubble, BotReplyLine, ProcessDoneLine } from "../cards/BotMessages";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { Avatar } from "../../ui";
@@ -224,6 +225,14 @@ export function Timeline({
             )}
           </div>
         );
+      case "botAsk":
+        return <BotAskCard bot={bot} item={it} />;
+      case "botReply":
+        return <BotReplyLine bot={bot} item={it} />;
+      case "botIn":
+        return <BotInBubble bot={bot} item={it} />;
+      case "processDone":
+        return <ProcessDoneLine item={it} />;
     }
   };
 
@@ -261,11 +270,17 @@ export function Timeline({
       className={`thread${nav.pin ? " pin-on" : ""}`}
       ref={ref}
       data-testid="timeline"
-      // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom
+      // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom, and Alt+ArrowUp /
+      // Alt+ArrowDown move between the person's own messages (in the composer those keys recall earlier prompts)
       tabIndex={-1}
       onKeyDown={(e) => {
         const tgt = e.target as HTMLElement;
         if (tgt.closest("input, textarea, select, [contenteditable]")) return;
+        if ((e.key === "ArrowUp" || e.key === "ArrowDown") && e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey) {
+          e.preventDefault();
+          nav.own(e.key === "ArrowDown");
+          return;
+        }
         const plainEnd = e.key === "End" && !e.altKey && !e.shiftKey && !e.metaKey && !e.ctrlKey;
         const modEnd = isMac() ? e.key === "ArrowDown" && e.metaKey && !e.ctrlKey && !e.altKey && !e.shiftKey : e.key === "End" && e.ctrlKey && !e.altKey && !e.shiftKey && !e.metaKey;
         if (!plainEnd && !modEnd) return;

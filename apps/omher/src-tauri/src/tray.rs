@@ -1,6 +1,7 @@
 //! Closing the window keeps omher running (Settings › General "When the window closes", on by default): the close
 //! (red button, Alt+F4, ⌘W reaching the window) hides the window instead, and a tray / menu bar icon offers
-//! "Open omher" and "Quit omher". The TERMINALS ptys, the bridge and the bots go on while the window is hidden.
+//! "Open omher", "Report a problem…" (BOUNDARY rule 65: it brings the window up and tells the page, which opens the
+//! report's dialog; nothing is sent) and "Quit omher". The TERMINALS ptys, the bridge and the bots go on while the window is hidden.
 //! Real quits stay real: ⌘Q, the app menu's Quit, the tray's Quit and the updater's restart all go through the
 //! normal exit (`RunEvent::Exit` in lib.rs), which stops the bridge and kills every pty. With the setting off, the
 //! close quits as before.
@@ -10,6 +11,7 @@ use tauri::{AppHandle, Emitter, Manager, Runtime, WindowEvent};
 
 pub const OPEN_ID: &str = "omher-tray-open";
 pub const QUIT_ID: &str = "omher-tray-quit";
+pub const REPORT_ID: &str = "omher-tray-report";
 /// The page hears this each time the close hid the window (it shows the one-time "still running" note).
 pub const HIDDEN_EVENT: &str = "window-hidden";
 
@@ -52,6 +54,7 @@ pub fn on_close(label: &str, hides: bool) -> OnClose {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Item {
     Open,
+    Report,
     Quit,
     Other,
 }
@@ -59,6 +62,7 @@ pub enum Item {
 pub fn item(id: &str) -> Item {
     match id {
         OPEN_ID => Item::Open,
+        REPORT_ID => Item::Report,
         QUIT_ID => Item::Quit,
         _ => Item::Other,
     }
@@ -89,8 +93,9 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem, PredefinedMenuItem};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
     let open = MenuItem::with_id(app, OPEN_ID, "Open omher", true, None::<&str>)?;
+    let report = MenuItem::with_id(app, REPORT_ID, "Report a problem…", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, QUIT_ID, "Quit omher", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &PredefinedMenuItem::separator(app)?, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &report, &PredefinedMenuItem::separator(app)?, &quit])?;
     let mut b = TrayIconBuilder::with_id("omher-tray")
         .tooltip("omher")
         .menu(&menu)
@@ -98,6 +103,10 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         .show_menu_on_left_click(cfg!(target_os = "macos"))
         .on_menu_event(|app, ev| match item(ev.id().as_ref()) {
             Item::Open => show_main(app),
+            Item::Report => {
+                show_main(app);
+                let _ = app.emit(crate::app_menu::REPORT_EVENT, ());
+            }
             Item::Quit => app.exit(0),
             Item::Other => {}
         })
@@ -112,7 +121,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
         b = b.icon(icon.clone());
     }
     let tray = b.build(app)?;
-    app.manage(TrayMenu { tray, open, quit });
+    app.manage(TrayMenu { tray, open, report, quit });
     Ok(())
 }
 
@@ -120,15 +129,19 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
 pub struct TrayMenu<R: Runtime> {
     tray: tauri::tray::TrayIcon<R>,
     open: tauri::menu::MenuItem<R>,
+    report: tauri::menu::MenuItem<R>,
     quit: tauri::menu::MenuItem<R>,
 }
 
 impl<R: Runtime> TrayMenu<R> {
     /// The icon shows only while the close hides the window; the labels follow the page's language.
-    pub fn apply(&self, hides: bool, open: &str, quit: &str) {
+    pub fn apply(&self, hides: bool, open: &str, report: &str, quit: &str) {
         let _ = self.tray.set_visible(hides);
         if !open.is_empty() {
             let _ = self.open.set_text(open);
+        }
+        if !report.is_empty() {
+            let _ = self.report.set_text(report);
         }
         if !quit.is_empty() {
             let _ = self.quit.set_text(quit);
@@ -155,6 +168,8 @@ mod tests {
     fn tray_items() {
         assert_eq!(item("omher-tray-open"), Item::Open);
         assert_eq!(item("omher-tray-quit"), Item::Quit);
+        assert_eq!(item("omher-tray-report"), Item::Report);
+        assert_eq!(item("omher-report-problem"), Item::Other, "the app menu's own item is not the tray's");
         assert_eq!(item("omher-close"), Item::Other);
     }
 }

@@ -5,6 +5,7 @@
 
 import { mockPtyOut, nextMockPty } from "../sessions/fg";
 import { setThisHost } from "../sessions/term/engine-marks";
+import { readTermSettings } from "../sessions/term/settings";
 
 export interface ShellStarted {
   id: number;
@@ -69,9 +70,10 @@ export interface ShellHost {
   /** The shells this computer offers for a Shell terminal, the default first. */
   shells(): Promise<ShellInfo[]>;
   write(id: number, data: string): Promise<void>;
-  /** Whether shell `id` is itself in its terminal's foreground now, nothing it started in front: a fresh look by the
-   *  shell (`session_shell_in_front`), not the last `session-fg`. */
-  shellInFront(id: number): Promise<boolean>;
+  /** Whether shell `id` is itself in its terminal's foreground now, nothing it started in front and no program `exec`
+   *  put in its place: a fresh look by the shell (`session_shell_in_front`), not the last `session-fg`. Null: it cannot
+   *  be told, which is never the shell alone. */
+  shellInFront(id: number): Promise<boolean | null>;
   /** The terminal has drawn `bytes` more of shell `id`'s output (the PTY's output credit). */
   ack(id: number, bytes: number): void;
   resize(id: number, cols: number, rows: number): Promise<void>;
@@ -92,7 +94,9 @@ class TauriShellHost implements ShellHost {
     exit.onmessage = (c) => onExit(c);
     await learnThisHost();
     const key = link || panel;
-    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, link: link || null, panel: (!link && panel) || null, resume: key && resume !== undefined ? resume : null, cols, rows, onData: data, onExit: exit });
+    // shell integration (rule 67): read as the shell starts, so a change applies to shells started after it
+    const integrate = readTermSettings().shellIntegration;
+    return invoke<ShellStarted>("shell_start", { cwd, shellId: shell || null, link: link || null, panel: (!link && panel) || null, resume: key && resume !== undefined ? resume : null, integrate, cols, rows, onData: data, onExit: exit });
   }
   async resumeRecords(keep: string[]) {
     const { invoke } = await this.core();
@@ -116,7 +120,7 @@ class TauriShellHost implements ShellHost {
   }
   async shellInFront(id: number) {
     const { invoke } = await this.core();
-    return invoke<boolean>("session_shell_in_front", { id });
+    return invoke<boolean | null>("session_shell_in_front", { id });
   }
   /** Drawn bytes not yet sent, by shell: one `session_ack` per shell for everything drawn in the same task. A failed
    *  call puts its bytes back so they ride on the next one. */

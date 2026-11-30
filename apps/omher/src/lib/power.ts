@@ -33,7 +33,7 @@ export const closeHides = (): boolean => read(CLOSE_KEY) !== "quit";
 export const awakeEnabled = (): boolean => read(AWAKE_KEY) !== "off";
 
 /** The tray menu's labels in the page's language. */
-const trayLabels = () => ({ open: t("tray.open"), quit: t("tray.quit") });
+const trayLabels = () => ({ open: t("tray.open"), report: t("tray.report"), quit: t("tray.quit") });
 
 /** Tell the shell whether the close hides the window (and the tray's labels). The mock records it. */
 export async function sendWindowPrefs(): Promise<void> {
@@ -87,18 +87,11 @@ export function createEdges(send: (busy: boolean) => void, quietMs = QUIET_MS) {
   };
 }
 
-/** An agent printed this recently: it is working. */
-export const WORK_MS = 5_000;
-
-/** Whether anything works now: a TERMINALS agent (its own or one started in a Shell) printed within `workMs`, or
- *  reports progress, or a bot turn runs. */
-export function working(
-  terms: { agent: boolean; running: boolean; lastOut?: number; progress?: boolean }[],
-  botTurn: boolean,
-  now: number,
-  workMs = WORK_MS,
-): boolean {
-  return botTurn || terms.some((r) => r.agent && r.running && (!!r.progress || (!!r.lastOut && now - r.lastOut < workMs)));
+/** Whether anything works now: a TERMINALS agent (its own or one started in a Shell) that works (`busy`: it reports
+ *  progress, or its output means work, termActivity.ts `flowing`; the echo of typing, an idle animation or a status
+ *  line's clock does not), or a bot turn runs. */
+export function working(terms: { agent: boolean; running: boolean; busy: boolean }[], botTurn: boolean): boolean {
+  return botTurn || terms.some((r) => r.agent && r.running && r.busy);
 }
 
 let started = false;
@@ -118,7 +111,7 @@ export function setAwakeEnabled(on: boolean): void {
 export async function startPower(): Promise<void> {
   if (started || typeof window === "undefined") return;
   started = true;
-  const [{ getSessions }, { termActs }, { isShell, isTerminalRec }, { getStore }, { getHost }] = await Promise.all([
+  const [{ getSessions }, { flowing, termActs }, { isShell, isTerminalRec }, { getStore }, { getHost }] = await Promise.all([
     import("../sessions/sessions"),
     import("../sessions/termActivity"),
     import("../sessions/agents"),
@@ -137,10 +130,9 @@ export async function startPower(): Promise<void> {
 
   const host = getHost();
   sendBusy = (busy, now) => void host.power?.(busy, now ?? false).catch(() => undefined);
-  // e2e (mock host only) shortens the clock: `window.__omherPowerTiming = { poll, work, quiet }`
-  const timing = (!inTauri() && (window as unknown as { __omherPowerTiming?: { poll?: number; work?: number; quiet?: number } }).__omherPowerTiming) || {};
+  // e2e (mock host only) shortens the clock: `window.__omherPowerTiming = { poll, quiet }`
+  const timing = (!inTauri() && (window as unknown as { __omherPowerTiming?: { poll?: number; quiet?: number } }).__omherPowerTiming) || {};
   const poll = timing.poll ?? 2_000;
-  const workMs = timing.work ?? WORK_MS;
   edges = createEdges((b) => sendBusy?.(b), timing.quiet ?? QUIET_MS);
   setInterval(() => {
     if (!awakeEnabled()) return;
@@ -148,12 +140,9 @@ export async function startPower(): Promise<void> {
     const ss = getSessions().getState();
     const terms = ss.list
       .filter((r) => isTerminalRec(ss.agents, r))
-      .map((r) => {
-        const a = termActs.get(r.id);
-        return { agent: !!r.fgAgent || !isShell(r.agent), running: r.status === "running", lastOut: a.lastOut, progress: a.progress };
-      });
+      .map((r) => ({ agent: !!r.fgAgent || !isShell(r.agent), running: r.status === "running", busy: flowing(termActs.get(r.id), now) }));
     const botTurn = getStore().getState().bots.some((b) => b.running);
-    edges?.update(working(terms, botTurn, now, workMs), now);
+    edges?.update(working(terms, botTurn), now);
   }, poll);
 
   if (inTauri()) {

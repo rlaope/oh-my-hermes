@@ -177,6 +177,16 @@ struct ClaudeStatus {
     login_expires_at: Option<String>,
 }
 
+/// Days in `month` (1-12) of `year` in the Gregorian calendar.
+fn days_in_month(year: u32, month: u32) -> u32 {
+    match month {
+        2 if (year % 4 == 0 && year % 100 != 0) || year % 400 == 0 => 29,
+        2 => 28,
+        4 | 6 | 9 | 11 => 30,
+        _ => 31,
+    }
+}
+
 /// `s` when it is an ISO-8601 UTC/offset time like `2026-12-07T05:24:39.079Z`, else `None` (nothing else is echoed).
 fn iso_time(s: Option<String>) -> Option<String> {
     let v = s?.trim().to_string();
@@ -189,6 +199,11 @@ fn iso_time(s: Option<String>) -> Option<String> {
     let head = digits(0..4) && b[4] == b'-' && digits(5..7) && b[7] == b'-' && digits(8..10) && b[10] == b'T'
         && digits(11..13) && b[13] == b':' && digits(14..16) && b[16] == b':' && digits(17..19);
     if !head || !(1..=12).contains(&num(5..7)) || !(1..=31).contains(&num(8..10)) || num(11..13) > 23 || num(14..16) > 59 || num(17..19) > 60 {
+        return None;
+    }
+    // a day the month does not have (11-31, 02-29 off a leap year) is not a time: the page's date parser would roll
+    // it into the next month and show a wrong count
+    if num(8..10) > days_in_month(num(0..4), num(5..7)) {
         return None;
     }
     let mut i = 19;
@@ -443,6 +458,7 @@ fn command(program: &Path, args: &[&str], env: &[(String, OsString)]) -> Command
 
 /// Run a fixed command to the end (or `STATUS_TIMEOUT`): `(exit code, stdout, stderr)`.
 fn run_to_end(program: &Path, args: &[&str], env: &[(String, OsString)]) -> Result<(Option<i32>, String, String), String> {
+    crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
     let mut child =
         command(program, args, env).spawn().map_err(|e| format!("could not start {}: {e}", program.display()))?;
     let read = |s: Option<Box<dyn Read + Send>>| {
@@ -571,6 +587,7 @@ impl Logins {
     }
 
     fn spawn<F: FnMut(LoginEvent) + Send + 'static>(self: &Arc<Self>, mut cmd: Command, mut emit: F) -> Result<u32, String> {
+        crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         let mut child = cmd.spawn().map_err(|e| format!("could not start the sign-in: {e}"))?;
         let (tx, rx) = mpsc::channel::<String>();
         let readers: Vec<_> = [
@@ -810,12 +827,22 @@ mod tests {
         assert_eq!(with(r#""2026-12-07T05:24:39.079Z""#).as_deref(), Some("2026-12-07T05:24:39.079Z"));
         assert_eq!(with(r#""2026-12-07T05:24:39Z""#).as_deref(), Some("2026-12-07T05:24:39Z"));
         assert_eq!(with(r#""2026-12-07T14:24:39+09:00""#).as_deref(), Some("2026-12-07T14:24:39+09:00"));
+        assert_eq!(with(r#""2028-02-29T00:00:00Z""#).as_deref(), Some("2028-02-29T00:00:00Z"));
+        for leap in ["0000", "0004", "2000", "2024"] {
+            let v = format!("{leap}-02-29T00:00:00Z");
+            assert_eq!(with(&format!("\"{v}\"")).as_deref(), Some(v.as_str()), "{v}");
+        }
+        for not_leap in ["0001", "0099", "1900", "2100"] {
+            assert_eq!(with(&format!("\"{not_leap}-02-29T00:00:00Z\"")), None, "{not_leap}");
+        }
         // a secret, a wrong type, a nested token, a bad date or trailing text is dropped, never echoed
         for bad in [
             format!(r#""{SECRET}""#),
             "1765085079".to_string(),
             format!(r#"{{"access_token":"{SECRET}"}}"#),
             r#""2026-13-07T05:24:39Z""#.to_string(),
+            r#""2026-11-31T00:00:00Z""#.to_string(),
+            r#""2026-02-29T00:00:00Z""#.to_string(),
             r#""2026-12-07 05:24:39""#.to_string(),
             format!(r#""2026-12-07T05:24:39Z{SECRET}""#),
             "null".to_string(),

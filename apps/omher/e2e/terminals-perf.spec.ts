@@ -97,10 +97,13 @@ test("hidden output re-renders only its own row: idle rows never, the list a han
   expect(rows[idleHidden], JSON.stringify(rows)).toBe(0);
   // the list: a handful at most (it renders zero times when nothing about the sessions changed)
   expect(d("SessionList"), JSON.stringify(after)).toBeLessThanOrEqual(3);
-  // a printing row renders when its spinner or line changes: its line is read at most twice a second
+  // a printing row renders when its spinner or line changes: its line is read at most twice a second. In 3 s that is
+  // at most 12 on an idle machine and 13 or 14 on a loaded one (measured under 6x CPU throttling, and seen on CI when
+  // the shard runs heavier specs beside this one). A row that rendered per chunk would show 30, one per 100 ms tick,
+  // which is what this bound is here to catch.
   for (const id of printing) {
     expect(rows[id], JSON.stringify(rows)).toBeGreaterThan(0);
-    expect(rows[id], JSON.stringify(rows)).toBeLessThanOrEqual(12);
+    expect(rows[id], JSON.stringify(rows)).toBeLessThanOrEqual(16);
   }
 });
 

@@ -28,15 +28,24 @@ use serde::{Deserialize, Serialize};
 use crate::bridge::{bridge_ws_url, hex, new_token, no_console_window, parse_ready_line};
 
 /// The fixed `-o` options every link runs with: key or agent login only, a bounded connect, and an exit (not a
-/// half-open tunnel) when the forward cannot be set up or the link goes quiet. A keepalive every 5 s, three missed,
-/// ends a dead link in about 15 s: at 15 s x 3 a link whose far end was gone still read as connected for most of a
-/// minute.
-pub const SSH_OPTIONS: [&str; 5] = [
+/// half-open tunnel) when the forward cannot be set up or the link goes quiet. A keepalive every 5 s ends a dead link
+/// when the fourth goes unanswered: 19.9 s measured against a frozen far end (`bench/ssh`), where 15 s x 3 left a link
+/// whose far end was gone reading as connected for about a minute.
+///
+/// The link never shares a connection, whatever the person's config says: `ssh_config(5)`, ControlPath: "the string
+/// none to disable connection sharing". Measured with `bench/ssh`: under a person's `ControlMaster auto` with
+/// `ControlPersist yes` the link rode (or started) a background master that kept running after the link was stopped,
+/// its `-L` port still listening, one more per reconnect; under `ControlMaster auto` alone the link became the master
+/// that the person's own later `ssh` rode, and stopping the link ended their session too. Each `ssh` here logs in on its
+/// own (about 8 round trips, where riding a master would take 2).
+pub const SSH_OPTIONS: [&str; 7] = [
     "BatchMode=yes",
     "ConnectTimeout=10",
     "ExitOnForwardFailure=yes",
     "ServerAliveInterval=5",
     "ServerAliveCountMax=3",
+    "ControlMaster=no",
+    "ControlPath=none",
 ];
 /// How long a link may take from `ssh` start to the remote bridge's ready line (a first copy of the script included).
 pub const READY_TIMEOUT: Duration = Duration::from_secs(45);
@@ -697,6 +706,7 @@ fn push_tail(tail: &Mutex<Vec<String>>, line: String) {
 
 /// The ONE place a process is started for peers: `ssh` with the argv from [`ssh_args`].
 fn spawn_ssh(args: &[String]) -> std::io::Result<Child> {
+    crate::session_end::may_start().map_err(std::io::Error::other)?; // nothing new starts while omher is quitting
     let mut cmd = Command::new("ssh");
     cmd.args(args).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped());
     no_console_window(&mut cmd);
@@ -1000,6 +1010,8 @@ pub struct Peers {
     sinks: Mutex<Vec<Sink>>,
     checks: Mutex<HashMap<String, (Up, Instant)>>,
     generation: Mutex<u64>,
+    /// A peer bot's localhost links opened through a forward of one port (rule 63, forward.rs).
+    pub forwards: Arc<crate::forward::Forwards>,
 }
 
 impl Peers {
@@ -1011,6 +1023,7 @@ impl Peers {
             sinks: Mutex::new(Vec::new()),
             checks: Mutex::new(HashMap::new()),
             generation: Mutex::new(0),
+            forwards: crate::forward::Forwards::new(),
         })
     }
 
@@ -1255,12 +1268,20 @@ impl Peers {
         if let Some(up) = link.and_then(|l| l.up) {
             up.stop();
         }
+        self.forwards.peer_gone(id);
         self.publish(PeerStatus::of(&peer, "removed"));
         Ok(())
     }
 
-    /// App exit: every link and check tunnel stops.
+    /// A link of a peer's bot opened through a forward (rule 63): the computer by its id in peers.json, checked on read.
+    pub fn forward_open(&self, id: &str, url: &str) -> Result<String, String> {
+        let peer = read_peers(&self.home).into_iter().find(|p| p.id == id).ok_or("no such remote machine")?;
+        self.forwards.open(&peer, url)
+    }
+
+    /// App exit (and a switch to a server): every link, check tunnel and forward stops.
     pub fn stop_all(&self) {
+        self.forwards.stop_all();
         let ups: Vec<Up> = self.links.lock().unwrap().drain().filter_map(|(_, l)| l.up).collect();
         let checks: Vec<Up> = self.checks.lock().unwrap().drain().map(|(_, (u, _))| u).collect();
         for up in ups.into_iter().chain(checks) {
@@ -1374,12 +1395,12 @@ mod tests {
             a,
             [
                 "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "ExitOnForwardFailure=yes", "-o",
-                "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-T", "-L", "127.0.0.1:50001:127.0.0.1:40002",
-                "--", "demo@host.example", "sh -c 'echo hi'",
+                "ServerAliveInterval=5", "-o", "ServerAliveCountMax=3", "-o", "ControlMaster=no", "-o", "ControlPath=none",
+                "-T", "-L", "127.0.0.1:50001:127.0.0.1:40002", "--", "demo@host.example", "sh -c 'echo hi'",
             ]
         );
         let p = ssh_args("box", Some(2222), 1, 2, "x");
-        assert_eq!(&p[13..17], ["-p", "2222", "--", "box"]);
+        assert_eq!(&p[17..21], ["-p", "2222", "--", "box"]);
         assert_eq!(shown_command(&a).split(' ').next(), Some("ssh"));
         assert!(shown_command(&a).ends_with("-- demo@host.example sh -c '<remote script>'"));
     }

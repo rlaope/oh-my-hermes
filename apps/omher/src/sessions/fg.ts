@@ -1,12 +1,16 @@
 // The foreground CLI of a terminal's program, from the shell's `session-fg` event (src-tauri/src/lib.rs
-// `watch_foreground`: `{ id, agent }`, sent for every pty session — TERMINALS rows and the bottom panel's shells —
-// only when it changes, and once with null when a session that showed an agent ends). One listener for the page;
+// `watch_foreground`: `{ id, agent, other }`, sent for every pty session — TERMINALS rows and the bottom panel's
+// shells — only when it changes, and once with null and false when a session that showed either ends). `other`: any
+// program other than the session's own is in front (a command its shell runs; its name is not sent); `unsure`, with
+// `other` set: a shell session whose front the shell could not read (a bot's prompt waits on it). One listener for the page;
 // each terminal registers its pty id. In a plain browser (dev, e2e against the mock bridge) there is no shell, so
 // `window.__omherEmitSessionFg({ id, agent })` sends the same payload.
 
 export interface SessionFg {
   id: number;
   agent: string | null;
+  other?: boolean;
+  unsure?: boolean;
 }
 
 /** The mock hosts' pty ids: one sequence for TERMINALS and the bottom panel, as the shell's own (one `Sessions`
@@ -20,11 +24,11 @@ export function mockPtyOut(id: number, out: ((d: string) => void) | null): void 
   else mockOut.delete(id);
 }
 
-type Handler = (agent: string | null) => void;
+type Handler = (agent: string | null, other: boolean, unsure: boolean) => void;
 
 const handlers = new Map<number, Handler>();
 /** Events for an id nobody registered yet (the start call's reply can arrive after the first event). */
-const early = new Map<number, string | null>();
+const early = new Map<number, [string | null, boolean, boolean]>();
 const EARLY_MAX = 64;
 let listening = false;
 
@@ -34,9 +38,11 @@ const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in 
 export function dispatchSessionFg(p: SessionFg): void {
   if (!p || typeof p.id !== "number") return;
   const agent = typeof p.agent === "string" && p.agent ? p.agent : null;
+  const other = p.other === true;
+  const unsure = other && p.unsure === true;
   const h = handlers.get(p.id);
-  if (h) return h(agent);
-  early.set(p.id, agent);
+  if (h) return h(agent, other, unsure);
+  early.set(p.id, [agent, other, unsure]);
   if (early.size > EARLY_MAX) early.delete(early.keys().next().value as number);
 }
 
@@ -55,10 +61,10 @@ function listen(): void {
 export function onSessionFg(id: number, fn: Handler): () => void {
   listen();
   handlers.set(id, fn);
-  if (early.has(id)) {
-    const agent = early.get(id) ?? null;
+  const was = early.get(id);
+  if (was) {
     early.delete(id);
-    fn(agent);
+    fn(...was);
   }
   return () => {
     if (handlers.get(id) === fn) handlers.delete(id);

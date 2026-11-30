@@ -570,7 +570,7 @@ class BotsAndChat(BridgeCase):
             async with Env() as env:
                 s = await self.open(env)
                 r = (await s.req("models.options", bot="kami"))["result"]
-                # `id`: the provider as a backup chain compares it (rule 57)
+                # `id`: the provider as a backup chain compares it (rule 71)
                 self.assertEqual(r["providers"], [{"slug": "claude-proxy", "name": "Claude", "models": ["claude-opus-5-5", "x"],
                                                    "id": ob.fallback_provider_id("claude-proxy")}])
                 self.assertEqual(r["current"]["model"], "claude-opus-5-5")
@@ -1928,8 +1928,9 @@ class ReadOnlyRule(BridgeCase):
         # rule 44's `hermes -p default profile create <name> --no-alias` (test_bot_create pins it), each built by its own
         # checked argv function; run_omh_read: rules 43 and 44's read-only `omh` argvs from OMH_READS (test_platforms
         # and test_bot_create pin the table); _windows_kill_tree: rule 48's one fixed System32 `taskkill.exe /T /F /PID <pid>` that
-        # `_stop_run` runs on Windows (test_stop_run pins its argv)
-        self.assertEqual(uses, ["_git", "run_omh_read", "_hermes_run", "gh_pr_view", "run_hermes_restart",
+        # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
+        # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller)
+        self.assertEqual(uses, ["_git", "_git_capped", "run_omh_read", "_hermes_run", "gh_pr_view", "run_hermes_restart",
                                 "_windows_kill_tree", "_run_hermes_argv"])
         self.assertNotIn("create_subprocess", src)
         self.assertNotIn("os.system", src)
@@ -5412,6 +5413,14 @@ class TermLinkStatus(BridgeCase):
         self.assertEqual(ob.term_link_blocks("no link here, omher://terminal/ABCDEFGH23 or xomher://terminal/abcdefgh23", home), "")
         many = " ".join(f"omher://terminal/{c * 10}" for c in "abcde")
         self.assertEqual(len(ob.term_link_blocks(many, home).split("\n")), ob.TERM_LINK_MAX)
+
+    def test_a_waiting_terminal_says_what_it_waits_for(self):
+        block = ob.term_link_block(self.LID, dict(self.STATUS, wait="permission"))
+        self.assertIn("state waiting for an approval; last line", block)
+        self.assertIn("state waiting for an answer;", ob.term_link_block(self.LID, dict(self.STATUS, wait="question")))
+        # any other word, or a wait on a state that is not waiting, adds nothing
+        self.assertIn("state waiting; last line", ob.term_link_block(self.LID, dict(self.STATUS, wait="rm -rf /")))
+        self.assertNotIn(" for an", ob.term_link_block(self.LID, dict(self.STATUS, state="working", wait="permission")))
 
     @unittest.skipIf(os.name == "nt", "symlinks need privileges on Windows")
     def test_a_linked_or_oversized_status_file_is_not_read(self):

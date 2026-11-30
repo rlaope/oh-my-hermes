@@ -5,12 +5,19 @@
 import { useCallback, useEffect, useRef, useState, type RefObject } from "react";
 import { t } from "../../i18n";
 import type { TimelineItem } from "../../state/store";
+import { isMac } from "../../app/shortcuts";
+import { OWN_SLACK, ownTarget } from "./ownNav";
 
 /** The kinds that count as a new message under the pill. */
 const counts = (it: TimelineItem) => it.kind === "user" || it.kind === "assistant";
 
 const reduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 export const scrollBehavior = (): ScrollBehavior => (reduced() ? "auto" : "smooth");
+
+/** A move to one of the person's own messages is the one being read this long (its smooth scroll still running). */
+const OWN_HOLD_MS = 1500;
+/** The keys that move between the person's own messages, as this platform writes them. */
+export const ownKeys = (down: boolean) => (isMac() ? (down ? "⌥↓" : "⌥↑") : down ? "Alt+↓" : "Alt+↑");
 
 export interface TimelineNav {
   /** more than a screen from the bottom */
@@ -25,6 +32,9 @@ export interface TimelineNav {
   letGo(off: boolean): void;
   jump(): void;
   showPin(): void;
+  /** Bring the person's previous (`down` false) or next own message to the middle of the view and light it for a
+   *  moment (ownNav.ts); at either end nothing moves. */
+  own(down: boolean): void;
 }
 
 /** `pinned` is the Timeline's own stick-to-bottom flag: the pill's click sets it again. */
@@ -57,11 +67,15 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
     setSince((s) => (off ? (s ?? new Set(itemsRef.current.filter(counts).map((i) => i.id))) : null));
   }, []);
 
+  // the own message the last move went to, and when (ownNav.ts `current`)
+  const ownAt = useRef<{ id: string; at: number } | null>(null);
+
   // another chat: start over
   useEffect(() => {
     setSince(null);
     setAway(false);
     setPin(null);
+    ownAt.current = null;
   }, [bot]);
 
   useEffect(() => measure(), [measure, items]);
@@ -81,18 +95,73 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
     el.querySelector<HTMLElement>(`[data-item="${CSS.escape(pin.id)}"]`)?.scrollIntoView({ block: "start", behavior: scrollBehavior() });
   }, [ref, pin]);
 
+  const ownStep = useCallback(
+    (down: boolean) => {
+      const el = ref.current;
+      if (!el) return;
+      const rows = [...el.querySelectorAll<HTMLElement>(".row-user[data-item]")];
+      if (!rows.length) return;
+      const top = el.getBoundingClientRect().top - el.scrollTop;
+      const mids = rows.map((r) => {
+        const b = r.getBoundingClientRect();
+        return b.top - top + b.height / 2;
+      });
+      const viewMid = el.scrollTop + el.clientHeight / 2;
+      const last = ownAt.current;
+      const at = last ? rows.findIndex((r) => r.dataset.item === last.id) : -1;
+      // still the one being read: its scroll is still running, or it is still in the middle of the view
+      const cur = at >= 0 && (Date.now() - last!.at < OWN_HOLD_MS || Math.abs(mids[at] - viewMid) <= OWN_SLACK * 4) ? at : -1;
+      const i = ownTarget(mids, viewMid, cur, down);
+      if (i === null) return;
+      const row = rows[i];
+      ownAt.current = { id: row.dataset.item!, at: Date.now() };
+      // the person moved away from the bottom: new messages must not pull the view back down meanwhile
+      pinned.current = false;
+      row.scrollIntoView({ block: "center", behavior: scrollBehavior() });
+      for (const other of el.querySelectorAll(".row-user.lit")) other.classList.remove("lit");
+      // the keys go on working from here: the header's arrow that was pressed goes away once the message is in view
+      const active = document.activeElement;
+      if (!active || !el.contains(active) || active.closest(".tl-own-nav")) el.focus({ preventScroll: true });
+      void row.offsetWidth;
+      row.classList.add("lit");
+    },
+    [ref, pinned],
+  );
+
   const fresh = since ? items.filter((i) => counts(i) && !since.has(i.id)).length : 0;
-  return { away, fresh, pin, measure, letGo, jump, showPin };
+  return { away, fresh, pin, measure, letGo, jump, showPin, own: ownStep };
 }
 
-/** The sticky top anchor with the person's last message (one muted line; a click brings the bubble back). */
+/** The sticky top anchor with the person's last message (one muted line; a click brings the bubble back), and, while
+ *  the person reads back (that header shows, or the view is more than a screen above the bottom), the arrows that move
+ *  between the person's own messages (the same as Alt+ArrowUp / Alt+ArrowDown in the chat body). */
 export function PinnedOwn({ nav }: { nav: TimelineNav }) {
+  const arrows = !!nav.pin || nav.away;
   return (
-    <div className="tl-anchor tl-anchor-top" aria-hidden={nav.pin ? undefined : true}>
+    <div className="tl-anchor tl-anchor-top" aria-hidden={nav.pin || arrows ? undefined : true}>
       {nav.pin && (
         <button type="button" className="tl-pin" data-testid="pinned-own" data-pin={nav.pin.id} title={nav.pin.text} aria-label={t("tl.pinnedOwn", { text: nav.pin.text })} onClick={nav.showPin}>
           <span className="tl-pin-t">{nav.pin.text}</span>
         </button>
+      )}
+      {arrows && (
+        <span className="tl-own-nav">
+          {([false, true] as const).map((down) => (
+            <button
+              key={String(down)}
+              type="button"
+              className="tl-own-step"
+              data-testid={down ? "own-next" : "own-prev"}
+              title={t(down ? "tl.ownNext" : "tl.ownPrev", { keys: ownKeys(down) })}
+              aria-label={t(down ? "tl.ownNext" : "tl.ownPrev", { keys: ownKeys(down) })}
+              onClick={() => nav.own(down)}
+            >
+              <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d={down ? "m6 9 6 6 6-6" : "m18 15-6-6-6 6"} />
+              </svg>
+            </button>
+          ))}
+        </span>
       )}
     </div>
   );

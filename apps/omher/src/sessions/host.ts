@@ -6,6 +6,8 @@ import type { HistoryHost } from "./term/history";
 import { AGENTS, acpRow, agentDef, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import { GIVES_ID } from "./termConv";
+import { RTERM } from "./rterm";
+import type { MoveChecked, MovedConv, MoveRefusal, MoveSent } from "./convMove";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
 import type { ApprovalChoice, ClarifyAnswers } from "../lib/protocol";
@@ -14,6 +16,8 @@ import { steersOf } from "./controls";
 import type { DiskLevel, DiskState } from "../lib/disk";
 import type { CpuHog, CpuState } from "../lib/cpu";
 import type { ImportApp, ImportProfile } from "./term/import";
+import type { ShellFacts } from "./agentState";
+import type { PortStop, TermPort } from "./termPorts";
 
 /** What the person did in a chat. Mirrors `Input` in src-tauri/src/agent_chat.rs. `images`: saved copies
  *  (`saveFile`) of attached pictures, for the agent's own image input. */
@@ -42,7 +46,8 @@ export type ChatEvent = { event: string; [k: string]: unknown };
  *  continued here. `at`: last change, seconds since the epoch. `named`: the title is a name, not the first words.
  *  `fork`: a Codex fork, the title of the listed conversation it came from (empty when that one is not listed); none
  *  when it is not a fork. `last`: the last thing the person or the agent said in it, one line; none when the end of
- *  its file holds no such line. */
+ *  its file holds no such line. `running`: Claude Code's own list of its running sessions held it at the shell's last
+ *  read of that list (rule 58's answer; none when there was no answer or it was not there). */
 export interface PastChat {
   agent: "claude" | "codex";
   id: string;
@@ -52,6 +57,7 @@ export interface PastChat {
   at: number;
   fork?: string | null;
   last?: PastMsg | null;
+  running?: boolean;
 }
 
 /** Whether a conversation's file is where its CLI looks for it (`conversation_state`). */
@@ -77,7 +83,8 @@ export interface SessionHost extends HistoryHost {
    *  `sessionId` the id omher made for a new Claude Code conversation (`--session-id <id>`); the shell checks each is
    *  a UUID. `account` names the Settings › Accounts login it runs as (the one it ran with, after a restart); none =
    *  the one picked for new sessions. `link` (oh-my-hermes only) is the row's link id, which the terminal gets as
-   *  `OMHER_TERMINAL_LINK` so `omh` reopens the session it dropped there; the shell refuses it for any other agent. */
+   *  `OMHER_TERMINAL_LINK` so `omh` reopens the session it dropped there; the shell refuses it for any other agent.
+   *  `hooks` is Settings › Terminal "Claude Code hooks" (rule 66): only true adds them, and only for Claude Code. */
   start(
     agent: AgentId,
     cwd: string,
@@ -89,8 +96,28 @@ export interface SessionHost extends HistoryHost {
     account?: string,
     sessionId?: string,
     link?: string,
+    hooks?: boolean,
   ): Promise<number>;
   write(id: number, data: string): Promise<void>;
+  /** A TERMINALS row on another computer (rule 68): the person's own `ssh` there, attached to the tmux session named by
+   *  the row's link id. Only where it runs (`on`: a Remote machines id, or `server`), the link id and a size go to the
+   *  shell, which takes the host from its own files and refuses with a reason; then it is written, acknowledged,
+   *  resized and closed as any terminal. */
+  rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void, moved?: MovedConv): Promise<number>;
+  /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed:
+   *  true when it ended, false when there was no such session there. */
+  rtermEnd?(on: string, link: string): Promise<boolean>;
+  /** A TERMINALS row whose program kept running across Restart to update (rule 69, kept.ts): attach it to that program.
+   *  Only its link id goes to the shell, which answers once, for a row it took back from its keeper, with the session
+   *  id and the size the terminal had; nothing is started. Then it is written, acknowledged, resized and closed as any
+   *  terminal; its end comes with no exit code. */
+  keptAttach?(link: string, remote: boolean, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void): Promise<{ id: number; cols: number; rows: number; started?: number }>;
+  /** Continue on <computer> (rule 70): the shell checks that terminal `pty` holds conversation `conv` (its own record
+   *  and Claude Code's list), the conversation's file here and, read-only, computer `on`. Only those three go. */
+  moveCheck?(on: string, conv: string, pty: number): Promise<MoveChecked>;
+  /** Move, after the person confirmed: the shell checks the tie again, stops terminal `pty` and waits for it, then
+   *  copies the conversation's file to computer `on` and checks it there. Nothing here is deleted. */
+  moveSend?(on: string, conv: string, pty: number): Promise<MoveSent>;
   /** The terminal has drawn `bytes` more of session `id`'s output. The shell stops reading the program while the
    *  page is behind and reads again as these come back, so every message handed to `onData` is acknowledged once,
    *  in order. Never waited for; a session that is gone takes none. */
@@ -131,10 +158,20 @@ export interface SessionHost extends HistoryHost {
    *  Claude Code's own record of that running process names, or null while there is none (rule 11; only the id comes
    *  back). */
   claudeConversation?(id: number): Promise<string | null>;
-  /** The conversation the Antigravity CLI in the foreground of terminal session `id` (its pty) is on: the UUID
-   *  Antigravity's own workspace cache names for the folder that session started in, written since it started, or
-   *  null while there is none (rule 11; only the id comes back). */
+  /** The conversation the Antigravity CLI in the foreground of terminal session `id` (its pty) holds open: the UUID of
+   *  the conversation file that process keeps open in the user's Antigravity folder, or null while it holds none (rule
+   *  11; only the id comes back). */
   agyConversation?(id: number): Promise<string | null>;
+  /** What the Claude Code or Codex in front of each asked terminal (its pty) is doing, from the CLI's own words (rule
+   *  58): Claude Code's list of its sessions (`list`: it may be run now) and the tail of the conversation the row
+   *  holds. Only pty ids, the CLI's name and the conversation id go out (agentState.ts). */
+  agentState?(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean; hooks?: boolean }[]): Promise<ShellFacts[]>;
+  /** The TCP ports the processes of each asked terminal (its pty) listen on (rule 61): per port only the number,
+   *  whether other computers can reach it and the program's name. Only pty ids go out (termPorts.ts). */
+  termPorts?(ptys: number[]): Promise<{ pty: number; ports: TermPort[] }[]>;
+  /** Stop the program of terminal `pty` that holds `port` under `name`, after the person confirmed it (rule 61): the
+   *  shell checks again that this process of that terminal holds that port now; `gone` when none does. */
+  termPortStop?(pty: number, port: number, name: string): Promise<PortStop>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
@@ -197,13 +234,41 @@ export class TauriHost implements SessionHost {
     const r = await open({ directory: true, multiple: false, canCreateDirectories: true, defaultPath, title: t("ss.pickFolder") });
     return typeof r === "string" ? r : null;
   }
-  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string) {
+  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string, hooks?: boolean) {
     const { invoke, Channel } = await this.core();
     const data = new Channel<ArrayBuffer>();
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
-    return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, cols, rows, onData: data, onExit: exit });
+    return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, hooks: hooks === true, cols, rows, onData: data, onExit: exit });
+  }
+  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, moved?: MovedConv) {
+    const { invoke, Channel } = await this.core();
+    const data = new Channel<ArrayBuffer>();
+    data.onmessage = (b) => onData(new Uint8Array(b));
+    const exit = new Channel<number | null>();
+    exit.onmessage = (c) => onExit(c);
+    return invoke<number>("rterm_start", { on, link, cols, rows, moved: moved ?? null, onData: data, onExit: exit });
+  }
+  async rtermEnd(on: string, link: string) {
+    const { invoke } = await this.core();
+    return invoke<boolean>("rterm_end", { on, link });
+  }
+  async keptAttach(link: string, remote: boolean, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
+    const { invoke, Channel } = await this.core();
+    const data = new Channel<ArrayBuffer>();
+    data.onmessage = (b) => onData(new Uint8Array(b));
+    const exit = new Channel<number | null>();
+    exit.onmessage = (c) => onExit(c);
+    return invoke<{ id: number; cols: number; rows: number; started?: number }>("kept_attach", { link, remote, onData: data, onExit: exit });
+  }
+  async moveCheck(on: string, conv: string, pty: number) {
+    const { invoke } = await this.core();
+    return invoke<MoveChecked>("move_check", { on, conv, pty });
+  }
+  async moveSend(on: string, conv: string, pty: number) {
+    const { invoke } = await this.core();
+    return invoke<MoveSent>("move_send", { on, conv, pty });
   }
   async chatStart(agent: AgentId, cwd: string, onEvent: (ev: ChatEvent) => void, resume?: string, account?: string, session?: string) {
     const { invoke, Channel } = await this.core();
@@ -296,6 +361,18 @@ export class TauriHost implements SessionHost {
   async agyConversation(id: number) {
     const { invoke } = await this.core();
     return invoke<string | null>("agy_conversation", { id });
+  }
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean; hooks?: boolean }[]) {
+    const { invoke } = await this.core();
+    return invoke<ShellFacts[]>("agent_state", { asks });
+  }
+  async termPorts(ptys: number[]) {
+    const { invoke } = await this.core();
+    return invoke<{ pty: number; ports: TermPort[] }[]>("term_ports", { ptys });
+  }
+  async termPortStop(pty: number, port: number, name: string) {
+    const { invoke } = await this.core();
+    return invoke<PortStop>("term_port_stop", { pty, port, name });
   }
   async badge(count: number) {
     const { invoke } = await this.core();
@@ -404,6 +481,12 @@ export class TauriHost implements SessionHost {
 
 // ---- mock (browser, e2e) --------------------------------------------------------------------
 
+/** A mock refusal as the shell sends it (conv_move.rs `Refusal`): an English line is `other`. */
+function mockRefusal(f: string | Partial<MoveRefusal>, stopped: boolean): MoveRefusal {
+  const o = typeof f === "string" ? { why: f } : f;
+  return { code: o.code ?? "other", why: o.why ?? "", ...o, stopped: o.stopped ?? stopped, maybeThere: o.maybeThere ?? false };
+}
+
 export interface MockCall {
   op:
     | "reset"
@@ -431,8 +514,21 @@ export interface MockCall {
     | "custom.botPreview"
     | "custom.confirm"
     | "custom.remove"
-    | "power.busy";
+    | "power.busy"
+    | "rterm.start"
+    | "rterm.end"
+    | "move.check"
+    | "move.send"
+    | "kept.attach";
   id?: number;
+  /** rterm.start / rterm.end: where the row runs and its link id */
+  on?: string;
+  link?: string;
+  /** rterm.start: a moved conversation's id and folder (rule 70); move.check / move.send: the conversation id and the
+   *  terminal stopped */
+  moved?: MovedConv;
+  conv?: string;
+  pty?: number | null;
   /** power.busy: the edge, and whether the shell lets go at once (the setting went off) */
   busy?: boolean;
   now?: boolean;
@@ -530,11 +626,22 @@ type MockGlobals = {
   __omherMockCodexOwn?: Record<number, string>;
   /** e2e: agents whose mock CLI is from before `--session-id` (it refuses the option and ends at once) */
   __omherMockNoSessionId?: AgentId[];
-  /** e2e: the conversation each mock pty's Antigravity is on (pty id -> UUID), as its workspace cache names it */
+  /** e2e: the conversation each mock pty's Antigravity holds open (pty id -> UUID), as a real one does once it got its
+   *  first prompt */
   __omherMockAgyOwn?: Record<number, string>;
   /** e2e: the conversation of the Claude Code or Codex a test runs in a Shell row's pty (pty id -> UUID), as the shell
    *  reads it from the CLI in that terminal's foreground */
   __omherMockFgOwn?: Record<number, string>;
+  /** e2e: what the shell would find for a terminal's CLI (agent_state.rs), by pty id; `changedAt` -1 = now */
+  __omherMockAgentFacts?: Record<number, Omit<ShellFacts, "pty">>;
+  /** e2e: every agent-state ask the page sent */
+  __omherAgentStateAsks?: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean }[][];
+  /** e2e: the ports the shell would find the processes of a terminal listening on (ports.rs), by pty id */
+  __omherMockPorts?: Record<number, TermPort[]>;
+  /** e2e: every ports ask the page sent (the pty ids) */
+  __omherPortAsks?: number[][];
+  /** e2e: every stop the page asked for */
+  __omherPortStops?: { pty: number; port: number; name: string }[];
   /** e2e: the Dock / taskbar count omher last set */
   __omherBadge?: number;
   /** e2e: the mock's copy of omher's custom-agents file (`agents` of `~/.omher/custom-agents.json`, as written) */
@@ -543,6 +650,29 @@ type MockGlobals = {
   __omherMockPrograms?: Record<string, string>;
   /** e2e: custom agents the mock treats as signed out (the others answer) */
   __omherMockCustomSignedOut?: AgentId[];
+  /** e2e: rows on another computer (rule 68), by where they run: the shell's refusal of the start (its one line), the
+   *  code the mock `ssh` ends with at once (97: no tmux there; 255: it cannot connect), and End session's refusal */
+  __omherMockRtermRefuse?: Record<string, string>;
+  __omherMockRtermExit?: Record<string, number>;
+  __omherMockRtermEndFail?: Record<string, string>;
+  /** e2e (rule 70): a computer's check refusal and move failure (an English line: `other`; or a refusal as the shell
+   *  sends it, whose `stopped` says whether the move fails before or after the shell stopped the row), how long the
+   *  mock move takes (ms), and the folder the mock conversation ran in */
+  __omherMockMoveRefuse?: Record<string, string | Partial<MoveRefusal>>;
+  __omherMockMoveFail?: Record<string, string | Partial<MoveRefusal>>;
+  __omherMockMoveMs?: number;
+  __omherMockMoveCwd?: string;
+  /** e2e: what the program of each kept row printed while omher restarted (rule 69), by link id: the mock shell takes it
+   *  back for `window.__OMHER_KEPT__`'s rows only, once, and hands this on first */
+  __omherMockKept?: Record<string, string>;
+  /** e2e: how long the mock End session takes to answer (ms) */
+  __omherMockRtermEndMs?: number;
+  /** e2e: computers whose tmux has no session of the row's name: End session finds nothing to end there */
+  __omherMockRtermEndNone?: string[];
+  /** e2e: kept rows the shell no longer holds (its 60 s passed before the page attached them) */
+  __omherMockKeptGone?: string[];
+  /** e2e: when each kept row's program started (ms since the epoch), as the shell reads it from the process table */
+  __omherMockKeptStarted?: Record<string, number>;
   /** e2e: CLIs that are not on this computer: a terminal of one is refused, as the shell refuses it */
   __omherMockMissing?: AgentId[];
   /** e2e: folders that no longer exist: a terminal started in one is refused, as the shell refuses it (`not a folder`) */
@@ -556,6 +686,14 @@ type MockGlobals = {
   /** e2e: Settings › Accounts accounts whose folder is gone: a conversation of one is `unknown`, and a CLI started
    *  as one runs in another home, where it finds none of its conversations */
   __omherMockGoneAccounts?: string[];
+  /** e2e: the mock programs draw nothing of what they are sent (the test prints it when it wants) */
+  __omherMockNoEcho?: boolean;
+  /** e2e: the menu a test drew in pty `pty` (its options' screen rows and the column of their cursor mark, 1-based,
+   *  the option the mark is on, and whether the program set application cursor keys): the mock program moves the
+   *  mark on the arrow keys of that mode, as Claude Code does; null forgets it */
+  __omherMockMenu?: (pty: number, m: { rows: number[]; col: number; at: number; app: boolean } | null) => void;
+  /** e2e: a write with arrow keys in it resolves this many ms after the mock program took them, as a slow IPC does */
+  __omherMockSlowArrows?: number;
   /** e2e: how long the mock's Codex takes to refuse a conversation it cannot continue, after it set up its screen
    *  (30 ms unless told) */
   __omherMockCodexRefuseMs?: number;
@@ -578,7 +716,7 @@ const MOCK_PAST: PastChat[] = [
 export class MockHost implements SessionHost {
   readonly kind = "mock" as const;
   private next = 0;
-  private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string }>();
+  private live = new Map<number, { agent: string; line: string; out: (d: string) => void; exit: (c: number | null) => void; conv?: string; menu?: { rows: number[]; col: number; at: number; app: boolean } }>();
   /** The Claude Code conversations the mock's terminals named (`--session-id`), by id: their folder, and the first
    *  line typed in them once one was (Claude Code writes a conversation on its first message). In this page's storage,
    *  so they outlive a reload as Claude Code's files outlive omher (`__omherMockClaudeConvs`). */
@@ -736,13 +874,13 @@ export class MockHost implements SessionHost {
     const v = this.g.__omherPickFolder;
     return v === undefined ? defaultPath : v;
   }
-  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string) {
+  async start(agent: AgentId, cwd: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, resume?: string, account?: string, sessionId?: string, link?: string, hooks?: boolean) {
     // the shell's own refusal (sessions::terminal_env): only an oh-my-hermes terminal is told its link
     if (link !== undefined && agent !== "omh") throw new Error(`${agent} sessions are not given a terminal link`);
     // and sessions::terminal_args: only these start under an id omher made
     if (sessionId !== undefined && !GIVES_ID.includes(agent)) throw new Error(`${agent} sessions are not given a conversation id`);
     const id = nextMockPty();
-    this.log({ op: "start", id, agent, cwd, cols, rows, ...(resume ? { resume } : {}), ...(sessionId ? { sessionId } : {}), ...(link ? { link } : {}), ...(account ? { account } : {}) });
+    this.log({ op: "start", id, agent, cwd, cols, rows, ...(resume ? { resume } : {}), ...(sessionId ? { sessionId } : {}), ...(link ? { link } : {}), ...(account ? { account } : {}), ...(hooks ? { hooks } : {}) });
     if (this.g.__omherMockMissing?.includes(agent)) throw new Error(`${agentDef(agent).label} is not installed (no \`${agentDef(agent).program}\` found)`);
     if (this.g.__omherMockGoneFolders?.includes(cwd)) throw new Error(`not a folder: ${cwd}`);
     // as Claude Code: `--session-id` of a conversation it wrote is refused, `--resume` of one it never wrote too
@@ -771,6 +909,10 @@ export class MockHost implements SessionHost {
     };
     this.live.set(id, { agent, line: "", out, exit: onExit, ...(conv ? { conv } : {}) });
     mockPtyOut(id, out);
+    this.g.__omherMockMenu ??= (pty, m) => {
+      const s = this.live.get(pty);
+      if (s) s.menu = m ? { ...m, rows: [...m.rows] } : undefined;
+    };
     setTimeout(() => {
       // a continued Claude Code shows the conversation so far (its first message) above the prompt
       const before = agent === "claude" && resume && convs[resume]?.text ? `> ${convs[resume].text}\r\n\r\n` : "";
@@ -798,7 +940,24 @@ export class MockHost implements SessionHost {
     this.log({ op: "write", id, data });
     const s = this.live.get(id);
     if (!s) throw new Error("no such session");
-    for (const ch of data) {
+    // the arrow keys move a program's own cursor: a menu a test drew (`__omherMockMenu`) moves its mark one option per
+    // key of the cursor mode the program set (the other mode's keys are not arrows to it); otherwise nothing is drawn
+    const m = s.menu;
+    if (m) {
+      // eslint-disable-next-line no-control-regex
+      for (const k of data.match(/\x1b[[O][AB]/g) ?? []) {
+        if ((k[1] === "O") !== m.app) continue;
+        const to = m.at + (k[2] === "B" ? 1 : -1);
+        if (to < 0 || to >= m.rows.length) continue;
+        s.out(`\x1b7\x1b[${m.rows[m.at]};${m.col}H \x1b[${m.rows[to]};${m.col}H❯\x1b8`);
+        m.at = to;
+      }
+    }
+    const slow = this.g.__omherMockSlowArrows;
+    // eslint-disable-next-line no-control-regex
+    if (slow && /\x1b[[O][AB]/.test(data)) await new Promise((r) => setTimeout(r, slow));
+    // eslint-disable-next-line no-control-regex
+    for (const ch of data.replace(/\x1b[[O][ABCD]/g, "")) {
       if (ch === "\r") {
         const line = s.line.trim();
         s.line = "";
@@ -849,7 +1008,9 @@ export class MockHost implements SessionHost {
         }
       } else if (ch >= " ") {
         s.line += ch;
-        s.out(ch);
+        // `__omherMockNoEcho` (e2e): the program draws what it was sent only when the test prints it, as a freshly
+        // started Claude Code that draws its first paste late
+        if (!this.g.__omherMockNoEcho) s.out(ch);
       }
     }
   }
@@ -859,6 +1020,98 @@ export class MockHost implements SessionHost {
   async close(id: number) {
     this.log({ op: "close", id });
     this.live.delete(id);
+  }
+  /** As the shell's `rterm_start`: the refusal a test set, else a mock `ssh` in the mock tmux session, which ends at once
+   *  with the code a test set (`__omherMockRtermExit`) or runs as a mock shell does (`after <ms> exit 255` drops it). */
+  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, moved?: MovedConv) {
+    const id = nextMockPty();
+    this.log({ op: "rterm.start", id, on, link, cols, rows, ...(moved ? { moved } : {}) });
+    const refusal = this.g.__omherMockRtermRefuse?.[on];
+    if (refusal) throw new Error(refusal);
+    const out = (d: string) => {
+      (this.g.__omherSessionFlow ??= []).push({ op: "feed", id, bytes: utf8.encode(d).length });
+      onData(d);
+    };
+    this.live.set(id, { agent: RTERM, line: "", out, exit: onExit });
+    mockPtyOut(id, out);
+    setTimeout(() => {
+      if (this.live.get(id)?.out !== out) return;
+      const code = this.g.__omherMockRtermExit?.[on];
+      if (code !== undefined) {
+        this.live.delete(id);
+        return onExit(code);
+      }
+      out(`\x1b[2m(mock) tmux omher-${link} on ${on}\x1b[0m\r\n${PROMPT}`);
+    }, 30);
+    return id;
+  }
+  /** As the shell's `kept_attach`: only a row the shell took back (`window.__OMHER_KEPT__`), once, and none a test
+   *  says the shell no longer holds (`__omherMockKeptGone`: its 60 s passed); what its program printed meanwhile comes
+   *  first, then it runs as a mock shell does. The shell's list outlives a reload of the page (this tab's storage),
+   *  as the shell outlives it. */
+  async keptAttach(link: string, remote: boolean, onData: (d: string) => void, onExit: (c: number | null) => void) {
+    const listed = (globalThis as { __OMHER_KEPT__?: unknown }).__OMHER_KEPT__;
+    let taken: string[] = [];
+    try {
+      taken = JSON.parse(sessionStorage.getItem("__omherMockKeptTaken") || "[]");
+    } catch {
+      /* no storage */
+    }
+    if (!Array.isArray(listed) || !listed.includes(link) || taken.includes(link) || this.g.__omherMockKeptGone?.includes(link)) throw new Error("no terminal was kept for that row");
+    try {
+      sessionStorage.setItem("__omherMockKeptTaken", JSON.stringify([...taken, link]));
+    } catch {
+      /* no storage */
+    }
+    const id = nextMockPty();
+    this.log({ op: "kept.attach", id, link, ...(remote ? { on: "remote" } : {}) });
+    const out = (d: string) => {
+      (this.g.__omherSessionFlow ??= []).push({ op: "feed", id, bytes: utf8.encode(d).length });
+      onData(d);
+    };
+    // as the shell: a kept program is not omher's child, so its end comes with no exit code
+    this.live.set(id, { agent: "shell", line: "", out, exit: () => onExit(null) });
+    mockPtyOut(id, out);
+    const meanwhile = this.g.__omherMockKept?.[link] ?? "";
+    setTimeout(() => {
+      if (this.live.get(id)?.out === out && meanwhile) out(meanwhile);
+    }, 10);
+    return { id, cols: 80, rows: 24, ...(this.g.__omherMockKeptStarted?.[link] ? { started: this.g.__omherMockKeptStarted[link] } : {}) };
+  }
+  async rtermEnd(on: string, link: string) {
+    this.log({ op: "rterm.end", on, link });
+    // as a real End session takes its connect and the kill
+    if (this.g.__omherMockRtermEndMs) await new Promise((r) => setTimeout(r, this.g.__omherMockRtermEndMs));
+    const refusal = this.g.__omherMockRtermEndFail?.[on];
+    if (refusal) throw new Error(refusal);
+    return !this.g.__omherMockRtermEndNone?.includes(on);
+  }
+  /** As the shell's `move_check`: the refusal a test set, else a conversation of 48 KB in the folder a test set. */
+  async moveCheck(on: string, conv: string, pty: number) {
+    this.log({ op: "move.check", on, conv, pty });
+    await new Promise((r) => setTimeout(r, 30));
+    const refusal = this.g.__omherMockMoveRefuse?.[on];
+    if (refusal) throw mockRefusal(refusal, false);
+    return { cwd: this.g.__omherMockMoveCwd ?? "/Users/demo/web-app", bytes: 48 * 1024, here: "2.1.332", there: "2.1.340" };
+  }
+  /** As the shell's `move_send`: a failure a test set to come before the stop (`stopped: false`) leaves the terminal
+   *  running; else the terminal it names stops (its program ends with no code, as a stopped one does), the move takes
+   *  `__omherMockMoveMs`, then the failure a test set, else the copy is done. */
+  async moveSend(on: string, conv: string, pty: number) {
+    this.log({ op: "move.send", on, conv, pty });
+    const failure = this.g.__omherMockMoveFail?.[on];
+    const refusal = failure ? mockRefusal(failure, true) : null;
+    if (refusal && !refusal.stopped) {
+      // a refusal before the stop takes the move's time too (the tie and the list run first)
+      await new Promise((r) => setTimeout(r, this.g.__omherMockMoveMs ?? 30));
+      throw refusal;
+    }
+    const s = this.live.get(pty);
+    this.live.delete(pty);
+    s?.exit(null);
+    await new Promise((r) => setTimeout(r, this.g.__omherMockMoveMs ?? 30));
+    if (refusal) throw refusal;
+    return { cwd: this.g.__omherMockMoveCwd ?? "/Users/demo/web-app", bytes: 48 * 1024 };
   }
 
   // ---- chat: a scripted agent with the same events the Rust adapters emit -------------------
@@ -1008,11 +1261,46 @@ export class MockHost implements SessionHost {
   /** As the shell: the conversation of the Claude Code a test runs in Shell pty `id` (`__omherMockFgOwn[id]`). */
   async claudeConversation(id: number) {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "claude", pty: id });
-    if (this.live.has(id)) return null;
+    // a Claude Code row's own program: the conversation it was started with (a test may name another, as after
+    // `/clear`); any other program of the mock's: none
+    const s = this.live.get(id);
+    if (s) return s.agent === "claude" ? (this.g.__omherMockFgOwn?.[id] ?? s.conv ?? null) : null;
     return this.g.__omherMockFgOwn?.[id] ?? null;
   }
-  /** As the shell: the conversation of the Antigravity running in pty `id` (`__omherMockAgyOwn[id]`, set by the test as
-   *  that process's Antigravity writes its workspace cache), and nothing once that program ended or is not Antigravity. */
+  /** As the shell (agent_state.rs): what a test says the CLI in pty `id` is doing (`__omherMockAgentFacts`), and
+   *  nothing for a pty it says nothing of. The files it edited (`tail.edits`) go back only when the ask asks for them,
+   *  as the shell takes none otherwise; so does the hook record (`hook`, rule 66). */
+  async agentState(asks: { pty: number; agent: string; conversation?: string; list: boolean; edits?: boolean; hooks?: boolean }[]): Promise<ShellFacts[]> {
+    (this.g.__omherAgentStateAsks ??= []).push(asks);
+    const told = this.g.__omherMockAgentFacts ?? {};
+    const now = Date.now();
+    return asks.flatMap((a) => {
+      const f = told[a.pty];
+      if (!f) return [];
+      const tail = f.tail ? { ...f.tail, changedAt: f.tail.changedAt < 0 ? now : f.tail.changedAt, edits: a.edits ? f.tail.edits : undefined } : f.tail;
+      const hook = a.hooks && f.hook ? { ...f.hook, at: f.hook.at < 0 ? now : f.hook.at } : null;
+      return [{ ...f, pty: a.pty, ...(a.list || !f.status ? {} : { status: null }), ...(f.listAt != null && f.listAt < 0 ? { listAt: now } : {}), tail, hook }];
+    });
+  }
+  /** As the shell (ports.rs): the ports a test says the processes of pty `id` listen on (`__omherMockPorts`), none
+   *  for a pty it says nothing of. */
+  async termPorts(ptys: number[]): Promise<{ pty: number; ports: TermPort[] }[]> {
+    (this.g.__omherPortAsks ??= []).push(ptys);
+    const told = this.g.__omherMockPorts ?? {};
+    return ptys.map((pty) => ({ pty, ports: (told[pty] ?? []).map((p) => ({ ...p })) }));
+  }
+  /** As the shell: a stop ends the told process when that pty still lists that port under that name (it leaves the
+   *  list), else nothing is sent (`gone`). */
+  async termPortStop(pty: number, port: number, name: string): Promise<PortStop> {
+    (this.g.__omherPortStops ??= []).push({ pty, port, name });
+    const told = this.g.__omherMockPorts?.[pty];
+    const i = told?.findIndex((p) => p.port === port && p.name === name) ?? -1;
+    if (!told || i < 0) return "gone";
+    told.splice(i, 1);
+    return "stopped";
+  }
+  /** As the shell: the conversation the Antigravity running in pty `id` holds open (`__omherMockAgyOwn[id]`, set by the
+   *  test as that process opens it), and nothing once that program ended or is not Antigravity. */
   async agyConversation(id: number) {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "agy", pty: id });
     const s = this.live.get(id);

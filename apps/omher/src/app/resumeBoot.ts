@@ -1,14 +1,21 @@
 // Wires resume.ts into the running app: at boot, put back the drafts and the SESSIONS list saved before omher
 // last closed (the store puts back the bot, panel and Plans view itself, once the bot list is known); after that,
-// save a fresh snapshot a moment after anything it holds changes, when the page goes away, and right before an
-// update restarts omher. Nothing is saved until the boot has put the old snapshot back, so a slow start never
-// overwrites it with an empty one.
+// save a fresh snapshot a moment after anything it holds changes, when the page goes away, and when the shell asks as
+// a quit, Restart to update or the session's end begins (sessionEnd.ts). Nothing is saved until the boot has put the
+// old snapshot back, so a slow start never overwrites it with an empty one. While the session ends only the shell's
+// own save request and an explicit save (Restart again's) write: the debounce and the unload listeners keep the
+// snapshot taken before the terminals were torn down. After an unclean end (a crash, a kill, a power loss) the saved
+// TERMINALS rows wait for the person's choice instead (restoreAsk.ts); the snapshot keeps carrying them meanwhile.
 import { getStore, heldDrafts, type AppState } from "../state/store";
 import { getSessions } from "../sessions/sessions";
 import { isShell } from "../sessions/agents";
 import { isFgCli } from "../sessions/fgResume";
 import { allDrafts, loadDrafts, onDraftChange } from "./drafts";
 import { buildResume, parseResume, RESUME_KEY, type ResumeSnap, type SavedMsg } from "./resume";
+import { onEndSave, sessionEnding } from "./sessionEnd";
+import { ASK_KEY, askAtBoot, parseAsk, readLastEnd } from "./lastEnd";
+import { heldSaved, onAskChange, startAsk } from "./restoreAsk";
+import { isKept } from "../sessions/kept";
 
 const DEBOUNCE_MS = 400;
 
@@ -20,6 +27,14 @@ let timer: ReturnType<typeof setTimeout> | null = null;
 function read(): ResumeSnap | null {
   try {
     return parseResume(localStorage.getItem(RESUME_KEY));
+  } catch {
+    return null;
+  }
+}
+
+function readAsk() {
+  try {
+    return parseAsk(localStorage.getItem(ASK_KEY));
   } catch {
     return null;
   }
@@ -67,6 +82,8 @@ function snapshot(): ResumeSnap {
         ...(r.mode ? { mode: r.mode } : {}),
         ...(r.effort ? { effort: r.effort } : {}),
         ...(r.shell ? { shell: r.shell } : {}),
+        // a row on another computer: where it runs (rule 68)
+        ...(r.on ? { on: r.on, ...(r.onLabel ? { onLabel: r.onLabel } : {}), ...(r.moved ? { moved: r.moved } : {}) } : {}),
         // a Shell row's foreground Claude Code, Codex or oh-my-hermes, and its conversation, come back with it (one put
         // back by the last restart keeps what it was put back with until that CLI is in front again)
         ...(isShell(r.agent) && isFgCli(r.fgAgent)
@@ -83,6 +100,9 @@ function snapshot(): ResumeSnap {
     },
     Date.now(),
   );
+  // the sessions the restore question holds back are kept as they were saved, until it is answered
+  const held = heldSaved().filter((h) => !snap.sessions.some((x) => x.id === h.id));
+  if (held.length) snap.sessions = [...snap.sessions, ...held];
   // no bot list (the bridge is not up): keep the bot, panel and drafts the last snapshot had
   if (st.bots.length === 0 && previous) {
     const { bot, panelOpen, panelTab, runsFull, runId } = previous;
@@ -91,7 +111,7 @@ function snapshot(): ResumeSnap {
   return snap;
 }
 
-/** Write the snapshot now (the update button calls this right before it restarts omher). */
+/** Write the snapshot now (the shell's save request; the update button calls this right before it restarts omher). */
 export function saveResumeNow(): void {
   if (!live) return;
   if (timer) {
@@ -107,11 +127,16 @@ export function saveResumeNow(): void {
   }
 }
 
+/** A save nobody asked for (the debounce, the page going away): none while the session ends. */
+function autosave(): void {
+  if (!sessionEnding()) saveResumeNow();
+}
+
 function schedule(): void {
   if (!live || timer) return;
   timer = setTimeout(() => {
     timer = null;
-    saveResumeNow();
+    autosave();
   }, DEBOUNCE_MS);
 }
 
@@ -122,7 +147,12 @@ export function bootResume(): void {
   previous = read();
   if (previous) {
     loadDrafts(previous.drafts);
-    getSessions().restore(previous.sessions);
+    // after an unclean end, or a question left for later: the person picks what comes back (restoreAsk.ts)
+    const ask = askAtBoot(readLastEnd(), readAsk());
+    // only the TERMINALS rows it lists wait for the answer; everything else comes back now, as at a clean start
+    // a row whose program kept running across Restart to update (rule 69) is attached, never asked about
+    const held = ask ? startAsk(ask, previous.sessions.filter((s) => !isKept(s.linkId))) : null;
+    getSessions().restore(held ? previous.sessions.filter((s) => !held.has(s.id)) : previous.sessions);
   } else {
     getSessions().restore([]);
   }
@@ -130,9 +160,11 @@ export function bootResume(): void {
     live = true;
     getStore().subscribe(schedule);
     getSessions().subscribe(schedule);
+    onAskChange(schedule);
     onDraftChange(schedule);
-    window.addEventListener("beforeunload", saveResumeNow);
-    window.addEventListener("pagehide", saveResumeNow);
-    saveResumeNow();
+    window.addEventListener("beforeunload", autosave);
+    window.addEventListener("pagehide", autosave);
+    onEndSave(saveResumeNow);
+    autosave();
   });
 }

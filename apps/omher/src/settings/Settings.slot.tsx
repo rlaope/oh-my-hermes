@@ -2,7 +2,9 @@
 // picture and name, Persona, Memory, Automations, Elsewhere, Open threads, then Profile, Model, Work) and App (General,
 // Terminal, Agents, Providers, Computer). Pages are `bot:<name>` and the App page names; the page lives in the store
 // (`ui.settingsPage`) so the model popover, the Details panel and the row menu's Edit bot can deep-link to a bot.
-import { useEffect, useState } from "react";
+// The search field at the top of the list finds pages and settings (search.ts); while it holds a query its results
+// replace the list, and picking one opens its page and scrolls to the row, which lights up for a moment.
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import "./settings.css";
 import type { SlotProps } from "../features";
 import type { Bot, ModelOptions } from "../lib/protocol";
@@ -32,6 +34,14 @@ import { AvatarEditor, BotFacts, NameEditor, PictureActions, placeName, useBotIn
 import { BotSections } from "./BotSections";
 import { BackupModel } from "./BackupModel";
 import { matchesSearch, searchKey } from "../lib/textMatch";
+import { useShells } from "../sessions/newMenu";
+import { SHORTCUTS } from "./shortcuts";
+import { updates, useUpdates } from "../sidebar/updateApp";
+import { updateHost } from "../sidebar/updater";
+import { busy } from "../sidebar/updateFlow";
+import { searchSettings, settingsEntries, type SearchEntry } from "./search";
+import { closeReport, openReport, ReportDialog, useReportOpen } from "./ReportDialog";
+import { onTrace, setTrace, traceLines, traceState } from "../sessions/inputTrace";
 
 export const slot = "settings";
 
@@ -56,35 +66,186 @@ export default function Settings({ page }: SlotProps["settings"]) {
     : page === "bots" || page === "accounts" || APP_PAGES.some((p) => p.id === page)
       ? page
       : "general";
+  const [q, setQ] = useState("");
+  const [hit, setHit] = useState<{ page: string; row: string } | null>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const list = useRef<HTMLDivElement>(null);
+  const body = useRef<HTMLDivElement>(null);
+  // the conditions the pages show their rows under (search.ts `when`)
+  const remote = useServerMode().mode === "remote";
+  const shells = useShells();
+  const results = q.trim()
+    ? searchSettings(settingsEntries({ mac: isMacPlatform(), remote, shells: !!shells?.length, bots: s.bots }), q)
+    : null;
+
+  // ⌘F / Ctrl+F while Settings is the surface in use (nothing focused, or focus in it); a terminal or the chat keeps
+  // its own find
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || e.altKey || e.shiftKey) return;
+      if (!(isMacPlatform() ? e.metaKey && !e.ctrlKey : e.ctrlKey && !e.metaKey)) return;
+      // a non-Latin layout (Korean input on) reports the key's own letter: fall back to the physical key
+      if (e.key.toLowerCase() !== "f" && !(!/^[a-z]$/i.test(e.key) && e.code === "KeyF")) return;
+      const at = document.activeElement;
+      if (at && at !== document.body && !at.closest(".st")) return;
+      e.preventDefault();
+      field.current?.focus();
+      field.current?.select();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  // the row lit by the last pick, and the timer that puts it out (kept past the pick, which is cleared once found)
+  const lit = useRef<{ el: HTMLElement; timer: number } | null>(null);
+  const unlight = () => {
+    if (!lit.current) return;
+    window.clearTimeout(lit.current.timer);
+    lit.current.el.removeAttribute("data-search-hit");
+    lit.current = null;
+  };
+  useEffect(() => unlight, []);
+
+  // the picked row: found once its page has drawn it (a page may still be loading), scrolled to and lit; then the
+  // pick is done, so coming back to that page later never scrolls to it again. A row that never shows is said in
+  // the console (search.ts names a row its page does not draw) and the page is shown from its top.
+  useEffect(() => {
+    if (!hit || current !== hit.page) return;
+    let tries = 0;
+    let timer = 0;
+    const find = () => {
+      const el = findRow(body.current, hit.row);
+      if (!el) {
+        if (++tries < 40) {
+          timer = window.setTimeout(find, 50);
+          return;
+        }
+        console.warn(`[omher] settings search: no row "${hit.row}" on the ${hit.page} page`);
+        body.current?.scrollTo?.({ top: 0 });
+        setHit(null);
+        return;
+      }
+      el.scrollIntoView({ block: "center" });
+      unlight();
+      el.setAttribute("data-search-hit", "");
+      lit.current = { el, timer: window.setTimeout(unlight, 1600) };
+      setHit(null);
+    };
+    find();
+    return () => window.clearTimeout(timer);
+  }, [hit, current]);
+
+  const pick = (e: SearchEntry) => {
+    s.openSettings(e.page);
+    setHit(e.row ? { page: e.page, row: e.row } : null);
+    if (!e.row) body.current?.scrollTo?.({ top: 0 });
+  };
+  const clear = () => {
+    setQ("");
+    field.current?.focus();
+  };
+  const step = (from: number, by: number) => {
+    const opts = list.current?.querySelectorAll<HTMLButtonElement>("button");
+    if (!opts?.length) return;
+    opts[Math.max(0, Math.min(opts.length - 1, from + by))].focus();
+  };
 
   return (
     <div className="st" data-testid="settings-view">
       <nav className="st-nav" aria-label={t("set.sections")}>
-        <div className="st-sh">{t("set.you")}</div>
-        <NavItem id="accounts" current={current} onPick={s.openSettings}>
-          {t("nav.accounts")}
-        </NavItem>
-        <div className="st-sh st-sh2">{t("set.bots")}</div>
-        <NavItem id="bots" current={current} onPick={s.openSettings}>
-          <span className="st-nav-i" aria-hidden="true">
-            <GridIcon />
-          </span>
-          {t("set.allBots")}<span className="st-count">{s.bots.length}</span>
-        </NavItem>
-        {s.bots.map((b) => (
-          <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
-            <Avatar bot={b.name} size={18} />
-            <span className="st-nav-n">{b.display_name}</span>
-          </NavItem>
-        ))}
-        <div className="st-sh st-sh2">{t("set.app")}</div>
-        {APP_PAGES.map((p) => (
-          <NavItem key={p.id} id={p.id} current={current} onPick={s.openSettings}>
-            {t(p.label)}
-          </NavItem>
-        ))}
+        <input
+          ref={field}
+          type="search"
+          className="bots-q st-q"
+          placeholder={t("set.search")}
+          aria-label={t("set.search")}
+          aria-controls={results ? "st-results" : undefined}
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Escape" && q) {
+              e.preventDefault();
+              e.stopPropagation();
+              clear();
+            } else if (e.key === "ArrowDown" && results?.length) {
+              e.preventDefault();
+              step(-1, 1);
+            } else if (e.key === "Enter" && results?.length) {
+              e.preventDefault();
+              pick(results[0]);
+            }
+          }}
+          data-testid="settings-search"
+        />
+        {results ? (
+          <div
+            id="st-results"
+            ref={list}
+            className="st-res"
+            role="listbox"
+            aria-label={t("set.searchResults")}
+            data-testid="settings-results"
+            onKeyDown={(e) => {
+              const at = [...(list.current?.querySelectorAll("button") ?? [])].indexOf(document.activeElement as HTMLButtonElement);
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                if (e.key === "ArrowUp" && at <= 0) field.current?.focus();
+                else step(at, e.key === "ArrowDown" ? 1 : -1);
+              } else if (e.key === "Escape") {
+                e.preventDefault();
+                e.stopPropagation();
+                clear();
+              }
+            }}
+          >
+            {results.map((r) => (
+              <button
+                key={r.id}
+                type="button"
+                role="option"
+                aria-selected={r.page === current && (!r.row || r.row === hit?.row)}
+                onClick={() => pick(r)}
+                data-testid="settings-result"
+              >
+                <span className="st-res-t">{r.title}</span>
+                <span className="st-res-w">{r.where}</span>
+              </button>
+            ))}
+            {results.length === 0 && (
+              <div className="st-res-none" data-testid="settings-results-none">
+                {t("set.searchNone", { q: q.trim() })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <>
+            <div className="st-sh">{t("set.you")}</div>
+            <NavItem id="accounts" current={current} onPick={s.openSettings}>
+              {t("nav.accounts")}
+            </NavItem>
+            <div className="st-sh st-sh2">{t("set.bots")}</div>
+            <NavItem id="bots" current={current} onPick={s.openSettings}>
+              <span className="st-nav-i" aria-hidden="true">
+                <GridIcon />
+              </span>
+              {t("set.allBots")}<span className="st-count">{s.bots.length}</span>
+            </NavItem>
+            {s.bots.map((b) => (
+              <NavItem key={b.name} id={`bot:${b.name}`} current={current} onPick={s.openSettings}>
+                <Avatar bot={b.name} size={18} />
+                <span className="st-nav-n">{b.display_name}</span>
+              </NavItem>
+            ))}
+            <div className="st-sh st-sh2">{t("set.app")}</div>
+            {APP_PAGES.map((p) => (
+              <NavItem key={p.id} id={p.id} current={current} onPick={s.openSettings}>
+                {t(p.label)}
+              </NavItem>
+            ))}
+          </>
+        )}
       </nav>
-      <div className="st-body" data-testid={`settings-page-${current.replace(":", "-")}`}>
+      <div className="st-body" ref={body} data-testid={`settings-page-${current.replace(":", "-")}`}>
         {bot ? (
           <BotPage bot={bot} />
         ) : current === "accounts" ? (
@@ -105,6 +266,16 @@ export default function Settings({ page }: SlotProps["settings"]) {
       </div>
     </div>
   );
+}
+
+/** The element that shows `title` on the open page: a setting row (its label) or a section heading. */
+function findRow(root: HTMLElement | null, title: string): HTMLElement | null {
+  if (!root) return null;
+  const want = title.trim();
+  for (const el of root.querySelectorAll<HTMLElement>(".st-row .st-k b, .st-gh, .st-gh > span, .acc-gh b")) {
+    if (el.textContent?.trim() === want) return el.closest<HTMLElement>(".st-row, .st-gh, .acc-gh") ?? el;
+  }
+  return null;
 }
 
 function NavItem({
@@ -369,39 +540,6 @@ function BotCard({ bot }: { bot: Bot }) {
   );
 }
 
-const MOD = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-const WIN = typeof navigator !== "undefined" && /^Win/.test(navigator.platform);
-const SHORTCUTS: [string, Key][] = [
-  [`${MOD}1 … ${MOD}9`, "key.openBot"],
-  [`${MOD}K`, "key.search"],
-  [`${MOD}.`, "key.details"],
-  [`${MOD},`, "key.settings"],
-  [`${MOD}J`, "key.nextAsk"],
-  [MOD === "⌘" ? `${MOD}N · ${MOD}T` : `${MOD}N`, "key.newSession"],
-  [MOD === "⌘" ? "⌘D · ⌘⇧D" : "Ctrl+Shift+D · Alt+Shift+D", "key.splitPane"],
-  [MOD === "⌘" ? "⌘W" : "Ctrl+Shift+W", "key.closePane"],
-  [MOD === "⌘" ? "⌘⌥ ←↑↓→" : "Ctrl+Alt+ ←↑↓→", "key.focusPane"],
-  [MOD === "⌘" ? "⌘] · ⌘[" : "Ctrl+Tab · Ctrl+Shift+Tab", "key.stepPane"],
-  [MOD === "⌘" ? "⌘⇧⌥ ←↑↓→" : "Ctrl+Alt+Shift+ ←↑↓→", "key.movePane"],
-  [MOD === "⌘" ? "⌘⇧↩" : "Ctrl+Shift+Enter", "key.zoomPane"],
-  [MOD === "⌘" ? "⌘⌃=" : "Ctrl+Alt+=", "key.equalizePanes"],
-  [MOD === "⌘" ? "⌘= · ⌘- · ⌘0" : "Ctrl+= · Ctrl+- · Ctrl+0", "key.termFont"],
-  ...(MOD === "⌘"
-    ? ([
-        ["⌘← · ⌘→ · ⌘⌫ · ⌘⌦", "key.termLine"],
-        ["⌥← · ⌥→", "key.termWord"],
-      ] as [string, Key][])
-    : ([
-        [WIN ? "Ctrl+C · Ctrl+V · Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert" : "Ctrl+Shift+C · Ctrl+Shift+V · Ctrl+Insert · Shift+Insert", "key.termCopyPaste"],
-        ["Ctrl+Shift+A", "key.termSelectAll"],
-      ] as [string, Key][])),
-  [MOD === "⌘" ? "⌘K" : "Ctrl+Shift+K", "key.termClear"],
-  [MOD === "⌘" ? "⌘Home · ⌘End" : "Ctrl+Home · Ctrl+End", "key.termScroll"],
-  [MOD === "⌘" ? "⌘↑ · ⌘↓" : "Ctrl+↑ · Ctrl+↓", "key.termPrompt"],
-  [MOD === "⌘" ? "⌘⇧C" : "Alt+Shift+C", "key.copyLink"],
-  ["1 · 2 · 3", "key.cardKeys"],
-  ["Esc", "key.stop"],
-];
 
 function NotifySeg() {
   const [on, setOn] = useState(notifyEnabled());
@@ -604,6 +742,12 @@ function GeneralPage() {
           </Row>
         ))}
       </div>
+      <div className="st-gh">omher</div>
+      <div className="st-grp">
+        <UpdatesRow />
+        <ReportRow />
+        <TraceRow />
+      </div>
       <div className="st-gh">Hermes</div>
       <div className="st-grp">
         <Row title={t("set.hermesHome")}>
@@ -622,6 +766,98 @@ function GeneralPage() {
       <ServerBlock />
       <RemoteMachines />
     </div>
+  );
+}
+
+/** Settings › General: omher's version and Check for updates (the update controller of the sidebar's user row). */
+function UpdatesRow() {
+  const u = useUpdates();
+  const ctl = updates();
+  const m = u.main;
+  const n = u.note;
+  const line =
+    n.k === "checking"
+      ? t("upd.checking")
+      : n.k === "latest"
+        ? t("upd.latest")
+        : n.k === "checkFailed"
+          ? t("upd.checkFailed", { error: n.error })
+          : m.k === "found"
+            ? t("upd.rowFound", { version: m.update.version })
+            : m.k === "downloading"
+              ? m.total
+                ? t("upd.downloadingPct", { n: Math.min(100, Math.floor((m.done / m.total) * 100)) })
+                : t("upd.downloading")
+              : m.k === "ready"
+                ? t(m.atQuit ? "upd.atQuitTip" : "upd.rowReady", { version: m.update.version })
+                : m.k === "restarting"
+                  ? t("upd.rowRestarting", { version: m.update.version })
+                  : m.k === "waiting"
+                    ? t("upd.rowWaiting", { version: m.update.version })
+                    : m.k === "installed"
+                      ? t("upd.rowInstalled", { version: m.update.version })
+                      : m.k === "failed"
+                        ? m.error
+                        : "";
+  // while an update is on its way (downloading, ready, restarting, installed) a check could change nothing
+  const held = busy(m);
+  return (
+    <Row title={t("upd.row")} hint={t("upd.rowHint", { version: u.current ?? "—" })}>
+      <div className="st-upd">
+        {line && (
+          <span className={`st-upd-note${n.k === "checkFailed" || m.k === "failed" ? " err" : ""}`} data-testid="set-update-note" aria-live="polite">
+            {line}
+          </span>
+        )}
+        <button type="button" className="st-btn" data-testid="set-update-check" disabled={n.k === "checking" || held || !updateHost()} onClick={() => void ctl.checkNow()}>
+          {t("upd.checkNow")}
+        </button>
+      </div>
+    </Row>
+  );
+}
+
+/** Settings › General: Report a problem (rule 65), the dialog that shows the new issue's text before it opens. */
+function ReportRow() {
+  const open = useReportOpen();
+  // leaving Settings › General closes the dialog: it does not come back open with the page
+  useEffect(() => () => closeReport(), []);
+  return (
+    <Row title={t("report.row")} hint={t("report.rowHint")}>
+      <button type="button" className="st-btn" data-testid="report-open" onClick={openReport}>
+        {t("report.open")}
+      </button>
+      {open && <ReportDialog onClose={closeReport} />}
+    </Row>
+  );
+}
+
+const two = (n: number) => String(n).padStart(2, "0");
+
+/** Settings › General: the input trace (rule 65), off by default, and Copy trace. */
+function TraceRow() {
+  const st = useSyncExternalStore(onTrace, traceState, traceState);
+  const [copied, setCopied] = useState<number | null>(null);
+  const until = st.until === null ? "" : `${two(new Date(st.until).getHours())}:${two(new Date(st.until).getMinutes())}`;
+  const status = st.on ? t("trace.onUntil", { time: until, n: st.count }) : st.expired ? t("trace.expired", { n: st.count }) : st.count ? t("trace.kept", { n: st.count }) : "";
+  const copy = () => {
+    const lines = traceLines();
+    void navigator.clipboard.writeText(lines.join("\n")).then(() => setCopied(lines.length), () => setCopied(null));
+  };
+  return (
+    <Row title={t("trace.row")} hint={t("trace.rowHint")}>
+      <span className="st-pair st-trace">
+        {status && (
+          <span className="st-upd-note" data-testid="trace-status" aria-live="polite">
+            {status}
+          </span>
+        )}
+        <button type="button" className="st-btn" data-testid="trace-copy" disabled={!st.count} onClick={copy} onBlur={() => setCopied(null)}>
+          {copied === null ? t("trace.copy") : t("trace.copied", { n: copied })}
+        </button>
+        <Toggle on={st.on} label={t("trace.row")} onChange={(v) => setTrace(v)} testId="set-trace" />
+      </span>
+    </Row>
   );
 }
 

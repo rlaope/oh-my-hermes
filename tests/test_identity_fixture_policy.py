@@ -74,7 +74,9 @@ USER_DIR = re.compile(r"(?:/Users/|/home/|[A-Za-z]:\\\\?Users\\\\?)([A-Za-z0-9._
 PLACEHOLDER_USER = {"you", "demo", "me", "user", "runner", "runneradmin", "name", "username", "alice", "bob", "jane", "x", "a", "b", "u",
                     "k", "k2", "h", "o", "test", "tester", "example", "someone", "foo", "shared", "public", "private", "dev", "operator",
                     "person", "admin", "one", "two", "other", "owner", "plain", "secret", "victim", "ci", "user2", "user2024",
-                    "project", "repo", "config", "tests", "doe"}
+                    "project", "repo", "config", "tests", "doe",
+                    # Homebrew's own fixed account on Linux: its default prefix is /home/linuxbrew/.linuxbrew
+                    "linuxbrew"}
 
 
 def _names_a_user(user: str) -> bool:

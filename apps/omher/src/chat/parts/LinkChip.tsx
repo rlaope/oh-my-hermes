@@ -14,6 +14,7 @@ import { getStore } from "../../state/store";
 import { classifyLink, findUrls, type LinkInfo } from "./linkKinds";
 import { findTermLinks } from "../../sessions/termLink";
 import { TermLinkChip } from "./TermLinkChip";
+import { clickForward, forwardFor } from "../../peers/forward";
 import "./links.css";
 import { t } from "../../i18n";
 
@@ -79,6 +80,13 @@ export function placedLabel(info: LinkInfo, p: LinkPlaces): string {
 function open(e: MouseEvent<HTMLAnchorElement>, url: string) {
   if (e.button !== 0 || e.metaKey || e.ctrlKey || e.shiftKey || e.altKey) return;
   e.preventDefault();
+  // a localhost link of a bot on another computer, in its chat or thread, asks before it opens (rule 63)
+  const s = getStore().getState();
+  const fwd = forwardFor(url, s.selectedBot, s.ui.view);
+  if (fwd) {
+    void clickForward({ ...fwd, url: new URL(url.trim()).href, at: e.currentTarget.getBoundingClientRect() });
+    return;
+  }
   void openLink(url);
 }
 

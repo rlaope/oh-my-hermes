@@ -321,6 +321,27 @@ export function TerminalPage() {
         <Row title={t("term.agentAsks")} hints={[t("term.agentAsksHint")]} testId="term-agent-asks-row">
           <Seg small label={t("term.agentAsks")} value={term.agentAsks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ agentAsks: v === "on" })} testId="term-agent-asks" />
         </Row>
+        <Row title={t("term.ports")} hints={[t("term.portsHint")]} testId="term-ports-row">
+          <Seg small label={t("term.ports")} value={term.ports ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ ports: v === "on" })} testId="term-ports" />
+        </Row>
+        <Row title={t("term.folderGit")} hints={[t("term.folderGitHint")]} testId="term-folder-git-row">
+          <Seg small label={t("term.folderGit")} value={term.folderGit ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ folderGit: v === "on" })} testId="term-folder-git" />
+        </Row>
+        <Row title={t("term.overlapWarn")} hints={[t("term.overlapWarnHint")]} testId="term-overlap-row">
+          <Seg small label={t("term.overlapWarn")} value={term.overlapWarn ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ overlapWarn: v === "on" })} testId="term-overlap" />
+        </Row>
+        <Row title={t("term.claudeHooks")} hints={[t("term.claudeHooksHint")]} testId="term-claude-hooks-row">
+          <Seg small label={t("term.claudeHooks")} value={term.claudeHooks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ claudeHooks: v === "on" })} testId="term-claude-hooks" />
+        </Row>
+        <Row title={t("term.fileLinks")} hints={[t("term.fileLinksHint")]} testId="term-file-links-row">
+          <Seg small label={t("term.fileLinks")} value={term.fileLinks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ fileLinks: v === "on" })} testId="term-file-links" />
+        </Row>
+        <Row title={t("term.remoteTerms")} hints={[t("term.remoteTermsHint")]} testId="term-remote-terms-row">
+          <Seg small label={t("term.remoteTerms")} value={term.remoteTerms ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ remoteTerms: v === "on" })} testId="term-remote-terms" />
+        </Row>
+        <Row title={t("term.moveConv")} hints={[t("term.moveConvHint")]} testId="term-move-conv-row">
+          <Seg small label={t("term.moveConv")} value={term.moveConv ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ moveConv: v === "on" })} testId="term-move-conv" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.clipboard")}</div>
@@ -340,6 +361,9 @@ export function TerminalPage() {
         <Row title={t("term.programResume")} hints={[t("term.programResumeHint")]} testId="term-program-resume-row">
           <Seg small label={t("term.programResume")} value={term.programResume ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ programResume: v === "on" })} testId="term-program-resume" />
         </Row>
+        <Row title={t("term.shellIntegration")} hints={[t("term.shellIntegrationHint")]} testId="term-shell-integration-row">
+          <Seg small label={t("term.shellIntegration")} value={term.shellIntegration ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ shellIntegration: v === "on" })} testId="term-shell-integration" />
+        </Row>
       </div>
 
       <div className="st-gh">{t("term.history")}</div>
@@ -347,6 +371,11 @@ export function TerminalPage() {
         <Row title={t("term.keepHistory")} hints={[t("term.keepHistoryHint")]} testId="term-keep-history-row">
           <Seg small label={t("term.keepHistory")} value={term.keepHistory ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ keepHistory: v === "on" })} testId="term-keep-history" />
         </Row>
+        {isMac() && (
+          <Row title={t("term.keepOnUpdate")} hints={[t("term.keepOnUpdateHint")]} testId="term-keep-update-row">
+            <Seg small label={t("term.keepOnUpdate")} value={term.keepOnUpdate ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ keepOnUpdate: v === "on" })} testId="term-keep-update" />
+          </Row>
+        )}
         <Row title={t("term.undoClose")} hints={[t("term.undoCloseHint")]} testId="term-undo-close-row">
           <Seg
             small

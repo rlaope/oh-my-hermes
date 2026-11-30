@@ -389,8 +389,11 @@ struct Inner {
     streak: u32,
     /// The installer is running: a bridge that stops meanwhile waits for it (`release` or `start`).
     held: bool,
-    /// A bridge stopped while `held`.
+    /// A bridge stopped while `held` or `ending`.
     died_while_held: bool,
+    /// omher is quitting or the session is ending (session_end.rs): like `held`, a bridge that stops waits, here for
+    /// `end_cleared` (a cancelled logoff), which omher's exit never reaches.
+    ending: bool,
     /// A test's stand-in for Hermes' Python; never set outside tests. Without one, a test's launch fails before it runs
     /// anything.
     python: Option<PathBuf>,
@@ -447,6 +450,7 @@ impl Bridge {
                 streak: 0,
                 held: false,
                 died_while_held: false,
+                ending: false,
                 python: None,
             }),
             changed: Condvar::new(),
@@ -483,7 +487,7 @@ impl Bridge {
                 if g.generation != generation {
                     return;
                 }
-                if g.held {
+                if g.held || g.ending {
                     g.died_while_held = true;
                     return;
                 }
@@ -557,8 +561,12 @@ impl Bridge {
     fn revive_locked(self: &Arc<Self>, g: &mut Inner, lived: Duration, why: String, launch_error: bool) {
         g.ready_at = None;
         g.generation += 1;
-        if g.held {
-            eprintln!("omher: {why}; the installer is running, so the bridge starts again when it ends");
+        if g.held || g.ending {
+            if g.held {
+                eprintln!("omher: {why}; the installer is running, so the bridge starts again when it ends");
+            } else {
+                eprintln!("omher: {why}; omher is quitting, so the bridge is not started again");
+            }
             g.died_while_held = true;
             g.phase = Phase::Starting;
             return;
@@ -586,6 +594,10 @@ impl Bridge {
         let generation = {
             let mut g = self.inner.lock().unwrap();
             g.held = false;
+            // the session is ending: `end_cleared` starts it, if that end is cancelled
+            if g.ending {
+                return;
+            }
             // a quit (or any stop) during the install already ended it: nothing to start
             if !std::mem::take(&mut g.died_while_held) || matches!(g.phase, Phase::Failed(_)) {
                 return;
@@ -599,7 +611,44 @@ impl Bridge {
         self.spawn_launch(generation, Duration::ZERO);
     }
 
+    /// omher is quitting or the session is ending (session_end.rs): until [`Bridge::end_cleared`], a bridge that stops
+    /// is not started again and a start that waits (a revive's delay, Retry) waits on. `stop_now`: the running bridge
+    /// is stopped too (a Windows logoff, once the page saved: Windows ends it anyway, and its Python then starts no
+    /// `git` or `hermes` while the desktop goes away); it starts again only if the logoff is cancelled.
+    pub fn end_began(&self, stop_now: bool) {
+        let mut g = self.inner.lock().unwrap();
+        g.ending = true;
+        if stop_now && (g.phase == Phase::Starting || matches!(g.phase, Phase::Ready { .. })) {
+            stop_locked(&mut g);
+            g.generation += 1;
+            g.ready_at = None;
+            g.phase = Phase::Starting;
+            g.died_while_held = true;
+        }
+        drop(g);
+        self.changed.notify_all();
+    }
+
+    /// The session end was cancelled (or its time ran out): a bridge stopped meanwhile starts again now, unless the
+    /// installer still holds it (its `release` starts it then).
+    pub fn end_cleared(self: &Arc<Self>) {
+        let generation = {
+            let mut g = self.inner.lock().unwrap();
+            g.ending = false;
+            if g.held || !std::mem::take(&mut g.died_while_held) || matches!(g.phase, Phase::Failed(_)) {
+                return;
+            }
+            g.streak = 0;
+            g.generation += 1;
+            g.phase = Phase::Starting;
+            g.generation
+        };
+        self.changed.notify_all();
+        self.spawn_launch(generation, Duration::ZERO);
+    }
+
     fn launch(self: &Arc<Self>, generation: u64, resource_dir: Option<&Path>) -> Result<(), String> {
+        crate::session_end::may_start()?; // nothing new starts while omher is quitting (session_end.rs)
         let pinned = self.inner.lock().unwrap().python.clone();
         let python = match pinned {
             Some(p) => p,
@@ -1390,6 +1439,66 @@ mod tests {
             thread::sleep(Duration::from_millis(20));
         }
         assert_eq!(b.status(), BridgeStatus::of("failed", Some("a test launches only the interpreter it set".into())));
+    }
+
+    #[test]
+    fn a_bridge_that_dies_while_the_session_ends_is_not_started_again() {
+        let b = Bridge::new();
+        b.set_child_for_test(9, exited_child(), 0);
+        b.end_began(false);
+        assert_eq!(b.status().state, "starting", "no failure shows while omher quits");
+        thread::sleep(Duration::from_millis(900));
+        {
+            let g = b.inner.lock().unwrap();
+            assert!(g.died_while_held && g.child.is_none(), "nothing started");
+            assert_eq!(g.streak, 0, "no revive was planned");
+        }
+        // the installer ending meanwhile does not start it either
+        b.hold();
+        b.release();
+        assert!(b.inner.lock().unwrap().died_while_held, "left to the end's cancel");
+        // the logoff is cancelled: it starts again, as a new generation
+        let gen = b.inner.lock().unwrap().generation;
+        b.end_cleared();
+        assert!(b.inner.lock().unwrap().generation > gen);
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while b.status().state == "starting" && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(b.status(), BridgeStatus::of("failed", Some("a test launches only the interpreter it set".into())));
+    }
+
+    #[test]
+    fn a_windows_logoff_stops_the_running_bridge_and_a_cancel_starts_it_again() {
+        let b = Bridge::new();
+        let gen = b.set_child_for_test(9, live_child(), 0);
+        b.end_began(true);
+        {
+            let g = b.inner.lock().unwrap();
+            assert!(g.child.is_none(), "stopped");
+            assert!(g.generation > gen && g.died_while_held && g.ending);
+        }
+        assert_eq!(b.status().state, "starting");
+        // the stopped child's reader reports its end: an old generation, nothing happens
+        b.died(gen);
+        assert!(b.inner.lock().unwrap().child.is_none());
+        let gen = b.inner.lock().unwrap().generation;
+        b.end_cleared();
+        assert!(b.inner.lock().unwrap().generation > gen, "started again");
+        assert!(!b.inner.lock().unwrap().ending);
+        b.stop();
+    }
+
+    #[test]
+    fn a_bridge_the_app_stopped_stays_stopped_through_a_session_end() {
+        // remote-only mode (or a quit): stopped, so neither the end nor its cancel starts one
+        let b = Bridge::new();
+        b.stop();
+        b.end_began(true);
+        let gen = b.inner.lock().unwrap().generation;
+        b.end_cleared();
+        assert_eq!(b.inner.lock().unwrap().generation, gen);
+        assert_eq!(b.status(), BridgeStatus::of("failed", Some("the bridge was stopped".into())));
     }
 
     /// The whole loop on a stand-in for Hermes' Python (a sh script, so Unix only): the first bridge is ready on

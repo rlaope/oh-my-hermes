@@ -1,8 +1,8 @@
 // Settings › General › System (tray + keep awake, src/lib/power.ts):
 // 1. both rows render with their defaults (keep running in the tray; keep awake on), each choice survives a reload,
 //    and the window choice reaches the shell (`window_prefs`, recorded by the mock as `__omherWindowPrefs`);
-// 2. a TERMINALS agent printing sends one `power.busy(true)` to the shell, and its going quiet one `power.busy(false)`,
-//    never one call per output; turning the setting off while busy lets go at once (`now: true`) and sends no more;
+// 2. a TERMINALS agent printing steadily sends one `power.busy(true)` to the shell, and its going quiet one
+//    `power.busy(false)`, never one call per output; one line, or the echo of typing, is not work; turning the setting off while busy lets go at once (`now: true`) and sends no more;
 // 3. the first time the close hides the window, one notification says omher still runs; the next hide says nothing.
 // Shots (dark and light) when OMHER_SHOTS=<dir>: kwin-settings-system-dark.png, kwin-settings-system-light.png.
 import { expect, test, type Page } from "@playwright/test";
@@ -39,7 +39,7 @@ async function open(page: Page, theme: "dark" | "light" = "dark") {
     const w = window as unknown as Record<string, unknown>;
     w.__omherPickFolder = "/home/you/code/web-app";
     w.__omherMockAgents = ["claude", "codex", "omh"];
-    w.__omherPowerTiming = { poll: 150, work: 800, quiet: 800 };
+    w.__omherPowerTiming = { poll: 150, quiet: 800 };
     const notes: { title: string; body?: string }[] = [];
     w.__notes = notes;
     class FakeNotification {
@@ -79,7 +79,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
   await expect(page.getByTestId("set-system")).toContainText(/omher stays in the (menu bar|notification area)/);
   await expect(page.getByTestId("set-awake")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("set-system")).toContainText("Closing the lid still sleeps it.");
-  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs?.[0])).toEqual({ hide: true, open: "Open omher", quit: "Quit omher" });
+  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs?.[0])).toEqual({ hide: true, open: "Open omher", report: "Report a problem…", quit: "Quit omher" });
 
   await close.getByRole("radio", { name: "Quit", exact: true }).click();
   await page.getByTestId("set-awake").click();
@@ -96,7 +96,7 @@ test("System rows: defaults, persisted choices, the shell hears the window choic
 
   // the tray labels follow the language
   await page.getByTestId("language").getByRole("radio", { name: "한국어" }).click();
-  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs.at(-1))).toEqual({ hide: false, open: "omher 열기", quit: "omher 종료" });
+  await expect.poll(() => page.evaluate(() => (window as any).__omherWindowPrefs.at(-1))).toEqual({ hide: false, open: "omher 열기", report: "문제 신고…", quit: "omher 종료" });
 });
 
 test("a bot turn holds the computer awake until it ends", async ({ page }) => {
@@ -131,7 +131,7 @@ test("a mock agent printing then going quiet sends one busy and one idle edge", 
   const pty = await page.evaluate((i) => (window as any).__omherSessions.ptyOf(i) as number, id);
 
   // it keeps printing: one busy edge, no more calls while it does
-  for (let i = 0; i < 8; i++) {
+  for (let i = 0; i < 12; i++) {
     await page.evaluate(([p, n]) => (window as any).__omherMockOut(p, `working ${n}\r\n`), [pty, i] as const);
     await page.waitForTimeout(150);
   }
@@ -144,8 +144,18 @@ test("a mock agent printing then going quiet sends one busy and one idle edge", 
   await page.waitForTimeout(1_000);
   expect((await after()).length).toBe(2);
 
+  // one line, then typing with its echo: not work, no edge
+  await page.evaluate((p) => (window as any).__omherMockOut(p, "one line\r\n"), pty);
+  await page.locator(".xterm-helper-textarea").last().focus();
+  for (const ch of "typed, not work") await page.keyboard.type(ch, { delay: 100 });
+  await page.waitForTimeout(2_000);
+  expect((await after()).length).toBe(2);
+
   // busy again, then the setting goes off: the shell lets go at once and hears nothing more
-  await page.evaluate((p) => (window as any).__omherMockOut(p, "again\r\n"), pty);
+  for (let i = 0; i < 6; i++) {
+    await page.evaluate(([p, n]) => (window as any).__omherMockOut(p, `again ${n}\r\n`), [pty, i] as const);
+    await page.waitForTimeout(250);
+  }
   await expect.poll(() => after().then((c) => c.length)).toBe(3);
   await openGeneral(page);
   await page.getByTestId("set-awake").click();

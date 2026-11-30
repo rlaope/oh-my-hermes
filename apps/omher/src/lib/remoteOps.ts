@@ -76,7 +76,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "voice.info": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
   "voice.transcribe": { send: "never", key: VOICE, why: "data_base64 is a recording made on this computer" },
   "voice.speak": { send: "never", key: VOICE, why: "voice is for a Hermes on this computer only" },
-  // rule 57: a bot's backup model is in its own config, set on the computer it runs on
+  // rule 71: a bot's backup model is in its own config, set on the computer it runs on
   "fallback.get": { send: "never", key: BACKUP, why: "a bot's backup model is set on the computer it runs on" },
   "fallback.set": { send: "never", key: BACKUP, why: "runs `hermes config set` on the computer the bot runs on" },
   "models.options": ok("bot name only"),
@@ -104,6 +104,8 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "runs.cli": { send: "without", field: "cwd", key: HERE, why: "cwd is a SESSIONS folder of this computer; without it the server reads its own" },
   "cli.title": { send: "never", key: HERE, why: "session and cwd are a CLI conversation and folder of this computer" },
   "usage.read": ok("no fields"),
+  "term.git_stamps": { send: "never", key: HERE, why: "folders are TERMINALS folders of this computer (rule 62)" },
+  "term.git_status": { send: "never", key: HERE, why: "folder is a TERMINALS folder of this computer (rule 62)" },
   "accounts.list": ok("no fields"),
   "accounts.add": ok("a CLI id and a label the person typed"),
   "accounts.set_active": ok("ids the server listed"),

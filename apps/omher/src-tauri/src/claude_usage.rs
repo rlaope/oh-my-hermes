@@ -268,8 +268,8 @@ pub fn user_status_line(project: Option<&Path>, config_dir: &Path) -> Option<Map
 }
 
 /// One word for `sh`, quoted the way Claude Code quotes (plain when it is all `[A-Za-z0-9_./:=@+,-]`, `''` when
-/// empty, else single quotes with `'` as `'"'"'`).
-fn sh_quote(s: &str) -> String {
+/// empty, else single quotes with `'` as `'"'"'`). The hook relay's command is quoted the same way (claude_hooks.rs).
+pub(crate) fn sh_quote(s: &str) -> String {
     if s.is_empty() {
         return "''".into();
     }

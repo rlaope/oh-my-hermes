@@ -65,7 +65,18 @@ async function sync(st: PeerStatus) {
   void getStore().actions.reloadBots();
 }
 
+const removedListeners = new Set<(id: string) => void>();
+/** Called with a computer's id when it is removed. */
+export function onPeerRemoved(fn: (id: string) => void): void {
+  removedListeners.add(fn);
+}
+/** A computer was removed (the shell's `removed` state). */
+export function peerRemoved(id: string): void {
+  for (const f of [...removedListeners]) f(id);
+}
+
 function put(st: PeerStatus) {
+  if (st.state === "removed") peerRemoved(st.id);
   peers = st.state === "removed" ? peers.filter((p) => p.id !== st.id) : [...peers.filter((p) => p.id !== st.id), st].sort((a, b) => a.label.localeCompare(b.label));
   emit();
   void sync(st);

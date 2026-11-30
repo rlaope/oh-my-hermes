@@ -86,6 +86,35 @@ describe("terminal history", () => {
     expect(off.calls).toEqual([]);
   });
 
+  it("a terminal closed while the session ends keeps its history, which goes once that end is called off", async () => {
+    const { forgetHistory, trackHistory } = await import("./history");
+    const { onEndNotice } = await import("../../app/sessionEnd");
+    const removed: string[] = [];
+    const h: HistoryHost = { ...host(null), historyRemove: async (k) => void removed.push(k) };
+    const t = new Terminal({ cols: 20, rows: 3, allowProposedApi: true });
+    trackHistory(h, "gone", () => t);
+    trackHistory(h, "back", () => t);
+    try {
+      // the end begins (no save asked here), and two rows close as their programs die
+      await onEndNotice({ ending: true, ttlMs: 120_000 });
+      forgetHistory(h, "gone");
+      forgetHistory(h, "back");
+      expect(removed).toEqual([]);
+      // one comes back under the same key meanwhile; then the logoff is cancelled
+      trackHistory(h, "back", () => t);
+      await onEndNotice({ ending: false, ttlMs: 0 });
+      expect(removed).toEqual(["gone"]);
+      // a close outside an end removes at once, as before
+      forgetHistory(h, "back");
+      expect(removed).toEqual(["gone", "back"]);
+    } finally {
+      await onEndNotice({ ending: false, ttlMs: 0 });
+      forgetHistory(h, "gone");
+      forgetHistory(h, "back");
+      t.dispose();
+    }
+  });
+
   it("each save carries when history was last turned on, so the shell can refuse one from before a clear", async () => {
     const { flushHistory, trackHistory, watchHistorySetting } = await import("./history");
     const sent: number[] = [];

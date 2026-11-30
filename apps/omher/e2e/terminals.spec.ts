@@ -228,14 +228,37 @@ test("rows: grouped by folder with the branch; two-line cards (status, mark, tit
   // could not start = x
   await expect(page.getByTestId(`session-${ids.done}`)).toHaveAttribute("data-term-status", "idle");
   await page.getByTestId(`session-${ids.codex}`).locator(".ss-open").click();
-  // the header says what the row says: Ready (a still dot) while it sits at its prompt, Working (the pulse) while it prints
+  // the header says what the row says: Ready (a still dot) while it sits at its prompt, Working (the pulse) while it works
   const head = page.getByTestId("session-status");
   const pulse = () => head.evaluate((e) => getComputedStyle(e, "::before").animationName);
   await expect(page.getByTestId(`session-${ids.codex}`)).toHaveAttribute("data-term-status", "idle", { timeout: 6000 });
   await expect(head).toHaveText("Ready");
   expect(await pulse()).toBe("none");
-  await typeIn(page, "hello");
+  // typing is not work: the echo of every key for 3 s, and the line it answers with, never light the row
+  const seen = page.evaluate(
+    (id) =>
+      new Promise<string[]>((res) => {
+        const states = new Set<string>();
+        const t = setInterval(() => states.add(document.querySelector(`[data-testid="session-${id}"]`)?.getAttribute("data-term-status") ?? ""), 50);
+        setTimeout(() => (clearInterval(t), res([...states])), 5_000);
+      }),
+    ids.codex,
+  );
+  await page.locator(".xterm-helper-textarea").last().focus();
+  for (const ch of "echo typed slowly, one key at a time") await page.keyboard.type(ch, { delay: 80 });
+  await page.keyboard.press("Enter");
+  expect(await seen).toEqual(["idle"]);
+  await expect(head).toHaveText("Ready");
+  // a log printing steadily is
+  const pty = await page.evaluate((id) => (window as any).__omherSessions.ptyOf(id) as number, ids.codex);
+  const steady = page.evaluate(async (p) => {
+    for (let n = 0; n < 12; n++) {
+      (window as any).__omherMockOut(p, `• Ran pnpm test step ${n}\r\n`);
+      await new Promise((r) => setTimeout(r, 250));
+    }
+  }, pty);
   await expect(page.getByTestId(`session-${ids.codex}`)).toHaveAttribute("data-term-status", "busy");
+  await steady;
   await expect(head).toHaveText("Working");
   expect(await pulse()).not.toBe("none");
   await expect(page.getByTestId(`session-${ids.codex}`)).toHaveAttribute("data-term-status", "idle", { timeout: 6000 });

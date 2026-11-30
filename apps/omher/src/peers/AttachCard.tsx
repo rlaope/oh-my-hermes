@@ -14,6 +14,7 @@ import { labelFor, namesThisComputer, validHost, validLabel } from "./draft";
 import { SshIcon } from "./SshMarker";
 import { markFresh } from "./links";
 import { CopyButton } from "../chat/parts/Copy";
+import { isTopDialog } from "../lib/topDialog";
 
 /** The command as the card shows it: one option per line (`\` continuations), so it never breaks inside a word. */
 export function commandLines(cmd: string): string {
@@ -107,9 +108,11 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
   close.current = onClose;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // a dialog over the card has the keys
+      if (!isTopDialog(box.current)) return;
       if (e.key === "Escape") {
         e.preventDefault();
-        e.stopPropagation();
+        e.stopImmediatePropagation();
         close.current();
         return;
       }

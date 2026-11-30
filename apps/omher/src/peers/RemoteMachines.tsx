@@ -3,6 +3,8 @@
 // Under the host, a line with when the link last came up and, while it waits to reconnect, when the next try is;
 // History opens the link's last few events (connected, dropped and why, retrying in N s, stopped), newest first, as
 // the shell keeps them in memory.
+// Under that, the computer's open forwards (rule 63: a localhost link of its bot opened through one port), each with
+// the port there, the port here, when it stops unless clicked again, and Stop.
 import { useState } from "react";
 import { t } from "../i18n";
 import { busyFor } from "../app/time";
@@ -12,6 +14,7 @@ import { linkText, SshIcon } from "./SshMarker";
 import { removePeer, retryPeer, usePeers } from "./links";
 import type { LinkEvent, PeerStatus } from "./host";
 import { useServerMode } from "../app/remote";
+import { stopForward, useForwards } from "./forward";
 import "./peers.css";
 
 /** "now" under 10 s, else "3m ago". */
@@ -49,6 +52,7 @@ export function linkLine(p: PeerStatus, now: number): string {
 
 export function RemoteMachines() {
   const peers = usePeers();
+  const forwards = useForwards();
   const [asking, setAsking] = useState<string | null>(null);
   const [adding, setAdding] = useState(false);
   const [err, setErr] = useState("");
@@ -107,6 +111,26 @@ export function RemoteMachines() {
                     </li>
                   ))}
                 </ol>
+              )}
+              {forwards.some((f) => f.peer === p.id) && (
+                <ul className="peer-fwd" aria-label={t("fwd.title")} data-testid={`remote-forwards-${p.id}`}>
+                  {forwards
+                    .filter((f) => f.peer === p.id)
+                    .map((f) => (
+                      <li key={f.port} data-testid={`remote-forward-${p.id}-${f.port}`}>
+                        <code>{t("fwd.row", { port: f.port, local: f.local })}</code>
+                        <span>{t("fwd.ends", { t: busyFor(Math.max(0, f.ends_at - Date.now())) })}</span>
+                        <button
+                          type="button"
+                          className="peer-fwd-stop"
+                          onClick={() => void stopForward(f.peer, f.port).catch((e) => setErr(String((e as { message?: string })?.message ?? e)))}
+                          data-testid={`remote-forward-stop-${p.id}-${f.port}`}
+                        >
+                          {t("fwd.stop")}
+                        </button>
+                      </li>
+                    ))}
+                </ul>
               )}
               {p.state === "failed" && p.kind === "auth" && <code className="peer-cmd sm">ssh-copy-id {p.host}</code>}
             </div>

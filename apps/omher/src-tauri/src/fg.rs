@@ -123,6 +123,76 @@ fn real_path(p: &str) -> Option<String> {
     std::fs::canonicalize(p).ok().map(|r| r.to_string_lossy().into_owned())
 }
 
+/// Shells by program name: a process that runs one of these is a shell, from whatever folder (`exec zsh` after a
+/// Homebrew install, `exec bash`). Each gives a command it runs its own foreground process group (job control), which
+/// is how its prompt is told from what it runs; elvish has none, so it counts only as the program a session started.
+pub const SHELL_NAMES: [&str; 10] = ["sh", "bash", "zsh", "fish", "dash", "ksh", "tcsh", "csh", "nu", "xonsh"];
+
+/// PowerShell by program name. On macOS and Linux it has no job control: a native program it runs (`vim`, `ssh`,
+/// `sudo`) stays in its foreground process group, and its own in-process work (`Read-Host`) is no process at all, so
+/// its prompt cannot be told from what it runs and it is never "the shell itself" (rule 11, review M2 of wave 4).
+/// Windows tells a shell's front by its child processes, not by this name check, so it is unused there by design.
+#[cfg_attr(not(unix), allow(dead_code))]
+pub const NO_JOB_CONTROL: [&str; 2] = ["pwsh", "powershell"];
+
+/// The shell a session started: its real path, and the name it was started by (`argv[0]`'s file name as spawned, which
+/// a multi-call program such as busybox goes by).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ShellProgram {
+    pub path: std::path::PathBuf,
+    pub name: String,
+}
+
+/// Whether `arg` tells a shell to run a command rather than read its prompt: `-c`, or a cluster of up to 8 short flags
+/// of either case with a lower-case `c` in it (`-lc`, `-ic`, `-Cc`; bash's `-C` alone is noclobber), a long option
+/// that starts with `--command` (`--command`, fish's `--command=…`, nu's `--commands`), or PowerShell's `-Command`,
+/// `-EncodedCommand` and `-File`.
+fn runs_a_command(arg: &str) -> bool {
+    if let Some(long) = arg.strip_prefix("--") {
+        return long.starts_with("command");
+    }
+    let Some(flags) = arg.strip_prefix('-') else { return false };
+    let cluster = (1..=8).contains(&flags.len()) && flags.bytes().all(|b| b.is_ascii_alphabetic()) && flags.contains('c');
+    cluster || ["command", "encodedcommand", "file"].iter().any(|w| flags.eq_ignore_ascii_case(w))
+}
+
+/// Whether `name` (a program's file name, or a login shell's `argv[0]` with its leading `-`) names a shell.
+pub fn shell_by_name(name: &str) -> bool {
+    let n = stem(name.strip_prefix('-').unwrap_or(name));
+    SHELL_NAMES.iter().any(|s| s.eq_ignore_ascii_case(n))
+}
+
+/// Whether a process that runs `exe` with command line `argv` is a shell's prompt: the program it runs (the script an
+/// interpreter runs, by its real path through `real`, else `exe`; the ` (deleted)` Linux adds to a file an update
+/// replaced taken off) is a shell by name, or `shell.path`, the program the session started, while `argv[0]` (its
+/// leading `-` taken off) names that program as it was started or a shell (busybox found by its path runs whichever
+/// program `argv[0]` names: `vi` is no shell). A shell told to run a command (`-c`, `-lc`: [`runs_a_command`]) or
+/// given a script is not at its prompt: any argument after the program (after the script, for an interpreter that runs
+/// one) that is no option is taken for a script, whichever shell it is (`fish x.fish`, `tcsh x.csh`, `nu x.nu`), so an
+/// option's value (`zsh -o vi`) reads as one too and fails closed. PowerShell ([`NO_JOB_CONTROL`]) never is, whether
+/// the session started it or it took a shell's place.
+pub fn is_shell_process<R: Fn(&str) -> Option<String>>(exe: &str, argv: &[&str], shell: &ShellProgram, real: R) -> bool {
+    if argv.iter().skip(1).any(|a| runs_a_command(a)) {
+        return false;
+    }
+    let exe = exe.strip_suffix(" (deleted)").unwrap_or(exe);
+    let (program, rest) = match script_of(exe, argv) {
+        Some(script) => {
+            let after = argv.iter().skip(1).position(|a| *a == script).map_or(argv.len(), |i| i + 2);
+            (real(script).unwrap_or_else(|| script.to_string()), &argv[after.min(argv.len())..])
+        }
+        None => (exe.to_string(), argv.get(1..).unwrap_or(&[])),
+    };
+    if rest.iter().any(|a| !a.starts_with('-')) || NO_JOB_CONTROL.iter().any(|s| s.eq_ignore_ascii_case(stem(file_name(&program)))) {
+        return false;
+    }
+    if shell_by_name(file_name(&program)) {
+        return true;
+    }
+    let arg0 = argv.first().map(|a| file_name(a.strip_prefix('-').unwrap_or(a)));
+    Path::new(&program) == shell.path && arg0.is_some_and(|n| n == shell.name || shell_by_name(n))
+}
+
 // ---------------------------------------------------------------------------------------------
 // Reading a process (no shelling out; buffers kept between ticks)
 // ---------------------------------------------------------------------------------------------
@@ -135,6 +205,17 @@ pub struct Probe {
     exe: Vec<u8>,
     args: Vec<u8>,
     last: Option<&'static str>,
+    /// unix: `args` is the command line read for `pid`; false when it was not read (a program that is no interpreter,
+    /// unless `argv_always`) or the read failed
+    #[cfg(unix)]
+    argv_ok: bool,
+    /// unix: read the command line of whatever program is in front, not only an interpreter's (a shell session, to
+    /// tell its prompt from a command it was told to run: [`Probe::other`])
+    #[cfg(unix)]
+    pub argv_always: bool,
+    /// Windows: the last look found a child process under the session's program ([`Probe::other`])
+    #[cfg(windows)]
+    child: bool,
     #[cfg(unix)]
     scratch: Vec<u8>,
     #[cfg(unix)]
@@ -200,17 +281,19 @@ impl Probe {
         let exe_str = String::from_utf8_lossy(exe);
         let interp = is_interpreter(stem(file_name(&exe_str)));
         // an interpreter's command line can change under the same pid and program (`sh -c '…; exec ./claude'`): read
-        // again while it is new, then every few seconds ([`ArgvClock`]); otherwise the one kept stands
-        let args_ok = if !interp {
+        // again while it is new, then every few seconds ([`ArgvClock`]); otherwise the one kept stands. A shell
+        // session's probe reads any program's this way.
+        let args_ok = if !interp && !self.argv_always {
             self.scratch.clear();
-            true
+            false
         } else if self.argv.due(pid, parent_pid(pid), self.pid == pid && self.exe == exe, now) {
             read(pid, &mut self.scratch)
         } else {
             self.scratch.clone_from(&self.args);
-            true
+            self.argv_ok
         };
         if self.pid == pid && self.exe == exe && self.args == self.scratch {
+            self.argv_ok = args_ok;
             return self.last;
         }
         let agent = if interp && args_ok {
@@ -224,6 +307,7 @@ impl Probe {
         self.exe.clear();
         self.exe.extend_from_slice(exe);
         std::mem::swap(&mut self.args, &mut self.scratch);
+        self.argv_ok = args_ok;
         self.last = agent;
         agent
     }
@@ -329,9 +413,64 @@ fn argv_bytes(pid: u32, out: &mut Vec<u8>) -> bool {
 impl Probe {
     pub fn agent(&mut self, root: u32) -> Option<&'static str> {
         let _ = (&self.exe, &self.args, self.pid);
-        self.last = win::agent_under(root);
+        (self.last, self.child) = win::look(root);
         self.last
     }
+
+    /// Whether a program other than the session's own runs in front of it, as the last [`Probe::agent`] found it: the
+    /// session's program has a child process (Windows has no foreground process group; a shell's command is its child,
+    /// and no program replaces a process there as `exec` does, so `shell` is not needed).
+    pub fn other(&self, _fg: Option<u32>, _own: Option<u32>, _shell: Option<&ShellProgram>) -> Option<bool> {
+        Some(self.child)
+    }
+}
+
+#[cfg(unix)]
+impl Probe {
+    /// Whether a program other than the session's own runs in front of it: the terminal's foreground process group
+    /// leader `fg` is not the session's program `own` (a shell with job control, as every interactive one is, gives
+    /// each command its own group and hands it the terminal). For a shell session (`shell`: the program it started)
+    /// also when the leader is the shell's own process but is not at a shell's prompt now: `exec ssh host`, `exec tmux
+    /// attach` or `exec psql` keep the shell's pid and its group, and `exec sh -c '…; …'` runs its commands in its own
+    /// group ([`is_shell_process`], over what the last [`Probe::agent`] of `fg` read with `argv_always` set: its
+    /// executable and its command line, nothing more). A shell with job control turned off (`set +m`) runs commands
+    /// in its own group too and is not told from its prompt. `None`: it cannot be told (a shell session whose
+    /// foreground, own pid, program or command line could not be read), never "the shell alone".
+    pub fn other(&self, fg: Option<u32>, own: Option<u32>, shell: Option<&ShellProgram>) -> Option<bool> {
+        let (Some(f), Some(o)) = (fg, own) else { return if shell.is_some() { None } else { Some(false) } };
+        if f != o {
+            return Some(true);
+        }
+        let Some(shell) = shell else { return Some(false) };
+        if self.pid != f || !self.argv_ok {
+            return None;
+        }
+        let exe = String::from_utf8_lossy(&self.exe);
+        let argv: Vec<String> = self.args.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+        let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+        Some(!is_shell_process(&exe, &argv, shell, real_path))
+    }
+}
+
+/// Whether `root` (a session's program) has a child process now, by `all` ((pid, parent) pairs) and `image` (a
+/// process's image path and creation time): a command its shell runs. A console host (`conhost.exe`,
+/// `OpenConsole.exe`) is no command, and a process created before `root` is no child of it (its own parent ended and
+/// the pid went to `root`, as Windows reuses pids). One whose image cannot be read (another user's, an elevated one)
+/// counts: it runs all the same.
+#[cfg(any(windows, test))]
+fn has_child(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(String, u64)>) -> bool {
+    let born = image(root).map(|(_, t)| t);
+    all.iter().any(|&(pid, parent)| {
+        parent == root
+            && pid != root
+            && match image(pid) {
+                Some((path, t)) => {
+                    let name = stem(file_name(&path)).to_ascii_lowercase();
+                    name != "conhost" && name != "openconsole" && born.is_none_or(|b| t >= b)
+                }
+                None => true,
+            }
+    })
 }
 
 /// The agent a terminal runs, from its process tree: `root` (the session's program, itself included) and every
@@ -411,7 +550,7 @@ mod win {
     }
 
     /// (pid, parent) of every process now.
-    fn processes() -> Vec<(u32, u32)> {
+    pub(super) fn processes() -> Vec<(u32, u32)> {
         let mut all = Vec::new();
         unsafe {
             let snap = CreateToolhelp32Snapshot(SNAPPROCESS, 0);
@@ -431,7 +570,7 @@ mod win {
     }
 
     /// The image path and creation time of `pid`.
-    fn image(pid: u32) -> Option<(String, u64)> {
+    pub(super) fn image(pid: u32) -> Option<(String, u64)> {
         unsafe {
             let h = OpenProcess(QUERY_LIMITED_INFORMATION, 0, pid);
             if h.is_null() {
@@ -447,8 +586,19 @@ mod win {
         }
     }
 
-    pub(super) fn agent_under(root: u32) -> Option<&'static str> {
-        super::outermost_agent(root, &processes(), image)
+    /// The agent under `root` and whether `root` has a child, from one look at the process table.
+    pub(super) fn look(root: u32) -> (Option<&'static str>, bool) {
+        let all = processes();
+        (super::outermost_agent(root, &all, image), super::has_child(root, &all, image))
+    }
+
+    /// The image paths of `root`'s process tree, from one look at the process table (`super::front_tree`).
+    pub(super) fn front_programs(root: u32) -> Option<Vec<String>> {
+        let all = processes();
+        if all.is_empty() {
+            return None;
+        }
+        super::front_tree(root, &all, image)
     }
 }
 
@@ -456,8 +606,7 @@ mod win {
 // The conversation a terminal's Codex holds open (rule 11)
 // ---------------------------------------------------------------------------------------------
 
-/// Processes looked at in a terminal's foreground Codex and under it.
-#[cfg(unix)]
+/// Processes looked at in a terminal's foreground Codex and under it (and in a terminal's whole tree, [`session_tree`]).
 const TREE_MAX: usize = 64;
 
 /// The Codex conversation the Codex in the foreground of a terminal holds open. `fg` (the terminal's foreground
@@ -494,6 +643,189 @@ pub fn codex_conversation(fg: u32, home: &Path) -> Option<String> {
 #[cfg(windows)]
 pub fn codex_conversation(_fg: u32, _home: &Path) -> Option<String> {
     None
+}
+
+/// `fg` and the processes under it, nearest first (breadth first, at most [`TREE_MAX`]): where a terminal's Claude
+/// Code may be, for matching it to Claude Code's own list of its sessions (agent_state.rs). Windows lists no children
+/// here: only `fg` (the session's own program).
+#[cfg(unix)]
+pub fn tree(fg: u32) -> Vec<u32> {
+    let mut tree = vec![fg];
+    let mut i = 0;
+    while i < tree.len() && tree.len() < TREE_MAX {
+        for c in children(tree[i]) {
+            if tree.len() < TREE_MAX && !tree.contains(&c) {
+                tree.push(c);
+            }
+        }
+        i += 1;
+    }
+    tree
+}
+
+#[cfg(windows)]
+pub fn tree(fg: u32) -> Vec<u32> {
+    vec![fg]
+}
+
+// ---------------------------------------------------------------------------------------------
+// Every program in a terminal's foreground, for file links (rule 60)
+// ---------------------------------------------------------------------------------------------
+
+/// Most processes [`front_programs`] names: a tree this large or larger is not known whole, and gives no answer.
+pub const FRONT_MAX: usize = 64;
+
+/// The executables of `fg` and of every process under it (unix: the terminal's foreground process group leader, as
+/// [`tree`] walks it; Windows: the session's own program and its process tree), so file links (file_links.rs) can tell
+/// a terminal whose program runs on another computer. Process metadata only: nothing is started or opened. `None` when
+/// it cannot be told whole: a process whose executable this user may not read (another user's), or a tree of
+/// [`FRONT_MAX`] processes or more. A process that ended while it was looked at, or that has ended and waits for its
+/// parent (a zombie, which runs nothing), is left out.
+#[cfg(unix)]
+pub fn front_programs(fg: u32) -> Option<Vec<String>> {
+    let pids = tree(fg);
+    if pids.len() >= FRONT_MAX {
+        return None;
+    }
+    let mut out = Vec::with_capacity(pids.len());
+    for pid in pids {
+        let mut buf = [0u8; 4096];
+        let got = exe_path(pid, &mut buf);
+        // the failed call's own errno, read before anything else can set another
+        let errno = std::io::Error::last_os_error().raw_os_error();
+        match got {
+            Some(n) => out.push(String::from_utf8_lossy(&buf[..n]).into_owned()),
+            None if refused(errno) => return None,
+            None => continue,
+        }
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+/// Whether a read that failed with `errno` was refused (the process is there and this user may not look at it), as
+/// against a process that is gone or a zombie.
+#[cfg(unix)]
+fn refused(errno: Option<i32>) -> bool {
+    matches!(errno, Some(libc::EPERM) | Some(libc::EACCES))
+}
+
+#[cfg(windows)]
+pub fn front_programs(root: u32) -> Option<Vec<String>> {
+    win::front_programs(root)
+}
+
+/// The image paths of `root` and every process under it, by `all` ((pid, parent) pairs) and `image` (a process's image
+/// path and creation time), breadth first. A process created before `root` is no child of it (Windows reuses pids). A
+/// child whose image cannot be read (another user's, an elevated one), or a tree of [`FRONT_MAX`] processes, is `None`:
+/// it cannot be told whole.
+#[cfg(any(windows, test))]
+fn front_tree(root: u32, all: &[(u32, u32)], image: impl Fn(u32) -> Option<(String, u64)>) -> Option<Vec<String>> {
+    let (path, born) = image(root)?;
+    let mut pids = vec![root];
+    let mut out = vec![path];
+    let mut i = 0;
+    while i < pids.len() {
+        let parent = pids[i];
+        for &(pid, p) in all {
+            if p != parent || pid == parent || pids.contains(&pid) {
+                continue;
+            }
+            let (path, t) = image(pid)?;
+            if t < born {
+                continue;
+            }
+            pids.push(pid);
+            out.push(path);
+            if pids.len() >= FRONT_MAX {
+                return None;
+            }
+        }
+        i += 1;
+    }
+    Some(out)
+}
+
+// ---------------------------------------------------------------------------------------------
+// A terminal's whole process tree, and a process's name (rule 61: the ports its processes listen on)
+// ---------------------------------------------------------------------------------------------
+
+/// Session program `root` and every process under it, nearest first (breadth first, at most [`TREE_MAX`]): the
+/// processes started in a terminal, whether in its foreground or not (a dev server sent to the background is one).
+/// macOS asks the kernel for each process's children; Linux reads every `/proc/<n>/stat` once; Windows takes one
+/// process snapshot and leaves out a process created before its parent (its own parent ended and the pid went to the
+/// one in the tree, as Windows reuses pids and never updates a parent pid).
+pub fn session_tree(root: u32) -> Vec<u32> {
+    walked_tree(root).into_iter().map(|(p, _)| p).collect()
+}
+
+/// [`session_tree`] with each process's creation time as this walk read it (Windows; `None` where it could not be
+/// read, and on macOS and Linux, which do not need it): a stop ends a Windows process only when the handle it opens
+/// has that same time, so a pid that ended and went to another process after the walk is never ended (ports.rs).
+#[cfg(target_os = "macos")]
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
+    tree(root).into_iter().map(|p| (p, None)).collect()
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
+    let all: Vec<(u32, u32)> = std::fs::read_dir("/proc")
+        .map(|dir| {
+            dir.filter_map(|e| e.ok()?.file_name().to_str()?.parse::<u32>().ok())
+                .filter_map(|c| {
+                    let stat = std::fs::read_to_string(format!("/proc/{c}/stat")).ok()?;
+                    Some((c, stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    tree_in(root, &all, |_| None)
+}
+
+#[cfg(windows)]
+pub fn walked_tree(root: u32) -> Vec<(u32, Option<u64>)> {
+    tree_in(root, &win::processes(), |p| win::image(p).map(|(_, t)| t))
+}
+
+/// [`walked_tree`] from `all` ((pid, parent) pairs) and `born` (a process's creation time, when known, read once per
+/// process): `root`, then the processes under it breadth first, at most [`TREE_MAX`], each with its time. A process
+/// created before the one it names as its parent is no child of it, and neither is anything under it.
+#[cfg(any(not(target_os = "macos"), test))]
+pub fn tree_in(root: u32, all: &[(u32, u32)], born: impl Fn(u32) -> Option<u64>) -> Vec<(u32, Option<u64>)> {
+    let mut tree = vec![(root, born(root))];
+    let mut i = 0;
+    while i < tree.len() && tree.len() < TREE_MAX {
+        let (p, p_born) = tree[i];
+        for &(c, parent) in all {
+            if parent != p || c == p || tree.iter().any(|(t, _)| *t == c) || tree.len() >= TREE_MAX {
+                continue;
+            }
+            let c_born = born(c);
+            if let (Some(pb), Some(cb)) = (p_born, c_born) {
+                if cb < pb {
+                    continue;
+                }
+            }
+            tree.push((c, c_born));
+        }
+        i += 1;
+    }
+    tree
+}
+
+/// The base name of process `pid`'s executable (`node`, `python3.12`, `node.exe`), or `None` when it cannot be read
+/// (another user's process, one that ended). Linux's ` (deleted)` mark of a replaced executable is taken off.
+#[cfg(unix)]
+pub fn exe_name(pid: u32) -> Option<String> {
+    let mut buf = [0u8; 4096];
+    let n = exe_path(pid, &mut buf)?;
+    let path = String::from_utf8_lossy(&buf[..n]).into_owned();
+    let path = path.strip_suffix(" (deleted)").unwrap_or(&path);
+    Some(file_name(path).to_string()).filter(|s| !s.is_empty())
+}
+
+#[cfg(windows)]
+pub fn exe_name(pid: u32) -> Option<String> {
+    win::image(pid).map(|(path, _)| file_name(&path).to_string()).filter(|s| !s.is_empty())
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -572,93 +904,57 @@ pub fn claude_session_id(home: &Path, pid: u32, started: Option<i64>) -> Option<
 }
 
 // ---------------------------------------------------------------------------------------------
-// The conversation a TERMINALS Antigravity CLI is on (rule 11)
+// The conversation a TERMINALS Antigravity CLI holds open (rule 11)
 // ---------------------------------------------------------------------------------------------
 
-/// Largest `last_conversations.json` read: one id per workspace folder the person ran `agy` in.
-const AGY_CACHE_MAX: u64 = 256 * 1024;
-
-/// Antigravity CLI's own workspace cache, `<home>/.gemini/antigravity-cli/cache/last_conversations.json`: a JSON map
-/// from each absolute workspace folder to the conversation most recently active there (antigravity.google/docs/cli,
-/// Resume command: what `agy --continue` reads).
-pub fn agy_cache_path(home: &Path) -> std::path::PathBuf {
-    home.join(".gemini").join("antigravity-cli").join("cache").join("last_conversations.json")
-}
-
-/// `p` as text, and its resolved form (links followed, Windows' `\\?\` prefix taken off) when that differs.
-fn path_forms(p: &Path) -> Vec<String> {
-    let mut out = Vec::new();
-    if let Some(s) = p.to_str() {
-        out.push(s.to_string());
+/// The Antigravity CLI conversation the Antigravity in the foreground of a terminal holds open. `fg` (the terminal's
+/// foreground process) must be Antigravity by the allow-list match above; it and the Antigravity processes under it (at
+/// most [`TREE_MAX`] processes) have their open files listed, and a path [`agy_conversation_id`] accepts in `home` (the
+/// user's home) names the conversation. Antigravity keeps each conversation in its own database file and holds it open
+/// while a turn runs and for about half a minute after its answer, a new conversation never before its first prompt
+/// and one continued with `--conversation` from its start (measured with lsof on agy 1.5.20), so a process only ever
+/// names its own. No file is opened or read, and
+/// only the id comes back; when a process holds several, the smallest id. Windows lists no open files: `None` there.
+#[cfg(unix)]
+pub fn agy_conversation(fg: u32, home: &Path) -> Option<String> {
+    let is_agy = |pid: u32| Probe::default().agent(pid) == Some("agy");
+    if !is_agy(fg) {
+        return None;
     }
-    if let Some(r) = std::fs::canonicalize(p).ok().and_then(|r| r.to_str().map(|s| s.strip_prefix(r"\\?\").unwrap_or(s).to_string())) {
-        if !out.contains(&r) {
-            out.push(r);
+    let mut tree = vec![fg];
+    let mut i = 0;
+    while i < tree.len() && tree.len() < TREE_MAX {
+        for c in children(tree[i]) {
+            if tree.len() < TREE_MAX && !tree.contains(&c) {
+                tree.push(c);
+            }
         }
+        i += 1;
     }
-    out
+    tree.into_iter()
+        .filter(|p| is_agy(*p))
+        .flat_map(open_paths)
+        .filter_map(|p| agy_conversation_id(home, &p))
+        .min()
 }
 
-/// The conversation `text` (the cache's contents) names for workspace folder `cwd` (as written, or resolved), as a
-/// lowercase UUID: the folder's value is the id, or an object holding it as `conversationId`, `conversation_id` or `id`.
-/// Any other folder, shape or id gives `None`.
-pub fn agy_workspace_conversation(text: &str, cwd: &Path) -> Option<String> {
-    let v: serde_json::Value = serde_json::from_str(text).ok()?;
-    let map = v.as_object()?;
-    let entry = path_forms(cwd).iter().find_map(|k| map.get(k.as_str()))?;
-    let id = match entry {
-        serde_json::Value::String(s) => s.as_str(),
-        serde_json::Value::Object(o) => ["conversationId", "conversation_id", "id"].iter().find_map(|k| o.get(*k)?.as_str())?,
-        _ => return None,
-    };
+#[cfg(windows)]
+pub fn agy_conversation(_fg: u32, _home: &Path) -> Option<String> {
+    None
+}
+
+/// The lowercase UUID of Antigravity CLI conversation file `path`: only `<home>/.gemini/antigravity-cli/conversations/
+/// <uuid>.db` itself, a plain file (not a link) directly in that folder once both are resolved
+/// ([`crate::past_chats::inside`]); its `-wal` and `-shm` companions, any other folder or name, and another home give
+/// `None`. Nothing is opened.
+pub fn agy_conversation_id(home: &Path, path: &Path) -> Option<String> {
+    let root = home.join(".gemini").join("antigravity-cli").join("conversations");
+    let real = crate::past_chats::inside(&root, path)?;
+    let rel = real.strip_prefix(root.canonicalize().ok()?).ok()?;
+    let parts: Vec<&str> = rel.iter().map(|c| c.to_str()).collect::<Option<_>>()?;
+    let &[name] = parts.as_slice() else { return None };
+    let id = name.strip_suffix(".db")?;
     crate::sessions::is_uuid(id).then(|| id.to_ascii_lowercase())
-}
-
-/// The conversation the Antigravity CLI in the foreground of a TERMINALS `agy` row is on. `fg` (the terminal's
-/// foreground process) must be Antigravity by the allow-list match above, and the cache's entry for `cwd` (the folder
-/// the session started in) must name an id other than `before` (the entry the cache had for that folder right before
-/// the session's program started, [`agy_cache_entry`]) in a cache written since then (`started`, a second's slack for
-/// a coarse clock) ([`agy_cache_conversation`]). So a conversation that was this folder's before this row's Antigravity
-/// started is never taken, even when another folder's entry is what changed the file. Antigravity keeps one id per
-/// folder, so a second Antigravity the person runs in the same folder outside omher, active after this one, can be
-/// named instead: the page asks once, and never for a row while another of its Antigravity rows runs in that folder.
-/// Only the id comes back; nothing else of the file is kept.
-pub fn agy_conversation(fg: u32, home: &Path, cwd: &Path, started: std::time::SystemTime, before: Option<&str>) -> Option<String> {
-    if Probe::default().agent(fg) != Some("agy") {
-        return None;
-    }
-    agy_cache_conversation(home, cwd, started, before)
-}
-
-/// The cache's text when it is a plain file (no link) of at most [`AGY_CACHE_MAX`] bytes, with when it was written.
-fn agy_cache_text(home: &Path) -> Option<(String, std::time::SystemTime)> {
-    use std::io::Read;
-    let f = open_record(&agy_cache_path(home))?;
-    let meta = f.metadata().ok()?;
-    if !meta.is_file() || meta.len() > AGY_CACHE_MAX {
-        return None;
-    }
-    let at = meta.modified().ok()?;
-    let mut text = String::new();
-    f.take(AGY_CACHE_MAX).read_to_string(&mut text).ok()?;
-    Some((text, at))
-}
-
-/// The id the cache names for `cwd` now, whenever it was written: what a new Antigravity row's folder had before its
-/// program started (the one it must not take).
-pub fn agy_cache_entry(home: &Path, cwd: &Path) -> Option<String> {
-    agy_workspace_conversation(&agy_cache_text(home)?.0, cwd)
-}
-
-/// [`agy_conversation`] past the foreground check: the cache's entry for `cwd`, when the cache was written since
-/// `started` and the entry is not `before`.
-pub fn agy_cache_conversation(home: &Path, cwd: &Path, started: std::time::SystemTime, before: Option<&str>) -> Option<String> {
-    let (text, at) = agy_cache_text(home)?;
-    let since = started.checked_sub(std::time::Duration::from_secs(1)).unwrap_or(started);
-    if at < since {
-        return None;
-    }
-    agy_workspace_conversation(&text, cwd).filter(|id| Some(id.as_str()) != before)
 }
 
 /// Open `path` for reading, never through a link: `O_NOFOLLOW` (and `O_NONBLOCK`, so a FIFO in its place is not
@@ -803,6 +1099,25 @@ fn open_paths(pid: u32) -> Vec<std::path::PathBuf> {
 mod tests {
     use super::*;
 
+    /// A terminal's whole tree (rule 61): its program and everything under it, nearest first, capped, and on Windows
+    /// without a process created before the one it names as its parent (a reused pid) or anything under that one.
+    #[test]
+    fn a_terminals_tree_is_its_program_and_what_runs_under_it() {
+        // 10 the shell; 11 npm, 12 node under it; 13 a background job; 20 another terminal's shell, 21 under it
+        let pids = |t: Vec<(u32, Option<u64>)>| t.into_iter().map(|(p, _)| p).collect::<Vec<_>>();
+        let all = [(10, 1), (11, 10), (12, 11), (13, 10), (20, 1), (21, 20), (1, 0)];
+        assert_eq!(pids(tree_in(10, &all, |_| None)), vec![10, 11, 13, 12]);
+        assert_eq!(pids(tree_in(20, &all, |_| None)), vec![20, 21]);
+        assert_eq!(pids(tree_in(99, &all, |_| None)), vec![99]);
+        // 13 was created before 10 (its parent ended and the pid went to the shell): not the shell's, nor what it runs;
+        // each process keeps the creation time this walk read (a Windows stop checks its handle against it)
+        let born = |p: u32| Some(match p { 13 => 50, 14 => 60, _ => 100 + p as u64 });
+        assert_eq!(tree_in(10, &[(11, 10), (13, 10), (14, 13)], born), vec![(10, Some(110)), (11, Some(111))]);
+        // at most TREE_MAX processes, however many there are
+        let wide: Vec<(u32, u32)> = (2..500).map(|c| (c, 1)).collect();
+        assert_eq!(tree_in(1, &wide, |_| None).len(), TREE_MAX);
+    }
+
     #[test]
     fn programs_by_name_and_path() {
         let table: &[(&str, Option<&str>)] = &[
@@ -909,6 +1224,178 @@ mod tests {
         for e in &ACP_LIST {
             assert_eq!(agent_for_exe(e.agent.program), Some(e.agent.id), "{}", e.agent.id);
         }
+    }
+
+    /// Whether the Windows probe finds a command under `root` in a fake process tree: (pid, parent, image, time).
+    fn child(root: u32, procs: &[(u32, u32, &str, u64)]) -> bool {
+        let all: Vec<(u32, u32)> = procs.iter().map(|(p, parent, _, _)| (*p, *parent)).collect();
+        has_child(root, &all, |pid| procs.iter().find(|(p, ..)| *p == pid).filter(|(_, _, exe, _)| !exe.is_empty()).map(|(_, _, exe, t)| (exe.to_string(), *t)))
+    }
+
+    #[test]
+    fn a_command_under_the_shell_is_another_program_in_front() {
+        const CARGO: &str = "C:\\Users\\me\\.cargo\\bin\\cargo.exe";
+        const CONHOST: &str = "C:\\Windows\\System32\\conhost.exe";
+        // the shell at its prompt: nothing under it, or only its console host
+        assert!(!child(10, &[(10, 1, CMD, 100)]));
+        assert!(!child(10, &[(10, 1, CMD, 100), (11, 10, CONHOST, 101)]));
+        // a build it runs
+        assert!(child(10, &[(10, 1, CMD, 100), (12, 10, CARGO, 105)]));
+        // a process older than the shell whose parent pid is the shell's reused one is not its child
+        assert!(!child(10, &[(10, 1, CMD, 100), (13, 10, CARGO, 50)]));
+        // one whose image cannot be read runs all the same
+        assert!(child(10, &[(10, 1, CMD, 100), (14, 10, "", 0)]));
+        // a grandchild alone is not looked for: its parent is the child
+        assert!(!child(10, &[(10, 1, CMD, 100), (15, 99, CARGO, 105)]));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn unix_another_program_is_a_foreground_leader_that_is_not_the_session_program() {
+        let p = Probe::default();
+        assert_eq!(p.other(Some(40), Some(40), None), Some(false));
+        assert_eq!(p.other(Some(41), Some(40), None), Some(true));
+        assert_eq!(p.other(None, Some(40), None), Some(false));
+        assert_eq!(p.other(Some(41), None, None), Some(false));
+        // a shell session: another group leader is another program; its own process not read (or unreadable), or no
+        // foreground at all, cannot be told, never "the shell alone"
+        let zsh = sp("/bin/zsh", "zsh");
+        let zsh = Some(&zsh);
+        assert_eq!(p.other(Some(41), Some(40), zsh), Some(true));
+        assert_eq!(p.other(Some(40), Some(40), zsh), None);
+        assert_eq!(p.other(None, Some(40), zsh), None);
+        assert_eq!(p.other(Some(40), None, zsh), None);
+    }
+
+    /// The shell a session started, as [`ShellProgram`] records it.
+    fn sp(path: &str, name: &str) -> ShellProgram {
+        ShellProgram { path: path.into(), name: name.into() }
+    }
+
+    /// The shell itself in front, told by what its process runs (confirm review N1): the program omher started, or a
+    /// shell by name, plain or as a login shell (`-zsh`); `exec zsh` and `exec bash` are still a shell; `exec ssh`,
+    /// `exec tmux`, `exec psql`, `exec python` and a script a shell runs are not.
+    #[test]
+    fn a_shell_is_known_by_its_program_or_a_shell_name_and_nothing_else_is() {
+        let zsh = &sp("/bin/zsh", "zsh");
+        let none = |_: &str| None;
+        assert!(is_shell_process("/bin/zsh", &["/bin/zsh", "-l"], zsh, none));
+        assert!(is_shell_process("/bin/zsh", &["-zsh"], zsh, none));
+        assert!(is_shell_process("/opt/homebrew/Cellar/zsh/5.9/bin/zsh", &["zsh"], &sp("/bin/bash", "bash"), none));
+        assert!(is_shell_process("/usr/bin/bash", &["bash", "--login", "-i"], zsh, none));
+        for name in SHELL_NAMES {
+            assert!(shell_by_name(name), "{name}");
+            assert!(shell_by_name(&format!("-{name}")), "{name}");
+        }
+        assert!(shell_by_name("BASH") && !shell_by_name("pwsh.exe") && !shell_by_name("-pwsh"));
+        assert!(!shell_by_name("shasum") && !shell_by_name("bashful") && !shell_by_name("-") && !shell_by_name(""));
+        // Linux: a shell whose file an update replaced
+        assert!(is_shell_process("/usr/bin/zsh (deleted)", &["-zsh"], &sp("/usr/bin/zsh", "zsh"), none));
+        // the program omher started, by its real path, whatever its name (a shell under a name of the person's)
+        let mine = &sp("/opt/tools/myshell", "myshell");
+        assert!(is_shell_process("/opt/tools/myshell", &["/opt/tools/myshell", "-l"], mine, none));
+        assert!(is_shell_process("/opt/tools/myshell", &["-myshell"], mine, none));
+        // an interpreted shell is its script: xonsh under python, by name or by the script's real path
+        assert!(is_shell_process("/usr/bin/python3.12", &["python3", "/home/u/.local/bin/xonsh", "--login"], &sp("/opt/x", "x"), none));
+        assert!(is_shell_process("/usr/bin/python3.12", &["python3", "/usr/local/bin/xsh"], &sp("/opt/xonsh/xsh", "python3"), |s| (s == "/usr/local/bin/xsh").then(|| "/opt/xonsh/xsh".to_string())));
+        // what `exec` can put in the shell's place that is no shell
+        for (exe, argv) in [
+            ("/usr/bin/ssh", vec!["ssh", "host"]),
+            ("/opt/homebrew/bin/tmux", vec!["tmux", "attach"]),
+            ("/usr/bin/psql", vec!["psql"]),
+            ("/usr/bin/python3", vec!["python3"]),
+            ("/usr/local/bin/claude", vec!["claude"]),
+        ] {
+            assert!(!is_shell_process(exe, &argv, zsh, none), "{exe}");
+        }
+        // a shell running a script runs that script, not its prompt
+        assert!(!is_shell_process("/bin/bash", &["bash", "./repl.sh"], &sp("/bin/bash", "bash"), none));
+    }
+
+    /// A shell told to run a command is not at its prompt, and a multi-call program found by the recorded path runs
+    /// whichever program its argv[0] names (second pass A1).
+    #[test]
+    fn a_shell_running_a_command_or_busybox_running_another_program_is_not_the_shell() {
+        let none = |_: &str| None;
+        let zsh = &sp("/bin/zsh", "zsh");
+        for argv in [vec!["sh", "-c", "ssh host; echo bye"], vec!["bash", "-lc", "psql; :"], vec!["zsh", "-ic", "x; y"], vec!["fish", "--command", "ssh h"], vec!["pwsh", "-Command", "ssh h"], vec!["pwsh", "-File", "x.ps1"]] {
+            let exe = format!("/bin/{}", argv[0]);
+            assert!(!is_shell_process(&exe, &argv, zsh, none), "{argv:?}");
+        }
+        // what a login or interactive shell is started with is no command
+        for flag in ["-l", "-i", "--login", "-li", "-o", "-NoLogo", "-f"] {
+            assert!(!runs_a_command(flag), "{flag}");
+        }
+        // busybox, the program the session started (as `sh`), runs whichever program argv[0] names
+        let busybox = &sp("/bin/busybox", "sh");
+        assert!(!is_shell_process("/bin/busybox", &["vi", "notes.txt"], busybox, none));
+        assert!(!is_shell_process("/bin/busybox", &[], busybox, none), "no argv[0]: not told to be the shell");
+        assert!(is_shell_process("/bin/busybox", &["-sh"], busybox, none));
+        assert!(is_shell_process("/bin/busybox", &["/bin/sh", "-l"], busybox, none));
+        // elvish has no job control: never a shell by name (a session that started it still has it by its path)
+        assert!(!SHELL_NAMES.contains(&"elvish"));
+        assert!(is_shell_process("/opt/elvish", &["/opt/elvish"], &sp("/opt/elvish", "elvish"), none));
+        assert!(!is_shell_process("/opt/elvish", &["elvish"], zsh, none));
+    }
+
+    /// Every form a shell is told to run a command in, and a script given to any shell, is not its prompt; what a login
+    /// or interactive shell is started with still is (final check of A1).
+    #[test]
+    fn every_command_form_and_a_script_for_any_shell_is_not_the_prompt() {
+        let none = |_: &str| None;
+        let zsh = &sp("/bin/zsh", "zsh");
+        for argv in [
+            vec!["fish", "--command=ssh host; echo"],
+            vec!["fish", "--command", "ssh host"],
+            vec!["nu", "--commands", "ls"],
+            vec!["bash", "-Cc", "ssh host; echo"],
+            vec!["zsh", "-Fc", "ssh host; echo"],
+            vec!["bash", "-xvliemc", "ssh host; echo"],
+        ] {
+            assert!(!is_shell_process(&format!("/bin/{}", argv[0]), &argv, zsh, none), "{argv:?}");
+        }
+        for flag in ["-l", "-i", "--login", "-li", "-C", "-NoLogo", "-f", "-NoProfile", "-Interactive", "--commandline-off"] {
+            let command = flag.starts_with("--command");
+            assert_eq!(runs_a_command(flag), command, "{flag}");
+            if !command {
+                assert!(is_shell_process("/bin/zsh", &["zsh", flag], zsh, none), "{flag}");
+            }
+        }
+        // a script given to a shell that is no interpreter here, by name or by the recorded path
+        for (exe, argv) in [("/bin/fish", vec!["fish", "x.fish"]), ("/bin/tcsh", vec!["tcsh", "x.csh"]), ("/usr/bin/nu", vec!["nu", "x.nu"]), ("/opt/xonsh", vec!["xonsh", "x.xsh"])] {
+            assert!(!is_shell_process(exe, &argv, zsh, none), "{argv:?}");
+        }
+        let mine = &sp("/opt/tools/myshell", "myshell");
+        assert!(!is_shell_process("/opt/tools/myshell", &["myshell", "job.sh"], mine, none));
+        assert!(!is_shell_process("/usr/bin/python3", &["python3", "/home/u/.local/bin/xonsh", "x.xsh"], zsh, none));
+        assert!(is_shell_process("/usr/bin/python3", &["python3", "/home/u/.local/bin/xonsh", "--login"], zsh, none));
+        // an option's value reads as a script: it fails closed, which omher's own `[$SHELL, -l]` never meets
+        assert!(!is_shell_process("/bin/zsh", &["zsh", "-o", "vi"], zsh, none));
+        assert!(is_shell_process("/bin/tcsh", &["-tcsh"], zsh, none));
+    }
+
+    /// The probe tells this process (a test binary) from a shell, and a process it could not read cannot be told.
+    #[cfg(unix)]
+    #[test]
+    fn the_probe_tells_the_shell_from_what_runs_in_its_process() {
+        let me = std::process::id();
+        let exe = std::fs::canonicalize(std::env::current_exe().unwrap()).unwrap();
+        let mine = ShellProgram { path: exe.clone(), name: file_name(&std::env::args().next().unwrap()).to_string() };
+        // without its command line it cannot be told
+        let mut p = Probe::default();
+        let _ = p.agent(me);
+        assert_eq!(p.other(Some(me), Some(me), Some(&mine)), None);
+        let mut p = Probe { argv_always: true, ..Probe::default() };
+        let _ = p.agent(me);
+        assert_eq!(p.other(Some(me), Some(me), Some(&sp("/bin/zsh", "zsh"))), Some(true));
+        // the recorded program, at its "prompt" only while the runner gave it no argument that is no option (a test
+        // filter reads as a script): the probe read its real command line
+        let at_prompt = std::env::args().skip(1).all(|a| a.starts_with('-'));
+        assert_eq!(p.other(Some(me), Some(me), Some(&mine)), Some(!at_prompt));
+        // a pid nobody has: its program cannot be read
+        let mut q = Probe { argv_always: true, ..Probe::default() };
+        let _ = q.agent(0x7fff_fff0);
+        assert_eq!(q.other(Some(0x7fff_fff0), Some(0x7fff_fff0), Some(&mine)), None);
     }
 
     /// The Windows probe's choice over a fake process tree: (pid, parent, image, creation time).
@@ -1302,96 +1789,162 @@ mod tests {
         let _ = wrapper.wait();
         let _ = std::fs::remove_dir_all(&home);
     }
-    /// Antigravity's workspace cache names a conversation only for this folder (as written or resolved), only as a
-    /// UUID, in either shape the value may take; nothing else in it counts.
+    /// Only Antigravity's own conversation file names a conversation: `<home>/.gemini/antigravity-cli/conversations/
+    /// <uuid>.db`, as a plain file in that folder; its companions, other folders, links, other names and homes do not.
     #[test]
-    fn the_agy_cache_names_only_this_folders_conversation() {
+    fn an_agy_conversation_is_only_its_own_db_file_in_its_home() {
+        let tmp = std::env::temp_dir().join(format!("omher-fg-agy-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let dir = home.join(".gemini/antigravity-cli/conversations");
+        std::fs::create_dir_all(&dir).unwrap();
         let id = "1F2E3D4C-5B6A-4978-8695-A4B3C2D1E0F9";
         let low = id.to_ascii_lowercase();
-        let cwd = Path::new("/Users/me/code/app");
-        let at = |v: &str| format!(r#"{{"/Users/me/code/other":"00000000-0000-4000-8000-000000000001","/Users/me/code/app":{v}}}"#);
-        assert_eq!(agy_workspace_conversation(&at(&format!("\"{id}\"")), cwd).as_deref(), Some(low.as_str()));
-        for v in [format!(r#"{{"conversationId":"{id}"}}"#), format!(r#"{{"conversation_id":"{id}","at":1}}"#), format!(r#"{{"id":"{id}"}}"#)] {
-            assert_eq!(agy_workspace_conversation(&at(&v), cwd).as_deref(), Some(low.as_str()), "{v}");
+        let file = |rel: &str| {
+            let p = home.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+            p
+        };
+        assert_eq!(agy_conversation_id(&home, &file(&format!(".gemini/antigravity-cli/conversations/{id}.db"))).as_deref(), Some(low.as_str()));
+        for bad in [
+            format!(".gemini/antigravity-cli/conversations/{low}.db-wal"),
+            format!(".gemini/antigravity-cli/conversations/{low}.db-shm"),
+            format!(".gemini/antigravity-cli/conversations/{low}.jsonl"),
+            format!(".gemini/antigravity-cli/conversations/x-{low}.db"),
+            format!(".gemini/antigravity-cli/conversations/sub/{low}.db"),
+            format!(".gemini/antigravity-cli/brain/{low}/{low}.db"),
+            format!(".gemini/antigravity-cli/{low}.db"),
+            ".gemini/antigravity-cli/conversation_summaries.db".to_string(),
+            ".gemini/antigravity-cli/conversations/1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f.db".to_string(),
+            ".gemini/antigravity-cli/conversations/--yolo.db".to_string(),
+            ".gemini/antigravity-cli/conversations/.db".to_string(),
+        ] {
+            assert_eq!(agy_conversation_id(&home, &file(&bad)), None, "{bad}");
         }
-        // another folder's, a parent's or a child's entry is not this folder's
-        for other in ["/Users/me/code", "/Users/me/code/app/sub", "/Users/me/code/ap", "/Users/me/code/app/"] {
-            assert_eq!(agy_workspace_conversation(&at(&format!("\"{id}\"")), Path::new(other)), None, "{other}");
-        }
-        // option-shaped, partial or padded ids, and other shapes, give nothing
-        for bad in ["\"--yolo\"", "\"1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f\"", "\" 1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9\"", "\"1f2e3d4c5b6a49788695a4b3c2d1e0f9\"", "42", "null", "[\"1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9\"]", r#"{"other":"1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f9"}"#] {
-            assert_eq!(agy_workspace_conversation(&at(bad), cwd), None, "{bad}");
-        }
-        for bad in ["", "not json", "[]", "\"x\""] {
-            assert_eq!(agy_workspace_conversation(bad, cwd), None, "{bad:?}");
-        }
-    }
-
-    /// The folder's entry from before the row's Antigravity started is never taken, even when the cache was written
-    /// since (another folder's Antigravity changed it); a new id for this folder is.
-    #[test]
-    fn the_agy_cache_never_hands_back_the_folders_entry_from_before_the_start() {
-        let home = std::env::temp_dir().join(format!("omher-fg-agy-before-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let cache = agy_cache_path(&home);
-        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
-        let (a, b) = (home.join("a"), home.join("b"));
-        std::fs::create_dir_all(&a).unwrap();
-        std::fs::create_dir_all(&b).unwrap();
-        let (ka, kb) = (serde_json::to_string(a.to_str().unwrap()).unwrap(), serde_json::to_string(b.to_str().unwrap()).unwrap());
-        let old = "00000000-0000-4000-8000-00000000000a";
-        let new = "00000000-0000-4000-8000-00000000000b";
-        let other = "00000000-0000-4000-8000-00000000000c";
-        // yesterday: folder A's last conversation is `old`
-        std::fs::write(&cache, format!("{{{ka}:\"{old}\"}}")).unwrap();
-        let before = agy_cache_entry(&home, &a);
-        assert_eq!(before.as_deref(), Some(old));
-        let started = std::time::SystemTime::now() - std::time::Duration::from_secs(5);
-        // an Antigravity in folder B writes the cache: A's row must not take A's old id
-        std::fs::write(&cache, format!("{{{ka}:\"{old}\",{kb}:\"{other}\"}}")).unwrap();
-        assert_eq!(agy_cache_conversation(&home, &a, started, before.as_deref()), None);
-        // A's own Antigravity starts its conversation: that one is taken
-        std::fs::write(&cache, format!("{{{ka}:\"{new}\",{kb}:\"{other}\"}}")).unwrap();
-        assert_eq!(agy_cache_conversation(&home, &a, started, before.as_deref()).as_deref(), Some(new));
-        // a folder with no entry before takes the first one written
-        assert_eq!(agy_cache_entry(&home, &home.join("none")), None);
-        let _ = std::fs::remove_dir_all(&home);
-    }
-
-    /// The cache counts only when it was written since the session started, is a plain file (no link) and is small; a
-    /// process that is not Antigravity names nothing even when the cache does.
-    #[test]
-    fn the_agy_cache_counts_only_when_written_since_the_start_and_only_for_agy() {
-        let home = std::env::temp_dir().join(format!("omher-fg-agy-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home);
-        let cache = agy_cache_path(&home);
-        std::fs::create_dir_all(cache.parent().unwrap()).unwrap();
-        let cwd = home.join("work");
-        std::fs::create_dir_all(&cwd).unwrap();
-        let id = "5d0f3c2a-9b1e-4c7d-8a6f-0e1d2c3b4a59";
-        let key = serde_json::to_string(cwd.to_str().unwrap()).unwrap();
-        std::fs::write(&cache, format!("{{{key}:\"{id}\"}}")).unwrap();
-        let now = std::time::SystemTime::now();
-        assert_eq!(agy_cache_conversation(&home, &cwd, now - std::time::Duration::from_secs(5), None).as_deref(), Some(id));
-        // written before this session's program started: an older conversation in the folder, never taken
-        assert_eq!(agy_cache_conversation(&home, &cwd, now + std::time::Duration::from_secs(30), None), None);
-        // too big
-        std::fs::write(&cache, format!("{{{key}:\"{id}\",\"pad\":\"{}\"}}", "x".repeat(AGY_CACHE_MAX as usize))).unwrap();
-        assert_eq!(agy_cache_conversation(&home, &cwd, now - std::time::Duration::from_secs(5), None), None);
-        // a link in its place is not followed
+        // the same file under another home, a folder in its place, a file that does not exist
+        let other = tmp.join("other");
+        std::fs::create_dir_all(other.join(".gemini/antigravity-cli/conversations")).unwrap();
+        assert_eq!(agy_conversation_id(&other, &dir.join(format!("{low}.db"))), None);
+        std::fs::create_dir_all(dir.join("00000000-0000-4000-8000-000000000001.db")).unwrap();
+        assert_eq!(agy_conversation_id(&home, &dir.join("00000000-0000-4000-8000-000000000001.db")), None);
+        assert_eq!(agy_conversation_id(&home, &dir.join("00000000-0000-4000-8000-000000000002.db")), None);
         #[cfg(unix)]
         {
-            let real = home.join("real.json");
-            std::fs::write(&real, format!("{{{key}:\"{id}\"}}")).unwrap();
-            std::fs::remove_file(&cache).unwrap();
-            std::os::unix::fs::symlink(&real, &cache).unwrap();
-            assert_eq!(agy_cache_conversation(&home, &cwd, now - std::time::Duration::from_secs(5), None), None);
-            std::fs::remove_file(&cache).unwrap();
+            // a link named like a conversation, to a file inside or outside the folder, is not one
+            let outside = tmp.join("elsewhere.db");
+            std::fs::write(&outside, "x").unwrap();
+            let link = dir.join("00000000-0000-4000-8000-000000000003.db");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert_eq!(agy_conversation_id(&home, &link), None);
+            let inner = dir.join("00000000-0000-4000-8000-000000000004.db");
+            std::os::unix::fs::symlink(dir.join(format!("{id}.db")), &inner).unwrap();
+            assert_eq!(agy_conversation_id(&home, &inner), None);
         }
-        // this test's own process is no Antigravity: nothing, whatever the cache says
-        std::fs::write(&cache, format!("{{{key}:\"{id}\"}}")).unwrap();
-        assert_eq!(agy_conversation(std::process::id(), &home, &cwd, now - std::time::Duration::from_secs(5), None), None);
-        let _ = std::fs::remove_dir_all(&home);
+        let _ = std::fs::remove_dir_all(&tmp);
     }
 
+    /// An Antigravity stand-in (`sh <dir>/agy`) holding its conversation file open names that conversation and nothing
+    /// else; a process that is not Antigravity, another home, a companion file and an ended process name nothing.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_agy_names_the_conversation_it_holds_open_and_nothing_else() {
+        let tmp = std::env::temp_dir().join(format!("omher-fg-agy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let dir = home.join(".gemini/antigravity-cli/conversations");
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = ("0f1e2d3c-4b5a-4697-8877-665544332211", "9a8b7c6d-5e4f-4a3b-9c2d-1e0f00112233");
+        let (fa, fb) = (dir.join(format!("{a}.db")), dir.join(format!("{b}.db")));
+        let wal = dir.join(format!("{b}.db-wal"));
+        for f in [&fa, &fb, &wal] {
+            std::fs::write(f, "x").unwrap();
+        }
+        let agy = |name: &str, file: &Path| {
+            let bin = tmp.join(name);
+            std::fs::create_dir_all(&bin).unwrap();
+            std::fs::write(bin.join("agy"), "exec 3<\"$1\"\nsleep 30\nexit 0\n").unwrap();
+            std::process::Command::new("/bin/sh").arg(bin.join("agy")).arg(file).stdin(std::process::Stdio::null()).spawn().unwrap()
+        };
+        // two Antigravity processes in the same folder, each with its own conversation open
+        let mut one = agy("one", &fa);
+        let mut two = agy("two", &fb);
+        let mut side = agy("side", &wal);
+        for p in [one.id(), two.id(), side.id()] {
+            // right after spawn the child can still be the forked test binary (Linux: before its exec of /bin/sh)
+            assert_eq!(wait_for(|| Probe::default().agent(p).map(String::from)).as_deref(), Some("agy"));
+        }
+        assert_eq!(wait_for(|| agy_conversation(one.id(), &home)).as_deref(), Some(a));
+        assert_eq!(wait_for(|| agy_conversation(two.id(), &home)).as_deref(), Some(b));
+        // only its companion open (no conversation file): nothing
+        assert!(wait_for(|| open_paths(side.id()).iter().any(|p| p.ends_with(format!("{b}.db-wal"))).then(String::new)).is_some());
+        assert_eq!(agy_conversation(side.id(), &home), None);
+        // another home, and a process that is not Antigravity holding a conversation file
+        assert_eq!(agy_conversation(one.id(), &tmp.join("other")), None);
+        let held = std::fs::File::open(&fa).unwrap();
+        assert_eq!(agy_conversation(std::process::id(), &home), None);
+        drop(held);
+        // an ended process holds nothing
+        for c in [&mut one, &mut two, &mut side] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
+        assert_eq!(agy_conversation(one.id(), &home), None);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn a_front_tree_is_known_whole_or_not_at_all() {
+        // 10 the shell, 11 the ssh it runs, 12 ssh's helper; 13 another tree; 14 an old process with a reused parent pid
+        let all = [(10, 1), (11, 10), (12, 11), (13, 1), (14, 10)];
+        let image = |pid: u32| match pid {
+            10 => Some(("C:\\Windows\\System32\\cmd.exe".to_string(), 100)),
+            11 => Some(("C:\\Windows\\System32\\OpenSSH\\ssh.exe".to_string(), 110)),
+            12 => Some(("C:\\tools\\helper.exe".to_string(), 120)),
+            13 => Some(("C:\\other.exe".to_string(), 50)),
+            14 => Some(("C:\\old.exe".to_string(), 90)),
+            _ => None,
+        };
+        let names = front_tree(10, &all, image).unwrap();
+        assert_eq!(names.len(), 3, "{names:?}");
+        assert!(names[1].ends_with("ssh.exe") && names[2].ends_with("helper.exe"));
+        // a child that cannot be read, or the session's own program, gives no answer
+        let hidden = |pid: u32| if pid == 12 { None } else { image(pid) };
+        assert_eq!(front_tree(10, &all, hidden), None);
+        assert_eq!(front_tree(99, &all, image), None);
+        // a tree of FRONT_MAX processes is not known whole
+        let wide: Vec<(u32, u32)> = (0..FRONT_MAX as u32).map(|i| (100 + i, 10)).collect();
+        let any = |pid: u32| Some((format!("p{pid}.exe"), 200));
+        assert_eq!(front_tree(10, &wide, any), None);
+        assert_eq!(front_tree(10, &wide[..FRONT_MAX - 2], any).map(|v| v.len()), Some(FRONT_MAX - 1));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_tree_names_its_program_and_the_child_it_runs() {
+        // a shell that runs `sleep` as its child (the `; :` keeps it from replacing itself with `sleep`)
+        let mut sh = std::process::Command::new("/bin/sh").args(["-c", "sleep 5; :"]).spawn().unwrap();
+        let mut names = Vec::new();
+        for _ in 0..100 {
+            names = front_programs(sh.id()).unwrap_or_default();
+            if names.len() >= 2 {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(names.first().is_some_and(|n| n.ends_with("sh")), "{names:?}");
+        assert!(names.iter().any(|n| n.ends_with("/sleep")), "{names:?}");
+        let _ = sh.kill();
+        let _ = sh.wait();
+        assert_eq!(front_programs(u32::MAX >> 1), None, "a process that is not there");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn only_a_refused_read_makes_the_tree_unknown() {
+        assert!(refused(Some(libc::EPERM)) && refused(Some(libc::EACCES)));
+        for gone in [Some(libc::ESRCH), Some(libc::ENOENT), Some(0), None] {
+            assert!(!refused(gone), "{gone:?}");
+        }
+    }
 }

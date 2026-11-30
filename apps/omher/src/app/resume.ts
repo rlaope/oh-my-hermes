@@ -8,6 +8,8 @@ import { continues, isAgentId, isShell, type AgentId } from "../sessions/agents"
 import { isLinkId } from "../sessions/termLink";
 import { cleanShellId } from "../sessions/term/settings";
 import { fgHasId, isFgCli, isUuid, type FgCli } from "../sessions/fgResume";
+import { isOn, RTERM } from "../sessions/rterm";
+import { parseMoved, type MovedConv } from "../sessions/convMove";
 
 export const RESUME_KEY = "omher.resume";
 export const RESUME_VERSION = 1;
@@ -73,6 +75,11 @@ export interface SavedSession {
    *  (fgResume.ts). */
   fgCli?: FgCli;
   fgSession?: string;
+  /** A TERMINALS row on another computer (rule 68): where it runs and that computer's name. */
+  on?: string;
+  onLabel?: string;
+  /** Such a row opened for a conversation moved there (rule 70): its Claude Code id and folder (convMove.ts). */
+  moved?: MovedConv;
 }
 
 export interface ResumeSnap {
@@ -137,6 +144,15 @@ function parseSession(v: unknown): SavedSession | null {
   if (isShell(out.agent) && out.running && isFgCli(v.fgCli)) {
     out.fgCli = v.fgCli;
     if (fgHasId(v.fgCli) && isUuid(v.fgSession)) out.fgSession = v.fgSession.toLowerCase();
+  }
+  // a row on another computer keeps where it runs; one without a place it can run is not one
+  if (out.agent === RTERM) {
+    if (!isOn(v.on)) return null;
+    out.on = v.on;
+    const label = str(v.onLabel, 40);
+    if (label) out.onLabel = label;
+    const moved = parseMoved(v.moved);
+    if (moved) out.moved = moved;
   }
   if (Array.isArray(v.messages)) {
     const msgs = v.messages.map(parseMsg).filter((m): m is SavedMsg => !!m).slice(-MAX_MESSAGES);

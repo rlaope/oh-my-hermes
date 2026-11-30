@@ -75,6 +75,16 @@
 // with Hermes' text once (mock.createNext {line}), or answers that the create could not be confirmed
 // (mock.createNext {line, unconfirmed: true}), or finishes with a failed setup step (mock.createNext {line, incomplete:
 // true}: `ok` with that `⚠` line and `incomplete`).
+// A bot's message to another bot (BOUNDARY rule 59), in the events and history rows the bridge makes of it:
+// mock.botAsk {bot, to, message, expecting?, refused?, noWake?} (`bot`'s turn calls message_agent: tool.start with
+// `bot_ask`, tool.end and `bot.sent` with the delivery, its answer; answers {delivery_id}; `refused` is Hermes' reason
+// for a send that sent nothing: `bot.sent` {status: "failed", reason}, no delivery; `noWake`: sent, and no completion
+// will wake the sender: `wake: false`), mock.botDeliver {delivery_id} (the message reaches `to`'s Bot Chat:
+// `bot.incoming`, then `to`'s turn starts and runs until mock.botAnswer), mock.botAnswer {delivery_id, reply?, status?,
+// reason?} (`to` answers and its turn ends; `from` wakes: `bot.reply`, then its follow-up turn), mock.processDone {bot,
+// state?, exit?, count?, failed?} (background processes of `bot` finished, one or a batch: `process.done` with the
+// line's id, then the turn it wakes). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
+// bot_in / process_done), as the bridge's chat_messages makes them.
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -664,6 +674,7 @@ let threadHistory = new Map(); // thread id -> its messages (as thread.open retu
 let prStates = new Map(); // "<owner>/<repo>#<n>" -> {state, checks, head?} (what `gh` would say; mock.prs)
 let threadsShown = new Set(); // bots whose threads the app read (thread.list): their main-chat turns carry the note
 let answers = {}; // bot -> recorded answers for its next main-chat turns (mock.answer)
+let botDeliveries = new Map(); // rule 59: delivery id -> { from, to, message, expecting, card (its history row) }
 // Bots that have no Bot Chat yet (mock.noBotChat): chat.open with existing_only answers not_found for them.
 let noBotChat = new Set();
 /** Timers of subagents still reporting after their turn ended (cleared by mock.reset). */
@@ -732,7 +743,7 @@ let notReady = new Map();
 // Computer use (computer.*, BOUNDARY rule 52): what Hermes' `computer-use permissions status --json` answers (kept as the
 // bridge keeps it), each bot's computer_use switch, the next failing run, and how long a run takes.
 let computerState, computerBots, computerNext, computerMs, computerBusy;
-// A bot's backup models (fallback.*, BOUNDARY rule 57): bot -> { chain, editable, fail } in memory; `fail` is the line
+// A bot's backup models (fallback.*, BOUNDARY rule 71): bot -> { chain, editable, fail } in memory; `fail` is the line
 // Hermes refuses the next set with. mock.fallback seeds or changes one.
 let fallbacks;
 // Voice (voice.*, BOUNDARY rule 54): what voice.info answers, the next transcript, the next failure, and the delay.
@@ -862,6 +873,9 @@ let skillsLater = { add: [], after: 0 };
 // percentages from omher's own record of what it reported (12 % / 6 %), with an omher login at 81 % and one with no
 // record yet. "claudeNone": Claude Code on PATH with no record yet. Switch with mock.usage {fixture}.
 let usageFixture = "default";
+// TERMINALS folder headers' git state (rule 62): folder -> { stamp, state }. A folder not named here is not in a
+// repository. Set with mock.git {folders}; its stamp moves on each set so the page reads it again.
+let gitFolders = {};
 const USAGE = {
   default: () => [
     { id: "codex", plan: "pro", state: "near", source_mtime: now() - 120,
@@ -955,6 +969,7 @@ function acctFind(p) {
 function reset() {
   goneTrees.clear();
   usageFixture = "default";
+  gitFolders = {};
   skillsLater = { add: [], after: 0 };
   providerFixture = "default";
   codexRuntime = new Set();
@@ -988,6 +1003,7 @@ function reset() {
   prStates = new Map();
   threadsShown = new Set();
   answers = {};
+  botDeliveries = new Map();
   folders = new Map(); // folder chat id -> { bot, cwd, open }; a thread also has thread, title, started, archived
   runs = runsSeed();
   cliRuns = cliSeed();
@@ -1264,7 +1280,7 @@ function computerSwitch(b) {
   if (state === "disabled") return { state: "off", why: "disabled" };
   return { state, why: state === "unknown" ? "unread" : "" };
 }
-// rule 57: the bridge's FALLBACK_VALUE and FALLBACK_MAX, and its refusal for a bot on another computer
+// rule 71: the bridge's FALLBACK_VALUE and FALLBACK_MAX, and its refusal for a bot on another computer
 const FALLBACK_VALUE = /^[A-Za-z0-9](?:[A-Za-z0-9._:/@-]{0,126}[A-Za-z0-9])?$/;
 // and its FALLBACK_WORDS / FALLBACK_NOT_TEXT: a value some YAML loader reads as a bool, a null, a number or a date
 const FALLBACK_WORDS = new Set(["y", "n", "yes", "no", "on", "off", "true", "false", "null"]);
@@ -1276,7 +1292,7 @@ const FALLBACK_MAX = 4;
 // table, so the picker's alias handling has something to meet
 const PROVIDER_ALIAS = { openai: "openrouter" };
 const providerId = (slug) => PROVIDER_ALIAS[String(slug).trim().toLowerCase()] ?? String(slug).trim().toLowerCase();
-// models.options: each provider with its id, as the bridge adds it for the backup picker (rule 57)
+// models.options: each provider with its id, as the bridge adds it for the backup picker (rule 71)
 const withIds = (providers) => providers.map((pr) => ({ ...pr, id: providerId(pr.slug) }));
 const fallbackOf = (b) => fallbacks.get(b.name) ?? { chain: [], editable: true, fail: "" };
 const fallbackRead = (b) => {
@@ -1450,6 +1466,8 @@ const NS_SESSIONS = {
       { type: "status", code: "api_error", text: "Overloaded", status: 529, retry: 3, retries: 10, ts: now() - 190 },
       { type: "status", code: "compacted", ts: now() - 180 },
       { type: "assistant", text: "Both pages use the tokens now." },
+      // the turn ended with a command it started with run_in_background still out (bridge `_claude_items`)
+      { type: "status", code: "background", n: 1, ts: now() - 170 },
     ],
   }),
 };
@@ -2209,6 +2227,11 @@ const OPS = {
     return { ...current(b.name), reasoning_levels: routeLevels(b.name, models[b.name]) };
   },
   "usage.read": () => ({ providers: USAGE[usageFixture]() }),
+  "term.git_stamps": (p) => {
+    if (!Array.isArray(p.folders) || p.folders.length > 32) throw new OpError("bad_request", "folders");
+    return { stamps: Object.fromEntries(p.folders.map((f) => [f, gitFolders[f]?.stamp ?? null])) };
+  },
+  "term.git_status": (p) => ({ state: gitFolders[needStr(p, "folder")]?.state ?? null }),
   "accounts.list": () => accountsList(),
   "accounts.add": (p) => {
     if (!ACCT_CLIS.includes(p.cli)) throw new OpError("bad_request", "unknown cli");
@@ -2274,6 +2297,13 @@ const OPS = {
   },
   "mock.skills": (p) => {
     skillsLater = { add: Array.isArray(p.add) ? p.add : [], after: Number(p.after) || 0 };
+    return {};
+  },
+  "mock.git": (p) => {
+    // `folders`: folder -> its state (null: a read that fails); `drop`: folders no longer in a repository
+    let n = 0;
+    for (const [f, state] of Object.entries(p.folders ?? {})) gitFolders[f] = { stamp: `s${Date.now()}-${n++}`, state };
+    for (const f of p.drop ?? []) delete gitFolders[f];
     return {};
   },
   "mock.usage": (p) => {
@@ -2753,6 +2783,100 @@ const OPS = {
       history[b.name].push({ id: nextId("w"), role: "assistant", text: `${name}: match ${i + 1}\nA post matched.`, ts: at + i / 1000, watch: { name, ts: at + i / 1000 } });
     return { count: n };
   },
+  // rule 59: one bot messages another by itself (message_agent), as the bridge shows it
+  "mock.botAsk": (p) => {
+    const from = needBot(p).name;
+    const to = needStr(p, "to");
+    if (!bots[to]) throw new OpError("unknown_bot", `no bot named ${to}`);
+    const message = needStr(p, "message");
+    const expecting = typeof p.expecting === "string" ? p.expecting : "";
+    const refused = typeof p.refused === "string" ? p.refused : "";
+    const delivery = [...Array(64)].map(() => "0123456789abcdef"[Math.floor(Math.random() * 16)]).join("");
+    const tool_id = nextId("toolu");
+    const ask = { target: to, target_bot: to, message, expects_reply: true, ...(expecting ? { expecting } : {}) };
+    // what the bridge's delivery_ack makes of Hermes' result
+    const sent = refused ? { status: "failed", reason: refused } : { id: delivery, status: "queued", ...(p.noWake ? { wake: false } : {}) };
+    const { id: _id, ...ackRow } = sent;
+    const card = { id: `botask-${tool_id}`, role: "assistant", text: "", ts: now(), kind: "bot_ask", bot_ask: { ...ask, ...(refused ? {} : { delivery_id: delivery }), ...ackRow } };
+    history[from].push(card);
+    if (!refused) botDeliveries.set(delivery, { from, to, message, expecting, card });
+    turns[from] = { timers: [], text: message };
+    bots[from].running = true;
+    ev(from, "bot.status", { status: bots[from].status, running: true });
+    ev(from, "turn.start");
+    schedule(from, [
+      [200, () => ev(from, "tool.start", { tool_id, name: "message_agent", detail: to, bot_ask: ask })],
+      [450, () => {
+        ev(from, "tool.end", { tool_id, name: "message_agent", ok: true, ms: 250 });
+        ev(from, "bot.sent", { tool_id, ...sent });
+      }],
+      [650, () => say(from, refused ? `I could not reach ${bots[to].display_name}.` : `I sent ${bots[to].display_name} the message. Their answer will come here.`)],
+      [750, () => endTurn(from, "done")],
+    ]);
+    return { delivery_id: delivery };
+  },
+  "mock.botDeliver": (p) => {
+    const d = botDeliveries.get(needStr(p, "delivery_id"));
+    if (!d) throw new OpError("not_found", "no such delivery");
+    const fromBot = bots[d.from];
+    const incoming = { delivery_id: p.delivery_id, from_name: fromBot.display_name, from_handle: d.from === "default" ? "hermes" : d.from, from_bot: d.from,
+      text: d.message, expects_reply: true, ...(d.expecting ? { expecting: d.expecting } : {}) };
+    history[d.to].push({ id: `botin-${p.delivery_id}`, role: "assistant", text: "", ts: now(), kind: "bot_in", bot_in: incoming });
+    ev(d.to, "bot.incoming", incoming);
+    turns[d.to] = { timers: [], text: d.message };
+    bots[d.to].running = true;
+    ev(d.to, "bot.status", { status: bots[d.to].status, running: true });
+    ev(d.to, "turn.start");
+    return {};
+  },
+  "mock.botAnswer": (p) => {
+    const id = needStr(p, "delivery_id");
+    const d = botDeliveries.get(id);
+    if (!d) throw new OpError("not_found", "no such delivery");
+    const status = typeof p.status === "string" ? p.status : "settled";
+    const reply = typeof p.reply === "string" ? p.reply : "";
+    const reason = typeof p.reason === "string" ? p.reason : "";
+    // the wake comes after the sender's own turn (Hermes runs one turn of a chat at a time)
+    if (turns[d.from]) endTurn(d.from, "done");
+    if (turns[d.to]) {
+      if (reply && status === "settled") say(d.to, reply);
+      endTurn(d.to, "done");
+    }
+    Object.assign(d.card.bot_ask, { status, final: true, ...(reply ? { reply } : {}), ...(reason ? { reason } : {}) });
+    history[d.from].push({ id: `botreply-${id}`, role: "assistant", text: "", ts: now(), kind: "bot_reply", bot_reply: { delivery_id: id, status, target: d.to, target_bot: d.to } });
+    ev(d.from, "bot.reply", { delivery_id: id, status, ...(reply ? { reply } : {}), ...(reason ? { reason } : {}) });
+    turns[d.from] = { timers: [], text: "" };
+    bots[d.from].running = true;
+    ev(d.from, "bot.status", { status: bots[d.from].status, running: true });
+    ev(d.from, "turn.start");
+    const name = bots[d.to].display_name;
+    schedule(d.from, [
+      [300, () => say(d.from, status === "settled" ? `${name} answered: ${reply || "(no reply)"}` : `${name} did not answer.`)],
+      [400, () => endTurn(d.from, "done")],
+    ]);
+    return {};
+  },
+  "mock.processDone": (p) => {
+    const b = needBot(p).name;
+    const state = typeof p.state === "string" ? p.state : "ok";
+    const many = typeof p.count === "number" && p.count > 1;
+    const done = many
+      ? { state, count: p.count, failed: typeof p.failed === "number" ? p.failed : 0 }
+      : { state, ...(typeof p.exit === "number" ? { exit: p.exit } : state === "ok" ? { exit: 0 } : {}) };
+    // the bridge gives the live line the id the chat read back has (a digest of Hermes' identity of the completion)
+    const id = nextId("procdone");
+    history[b].push({ id, role: "assistant", text: "", ts: now(), kind: "process_done", process_done: done });
+    ev(b, "process.done", { id, ...done });
+    turns[b] = { timers: [], text: "" };
+    bots[b].running = true;
+    ev(b, "bot.status", { status: bots[b].status, running: true });
+    ev(b, "turn.start");
+    schedule(b, [
+      [300, () => say(b, state === "ok" ? "The build finished." : "The build did not finish.")],
+      [400, () => endTurn(b, "done")],
+    ]);
+    return {};
+  },
   "mock.ask": (p) => {
     const b = needBot(p);
     const kind = p.kind ?? "approval";
@@ -2876,6 +3000,8 @@ function startTurn(bot, text, folder) {
   if (text.startsWith("/delegate")) return scriptDelegate(bot);
   if (text.startsWith("/browser")) return scriptBrowser(bot);
   if (text.startsWith("/diff")) return scriptDiff(bot);
+  if (text.startsWith("/failmany")) return scriptFailMany(bot);
+  if (text.startsWith("/fail")) return scriptFail(bot);
   if (peerAsk(text)) return scriptPeer(bot, text);
   scriptNormal(bot, text);
 }
@@ -3075,6 +3201,43 @@ function scriptDiff(bot) {
     [220, () => say(bot, "Fixed sub and added mul.")],
     [300, () => endTurn(bot, "done")],
   ]);
+}
+
+// `/fail`: a command that fails, and the end the bridge sends for it (rule 57): the masked, clipped end of Hermes'
+// result as `error`, with colour codes, more lines than a closed step shows, and a cut mark; then a read that worked
+// (no error on its end) and a failed step whose result had no text (no `error`).
+function scriptFail(bot) {
+  const out = [
+    "\x1b[1mvite v7.1.0\x1b[22m building for production...",
+    "transforming (42) src/main.tsx",
+    "\x1b[31merror\x1b[39m TS2322: Type 'string' is not assignable to type 'number'.",
+    "  src/calc.ts:12:5",
+    "\x1b[38;5;208mwarning\x1b[0m 1 chunk is larger than 500 kB",
+    "  VITE_MODE was read from .env",
+    "\x1b[2K\x1b[1;31mBuild failed in 1.2s\x1b[0m",
+  ].join("\n");
+  schedule(bot, [
+    [80, () => ev(bot, "tool.start", { tool_id: "fl1", name: "terminal", detail: "pnpm build" })],
+    [200, () => ev(bot, "tool.end", { tool_id: "fl1", name: "terminal", ok: false, ms: 2140, error: out, error_cut: true })],
+    [240, () => ev(bot, "tool.start", { tool_id: "fl2", name: "read_file", detail: "src/calc.ts" })],
+    [280, () => ev(bot, "tool.end", { tool_id: "fl2", name: "read_file", ok: true, ms: 40 })],
+    [320, () => ev(bot, "tool.start", { tool_id: "fl3", name: "terminal", detail: "pnpm lint" })],
+    [360, () => ev(bot, "tool.end", { tool_id: "fl3", name: "terminal", ok: false, ms: 40 })],
+    [420, () => say(bot, "The build fails on a type error in src/calc.ts.")],
+    [500, () => endTurn(bot, "done")],
+  ]);
+}
+
+// `/failmany`: 22 failed steps, each with its own error: the page keeps the text of the newest 20 only (ERRORS_KEPT)
+function scriptFailMany(bot) {
+  const steps = [];
+  for (let i = 0; i < 22; i++) {
+    steps.push([60 + i * 20, () => ev(bot, "tool.start", { tool_id: `fm${i}`, name: "terminal", detail: `make part${i}` })]);
+    steps.push([70 + i * 20, () => ev(bot, "tool.end", { tool_id: `fm${i}`, name: "terminal", ok: false, ms: 5, error: `part${i} failed` })]);
+  }
+  steps.push([600, () => say(bot, "Every part failed.")]);
+  steps.push([640, () => endTurn(bot, "done")]);
+  schedule(bot, steps);
 }
 
 function scriptDelegate(bot) {

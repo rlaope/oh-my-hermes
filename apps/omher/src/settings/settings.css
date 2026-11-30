@@ -155,6 +155,24 @@
 .st-dot.starting {
   background: var(--w4);
 }
+/* Settings › General › Updates: the last check's answer (or the update's state), then Check for updates. */
+.st-upd {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 10px;
+  min-width: 0;
+}
+.st-upd-note {
+  min-width: 0;
+  font-size: 12px;
+  color: var(--muted);
+  overflow-wrap: anywhere;
+  text-align: right;
+}
+.st-upd-note.err {
+  color: var(--danger);
+}
 .st-btn {
   height: 26px;
   padding: 0 10px;
@@ -205,6 +223,68 @@
 .st-nav-i svg {
   width: 13px;
   height: 13px;
+}
+
+/* the Settings search: the field tops the list; while it holds a query its results replace the list, each with the
+   page it is on beneath */
+.st-nav .st-q {
+  width: 100%;
+  flex: none;
+  margin-bottom: 10px;
+}
+.st-res {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.st-nav .st-res button {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 1px;
+}
+.st-nav .st-res button[aria-selected="true"] {
+  color: var(--ink);
+  background: var(--raise2);
+}
+.st-nav .st-res button:focus-visible {
+  outline: 1px solid var(--line-strong);
+  outline-offset: -1px;
+}
+.st-res-t,
+.st-res-w {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-res-w {
+  font-size: 10.5px;
+  color: var(--quiet);
+}
+.st-res-none {
+  padding: 5px 8px;
+  font-size: 12px;
+  color: var(--quiet);
+}
+/* the row a search result opened, lit for a moment */
+[data-search-hit] {
+  border-radius: var(--r-sm);
+  animation: st-hit 1.6s ease-out;
+}
+@keyframes st-hit {
+  0%,
+  35% {
+    background: color-mix(in srgb, var(--a2) 16%, transparent);
+  }
+  100% {
+    background: transparent;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  [data-search-hit] {
+    animation: none;
+    background: color-mix(in srgb, var(--a2) 16%, transparent);
+  }
 }
 .st-dot.working {
   background: var(--g-accent);
@@ -1300,7 +1380,72 @@ a.bp-row:hover {
 [data-theme="light"] .st-page .mseg {
   background: var(--raise2);
 }
-/* A bot's backup models under its main model (settings/BackupModel.tsx, BOUNDARY rule 57). */
+
+/* Report a problem (ReportDialog.tsx): the update confirm's card, wider, with a checkbox per line and the exact text
+   (two classes: ahead of `.upd-dlg`'s own width whichever stylesheet loads last) */
+.upd-dlg.rep-dlg {
+  width: min(560px, calc(100vw - 48px));
+  max-height: calc(100vh - 48px);
+  display: flex;
+  flex-direction: column;
+}
+.rep-lines {
+  margin: 4px 0 10px;
+  padding: 0;
+  list-style: none;
+}
+.rep-lines label {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  padding: 3px 0;
+}
+.rep-lines .rep-k {
+  flex: none;
+  color: var(--ink);
+}
+.rep-lines .rep-v {
+  flex: 1 1 0;
+  min-width: 0;
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 11.5px;
+  overflow-wrap: anywhere;
+}
+.rep-text-k {
+  margin-bottom: 4px;
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.rep-text {
+  flex: 1 1 auto;
+  min-height: 72px;
+  max-height: 220px;
+  margin: 0;
+  padding: 8px 10px;
+  overflow: auto;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  color: var(--body);
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.st-trace {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+/* the trace's note sits on its own line under the checkbox's label */
+.rep-lines .rep-note {
+  flex-basis: 100%;
+  padding-left: 21px;
+  font-family: inherit;
+  font-size: 11px;
+}
+/* A bot's backup models under its main model (settings/BackupModel.tsx, BOUNDARY rule 71). */
 .bk-list {
   list-style: none;
   margin: 0;
