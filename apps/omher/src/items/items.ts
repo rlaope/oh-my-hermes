@@ -139,13 +139,13 @@ export function waitingLine(t: Pick<KanbanTask, "status" | "waiting">, bot: stri
   return null;
 }
 
-/** Whether a Hermes version is one omher reads Kanban from (0.23.5+; an unknown version is let through). */
+/** Whether a Hermes version is one omher reads Kanban from (0.21.4+, the commands omher runs are unchanged since; an unknown version is let through). */
 export function kanbanVersionOk(version: string | undefined | null): boolean {
   const m = /^(\d+)\.(\d+)\.(\d+)/.exec(version ?? "");
   if (!m) return true;
   const v = [Number(m[1]), Number(m[2]), Number(m[3])];
   if (v.every((n) => n === 0)) return true;
-  for (const [i, want] of [0, 23, 5].entries()) if (v[i] !== want) return v[i] > want;
+  for (const [i, want] of [0, 21, 4].entries()) if (v[i] !== want) return v[i] > want;
   return true;
 }
 

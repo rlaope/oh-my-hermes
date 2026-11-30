@@ -287,7 +287,8 @@ All notable changes will be documented here.
   and its activity with times. A comment box sends your comment to the task, and a blocked task has Unblock; each is
   one Hermes command on your click (`hermes kanban comment` / `unblock`), the comment passed as one argument. omher
   reads the board only through `hermes kanban list|show --json` and never opens Hermes' board file. Needs Hermes
-  0.23.5; an older Hermes shows a note and nothing is run. A running task whose bot has every subscription of its
+  0.21.4: the reads were checked against Hermes 0.23.5's output, and the four commands and their output are unchanged
+  since 0.21.4; an older Hermes shows a note and nothing is run. A running task whose bot has every subscription of its
   provider at its limit says so, from Settings › Accounts' pool read ("waiting on usage limit · back at 18:00").
   (`docs/OMHER-BOUNDARY.md` rule 73; `apps/omher/src/items/`,
   `apps/omher/bridge/omher_bridge.py`)

@@ -2793,7 +2793,7 @@ export const en = {
   "items.st.review": "In review",
   "items.st.done": "Done",
   "items.st.archived": "Canceled",
-  "items.needsHermes": "Items need Hermes 0.23.5 or newer. Update Hermes to see this bot's Kanban tasks.",
+  "items.needsHermes": "Items need Hermes 0.21.4 or newer. Update Hermes to see this bot's Kanban tasks.",
   "items.from": "From the bot's Hermes Kanban board",
   "items.noBot": "No bot on this computer to read items from.",
   "items.none": "{bot} has no Kanban items yet.",

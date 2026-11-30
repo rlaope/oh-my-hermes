@@ -3542,7 +3542,7 @@ KANBAN_TASK_ID = re.compile(r"t_[0-9a-f]{8}")   # Hermes' `_new_task_id`: "t_" +
 KANBAN_TIMEOUT = 10.0                            # seconds one `hermes kanban` run may take
 KANBAN_OUTPUT_MAX = 1 << 20                      # bytes of its output read; more is refused
 KANBAN_COMMENT_MAX = 4000                        # characters of one comment the person types
-KANBAN_MIN_VERSION = (0, 23, 5)                  # the Hermes these reads were checked against
+KANBAN_MIN_VERSION = (0, 21, 4)                  # reads checked against 0.23.5; the commands are unchanged since 0.21.4
 KANBAN_WAIT_SHOWS = 6                            # blocked or scheduled tasks whose waiting line a list reads
 KANBAN_STATUSES = frozenset({"triage", "todo", "scheduled", "ready", "running", "blocked", "review", "done", "archived"})
 KANBAN_TEXT = 4000                               # characters of a body, result or comment passed on
@@ -3609,7 +3609,7 @@ def run_hermes_kanban(argv: list[str], home: Path, timeout: float = KANBAN_TIMEO
 
 
 def kanban_version_ok(version) -> bool:
-    """Hermes 0.23.5 or newer; an unknown version (no stamp, `0.0.0`) is let through and Hermes answers for itself."""
+    """Hermes 0.21.4 or newer; an unknown version (no stamp, `0.0.0`) is let through and Hermes answers for itself."""
     m = re.match(r"(\d+)\.(\d+)\.(\d+)", str(version or ""))
     if not m:
         return True
@@ -12403,7 +12403,7 @@ class Bridge:
             import hermes_cli
             version = str(hermes_cli.__version__)
         if not kanban_version_ok(version):
-            raise BridgeError("old_hermes", f"Hermes {version} is older than 0.23.5, the Hermes omher reads Kanban from")
+            raise BridgeError("old_hermes", f"Hermes {version} is older than 0.21.4, the first Hermes omher reads Kanban from")
         hermes = hermes_path()
         if not hermes:
             raise BridgeError("no_hermes", "Hermes is not on this computer.")

@@ -1586,7 +1586,7 @@ class DocPins(unittest.TestCase):
         # bot get no Add, Reset or Remove).
         # 73: rule 73 (a bot's Hermes Kanban items: `hermes -p <bot> kanban list|show --json` read, the person's own
         # `kanban comment --author user <id> -- <text>` and `kanban unblock <id>`, one fixed argv each through
-        # run_hermes_kanban; Hermes 0.23.5 or newer; never kanban.db; a peer bot refused).
+        # run_hermes_kanban; Hermes 0.21.4 or newer; never kanban.db; a peer bot refused).
         self.assertTrue(6 <= len(rules) <= 73, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
@@ -6424,7 +6424,8 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         "`t_` and 8 lowercase hex digits (`^t_[0-9a-f]{8}$`, Hermes' `_new_task_id`)",
         "1 to 4000 characters, passed as one argument after `--`, so neither Hermes' early `-p` scan nor its parser"
         " reads any of it as an option.",
-        "Hermes older than 0.23.5 (the page's `hello`, and the bridge's own import of it) runs none of them:",
+        "Hermes older than 0.21.4 (the page's `hello`, and the bridge's own import of it) runs none of them:",
+        "the four commands and their `--json` output are unchanged since 0.21.4.",
         "never a workspace path, a claim lock, a worker id or a run's other metadata.",
         "omher asks no one about its state, which reads as unknown.",
         "(rule 31: the four ops are refused for it)",
@@ -6464,7 +6465,7 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         self.assertIn("KANBAN_COMMENT_MAX = 4000", self.src)
         self.assertIn("KANBAN_TIMEOUT = 10.0", self.src)
         self.assertIn("KANBAN_OUTPUT_MAX = 1 << 20", self.src)
-        self.assertIn("KANBAN_MIN_VERSION = (0, 23, 5)", self.src)
+        self.assertIn("KANBAN_MIN_VERSION = (0, 21, 4)", self.src)
         # the only list naming `kanban` is kanban_argv's; only _kanban_run builds one, and only it runs the runner
         lists = {n for n, f in self.fns.items() for lst in ast.walk(f) if isinstance(lst, ast.List)
                  and any(isinstance(c, ast.Constant) and c.value == "kanban" for c in lst.elts)}

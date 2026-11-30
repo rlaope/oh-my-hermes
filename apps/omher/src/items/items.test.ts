@@ -59,10 +59,12 @@ describe("Kanban items", () => {
     expect(waitingLine(task({ status: "todo", waiting: "x" }), "kami", pool)).toBeNull();
   });
 
-  it("needs Hermes 0.23.5; an unknown version is let through", () => {
-    expect(kanbanVersionOk("0.23.3")).toBe(false);
-    expect(kanbanVersionOk("0.23.4")).toBe(false);
-    expect(kanbanVersionOk("0.22.9")).toBe(false);
+  it("needs Hermes 0.21.4; an unknown version is let through", () => {
+    expect(kanbanVersionOk("0.21.3")).toBe(false);
+    expect(kanbanVersionOk("0.20.9")).toBe(false);
+    expect(kanbanVersionOk("0.21.4")).toBe(true);
+    expect(kanbanVersionOk("0.22.9")).toBe(true);
+    expect(kanbanVersionOk("0.23.3")).toBe(true);
     expect(kanbanVersionOk("0.23.5")).toBe(true);
     expect(kanbanVersionOk("0.24.0")).toBe(true);
     expect(kanbanVersionOk("1.0.0")).toBe(true);

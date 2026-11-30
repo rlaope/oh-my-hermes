@@ -19,7 +19,7 @@ import { notePool } from "../settings/accounts/poolWait";
 import { COMMENT_MAX, doneMeans, GROUP_KEY, grouped, kanbanVersionOk, markOf, prLabel, STATUS_KEY, waitingLine, type KanbanDetail, type KanbanStatus, type KanbanTask } from "./items";
 import "./items.css";
 
-/** The bridge refused because its Hermes is older than 0.23.5 (it ran nothing). */
+/** The bridge refused because its Hermes is older than 0.21.4 (it ran nothing). */
 const isOld = (e: unknown) => !!e && typeof e === "object" && (e as { code?: unknown }).code === "old_hermes";
 const errText = (e: unknown) => (e && typeof e === "object" && "message" in e ? String((e as { message: unknown }).message) : String(e));
 

@@ -2789,7 +2789,7 @@ export const ko: Record<Key, string> = {
   "items.st.review": "검토 중",
   "items.st.done": "완료",
   "items.st.archived": "취소됨",
-  "items.needsHermes": "항목을 보려면 Hermes 0.23.5 이상이 필요해요. Hermes를 업데이트하면 이 봇의 Kanban 작업이 보여요.",
+  "items.needsHermes": "항목을 보려면 Hermes 0.21.4 이상이 필요해요. Hermes를 업데이트하면 이 봇의 Kanban 작업이 보여요.",
   "items.from": "봇의 Hermes Kanban 보드에서 가져와요",
   "items.noBot": "항목을 읽을 이 컴퓨터의 봇이 없어요.",
   "items.none": "{bot} 봇에는 아직 Kanban 항목이 없어요.",

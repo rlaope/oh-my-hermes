@@ -68,7 +68,7 @@ class Argv(unittest.TestCase):
 
 class Version(unittest.TestCase):
     def test_gate(self):
-        for v, ok in (("0.23.3", False), ("0.23.4", False), ("0.22.9", False), ("0.23.5", True), ("0.24.0", True),
+        for v, ok in (("0.21.3", False), ("0.20.9", False), ("0.21.4", True), ("0.22.9", True), ("0.23.3", True), ("0.23.5", True), ("0.24.0", True),
                       ("1.0.0", True), ("0.0.0", True), ("", True), (None, True), ("mock", True)):
             self.assertEqual(ob.kanban_version_ok(v), ok, v)
 

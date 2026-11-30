@@ -2789,7 +2789,7 @@ export const zh: Record<Key, string> = {
   "items.st.review": "审核中",
   "items.st.done": "已完成",
   "items.st.archived": "已取消",
-  "items.needsHermes": "查看事项需要 Hermes 0.23.5 或更新版本。更新 Hermes 后即可看到此机器人的 Kanban 任务。",
+  "items.needsHermes": "查看事项需要 Hermes 0.21.4 或更新版本。更新 Hermes 后即可看到此机器人的 Kanban 任务。",
   "items.from": "来自机器人的 Hermes Kanban 看板",
   "items.noBot": "本机没有可读取事项的机器人。",
   "items.none": "{bot} 还没有 Kanban 事项。",

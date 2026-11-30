@@ -91,7 +91,7 @@
 // Kanban items (BOUNDARY rule 73): kanban.list / kanban.show answer the shapes the bridge makes of Hermes v0.23.5's
 // `kanban list|show --json` (bridge/tests/fixtures/kanban-v0235, through kanban_task / kanban_show), for `kami`; the
 // task id is checked as the bridge checks it; kanban.comment appends a comment and kanban.unblock turns a blocked task
-// ready. mock.kanban {hermes?: version} answers `old_hermes` for a version before 0.23.5.
+// ready. mock.kanban {hermes?: version} answers `old_hermes` for a version before 0.21.4.
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -1040,7 +1040,7 @@ function kanbanReset() {
 const kanbanRow = ({ parents: _p, children: _c, summary: _s, comments: _cm, events: _e, ...row }) => row;
 function kanbanCheck(p, needTask = true) {
   const [a, b, c] = kanbanHermes.split(".").map(Number);
-  if (a === 0 && (b < 23 || (b === 23 && c < 5))) throw new OpError("old_hermes", `Hermes ${kanbanHermes} is older than 0.23.5, the Hermes omher reads Kanban from`);
+  if (a === 0 && (b < 21 || (b === 21 && c < 4))) throw new OpError("old_hermes", `Hermes ${kanbanHermes} is older than 0.21.4, the first Hermes omher reads Kanban from`);
   if (typeof p.bot !== "string" || !bots[p.bot]) throw new OpError("unknown_bot", `no bot named ${p.bot}`);
   if (!needTask) return null;
   if (typeof p.task !== "string" || !KANBAN_ID.test(p.task)) throw new OpError("bad_request", `not a Hermes Kanban task id: '${p.task}'`);

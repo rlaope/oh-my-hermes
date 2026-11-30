@@ -1,6 +1,6 @@
 // Tasks › Items (BOUNDARY rule 73): a bot's Hermes Kanban tasks, grouped by status, each opening its item page (Done
 // means, links, activity), a comment that sends one `kanban.comment`, and Unblock on a blocked task (one
-// `kanban.unblock`). Hermes older than 0.23.5 shows "Needs Hermes 0.23.5" and asks nothing.
+// `kanban.unblock`). Hermes older than 0.21.4 shows "Needs Hermes 0.21.4" and asks nothing.
 // Shots (the list, an item): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -114,10 +114,10 @@ test("Unblock on a blocked item sends one kanban.unblock and the item moves out 
   expect(sent.map((c) => c.params)).toEqual([{ bot: "kami", task: "t_97b871c5" }]);
 });
 
-test("Hermes older than 0.23.5: the view says so and lists nothing", async ({ page }) => {
-  await mock("mock.kanban", { hermes: "0.23.3" });
+test("Hermes older than 0.21.4: the view says so and lists nothing", async ({ page }) => {
+  await mock("mock.kanban", { hermes: "0.21.3" });
   await openItems(page);
-  await expect(page.getByTestId("items-old")).toContainText("Hermes 0.23.5");
+  await expect(page.getByTestId("items-old")).toContainText("Hermes 0.21.4");
   await expect(page.getByTestId("items-list")).toHaveCount(0);
   // the one list the page asked was refused by the bridge before Hermes ran; nothing else is asked
   expect((await kanbanCalls()).map((c) => c.op)).toEqual(["kanban.list"]);
