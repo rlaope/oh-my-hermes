@@ -122,6 +122,7 @@ test("text size changes messages and the composer; every choice survives a reloa
     palette: "forest",
     bubbles: "open",
     text: "large",
+    blobs: true,
   });
   await page.evaluate(() => sessionStorage.setItem("kept", "1"));
   await page.reload();
