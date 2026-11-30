@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: images and files go into a bot's thread.** Pasting an image (or using + or a drop) in a thread did
+  nothing: the thread's composer took no files, and the bridge staged every file in the bot's main chat. A thread now
+  takes them as the main chat does; each is attached in that thread's own Hermes session and is good only for that
+  thread's next message, so it can never land in another chat. A failed attach still sends nothing. On a server
+  (remote-only mode) a thread offers no file, as the main chat does. (`apps/omher/bridge/omher_bridge.py`,
+  `src/state/store.ts`, `src/threads/ThreadChat.tsx`)
+
 - **PR delivery gate: a bare `*` is no longer the grant store, unless it can still reach it.** The gate that keeps a
   bot from turning the PR delivery grant on or off read any glob part `pr_delivery` matched as the store, a bare `*`
   included, so `mysql -e "select count(*) ..."` and `ls *` were refused with "Only the person turns the PR delivery

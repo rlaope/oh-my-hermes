@@ -2597,6 +2597,9 @@ export interface Actions {
   openThread(bot: string, thread: string | null): Promise<void>;
   /** Send in a thread; the first message names it. */
   threadSend(bot: string, thread: string, text: string): Promise<void>;
+  /** Send in a thread with files (paste, +, drop): each is attached in that thread (`chat.attach` with its session),
+   *  then sent; rejects, sending nothing, if any attach fails. */
+  threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[]): Promise<void>;
   threadInterrupt(bot: string, thread: string): Promise<void>;
   /** Stop the thread when it runs, then archive it in Hermes (hidden, kept, restorable). Rejects on refusal. */
   removeThread(bot: string, thread: string): Promise<void>;
@@ -2749,7 +2752,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (p.files?.length) {
           if (remoteOnly()) throw new Error(tr("remote.noFiles"));
           const results: AttachResult[] = [];
-          for (const f of p.files) results.push(await bridge.request("chat.attach", { bot: to.bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
+          for (const f of p.files) results.push(await bridge.request("chat.attach", { ...to, kind: f.attach, name: f.name, data_base64: await f.read() }));
           attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
           wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
         }
@@ -2770,6 +2773,56 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     } finally {
       flushing.delete(bot);
       flushQueues();
+    }
+  };
+  /** Files and text to one chat: `key` is the chat on the page (its rows, steer queue and Reply there chip), `to`
+   *  where the bridge sends it (the main chat, or a thread's session). Each file is attached in that same chat
+   *  (`chat.attach`), then the text goes; if any attach fails, nothing is sent. */
+  const sendFiles = async (key: string, to: { bot: string; session?: string }, text: string, files: OutFile[]) => {
+    // a file of this computer never goes to a bot on the server (rule 47); the composer offers none there either
+    if (remoteOnly()) throw new Error(tr("remote.noFiles"));
+    const skills = skillNames.get(to.bot) ?? [];
+    const chip = state.replyTo[key] ?? null;
+    const reply = chip ? { source: chip.source, label: chip.place } : undefined;
+    if (mustHold(state, key)) {
+      // held with its files: they are attached when it goes out (an attach stages for the very next send)
+      const id = `local-${++localSeq}`;
+      const t = text.trim();
+      const wire = toWire(t, skills);
+      const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+      holdIfBusy(
+        key,
+        id,
+        { text, wire, files, ...(chip ? { reply_to: chip.session_id } : {}) },
+        { type: "local.user", bot: key, id, text: t, now: now(), reply, files: shown, sent: wire, skills: tokenNames(t, to.bot) },
+      );
+      if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
+      return;
+    }
+    const results: AttachResult[] = [];
+    for (const f of files) {
+      try {
+        results.push(await bridge.request("chat.attach", { ...to, kind: f.attach, name: f.name, data_base64: await f.read() }));
+      } catch (e) {
+        throw new Error(tr("att.failed", { name: f.name, error: errText(e) }));
+      }
+    }
+    const attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
+    const sent = toWire(promptText(text, results), skills);
+    const id = `local-${++localSeq}`;
+    const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
+    dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent, skills: tokenNames(text.trim(), to.bot) });
+    if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
+    try {
+      const r = await bridge.request("chat.send", {
+        ...to,
+        text: sent,
+        ...(chip ? { reply_to: chip.session_id } : {}),
+        ...(attachment_ids.length ? { attachment_ids } : {}),
+      });
+      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused });
+    } catch (e) {
+      dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
     }
   };
   /** A send Hermes ran no turn for (a command it answered at once) must not hold the queue forever. */
@@ -3415,50 +3468,15 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const bot = state.selectedBot;
       if (!bot) return;
       if (!files.length) return actions.send(text);
-      // a file of this computer never goes to a bot on the server (rule 47); the composer offers none there either
-      if (remoteOnly()) throw new Error(tr("remote.noFiles"));
-      const chip = state.replyTo[bot] ?? null;
-      const reply = chip ? { source: chip.source, label: chip.place } : undefined;
-      if (mustHold(state, bot)) {
-        // held with its files: they are attached when it goes out (an attach stages for the very next send)
-        const id = `local-${++localSeq}`;
-        const t = text.trim();
-        const wire = toWire(t, skillNames.get(bot) ?? []);
-        const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-        holdIfBusy(
-          bot,
-          id,
-          { text, wire, files, ...(chip ? { reply_to: chip.session_id } : {}) },
-          { type: "local.user", bot, id, text: t, now: now(), reply, files: shown, sent: wire, skills: tokenNames(t, bot) },
-        );
-        if (chip) dispatch({ type: "reply.set", bot, chip: null });
-        return;
-      }
-      const results: AttachResult[] = [];
-      for (const f of files) {
-        try {
-          results.push(await bridge.request("chat.attach", { bot, kind: f.attach, name: f.name, data_base64: await f.read() }));
-        } catch (e) {
-          throw new Error(tr("att.failed", { name: f.name, error: errText(e) }));
-        }
-      }
-      const attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
-      const sent = toWire(promptText(text, results), skillNames.get(bot) ?? []);
-      const id = `local-${++localSeq}`;
-      const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-      dispatch({ type: "local.user", bot, id, text: text.trim(), now: now(), reply, files: shown, sent, skills: tokenNames(text.trim(), bot) });
-      if (chip) dispatch({ type: "reply.set", bot, chip: null });
-      try {
-        const r = await bridge.request("chat.send", {
-          bot,
-          text: sent,
-          ...(chip ? { reply_to: chip.session_id } : {}),
-          ...(attachment_ids.length ? { attachment_ids } : {}),
-        });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused });
-      } catch (e) {
-        dispatch({ type: "send.failed", bot, id, error: errText(e) });
-      }
+      return sendFiles(bot, { bot }, text, files);
+    },
+    async threadSendWithFiles(bot, thread, text, files) {
+      if (!files.length) return actions.threadSend(bot, thread, text);
+      const key = threadRoute(bot, thread);
+      const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
+      // the row reads the first words at once, as a typed first message does; Hermes' own title replaces them
+      if (row && !row.title && text.trim()) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
+      return sendFiles(key, { bot, session: thread }, text, files);
     },
     async queueSendNow(id, which) {
       const bot = botArg(which);

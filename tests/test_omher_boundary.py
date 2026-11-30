@@ -2303,12 +2303,15 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         for banned in ("togglePlugin", "installPlugin", "plugins.toggle", "plugins.install", "updatePlugin", "removePlugin"):
             self.assertNotIn(banned, logic, banned)
 
-    def test_chat_attach_takes_the_main_chat_id_and_bytes_only(self) -> None:
-        """Every Hermes attach call is made by `op_chat_attach`, with the main chat's id, and no path."""
+    def test_chat_attach_takes_a_bridge_made_chat_id_and_bytes_only(self) -> None:
+        """Every Hermes attach call is made by `op_chat_attach`, with the id `_target` gives (the main chat, or a thread
+        or folder chat the bridge created; never a client-supplied id), and no path."""
         fns = {n.name: n for n in ast.walk(self.tree) if isinstance(n, ast.AsyncFunctionDef)}
         attach = fns["op_chat_attach"]
         body = ast.unparse(attach)
-        self.assertIn("main = await self._main(conn)", body)
+        self.assertIn("main, _chat = await self._target(conn, p)", body)
+        self.assertNotIn("session_id')", body)
+        self.assertNotIn('session_id")', body)
         self.assertIn("session_id=main", body)
         self.assertNotIn("path", body)
         self.assertNotIn("open(", body)
@@ -6333,6 +6336,9 @@ class RemoteOnlyMode(unittest.TestCase):
             self.assertIn('if (remoteOnly()) throw new Error(tr("remote.noFolderChat"));', store[at - 200: at])
         self.assertEqual(store.count('if (remoteOnly()) throw new Error(tr("remote.noFiles"));'), 2)
         self.assertEqual(store.count('bridge.request("chat.attach"'), 2)
+        # a thread's composer offers no file on a server either, as the main chat's does
+        thread = (UI_SRC / "threads" / "ThreadChat.tsx").read_text(encoding="utf-8")
+        self.assertIn("onSendFiles={serverMode ? undefined :", thread)
         sessions = (UI_SRC / "sessions" / "sessions.ts").read_text(encoding="utf-8")
         self.assertIn("Promise.all([store().resumed, modeKnown()])", sessions)
         chat = (UI_SRC / "chat" / "Chat.tsx").read_text(encoding="utf-8")
