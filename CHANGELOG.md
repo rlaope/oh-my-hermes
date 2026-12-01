@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI `/dag`: step evidence is exact and attempt-scoped.** `e` in `/dag` (and `Enter`/`e` on a settled node in
+  the bottom tree) shows the evidence of that step's own attempt, reads rotated run segments, and says when the
+  ledger was pruned or a check never emitted, instead of substituting handoff prose or a live working-tree diff as
+  proof. (#3334 by @DanRioDev) (`src/tui/dag_evidence.py`, `src/tui/dag_pager.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
