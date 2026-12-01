@@ -475,8 +475,9 @@ All notable changes will be documented here.
   again. `omh_memory(action="consolidation", resolve="nothing_needed")` now closes the calling profile's due brief
   and clears its counters as a raise does, so a standing condition stays quiet until its value changes while a new
   turn interval or compaction still raises a new brief; shared surfaces and background runs are refused as for
-  capture. The brief's closing `<do>` lines offer that resolve, and the one-line report to the user is skipped when
-  the user set the reply's format or length.
+  capture. The brief's closing `<do>` line offers that resolve, and the one-line report to the user is skipped when
+  the user set the reply's format or length; each raised brief carries its own `brief_id`, so one raised again within
+  the second the last was resolved is still served in the running session.
   (`src/plugin_bundle/omh/memory_dreaming.py`, `src/plugin_bundle/omh/memory_provider.py`,
   `src/plugin_bundle/omh/tools/memory_tool.py`)
 

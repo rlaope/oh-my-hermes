@@ -221,7 +221,7 @@ class WorstCasePackTests(unittest.TestCase):
             }
 
         base = at(PACK_BUDGET_CHARS)
-        self.assertEqual(base["rows"], 2)
+        self.assertEqual(base["rows"], 3)
         rest = len(base["pack"]) - base["system"] - 1
         at_floor = rest + 1 + SYSTEM_BLOCKS_PACK_FLOOR_CHARS
         # Down to the floor only system blocks give.
@@ -307,7 +307,7 @@ class BriefTailTests(unittest.TestCase):
         self.assertLessEqual(len(text), CONSOLIDATION_RENDER_BUDGET_CHARS)
         self.assertNotIn("<demote ", text, "rows give first")
         requested = build_consolidation_handoff(reasons, trigger="compaction", messages_at_risk=10**6)["requested_of_executor"]
-        self.assertEqual(text.count("<do>"), min(len(requested), 6) + 2)
+        self.assertEqual(text.count("<do>"), min(len(requested), 6) + 1)
         self.assertIn("<do>Then tell the user in one short line", text)
         self.assertTrue(text.endswith("</memory_consolidation>"))
         self.assertLess(text.count("<reason>"), 6)

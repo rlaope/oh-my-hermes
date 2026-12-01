@@ -622,7 +622,7 @@ class UserFileHeadroomTests(_Home):
         pack = hermes_turn(provider(self.root, cwd=self.root), 1, "hello")
         section = pack[pack.index("<memory_consolidation") :]
         self.assertLessEqual(len(section), CONSOLIDATION_RENDER_BUDGET_CHARS)
-        self.assertGreaterEqual(section.count("<demote "), 1, len(section))
+        self.assertGreaterEqual(section.count("<demote "), 2, len(section))
 
     def test_the_brief_records_headroom_and_floor_per_file(self) -> None:
         write_memory(self.hermes, "MEMORY.md", entry(0))

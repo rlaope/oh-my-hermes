@@ -2547,10 +2547,10 @@ bounded line each; when Hermes memory is nearly full (a
 `headroom_below_floor` reason), move the entries the brief names into OMH with
 `omh_memory(action="demote")` and remove them from Hermes (see
 [Demotion](#hermes-memory-tiering-demotion-l1--l2)), otherwise trim or merge
-with Hermes' own memory tool. When nothing needs changing, the model closes
-the brief with `omh_memory(action="consolidation", resolve="nothing_needed")`;
-then it tells the user in one short line what it remembered or trimmed, and
-skips that line when the user set the reply's format or length. A brief is a
+with Hermes' own memory tool; then tell the user in one short line what
+changed, unless the user set the reply's format or length. When nothing needs
+changing, the model closes the brief with
+`omh_memory(action="consolidation", resolve="nothing_needed")`. A brief is a
 request, not recalled memory and not evidence of consolidation: it never moves
 the recall count or the recall line, and only the capture results and memory
 writes the model actually makes are observed.

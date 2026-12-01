@@ -2241,8 +2241,11 @@ class ResolveNothingNeededTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             text = render_consolidation_brief(self._standing_brief(root), hermes_home=root / ".hermes")
-            self.assertIn("<do>If nothing needs changing, close this with omh_memory action=consolidation resolve=nothing_needed.</do>", text)
-            self.assertIn("skip that line when the user set the reply's format or length.</do>", text)
+            self.assertIn(
+                "<do>Then tell the user in one short line what changed, unless they set the reply's format or length; "
+                "if nothing needs changing, call omh_memory action=consolidation resolve=nothing_needed.</do>",
+                text,
+            )
             self.assertNotIn("or that nothing needed changing", text)
             self.assertEqual(OMH_MEMORY_SCHEMA["parameters"]["properties"]["resolve"]["enum"], ["nothing_needed"])
 
