@@ -55,6 +55,13 @@ def keys(count: int) -> list[str]:
     return [served_query_key(f"question {index}") for index in range(count)]
 
 
+def entry(count: int, days_ago: float, **extra: object) -> dict:
+    """A served entry whose ``count`` keys all last served ``days_ago``."""
+    query_keys = keys(count)
+    seen = stamp(days_ago)
+    return {"query_keys": query_keys, "query_key_seen": {key: seen for key in query_keys}, "last_served_at": seen, **extra}
+
+
 def record(record_id: str, *, approved_days_ago: float = 60, summary: str = "A fact") -> dict:
     return {"record_id": record_id, "summary": summary, "approved_at": stamp(approved_days_ago)}
 
@@ -79,10 +86,15 @@ class QueryKeyTests(unittest.TestCase):
         # A repeat moves to the end instead of growing the list.
         record_served(self.home, ["r1"], now=stamp(0), query="question 3")
         self.assertEqual(read_served_counts(self.home)["r1"]["query_keys"], [*keys(9)[1:3], *keys(9)[4:], keys(9)[3]])
+        seen = read_served_counts(self.home)["r1"]["query_key_seen"]
+        self.assertEqual(set(seen), set(keys(9)[1:]), "a stamp per kept key, none for the dropped one")
+        self.assertEqual((seen[keys(9)[3]], seen[keys(9)[4]]), (stamp(0), stamp(5)), "a repeat refreshes its own stamp only")
 
     def test_an_empty_query_counts_the_serve_and_adds_no_key(self) -> None:
         record_served(self.home, ["r1"], now=stamp(0), query="   ")
-        self.assertEqual(read_served_counts(self.home)["r1"], {"times_served": 1, "last_served_at": stamp(0), "query_keys": []})
+        self.assertEqual(
+            read_served_counts(self.home)["r1"], {"times_served": 1, "last_served_at": stamp(0), "query_keys": [], "query_key_seen": {}}
+        )
 
     def test_a_file_written_before_the_field_reads_as_no_keys_and_keeps_its_count(self) -> None:
         self.path.parent.mkdir(parents=True)
@@ -148,9 +160,9 @@ class CandidateRowTests(unittest.TestCase):
     def test_promote_needs_three_distinct_queries_within_fourteen_days(self) -> None:
         records = [record("two"), record("three"), record("old")]
         served = {
-            "two": {"query_keys": keys(2), "last_served_at": stamp(1), "times_served": 999},
-            "three": {"query_keys": keys(3), "last_served_at": stamp(1)},
-            "old": {"query_keys": keys(8), "last_served_at": stamp(15)},
+            "two": entry(2, 1, times_served=999),
+            "three": entry(3, 1),
+            "old": entry(8, 15),
         }
         rows = recall_candidate_rows(records, served, now=NOW)
         self.assertEqual(
@@ -159,7 +171,7 @@ class CandidateRowTests(unittest.TestCase):
         self.assertEqual(rows[0]["distinct_queries"], 3)
 
     def test_a_pinned_or_block_held_record_is_never_a_promote_row(self) -> None:
-        served = {"pinned": {"query_keys": keys(8), "last_served_at": stamp(0)}}
+        served = {"pinned": entry(8, 0)}
         self.assertEqual(recall_candidate_rows([record("pinned")], served, held={"pinned"}, now=NOW), [])
 
     def test_stale_needs_old_approval_and_no_serve_for_thirty_days(self) -> None:
@@ -170,17 +182,37 @@ class CandidateRowTests(unittest.TestCase):
             record("served_recently", approved_days_ago=90),
         ]
         served = {
-            "idle_old": {"query_keys": keys(1), "last_served_at": stamp(31)},
-            "served_recently": {"query_keys": keys(1), "last_served_at": stamp(29)},
+            "idle_old": entry(1, 31),
+            "served_recently": entry(1, 29),
         }
         rows = recall_candidate_rows(records, served, now=NOW)
         self.assertEqual([row["record_id"] for row in rows], ["never_old", "idle_old"], "never served first")
         self.assertEqual({row["kind"] for row in rows}, {"stale_candidate"})
         self.assertEqual(rows[0]["last_served_at"], "")
 
+    def test_promote_counts_only_questions_inside_the_window(self) -> None:
+        # Three questions 15 days ago, then one of them again today: one recent question, not three.
+        old_keys = keys(3)
+        served = {
+            "r": {
+                "query_keys": old_keys,
+                "query_key_seen": {old_keys[0]: stamp(15), old_keys[1]: stamp(15), old_keys[2]: stamp(0)},
+                "last_served_at": stamp(0),
+            }
+        }
+        self.assertEqual(recall_candidate_rows([record("r")], served, now=NOW), [])
+
+    def test_keys_without_a_stamp_do_not_count_as_recent(self) -> None:
+        served = {"r": {"query_keys": keys(4), "last_served_at": stamp(0)}}
+        self.assertEqual(recall_candidate_rows([record("r")], served, now=NOW), [])
+
+    def test_stale_includes_exactly_thirty_days(self) -> None:
+        rows = recall_candidate_rows([record("edge", approved_days_ago=45)], {"edge": entry(1, 30)}, now=NOW)
+        self.assertEqual([(row["kind"], row["record_id"]) for row in rows], [("stale_candidate", "edge")])
+
     def test_each_kind_is_capped_and_ordered(self) -> None:
         records = [record(f"p{index}") for index in range(8)] + [record(f"s{index}", approved_days_ago=40 + index) for index in range(8)]
-        served = {f"p{index}": {"query_keys": keys(3 + index % 6), "last_served_at": stamp(1)} for index in range(8)}
+        served = {f"p{index}": entry(3 + index % 6, 1) for index in range(8)}
         rows = recall_candidate_rows(records, served, now=NOW)
         promote = [row for row in rows if row["kind"] == "promote_candidate"]
         stale = [row for row in rows if row["kind"] == "stale_candidate"]
@@ -195,7 +227,7 @@ class CandidateRowTests(unittest.TestCase):
     def test_the_brief_keeps_ids_and_numbers_only_and_renders_advice(self) -> None:
         rows = recall_candidate_rows(
             [record("p1"), record("s1", approved_days_ago=45)],
-            {"p1": {"query_keys": keys(4), "last_served_at": stamp(2)}},
+            {"p1": entry(4, 2)},
             now=NOW,
         )
         handoff = build_consolidation_handoff(["turn_interval:5"], trigger="turn", raised_at=stamp(0), recall_candidates=[*rows, {"kind": "promote_candidate", "record_id": "../x", "summary": "leak"}])
@@ -240,13 +272,18 @@ class ProviderBriefTests(unittest.TestCase):
         (self.hermes / "memories" / "MEMORY.md").write_text("x" * 2100, encoding="utf-8")
         self.enterContext(patch.dict(os.environ, {"OMH_HOME": str(self.store), "HERMES_HOME": str(self.hermes)}))
         self.popular = capture(self.store, self.identity, "Deploys go out from the release branch.")
-        self.pinned = capture(self.store, self.identity, "The staging cluster is called larva.")
+        self.pinned = capture(self.store, self.identity, "The staging cluster is called atlas.")
         self.forgotten = capture(self.store, self.identity, "The old CI ran on Jenkins.")
         # The provider evaluates at its own clock when a session starts.
         backdate(self.store, self.forgotten, days=45)
         memory = self.store / "memory"
         served = {
-            record_id: {"times_served": 9, "last_served_at": stamp(1, now=datetime.now(timezone.utc)), "query_keys": keys(4)}
+            record_id: {
+                "times_served": 9,
+                "last_served_at": (recent := stamp(1, now=datetime.now(timezone.utc))),
+                "query_keys": keys(4),
+                "query_key_seen": {key: recent for key in keys(4)},
+            }
             for record_id in (self.popular, self.pinned)
         }
         (memory / "served.json").write_text(json.dumps({"schema_version": "omh_memory_served/v1", "records": served}), encoding="utf-8")

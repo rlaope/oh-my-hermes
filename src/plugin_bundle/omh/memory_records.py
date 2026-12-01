@@ -622,7 +622,10 @@ def read_served_counts(omh_home: Path) -> dict[str, dict[str, object]]:
             "times_served": times if isinstance(times, int) and not isinstance(times, bool) and times > 0 else 0,
             "last_served_at": str(entry.get("last_served_at", "")),
             # A file written before the field existed reads as no keys.
-            "query_keys": _query_keys(entry.get("query_keys")),
+            "query_keys": (query_keys := _query_keys(entry.get("query_keys"))),
+            # When each key last served this record, so a window counts only the
+            # questions asked inside it, not every key the record ever kept.
+            "query_key_seen": _query_key_seen(entry.get("query_key_seen"), query_keys),
         }
     return served
 
@@ -683,7 +686,11 @@ def _bump_counter(
             if query_key:
                 # Only `served.json` passes a key: a repeat moves to the end, the oldest falls off.
                 kept_keys = [key for key in _query_keys(entry.get("query_keys")) if key != query_key]
-                counters[record_id]["query_keys"] = [*kept_keys, query_key][-SERVED_QUERY_KEYS_MAX:]
+                query_keys = [*kept_keys, query_key][-SERVED_QUERY_KEYS_MAX:]
+                seen = _query_key_seen(entry.get("query_key_seen"), query_keys)
+                seen[query_key] = now
+                counters[record_id]["query_keys"] = query_keys
+                counters[record_id]["query_key_seen"] = {key: seen[key] for key in query_keys if key in seen}
         if len(counters) > COUNTER_MAX_ENTRIES:
             # Never evict a just-counted id; the oldest stamps go first.
             kept = sorted(
@@ -708,6 +715,13 @@ def _query_keys(value: object) -> list[str]:
         ):
             keys.append(item)
     return keys[-SERVED_QUERY_KEYS_MAX:]
+
+
+def _query_key_seen(value: object, query_keys: list[str]) -> dict[str, str]:
+    """Last-serve stamps for the kept keys only; anything else (a dropped key, a non-string) is ignored."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: str(value[key])[:40] for key in query_keys if isinstance(value.get(key), str) and value.get(key)}
 
 
 def _read_pins(path: Path) -> set[str]:

@@ -115,11 +115,16 @@ def post_llm_call(
     **_kwargs: Any,
 ) -> None:
     """Fork the session once per window to save unreviewed turns; every failure is a no-op."""
-    if not side_question_token or not isinstance(review_signals, Mapping):
+    if not isinstance(review_signals, Mapping):
         return
     key = str(session_id or "")
     turns = _int(review_signals.get("user_turns_since_memory_review"))
+    # Read the window before the token check: a turn without a token (another
+    # plugin's, or Hermes' own review turn) still carries the counter reset
+    # that re-arms the window, and skipping it would leave the session flushed.
     state = _window(key, turns)
+    if not side_question_token:
+        return
     platform_id = str(platform or "").strip().casefold()
     due, _reason = flush_due(review_signals, state, platform=platform_id, context_ratio=None)
     if not due:

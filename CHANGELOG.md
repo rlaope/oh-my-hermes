@@ -76,9 +76,9 @@ All notable changes will be documented here.
 - **OMH memory: the consolidation brief names records worth pinning and records nobody asks about.** A serve
   count could not tell them apart: on one measured store, 383 of 497 records had 3 or more serves in 14 days.
   `served.json` now also keeps up to 8 distinct-query keys per record (a 12-hex sha256 of the normalized prefetch
-  query, never its text), and a brief that fires on the operator console lists up to 5 `promote_candidate` rows
-  (unpinned, 3+ distinct questions, served within 14 days) and up to 5 `stale_candidate` rows (approved over 30 days
-  ago, not served in 30). The rows are advice only and never make a brief due. Pinning stays `omh memory pin`, and
+  query, never its text) with the time each key last served it, and a brief that fires on the operator console lists
+  up to 5 `promote_candidate` rows (unpinned, 3+ distinct questions that each served it within 14 days) and up to 5
+  `stale_candidate` rows (approved 30+ days ago, not served for 30+ days). The rows are advice only and never make a brief due. Pinning stays `omh memory pin`, and
   retiring stays `omh_memory(action="retire")`. The ranking still reads only `usage.json`.
   (`src/plugin_bundle/omh/memory_records.py`, `memory_dreaming.py`, `memory_provider.py`)
 

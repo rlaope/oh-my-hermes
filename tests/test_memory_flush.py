@@ -141,6 +141,16 @@ class FlushHookTests(unittest.TestCase):
         self._call(ctx, turns=2)  # counter reset by a Hermes review, then two new turns
         self.assertEqual(len(ctx.calls), 2)
 
+    def test_reset_seen_on_tokenless_turns_still_rearms(self) -> None:
+        # Hermes' own review turn and the turn after it carry no token; their
+        # counter reset (0, then 1) must still re-arm the window for turn 2.
+        ctx = FakeCtx()
+        self._call(ctx, turns=2)
+        self._call(ctx, token=None, turns=0)
+        self._call(ctx, token=None, turns=1)
+        self._call(ctx, turns=2)
+        self.assertEqual(len(ctx.calls), 2)
+
     def test_windows_are_per_session(self) -> None:
         ctx = FakeCtx()
         self._call(ctx, session="a")

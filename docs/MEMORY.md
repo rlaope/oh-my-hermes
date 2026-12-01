@@ -1507,12 +1507,13 @@ and one render returned to several API calls in a turn is one serve.
 Each `served` entry also keeps `query_keys`: the distinct questions that served
 the record, as the first 12 hex chars of the sha256 of the prefetch query
 (lowercased, whitespace collapsed), newest last, at most 8, never the query
-text. An entry written before the field existed reads as none. When a
-consolidation brief fires on the operator console, it carries up to 5
-`promote_candidate` rows (an unpinned record that no system block carries,
-with 3 or more distinct keys and a serve in the last 14 days, most keys first)
-and up to 5 `stale_candidate` rows (approved over 30 days ago and not served
-for 30 days, never-served first). The rows never make a brief due and change
+text, and `query_key_seen`, when each kept key last served it. An entry
+written before the fields existed reads as none. When a consolidation brief
+fires on the operator console, it carries up to 5 `promote_candidate` rows (an
+unpinned record that no system block carries, with 3 or more distinct keys
+that each served it in the last 14 days, most keys first; a key with no stamp
+does not count) and up to 5 `stale_candidate` rows (approved 30 or more days
+ago and not served for 30 or more days, never-served first). The rows never make a brief due and change
 nothing: pinning stays `omh memory pin`, and retiring stays
 `omh_memory(action="retire")` when the user says a fact no longer holds. The
 gates start from OpenClaw's deep-phase values (3 recalls, 3 unique queries,

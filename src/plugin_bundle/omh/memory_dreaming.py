@@ -593,10 +593,18 @@ def recall_candidate_rows(
             continue
         seen.add(record_id)
         entry = served.get(record_id) or {}
-        keys = entry.get("query_keys")
-        distinct = len(keys) if isinstance(keys, list) else 0
         last_served_at = str(entry.get("last_served_at", "") or "")
         last_served = _parse_utc(last_served_at)
+        # Distinct questions INSIDE the window: a key counts only when it last
+        # served this record within it, so old questions plus one repeat today
+        # are not three recent ones.
+        key_stamps = entry.get("query_key_seen") if isinstance(entry.get("query_key_seen"), Mapping) else {}
+        window_start = moment - timedelta(days=RECALL_PROMOTE_WINDOW_DAYS)
+        distinct = sum(
+            1
+            for key in (entry.get("query_keys") if isinstance(entry.get("query_keys"), list) else [])
+            if (key_seen := _parse_utc(str(key_stamps.get(key, "") or ""))) is not None and key_seen >= window_start
+        )
         admission = record.get("admission") if isinstance(record.get("admission"), dict) else {}
         approved_at = str(record.get("approved_at", "") or admission.get("admitted_at", "") or "")
         approved = _parse_utc(approved_at)
@@ -609,8 +617,8 @@ def recall_candidate_rows(
             promote.append(((-distinct, -last_served.timestamp(), record_id), row))
         elif (
             approved is not None
-            and moment - approved > timedelta(days=RECALL_STALE_AFTER_DAYS)
-            and (last_served is None or moment - last_served > timedelta(days=RECALL_STALE_AFTER_DAYS))
+            and moment - approved >= timedelta(days=RECALL_STALE_AFTER_DAYS)
+            and (last_served is None or moment - last_served >= timedelta(days=RECALL_STALE_AFTER_DAYS))
         ):
             row = {"kind": "stale_candidate", "record_id": record_id, "approved_at": approved_at, "last_served_at": last_served_at}
             stale.append(((last_served.timestamp() if last_served else float("-inf"), approved.timestamp(), record_id), row))
