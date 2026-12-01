@@ -960,17 +960,16 @@ pub fn claude_session_id(home: &Path, pid: u32, started: Option<i64>) -> Option<
 }
 
 // ---------------------------------------------------------------------------------------------
-// The conversation a TERMINALS Antigravity CLI holds open (rule 11)
+// The conversation a TERMINALS Antigravity CLI holds open (rule 50, rule 11)
 // ---------------------------------------------------------------------------------------------
 
 /// The Antigravity CLI conversation the Antigravity in the foreground of a terminal holds open. `fg` (the terminal's
 /// foreground process) must be Antigravity by the allow-list match above; it and the Antigravity processes under it (at
-/// most [`TREE_MAX`] processes) have their open files listed, and a path [`agy_conversation_id`] accepts in `home` (the
-/// user's home) names the conversation. Antigravity keeps each conversation in its own database file and holds it open
-/// while a turn runs and for about half a minute after its answer, a new conversation never before its first prompt
-/// and one continued with `--conversation` from its start (measured with lsof on agy 1.5.20), so a process only ever
-/// names its own. No file is opened or read, and
-/// only the id comes back; when a process holds several, the smallest id. Windows lists no open files: `None` there.
+/// most [`TREE_MAX`] processes) have their open files listed, preferring a presence lock [`agy_presence_id`] accepts
+/// (`<home>/.gemini/antigravity-cli/presence/<uuid>.lock`, held open for the main conversation even while idle and
+/// without subagent databases) and falling back to [`agy_conversation_id`] (`conversations/<uuid>.db`). No file is
+/// opened or read, and only the id comes back; when a process holds several of the same kind, the smallest id. Windows
+/// lists no open files: `None` there.
 #[cfg(unix)]
 pub fn agy_conversation(fg: u32, home: &Path) -> Option<String> {
     let is_agy = |pid: u32| Probe::default().agent(pid) == Some("agy");
@@ -987,16 +986,30 @@ pub fn agy_conversation(fg: u32, home: &Path) -> Option<String> {
         }
         i += 1;
     }
-    tree.into_iter()
-        .filter(|p| is_agy(*p))
-        .flat_map(open_paths)
-        .filter_map(|p| agy_conversation_id(home, &p))
+    let paths: Vec<std::path::PathBuf> = tree.into_iter().filter(|p| is_agy(*p)).flat_map(open_paths).collect();
+    paths
+        .iter()
+        .filter_map(|p| agy_presence_id(home, p))
         .min()
+        .or_else(|| paths.iter().filter_map(|p| agy_conversation_id(home, p)).min())
 }
 
 #[cfg(windows)]
 pub fn agy_conversation(_fg: u32, _home: &Path) -> Option<String> {
     None
+}
+
+/// The lowercase UUID of Antigravity CLI presence lock file `path`: only `<home>/.gemini/antigravity-cli/presence/
+/// <uuid>.lock` itself, a plain file (not a link) directly in that folder once both are resolved
+/// ([`crate::past_chats::inside`]); any other folder or name, and another home give `None`. Nothing is opened.
+pub fn agy_presence_id(home: &Path, path: &Path) -> Option<String> {
+    let root = home.join(".gemini").join("antigravity-cli").join("presence");
+    let real = crate::past_chats::inside(&root, path)?;
+    let rel = real.strip_prefix(root.canonicalize().ok()?).ok()?;
+    let parts: Vec<&str> = rel.iter().map(|c| c.to_str()).collect::<Option<_>>()?;
+    let &[name] = parts.as_slice() else { return None };
+    let id = name.strip_suffix(".lock")?;
+    crate::sessions::is_uuid(id).then(|| id.to_ascii_lowercase())
 }
 
 /// The lowercase UUID of Antigravity CLI conversation file `path`: only `<home>/.gemini/antigravity-cli/conversations/
@@ -1953,6 +1966,135 @@ mod tests {
             let _ = c.wait();
         }
         assert_eq!(agy_conversation(one.id(), &home), None);
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Only Antigravity's own presence lock file names a conversation: `<home>/.gemini/antigravity-cli/presence/
+    /// <uuid>.lock`, as a plain file in that folder; other suffixes, folders, links, names and homes do not.
+    #[test]
+    fn an_agy_presence_lock_is_only_its_own_lock_file_in_its_home() {
+        let tmp = std::env::temp_dir().join(format!("omher-fg-agy-presence-id-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let dir = home.join(".gemini/antigravity-cli/presence");
+        std::fs::create_dir_all(&dir).unwrap();
+        let id = "1F2E3D4C-5B6A-4978-8695-A4B3C2D1E0F9";
+        let low = id.to_ascii_lowercase();
+        let file = |rel: &str| {
+            let p = home.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, "x").unwrap();
+            p
+        };
+        assert_eq!(agy_presence_id(&home, &file(&format!(".gemini/antigravity-cli/presence/{id}.lock"))).as_deref(), Some(low.as_str()));
+        for bad in [
+            format!(".gemini/antigravity-cli/presence/{low}.db"),
+            format!(".gemini/antigravity-cli/presence/{low}.lock-wal"),
+            format!(".gemini/antigravity-cli/presence/{low}.json"),
+            format!(".gemini/antigravity-cli/presence/x-{low}.lock"),
+            format!(".gemini/antigravity-cli/presence/sub/{low}.lock"),
+            format!(".gemini/antigravity-cli/conversations/{low}.lock"),
+            format!(".gemini/antigravity-cli/{low}.lock"),
+            ".gemini/antigravity-cli/presence/1f2e3d4c-5b6a-4978-8695-a4b3c2d1e0f.lock".to_string(),
+            ".gemini/antigravity-cli/presence/--yolo.lock".to_string(),
+            ".gemini/antigravity-cli/presence/.lock".to_string(),
+        ] {
+            assert_eq!(agy_presence_id(&home, &file(&bad)), None, "{bad}");
+        }
+        // another home, a directory in its place, a missing file
+        let other = tmp.join("other");
+        std::fs::create_dir_all(other.join(".gemini/antigravity-cli/presence")).unwrap();
+        assert_eq!(agy_presence_id(&other, &dir.join(format!("{low}.lock"))), None);
+        std::fs::create_dir_all(dir.join("00000000-0000-4000-8000-000000000001.lock")).unwrap();
+        assert_eq!(agy_presence_id(&home, &dir.join("00000000-0000-4000-8000-000000000001.lock")), None);
+        assert_eq!(agy_presence_id(&home, &dir.join("00000000-0000-4000-8000-000000000002.lock")), None);
+        #[cfg(unix)]
+        {
+            let outside = tmp.join("elsewhere.lock");
+            std::fs::write(&outside, "x").unwrap();
+            let link = dir.join("00000000-0000-4000-8000-000000000003.lock");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert_eq!(agy_presence_id(&home, &link), None);
+            let inner = dir.join("00000000-0000-4000-8000-000000000004.lock");
+            std::os::unix::fs::symlink(dir.join(format!("{id}.lock")), &inner).unwrap();
+            assert_eq!(agy_presence_id(&home, &inner), None);
+        }
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    /// Antigravity's presence lock wins over any open `.db` files (a subagent's `.db` can sort smaller than the main
+    /// conversation's), still identifies an idle process whose `.db` is closed, and falls back to `.db` when no lock is
+    /// open.
+    #[cfg(unix)]
+    #[test]
+    fn a_running_agy_prefers_its_presence_lock_over_db_files_and_works_when_idle() {
+        let tmp = std::env::temp_dir().join(format!("omher-fg-agy-presence-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&tmp);
+        let home = tmp.join("home");
+        let convs = home.join(".gemini/antigravity-cli/conversations");
+        let pres = home.join(".gemini/antigravity-cli/presence");
+        std::fs::create_dir_all(&convs).unwrap();
+        std::fs::create_dir_all(&pres).unwrap();
+        let main_id = "9a8b7c6d-5e4f-4a3b-9c2d-1e0f00112233";
+        let sub_a = "00000000-1111-4222-8333-444444444444";
+        let sub_b = "0f1e2d3c-4b5a-4697-8877-665544332211";
+        let lock_file = pres.join(format!("{main_id}.lock"));
+        let db_sub_a = convs.join(format!("{sub_a}.db"));
+        let db_sub_b = convs.join(format!("{sub_b}.db"));
+        for f in [&lock_file, &db_sub_a, &db_sub_b] {
+            std::fs::write(f, "x").unwrap();
+        }
+        // 1. Subagent case: presence lock for main_id + two lexicographically smaller .db files -> presence lock wins
+        let bin1 = tmp.join("with-subagents");
+        std::fs::create_dir_all(&bin1).unwrap();
+        std::fs::write(bin1.join("agy"), "exec 3<\"$1\" 4<\"$2\" 5<\"$3\"\nsleep 30\nexit 0\n").unwrap();
+        let mut with_subs = std::process::Command::new("/bin/sh")
+            .arg(bin1.join("agy"))
+            .arg(&db_sub_a)
+            .arg(&db_sub_b)
+            .arg(&lock_file)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        // 2. Idle case: only presence lock open, no .db open
+        let bin2 = tmp.join("idle");
+        std::fs::create_dir_all(&bin2).unwrap();
+        std::fs::write(bin2.join("agy"), "exec 3<\"$1\"\nsleep 30\nexit 0\n").unwrap();
+        let mut idle = std::process::Command::new("/bin/sh")
+            .arg(bin2.join("agy"))
+            .arg(&lock_file)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        // 3. Fallback case: only .db open, no presence lock
+        let bin3 = tmp.join("fallback");
+        std::fs::create_dir_all(&bin3).unwrap();
+        std::fs::write(bin3.join("agy"), "exec 3<\"$1\"\nsleep 30\nexit 0\n").unwrap();
+        let mut fallback = std::process::Command::new("/bin/sh")
+            .arg(bin3.join("agy"))
+            .arg(&db_sub_b)
+            .stdin(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        for p in [with_subs.id(), idle.id(), fallback.id()] {
+            assert_eq!(wait_for(|| Probe::default().agent(p).map(String::from)).as_deref(), Some("agy"));
+        }
+        // wait until all three fds are open on with_subs so we verify lock truly beats smaller .db files
+        assert!(wait_for(|| {
+            let paths = open_paths(with_subs.id());
+            (paths.iter().any(|p| p.ends_with(format!("{sub_a}.db")))
+                && paths.iter().any(|p| p.ends_with(format!("{sub_b}.db")))
+                && paths.iter().any(|p| p.ends_with(format!("{main_id}.lock"))))
+            .then(String::new)
+        })
+        .is_some());
+        assert_eq!(agy_conversation(with_subs.id(), &home).as_deref(), Some(main_id));
+        assert_eq!(wait_for(|| agy_conversation(idle.id(), &home)).as_deref(), Some(main_id));
+        assert_eq!(wait_for(|| agy_conversation(fallback.id(), &home)).as_deref(), Some(sub_b));
+        for c in [&mut with_subs, &mut idle, &mut fallback] {
+            let _ = c.kill();
+            let _ = c.wait();
+        }
         let _ = std::fs::remove_dir_all(&tmp);
     }
 

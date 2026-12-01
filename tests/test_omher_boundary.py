@@ -354,14 +354,14 @@ RULES = (
     "a Shell row's one restore line after a restart (above; `typeRestore`, the fourth writer to a terminal's"
     " pseudo-terminal), the keys that answer a terminal agent's dialog when the person clicks one of its options on its"
     " Needs-you card (below; `answerTermAsk`, the fifth and last writer)",
-    "types one line and Enter, once: `claude --resume <id>`, `codex resume <id>` or `omh`, made only from that fixed"
-    " program name and the checked UUID (`typeRestore`);",
+    "types one line and Enter, once: `claude --resume <id>`, `codex resume <id>`, `agy --conversation <id>` or `omh`,"
+    " made only from that fixed program name and the checked UUID (`typeRestore`);",
     "a key, paste or dropped file of the person's, a bot's prompt typed there first, or anything but the shell in front"
     " (a CLI the person's rc started, OMH's own auto-resume among them) drops the line, which is then never typed.",
     "and a fresh look at that terminal's foreground (`session_shell_in_front`: only the session id goes out, only whether"
     " the shell itself is in front, or that it cannot be told, comes back) finds the shell itself there,",
-    "A Shell row whose Claude Code or Codex had no id yet, and any other Shell row that was running, comes back paused, as"
-    " before.",
+    "A Shell row whose Claude Code, Codex or Antigravity had no id yet, and any other Shell row that was running, comes"
+    " back paused, as before.",
     "first for the foreground Claude Code process and, only when that has none, for the Claude Code processes under it,"
     " nearest first (at most 64).",
     "so a `CLAUDE_CONFIG_DIR` the person exports in their shell rc is not seen and such a row comes back paused.",
@@ -371,9 +371,9 @@ RULES = (
     " shown or sent; Windows does not do this.",
     "every 15 s after for as long as it stays there (a CLI can change its conversation without leaving the foreground),"
     " and keeps the latest answer:",
-    "With the row in `omher.resume` the Shell row keeps only which CLI is in its foreground, when it is `claude`, `codex`"
-    " or `omh`, and that UUID, and forgets both once the CLI leaves the foreground; a row put back by a restart keeps"
-    " what its line puts back until that CLI is in front again or the line is dropped.",
+    "With the row in `omher.resume` the Shell row keeps only which CLI is in its foreground, when it is `claude`, `codex`,"
+    " `agy` or `omh`, and that UUID, and forgets both once the CLI leaves the foreground; a row put back by a restart"
+    " keeps what its line puts back until that CLI is in front again or the line is dropped.",
     "Without the person's Allow, nothing a bot sent is typed.",
     "The sender name is what the requesting local process wrote in the request, and any process of the same OS user"
     " can write any name: omher shows it on the card and never treats it as proof of which bot asked.",
@@ -3334,12 +3334,15 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         self.assertEqual(flags.count("=>"), 5)
 
     def test_an_antigravity_terminal_learns_only_the_conversation_its_own_process_holds_open(self) -> None:
-        # rule 50: only when the foreground is Antigravity, only Antigravity processes in its tree, only the exact
-        # conversations/<uuid>.db path inside the user's home (no link, no -wal/-shm, no other folder), only a UUID; no
-        # file is opened; the page sends only the session id; Windows: none. The per-folder cache is never read.
+        # rule 50: only when the foreground is Antigravity, only Antigravity processes in its tree, preferring the
+        # exact presence/<uuid>.lock path and falling back to conversations/<uuid>.db inside the user's home (no link,
+        # no -wal/-shm, no other folder), only a UUID; no file is opened; the page sends only the session id; Windows:
+        # none. The per-folder cache is never read.
         text = _flat(DOC.read_text(encoding="utf-8"))
-        self.assertIn("50. For a TERMINALS Antigravity CLI (`agy`) session that has no conversation id yet, the shell lists, when the page asks (`agy_conversation`, only the session id goes out), the open files of that session's foreground process and the processes under it (at most 64)", text)
-        self.assertIn("so a process only ever names its own conversation, also when several Antigravity rows run in one folder", text)
+        self.assertIn("50. For a TERMINALS Antigravity CLI (`agy`) session (or a TERMINALS Shell row with Antigravity in front), the shell lists, when the page asks (`agy_conversation`, only the session id goes out), the open files of that session's foreground process and the processes under it (at most 64)", text)
+        self.assertIn("preferring a path matching `<home>/.gemini/antigravity-cli/presence/<uuid>.lock`", text)
+        self.assertIn("falling back to `<home>/.gemini/antigravity-cli/conversations/<uuid>.db`", text)
+        self.assertIn("Each process therefore only ever names its own conversation, also when several Antigravity rows run in one folder", text)
         self.assertIn("No file is opened or read, and omher never writes any of Antigravity's files.", text)
         self.assertIn("an Antigravity terminal's the conversation file its own Antigravity holds open (rule 50)", text)
         self.assertIn("is started once more without it, keeps no id, and comes back paused after a restart as before", text)
@@ -3349,8 +3352,10 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         self.assertNotIn("agy_cache", fg)
         own = fg.split("pub fn agy_conversation(fg: u32, home: &Path)", 1)[1].split("\n}\n", 1)[0]
         for needle in ('Probe::default().agent(pid) == Some("agy")', "if !is_agy(fg) {", ".filter(|p| is_agy(*p))",
-                       ".flat_map(open_paths)", "agy_conversation_id(home, &p)", "tree.len() < TREE_MAX", ".min()"):
+                       ".flat_map(open_paths)", "agy_presence_id(home, p)", "agy_conversation_id(home, p)",
+                       "tree.len() < TREE_MAX", ".min()"):
             self.assertIn(needle, own)
+        self.assertLess(own.index("agy_presence_id(home, p)"), own.index("agy_conversation_id(home, p)"))
         self.assertIn("pub fn agy_conversation(_fg: u32, _home: &Path) -> Option<String> {\n    None\n}", fg)
         # a running agy its self-update deleted: macOS's exec path only after proc_pidpath fails with ENOENT, through
         # the same allow-list (agent_for_exe); the moved-aside name only as `agy.<digits>.old`
@@ -3361,12 +3366,17 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         self.assertIn('let digits = name.strip_prefix("agy.")?.strip_suffix(".old")?;', fg)
         self.assertIn("(!digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())).then_some(\"agy\")", fg)
         self.assertIn("Antigravity's self-update does with its running `agy`, macOS names none", text)
+        presence = fg.split("pub fn agy_presence_id(home: &Path, path: &Path)", 1)[1].split("\n}\n", 1)[0]
+        for needle in ('home.join(".gemini").join("antigravity-cli").join("presence")', "crate::past_chats::inside(&root, path)?",
+                       "let &[name] = parts.as_slice() else { return None };", 'name.strip_suffix(".lock")?',
+                       "crate::sessions::is_uuid(id).then(|| id.to_ascii_lowercase())"):
+            self.assertIn(needle, presence)
         accept = fg.split("pub fn agy_conversation_id(home: &Path, path: &Path)", 1)[1].split("\n}\n", 1)[0]
         for needle in ('home.join(".gemini").join("antigravity-cli").join("conversations")', "crate::past_chats::inside(&root, path)?",
                        "let &[name] = parts.as_slice() else { return None };", 'name.strip_suffix(".db")?',
                        "crate::sessions::is_uuid(id).then(|| id.to_ascii_lowercase())"):
             self.assertIn(needle, accept)
-        for body in (own, accept):
+        for body in (own, presence, accept):
             for banned in ("Command::new", "fs::write", "OpenOptions", "File::open", "read_to_", "remove_file", "read_dir", "open_record"):
                 self.assertNotIn(banned, body, banned)
         self.assertNotIn("agy_before", self.prod)
@@ -3375,10 +3385,11 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         self.assertIsNotNone(sig)
         self.assertEqual(sig.group(1).strip(), "shell: State<'_, Shell>, id: u32")
         self.assertIn("Ok(sessions.agy_conversation(id, &user_home()?).filter(|c| sessions::is_uuid(c)))", self.lib)
-        # the page asks for its own Antigravity row like a Codex row, with no per-folder hold-off
+        # the page asks for its own Antigravity, Codex and Claude Code rows continuously, with no per-folder hold-off
         ui = (UI_SRC / "sessions" / "sessions.ts").read_text(encoding="utf-8")
         conv = (UI_SRC / "sessions" / "termConv.ts").read_text(encoding="utf-8")
         self.assertIn('export const LEARNS: readonly Learner[] = ["codex", "agy"];', conv)
+        self.assertIn('export const TRACKS_ID: readonly Tracked[] = ["claude", "codex", "agy"];', conv)
         self.assertIn('export const GIVES_ID: readonly AgentId[] = ["claude", "gemini", "qwen", "grok", "copilot", "pi"];', conv)
         for gone in ("ONE_PER_FOLDER", "otherInFolder"):
             self.assertNotIn(gone, conv)
@@ -4096,7 +4107,9 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         fg = (UI_SRC / "sessions" / "fgResume.ts").read_text(encoding="utf-8")
         line = fg.split("export function fgLine(", 1)[1].split("\n}\n", 1)[0]
         for needle in ('if (cli === "omh") return "omh";', "if (!isUuid(id)) return null;",
-                       'return cli === "claude" ? `claude --resume ${id}` : `codex resume ${id}`;'):
+                       'if (cli === "claude") return `claude --resume ${id}`;',
+                       'if (cli === "codex") return `codex resume ${id}`;',
+                       'return `agy --conversation ${id}`;'):
             self.assertIn(needle, line)
         self.assertIn("const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;", fg)
         # typeAllowed is called from one place only: termShare.ts's delivery (termDeliver.ts), started by the card's

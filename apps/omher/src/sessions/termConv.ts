@@ -24,6 +24,12 @@ export const FRESH_IF_UNUSED: readonly AgentId[] = ["gemini", "qwen", "grok"];
 export type Learner = "codex" | "agy";
 export const LEARNS: readonly Learner[] = ["codex", "agy"];
 export const learns = (a: AgentId): a is Learner => (LEARNS as readonly AgentId[]).includes(a);
+/** TERMINALS agents whose live conversation id omher tracks while they run (sessions.ts `findTermId`): Claude Code
+ *  starts under an id omher gave (`GIVES_ID`) and may switch it (`/resume`, `/clear`, `/new`), while Codex and
+ *  Antigravity learn theirs once running (`LEARNS`) and may switch the same way. */
+export type Tracked = "claude" | "codex" | "agy";
+export const TRACKS_ID: readonly Tracked[] = ["claude", "codex", "agy"];
+export const tracksId = (a: AgentId): a is Tracked => (TRACKS_ID as readonly AgentId[]).includes(a);
 /** TERMINALS agents that continue their own conversation after omher restarts. */
 export const TERM_CONTINUES: readonly AgentId[] = [...new Set<AgentId>([...GIVES_ID, ...LEARNS])];
 

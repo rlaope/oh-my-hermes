@@ -92,7 +92,7 @@ function snapshot(): ResumeSnap {
               ...(r.moved ? { moved: r.moved } : {}),
             }
           : {}),
-        // a Shell row's foreground Claude Code, Codex or oh-my-hermes, and its conversation, come back with it (one put
+        // a Shell row's foreground Claude Code, Codex, Antigravity or oh-my-hermes, and its conversation, come back with it (one put
         // back by the last restart keeps what it was put back with until that CLI is in front again)
         ...(isShell(r.agent) && isFgCli(r.fgAgent)
           ? { fgCli: r.fgAgent, ...(r.fgSession ? { fgSession: r.fgSession } : {}) }
