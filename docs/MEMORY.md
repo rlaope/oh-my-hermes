@@ -2383,6 +2383,25 @@ What the window guarantees, exactly:
 rule, so the two read stamps and frees identically. A parity test holds the
 record and journal counts together across the user and project stores.
 
+### The `<recent_work>` section
+
+The digest counts what changed; it never says what the operator was working
+on. The same first pack may also carry a short list of the `episode` records
+approved today and yesterday, newest first, one line each (the local date and
+the summary cut to 160 characters), at most five, then `+N more`. "Today" and
+"yesterday" are calendar dates in the profile's time zone (`timezone` in the
+profile `config.yaml`, else `HERMES_TIMEZONE`, else the machine's zone), not
+UTC: an episode approved at 23:30 the evening before is yesterday's. It rides
+the pack the digest rides, whether or not the digest has counts, and only on an
+attended operator console or the owner's DM: never a shared surface, a cron or
+subagent run, or a Kanban worker. Only records this render's recall selection
+judged eligible under its lens are listed, so a retired, superseded, expired,
+archived or out-of-scope episode never is, and one the records section shows
+in full (or the conversation already holds) is not listed again. It is the
+first section to give way to the pack budget, and it never moves the recall
+count. Turn it off with `recent_work: off` under
+`plugins.entries.omh.settings` (default `on`).
+
 ### Backups
 
 The provider's `backup_paths()` hands `<omh_home>/memory` to `hermes backup`

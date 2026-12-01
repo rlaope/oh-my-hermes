@@ -113,7 +113,8 @@ from .memory_prefetch_receipt import (
 )
 from .memory_principals import principal_recall_decision
 from .memory_query_sanitizer import sanitize_memory_query
-from .memory_recall_settings import configured_recall_line, configured_recall_mode, per_turn_recall_enabled, recall_line_shown
+from .memory_recall_settings import configured_recall_line, configured_recall_mode, per_turn_recall_enabled, recall_line_shown, recent_work_enabled
+from .memory_recent_work import profile_timezone, render_recent_work, select_recent_episodes
 from .memory_recall_selector import recall_revision, resolve_scope_allowlist
 from .memory_recall_support import _memory_query_split, _record_perspective_matches
 from .memory_session_digest import (
@@ -219,6 +220,10 @@ REFERENCE_INDEX_PACK_MAX_CHARS = 600
 # fits whole beside a few omission lines.
 SYSTEM_BLOCKS_PACK_MAX_CHARS = DEFAULT_SYSTEM_RENDER_BUDGET_CHARS
 SYSTEM_BLOCKS_PACK_FLOOR_CHARS = 3_000
+# The recall selector's exclusions that leave a record eligible: the query or
+# the budget kept it out of this pack, not its lifecycle, scope or lens. Only
+# these (and the included records) may be listed under recent work.
+_RECENT_WORK_LIVE_EXCLUSIONS = frozenset({"no_query_overlap", "common_terms_only", "over_budget", "listed_this_session"})
 
 # Hermes sets these in a Kanban worker's environment
 # (`hermes_cli/kanban_db_dispatch.py`, the worker spawn). A worker is a CLI
@@ -1378,6 +1383,14 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # never spent where it cannot be shown.
         digest_withheld = self._digest_withheld()
         digest = "" if digest_withheld else self._session_digest_section()
+        # The episodes approved today and yesterday ride with the digest: the
+        # first pack of a session, on an attended console only, never a shared
+        # surface or a background or Kanban run.
+        recent_work = (
+            self._recent_work_section(prepared, snapshot.records, now=moment)
+            if not digest_withheld and self._digest_pending and self._attended
+            else ""
+        )
         fitted = fit_prefetch_pack(
             render_system=lambda budget: render_memory_blocks_within(system_blocks, total_chars=budget, evaluations=selection.evaluations),
             render_index=lambda budget: render_block_index(reference_blocks, evaluations=selection.evaluations, budget_chars=budget),
@@ -1385,6 +1398,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
             records=prepared.section.text,
             reminder=render_open_reminder(reminder) if reminder is not None else "",
             digest=digest,
+            recent_work=recent_work,
         )
         pack = fitted.text
         # The count is what the renderer emitted, never what selection chose,
@@ -1507,6 +1521,30 @@ class OmhMemoryProvider(_MemoryProviderBase):
             return render_session_digest(counts, since=start, shared=self._shared_surface, journal_at_cap=journal_at_cap)
 
         return self._guard_digest(section, "")
+
+    def _recent_work_section(self, prepared, records, *, now: datetime) -> str:
+        """The `<recent_work>` section for this render; "" when off or when nothing qualifies.
+
+        Live means what this render's recall selection judged eligible under
+        its lens -- included, or left out only for the query or the budget --
+        so a retired, superseded, expired, archived or out-of-scope record
+        never appears. A record the records section shows in full is not
+        listed again.
+        """
+        if not recent_work_enabled(self._profile_home):
+            return ""
+        pack = prepared.selection.pack
+        live = {str(item.get("record_id", "")) for item in pack.get("included_records", []) if isinstance(item, dict)}
+        live |= {
+            str(item.get("record_id", ""))
+            for item in pack.get("excluded_records", [])
+            if isinstance(item, dict) and item.get("reason") in _RECENT_WORK_LIVE_EXCLUSIONS
+        }
+        shown = {str(item["record_id"]) for item in prepared.section.rendered}
+        # And what the conversation already holds in full from an earlier pack.
+        shown |= {record_id for record_id, token in self._recalled.items() if not token.startswith("listed:")}
+        episodes = select_recent_episodes(records, now=now, tz=profile_timezone(self._profile_home), live_ids=live, shown_ids=shown)
+        return render_recent_work(episodes)
 
     def _recall_lens(self):
         """The gate prefetch and `omh_memory` recall apply, in their order: principal, scope, perspective.
@@ -2198,10 +2236,13 @@ class FittedPack:
     reminder: str
     digest: str
     brief: str
+    recent_work: str = ""
 
     @property
     def text(self) -> str:
-        return "\n".join(part for part in (self.system, self.index, self.records, self.reminder, self.digest, self.brief) if part)
+        return "\n".join(
+            part for part in (self.system, self.index, self.records, self.reminder, self.digest, self.recent_work, self.brief) if part
+        )
 
 
 def fit_prefetch_pack(
@@ -2213,6 +2254,7 @@ def fit_prefetch_pack(
     reminder: str,
     digest: str,
     budget: int | None = None,
+    recent_work: str = "",
 ) -> FittedPack:
     """Every section inside one budget, so Hermes never spills the pack.
 
@@ -2220,19 +2262,20 @@ def fit_prefetch_pack(
     own caps, the reference index at `REFERENCE_INDEX_PACK_MAX_CHARS`, and the
     system blocks take what is left, at most `SYSTEM_BLOCKS_PACK_MAX_CHARS`.
     What gives, in order: system blocks down to the floor (or to their own
-    size when smaller), then index lines, then the brief's demote rows, then
-    system blocks below the floor. Each renderer returns a closed section or
-    nothing, so no closing tag, no record and no `<do>` line of the brief is
-    ever cut. The reminder and the digest are whole or absent; with the
-    sections at their caps they always fit, so dropping them (reminder first)
-    is the last resort that keeps the bound unconditional.
+    size when smaller), then the recent-work list, then index lines, then the
+    brief's demote rows, then system blocks below the floor. Each renderer
+    returns a closed section or nothing, so no closing tag, no record and no
+    `<do>` line of the brief is ever cut. The recent-work list, the reminder
+    and the digest are whole or absent; with the sections at their caps the
+    last two always fit, so dropping them (reminder first) is the last resort
+    that keeps the bound unconditional.
     """
     budget = PACK_BUDGET_CHARS if budget is None else budget
     index = render_index(REFERENCE_INDEX_PACK_MAX_CHARS)
     brief = render_brief(None)
 
     def rest() -> int:
-        return len("\n".join(part for part in (index, records, reminder, digest, brief) if part))
+        return len("\n".join(part for part in (index, records, reminder, digest, recent_work, brief) if part))
 
     def room() -> int:
         # One separator between the system section and the rest.
@@ -2240,6 +2283,9 @@ def fit_prefetch_pack(
         return budget - length - (1 if length else 0)
 
     wanted = min(SYSTEM_BLOCKS_PACK_FLOOR_CHARS, len(render_system(SYSTEM_BLOCKS_PACK_MAX_CHARS)[0]))
+    if room() < wanted:
+        # Background for the model, never asked for: it gives before anything the pack exists to carry.
+        recent_work = ""
     if room() < wanted and index:
         index = render_index(max(len(index) - (wanted - room()), 0))
     for rows in range(DEMOTION_BRIEF_MAX_ROWS - 1, -1, -1):
@@ -2251,7 +2297,7 @@ def fit_prefetch_pack(
     if rest() > budget:
         digest = ""
     system, block_count = render_system(max(min(SYSTEM_BLOCKS_PACK_MAX_CHARS, room()), 0))
-    return FittedPack(system, block_count, index, records, reminder, digest, brief)
+    return FittedPack(system, block_count, index, records, reminder, digest, brief, recent_work)
 
 
 def render_consolidation_brief(
