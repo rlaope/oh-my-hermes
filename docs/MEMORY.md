@@ -1504,6 +1504,22 @@ ranking reading it would feed itself — a served record would rank higher and
 be served again. A queued re-render that no prefetch returns is not a serve,
 and one render returned to several API calls in a turn is one serve.
 
+Each `served` entry also keeps `query_keys`: the distinct questions that served
+the record, as the first 12 hex chars of the sha256 of the prefetch query
+(lowercased, whitespace collapsed), newest last, at most 8, never the query
+text. An entry written before the field existed reads as none. When a
+consolidation brief fires on the operator console, it carries up to 5
+`promote_candidate` rows (an unpinned record that no system block carries,
+with 3 or more distinct keys and a serve in the last 14 days, most keys first)
+and up to 5 `stale_candidate` rows (approved over 30 days ago and not served
+for 30 days, never-served first). The rows never make a brief due and change
+nothing: pinning stays `omh memory pin`, and retiring stays
+`omh_memory(action="retire")` when the user says a fact no longer holds. The
+gates start from OpenClaw's deep-phase values (3 recalls, 3 unique queries,
+14-day half-life, 30-day max age). The recall-count gate is left out, because
+on one measured store 77% of 497 records had 3 or more serves in 14 days.
+Neither counter feeds the ranking.
+
 A missing or corrupt counter file reads as empty and never blocks recall;
 both writers take the file's own lock for at most a second and drop the count
 rather than wait longer, and a rewrite keeps any key in an entry it does not
