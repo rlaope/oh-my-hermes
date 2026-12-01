@@ -2390,6 +2390,54 @@ when it exists as a real directory (not a symlink); it never creates or
 changes it. A restore can leave `principal.key` with the restoring process's
 umask mode; OMH re-tightens it to 0600 on its next read.
 
+## Pre-boundary memory flush
+
+Hermes reviews memory every `memory.nudge_interval` user turns (default 10).
+When a session ends early, through `/new`, a reset, or a gateway idle or LRU
+release, Hermes calls the provider's `on_session_end` with no model turn, so
+the turns since the last review are never looked at.
+
+OMH's `post_llm_call` hook (`memory_flush.py`) covers that gap. After a turn
+it starts one background fork of the session (`ctx.fork_session`) when all of
+these hold:
+
+- Hermes sent `review_signals`, its own memory review is not due this turn,
+  and background review is enabled for the session (not cron, not a subagent);
+- at least two user turns have passed since the last review;
+- the turn came from a messenger platform (Discord, Slack, Telegram and the
+  rest), where an idle release can come at any time;
+- no flush has started in this review window yet. The window reopens once
+  Hermes' own review resets the turn counter; it is kept in memory per
+  session, never on disk;
+- the turn's `side_question_token` is present and the person did not ask for
+  Jev. That token backs one side request per turn, shared by every plugin, so
+  a turn that asks for Jev leaves it to a Jev plugin.
+
+The fork sees the whole session on its warm cache, may call only
+`omh_memory` (action `capture`), runs at most 4 iterations, and is told to
+save only lasting facts, decisions or preferences not already in the recalled
+memory block, or to answer `NO_REPLY`. The hook never waits for it, and Hermes
+cancels it when the next turn starts. A refused fork (`None`) or an exception
+(`PluginHostUnsupported` under `plugins.isolation: host`) is a no-op, logged once
+at debug level without the user's text.
+
+The fork needs the `llm.session_fork` capability, which OMH declares in
+`plugin.yaml`. Hermes asks you to grant it once, at install or update, or
+through `hermes plugins capabilities omh`. Until it is granted, the fork returns
+`None`, the token stays unspent, and nothing happens.
+
+Turn it off per profile, beside `recall_mode`:
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        memory_flush: off   # or: auto (the default)
+```
+
+`off`, `false` and `no` all mean `off`. Any other value keeps `auto`.
+
 ## Dreaming
 
 Dreaming has only `off` and `reminder` modes. The reminder scheduler runs

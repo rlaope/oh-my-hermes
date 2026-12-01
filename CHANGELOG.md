@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
+  memory every `memory.nudge_interval` user turns, and on `/new`, a reset or a gateway idle release it calls
+  `on_session_end` with no model turn, so everything since the last review was lost. OMH now registers
+  `post_llm_call`: on a messenger platform, with two or more unreviewed turns and Hermes' own review not due, it
+  starts one background `ctx.fork_session` per review window that may call only `omh_memory` (`capture`) and
+  otherwise answers `NO_REPLY`. It never waits on the fork, leaves the shared side-question token to Jev when the
+  person asked for Jev, and treats a refused or failing fork as a no-op. Needs the `llm.session_fork` capability,
+  which Hermes asks you to grant once; `plugins.entries.omh.settings.memory_flush: off` turns it off.
+  (`src/plugin_bundle/omh/memory_flush.py`, `src/plugin_bundle/omh/plugin.yaml`, `docs/MEMORY.md`)
+
 - **coding fanout: a unit that committed correctly is no longer failed by its own test run's `__pycache__/`.** An
   external executor (Devin and others) that edited, tested and committed was reported `failed` when the test left an
   untracked `__pycache__/` in a repo that does not ignore it, with a reason saying no commit existed. Units now run
