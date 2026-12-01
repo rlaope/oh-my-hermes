@@ -2968,4 +2968,9 @@ export const zh: Record<Key, string> = {
   "items.poolBackAt": "等待额度恢复 · {at} 恢复",
   "items.poolLeft": "等待额度恢复 · 还需 {left}",
   "items.poolReady": "等待额度恢复 · 已可重试",
+  "tmedia.openExt": "在默认应用中打开",
+  "tmedia.close": "关闭",
+  "tmedia.expand": "放大查看",
+  "tmedia.hoverHint": "{key}+点击在此查看",
+  "tmedia.failed": "无法加载媒体",
 };

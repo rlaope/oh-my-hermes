@@ -11,6 +11,7 @@ import { Chat } from "../chat/Chat";
 import { DetailsFallback } from "./DetailsFallback";
 import { PanelResizer } from "./PanelResizer";
 import { TermMenu } from "../sessions/term/TermMenu";
+import { TermMediaHost } from "../sessions/TermMediaViewer";
 import { SettingsView } from "./SettingsView";
 import { AutomationsPage } from "../pages/Automations";
 import { PluginsPage } from "../pages/Plugins";
@@ -104,6 +105,7 @@ export function App() {
           </Suspense>
         )}
         <TermMenu />
+        <TermMediaHost />
         <ForwardAsk />
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />

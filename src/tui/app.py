@@ -342,6 +342,7 @@ from .terminal import (
     background_set,
     colorfgbg_names_dark,
     inline_graphics,
+    supports_omher_media,
     terminal_name,
     terminal_supported,
 )
@@ -2394,7 +2395,7 @@ class App(ModesMixin, AgentViewMixin):
         self.clock = clock
         self.wall_clock = wall_clock
         self.pick_model_chains = pick_model_chains
-        self.transcript = Transcript(clock)
+        self.transcript = Transcript(clock, omher_media=supports_omher_media(self.environ))
         self.dag_ends: set[tuple[str, int]] = set()  # the dag-ulw run ends already printed (`dag_block.moment`)
         self.dag_end_due: dict[str, str] = {}  # run -> its end's title, printed when the turn ends (`_dag_moment`)
         self.read_dag_graph = dag_block.read_graph
@@ -6525,7 +6526,7 @@ class App(ModesMixin, AgentViewMixin):
     def _restart_transcript(self, messages: list[dict[str, Any]]) -> None:
         """A fresh transcript holding `messages` as a resumed session's history is drawn."""
         cwd = self.transcript.cwd
-        self.transcript = Transcript(self.clock)
+        self.transcript = Transcript(self.clock, omher_media=supports_omher_media(self.environ))
         self.transcript.cwd = cwd
         self._draw_history(messages)
 
@@ -8528,7 +8529,7 @@ class App(ModesMixin, AgentViewMixin):
             stable = self.transcript.take_stable_lines(self.size[0], self.theme, live_rows=self.size[1])
             if stable:
                 self.region.flush_above(stable, self.size[0], self.size[1])
-        self.transcript = Transcript(self.clock, under_output=self.transcript.taken_any)
+        self.transcript = Transcript(self.clock, under_output=self.transcript.taken_any, omher_media=supports_omher_media(self.environ))
         if left:
             self.transcript.add_notice(SIDE_ANSWERS_LEFT_NOTICE.format(tasks=", ".join(left), session=old), NOTICE_WARN)
             for task in left:

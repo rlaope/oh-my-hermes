@@ -11,6 +11,7 @@ import type { IImageAddonOptions, ImageAddon } from "@xterm/addon-image";
 import type { Terminal } from "@xterm/xterm";
 import { attachPlaceholders, type Placeholders } from "./kitty-overlay";
 import type { Transmitted } from "./kitty-placeholders";
+import { attachMediaOverlay, type MediaOverlayHandle } from "./media-overlay";
 
 /** Decoded pictures one terminal keeps, in MB (Orca's figure); past it the oldest are dropped. */
 export const IMAGE_STORAGE_MB = 32;
@@ -52,7 +53,10 @@ export function resetImageLoad(): void {
 
 /** Each terminal's add-on, and its size-report switches as they were before the add-on turned them on (CSI 14 t /
  *  16 t / 18 t: a program asks the window and cell size in pixels to fit a picture). */
-const addons = new WeakMap<Terminal, { addon: ImageAddon; windowOptions: Terminal["options"]["windowOptions"]; virtual: Placeholders | null }>();
+const addons = new WeakMap<
+  Terminal,
+  { addon: ImageAddon; windowOptions: Terminal["options"]["windowOptions"]; virtual: Placeholders | null; media: MediaOverlayHandle | null }
+>();
 
 /** The add-on's decoded pictures (bytes). */
 const addonBytes = (addon: ImageAddon): number => Math.max(0, Math.round(addon.storageUsage * 1_000_000));
@@ -71,7 +75,7 @@ function addonTransmitted(addon: ImageAddon, id: number): Transmitted | undefine
 }
 
 /** Draws pictures in `term` from now on. False when the add-on would not start (the terminal keeps going without). */
-export function attachImages(term: Terminal, Ctor: ImageCtor, placeholdersSeen = false): boolean {
+export function attachImages(term: Terminal, Ctor: ImageCtor, placeholdersSeen = false, host: HTMLElement | null = null): boolean {
   if (addons.has(term)) return true;
   let addon: ImageAddon | null = null;
   const windowOptions = { ...term.options.windowOptions };
@@ -104,7 +108,13 @@ export function attachImages(term: Terminal, Ctor: ImageCtor, placeholdersSeen =
     } catch {
       /* pictures still drawn by the add-on */
     }
-    addons.set(term, { addon, windowOptions, virtual });
+    let media: MediaOverlayHandle | null = null;
+    try {
+      media = attachMediaOverlay(term, host);
+    } catch {
+      /* static pictures still drawn by the add-on */
+    }
+    addons.set(term, { addon, windowOptions, virtual, media });
     return true;
   } catch {
     try {
@@ -122,6 +132,7 @@ export function detachImages(term: Terminal): void {
   if (!a) return;
   addons.delete(term);
   try {
+    a.media?.dispose();
     a.virtual?.dispose();
     a.addon.dispose();
     // the add-on leaves the size reports on when it goes: off again, as before it came

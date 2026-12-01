@@ -2968,4 +2968,9 @@ export const ja: Record<Key, string> = {
   "items.poolBackAt": "利用上限で待機中 · {at} に復帰",
   "items.poolLeft": "利用上限で待機中 · 残り {left}",
   "items.poolReady": "利用上限で待機中 · 再開可能",
+  "tmedia.openExt": "アプリで開く",
+  "tmedia.close": "閉じる",
+  "tmedia.expand": "拡大表示",
+  "tmedia.hoverHint": "{key}+クリックでここで表示",
+  "tmedia.failed": "メディアを読み込めませんでした",
 };

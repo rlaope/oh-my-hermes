@@ -244,7 +244,7 @@ function images(s: State, on: boolean, placeholdersSeen = false): void {
   if (!on) return detachImages(s.term);
   void loadImages().then(
     (Ctor) => {
-      if (!s.gone && s.images) attachImages(s.term, Ctor, placeholdersSeen);
+      if (!s.gone && s.images) attachImages(s.term, Ctor, placeholdersSeen, s.el);
     },
     () => undefined, // the chunk would not load: no pictures
   );

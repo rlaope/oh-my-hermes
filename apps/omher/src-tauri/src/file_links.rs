@@ -135,7 +135,7 @@ pub fn own_group(group: &str, members: &[String], me: &str) -> bool {
 /// user's own ([`own_group`]).
 /// A lookup that fails is no.
 #[cfg(unix)]
-fn private_group(gid: u32, me: u32) -> bool {
+pub(crate) fn private_group(gid: u32, me: u32) -> bool {
     use std::ffi::CStr;
     let mut buf = vec![0 as libc::c_char; 64 * 1024];
     let mut grp: libc::group = unsafe { std::mem::zeroed() };
@@ -225,7 +225,7 @@ pub fn plain_windows(s: &str) -> &str {
 /// filesystem is no network one; Windows, it is no UNC path and its drive is not a remote one. `None`: it cannot be
 /// told (another system, a failed `statfs`), which is no link.
 #[cfg(target_os = "macos")]
-fn local_volume(real: &Path) -> Option<bool> {
+pub(crate) fn local_volume(real: &Path) -> Option<bool> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(real.as_os_str().as_bytes()).ok()?;
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
@@ -245,7 +245,7 @@ pub const NETWORK_FS: &[u32] = &[
 ];
 
 #[cfg(target_os = "linux")]
-fn local_volume(real: &Path) -> Option<bool> {
+pub(crate) fn local_volume(real: &Path) -> Option<bool> {
     use std::os::unix::ffi::OsStrExt;
     let c = std::ffi::CString::new(real.as_os_str().as_bytes()).ok()?;
     let mut st: libc::statfs = unsafe { std::mem::zeroed() };
@@ -257,7 +257,7 @@ fn local_volume(real: &Path) -> Option<bool> {
 }
 
 #[cfg(windows)]
-fn local_volume(real: &Path) -> Option<bool> {
+pub(crate) fn local_volume(real: &Path) -> Option<bool> {
     #[link(name = "kernel32")]
     extern "system" {
         fn GetDriveTypeW(root: *const u16) -> u32;
@@ -278,7 +278,7 @@ fn local_volume(real: &Path) -> Option<bool> {
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
-fn local_volume(_real: &Path) -> Option<bool> {
+pub(crate) fn local_volume(_real: &Path) -> Option<bool> {
     None
 }
 

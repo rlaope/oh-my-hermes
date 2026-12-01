@@ -1,0 +1,233 @@
+/* Floating media hover preview for confirmed terminal media links */
+.tm-hover {
+  position: fixed;
+  z-index: 60;
+  width: 264px;
+  padding: 6px;
+  border-radius: 10px;
+  background: var(--surface-2, #181b22);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.48);
+  pointer-events: none;
+  color: var(--text, #eef1f7);
+  font-family: var(--font-sans, system-ui, sans-serif);
+}
+
+.tm-hover-stage {
+  position: relative;
+  width: 100%;
+  height: 146px;
+  border-radius: 7px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.tm-hover-stage img,
+.tm-hover-stage video {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.tm-kind {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 1.5px 5px;
+  border-radius: 4px;
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  background: rgba(0, 0, 0, 0.68);
+  color: #fff;
+}
+
+.tm-hover-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 6px;
+  padding: 0 2px;
+  font-size: 11px;
+}
+
+.tm-hover-name {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-hover-size {
+  color: var(--muted, #8e97ad);
+  font-family: var(--font-mono, monospace);
+  font-size: 10px;
+  flex-shrink: 0;
+}
+
+.tm-hover-hint {
+  margin-top: 2px;
+  padding: 0 2px;
+  font-size: 10px;
+  color: var(--muted, #8e97ad);
+}
+
+/* In-app terminal media viewer modal */
+.tm-viewer-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  background: rgba(7, 9, 13, 0.78);
+  backdrop-filter: blur(6px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.tm-viewer {
+  max-width: min(92vw, 1080px);
+  max-height: 90vh;
+  min-width: 340px;
+  display: flex;
+  flex-direction: column;
+  background: var(--surface, #13161e);
+  border: 1px solid var(--border-strong, rgba(255, 255, 255, 0.14));
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 24px 72px rgba(0, 0, 0, 0.65);
+  color: var(--text, #eef1f7);
+}
+
+.tm-viewer-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-bottom: 1px solid var(--border, rgba(255, 255, 255, 0.08));
+  font-size: 12px;
+}
+
+.tm-viewer-name {
+  font-weight: 600;
+  max-width: 420px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tm-viewer-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1.5px 6px;
+  border-radius: 5px;
+  background: rgba(124, 109, 242, 0.2);
+  color: var(--accent-fg, #c4b5fd);
+}
+
+.tm-viewer-size {
+  font-size: 11px;
+  color: var(--muted, #8e97ad);
+  font-family: var(--font-mono, monospace);
+}
+
+.tm-viewer-sp {
+  flex: 1;
+}
+
+.tm-viewer-btn {
+  border: 1px solid var(--border, rgba(255, 255, 255, 0.12));
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text, #eef1f7);
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 4px 10px;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+.tm-viewer-btn:hover {
+  background: rgba(255, 255, 255, 0.13);
+}
+
+.tm-viewer-stage {
+  flex: 1;
+  min-height: 220px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  overflow: hidden;
+  background: rgba(0, 0, 0, 0.4);
+}
+
+.tm-viewer-img,
+.tm-viewer-video {
+  max-width: min(86vw, 1020px);
+  max-height: 76vh;
+  border-radius: 6px;
+  object-fit: contain;
+  transition: transform 0.08s ease-out;
+}
+
+.tm-viewer-msg {
+  padding: 36px 24px;
+  font-size: 12.5px;
+  color: var(--muted, #8e97ad);
+}
+
+/* Cell-anchored in-terminal inline GIF / video overlay layer (Mode 4) */
+.xterm-media-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.xterm-media-item {
+  position: absolute;
+  pointer-events: auto;
+  border-radius: 6px;
+  overflow: hidden;
+  background: rgba(12, 15, 22, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.xterm-media-item img,
+.xterm-media-item video {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  display: block;
+}
+
+.xterm-media-expand {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  background: rgba(12, 15, 22, 0.78);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.14s ease;
+}
+
+.xterm-media-item:hover .xterm-media-expand,
+.xterm-media-expand:focus-visible {
+  opacity: 1;
+}

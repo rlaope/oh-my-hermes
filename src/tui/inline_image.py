@@ -15,6 +15,7 @@ size, split into base64 chunks, and nothing else between or around them.
 
 from __future__ import annotations
 
+import base64
 from collections.abc import Mapping
 from dataclasses import dataclass
 import re
@@ -183,3 +184,60 @@ def preview_from(result: Mapping[str, Any]) -> Preview | None:
         return None
     image_id = int(_CHUNK.match(transmit).group(1))  # the first chunk's control, checked just above
     return Preview(MODE_KITTY, cols, rows, lines, transmit=transmit, image_id=image_id)
+
+
+# ── Omher inline media (images, animated GIFs, videos) ───────────────────────
+
+OMHER_MEDIA_EXTS = frozenset({"png", "jpg", "jpeg", "webp", "bmp", "avif", "gif", "mp4", "m4v", "webm", "mov"})
+OMHER_MEDIA_MAX_PER_REPLY = 6
+OMHER_MEDIA_COLS = 52
+OMHER_MEDIA_ROWS = 14
+_MEDIA_LINE = re.compile(r"^\s*MEDIA:\s*(.+?)\s*$")
+_FENCE_LINE = re.compile(r"^\s*(?:```|~~~)")
+
+
+def is_omher_media_path(path: str) -> bool:
+    """Whether `path` names a local passive media file omher renders inline (no URLs, shares, scripts, or control chars)."""
+    if not path or len(path) > 1024 or any(ord(ch) < 32 or ord(ch) == 127 for ch in path):
+        return False
+    if "://" in path or path.startswith("//") or path.startswith("\\\\"):
+        return False
+    name = path.rsplit("/", 1)[-1].rsplit("\\", 1)[-1]
+    if "." not in name:
+        return False
+    stem, ext = name.rsplit(".", 1)
+    return bool(stem) and ext.lower() in OMHER_MEDIA_EXTS
+
+
+def split_media_lines(text: str, limit: int | None = None) -> tuple[str, tuple[str, ...]]:
+    """Extract standalone `MEDIA:<path>` lines outside fenced code blocks, returning `(cleaned_text, paths)`.
+    When `limit` is set, media lines past `limit` stay in `cleaned_text` instead of being dropped."""
+    kept: list[str] = []
+    paths: list[str] = []
+    in_fence = False
+    for raw in text.splitlines():
+        if _FENCE_LINE.match(raw):
+            in_fence = not in_fence
+            kept.append(raw)
+            continue
+        if not in_fence and (limit is None or len(paths) < limit):
+            match = _MEDIA_LINE.match(raw)
+            if match:
+                candidate = match.group(1).strip().strip("`\"'")
+                if is_omher_media_path(candidate):
+                    paths.append(candidate)
+                    continue
+        kept.append(raw)
+    cleaned = "\n".join(kept).strip()
+    return cleaned, tuple(paths)
+
+
+def encode_omher_media(path: str, cols: int, rows: int, col: int = 0) -> str:
+    """Build an `OSC 1337;OmherMedia=...` escape sequence for one verified local media path."""
+    if not is_omher_media_path(path):
+        return ""
+    encoded = base64.b64encode(path.encode("utf-8")).decode("ascii")
+    c = max(8, min(120, int(cols)))
+    r = max(4, min(28, int(rows)))
+    x = max(0, min(200, int(col)))
+    return f"\x1b]1337;OmherMedia=path={encoded};cols={c};rows={r};col={x}\x07"
