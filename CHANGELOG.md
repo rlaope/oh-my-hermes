@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **GPT-5.6 Sol costs out at its list price again.** OpenAI's model page, re-read 2026-12-02, lists $5 / $30 per
+  million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
+  Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
+  shipped chain; a chain you set yourself can still name it.
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
