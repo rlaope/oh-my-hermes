@@ -34,6 +34,13 @@ SHORT_HINT = " · /whats-new lists it"
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.2": (
+        "Paste images and files into an omher bot's thread",
+        "Pause and resume a whole dag-ulw run from the dag tree",
+        "/sessions lists every local Hermes profile, one block per bot",
+        'A misread "be quiet" no longer silences a thread for good',
+        "Slash commands typed mid-turn follow Claude Code",
+    ),
     "5.0.1": (
         "/sessions lists your conversations, not cron or subagent runs",
         "The TUI follows Hermes' display.timestamps and display.show_cost",

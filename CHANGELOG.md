@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.2 - 2026-12-01
+
 - **Gemini 3.8 Flash and 3.6 Flash cost out at $1.50 / $7.50 from 2027-01-01 on their own.** Google's pricing page
   (re-read 2026-12-01) ends their $0.75 / $3.75 introductory card on 2026-12-31. A new dated price-step table moves a
   run's estimate to the new card when the run started at or after 2027-01-01T00:00:00Z; earlier runs keep the price
@@ -199,6 +201,10 @@ All notable changes will be documented here.
   group with the failure it answers (`answers`, outside the digest), so a failure settled after the group is answered
   by none and the run asks for a repair or stops; a group stored before the stamp is dated by when its first node went
   out. (`src/plugin_bundle/omh/dag_run.py`)
+
+- **TUI: a slash command sent now with Ctrl+Enter keeps its place in the queue.** When the interrupted turn left
+  unread steers behind, they went ahead of the command and the queue was held instead of running it; Up on the queue
+  head now cancels the send-now, and pressing it again sends no second interrupt (#3266).
 
 - **OMH TUI: Up/Down walks the input history past slash commands.** Recalling an earlier `/model` or `/config`
   with Up opened the `/` menu over it, and the next Up or Down moved the menu's highlight instead of the history, so
