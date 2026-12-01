@@ -34,6 +34,7 @@ class Language(NamedTuple):
     code: str
     quiet: tuple[str, ...]
     quiet_needs_address: tuple[str, ...] = ()
+    quiet_modifiers: tuple[str, ...] = ()
     vocative_suffixes: tuple[str, ...] = ()
     vocative_prefixes: tuple[str, ...] = ()
     second_person_tokens: tuple[str, ...] = ()
@@ -45,17 +46,24 @@ LANGUAGES: tuple[Language, ...] = (
         "en",
         quiet=("quiet", "be quiet", "shut up", "stay out", "hush", "shush", "shh", "stop talking", "keep quiet"),
         quiet_needs_address=("quiet", "hush", "shh"),
+        quiet_modifiers=("now", "please", "pls", "plz"),
         vocative_prefixes=("hey", "hi", "yo"),
         second_person_tokens=("you", "your", "yours", "yourself"),
     ),
     Language(
         "ko",
         quiet=(
-            "조용히", "조용", "조용히 해", "조용히 좀 해", "좀 조용히 해", "조용히 해줘", "조용히 해 줘",
-            "조용히 하세요", "조용히 해 주세요", "닥쳐", "닥쳐라", "입 다물어", "빠져", "빠져 있어",
-            "그만 끼어들어", "끼어들지 마",
+            "조용히", "조용", "조용히 좀", "조용히 해", "조용히 좀 해", "좀 조용히 해", "조용히 해줘", "조용히 해 줘",
+            "조용히 하세요", "조용히 해 주세요", "닥쳐", "닥쳐라", "닥쳐줘", "닥처", "닥처라", "닥처줘",
+            "닥치", "닥치고", "닥치라고", "닥처라고", "쉿", "입 다물어", "입 다물어라", "입 닫아",
+            "빠져", "빠져 있어", "그만 끼어들어", "끼어들지 마", "끼어들지 마세요",
+            "그만 말해", "그만 얘기해", "말하지 마", "답하지 마", "답장하지 마", "대답하지 마",
         ),
-        quiet_needs_address=("조용", "조용히", "빠져"),
+        quiet_needs_address=(
+            "조용", "조용히", "빠져", "쉿",
+            "그만 말해", "그만 얘기해", "말하지 마", "답하지 마", "답장하지 마", "대답하지 마",
+        ),
+        quiet_modifiers=("이제", "좀", "제발", "그만"),
         vocative_suffixes=("야", "아"),
         vocative_prefixes=("야",),
         second_person_tokens=(

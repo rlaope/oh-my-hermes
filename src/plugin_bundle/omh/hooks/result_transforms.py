@@ -98,6 +98,7 @@ from ..code_mode_guidance import annotate_execute_code_result
 from ..delegation_snapshot import appended, messenger_snapshot
 from ..engagement_nudges import annotate_engagement_nudge
 from ..kanban_readback import KANBAN_READBACK_TOOLS, transform_kanban_readback
+from ..messenger_gate import GATED_PLATFORMS, session_room_key
 from ..messenger_judgement import judged_reply
 from ..remote_wait_nudge import annotate_remote_wait, honest_stop_output
 from ..truncated_read_recovery import annotate_truncated_read_recovery
@@ -201,6 +202,13 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     return annotated
 
 
+def _judged_room_key(kwargs: dict[str, Any]) -> str:
+    """Room key for invisible-only reply suppression on gated chat platforms (`transform_llm_output` passes `platform`)."""
+    if str(kwargs.get("platform") or "").strip().casefold() not in GATED_PLATFORMS:
+        return ""
+    return session_room_key()
+
+
 def transform_llm_output(**kwargs: Any) -> str | None:
     """The end-of-turn half of unarmed remote waits, then the delegation snapshot.
 
@@ -236,6 +244,7 @@ def transform_llm_output(**kwargs: Any) -> str | None:
     restored = restore_round_end_answer(session_id=kwargs.get("session_id"), response_text=kwargs.get("response_text"))
     handled, replacement = judged_reply(
         kwargs.get("turn_id"), restored if restored is not None else kwargs.get("response_text"),
+        room_key=_judged_room_key(kwargs),
     )
     if handled:
         return replacement if replacement is not None else restored
