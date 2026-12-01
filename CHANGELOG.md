@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
+  owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
+  `session.resume`), each gateway RPC is bounded on its own, and the overall bound follows the phases the read
+  actually runs, so the app's dead-link timer (now 300 s) only catches a bridge that is gone. Fixes #3281.
+  (#3324 by @brixtonpham) (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews

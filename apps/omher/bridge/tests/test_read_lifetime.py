@@ -278,7 +278,8 @@ class ReadLifetime(BridgeCase):
 
     async def test_multi_phase_slow_reads_within_per_phase_limits_succeed(self):
         """Reproduces #3281's 37 s chat.open (18 s list + 19 s resume) and 39 s cold thread.open (25 s attach + 14 s
-        resume) scaled to 0.1 s RPC / 0.2 s attach budgets."""
+        resume) scaled to 0.4 s RPC / 0.8 s attach budgets. Every phase keeps 140 ms or more of slack under its own limit,
+        so a loaded runner (or Windows' ~15 ms timer) cannot push a phase over it."""
         env = ThreadEnv()
         base_factory = env.factory
         attach_delay = 0.0
@@ -293,9 +294,9 @@ class ReadLifetime(BridgeCase):
             hermes_home=env.home,
             gateway_factory=slow_factory,
             poll_s=3600,
-            read_rpc_timeout=0.10,
-            connect_timeout=0.20,
-            read_post_timeout=0.10,
+            read_rpc_timeout=0.40,
+            connect_timeout=0.80,
+            read_post_timeout=0.40,
         )
         async with env:
             s = await self.open(env)
@@ -304,23 +305,23 @@ class ReadLifetime(BridgeCase):
             c = env.clients["kami"]
             real = c.rpc
 
-            # 1) chat.open: session.list (0.06 s) + session.resume (0.065 s) = 0.125 s > single RPC limit (0.10 s)
+            # 1) chat.open: session.list (0.24 s) + session.resume (0.26 s) = 0.50 s > single RPC limit (0.40 s)
             async def slow_chat(method, **params):
                 if method == "session.list":
-                    await asyncio.sleep(0.06)
+                    await asyncio.sleep(0.24)
                 elif method == "session.resume":
-                    await asyncio.sleep(0.065)
+                    await asyncio.sleep(0.26)
                 return await real(method, **params)
 
             c.rpc = slow_chat
-            res = await asyncio.wait_for(s.req("chat.open", bot="kami"), 2)
+            res = await asyncio.wait_for(s.req("chat.open", bot="kami"), 5)
             self.assertTrue(res["ok"], res)
 
-            # 2) cold thread.open: attach (0.09 s < 0.20 s) + session.resume (0.05 s < 0.10 s) = 0.14 s > single RPC limit
+            # 2) cold thread.open: attach (0.36 s < 0.80 s) + session.resume (0.20 s < 0.40 s) = 0.56 s > single RPC limit
             await env.bridge._drop(env.bridge.conns["kami"], emit=False)
             env.bridge.conns["kami"].failed_at = 0.0
             env.bridge.conns["kami"].threads[tid] = {"id": tid, "title": ob.THREAD_PREFIX + "slow cold", "started_at": 1.0}
-            attach_delay = 0.09
+            attach_delay = 0.36
             orig_factory = slow_factory
 
             async def cold_factory(stack, path, **kw):
@@ -329,14 +330,14 @@ class ReadLifetime(BridgeCase):
 
                 async def slow_resume(method, **params):
                     if method == "session.resume":
-                        await asyncio.sleep(0.05)
+                        await asyncio.sleep(0.20)
                     return await orig_rpc(method, **params)
 
                 client.rpc = slow_resume
                 return client
 
             env.bridge.gateway_factory = cold_factory
-            res2 = await asyncio.wait_for(s.req("thread.open", bot="kami", thread=tid), 2)
+            res2 = await asyncio.wait_for(s.req("thread.open", bot="kami", thread=tid), 5)
             self.assertTrue(res2["ok"], res2)
             self.assertEqual(res2["result"]["thread"], tid)
 
