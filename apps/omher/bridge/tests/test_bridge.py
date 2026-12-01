@@ -3537,6 +3537,25 @@ class Runs(unittest.TestCase):
             # a fresh reader that never saw it whole skips it rather than raising
             self.assertEqual(ob.DagRuns().list("kami", prof), [])
 
+    def test_a_runs_goal_criteria_are_its_done_means(self):
+        """OMH's `criteria` (the goal split into checkable outcomes) ride on the run as id + one line: a malformed one,
+        one with no text or a bad id is dropped, token-like text is masked, at most 12, a run without them has no key."""
+        rec = {"run": "r", "session_id": "s", "goal": "g", "nodes": [{"id": "a"}], "criteria": [
+            {"id": "c1", "text": "  The tool is\n opt-in  "}, {"id": "Bad Id", "text": "x"}, {"id": "c2", "text": " "},
+            "c3", {"id": "c4", "text": "key sk-abcdefghijklmnopqrstuvwxyz0123 stays out"},
+            *({"id": f"n{i}", "text": "y" * 300} for i in range(20))]}
+        run = ob.dag_to_run(rec, "kami")
+        self.assertEqual([c["id"] for c in run["criteria"]][:3], ["c1", "c4", "n0"])
+        self.assertEqual(run["criteria"][0]["text"], "The tool is opt-in")
+        self.assertNotIn("sk-abcdefghijklmnopqrstuvwxyz0123", run["criteria"][1]["text"])
+        self.assertEqual(len(run["criteria"]), ob.DAG_CRITERIA_MAX)
+        self.assertTrue(all(len(c["text"]) <= ob.DAG_CRITERION_CHARS for c in run["criteria"]))
+        self.assertEqual(set(run["criteria"][0]), {"id", "text"})
+        self.assertNotIn("criteria", ob.dag_to_run({**rec, "criteria": []}, "kami"))
+        self.assertNotIn("criteria", ob.dag_to_run({k: v for k, v in rec.items() if k != "criteria"}, "kami"))
+        # the summary `runs.list` sends carries them too (only the nodes are left out)
+        self.assertEqual(ob.run_summary(run)["criteria"], run["criteria"])
+
     def test_symlinked_handoffs_and_folders_are_refused(self):
         with tempfile.TemporaryDirectory() as d:
             prof, dag = _runs_profile(Path(d), ["20261028_093610_1b12a114", "20261026_134438_3ae70257"])
