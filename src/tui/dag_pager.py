@@ -40,6 +40,7 @@ from .theme import Theme
 from .width import truncate_line
 
 if TYPE_CHECKING:
+    from .dag_evidence import StepEvidence
     from .dag_history import DagHistorySnapshot, DagRunPin
 
 DAG_KEYS = "Tab/n next  Shift-Tab/p prev  Space/Enter fold  d Details  ↑↓ Scroll  q Close"
@@ -85,9 +86,14 @@ class DagPager(Pager):
     on_select_pin: Callable[[DagRunPin | None], None] | None = None
     on_refresh_history: Callable[[], None] | None = None
     read_handoff_for_pin: Callable[[str, str], str] | None = None
+    read_step_evidence: Callable[[str], StepEvidence | None] | None = None
+    read_step_evidence_for_pin: Callable[[str, str], StepEvidence | None] | None = None
+    initial_evidence: bool = False
     _evidence: bool = field(default=False, init=False)
+    _direct_evidence: bool = field(default=False, init=False, repr=False, compare=False)
     _evidence_key: tuple[str, str, float | None] | None = field(default=None, init=False)
     _handoff: str = field(default="", init=False)
+    _step_evidence: StepEvidence | None = field(default=None, init=False, repr=False, compare=False)
     _evidence_frame: tuple[Any, ...] | None = field(default=None, init=False)
     _graph_top: int = field(default=0, init=False)
     _picker: bool = field(default=False, init=False, repr=False, compare=False)
@@ -113,6 +119,11 @@ class DagPager(Pager):
     _live: tuple[list[Line], tuple[tuple[str, int, int], ...], float, Any, int | None] | None = field(
         default=None, init=False, repr=False, compare=False)
     _follow: bool = field(default=True, init=False, repr=False, compare=False)  # scroll to the highlight next frame
+
+    def __post_init__(self) -> None:
+        if self.initial_evidence and self.node:
+            self._evidence = True
+            self._direct_evidence = True
 
     def take_history(self, snapshot: DagHistorySnapshot) -> bool:
         """Apply a history snapshot if it still matches current session and pin."""
@@ -211,6 +222,8 @@ class DagPager(Pager):
             return self._handle_picker_key(event, char, rows)
         if event.name == ESCAPE:
             if self._evidence:
+                if self._direct_evidence:
+                    return False
                 self._toggle_evidence()
                 return True
             return False
@@ -304,7 +317,7 @@ class DagPager(Pager):
         return True
 
     def _active_payload_and_owner(self) -> tuple[Any, str, bool]:
-        """Return `(payload, owner_session_id, allow_settled)` for the currently displayed view."""
+        """Return `(payload, owner_session_id, is_saved)` for the currently displayed view."""
         from .dag_history import pin_from_graph, pins_match
 
         hud_payload = self.payload()
@@ -338,17 +351,27 @@ class DagPager(Pager):
             return {"delegation_graph": self._saved_last_seen[0]}, self._saved_last_seen[1].owner_session_id, True
         return hud_payload, "", False
 
+    @staticmethod
+    def _allow_settled_payload(active_payload: Any, is_saved: bool) -> bool:
+        if is_saved:
+            return True
+        graph = active_payload.get("delegation_graph") if isinstance(active_payload, Mapping) else None
+        return isinstance(graph, Mapping) and graph.get("status") == "settled"
+
     def _toggle_evidence(self) -> None:
         if self._evidence:
             self._evidence = False
+            self._direct_evidence = False
             self.top = self._graph_top
             self._drawn = None
-            self._handoff, self._evidence_key, self._evidence_frame = "", None, None
+            self._handoff, self._step_evidence, self._evidence_key, self._evidence_frame = "", None, None, None
         else:
-            active_payload, _owner, allow_settled = self._active_payload_and_owner()
+            active_payload, _owner, is_saved = self._active_payload_and_owner()
+            allow_settled = self._allow_settled_payload(active_payload, is_saved)
             if self.same_session() and selected_node(active_payload, self.node, allow_settled=allow_settled) is not None:
                 self._graph_top = self.top
                 self._evidence = True
+                self._direct_evidence = False
                 self.top = 0
         self.clear_selection()
 
@@ -380,23 +403,31 @@ class DagPager(Pager):
         return super()._page(cols, rows, theme)
 
     def _draw_evidence(self, cols: int, theme: Theme) -> None:
-        active_payload, owner, allow_settled = self._active_payload_and_owner()
+        active_payload, owner, is_saved = self._active_payload_and_owner()
+        allow_settled = self._allow_settled_payload(active_payload, is_saved)
         node = selected_node(active_payload, self.node, allow_settled=allow_settled) if self.same_session() else None
         if node is None:
-            self._handoff, self._evidence_key, self._evidence_frame = "", None, None
+            self._handoff, self._step_evidence, self._evidence_key, self._evidence_frame = "", None, None, None
             self.lines = [(Span("Evidence unavailable · node is no longer in the current session graph", theme.muted),)]
             return
-        stamp = self._saved_read_at if allow_settled else self.read_at()
+        stamp = self._saved_read_at if is_saved else self.read_at()
         key = (self.node, owner, stamp)
         if self._evidence_key != key:
-            if owner and self.read_handoff_for_pin is not None:
+            step: StepEvidence | None = None
+            if owner and self.read_step_evidence_for_pin is not None:
+                step = self.read_step_evidence_for_pin(self.node, owner)
+            elif self.read_step_evidence is not None:
+                step = self.read_step_evidence(self.node)
+            if step is not None:
+                handoff = step.handoff
+            elif owner and self.read_handoff_for_pin is not None:
                 handoff = self.read_handoff_for_pin(self.node, owner)
             else:
                 handoff = self.read_handoff(self.node)
-            self._handoff, self._evidence_key = handoff, key
-        frame = (node, self._handoff, cols, theme)
+            self._handoff, self._step_evidence, self._evidence_key = handoff, step, key
+        frame = (node, self._handoff, self._step_evidence, cols, theme)
         if self._evidence_frame != frame:
-            self.lines = evidence_lines(*evidence(node, self._handoff), cols, theme)
+            self.lines = evidence_lines(*evidence(node, self._handoff, step=self._step_evidence), cols, theme)
             self._evidence_frame = frame
 
     def _draw_picker(self, cols: int, theme: Theme) -> None:
@@ -533,6 +564,17 @@ class DagPager(Pager):
                     self.lines = [(Span("Reading saved runs…", theme.muted),)]
                 self._boxes = ()
                 self._drawn = None
+                return
+            hud_graph = payload.get("delegation_graph") if isinstance(payload, Mapping) else None
+            if isinstance(hud_graph, Mapping) and hud_graph.get("status") == "settled" and hud_graph.get("nodes"):
+                lines, boxes = self._render_graph_lines(payload, cols, theme, Focus, None)
+                if lines:
+                    self.lines, self._boxes = lines, boxes
+                    self._drawn = (payload, cols, theme, self.depth, self.node, self.folded, self.details, None)
+                    return
+            self.lines = [(Span("Graph unavailable · no active delegation graph", theme.muted),)]
+            self._boxes = ()
+            self._drawn = None
             return
         lines, view = drawn
         boxes = tuple(view.boxes)
@@ -587,10 +629,16 @@ class DagPager(Pager):
         if self._picker:
             keys, title = "Enter Select  Esc Back  ↑↓ Move  r Refresh  q Close", "dag runs"
         elif self._evidence:
-            keys, title = "e Graph  r Refresh  ↑↓ Scroll  q Close", "node evidence"
+            keys = (
+                "Esc Back  e Graph  r Refresh  ↑↓ Scroll  q Close"
+                if self._direct_evidence
+                else "e Graph  r Refresh  ↑↓ Scroll  q Close"
+            )
+            title = "node evidence"
         else:
             keys, title = DAG_KEYS, self.title
-            active_payload, _owner, allow_settled = self._active_payload_and_owner()
+            active_payload, _owner, is_saved = self._active_payload_and_owner()
+            allow_settled = self._allow_settled_payload(active_payload, is_saved)
             if self.same_session() and selected_node(active_payload, self.node, allow_settled=allow_settled) is not None:
                 keys = "e Evidence  " + keys
             if self._has_runs_picker():
