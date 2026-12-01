@@ -1793,22 +1793,20 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # The id left the shipped chains on 2026-10-28 and stays priced for
     # overrides.
     "gemini-3.1-pro": (2.0, 12.0),
-    # Google list price (aistudio.google.com/docs/pricing, re-read
-    # 2026-11-18), Standard paid tier, no prompt-size tier: Gemini 4 Argon
-    # 2/10 through 2026-11-30, cached input 0.10 (APPROX_CACHE_READ_RATIO).
-    # From 2026-12-01 the card is 4/20 (cache 0.20, the same 0.05 ratio); a
-    # scheduled job re-reads the page that day and moves this row. Batch is
-    # half. GA 2026-10-13; 1,048,576-token unified context, 65,536 output per
+    # Google list price (aistudio.google.com/docs/pricing, read 2026-12-01),
+    # Standard paid tier, no prompt-size tier: Gemini 4 Argon 4/20 from
+    # 2026-12-01, cached input 0.20 (APPROX_CACHE_READ_RATIO). The 2/10
+    # introductory card (cache 0.10) ended 2026-11-30. Batch is half. GA
+    # 2026-10-13; 1,048,576-token unified context, 65,536 output per
     # synchronous request.
     # Thinking `low`/`medium`/`high` (default `medium`), never off.
-    "gemini-4-argon": (2.0, 10.0),
-    # Google list price (aistudio.google.com/docs/pricing, re-read
-    # 2026-11-18), paid tier only, no prompt-size tier: Gemini 4 Carbon 2/10
-    # through 2026-11-30, cached input 0.10 (APPROX_CACHE_READ_RATIO),
-    # implicit caching only. From 2026-12-01 the card is 4/20 (cache 0.20,
-    # the same 0.05 ratio); the same scheduled job moves this row. GA
-    # 2026-11-10.
-    "gemini-4-carbon": (2.0, 10.0),
+    "gemini-4-argon": (4.0, 20.0),
+    # Google list price (aistudio.google.com/docs/pricing, read 2026-12-01),
+    # paid tier only, no prompt-size tier: Gemini 4 Carbon 4/20 from
+    # 2026-12-01, cached input 0.20 (APPROX_CACHE_READ_RATIO), implicit
+    # caching only. The 2/10 introductory card (cache 0.10) ended 2026-11-30.
+    # GA 2026-11-10.
+    "gemini-4-carbon": (4.0, 20.0),
     # Google list price (aistudio.google.com/docs/pricing, re-read
     # 2026-11-18), Standard paid tier, no prompt-size tier and no dated
     # change on the card: Gemini 4 Hydrogen 1.50/7.50, cached input 0.075
@@ -1828,9 +1826,9 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # 2026-11-18), paid tier, no prompt-size tier: Gemini 3.8 Flash and 3.6
     # Flash 0.75/3.75, cached input 0.075 (the default tenth). Both are an
     # introductory price through 2026-12-31; from 2027-01-01 they are
-    # 1.50/7.50 (cache 0.15), and a scheduled job re-reads the page that day
-    # and moves both rows. 3.8 Flash went GA 2026-09-02 and 3.6 Flash
-    # 2026-07-21; both take 1,048,576 input and 65,536 output tokens. Thinking levels: 3.8 Flash `low`/`medium`/
+    # 1.50/7.50 (cache 0.15); APPROX_PRICE_STEPS applies that card to runs
+    # that start on or after 2027-01-01T00:00:00Z. 3.8 Flash went GA
+    # 2026-09-02 and 3.6 Flash 2026-07-21; both take 1,048,576 input and 65,536 output tokens. Thinking levels: 3.8 Flash `low`/`medium`/
     # `high` (default `medium`, `minimal` errors), 3.6 Flash `minimal` to
     # `high` (default `medium`). Gemini 3.7 Flash and 3.5 Flash were
     # deprecated on 2026-10-08 and route to 3.8 Flash and 3.6 Flash; neither
@@ -2008,13 +2006,13 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # DeepSeek V4 Pro cache hit 0.044 vs cache miss 1.32 per MTok input
     # (api-docs.deepseek.com/quick_start/pricing, read 2026-10-28).
     "deepseek-v4-pro": 0.0333,
-    # Gemini 4 Argon cached input 0.10 against 2.00 input through 2026-11-30,
-    # and 0.20 against 4.00 from 2026-12-01 (aistudio.google.com/docs/
-    # pricing, re-read 2026-11-18).
+    # Gemini 4 Argon cached input 0.20 against 4.00 input from 2026-12-01
+    # (aistudio.google.com/docs/pricing, read 2026-12-01); the ended
+    # introductory card had the same ratio (0.10 against 2.00).
     "gemini-4-argon": 0.05,
-    # Gemini 4 Carbon carries Argon's card: cached input 0.10 against 2.00
-    # through 2026-11-30, 0.20 against 4.00 from 2026-12-01
-    # (aistudio.google.com/docs/pricing, re-read 2026-11-18).
+    # Gemini 4 Carbon carries Argon's card: cached input 0.20 against 4.00
+    # from 2026-12-01 (aistudio.google.com/docs/pricing, read 2026-12-01);
+    # the same ratio as the ended 2/10 card.
     "gemini-4-carbon": 0.05,
     # Gemini 4 Hydrogen cached input 0.075 against 1.50 input
     # (aistudio.google.com/docs/pricing, re-read 2026-11-18).
@@ -2078,6 +2076,30 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     "qwen4-max": 0.05,
 }
 _DEFAULT_CACHE_READ_RATIO = 0.1
+
+
+# Dated list-price steps a vendor has already published. Each row is
+# (effective UTC epoch seconds, (input, output) per MTok); a run that started
+# at or after the instant is priced at the step, an earlier one keeps the
+# APPROX_PRICE_PER_MTOK row, so the switch needs no edit on the day and a
+# finished run keeps the price it ran at. Cache ratios are unchanged by a
+# step (each vendor below doubles cached input with the token price).
+APPROX_PRICE_STEPS: dict[str, tuple[tuple[float, tuple[float, float]], ...]] = {
+    # Google list price (aistudio.google.com/docs/pricing, read
+    # 2026-12-01): Gemini 3.8 Flash and 3.6 Flash 0.75/3.75 through
+    # 2026-12-31, 1.50/7.50 (cache 0.15) starting 2027-01-01.
+    "gemini-3.8-flash": ((1798761600.0, (1.50, 7.50)),),  # 2027-01-01T00:00:00Z
+    "gemini-3.6-flash": ((1798761600.0, (1.50, 7.50)),),  # 2027-01-01T00:00:00Z
+}
+
+
+def _stepped_price(price_key: str, prices: tuple[float, float], at: float | None) -> tuple[float, float]:
+    """The (input, output) list price in force at `at` (now when None)."""
+    when = time.time() if at is None else at
+    for effective, stepped in sorted(APPROX_PRICE_STEPS.get(price_key, ()), reverse=True):
+        if when >= effective:
+            return stepped
+    return prices
 
 
 # Token prices differ per user and drift over time: a gateway applies its own
@@ -2172,6 +2194,7 @@ def _approximate_cost_usd(
     output_tokens: float,
     cache_read_tokens: float,
     overrides: Mapping[str, tuple[float, float, float | None]] | None = None,
+    at: float | None = None,
 ) -> float | None:
     if (input_tokens + output_tokens) <= 0:
         return None
@@ -2206,7 +2229,7 @@ def _approximate_cost_usd(
     prices = APPROX_PRICE_PER_MTOK.get(price_key)
     if not prices:
         return None
-    input_price, output_price = prices
+    input_price, output_price = _stepped_price(price_key, prices, at)
     cache_ratio = APPROX_CACHE_READ_RATIO.get(
         canonical_key,
         APPROX_CACHE_READ_RATIO.get(base_key, _DEFAULT_CACHE_READ_RATIO),
@@ -3401,7 +3424,8 @@ def read_hermes_native_subagents(
         cost_override = bool(_model_price_override_key(priced_model, price_overrides))
         if not cost and not informative_cost_rows:
             approx = _approximate_cost_usd(
-                priced_model, input_tokens, output_tokens, cache_read, price_overrides
+                priced_model, input_tokens, output_tokens, cache_read, price_overrides,
+                at=child["started_at"] or None,
             )
             if approx is not None:
                 cost = approx

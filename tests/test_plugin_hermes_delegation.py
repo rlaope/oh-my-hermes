@@ -8,6 +8,7 @@ effort, mixture-category attribution (including the deliberate ``inherit``
 label), liveness windows, and the read_omh_hud merge.
 """
 
+import functools
 import hashlib
 import json
 import sqlite3
@@ -484,15 +485,15 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
     def test_gemini_4_argon_holds_the_gemini_slots_and_3_1_pro_labels_nothing(self):
         # Argon took every Gemini 3.1 Pro slot on 2026-10-28: it heads
         # google-search at `medium` and artistry at `high`, under every
-        # spelling, and costs out at the introductory list price with the
-        # 0.05 cache ratio. The retired id keeps its price and families for
-        # an operator override but labels no category.
+        # spelling, and costs out at the 2026-12-01 list price (4/20, cache
+        # 0.20) with the 0.05 cache ratio. The retired id keeps its price and
+        # families for an operator override but labels no category.
         cost = hermes_delegation_module._approximate_cost_usd
         for spelling in ("gemini-4-argon", "google/gemini-4-argon", "gemini-4-argon-2026-10-13"):
             with self.subTest(spelling=spelling):
                 self.assertEqual(mixture_category_for(spelling, "medium", parent_model="gpt-6.1-sol"), "google-search")
                 self.assertEqual(mixture_category_for(spelling, "high", parent_model="gpt-6.1-sol"), "artistry")
-                self.assertAlmostEqual(cost(spelling, 1_000_000, 1_000_000, 1_000_000), 2.0 + 10.0 + 0.10)
+                self.assertAlmostEqual(cost(spelling, 1_000_000, 1_000_000, 1_000_000), 4.0 + 20.0 + 0.20)
                 self.assertIs(provider_serves_alias(spelling, "google"), True)
                 self.assertIs(provider_serves_alias(spelling, "anthropic"), False)
         for effort in ("medium", "high"):
@@ -552,12 +553,12 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # halved ballpark of them); the tier carries its base's rate.
         "glm-5.2": (1.4, 4.4, 0.26),
         "glm-5.2-ultrafast": (1.4, 4.4, 0.26),
-        # Catalog sync, 2026-11-11: Gemini 4 Carbon carries Argon's
-        # introductory card (aistudio.google.com/docs/pricing).
-        "gemini-4-carbon": (2.0, 10.0, 0.10),
-        # Re-read 2026-11-18: Argon's introductory card, which runs through
-        # 2026-11-30 (4/20, cache 0.20, from 2026-12-01).
-        "gemini-4-argon": (2.0, 10.0, 0.10),
+        # Read 2026-12-01: Gemini 4 Carbon carries Argon's card, which
+        # doubled on 2026-12-01 (aistudio.google.com/docs/pricing).
+        "gemini-4-carbon": (4.0, 20.0, 0.20),
+        # Read 2026-12-01: Argon's card from 2026-12-01; the 2/10 (cache
+        # 0.10) introductory card ended 2026-11-30.
+        "gemini-4-argon": (4.0, 20.0, 0.20),
         # Catalog sync, 2026-11-13: Gemini 4 Hydrogen's own card, cached
         # input a twentieth of input (aistudio.google.com/docs/pricing).
         "gemini-4-hydrogen": (1.5, 7.5, 0.075),
@@ -570,7 +571,8 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
     }
 
     def test_catalog_sync_rows_cost_out_at_the_vendor_list_price(self):
-        cost = hermes_delegation_module._approximate_cost_usd
+        # Priced on 2026-12-01, before any dated step in APPROX_PRICE_STEPS.
+        cost = functools.partial(hermes_delegation_module._approximate_cost_usd, at=1796083200.0)
         for model_id, (input_rate, output_rate, cached_rate) in self._CATALOG_SYNC_RATES.items():
             with self.subTest(model_id=model_id):
                 self.assertEqual(
@@ -595,6 +597,25 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
                     mixture_category_for(model_id, "high", parent_model="gpt-6.1-sol"),
                     {"grok-4.7": "x-search", "gemini-4-argon": "artistry"}.get(model_id, ""),
                 )
+
+    def test_gemini_flash_price_steps_on_2027_01_01(self):
+        cost = hermes_delegation_module._approximate_cost_usd
+        step = 1798761600.0  # 2027-01-01T00:00:00Z
+        for model_id in ("gemini-3.8-flash", "gemini-3.6-flash", "google/gemini-3.8-flash"):
+            with self.subTest(model_id=model_id):
+                self.assertAlmostEqual(cost(model_id, 1_000_000, 1_000_000, 0, at=step - 1), 0.75 + 3.75)
+                self.assertAlmostEqual(cost(model_id, 1_000_000, 1_000_000, 0, at=step), 1.50 + 7.50)
+                # Cached input doubles with the step: the tenth of 1.50.
+                cached = cost(model_id, 0, 1, 1_000_000, at=step) - 7.50 / 1_000_000
+                self.assertAlmostEqual(cached, 0.15)
+        # An operator's own rate wins over the shipped step.
+        self.assertAlmostEqual(
+            cost("gemini-3.8-flash", 1_000_000, 0, 0, {"gemini-3.8-flash": (0.5, 1.0, None)}, at=step), 0.5
+        )
+        # A model with no step keeps its row on either side of the date.
+        self.assertEqual(
+            cost("gemini-4-hydrogen", 1_000, 1_000, 0, at=step), cost("gemini-4-hydrogen", 1_000, 1_000, 0, at=step - 1)
+        )
 
     def test_mixed_case_served_ids_meet_the_lower_case_price_rows(self):
         # MiniMax serves `MiniMax-M3` and `MiniMax-M3.1-Flash`; cost lookup

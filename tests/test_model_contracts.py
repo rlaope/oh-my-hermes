@@ -2275,8 +2275,8 @@ class GeminiArgonContractTests(unittest.TestCase):
         self.assertIn("official-client", contract["surface_notes"]["gemini_cli"])
         self.assertTrue(contract["surface_notes"]["openrouter"].endswith("community"))
         pricing = contract["pricing_usd_per_mtok"]
-        self.assertEqual((pricing["input"], pricing["cached_input"], pricing["output"]), (2.0, 0.10, 10.0))
-        self.assertIn("input 4.00", pricing["from_2026_12_01"])
+        self.assertEqual((pricing["input"], pricing["cached_input"], pricing["output"]), (4.0, 0.20, 20.0))
+        self.assertIn("input 2.00", pricing["through_2026_11_30"])
         self.assertEqual(APPROX_PRICE_PER_MTOK["gemini-4-argon"], (pricing["input"], pricing["output"]))
         self.assertAlmostEqual(pricing["input"] * APPROX_CACHE_READ_RATIO["gemini-4-argon"], pricing["cached_input"])
         self.assertTrue(all(source.startswith("https://ai.google.dev/") for source in contract["sources"]))
