@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **coding fanout: a unit that committed correctly is no longer failed by its own test run's `__pycache__/`.** An
+  external executor (Devin and others) that edited, tested and committed was reported `failed` when the test left an
+  untracked `__pycache__/` in a repo that does not ignore it, with a reason saying no commit existed. Units now run
+  with `PYTHONDONTWRITEBYTECODE=1` unless the environment policy denies or overrides it, producer intake disregards
+  untracked `__pycache__/*.pyc|*.pyo` the way it already disregards `.omx/`/`.omc/` (tracked changes and other
+  untracked files still refuse), and a refusal after a real commit names the commit and up to five offending paths.
+  Fixes #3287. Thanks @brixtonpham (#3317). (`src/coding/fanout_dispatch.py`, `src/coding/fanout_environment.py`)
+
 - **Gemini 4 Argon and Gemini 4 Carbon cost estimates double.** Google's introductory $2 / $10 per million tokens
   (cached input $0.10) for both models ended on 2026-11-30; the pricing page, read on 2026-12-01, lists $4 / $20 and
   cached input $0.20 from that day. A run on `gemini-4-argon` or `gemini-4-carbon` that the host recorded no cost
