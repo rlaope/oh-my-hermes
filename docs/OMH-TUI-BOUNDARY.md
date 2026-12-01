@@ -320,12 +320,29 @@ a run pins its owner segment and run ID. If the record is missing or unreadable,
 the pager does not substitute another run. Saved graphs remain browsable after
 the live HUD entry expires; missing child telemetry is labeled separately.
 
-`e` opens the highlighted node’s evidence and returns to the graph; `r` refreshes
-the current view. Evidence reads a bounded local handoff for the selected node
-from its owning DAG record. For a saved run, the owner segment must belong to
-the current conversation. The pager does not open links, read a remote backend,
-send prompts, or change runs. The terminal renders a static A2UI v1 Basic Catalog
-subset (`Card`, `Column`, `Text`, `Divider`) with inert Markdown fallback.
+`e` opens the highlighted node’s attempt-scoped evidence and returns to the graph;
+`r` refreshes the current view. In the bottom DAG tree during a turn, `e` on any
+persisted node, or `Enter` on a settled persisted node with no live `Roster`
+agent (while live and in-roster nodes keep `Enter` to open the child session or
+log), opens that node’s evidence directly with a frozen graph/owner/run snapshot
+(so later HUD updates for another owner segment or run do not replace the
+selected view) and returns to the intact composer draft on `Esc` or `q` with no
+gateway RPC. Evidence reads the authenticated owning DAG record (`omh_dag/v1`)
+and separates worker lifecycle (exact `(owner_session_id, run_id, node_id)`,
+latest attempt outcome/reason, explicit `Unavailable (ledger pruned >24h)`
+telemetry status, `handoff_checked: false` warning, and no live worktree diff
+substitution), attempt-bound criteria (declared stored criterion outcomes shown
+only when the actual latest attempt has a valid attempt number and token,
+labeled as self-reported attempt prose rather than receipt proof, and failing
+closed without backfilling from earlier attempts), structured receipts (no DAG
+producer emits receipt bindings in this slice, so structured receipts always
+render `Unavailable / Not emitted · Unverified`), and the bounded local
+node-level mutable handoff preview (explicitly labeled as not bound to an
+attempt and possibly from an earlier attempt). For a saved run, the owner
+segment must belong to the current conversation. The pager does not open links,
+read a remote backend, send prompts, or change runs. The terminal renders a
+static A2UI v1 Basic Catalog subset (`Card`, `Column`, `Text`, `Divider`) with
+inert Markdown fallback.
 
 Two keys in the agent list, and in the tree on the highlighted node's
 child, act on that agent, and only on the person's keypress: `x` interrupts it
