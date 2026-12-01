@@ -39,6 +39,7 @@ from omh.install.config_adapter import (
 )
 from omh.plugin_bundle.omh import register
 from omh.plugin_bundle.omh import memory_blocks
+from omh.plugin_bundle.omh import memory_provider
 from omh.plugin_bundle.omh.memory_governance import classify_memory_admission
 from omh.plugin_bundle.omh.memory_blocks import (
     DEFAULT_BLOCK_LIMIT_CHARS,
@@ -2143,6 +2144,51 @@ class ResolveNothingNeededTests(unittest.TestCase):
             self.assertEqual(fresh["trigger"], "turn")
             self.assertNotIn("superseded_by_trigger", fresh)
             self.assertIn(f'raised_at="{fresh["raised_at"]}"', self._pack(self._session(root, "s2")))
+
+    def test_a_brief_raised_again_within_the_second_is_served_in_the_same_session(self) -> None:
+        # `raised_at` has second precision: a re-raise inside the second the
+        # previous brief was served and resolved carried the same stamp, and
+        # the running session took it for the brief it had already served.
+        with TemporaryDirectory() as tmp, patch.object(memory_provider, "_utc_now", return_value="2026-12-01T01:00:00Z"):
+            root = Path(tmp).resolve()
+            _write_hermes_memory(root / ".hermes", "one short fact")
+            provider = self._session(root, "s1")
+
+            def pack(turn: int) -> str:
+                provider.on_turn_start(turn, "hi")
+                return provider.prefetch("hi")
+
+            for turn in range(1, DEFAULT_TURN_INTERVAL):
+                self.assertNotIn("<memory_consolidation", pack(turn))
+            self.assertIn("<memory_consolidation", pack(DEFAULT_TURN_INTERVAL))
+            first = self._latest(root)
+            self.assertEqual(self._resolve(root, "s1")["status"], "resolved")
+            for turn in range(DEFAULT_TURN_INTERVAL + 1, 2 * DEFAULT_TURN_INTERVAL):
+                self.assertNotIn("<memory_consolidation", pack(turn))
+            self.assertIn("<memory_consolidation", pack(2 * DEFAULT_TURN_INTERVAL))
+            again = self._latest(root)
+            self.assertTrue(again["due"])
+            self.assertEqual(again["raised_at"], first["raised_at"])
+            self.assertNotEqual(again["brief_id"], first["brief_id"])
+            # Served once: the next turn of the same session does not repeat it.
+            self.assertNotIn("<memory_consolidation", pack(2 * DEFAULT_TURN_INTERVAL + 1))
+
+    def test_a_brief_written_without_a_brief_id_is_served_once_per_session(self) -> None:
+        # Briefs on disk from before `brief_id` are told apart by raised_at and trigger.
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self._standing_brief(root)
+            path = consolidation_path(root / ".omh", root / ".hermes")
+            legacy = json.loads(path.read_text(encoding="utf-8"))
+            self.assertTrue(legacy.pop("brief_id"))
+            path.write_text(json.dumps(legacy), encoding="utf-8")
+            self.assertEqual(self._latest(root)["brief_id"], "")
+            provider = self._session(root, "s2")
+            self.assertIn(f'raised_at="{legacy["raised_at"]}"', self._pack(provider))
+            provider.on_turn_start(2, "keep going")
+            self.assertNotIn("<memory_consolidation", provider.prefetch("keep going"))
+            self.assertEqual(self._resolve(root, "s2")["status"], "resolved")
+            self.assertNotIn("<memory_consolidation", self._pack(self._session(root, "s3")))
 
     def test_a_standing_condition_stays_quiet_until_its_value_changes(self) -> None:
         with TemporaryDirectory() as tmp:

@@ -2414,8 +2414,10 @@ put a capture request on nearly every console turn). Those turns are not lost:
 the counter persists in the dreaming state and carries into the next session's
 interval. A brief is also served at most once per session: on the modes where
 Hermes replays provider context for the rest of the session, the same brief
-(`raised_at` and trigger) would otherwise ride every later turn, so it is not
-rendered again. `/new` and `/reset` start a new conversation and are served a
+(its `brief_id`; a brief written before that field, its `raised_at` and
+trigger) would otherwise ride every later turn, so it is not rendered again. A
+brief raised again within the second the last one was served is a new brief and
+is served. `/new` and `/reset` start a new conversation and are served a
 still-due brief again; a same-conversation session rebind is not.
 
 ### Per-profile dreaming state and the mode setting

@@ -245,8 +245,8 @@ _SESSION_ENDING_TRIGGERS = frozenset({"session_end", "shutdown", "session_start_
 
 
 def _brief_key(brief: dict[str, Any]) -> str:
-    """What identifies one brief: `raised_at` has second precision, so the trigger rides with it."""
-    return f"{brief.get('raised_at', '')}|{brief.get('trigger', '')}"
+    """What identifies one brief: its `brief_id`, with `raised_at` and trigger for a brief written before it had one."""
+    return f"{brief.get('brief_id', '')}|{brief.get('raised_at', '')}|{brief.get('trigger', '')}"
 
 
 class OmhMemoryProvider(_MemoryProviderBase):

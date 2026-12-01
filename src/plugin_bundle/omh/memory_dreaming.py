@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 import os
+import secrets
 from pathlib import Path
 from typing import Any, Callable
 
@@ -629,6 +630,10 @@ def build_consolidation_handoff(
         # state is when the PREVIOUS brief fired, which is strictly earlier;
         # labelling that "raised_at" mislabelled it for every consumer.
         "raised_at": raised_at,
+        # What identifies this brief. `raised_at` has second precision, so a
+        # brief raised again within the second it was resolved carried the
+        # same stamp and a running session took it for the one it had served.
+        "brief_id": secrets.token_hex(8) if reasons else "",
         "session_id": session_id,
         "messages_at_risk": messages_at_risk,
         "reasons": list(reasons),
@@ -690,6 +695,7 @@ def read_latest_consolidation(
     )
     normalized["trigger"] = str(data.get("trigger", "") or "")
     normalized["raised_at"] = str(data.get("raised_at", "") or "")
+    normalized["brief_id"] = str(data.get("brief_id", "") or "")
     normalized["record_expiry"] = normalize_record_expiry(data.get("record_expiry"))
     normalized["demotion_rows"] = normalize_demotion_rows(data.get("demotion_rows"))
     normalized["hermes_files"] = normalize_hermes_files(data.get("hermes_files"))
