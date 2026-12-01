@@ -31,13 +31,16 @@ process, where the ``omh`` package does not exist.
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta, timezone
 import json
 import os
 from pathlib import Path
-from typing import Any, Callable
+import re
+from typing import Any, Callable, Iterable, Mapping
 
 from . import runtime_paths
 from .group_activity_status import profile_slot
+from .hermes_memory import _parse_expires_at
 from .memory_state_files import state_file_lock, write_text_atomic, write_text_locked
 from .memory_store_io import guard_store_write
 
@@ -531,6 +534,133 @@ def normalize_demotion_rows(value: Any) -> list[dict[str, object]]:
     return rows
 
 
+# Promote and stale candidates: advice rows on the brief, never an action.
+# OpenClaw's deep-phase gates are minRecallCount=3, minUniqueQueries=3,
+# recencyHalfLifeDays=14 and maxAgeDays=30 (docs.openclaw.ai, memory promote).
+# Its recall-count gate is left out on purpose: measured on one operator's
+# store (497 records, read-only, 2026-12-01), 383 records had 3 or more serves
+# with the last one within 14 days -- 77% of the store -- so a serve count
+# picks nearly everything. The promote signal is distinct questions instead
+# (`served.json` `query_keys`, which start empty and accrue from this release;
+# their distribution is not measured yet). The same store had 64 records never
+# served and none served but idle for 30 days, so stale rows there come from
+# never-served records approved over 30 days ago, at most the cap.
+RECALL_PROMOTE_MIN_DISTINCT_QUERIES = 3
+RECALL_PROMOTE_WINDOW_DAYS = 14
+RECALL_STALE_AFTER_DAYS = 30
+RECALL_CANDIDATE_MAX_ROWS = 5
+RECALL_CANDIDATE_ROW_KINDS = ("promote_candidate", "stale_candidate")
+PROMOTE_CANDIDATE_INSTRUCTION = (
+    f"Each promote_candidate row is an unpinned record at least {RECALL_PROMOTE_MIN_DISTINCT_QUERIES} different "
+    f"questions needed in the last {RECALL_PROMOTE_WINDOW_DAYS} days. Advice only: name them to the user; pinning "
+    "one stays theirs (omh memory pin <record>)."
+)
+STALE_CANDIDATE_INSTRUCTION = (
+    f"Each stale_candidate row is a record approved over {RECALL_STALE_AFTER_DAYS} days ago that no pack served in "
+    f"{RECALL_STALE_AFTER_DAYS} days. Advice only: change nothing unless the user says one is no longer true; then "
+    'recall it and call omh_memory(action="retire", record_id=<record>, reason="user_asked").'
+)
+_CANDIDATE_RECORD_ID = re.compile(r"^[A-Za-z0-9_.:-]{1,120}$")
+
+
+def recall_candidate_rows(
+    records: Iterable[Mapping[str, Any]],
+    served: Mapping[str, Mapping[str, Any]],
+    *,
+    held: Iterable[str] = (),
+    now: datetime,
+) -> list[dict[str, object]]:
+    """Promote and stale candidate rows from the served counter, metadata only.
+
+    ``records`` are the live approved records, ``served`` is `served.json` as
+    `read_served_counts` returns it, and ``held`` the ids already pinned or
+    carried by a system block: those are kept on purpose (and a block's record
+    is never served as a record), so they are neither kind. Promote: at least
+    `RECALL_PROMOTE_MIN_DISTINCT_QUERIES` distinct query keys and a serve within
+    `RECALL_PROMOTE_WINDOW_DAYS`, most distinct first. Stale: approved over
+    `RECALL_STALE_AFTER_DAYS` ago and never served or not served for as long,
+    never-served then longest idle first. Each kind is capped at
+    `RECALL_CANDIDATE_MAX_ROWS`. The ranking reads none of this.
+    """
+    moment = now if now.tzinfo is not None else now.replace(tzinfo=timezone.utc)
+    excluded = set(held)
+    promote: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    stale: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    seen: set[str] = set()
+    for record in records:
+        record_id = str(record.get("record_id", "") or "")
+        if not _CANDIDATE_RECORD_ID.fullmatch(record_id) or record_id in seen or record_id in excluded:
+            continue
+        seen.add(record_id)
+        entry = served.get(record_id) or {}
+        last_served_at = str(entry.get("last_served_at", "") or "")
+        last_served = _parse_utc(last_served_at)
+        # Distinct questions INSIDE the window: a key counts only when it last
+        # served this record within it, so old questions plus one repeat today
+        # are not three recent ones.
+        raw_stamps = entry.get("query_key_seen")
+        key_stamps: Mapping[str, Any] = raw_stamps if isinstance(raw_stamps, Mapping) else {}
+        window_start = moment - timedelta(days=RECALL_PROMOTE_WINDOW_DAYS)
+        # Both ends bound the window: a stamp later than `now` (written before a
+        # clock rollback) is not evidence of a recent question either.
+        distinct = sum(
+            1
+            for key in (entry.get("query_keys") if isinstance(entry.get("query_keys"), list) else [])
+            if (key_seen := _parse_utc(str(key_stamps.get(key, "") or ""))) is not None and window_start <= key_seen <= moment
+        )
+        admission = record.get("admission") if isinstance(record.get("admission"), dict) else {}
+        approved_at = str(record.get("approved_at", "") or admission.get("admitted_at", "") or "")
+        approved = _parse_utc(approved_at)
+        if (
+            distinct >= RECALL_PROMOTE_MIN_DISTINCT_QUERIES
+            and last_served is not None
+            and moment - last_served <= timedelta(days=RECALL_PROMOTE_WINDOW_DAYS)
+        ):
+            row = {"kind": "promote_candidate", "record_id": record_id, "distinct_queries": distinct, "last_served_at": last_served_at}
+            promote.append(((-distinct, -last_served.timestamp(), record_id), row))
+        elif (
+            approved is not None
+            and moment - approved >= timedelta(days=RECALL_STALE_AFTER_DAYS)
+            and (last_served is None or moment - last_served >= timedelta(days=RECALL_STALE_AFTER_DAYS))
+        ):
+            row = {"kind": "stale_candidate", "record_id": record_id, "approved_at": approved_at, "last_served_at": last_served_at}
+            stale.append(((last_served.timestamp() if last_served else float("-inf"), approved.timestamp(), record_id), row))
+    return [
+        row
+        for ranked in (promote, stale)
+        for _, row in sorted(ranked, key=lambda item: item[0])[:RECALL_CANDIDATE_MAX_ROWS]
+    ]
+
+
+def normalize_recall_candidate_rows(value: Any) -> list[dict[str, object]]:
+    """Well-formed candidate rows: kind, record id, counts and timestamps only; at most the cap per kind."""
+    rows: list[dict[str, object]] = []
+    for item in value if isinstance(value, list) else []:
+        if not isinstance(item, dict) or item.get("kind") not in RECALL_CANDIDATE_ROW_KINDS:
+            continue
+        record_id = str(item.get("record_id", "") or "")
+        if not _CANDIDATE_RECORD_ID.fullmatch(record_id):
+            continue
+        if sum(1 for row in rows if row["kind"] == item["kind"]) >= RECALL_CANDIDATE_MAX_ROWS:
+            continue
+        row: dict[str, object] = {"kind": str(item["kind"]), "record_id": record_id}
+        if item["kind"] == "promote_candidate":
+            row["distinct_queries"] = _non_negative_int(item.get("distinct_queries"))
+        else:
+            row["approved_at"] = str(item.get("approved_at", "") or "")[:40]
+        row["last_served_at"] = str(item.get("last_served_at", "") or "")[:40]
+        rows.append(row)
+    return rows
+
+
+def _parse_utc(value: str) -> datetime | None:
+    """An aware UTC datetime from an ISO stamp; naive means UTC; None when unreadable.
+
+    The record-expiry parser's rule, hour 24 refused on every Python.
+    """
+    return _parse_expires_at(value)[0]
+
+
 def normalize_hermes_files(value: Any) -> list[dict[str, object]]:
     """Well-formed ``{label, headroom_chars, floor}`` per-file headroom rows; numbers and a label only."""
     return [
@@ -557,6 +687,7 @@ def build_consolidation_handoff(
     raised_at: str = "",
     demotion_rows: list[dict[str, object]] | None = None,
     hermes_files: list[dict[str, object]] | None = None,
+    recall_candidates: list[dict[str, object]] | None = None,
 ) -> dict[str, object]:
     """A prepared brief for whoever actually consolidates.
 
@@ -568,6 +699,11 @@ def build_consolidation_handoff(
     nearly full, by file, sha256 prefix and length only: this brief is written
     to a world-readable file and journalled metadata-only, so entry text never
     rides it. The renderer resolves a preview from the live Hermes file.
+
+    ``recall_candidates`` are promote and stale advice rows
+    (`recall_candidate_rows`), record ids and numbers only. They never add a
+    reason, and the renderer states their own instructions only when it
+    renders a row of that kind.
     """
     rows = normalize_demotion_rows(demotion_rows)
     requested = [_TRIGGER_INSTRUCTIONS.get(trigger, "Review what is below and consolidate what is durable.")]
@@ -604,6 +740,7 @@ def build_consolidation_handoff(
         "eviction_plan": dict(eviction_plan or {}),
         "demotion_rows": rows,
         "hermes_files": normalize_hermes_files(hermes_files),
+        "recall_candidates": normalize_recall_candidate_rows(recall_candidates),
         "requested_of_executor": requested,
         "redaction_policy": "metadata_only",
         "claim_boundary": (
@@ -660,6 +797,7 @@ def read_latest_consolidation(
     normalized["record_expiry"] = normalize_record_expiry(data.get("record_expiry"))
     normalized["demotion_rows"] = normalize_demotion_rows(data.get("demotion_rows"))
     normalized["hermes_files"] = normalize_hermes_files(data.get("hermes_files"))
+    normalized["recall_candidates"] = normalize_recall_candidate_rows(data.get("recall_candidates"))
     if normalized["due"] and not normalized["reasons"]:
         # A brief that claims to be due but cannot say why is not actionable.
         normalized["due"] = False

@@ -1504,6 +1504,23 @@ ranking reading it would feed itself — a served record would rank higher and
 be served again. A queued re-render that no prefetch returns is not a serve,
 and one render returned to several API calls in a turn is one serve.
 
+Each `served` entry also keeps `query_keys`: the distinct questions that served
+the record, as the first 12 hex chars of the sha256 of the prefetch query
+(lowercased, whitespace collapsed), newest last, at most 8, never the query
+text, and `query_key_seen`, when each kept key last served it. An entry
+written before the fields existed reads as none. When a consolidation brief
+fires on the operator console, it carries up to 5 `promote_candidate` rows (an
+unpinned record that no system block carries, with 3 or more distinct keys
+that each served it in the last 14 days, most keys first; a key with no stamp
+does not count) and up to 5 `stale_candidate` rows (approved 30 or more days
+ago and not served for 30 or more days, never-served first). The rows never make a brief due and change
+nothing: pinning stays `omh memory pin`, and retiring stays
+`omh_memory(action="retire")` when the user says a fact no longer holds. The
+gates start from OpenClaw's deep-phase values (3 recalls, 3 unique queries,
+14-day half-life, 30-day max age). The recall-count gate is left out, because
+on one measured store 77% of 497 records had 3 or more serves in 14 days.
+Neither counter feeds the ranking.
+
 A missing or corrupt counter file reads as empty and never blocks recall;
 both writers take the file's own lock for at most a second and drop the count
 rather than wait longer, and a rewrite keeps any key in an entry it does not
@@ -2383,12 +2400,79 @@ What the window guarantees, exactly:
 rule, so the two read stamps and frees identically. A parity test holds the
 record and journal counts together across the user and project stores.
 
+### The `<recent_work>` section
+
+The digest counts what changed; it never says what the operator was working
+on. The same first pack may also carry a short list of the `episode` records
+approved today and yesterday, newest first, one line each (the local date and
+the summary cut to 160 characters), at most five, then `+N more`. "Today" and
+"yesterday" are calendar dates in the profile's time zone (`timezone` in the
+profile `config.yaml`, else `HERMES_TIMEZONE`, else the machine's zone), not
+UTC: an episode approved at 23:30 the evening before is yesterday's. It rides
+the pack the digest rides, whether or not the digest has counts, and only on an
+attended operator console or the owner's DM: never a shared surface, a cron or
+subagent run, or a Kanban worker. Only records this render's recall selection
+judged eligible under its lens are listed, so a retired, superseded, expired,
+archived or out-of-scope episode never is, and one the records section shows
+in full (or the conversation already holds) is not listed again. It is the
+first section to give way to the pack budget, and it never moves the recall
+count. Turn it off with `recent_work: off` under
+`plugins.entries.omh.settings` (default `on`).
+
 ### Backups
 
 The provider's `backup_paths()` hands `<omh_home>/memory` to `hermes backup`
 when it exists as a real directory (not a symlink); it never creates or
 changes it. A restore can leave `principal.key` with the restoring process's
 umask mode; OMH re-tightens it to 0600 on its next read.
+
+## Pre-boundary memory flush
+
+Hermes reviews memory every `memory.nudge_interval` user turns (default 10).
+When a session ends early, through `/new`, a reset, or a gateway idle or LRU
+release, Hermes calls the provider's `on_session_end` with no model turn, so
+the turns since the last review are never looked at.
+
+OMH's `post_llm_call` hook (`memory_flush.py`) covers that gap. After a turn
+it starts one background fork of the session (`ctx.fork_session`) when all of
+these hold:
+
+- Hermes sent `review_signals`, its own memory review is not due this turn,
+  and background review is enabled for the session (not cron, not a subagent);
+- at least two user turns have passed since the last review;
+- the turn came from a messenger platform (Discord, Slack, Telegram and the
+  rest), where an idle release can come at any time;
+- no flush has started in this review window yet. The window reopens once
+  Hermes' own review resets the turn counter; it is kept in memory per
+  session, never on disk;
+- the turn's `side_question_token` is present and the person did not ask for
+  Jev. That token backs one side request per turn, shared by every plugin, so
+  a turn that asks for Jev leaves it to a Jev plugin.
+
+The fork sees the whole session on its warm cache, may call only
+`omh_memory` (action `capture`), runs at most 4 iterations, and is told to
+save only lasting facts, decisions or preferences not already in the recalled
+memory block, or to answer `NO_REPLY`. The hook never waits for it, and Hermes
+cancels it when the next turn starts. A refused fork (`None`) or an exception
+(`PluginHostUnsupported` under `plugins.isolation: host`) is a no-op, logged once
+at debug level without the user's text.
+
+The fork needs the `llm.session_fork` capability, which OMH declares in
+`plugin.yaml`. Hermes asks you to grant it once, at install or update, or
+through `hermes plugins capabilities omh`. Until it is granted, the fork returns
+`None`, the token stays unspent, and nothing happens.
+
+Turn it off per profile, beside `recall_mode`:
+
+```yaml
+plugins:
+  entries:
+    omh:
+      settings:
+        memory_flush: off   # or: auto (the default)
+```
+
+`off`, `false` and `no` all mean `off`. Any other value keeps `auto`.
 
 ## Dreaming
 

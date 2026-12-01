@@ -39,7 +39,7 @@ import threading
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 # A missing optional module or exported symbol is a capability gap; an
 # internal import failure in an existing host module must still propagate.
@@ -94,8 +94,12 @@ from .memory_dreaming import (
     HEADROOM_DEMOTE_INSTRUCTION,
     HEADROOM_TRIM_INSTRUCTION,
     normalize_demotion_rows,
+    normalize_recall_candidate_rows,
+    PROMOTE_CANDIDATE_INSTRUCTION,
     read_dreaming_state,
+    STALE_CANDIDATE_INSTRUCTION,
     read_latest_consolidation,
+    recall_candidate_rows,
     record_compaction,
     record_consolidation_observed,
     record_memory_write,
@@ -113,7 +117,8 @@ from .memory_prefetch_receipt import (
 )
 from .memory_principals import principal_recall_decision
 from .memory_query_sanitizer import sanitize_memory_query
-from .memory_recall_settings import configured_recall_line, configured_recall_mode, per_turn_recall_enabled, recall_line_shown
+from .memory_recall_settings import configured_recall_line, configured_recall_mode, per_turn_recall_enabled, recall_line_shown, recent_work_enabled
+from .memory_recent_work import profile_timezone, render_recent_work, select_recent_episodes
 from .memory_recall_selector import recall_revision, resolve_scope_allowlist
 from .memory_recall_support import _memory_query_split, _record_perspective_matches
 from .memory_session_digest import (
@@ -155,6 +160,7 @@ from .memory_records import (
     prefetch_scope_allowlist,
     prepare_prefetch_records,
     read_record_store_snapshot,
+    read_served_counts,
     record_served,
 )
 from .memory_open_reminders import (
@@ -181,6 +187,9 @@ CONSOLIDATION_MAX_ITEMS = 6
 # nearly-full file, and the rows have to share the render budget above.
 DEMOTION_BRIEF_MAX_ROWS = 3
 DEMOTION_PREVIEW_CHARS = 40
+# A promote or stale row quotes this much of its record's summary, resolved
+# from the live store at render time; the brief on disk holds ids only.
+RECALL_CANDIDATE_PREVIEW_CHARS = 60
 WRITE_JOURNAL_SCHEMA_VERSION = "omh_memory_write_journal_entry/v1"
 JOURNAL_LIMIT = 32
 # Swallowed write failures kept on the provider for the receipt; the count
@@ -219,6 +228,10 @@ REFERENCE_INDEX_PACK_MAX_CHARS = 600
 # fits whole beside a few omission lines.
 SYSTEM_BLOCKS_PACK_MAX_CHARS = DEFAULT_SYSTEM_RENDER_BUDGET_CHARS
 SYSTEM_BLOCKS_PACK_FLOOR_CHARS = 3_000
+# The recall selector's exclusions that leave a record eligible: the query or
+# the budget kept it out of this pack, not its lifecycle, scope or lens. Only
+# these (and the included records) may be listed under recent work.
+_RECENT_WORK_LIVE_EXCLUSIONS = frozenset({"no_query_overlap", "common_terms_only", "over_budget", "listed_this_session"})
 
 # Hermes sets these in a Kanban worker's environment
 # (`hermes_cli/kanban_db_dispatch.py`, the worker spawn). A worker is a CLI
@@ -659,13 +672,16 @@ class OmhMemoryProvider(_MemoryProviderBase):
     def _record_served(self, record_ids: tuple[str, ...]) -> None:
         """One serve per record, in the home that holds it; and the ids this session has now seen."""
         stamp = _utc_now()
+        # The query the served pack was rendered for: its distinct keys feed
+        # the brief's promote rows, never the ranking.
+        query = self._query
         homes = self._record_homes()
         by_home: dict[Path, list[str]] = {}
         for record_id in record_ids:
             home = next((home for home in homes if (home / "memory" / "records" / f"{record_id}.json").is_file()), homes[-1])
             by_home.setdefault(home, []).append(record_id)
         for home, ids in by_home.items():
-            self._safely("served_usage", home / "memory" / "served.json", lambda home=home, ids=ids: record_served(home, ids, now=stamp))
+            self._safely("served_usage", home / "memory" / "served.json", lambda home=home, ids=ids: record_served(home, ids, now=stamp, query=query))
         if self._session_id:
             session_id = self._session_id
             self._safely(
@@ -1373,18 +1389,31 @@ class OmhMemoryProvider(_MemoryProviderBase):
             brief = None
         if brief is not None and _brief_key(brief) == self._served_brief_at:
             brief = None
+        # Promote/stale rows hold ids only; their preview is the live summary.
+        summaries = {str(record.get("record_id", "")): str(record.get("summary", "") or "") for record in snapshot.records}
         # A status, not a memory either: counts only, and never the recall count.
         # Withheld for a turn that is not the owner's DM: it stays pending,
         # never spent where it cannot be shown.
         digest_withheld = self._digest_withheld()
         digest = "" if digest_withheld else self._session_digest_section()
+        # The episodes approved today and yesterday ride with the digest: the
+        # first pack of a session, on an attended console only, never a shared
+        # surface or a background or Kanban run.
+        recent_work = (
+            self._recent_work_section(prepared, snapshot.records, now=moment)
+            if not digest_withheld and self._digest_pending and self._attended
+            else ""
+        )
         fitted = fit_prefetch_pack(
             render_system=lambda budget: render_memory_blocks_within(system_blocks, total_chars=budget, evaluations=selection.evaluations),
             render_index=lambda budget: render_block_index(reference_blocks, evaluations=selection.evaluations, budget_chars=budget),
-            render_brief=lambda rows: render_consolidation_brief(brief, hermes_home=self._hermes_home, max_demote_rows=rows),
+            render_brief=lambda rows: render_consolidation_brief(
+                brief, hermes_home=self._hermes_home, max_demote_rows=rows, record_summaries=summaries
+            ),
             records=prepared.section.text,
             reminder=render_open_reminder(reminder) if reminder is not None else "",
             digest=digest,
+            recent_work=recent_work,
         )
         pack = fitted.text
         # The count is what the renderer emitted, never what selection chose,
@@ -1508,6 +1537,30 @@ class OmhMemoryProvider(_MemoryProviderBase):
 
         return self._guard_digest(section, "")
 
+    def _recent_work_section(self, prepared, records, *, now: datetime) -> str:
+        """The `<recent_work>` section for this render; "" when off or when nothing qualifies.
+
+        Live means what this render's recall selection judged eligible under
+        its lens -- included, or left out only for the query or the budget --
+        so a retired, superseded, expired, archived or out-of-scope record
+        never appears. A record the records section shows in full is not
+        listed again.
+        """
+        if not recent_work_enabled(self._profile_home):
+            return ""
+        pack = prepared.selection.pack
+        live = {str(item.get("record_id", "")) for item in pack.get("included_records", []) if isinstance(item, dict)}
+        live |= {
+            str(item.get("record_id", ""))
+            for item in pack.get("excluded_records", [])
+            if isinstance(item, dict) and item.get("reason") in _RECENT_WORK_LIVE_EXCLUSIONS
+        }
+        shown = {str(item["record_id"]) for item in prepared.section.rendered}
+        # And what the conversation already holds in full from an earlier pack.
+        shown |= {record_id for record_id, token in self._recalled.items() if not token.startswith("listed:")}
+        episodes = select_recent_episodes(records, now=now, tz=profile_timezone(self._profile_home), live_ids=live, shown_ids=shown)
+        return render_recent_work(episodes)
+
     def _recall_lens(self):
         """The gate prefetch and `omh_memory` recall apply, in their order: principal, scope, perspective.
 
@@ -1619,6 +1672,9 @@ class OmhMemoryProvider(_MemoryProviderBase):
                 for item in readings
                 if item.exists
             ],
+            # Advice rows ride a brief that fires for its own reasons; they
+            # never make one due. The console's only, like the brief itself.
+            recall_candidates=self._recall_candidates(blocks, now=moment) if reasons and self._attended else [],
         )
         if reasons:
             self._write_handoff(handoff)
@@ -1836,6 +1892,41 @@ class OmhMemoryProvider(_MemoryProviderBase):
         except Exception as error:
             self._write_failure_count += 1
             self._write_failures.append({"op": "demotion_rows", "path": label, "error": type(error).__name__})
+            del self._write_failures[:-WRITE_FAILURE_LIMIT]
+            return []
+
+    def _recall_candidates(self, blocks: tuple[MemoryBlock, ...], *, now: datetime) -> list[dict[str, object]]:
+        """Promote and stale advice rows from each record store's own served counter.
+
+        A record's serves are counted in the store that holds it, so each home
+        is weighed against its own `served.json`; the first home wins a shared
+        id. Pinned records and records a system block carries are kept on
+        purpose and are never a row. A store fault costs the rows, never the
+        brief, and is recorded like a swallowed write.
+        """
+        try:
+            homes = self._record_homes()
+            snapshot = read_record_store_snapshot(homes)
+            held = set(snapshot.pins) | {
+                str(block.source_record_identity.get("id", ""))
+                for block in blocks
+                if block.tier == SYSTEM_TIER and isinstance(block.source_record_identity, dict)
+            }
+            served: dict[str, dict[str, object]] = {}
+            records: list[dict[str, Any]] = []
+            seen: set[str] = set()
+            for home in homes:
+                for record_id, entry in read_served_counts(home).items():
+                    served.setdefault(record_id, entry)
+                for record in read_approved_records(home):
+                    record_id = str(record.get("record_id", "") or "")
+                    if record_id and record_id not in seen:
+                        seen.add(record_id)
+                        records.append(record)
+            return recall_candidate_rows(records, served, held=held, now=now)
+        except (OSError, ValueError, TypeError) as error:
+            self._write_failure_count += 1
+            self._write_failures.append({"op": "recall_candidates", "path": "served.json", "error": type(error).__name__})
             del self._write_failures[:-WRITE_FAILURE_LIMIT]
             return []
 
@@ -2198,10 +2289,13 @@ class FittedPack:
     reminder: str
     digest: str
     brief: str
+    recent_work: str = ""
 
     @property
     def text(self) -> str:
-        return "\n".join(part for part in (self.system, self.index, self.records, self.reminder, self.digest, self.brief) if part)
+        return "\n".join(
+            part for part in (self.system, self.index, self.records, self.reminder, self.digest, self.recent_work, self.brief) if part
+        )
 
 
 def fit_prefetch_pack(
@@ -2213,6 +2307,7 @@ def fit_prefetch_pack(
     reminder: str,
     digest: str,
     budget: int | None = None,
+    recent_work: str = "",
 ) -> FittedPack:
     """Every section inside one budget, so Hermes never spills the pack.
 
@@ -2220,19 +2315,20 @@ def fit_prefetch_pack(
     own caps, the reference index at `REFERENCE_INDEX_PACK_MAX_CHARS`, and the
     system blocks take what is left, at most `SYSTEM_BLOCKS_PACK_MAX_CHARS`.
     What gives, in order: system blocks down to the floor (or to their own
-    size when smaller), then index lines, then the brief's demote rows, then
-    system blocks below the floor. Each renderer returns a closed section or
-    nothing, so no closing tag, no record and no `<do>` line of the brief is
-    ever cut. The reminder and the digest are whole or absent; with the
-    sections at their caps they always fit, so dropping them (reminder first)
-    is the last resort that keeps the bound unconditional.
+    size when smaller), then the recent-work list, then index lines, then the
+    brief's demote rows, then system blocks below the floor. Each renderer
+    returns a closed section or nothing, so no closing tag, no record and no
+    `<do>` line of the brief is ever cut. The recent-work list, the reminder
+    and the digest are whole or absent; with the sections at their caps the
+    last two always fit, so dropping them (reminder first) is the last resort
+    that keeps the bound unconditional.
     """
     budget = PACK_BUDGET_CHARS if budget is None else budget
     index = render_index(REFERENCE_INDEX_PACK_MAX_CHARS)
     brief = render_brief(None)
 
     def rest() -> int:
-        return len("\n".join(part for part in (index, records, reminder, digest, brief) if part))
+        return len("\n".join(part for part in (index, records, reminder, digest, recent_work, brief) if part))
 
     def room() -> int:
         # One separator between the system section and the rest.
@@ -2240,6 +2336,9 @@ def fit_prefetch_pack(
         return budget - length - (1 if length else 0)
 
     wanted = min(SYSTEM_BLOCKS_PACK_FLOOR_CHARS, len(render_system(SYSTEM_BLOCKS_PACK_MAX_CHARS)[0]))
+    if room() < wanted:
+        # Background for the model, never asked for: it gives before anything the pack exists to carry.
+        recent_work = ""
     if room() < wanted and index:
         index = render_index(max(len(index) - (wanted - room()), 0))
     for rows in range(DEMOTION_BRIEF_MAX_ROWS - 1, -1, -1):
@@ -2251,7 +2350,7 @@ def fit_prefetch_pack(
     if rest() > budget:
         digest = ""
     system, block_count = render_system(max(min(SYSTEM_BLOCKS_PACK_MAX_CHARS, room()), 0))
-    return FittedPack(system, block_count, index, records, reminder, digest, brief)
+    return FittedPack(system, block_count, index, records, reminder, digest, brief, recent_work)
 
 
 def render_consolidation_brief(
@@ -2259,6 +2358,7 @@ def render_consolidation_brief(
     *,
     hermes_home: str | Path | None = None,
     max_demote_rows: int | None = None,
+    record_summaries: Mapping[str, str] | None = None,
 ) -> str:
     """The due brief as one bounded prompt section; "" when nothing is due.
 
@@ -2275,6 +2375,13 @@ def render_consolidation_brief(
     given up when the section would exceed its budget, then the reason and
     headroom lines; the `<do>` lines and the closing tag never are.
     ``max_demote_rows`` is the pack budget asking for fewer rows.
+
+    Promote and stale candidate rows are advice and give way before anything
+    else: the pack asking for fewer rows drops them all, and the section's own
+    budget pops them before any demote row. Each is resolved against
+    ``record_summaries`` (the live store) for a preview; a record no longer
+    there is dropped. Their instruction lines ride only with a row of their
+    kind, after the brief's own `<do>` lines.
     """
     if not brief or not brief.get("due"):
         return ""
@@ -2292,9 +2399,11 @@ def render_consolidation_brief(
             f' duplicate_clusters="{len(clusters)}" />'
         )
     rows = _demotion_row_lines(brief.get("demotion_rows"), hermes_home)
+    candidates = _recall_candidate_lines(brief.get("recall_candidates"), record_summaries)
     if max_demote_rows is not None:
-        # The pack's budget asked for fewer: the rows are the brief's only part that gives.
+        # The pack's budget asked for fewer: the advice rows go first, then demote rows.
         rows = rows[: max(max_demote_rows, 0)]
+        candidates = []
     # A per-file headroom line only for a file that has a reason or an offered
     # row: the others are not why this brief exists, and each line costs budget
     # the rows need.
@@ -2319,20 +2428,35 @@ def render_consolidation_brief(
         if not any(row.startswith('  <demote file="USER.md" ') for row in rendered):
             chosen = [item for item in chosen if item != HEADROOM_USER_GUARD_INSTRUCTION]
         tail = [f"  <do>{_text(item)}</do>" for item in chosen[:CONSOLIDATION_MAX_ITEMS]]
+        tail.extend(
+            f"  <do>{_text(instruction)}</do>"
+            for kind, instruction in (
+                ("promote_candidate", PROMOTE_CANDIDATE_INSTRUCTION),
+                ("stale_candidate", STALE_CANDIDATE_INSTRUCTION),
+            )
+            if any(row.startswith(f"  <{kind} ") for row in rendered)
+        )
         tail.append("  <do>Then tell the user in one short line what you remembered or trimmed, or that nothing needed changing.</do>")
         tail.append("</memory_consolidation>")
         return tail
 
-    while rows and len("\n".join([*lines, *rows, *tail_lines(rows)])) > CONSOLIDATION_RENDER_BUDGET_CHARS:
+    def total(body: list[str]) -> int:
+        return len("\n".join([*lines, *body, *tail_lines(body)]))
+
+    # Advice rows give first, last first, so the stale rows go before the promote rows.
+    while candidates and total([*rows, *candidates]) > CONSOLIDATION_RENDER_BUDGET_CHARS:
+        candidates.pop()
+    while rows and total([*rows, *candidates]) > CONSOLIDATION_RENDER_BUDGET_CHARS:
         rows.pop()
-    tail = tail_lines(rows)
+    body = [*rows, *candidates]
+    tail = tail_lines(body)
     # Still over: the detail lines under the opening tag give next, last first,
     # so a `<do>` line and the closing tag are never cut. The opening tag and
     # the longest tail the shipped instructions can make fit the budget
     # (tests/test_memory_pack_budget.py pins it).
-    while len(lines) > 1 and len("\n".join([*lines, *rows, *tail])) > CONSOLIDATION_RENDER_BUDGET_CHARS:
+    while len(lines) > 1 and len("\n".join([*lines, *body, *tail])) > CONSOLIDATION_RENDER_BUDGET_CHARS:
         lines.pop()
-    return "\n".join([*lines, *rows, *tail])
+    return "\n".join([*lines, *body, *tail])
 
 
 def _demotion_row_lines(value: object, hermes_home: str | Path | None) -> list[str]:
@@ -2354,6 +2478,24 @@ def _demotion_row_lines(value: object, hermes_home: str | Path | None) -> list[s
         lines.append(
             f'  <{row["kind"]} file="{_attr(row["file"])}" entry="{row["sha12"]}" chars="{len(entry)}">{_text(preview)}</{row["kind"]}>'
         )
+    return lines
+
+
+def _recall_candidate_lines(value: object, summaries: Mapping[str, str] | None) -> list[str]:
+    """One `<promote_candidate>` or `<stale_candidate>` line per row whose record is still in the store."""
+    lines = []
+    for row in normalize_recall_candidate_rows(value):
+        summary = (summaries or {}).get(str(row["record_id"]))
+        if summary is None:
+            continue
+        flat = " ".join(summary.split())
+        preview = flat if len(flat) <= RECALL_CANDIDATE_PREVIEW_CHARS else flat[:RECALL_CANDIDATE_PREVIEW_CHARS] + "…"
+        detail = (
+            f'distinct_queries="{row["distinct_queries"]}"'
+            if row["kind"] == "promote_candidate"
+            else f'last_served_at="{_attr(row["last_served_at"] or "never")}"'
+        )
+        lines.append(f'  <{row["kind"]} record="{_attr(row["record_id"])}" {detail}>{_text(preview)}</{row["kind"]}>')
     return lines
 
 

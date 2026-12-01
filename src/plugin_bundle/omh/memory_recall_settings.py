@@ -1,4 +1,4 @@
-"""The two profile settings that quiet recall: `recall_line` and `recall_mode`.
+"""The profile settings that quiet recall: `recall_line`, `recall_mode` and `recent_work`.
 
 Both live beside `dreaming_mode` in the profile's own ``config.yaml``, at
 ``plugins.entries.omh.settings.<name>``, and are read the same way: fresh on
@@ -33,6 +33,12 @@ RECALL_MODE_SETTING = "recall_mode"
 RECALL_MODES = ("auto", "on_demand", "off")
 DEFAULT_RECALL_MODE = "auto"
 
+# Whether a session's first pack lists the episodes approved today and
+# yesterday (`memory_recent_work`), on an attended operator console only.
+RECENT_WORK_SETTING = "recent_work"
+RECENT_WORK_VALUES = ("on", "off")
+DEFAULT_RECENT_WORK = "on"
+
 RECALL_SETTING_UNRECOGNIZED = "recall_setting_unrecognized"
 # `off` written bare is a YAML false, and `hermes config set ... off` stores it
 # as `false`; the false spellings all mean the profile chose `off`.
@@ -48,6 +54,15 @@ def read_recall_line_setting(hermes_home: str | Path | None) -> dict[str, object
 def read_recall_mode_setting(hermes_home: str | Path | None) -> dict[str, object]:
     """``{"value", "raw", "recognized"}`` for this profile's `recall_mode`, plus ``issue``/``reason`` when unread."""
     return _read_setting(hermes_home, RECALL_MODE_SETTING, RECALL_MODES, DEFAULT_RECALL_MODE)
+
+
+def read_recent_work_setting(hermes_home: str | Path | None) -> dict[str, object]:
+    """``{"value", "raw", "recognized"}`` for this profile's `recent_work`, plus ``issue``/``reason`` when unread."""
+    return _read_setting(hermes_home, RECENT_WORK_SETTING, RECENT_WORK_VALUES, DEFAULT_RECENT_WORK)
+
+
+def recent_work_enabled(hermes_home: str | Path | None) -> bool:
+    return read_recent_work_setting(hermes_home)["value"] == "on"
 
 
 def configured_recall_line(hermes_home: str | Path | None) -> str:

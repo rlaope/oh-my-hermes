@@ -16,6 +16,7 @@
 // An approval card's own 1/2/3 keys live on the card (src/chat/cards), never here.
 // None of these fire while an input method is composing (a Korean, Japanese or Chinese word not yet committed).
 import { folderGroups, getFolderPrefs, orderFolders } from "../sessions/folders";
+import { blockedKey, blockedNow } from "../items/blocked";
 import { useEffect } from "react";
 import { getStore, selectAsks, selectSidebarBots, type Ask, type FocusAsk } from "../state/store";
 import { termAskKey, termAsks } from "../sessions/termAsks";
@@ -198,8 +199,12 @@ export function useShortcuts(): void {
       } else if (hit.kind === "session") {
         stepTerminal(hit.step);
       } else if (hit.kind === "next-ask") {
-        // bot asks and terminal agents' asks, oldest first
-        const all = [...selectAsks(s), ...termAsks().map((t) => ({ bot: termAskKey(t.session), item: { id: t.id }, ts: t.ts }))].sort((x, y) => x.ts - y.ts);
+        // bot asks, terminal agents' asks and blocked Kanban tasks, oldest first
+        const all = [
+          ...selectAsks(s),
+          ...termAsks().map((t) => ({ bot: termAskKey(t.session), item: { id: t.id }, ts: t.ts })),
+          ...blockedNow().map((k) => ({ bot: blockedKey(k), item: { id: k.task }, ts: k.ts })),
+        ].sort((x, y) => x.ts - y.ts);
         const n = nextAsk(all, s.ui.focusAsk);
         if (n) void a.jumpToAsk(n.bot, n.item.id);
       } else if (hit.kind === "search") {
