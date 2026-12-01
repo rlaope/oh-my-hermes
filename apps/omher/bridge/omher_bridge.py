@@ -91,6 +91,8 @@ MAX_OPEN_MESSAGES = 200
 PEEK_CHARS = 400
 THINKING_MIN_GAP = 1.0
 CONNECT_TIMEOUT = 60.0
+READ_RPC_TIMEOUT = 30.0
+READ_POST_TIMEOUT = 5.0
 OFFLINE_COOLDOWN = 10.0
 # chat.attach: one 100 MB file arrives base64'd in one frame; Hermes' own attach calls cap images (25 MB) and
 # PDFs (50 MB) lower and say so. pdf.attach renders pages, so it gets more than the default RPC deadline.
@@ -10002,6 +10004,7 @@ class Conn:
         self.failed_at = 0.0
         self.failed_msg = ""
         self.lost = False  # its gateway went away (or never answered) without omher restarting it: back says so
+        self.dropped = asyncio.Event()  # set by _drop so in-flight chat/thread reads wake and answer `lost` at once
         self.main_id: str | None = None        # runtime id of the main chat
         self.main_stored: str | None = None
         self.generation = None
@@ -10066,7 +10069,9 @@ class Bridge:
     def __init__(self, *, token: str, hermes_home: Path | None = None, gateway_factory=None, eager: bool = False,
                  clock=time.monotonic, poll_s: float = 30.0, elsewhere_poll_s: float = 20.0,
                  brief_setup: bool = False, omher_home: Path | None = None, brief_runner=None, gateway_probe=None,
-                 voice_ticket=None):
+                 voice_ticket=None, connect_timeout: float = CONNECT_TIMEOUT,
+                 read_rpc_timeout: float = READ_RPC_TIMEOUT, read_post_timeout: float = READ_POST_TIMEOUT,
+                 peer_call_timeout: float = PEER_CALL_TIMEOUT):
         self.token = token
         # the one briefing job omher sets up itself (BOUNDARY rule 24): after the first bots.list, once per run
         self.brief_setup = brief_setup
@@ -10082,7 +10087,13 @@ class Bridge:
         self.clock = clock
         self.poll_s = poll_s
         self.elsewhere_poll_s = elsewhere_poll_s
+        self.connect_timeout = connect_timeout
+        self.read_rpc_timeout = read_rpc_timeout
+        self.read_post_timeout = read_post_timeout
+        self.peer_call_timeout = peer_call_timeout
         self.conns: dict[str, Conn] = {}
+        # in-flight chat.open / thread.open per chat (local or peer): overlapping opens join the first (#3281)
+        self._opening: dict[tuple, asyncio.Future] = {}
         # rule 59: delivery id -> (receiving bot, the bot its receipt names, the message as drawn): a teammate's message
         # drawn live before its sender's ack was seen, drawn again with that bot once the ack comes
         self.unproved: dict[str, tuple[str, str, dict]] = {}
@@ -10338,7 +10349,7 @@ class Bridge:
             conn.connecting = True
             stack = AsyncExitStack()
             try:
-                async with asyncio.timeout(CONNECT_TIMEOUT):
+                async with asyncio.timeout(self.connect_timeout):
                     client = await (self.gateway_factory(stack, bot["path"]) if endpoint is None
                                     else self.gateway_factory(stack, bot["path"], endpoint=endpoint))
             except asyncio.CancelledError:
@@ -10355,6 +10366,7 @@ class Bridge:
                 await self.emit("bot.status", name, status="offline", running=False)
                 raise BridgeError("bot_offline", conn.failed_msg)
             conn.stack, conn.client, conn.connecting, conn.failed_msg = stack, client, False, ""
+            conn.dropped = asyncio.Event()
             conn.pump = self._spawn(self._pump(conn))
             back = conn.lost and name not in self._reattaching
             if back:
@@ -10413,6 +10425,7 @@ class Bridge:
         was_turn = conn.in_turn
         pump, stack = conn.pump, conn.stack
         conn.client = conn.stack = conn.pump = None
+        conn.dropped.set()
         conn.in_turn = False
         conn.main_id = conn.main_stored = conn.generation = None
         conn.lost_turns = {}
@@ -10453,6 +10466,115 @@ class Bridge:
                 await self._drop(conn, reason=str(e))
                 raise BridgeError("bot_offline", f"{conn.name} lost its gateway: {e}")
             raise
+
+    def read_budget(self, op: str, *, bot: str, existing_only: bool = False) -> float:
+        """Maximum wall time this bridge allows one ``chat.open`` or ``thread.open`` from its own phases (#3281):
+        peer forwards use ``peer_call_timeout``; local reads add ``connect_timeout`` only when the gateway is not yet
+        attached, plus ``read_rpc_timeout`` per serial gateway RPC (1 for ``thread.open``, 2 for an existing Bot Chat,
+        up to 4 when a first Bot Chat may be created and renamed) and ``read_post_timeout`` for ``chat.open``'s local
+        post-RPC assembly."""
+        if ":" in bot:
+            return self.peer_call_timeout
+        conn = self.conns.get(bot)
+        attach = 0.0 if (conn is not None and conn.connected) else self.connect_timeout
+        if op == "thread.open":
+            return attach + self.read_rpc_timeout
+        rpcs = 2 if (existing_only or (conn is not None and conn.main_id)) else 4
+        return attach + rpcs * self.read_rpc_timeout + self.read_post_timeout
+
+    async def _read_call(self, conn: Conn, method: str, **params):
+        """One gateway RPC inside a chat/thread read, bounded by ``read_rpc_timeout`` and woken at once if ``_drop``
+        marks the connection lost (#3281)."""
+        if not conn.connected:
+            raise BridgeError("bot_offline", f"{conn.name} is offline")
+        dropped = conn.dropped
+        rpc = asyncio.ensure_future(self._call(conn, method, **params))
+        lost = asyncio.ensure_future(dropped.wait())
+        try:
+            async with asyncio.timeout(self.read_rpc_timeout):
+                done, _ = await asyncio.wait({rpc, lost}, return_when=asyncio.FIRST_COMPLETED)
+            if rpc in done:
+                return rpc.result()
+            rpc.cancel()
+            with contextlib.suppress(BaseException):
+                await rpc
+            raise BridgeError("lost", f"{conn.name} lost its gateway")
+        except (asyncio.TimeoutError, TimeoutError):
+            rpc.cancel()
+            with contextlib.suppress(BaseException):
+                await rpc
+            raise BridgeError("timeout", "the gateway did not answer in time") from None
+        finally:
+            if not lost.done():
+                lost.cancel()
+                with contextlib.suppress(BaseException):
+                    await lost
+            if not rpc.done():
+                rpc.cancel()
+                with contextlib.suppress(BaseException):
+                    await rpc
+
+    async def _join_opening(self, pending: asyncio.Future) -> Reply:
+        try:
+            return Reply(dict(await asyncio.shield(pending)))
+        except asyncio.CancelledError:
+            if not pending.cancelled():
+                raise
+            raise BridgeError("lost", "the chat read was interrupted; try again") from None
+
+    async def _coalesce_open(self, key: tuple, work, *, budget: float | None = None) -> Reply:
+        """One ``chat.open`` / ``thread.open`` in flight per chat at this bridge (#3281): a second overlapping request
+        joins the first (without replaying waiting prompts twice) so no duplicate ``session.resume`` reaches Hermes."""
+        pending = self._opening.get(key)
+        if pending is not None:
+            return await self._join_opening(pending)
+        fut = asyncio.get_running_loop().create_future()
+        self._opening[key] = fut
+        try:
+            if budget is not None:
+                try:
+                    async with asyncio.timeout(budget):
+                        out = await work()
+                except (asyncio.TimeoutError, TimeoutError):
+                    raise BridgeError("timeout", "the gateway did not answer in time") from None
+            else:
+                out = await work()
+            reply = out if isinstance(out, Reply) else Reply(out)
+            fut.set_result(reply.result)
+            return reply
+        except asyncio.CancelledError:
+            fut.cancel()
+            raise
+        except Exception as e:
+            fut.set_exception(e)
+            fut.exception()  # read here: waiters re-raise it; none waiting must not log an unhandled future exception
+            raise
+        finally:
+            if self._opening.get(key) is fut:
+                del self._opening[key]
+
+    async def _coalesce_chat_open(self, bot: str, existing_only: bool, work, *, budget: float | None = None) -> Reply:
+        """Coalesce ``chat.open`` for ``bot`` while keeping ``existing_only`` from creating a Bot Chat and letting a
+        full open proceed if an overlapping ``existing_only`` peek answered ``not_found``."""
+        full_key = ("chat", bot, False)
+        peek_key = ("chat", bot, True)
+        if existing_only:
+            pending = self._opening.get(full_key) or self._opening.get(peek_key)
+            if pending is not None:
+                return await self._join_opening(pending)
+            return await self._coalesce_open(peek_key, work, budget=budget)
+        while True:
+            pending = self._opening.get(full_key)
+            if pending is not None:
+                return await self._join_opening(pending)
+            peek = self._opening.get(peek_key)
+            if peek is None:
+                return await self._coalesce_open(full_key, work, budget=budget)
+            try:
+                return await self._join_opening(peek)
+            except BridgeError as e:
+                if e.code != "not_found":
+                    raise
 
     # ------------------------------------------------------------ gateway events -> UI events
 
@@ -10976,17 +11098,18 @@ class Bridge:
             return await self._attach_main(conn, existing_only)
 
     async def _attach_main(self, conn: Conn, existing_only: bool) -> dict:
-        rows = (await self._call(conn, "session.list", title=BOT_CHAT_TITLE, include_hidden=True, limit=5)).get("sessions") or []
+        rows = (await self._read_call(conn, "session.list", title=BOT_CHAT_TITLE, include_hidden=True, limit=5)).get("sessions") or []
         if rows:
             stored = rows[0].get("resolved_id") or rows[0]["id"]
-            snap = await self._call(conn, "session.resume", session_id=stored)
+            snap = await self._read_call(conn, "session.resume", session_id=stored)
             snap.setdefault("stored_session_id", stored)
         elif existing_only:
             raise BridgeError("not_found", "this bot has no Bot Chat yet")
         else:
-            snap = await self._call(conn, "session.create", title=BOT_CHAT_TITLE, hidden=True, follow_profile_config=True)
+            snap = await self._read_call(conn, "session.create", title=BOT_CHAT_TITLE, hidden=True, follow_profile_config=True)
             try:  # materialise the row now, like Hermes' own desktop, so a second open finds it
-                await self._set_meta(conn, snap["session_id"], "rename", title=BOT_CHAT_TITLE)
+                async with asyncio.timeout(2 * self.read_rpc_timeout):
+                    await self._set_meta(conn, snap["session_id"], "rename", title=BOT_CHAT_TITLE)
             except Exception as e:
                 if _named(e, "GatewayClientError") and not _named(e, "GatewayRPCError"):
                     raise
@@ -11006,43 +11129,56 @@ class Bridge:
         return conn.main_id
 
     async def op_chat_open(self, p) -> Reply:
-        conn = await self._conn(p.get("bot"))
-        snap = await self._ensure_main(conn, existing_only=p.get("existing_only") is True)
-        info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
-        bot = conn.bot
-        running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
-        conn.in_turn = running
-        conn.watch_names = self._watch_names(conn.name)
-        conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen)
-        bots = await asyncio.to_thread(self._bot_names)
-        # rule 59: who sent the teammate messages it holds, from their receipts and proven by that bot's own ack; the
-        # deliveries it still waits on, and the ones it sent (proof of its own teammate messages)
-        known = {name: dict(c.sent) for name, c in self.conns.items()}
-        senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
-        acked: dict[str, str] = {}
-        sent: dict[str, str] = {}
-        messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
-                                 acked=acked, sent=sent)
-        conn.acked = {**acked, **conn.acked}
-        await self._own_acks(conn, sent)
-        result = {"session_id": conn.main_id, "messages": messages + waiting,
-                  "running": running, "lost": lost,
-                  "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
-                  "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),
-                  "reasoning_wire": str(info.get("reasoning_effort_wire") or "")}
-        prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
+        bot_name = self._bot(p.get("bot"))["name"]
+        existing_only = p.get("existing_only") is True
 
-        asks = [x for x in (snap.get("open_requests") or [])
-                if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
+        async def run() -> Reply:
+            conn = await self._conn(bot_name)
+            snap = await self._ensure_main(conn, existing_only=existing_only)
+            info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
+            bot = conn.bot
+            running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
+            conn.in_turn = running
+            conn.watch_names = self._watch_names(conn.name)
+            conn.lost_turns, lost, waiting = pending_turns(snap, conn.watch_names, conn.queued_seen)
+            try:
+                async with asyncio.timeout(self.read_post_timeout):
+                    bots = await asyncio.to_thread(self._bot_names)
+                    # rule 59: who sent the teammate messages it holds, from their receipts and proven by that bot's own ack; the
+                    # deliveries it still waits on, and the ones it sent (proof of its own teammate messages)
+                    known = {name: dict(c.sent) for name, c in self.conns.items()}
+                    senders = await asyncio.to_thread(self._senders, conn, snap.get("messages"), bots, known)
+                    acked: dict[str, str] = {}
+                    sent: dict[str, str] = {}
+                    messages = chat_messages(snap.get("messages"), conn.watch_names, running, main=True, bots=bots, senders=senders,
+                                             acked=acked, sent=sent)
+                    conn.acked = {**acked, **conn.acked}
+                    await self._own_acks(conn, sent)
+            except (asyncio.TimeoutError, TimeoutError):
+                raise BridgeError("timeout", "the gateway did not answer in time") from None
+            result = {"session_id": conn.main_id, "messages": messages + waiting,
+                      "running": running, "lost": lost,
+                      "model": str(info.get("model") or bot["model"]), "provider": str(info.get("provider") or bot["provider"]),
+                      "reasoning": str(info.get("reasoning_effort") or bot["reasoning"]),
+                      "reasoning_wire": str(info.get("reasoning_effort_wire") or "")}
+            prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
 
-        async def replay():  # prompts still waiting on the person
-            for x in prompts:
-                pid = str(x["prompt_id"])
-                conn.prompts[pid] = x.get("execution_generation")
-                await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x)
-            for x in asks:
-                await self._batch_clarify(conn, x)
-        return Reply(result, replay if prompts or asks else None)
+            asks = [x for x in (snap.get("open_requests") or [])
+                    if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
+
+            async def replay():  # prompts still waiting on the person
+                for x in prompts:
+                    pid = str(x["prompt_id"])
+                    conn.prompts[pid] = x.get("execution_generation")
+                    await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x)
+                for x in asks:
+                    await self._batch_clarify(conn, x)
+            return Reply(result, replay if prompts or asks else None)
+
+        return await self._coalesce_chat_open(
+            bot_name, existing_only, run,
+            budget=self.read_budget("chat.open", bot=bot_name, existing_only=existing_only),
+        )
 
     async def _target(self, conn: Conn, p: dict) -> tuple[str, FolderChat | None]:
         """The chat an op acts on: the main chat, or with ``session`` a folder chat this bridge created. Any
@@ -11715,44 +11851,54 @@ class Bridge:
 
     async def op_thread_open(self, p) -> Reply:
         """Attach a thread (resume) and return its messages, as ``chat.open`` does for the main chat; prompts still
-        waiting on the person are sent again after the reply."""
-        conn = await self._conn(p.get("bot"))
-        tid = self._thread_known(conn, p.get("thread"))
-        chat = conn.folders.get(tid)
-        snap = await self._call(conn, "session.resume", session_id=chat.stored_id if chat else tid)
-        info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
-        running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
-        if chat is None:
-            row = conn.threads.get(tid) or {}
-            chat = FolderChat(tid, str(info.get("cwd") or ""), str(snap["session_id"]), tid,
-                              str(snap.get("subscription_id") or ""), kind="thread", title=thread_name(row.get("title") or ""))
-            chat.started = float(row.get("started_at") or chat.started)
-            self._keep_chat(conn, chat)
-        else:
-            chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
-        if snap.get("execution_generation") is not None:
-            chat.generation = snap["execution_generation"]
-        if type(snap.get("revision")) is int:
-            chat.revision = snap["revision"]
-        chat.in_turn = running
-        chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
-        result = {"thread": tid, "session_id": tid, "title": chat.title, "cwd": chat.cwd,
-                  "messages": chat_messages(snap.get("messages"), running=running) + waiting, "running": running,
-                  "lost": lost,
-                  "model": str(info.get("model") or conn.bot["model"]), "provider": str(info.get("provider") or conn.bot["provider"]),
-                  "reasoning": str(info.get("reasoning_effort") or conn.bot["reasoning"])}
-        prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
-        asks = [x for x in (snap.get("open_requests") or [])
-                if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
+        waiting on the person are sent again after the reply. Overlapping opens for the same thread coalesce here so
+        only one ``session.resume`` reaches Hermes (#3281)."""
+        bot_name = self._bot(p.get("bot"))["name"]
+        tid_arg = p.get("thread")
+        if not isinstance(tid_arg, str) or not tid_arg:
+            raise BridgeError("bad_request", "missing thread")
 
-        async def replay():
-            for x in prompts:
-                pid = str(x["prompt_id"])
-                chat.prompts[pid] = x.get("execution_generation")
-                await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
-            for x in asks:
-                await self._batch_clarify(conn, x)
-        return Reply(result, replay if prompts or asks else None)
+        async def run() -> Reply:
+            conn = await self._conn(bot_name)
+            tid = self._thread_known(conn, tid_arg)
+            chat = conn.folders.get(tid)
+            snap = await self._read_call(conn, "session.resume", session_id=chat.stored_id if chat else tid)
+            info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
+            running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
+            if chat is None:
+                row = conn.threads.get(tid) or {}
+                chat = FolderChat(tid, str(info.get("cwd") or ""), str(snap["session_id"]), tid,
+                                  str(snap.get("subscription_id") or ""), kind="thread", title=thread_name(row.get("title") or ""))
+                chat.started = float(row.get("started_at") or chat.started)
+                self._keep_chat(conn, chat)
+            else:
+                chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
+            if snap.get("execution_generation") is not None:
+                chat.generation = snap["execution_generation"]
+            if type(snap.get("revision")) is int:
+                chat.revision = snap["revision"]
+            chat.in_turn = running
+            chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
+            result = {"thread": tid, "session_id": tid, "title": chat.title, "cwd": chat.cwd,
+                      "messages": chat_messages(snap.get("messages"), running=running) + waiting, "running": running,
+                      "lost": lost,
+                      "model": str(info.get("model") or conn.bot["model"]), "provider": str(info.get("provider") or conn.bot["provider"]),
+                      "reasoning": str(info.get("reasoning_effort") or conn.bot["reasoning"])}
+            prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
+            asks = [x for x in (snap.get("open_requests") or [])
+                    if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
+
+            async def replay():
+                for x in prompts:
+                    pid = str(x["prompt_id"])
+                    chat.prompts[pid] = x.get("execution_generation")
+                    await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
+                for x in asks:
+                    await self._batch_clarify(conn, x)
+            return Reply(result, replay if prompts or asks else None)
+
+        return await self._coalesce_open(("thread", bot_name, tid_arg), run,
+                                         budget=self.read_budget("thread.open", bot=bot_name))
 
     async def op_thread_prs(self, p) -> dict:
         """The PRs a thread's bot named and GitHub's word on each (BOUNDARY rules 21 and 40): the thread's saved
@@ -13470,7 +13616,18 @@ class Bridge:
         params["bot"] = name
         if op == "automations.add" and params.get("deliver") == f"bot-chat:{key}":
             params["deliver"] = f"bot-chat:{name}"
-        out = await link.call(op, params)
+        if op == "chat.open":
+            out = (await self._coalesce_chat_open(
+                key, params.get("existing_only") is True,
+                lambda: link.call(op, params, self.peer_call_timeout),
+            )).result
+        elif op == "thread.open":
+            out = (await self._coalesce_open(
+                ("thread", key, params["thread"]),
+                lambda: link.call(op, params, self.peer_call_timeout),
+            )).result
+        else:
+            out = await link.call(op, params)
         if op == "media.read" and isinstance(out, dict):
             # the file is on the other computer: the bytes came over the link; nothing here may open its path
             out = {**out, "remote": True}

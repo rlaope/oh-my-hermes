@@ -9,6 +9,12 @@ All notable changes will be documented here.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
   shipped chain; a chain you set yourself can still name it.
 
+- **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
+  owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
+  `session.resume`), each gateway RPC is bounded on its own, and the overall bound follows the phases the read
+  actually runs, so the app's dead-link timer (now 300 s) only catches a bridge that is gone. Fixes #3281.
+  (#3324 by @brixtonpham) (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`)
+
 - **TUI: `/diff [unstaged|staged]` opens a read-only pager on the session workspace's Git diff.** `s` toggles
   staged/unstaged, `r` refreshes, `q`/`Esc` closes; it runs during a turn, sends nothing to Hermes and never
   mutates Git state. It reads only the active session's own `cwd` and refuses a `clean`/`process` filter driver
