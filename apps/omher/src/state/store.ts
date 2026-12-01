@@ -698,12 +698,12 @@ export const STEER_REPLY_MS = 8_000;
  *  each read that finds the turn still running doubles the wait (a long quiet tool call), up to TURN_QUIET_MAX_MS. */
 export const TURN_QUIET_MS = 3_000;
 export const TURN_QUIET_MAX_MS = 60_000;
-/** A read of a chat or a thread (chat.open / thread.open) with no reply after this long is given up: the chat may be
- *  read again and the given-up read's late reply is dropped. Longer than the bridge's own gateway call limit (Hermes'
- *  client gives up an RPC after 30 s), so every answer Hermes can still give arrives before it and is used, and a
- *  second open of the same thread is never sent while the first one may still run in Hermes. Only a reply that is truly
- *  lost (the socket stayed up, the answer never came) reaches it. */
-export const CHAT_READ_MS = 35_000;
+/** Far-out dead-link safety net for a chat or thread read (`chat.open` / `thread.open`). The bridge owns read
+ *  lifetime (#3281): it coalesces overlapping opens per chat and answers every read with a result or a definite
+ *  `timeout` / `lost` / `bot_offline` within its phase budget (gateway attach up to 60 s + serial 30 s RPCs, or
+ *  peer forward up to 240 s). The store trusts that answer and only falls back to this safety net if the link
+ *  goes completely silent without closing; a late reply after expiry is still dropped. */
+export const CHAT_READ_MS = 300_000;
 /** The line a chat that was never read shows when its read is given up (click it again to retry). */
 const READ_LOST = "no answer from Hermes";
 /** How much of a turn's thinking text is kept (the start; the rest is dropped, never shown cut mid-word). */
@@ -3218,7 +3218,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     markWatchSeen(bot);
     const jobs: Promise<unknown>[] = [loadElsewhere(bot), loadRoutines(bot), loadModels(bot)];
     if (!state.threads[bot]) jobs.push(loadThreads(bot));
-    if (!state.chats[bot]?.loaded) jobs.push(loadChat(bot).catch(fail));
+    if (!state.chats[bot]?.loaded || state.chats[bot]?.openError) jobs.push(readChat(bot).catch(fail));
     await Promise.all(jobs);
   };
 
