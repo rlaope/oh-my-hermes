@@ -29,6 +29,17 @@ All notable changes will be documented here.
   shows the new list price. The cache-read ratio stays 0.05, and Gemini 4 Hydrogen's $1.50 / $7.50 is unchanged.
   (`src/plugin_bundle/omh/hermes_delegation.py`, `src/coding/model_contracts.py`)
 
+- **OMH memory: a new session's first pack lists the work approved today and yesterday.** Beside the "since your
+  last session" digest, the first pack on an operator console (or the owner's DM) now carries a `<recent_work>`
+  section: up to five `episode` records approved on today's or yesterday's date in the profile's time zone (not UTC),
+  newest first, one line each with the date and the summary cut to 160 characters, then `+N more`. It lists only
+  records this render's recall selection holds eligible under its lens, so nothing retired, superseded, expired or
+  out of scope, and skips any the records section already shows. Shared surfaces, cron and subagent runs and Kanban
+  workers get none, later packs of the session get none, and it is the first section to give way to the 9,000-character
+  pack budget. `recent_work: off` under `plugins.entries.omh.settings` turns it off.
+  (`src/plugin_bundle/omh/memory_recent_work.py`, `src/plugin_bundle/omh/memory_provider.py`,
+  `src/plugin_bundle/omh/memory_recall_settings.py`)
+
 - **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
   now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
   thread; Enter pins one exactly by its owning segment and run id, and `e` reads that node's handoff from the owning
