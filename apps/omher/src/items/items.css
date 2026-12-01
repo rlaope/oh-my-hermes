@@ -145,3 +145,240 @@ button.it-chip:hover {
 .it-compose button {
   align-self: flex-end;
 }
+
+/* ---- where a row comes from (`board` / `plan`): a quiet word, not a chip ---------------------------------------- */
+.it-src {
+  flex: none;
+  font-size: 10.5px;
+  color: var(--quiet);
+  letter-spacing: 0.02em;
+}
+
+/* ---- This bot › Plans: a bot's dag-ulw runs as cards (PlanCards.tsx) -------------------------------------------- */
+.it-plan {
+  border-bottom: 1px solid var(--line-soft);
+}
+.it-plan .it-plan-row {
+  border-bottom: 0;
+  padding-right: 4px;
+}
+.it-plan-go {
+  text-align: left;
+  min-width: 0;
+  background: none;
+  padding: 0;
+}
+.it-plan-go:hover .tk-row-title {
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.it-plan-sub {
+  font-size: 11.5px;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.it-pdot {
+  display: block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--quiet);
+}
+.it-pdot.running {
+  background: #d39b2a;
+}
+.it-pdot.done {
+  background: var(--ok);
+}
+.it-pdot.failed {
+  background: var(--danger);
+}
+.it-pdot.cancelled {
+  opacity: 0.6;
+}
+.it-plan-more {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm);
+  color: var(--muted);
+}
+.it-plan-more:hover,
+.it-plan-more:focus-visible {
+  background: var(--hover);
+  color: var(--ink);
+}
+.it-plan-more:focus:not(:focus-visible) {
+  outline: 0;
+}
+/* an open card reads as one: its row and its body share the gray */
+.it-plan.open {
+  background: var(--hover);
+}
+.it-plan.open .it-plan-more svg {
+  transform: rotate(180deg);
+}
+.it-plan-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 12px 12px 32px;
+}
+.it-plan-body .tk-dr-sh {
+  margin: 4px 0 0;
+}
+.it-crit {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--body);
+}
+
+/* ---- All bots: the whole board (BoardView.tsx) -------------------------------------------------------------------- */
+.kv-line {
+  padding: 7px 18px;
+  font-size: 12px;
+  color: var(--muted);
+  border-bottom: 1px solid var(--line-soft);
+}
+.kv-cols {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(196px, 1fr);
+  gap: 8px;
+  padding: 10px 12px 12px;
+  /* a column scrolled to (the opened card's) stops just past the left fade, never under it */
+  scroll-padding-inline: var(--kv-fade);
+  overflow-x: auto;
+  /* each column snaps to the left edge: none stands half cut there after a scroll */
+  scroll-snap-type: x proximity;
+  --kv-fade: 64px;
+}
+/* the sideways cue: the edge with more columns beyond it fades out (BoardView's useSideFade sets data-more) */
+.kv-cols[data-more="right"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--kv-fade)), transparent);
+}
+.kv-cols[data-more="left"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - var(--kv-fade)), transparent);
+}
+.kv-cols[data-more="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 var(--kv-fade), #000 calc(100% - var(--kv-fade)), transparent);
+}
+.kv-col {
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-radius: var(--r);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+}
+.kv-col-h {
+  flex: none;
+  padding: 8px 10px 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--body);
+}
+.kv-col-h span {
+  margin-left: 4px;
+  font-weight: 400;
+  color: var(--quiet);
+}
+.kv-col-list {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 0 6px 8px;
+}
+.kv-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  padding: 7px 8px;
+  border-radius: var(--r-sm);
+  box-shadow: inset 0 0 0 1px var(--line-soft);
+  text-align: left;
+  color: var(--body);
+}
+.kv-card:hover:not(:disabled) {
+  background: var(--hover);
+}
+.kv-card.on {
+  background: var(--raise2);
+}
+.kv-card:disabled {
+  cursor: default;
+}
+.kv-card-t {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+.kv-card-m {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 11px;
+  color: var(--quiet);
+}
+.kv-id {
+  font-size: 10.5px;
+  color: var(--muted);
+}
+.kv-ev {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  color: var(--muted);
+}
+.kv-ev.ok {
+  color: var(--ok);
+}
+.kv-wait {
+  font-size: 11.5px;
+  line-height: 1.35;
+  color: #d39b2a;
+  overflow-wrap: anywhere;
+}
+[data-theme="light"] .kv-wait {
+  color: #a36d0c;
+}
+.kv-card-who {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.kv-who {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.kv-who.quiet {
+  color: var(--quiet);
+}
+.kv-model {
+  display: inline-flex;
+  margin-left: auto;
+  flex: none;
+}

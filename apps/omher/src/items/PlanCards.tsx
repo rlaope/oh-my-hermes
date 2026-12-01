@@ -1,0 +1,135 @@
+// The bot's dag-ulw plans as cards in Tasks › Items › This bot (K3), in a group of their own after the Kanban groups.
+// A card shows the plan's goal (its name when it has none), its state and \"3/5 done\", with a `plan` tag where the
+// Kanban rows carry `board`. Its title opens the existing Plans tab on that run (no second run page); the chevron
+// opens Done means (the run's criteria, read with `runs.get` only then) and its links (the nodes' pull requests, with
+// GitHub's state from `runs.prs`). Reads only.
+import { useEffect, useState } from "react";
+import type { Bot } from "../lib/protocol";
+import type { AgentRun, NodePr } from "../lib/runs";
+import { getStore } from "../state/store";
+import { t } from "../i18n";
+import { ChevronDown, PrIcon, Spinner } from "../ui";
+import { refreshRuns, useBotRuns } from "../runs/live";
+import { openPr, prLink, prState, prText } from "../runs/pr";
+import { planCard, planDetail, planRuns, type PlanCard } from "./plans";
+
+/** Where a card comes from: Hermes' Kanban board, or an OMH plan (a dag-ulw run). */
+export function SourceTag({ kind }: { kind: "board" | "plan" }) {
+  return (
+    <span className="it-src" data-testid="items-source" data-kind={kind}>
+      {kind === "board" ? t("kv.src.board") : t("kv.src.plan")}
+    </span>
+  );
+}
+
+export function PlanCards({ bot }: { bot: Bot }) {
+  const { runs } = useBotRuns(bot.name);
+  useEffect(() => {
+    void refreshRuns(bot.name);
+  }, [bot.name]);
+  const plans = planRuns(runs);
+  if (!plans.length) return null;
+  return (
+    <section className="it-group" data-testid="items-group-plans">
+      <div className="tk-dr-sh it-gh">
+        {t("kv.g.plans")} <span>{plans.length}</span>
+      </div>
+      {plans.map((r) => (
+        <PlanRow key={r.id} bot={bot} card={planCard(r)} />
+      ))}
+    </section>
+  );
+}
+
+function PlanRow({ bot, card }: { bot: Bot; card: PlanCard }) {
+  const [open, setOpen] = useState(false);
+  const go = async () => {
+    const a = getStore().actions;
+    await a.selectBot(bot.name);
+    a.openRun(card.id);
+  };
+  return (
+    <div className={`it-plan${open ? " open" : ""}`} data-testid="items-plan" data-run={card.id} data-state={card.state}>
+      <div className="tk-row it-row it-plan-row">
+        <span className="tk-row-st">
+          <i className={`it-pdot ${card.state}`} aria-hidden="true" />
+        </span>
+        <button type="button" className="tk-row-t it-row-t it-plan-go" onClick={() => void go()} title={t("kv.openPlan")} data-testid="items-plan-open">
+          <span className="tk-row-title" data-testid="items-plan-title">
+            {card.title}
+          </span>
+          <span className="it-plan-sub">
+            <span data-testid="items-plan-state">{t(card.stateKey)}</span>
+            {" · "}
+            <span data-testid="items-plan-count">{t("kv.planCount", { done: card.done, total: card.total })}</span>
+          </span>
+        </button>
+        <SourceTag kind="plan" />
+        <button type="button" className="it-plan-more" aria-expanded={open} aria-label={t("kv.planMore")} title={t("kv.planMore")} onClick={() => setOpen((v) => !v)} data-testid="items-plan-more">
+          <ChevronDown size={10} />
+        </button>
+      </div>
+      {open && <PlanMore bot={bot.name} run={card.id} />}
+    </div>
+  );
+}
+
+/** Done means and links, read when the card opens. */
+function PlanMore({ bot, run }: { bot: string; run: string }) {
+  const [got, setGot] = useState<{ run: AgentRun; prs: Record<string, NodePr> | null } | null>(null);
+  const [err, setErr] = useState<string | null>(null);
+  useEffect(() => {
+    let live = true;
+    const a = getStore().actions;
+    a.runsGet(bot, run).then(
+      (d) => {
+        if (!live) return;
+        setGot({ run: d.run, prs: null });
+        if (d.run.nodes.some((n) => n.pr))
+          a.runsPrs(bot, run).then(
+            (r) => live && setGot({ run: d.run, prs: r.prs }),
+            () => undefined,
+          );
+      },
+      (e) => live && setErr(String(e?.message ?? e)),
+    );
+    return () => {
+      live = false;
+    };
+  }, [bot, run]);
+  if (err) return <p className="tk-err it-plan-body">{t("page.failed", { error: err })}</p>;
+  if (!got)
+    return (
+      <div className="it-plan-body">
+        <Spinner size={12} />
+      </div>
+    );
+  const { criteria, links } = planDetail(got.run, got.prs);
+  return (
+    <div className="it-plan-body" data-testid="items-plan-body">
+      <div className="tk-dr-sh">{t("items.doneMeans")}</div>
+      {criteria.length ? (
+        <ul className="it-crit" data-testid="items-plan-criteria">
+          {criteria.map((c) => (
+            <li key={c.id}>{c.text}</li>
+          ))}
+        </ul>
+      ) : (
+        <p className="tk-quiet">{t("kv.noCriteria")}</p>
+      )}
+      {links.length > 0 && (
+        <>
+          <div className="tk-dr-sh">{t("items.links")}</div>
+          <div className="it-chips">
+            {links.map((pr) => (
+              <button key={`${pr.repo ?? ""}#${pr.number}`} type="button" className="it-chip" disabled={!prLink(pr)} onClick={() => openPr(pr)} data-testid="items-plan-pr">
+                <PrIcon state={prState(pr)} size={12} />
+                <span>{prText(pr)}</span>
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  );
+}

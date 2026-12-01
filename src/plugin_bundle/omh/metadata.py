@@ -38,6 +38,7 @@ REQUIRED_HOOKS = ("on_session_end", "pre_llm_call", "pre_tool_call")
 OPTIONAL_HOOKS = (
     "on_session_start",
     "post_api_request",
+    "post_llm_call",
     "post_tool_call",
     "pre_gateway_dispatch",
     "pre_verify",
