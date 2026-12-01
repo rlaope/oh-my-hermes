@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
+  memory every `memory.nudge_interval` user turns, and on `/new`, a reset or a gateway idle release it calls
+  `on_session_end` with no model turn, so everything since the last review was lost. OMH now registers
+  `post_llm_call`: on a messenger platform, with two or more unreviewed turns and Hermes' own review not due, it
+  starts one background `ctx.fork_session` per review window that may call only `omh_memory` (`capture`) and
+  otherwise answers `NO_REPLY`. It never waits on the fork, leaves the shared side-question token to Jev when the
+  person asked for Jev, and treats a refused or failing fork as a no-op. Needs the `llm.session_fork` capability,
+  which Hermes asks you to grant once; `plugins.entries.omh.settings.memory_flush: off` turns it off.
+  (`src/plugin_bundle/omh/memory_flush.py`, `src/plugin_bundle/omh/plugin.yaml`, `docs/MEMORY.md`)
+
 - **Gemini 3.8 Flash and 3.6 Flash cost out at $1.50 / $7.50 from 2027-01-01 on their own.** Google's pricing page
   (re-read 2026-12-01) ends their $0.75 / $3.75 introductory card on 2026-12-31. A new dated price-step table moves a
   run's estimate to the new card when the run started at or after 2027-01-01T00:00:00Z; earlier runs keep the price
@@ -24,6 +34,17 @@ All notable changes will be documented here.
   shows the new list price. The cache-read ratio stays 0.05, and Gemini 4 Hydrogen's $1.50 / $7.50 is unchanged.
   (`src/plugin_bundle/omh/hermes_delegation.py`, `src/coding/model_contracts.py`)
 
+- **OMH memory: a new session's first pack lists the work approved today and yesterday.** Beside the "since your
+  last session" digest, the first pack on an operator console (or the owner's DM) now carries a `<recent_work>`
+  section: up to five `episode` records approved on today's or yesterday's date in the profile's time zone (not UTC),
+  newest first, one line each with the date and the summary cut to 160 characters, then `+N more`. It lists only
+  records this render's recall selection holds eligible under its lens, so nothing retired, superseded, expired or
+  out of scope, and skips any the records section already shows. Shared surfaces, cron and subagent runs and Kanban
+  workers get none, later packs of the session get none, and it is the first section to give way to the 9,000-character
+  pack budget. `recent_work: off` under `plugins.entries.omh.settings` turns it off.
+  (`src/plugin_bundle/omh/memory_recent_work.py`, `src/plugin_bundle/omh/memory_provider.py`,
+  `src/plugin_bundle/omh/memory_recall_settings.py`)
+
 - **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
   now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
   thread; Enter pins one exactly by its owning segment and run id, and `e` reads that node's handoff from the owning
@@ -31,12 +52,6 @@ All notable changes will be documented here.
   marked `pruned >24h`. A session with no live graph and no saved run still gets the one-line "No delegation graph"
   notice rather than an empty pager. (#3313 by @DanRioDev; `src/tui/dag_pager.py`, `src/tui/dag_history.py`,
   `src/plugin_bundle/omh/delegation_graph.py`)
-
-- **omher: a bot's progress notes show while it works.** When Hermes sends public commentary mid-turn ("Now I'll
-  run the tests"), a bot's main chat and its threads show it as a separate live note instead of dropping it; the final
-  reply still arrives on its own, an already-streamed note is not shown twice, and raw reasoning stays hidden. The notes
-  are not rebuilt when a chat is reopened. Thread blocks in such a note still open their threads (BOUNDARY rule 72).
-  (#3295 by @davidrobertson; `apps/omher/bridge/omher_bridge.py`, `src/state/store.ts`)
 
 - **TUI: pause a whole dag-ulw run, and resume it.** Esc stops the parent's turn only, so the children of a run went
   on and there was no way to hold them short of cancelling the run for good. The dag tree's top row is now the run's
@@ -52,114 +67,20 @@ All notable changes will be documented here.
   never claims a child has stopped. (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/dag_pause.py`,
   `src/plugin_bundle/omh/tools/dag_tool.py`, `src/tui/agent_view.py`, `src/tui/dag_tree.py`)
 
+- **OMH memory: the consolidation brief names records worth pinning and records nobody asks about.** A serve
+  count could not tell them apart: on one measured store, 383 of 497 records had 3 or more serves in 14 days.
+  `served.json` now also keeps up to 8 distinct-query keys per record (a 12-hex sha256 of the normalized prefetch
+  query, never its text) with the time each key last served it, and a brief that fires on the operator console lists
+  up to 5 `promote_candidate` rows (unpinned, 3+ distinct questions that each served it within 14 days) and up to 5
+  `stale_candidate` rows (approved 30+ days ago, not served for 30+ days). The rows are advice only and never make a brief due. Pinning stays `omh memory pin`, and
+  retiring stays `omh_memory(action="retire")`. The ranking still reads only `usage.json`.
+  (`src/plugin_bundle/omh/memory_records.py`, `memory_dreaming.py`, `memory_provider.py`)
+
 - **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
   replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
   (WinError 5/32). The call then answered `dag_store_unavailable`: "The dag run record could not be reached." It now
   goes through the store's one jittered backoff, the same one the delivery ledger and `local_store` already use. This
   was also the Windows CI lane's intermittent `test_dag_fast_path` failure. (`src/plugin_bundle/omh/dag_run.py`)
-
-- **omher: a plugin or automation a bot made in a thread shows in that thread.** The "installed" card (View in
-  Plugins, Turn off) and the new-automation card always went to the bot's main chat, even when a thread's turn made
-  them. Now, when exactly one of the bot's threads ran a turn since the bridge last looked and its main chat did not,
-  the card shows in that thread. If the main chat also ran, or several threads did, it is not known which one made it,
-  so the card stays in the main chat as before. (`apps/omher/bridge/omher_bridge.py`, `src/pages/ChatCards.tsx`)
-
-- **omher: a split's sidebar card rearranges the split by dragging its cells.** Pressing a cell and sliding it did
-  nothing unless it went all the way out onto a pane of the open terminal. The card is now a small map you can drag
-  in: a cell over another cell goes to that cell's nearest side, as a drop on its pane does, and a cell slid toward
-  an edge of the card (or just past it) goes along that whole side of the split, so the middle of three columns slid
-  down ends under the other two at full width. The drop shows on the card and, when the split is on screen, on the
-  main split at real size; Escape or letting go elsewhere changes nothing, and a split out of view is rearranged
-  without opening it. A pane's grip (and the header, the focused pane's grip) can be carried to the card the same
-  way, and a pane dragged by any of them onto the TERMINALS rows or the header of its folder leaves the split: its
-  row comes back where the line shows, or at the end of the folder, and stays there after a restart. The tooltips
-  say so. (`src/sessions/splitDrag.ts` `cardTargetAt`, `src/terminal/layout.ts` `moveToEdge`)
-
-- **omher: the split card no longer flickers while the sidebar is resized.** Its cells are laid out in the same frame
-  as the card's new width (they were a frame behind on every move), and a card held right where its cells gain room
-  for the title beside the mark keeps one text layout instead of swapping it on every move.
-  (`src/sessions/splitCard.ts` `cardText`, `src/sessions/SplitLayoutCard.tsx`)
-
-- **omher: a terminal's program hears its new size once per resize drag.** While the sidebar's edge, the side
-  panel's edge, a divider between panes or the bottom panel's edge is dragged, the terminal follows on screen and its
-  program is told the new size once, when the drag ends, instead of every few frames (a two-second drag told it 15
-  to 20 times, and a full-screen agent CLI cleared and repainted its screen each time). Until the drag ends the
-  program keeps its old size, so output it prints meanwhile that depends on the width (a progress bar, `ls` columns)
-  keeps the old width in the scrollback. A resize outside a drag (the window) is told once it has held still for
-  150 ms instead of 32 ms, and a terminal whose box changed while its program was starting tells it at once.
-  (`src/terminal/resizeHold.ts`, `src/sessions/sessions.ts`, `src/terminal/terms.ts`)
-
-- **omher: a message you just sent no longer disappears when the page reloads (Ctrl+R).** Hermes writes a turn's
-  message to the transcript only at the turn's first save (its first tool call or its end). A chat read in between,
-  a reload or a reconnect, found it in neither the transcript nor the queue, so it was gone until the turn saved it.
-  The bridge now also lists the running turn's own message while Hermes has not saved it, and the page replaces that
-  copy with the saved row instead of showing it twice. (`apps/omher/bridge/omher_bridge.py` `pending_turns`,
-  `src/state/store.ts`)
-
-- **omher: images and files go into a bot's thread.** Pasting an image (or using + or a drop) in a thread did
-  nothing: the thread's composer took no files, and the bridge staged every file in the bot's main chat. A thread now
-  takes them as the main chat does; each is attached in that thread's own Hermes session and is good only for that
-  thread's next message, so it can never land in another chat. A failed attach still sends nothing. On a server
-  (remote-only mode) a thread offers no file, as the main chat does. (`apps/omher/bridge/omher_bridge.py`,
-  `src/state/store.ts`, `src/threads/ThreadChat.tsx`)
-
-- **omher: an Antigravity terminal keeps learning its conversation after `agy` updates itself.** agy 1.5.20
-  updates itself while it runs: it moves its running program to `agy.<digits>.old` and then deletes it, so macOS names
-  no program for that process any more, the row was no longer taken for Antigravity, and its conversation id was never
-  learned (it came back paused after a restart). Only when macOS answers that the program file is gone, omher now
-  takes the path the process was started by, as the kernel keeps it, and matches it against the same allow-list;
-  the moved-aside `agy.<digits>.old` counts too, and nothing looser. The id is still only the conversation file that
-  `agy` itself holds open.
-- **omher: Plugins shows a bot's list at once on a revisit, and says what a slow first read waits for.** Installed
-  and Built-in used to sit on "Loading…" every time the page opened or the bot changed, while Hermes listed the
-  bot's plugins (which can include attaching to or starting its gateway). The page now keeps each bot's last list in
-  memory while omher runs (nothing is written to disk), shows it at once and reads it again behind a quiet
-  "Refreshing…". A bot with no known list says, after 2 s, whether its gateway is starting, not connected yet, or
-  Hermes is still listing, with the seconds so far. A failed read is a failure with Retry and keeps the last list on
-  screen, instead of reading as "no plugins"; the page reads again by itself, once, when the bot comes online or the
-  bridge reconnects. No bot yet and a bridge still connecting each say so. One install from a bot's chat is one read,
-  and a bot never has two reads running at once. (`apps/omher/src/pages/pluginLists.ts`,
-  `apps/omher/src/pages/Plugins.tsx`)
-- **omher: blobs in the empty room under a short plan.** When a plan in the Plans panel has a node or two and the
-  panel below it is empty (at least 200 px of free height), small blobs live at its bottom, of the bots' faces'
-  family (their palette and eyes, no mouths, none wearing a bot's face; 28-32 px, up to 48 px in a large room), and
-  what they do is what the plan's nodes do: one blob wanders for each running node; a node that fails, or whose attempt
-  settles as a retry, trips and falls flat on its face, X-eyed for a beat; when it runs again (its next attempt opens)
-  or a repair node for it starts, another blob notices, runs over (about 1.5 s from anywhere) and helps it up, and it
-  bounces back; one no help reaches gets up by itself after a while and sits slumped, eyes lowered, while its node stays
-  failed, stands while it waits for its retry, and walks off if its node is cancelled; a node that finishes blushes and
-  hops, and one soft light leaves it, rises into the empty room above and stays: one light per done node (shown
-  resting at once for a plan opened half done, fading if the node runs again, at most 24), each breathing slowly on its
-  own. When the scene sees the whole plan get done, the blobs gather, hop once together, one burst of motes rises and the
-  aura swells, then settles to a low glow that stays while the finished plan shows; when it ends in a failure, the
-  others turn and look at the one that fell, and the aura dims and cools. A parked node sits; with nothing running, the
-  last one or two finished nodes rest a little apart, or one idle blob yawns and looks around now and then. With 340 px
-  or more, a faint aura and a few rising motes follow how many nodes run (up to four). At most six blobs. The scene
-  sits under the content and never covers, pushes or scrolls it, takes no click, and goes away as the plan fills the
-  panel. It does no work while the panel is closed or on another tab, in the full view, while the window is hidden or
-  the scene is out of view, and between idle gestures (a timer, not a frame loop; the aura and the lights breathe in
-  CSS); with reduced motion it is one still drawing, lights included. Settings › General › Blobs in Plans turns it off
-  (on by default), kept with the rest of Appearance in `omher.look`. Nothing is sent, read, written or run: no change
-  to `docs/OMHER-BOUNDARY.md`. (`apps/omher/src/runs/blobScene.ts`, `apps/omher/src/runs/PanelBlobs.tsx`)
-
-- **omher: continue a Claude Code conversation on another computer.** A running TERMINALS Claude Code row's menu
-  offers "Continue on another computer…" while a Remote machine is connected. omher first makes sure the row really
-  holds that conversation (the one it started it with, and Claude Code's own list of its sessions), then checks that
-  computer over your own `ssh`, writing nothing (tmux and Claude Code are there, Claude Code has run there, its folders
-  there are your own, the same folder exists at the same path, no copy of the conversation is there yet, and its
-  Claude Code is not older than yours). The dialog says which conversation moves, how large it is, where it goes, that
-  everything in it will be on that computer (what you typed or pasted, and every file, command output, web or MCP
-  result Claude Code read in it, keys or passwords included), and that the row here stops while its file stays here, so
-  continuing it here as well makes two separate conversations. Move waits while Claude Code works or waits for your
-  answer. It stops the row here as Close does, copies the conversation file into that computer's Claude Code folder
-  for the same project (checked there by size and sha256, never overwriting a file there, at most 512 MiB), and opens a
-  terminal row on that computer that runs `claude --resume` in that folder. Only the conversation moves: the project
-  must already be there, and file checkpoints, saved large tool outputs and the to-do list stay here. Nothing on this
-  computer is deleted. While it moves, the row says so and Restart starts nothing here; a refusal before the row was
-  stopped changes nothing, a failure after it leaves the row here with Restart, and a failure after the copy began says
-  the copy may already have reached that computer. Every reason is worded in your language. Codex is not offered. Settings › Terminal › Move to another computer
-  turns it off (on by default). (`docs/OMHER-BOUNDARY.md` rule 70; `apps/omher/src-tauri/src/conv_move.rs`,
-  `apps/omher/src/sessions/convMove.ts`)
 
 - **PR delivery gate: a bare `*` is no longer the grant store, unless it can still reach it.** The gate that keeps a
   bot from turning the PR delivery grant on or off read any glob part `pr_delivery` matched as the store, a bare `*`
@@ -181,18 +102,26 @@ All notable changes will be documented here.
   `--refresh` alone, or `<model> [--provider <slug>] [--session]`) run at once now; every other form is queued and
   sent at the turn's end. (#3267 by @brixtonpham; `src/tui/slash.py`)
 
-- **omher: make a bot in one screen, 10 new faces, and an Add-bot list that fits the window.** The sidebar `+`
-  (or ⌘⇧N, Ctrl+Shift+N elsewhere) now opens New bot as a dialog centred in the window, with "On this computer" and
-  "Connect over SSH" in its footer. It asks only for a picture (14 built-in faces or Upload a picture), a name with
-  the Hermes id it gets, a role (one of OMH's bot templates or a line of your own, which goes to Hermes'
-  `--description`) and a speech style; a new bot shares the main bot's logins (Hermes' default), and connecting it
-  to Slack, Discord or Telegram lives on its own page. Nothing is made before Create; then the bot gets one message
-  with its role and style and writes them into its own SOUL.md. "Create and make another" keeps role and style and
-  moves to the next unused face. Ten new default faces follow the first four, and every bot that already existed
-  keeps its face. The list of other profiles no longer runs past the window: it scrolls inside the popover, gets a
-  search past 8 profiles, folds profiles sharing a prefix ("h2h5 · 14"), and leaves out OMH's own `omh-tui`. Helper
-  text in both reaches 4.5:1 contrast. BOUNDARY rules 23 and 44 name the terminal form and the create flags.
-  (`apps/omher/src/addbot`, `apps/omher/bridge/omher_bridge.py`, `apps/omher/src-tauri/src/hermes_auth.rs`)
+- **omher 1.2.6.** Pictures and files pasted into a bot's thread, bots you make and change in one place, channel
+  assignment, a Needs you picker and Kanban items, and fixes for sleep, reloads and splits.
+  - **Threads:** pasting an image, `+` or a drop in a bot's thread attaches the file in that thread's own session (it
+    did nothing before); a plugin or automation card a thread made shows in that thread; a
+    bot's progress notes show while it works; threads the bot asks for open again; "Send there" reaches a thread not
+    opened since omher started (#3302, #3304, #3301, #3300).
+  - **Bots:** New bot in one dialog with 10 new faces and an Add-bot list that fits the window; change, finish or
+    delete a bot after it is made; assign a Slack or Discord channel to a bot; Settings › Accounts shows the
+    subscriptions each bot's Hermes rotates (#3312, #3315, #3306).
+  - **Needs you and tasks:** answer a bot's questions with one click from the right panel; a bot's Hermes Kanban tasks
+    show under Tasks › Items, with an All bots switch for the whole board, dag-ulw plans as cards, and tasks blocked on
+    you in Needs you (#3306, #3322).
+  - **Terminals:** the right panel opens on TERMINALS and follows the focused pane; a split's sidebar card rearranges
+    the split by dragging and no longer flickers on resize; a program hears its new size once per drag; an Antigravity
+    terminal keeps its conversation after `agy` updates itself; a Claude Code conversation continues on another
+    computer (#3300, #3311, #3294, #3303).
+  - **Fixes:** a message typed after the Mac wakes from sleep goes out; a message you just sent survives a reload
+    (Ctrl+R); Plugins shows a bot's list at once on a revisit; blobs fill the empty room under a short plan (#3300,
+    #3305, #3303, #3307).
+
 - **omher 1.2.5.** Terminal agents you can follow and answer from Needs you, terminals on another computer and across
   restarts, bot-to-bot messages, voice, a GitHub dashboard, and Settings search.
   - **Terminal agents:** a TERMINALS Claude Code or Codex row says what it is really doing and reads as working only
@@ -222,24 +151,6 @@ All notable changes will be documented here.
   - **Fixes:** Korean names match however macOS composed them, a malformed login date shows nothing, a program's
     restart request is safer, and releases can no longer move every omher back or publish an update nobody can install
     (#3277, #3278, #3282).
-
-- **omher: change, finish or delete a bot after it is made.** A bot's page (Settings › Bots › the bot) now shows its
-  role (Hermes' profile description) and speech style with Change, which sends the bot one message asking it to update
-  its own SOUL.md and description; omher writes nothing. Where to reply lists, read-only, the Slack and Discord
-  channels the host's multiplexing gateway routes to the bot (Hermes' `gateway.profile_routes`), which app the
-  replies appear as, and any other bot the same place routes to; channel names are the ones the bot's own sessions
-  saw, not a live channel list. Assigning a channel from omher is not built: Hermes 0.23.5 has no command that adds
-  one route without rewriting the whole list, and no readback of the routes a running gateway applies, and the page
-  says so. Under Advanced: its own app, each of Slack, Discord and Telegram has Make the app, Enter the token in the
-  terminal (`hermes -p <bot> gateway setup`; omher never sees the token) and Restart the bot, which first names the
-  bots that restart with it. A New bot step that did not go through (picture, first message, template) stays on the
-  bot's page as one line with Retry and Forget instead of being lost. Delete bot…, the last item of a bot's menu and
-  of its page, names the bot and what goes (sessions, skills, scheduled jobs, connected messengers, folder), starts on
-  the name field, keeps Delete <name> neutral and off until you type the exact name, cancels on Esc, and deletes
-  through Hermes' own `hermes -p default profile delete -y <name>` (behind Show command); never `default`, a bot on
-  another computer, a bot whose own gateway runs or one at work. All bots gets a New bot button. BOUNDARY rule 75
-  covers the route read, rule 76 the delete, and rule 9 now counts seven exceptions. (`apps/omher/src/bots`,
-  `apps/omher/src/platforms`, `apps/omher/bridge/omher_bridge.py`)
 
 - **omher 1.2.4.** Bot fixes across threads, reconnects, SSH bots and Windows, terminals that come back by
   themselves after a restart, and links that open whole.
@@ -358,116 +269,12 @@ All notable changes will be documented here.
   `settle settles=[...]` closes accepted, failed or blocked nodes together, all-or-nothing: an item refused writes nothing.
   (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/skills/dag_ulw_skill.py`)
 
-- **omher: the right panel opens on TERMINALS and shows what runs in the focused pane.** The terminal header has the
-  panel button (⌘. / Ctrl+., which on Windows and Linux now works with the keyboard in a terminal too while it is in
-  legacy keyboard mode, where xterm sends nothing for it; a program that turned the Kitty keyboard protocol on gets
-  the key), and the panel follows the focused pane when you click it, step to it with the
-  keyboard or pick its box in the split map. A Shell row with `claude` (or `codex`) typed in it is read as that harness:
-  its mark and name, the conversation's own title, the folder, the program, the model from Claude Code's transcript,
-  how long it has run, Working / Needs you / Ready, and its subagents as a graph from its own record. A plain shell shows
-  its folder, program and running time; nothing the harness's files did not give is shown. A resumed conversation is
-  read by its own id, so subagents it started weeks ago still show, and each re-read takes the lines its transcript
-  gained since, so new subagents and their ends appear. `cli.title` also returns Claude Code's model id and
-  the time of the transcript's first line, from that line's own top-level fields only (rule 16).
-  (`apps/omher/src/sessions/SessionDetails.tsx`, `apps/omher/src/sessions/paneHarness.ts`,
-  `apps/omher/bridge/omher_bridge.py`)
-- **omher: a message to a bot goes out after the Mac wakes from sleep.** Sleep drops the link to the bridge, and the
-  chat is read again when it comes back; when that re-read was lost (the link flapped again), the chat held every message
-  typed afterwards, so Enter and Send seemed to do nothing. A message typed there now reads the chat again itself and
-  goes out, and while it waits for that read its bubble says why. A message held behind a turn whose end never arrived
-  (the socket stayed up) no longer waits for good: after a few quiet seconds the chat is read again, and when Hermes runs
-  nothing it goes out; a re-read with no reply is given up after 20 s and tried again later, and a reconnect and that
-  re-read never read the same chat twice at once. A steer that gets no reply is marked "might already be in the
-  answer" after a deadline instead of hiding as sent. With a Korean input method, the Enter after a syllable is
-  committed sends; only the Enter that commits it is held. (`apps/omher/src/state/store.ts`, `apps/omher/src/lib/ime.ts`,
-  `apps/omher/src/chat/parts/Bubble.tsx`)
-- **omher: "Send there" on a "Send this to <thread>?" card reaches a thread you have not opened since omher started.**
-  The bridge sends only to a thread connected in this run, and the card sent without opening the thread, so a thread
-  that was only in the sidebar list (an idle one after omher started again) refused it (`not_found: no such folder chat`)
-  and nothing moved. The card now opens the thread first, as a click on its row does, and sends the message once after
-  the open lands; a thread already open is not opened again. When the open fails the message is not sent, the card says
-  the thread could not be opened and to press again, and the button stays; pressing several times sends once. Closes
-  #3280. (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/ThreadNotes.tsx`, `apps/omher/src/i18n/*.ts`)
-- **omher: threads the bot asks for open again.** The bot's ```omher-thread``` blocks opened no thread in the main
-  chat. Hermes ends a turn it streamed to omher with an empty final text (the stream already carried the answer), and
-  the bridge read blocks only from that final text. It now reads them from every answer of the turn as it streams:
-  the answer before a tool call, the one a mid-turn message continued, and the last one. Each answer is acted on once,
-  at most three threads per turn, and a route block still only asks when the turn opened no thread. A thread that
-  could not be made, or whose task could not be sent, now shows a line in the main chat with Hermes' reason instead of
-  a log line only. The threads note tells the bot to end its turn right after writing the blocks.
-  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/threads/types.ts`)
 - **Slack/Discord: a misread "be quiet" no longer silences a thread for good.** In a room where the model judges
   "be quiet", a turn that ran tools on a request and then answered `[SHUTUP]` muted the thread with no expiry; every
   later message was skipped with nothing shown in the chat (seen live: 14 messages over 20 hours). Now a turn that ran
   a tool other than saving a memory stays silent once without muting, a mute the model set lapses after an hour (a
   quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
   reaction so the person can see why no answer comes.
-
-- **omher: Settings › Accounts shows the subscriptions each bot's Hermes rotates, and which path its Claude takes.**
-  A new section, "Subscriptions your bots use", lists per bot the credentials in its Hermes credential pool, read
-  from one fixed `hermes -p <bot> auth list`: each row with Hermes' in-use mark, priority, source and its status in
-  words ("5-hour limit · back at 18:00", "Sign in again"; the window is named only from the plan window in Hermes'
-  reason, else "limit reached"). Hermes' notes, its external-logins notice and an
-  interrupted update's recovery lines are dropped, and anything token-shaped is removed before a row leaves the
-  bridge. Add opens a terminal with Hermes' own `hermes -p <bot> auth add <provider> --type oauth` (anthropic,
-  openai-codex, nous, xai-oauth; Claude shows that it needs Max with extra usage) or `--type api-key`. Reset and
-  Remove (after a confirm) run `hermes -p <bot> auth reset|remove` with no terminal; where Hermes is a Windows
-  `.cmd`/`.bat` shim they open in the same terminal as Add instead, never a hidden `cmd /c`. A row set in the environment
-  has no Remove. On a server the list is the server's and there is no Add, Reset or Remove. A Claude row per bot
-  joins Claude Code's logins, CLIProxyAPI's and the bot's Hermes anthropic rows. A route line says whether the bot
-  goes through CLIProxyAPI ("Hermes pool not used"), a Claude Code login Hermes borrows, or Hermes' own pool. Below Hermes 0.23.5, one line says what the
-  update changes for a Claude account whose limit is spent. BOUNDARY rule 73. (`apps/omher/bridge/omher_bridge.py`,
-  `apps/omher/src/settings/accounts/BotPools.tsx`, `apps/omher/src/settings/accounts/pool.ts`,
-  `apps/omher/src-tauri/src/hermes_auth.rs`, `docs/OMHER-BOUNDARY.md`)
-- **omher: answer a bot's questions with one click from the right panel.** A new Needs you view in the right panel lists
-  the open questions of the bot you are looking at and of its threads, newest first. Each card shows the bot's face and
-  name, up to five lines of what the bot wrote just before asking, the question in bold, and its choices as rows. The
-  first choice is marked Recommended (Hermes' clarify puts it first). 1-4 answer the focused card, and Other… opens a
-  field where Enter sends. When several questions are asked, they come one line at a time. An answered line folds to
-  "✓ question → answer" with Change, and the last answer sends all of them in one `clarify.respond`. Send now sends the
-  lines with a pick and leaves the rest as no answer, which Hermes reads as skipped. An open panel turns to this view
-  when a new question arrives. A closed panel stays closed. The panel and the chat card share one answer state:
-  answering in one folds both, and clicks in both places, or repeated clicks, send once. The panel keeps the bot's
-  last 10 answered questions folded under the open ones, and a click opens the chat at that card. A question that was
-  withdrawn, timed out or ended with its turn leaves the panel, and a late click sends nothing and says it is no
-  longer open. An answered question in the chat now reads as one "question → answer" line per question. A click on
-  the line shows the answered card. Approval cards are unchanged. OMH's console choices line also tells the bot how
-  to ask: 2-5 lines of context first, then one question line under 140 characters ending in ?, then 2-4 choices with
-  the recommended one first. The line grows from 407 to 460 characters, and its re-ask variant from 255 to 287. The
-  per-turn context limits move to match, from 5977 to 6030 and from 7646 to 7699 on the fallback.
-  (`apps/omher/src/needs/*`, `apps/omher/src/chat/cards/*`, `apps/omher/src/state/store.ts`,
-  `src/plugin_bundle/omh/console_choices.py`, `src/plugin_bundle/omh/turn_budget.py`)
-
-- **omher: a bot's Hermes Kanban tasks as items.** Tasks › Items lists the tasks Hermes keeps on its Kanban board for
-  the picked bot, grouped In progress, Needs you or waiting, Review, Ready and to do, and Done, with a spinner, check or
-  x for its state. A blocked or scheduled task says on one line what it waits on, in Hermes' own words ("CI on #3292").
-  Opening one shows its id, status, what done means (the task's body), its links (the pull request from its completion
-  contract or the PR its run published, with GitHub's mark, plus the tasks it waits for and the session it came from),
-  and its activity with times. A comment box sends your comment to the task, and a blocked task has Unblock; each is
-  one Hermes command on your click (`hermes kanban comment` / `unblock`), the comment passed as one argument. omher
-  reads the board only through `hermes kanban list|show --json` and never opens Hermes' board file. Needs Hermes
-  0.21.4: the reads were checked against Hermes 0.23.5's output, and the four commands and their output are unchanged
-  since 0.21.4; an older Hermes shows a note and nothing is run. A running task whose bot has every subscription of its
-  provider at its limit says so, from Settings › Accounts' pool read ("waiting on usage limit · back at 18:00").
-  (`docs/OMHER-BOUNDARY.md` rule 74; `apps/omher/src/items/`,
-  `apps/omher/bridge/omher_bridge.py`)
-- **omher: assign a Slack or Discord channel to a bot.** A bot's Where to reply now leads with Assign a channel: pick a
-  channel the bot's own sessions saw (labelled as seen before) or paste a Slack or Discord channel link (ids read from
-  the link, nothing fetched), and the app already connected on this computer that receives it; the preview says the
-  bot handles new messages there and replies appear as that app, not a new @name. A channel another bot holds is never
-  taken silently (the button becomes Replace and names it), and Remove takes away only a route omher made, never the
-  app or its sign-in. Hermes 0.23.5 has no atomic one-route add or remove, so the bridge compares before it writes: it
-  reads the list again with `hermes -p default config get gateway.profile_routes --json`, refuses when it changed since
-  the page read it ("reload"), changes exactly one entry and writes the whole list with `hermes -p default config set
-  gateway.profile_routes <json>`, then reads it back (Saved, or Not saved with Hermes' words). A write between that read
-  and the set is not caught: the window is one Hermes command. Saved is not active: the page says it applies once the
-  gateway serving the app restarts and offers Restart now behind a confirm that names every bot on that gateway.
-  Polish: one line for the three caveats, Advanced as three numbered steps with one Restart and the bots it takes down
-  beside it, New bot's help names no logins. Fixes from the #3312 review: a retired `multiplex_profiles: false` no
-  longer reads as routes off, a null top-level `profile_routes` no longer hides the gateway list, and BOUNDARY rule 10
-  now lists every Hermes command the bridge runs (rule 76's delete was missing). New rule 78; rules 9, 10, 29 and 75
-  updated.
-  (`apps/omher/src/bots`, `apps/omher/src/platforms`, `apps/omher/bridge/omher_bridge.py`)
 
 ## 5.0.1 - 2026-11-26
 

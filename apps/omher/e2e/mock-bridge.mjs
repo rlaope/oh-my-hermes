@@ -94,6 +94,8 @@
 // `kanban list|show --json` (bridge/tests/fixtures/kanban-v0235, through kanban_task / kanban_show), for `kami`; the
 // task id is checked as the bridge checks it; kanban.comment appends a comment and kanban.unblock turns a blocked task
 // ready. mock.kanban {hermes?: version} answers `old_hermes` for a version before 0.21.4.
+// mock.board {board?, omh?, items?} sets what the next `bots.kanban_board` answers (rule 77: a whole board, or omh
+// `missing` / `unavailable`) and adds kami item pages (`items`: {id: detail}) for `kanban.show`; reset with the rest.
 // mock.move {on} (the bridge died and came back on a new port: answers `{port}` once a second listener is up, then drops
 // every connection to the first port, which refuses WebSockets until `mock.move {on: false}` or mock.reset).
 import http from "node:http";
@@ -1078,9 +1080,12 @@ const KANBAN_SEED = () => {
 };
 let kanban = {};
 let kanbanHermes = "0.23.5";
+/** What `bots.kanban_board` answers: the K4 fixture's board until mock.board sets another. */
+let boardRead = null;
 function kanbanReset() {
   kanban = KANBAN_SEED();
   kanbanHermes = "0.23.5";
+  boardRead = null;
 }
 const kanbanRow = ({ parents: _p, children: _c, summary: _s, comments: _cm, events: _e, ...row }) => row;
 function kanbanCheck(p, needTask = true) {
@@ -2059,8 +2064,11 @@ const OPS = {
     routesRev += 1;
     return { outcome: "ok", note: "Running gateway applied it now: restarted slack", ...routesFor(b.name) };
   },
-  // the Hermes Kanban board (rule 77): the bridge's checked answer, from the same fixture the vitest pins
-  "bots.kanban_board": () => ({ omh: "ok", board: structuredClone(KANBAN_BOARD) }),
+  // the Hermes Kanban board (rule 77): the bridge's checked answer, from the same fixture the vitest pins, less its
+  // blocked task (typed needs_input, so a Needs-you ask): the specs that predate Needs-you board entries count every
+  // ask; a spec that wants a blocked ask sets one with mock.board
+  "bots.kanban_board": () =>
+    structuredClone(boardRead ?? { omh: "ok", board: { ...KANBAN_BOARD, tasks: KANBAN_BOARD.tasks.filter((t) => t.status !== "blocked") } }),
   "bots.templates": () =>
     templatesOmh === "ok" ? { omh: "ok", templates: structuredClone(TEMPLATE_SEED) } : { omh: templatesOmh, templates: [] },
   "bots.create": (p) => {
@@ -2956,6 +2964,12 @@ const OPS = {
   },
   "mock.kanban": (p) => {
     if (typeof p.hermes === "string") kanbanHermes = p.hermes;
+    return {};
+  },
+  "mock.board": (p) => {
+    if (p.omh === "missing" || p.omh === "unavailable") boardRead = { omh: p.omh, board: null };
+    else if (p.board && typeof p.board === "object") boardRead = { omh: "ok", board: structuredClone(p.board) };
+    for (const [id, d] of Object.entries(p.items ?? {})) kanban[id] = { parents: [], children: [], summary: null, comments: [], events: [], ...structuredClone(d), id };
     return {};
   },
   "mock.reset": () => {
