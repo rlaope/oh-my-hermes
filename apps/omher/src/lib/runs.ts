@@ -82,6 +82,13 @@ export interface AgentRun {
   updated: number;
   /** A run its record still calls running, but nothing about it changed for a day (bridge `mark_stale`): not live. */
   stale?: boolean;
+  /** A dag run's goal criteria (OMH `criteria`): what "done" means for it, each an id and one line. */
+  criteria?: RunCriterion[];
+}
+
+export interface RunCriterion {
+  id: string;
+  text: string;
 }
 
 export interface RunCounts {
@@ -171,6 +178,7 @@ export interface DagRecord {
   name?: string;
   goal?: string;
   nodes: DagNode[];
+  criteria?: { id?: unknown; text?: unknown }[];
   repairs?: Record<string, string[][]>;
   cancelled_at?: number | null;
   defined_at?: number;
@@ -186,6 +194,11 @@ export const OUTCOME_STATE: Record<string, NodeState> = {
   retry: "waiting",
 };
 const num = (v: unknown): number | undefined => (typeof v === "number" && Number.isFinite(v) ? v : undefined);
+/** The bridge's `_one_line`: whitespace folded to single spaces, clipped to `n` with an ellipsis. */
+const oneLine = (text: string, n: number) => {
+  const s = text.split(/\s+/).filter(Boolean).join(" ");
+  return s.length <= n ? s : `${s.slice(0, n - 1).trimEnd()}…`;
+};
 
 export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> = []): AgentRun {
   const withHandoff = new Set(handoffs);
@@ -261,6 +274,13 @@ export function fromDag(rec: DagRecord, bot: string, handoffs: Iterable<string> 
     updated: num(rec.updated_at) ?? 0,
   };
   if (rec.goal) run.goal = rec.goal;
+  // the bridge keeps each criterion as its id and one line, clipped and with token-like text masked (`dag_to_run`)
+  const criteria = (rec.criteria ?? []).flatMap((c) =>
+    c && typeof c.id === "string" && /^[a-z0-9][a-z0-9-]{0,31}$/.test(c.id) && typeof c.text === "string" && c.text.trim()
+      ? [{ id: c.id, text: oneLine(c.text, 240) }]
+      : [],
+  );
+  if (criteria.length) run.criteria = criteria.slice(0, 12);
   if (state !== "running") {
     const ends = nodes.flatMap((n) => n.attempts.map((a) => a.ended).filter((e): e is number => e !== undefined));
     const ended = cancelled ? num(rec.cancelled_at) : ends.length ? Math.max(...ends) : undefined;
