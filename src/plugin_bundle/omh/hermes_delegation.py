@@ -1793,22 +1793,20 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # The id left the shipped chains on 2026-10-28 and stays priced for
     # overrides.
     "gemini-3.1-pro": (2.0, 12.0),
-    # Google list price (aistudio.google.com/docs/pricing, re-read
-    # 2026-11-18), Standard paid tier, no prompt-size tier: Gemini 4 Argon
-    # 2/10 through 2026-11-30, cached input 0.10 (APPROX_CACHE_READ_RATIO).
-    # From 2026-12-01 the card is 4/20 (cache 0.20, the same 0.05 ratio); a
-    # scheduled job re-reads the page that day and moves this row. Batch is
-    # half. GA 2026-10-13; 1,048,576-token unified context, 65,536 output per
+    # Google list price (aistudio.google.com/docs/pricing, read 2026-12-01),
+    # Standard paid tier, no prompt-size tier: Gemini 4 Argon 4/20 from
+    # 2026-12-01, cached input 0.20 (APPROX_CACHE_READ_RATIO). The 2/10
+    # introductory card (cache 0.10) ended 2026-11-30. Batch is half. GA
+    # 2026-10-13; 1,048,576-token unified context, 65,536 output per
     # synchronous request.
     # Thinking `low`/`medium`/`high` (default `medium`), never off.
-    "gemini-4-argon": (2.0, 10.0),
-    # Google list price (aistudio.google.com/docs/pricing, re-read
-    # 2026-11-18), paid tier only, no prompt-size tier: Gemini 4 Carbon 2/10
-    # through 2026-11-30, cached input 0.10 (APPROX_CACHE_READ_RATIO),
-    # implicit caching only. From 2026-12-01 the card is 4/20 (cache 0.20,
-    # the same 0.05 ratio); the same scheduled job moves this row. GA
-    # 2026-11-10.
-    "gemini-4-carbon": (2.0, 10.0),
+    "gemini-4-argon": (4.0, 20.0),
+    # Google list price (aistudio.google.com/docs/pricing, read 2026-12-01),
+    # paid tier only, no prompt-size tier: Gemini 4 Carbon 4/20 from
+    # 2026-12-01, cached input 0.20 (APPROX_CACHE_READ_RATIO), implicit
+    # caching only. The 2/10 introductory card (cache 0.10) ended 2026-11-30.
+    # GA 2026-11-10.
+    "gemini-4-carbon": (4.0, 20.0),
     # Google list price (aistudio.google.com/docs/pricing, re-read
     # 2026-11-18), Standard paid tier, no prompt-size tier and no dated
     # change on the card: Gemini 4 Hydrogen 1.50/7.50, cached input 0.075
@@ -2008,13 +2006,13 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # DeepSeek V4 Pro cache hit 0.044 vs cache miss 1.32 per MTok input
     # (api-docs.deepseek.com/quick_start/pricing, read 2026-10-28).
     "deepseek-v4-pro": 0.0333,
-    # Gemini 4 Argon cached input 0.10 against 2.00 input through 2026-11-30,
-    # and 0.20 against 4.00 from 2026-12-01 (aistudio.google.com/docs/
-    # pricing, re-read 2026-11-18).
+    # Gemini 4 Argon cached input 0.20 against 4.00 input from 2026-12-01
+    # (aistudio.google.com/docs/pricing, read 2026-12-01); the ended
+    # introductory card had the same ratio (0.10 against 2.00).
     "gemini-4-argon": 0.05,
-    # Gemini 4 Carbon carries Argon's card: cached input 0.10 against 2.00
-    # through 2026-11-30, 0.20 against 4.00 from 2026-12-01
-    # (aistudio.google.com/docs/pricing, re-read 2026-11-18).
+    # Gemini 4 Carbon carries Argon's card: cached input 0.20 against 4.00
+    # from 2026-12-01 (aistudio.google.com/docs/pricing, read 2026-12-01);
+    # the same ratio as the ended 2/10 card.
     "gemini-4-carbon": 0.05,
     # Gemini 4 Hydrogen cached input 0.075 against 1.50 input
     # (aistudio.google.com/docs/pricing, re-read 2026-11-18).
