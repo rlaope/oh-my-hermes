@@ -9445,7 +9445,7 @@ class App(ModesMixin, AgentViewMixin):
             # /dag has no echo: during a turn this waits under what runs
             self.transcript.add_aside(NoticeBlock(NO_DELEGATION_GRAPH))
             return
-        from .dag_evidence import read_handoff
+        from .dag_evidence import read_handoff, read_step_evidence
 
         if history_enabled and self.dag_history_reader is None:
             self.dag_history_reader = (self.make_dag_history_reader or DagHistoryReader)(clock=self.wall_clock)
@@ -9474,6 +9474,10 @@ class App(ModesMixin, AgentViewMixin):
             read_handoff_for_pin=lambda node, owner: read_handoff(
                 home, stored, node, owner_session_id=owner, hermes_home=hermes_home or None
             ),
+            read_step_evidence=lambda node: read_step_evidence(home, stored, node),
+            read_step_evidence_for_pin=lambda node, owner: read_step_evidence(
+                home, stored, node, owner_session_id=owner, hermes_home=hermes_home or None
+            ),
             same_session=_same_session,
             read_at=lambda: self.hud.received_at if self.hud is not None else None,
             depth=self.color_depth,
@@ -9485,6 +9489,53 @@ class App(ModesMixin, AgentViewMixin):
         ))
         if reader is not None:
             reader.start(ctx, wake=self._wake_loop)
+
+    def _open_dag_evidence(self, node_key: str) -> bool:
+        """Open DagPager directly on one persisted node's exact attempt-scoped evidence."""
+        from copy import deepcopy
+
+        from .dag_evidence import read_handoff, read_step_evidence, selected_node
+        from .dag_pager import DagPager
+
+        stored = self.stored_id
+        if not stored:
+            return False
+        payload = self.hud.payload if self.hud is not None else None
+        if selected_node(payload, node_key, allow_settled=True) is None:
+            return False
+        frozen_payload = deepcopy(payload)
+        frozen_read_at = self.hud.received_at if self.hud is not None else None
+        home = self.environ.get("OMH_HOME") or ""
+        hermes_home = self.environ.get("HERMES_HOME") or ""
+
+        def _same_session() -> bool:
+            return (
+                bool(stored)
+                and self.stored_id == stored
+                and (self.environ.get("OMH_HOME") or "") == home
+                and (self.environ.get("HERMES_HOME") or "") == hermes_home
+            )
+
+        self._show_pager(DagPager(
+            "delegation graph",
+            payload=lambda: frozen_payload,
+            read_handoff=lambda node: read_handoff(home, stored, node),
+            read_handoff_for_pin=lambda node, owner: read_handoff(
+                home, stored, node, owner_session_id=owner, hermes_home=hermes_home or None
+            ),
+            read_step_evidence=lambda node: read_step_evidence(home, stored, node),
+            read_step_evidence_for_pin=lambda node, owner: read_step_evidence(
+                home, stored, node, owner_session_id=owner, hermes_home=hermes_home or None
+            ),
+            same_session=_same_session,
+            read_at=lambda: frozen_read_at,
+            depth=self.color_depth,
+            clock=self.wall_clock,
+            aura=self._aura_phase,
+            node=node_key,
+            initial_evidence=True,
+        ))
+        return True
 
     def _take_dag_history(self) -> None:
         reader = self.dag_history_reader
