@@ -1397,6 +1397,14 @@ let termAskOpen: ((session: string) => void) | null = null;
 export function setTermAskOpen(fn: ((session: string) => void) | null): void {
   termAskOpen = fn;
 }
+/** The key prefix of a blocked Kanban task's entry in Needs you (items/blocked.ts): `kanban:<bot>`, the task id as the
+ *  ask's id. */
+export const KANBAN_ASK = "kanban:";
+let kanbanAskOpen: ((bot: string, task: string) => void) | null = null;
+/** Set by Tasks › Items: open the bot's item page for a blocked task (Needs you or ⌘J picked it). */
+export function setKanbanAskOpen(fn: ((bot: string, task: string) => void) | null): void {
+  kanbanAskOpen = fn;
+}
 /** Key of a folder chat's events. */
 export const folderKey = (bot: string, session: string) => `fold:${bot}:${session}`;
 /** True for a SESSIONS chat key (not a bot's main chat). */
@@ -3842,6 +3850,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.focusAsk", bot, id });
       // a terminal agent's ask opens its TERMINALS row, the keyboard in its terminal (1/2/3/Enter answer it there)
       if (bot.startsWith(TERM_ASK)) return termAskOpen?.(bot.slice(TERM_ASK.length));
+      // a blocked Kanban task opens its item page in Tasks › Items, where Unblock and the comment box are
+      if (bot.startsWith(KANBAN_ASK)) return kanbanAskOpen?.(bot.slice(KANBAN_ASK.length), id);
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();

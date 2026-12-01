@@ -10,6 +10,9 @@
 // open ones as the chat card folds (one muted "✓ question → answer" line per question, the newest 10 of this app
 // run); a click on it opens the chat at that card. An ask withdrawn leaves the list; a click that lands after that
 // sends nothing and says so.
+// A Kanban task of the bot blocked on the person (items/blocked.ts) is listed too, as its own kind (Blocked): the
+// task's title, the block reason on one line and its age; a click opens Tasks › Items on the bot with the item page,
+// where Unblock and the comment box are.
 import "./needs.css";
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactElement } from "react";
 import type { Bot, ClarifyQuestion } from "../lib/protocol";
@@ -24,6 +27,7 @@ import { answerOf, EMPTY, pickText } from "../chat/cards/answers";
 import { respond } from "../chat/cards/respond";
 import { foldedRows, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
 import { answerLine, changeLine, EMPTY_DRAFT, multiOf, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers, type NeedAsk } from "./asks";
+import { blockedKey, useBlockedAsks, type BlockedAsk } from "../items/blocked";
 
 /** The context lines a card shows at most. */
 const CONTEXT_LINES = 5;
@@ -37,7 +41,8 @@ export const NEEDS_ICON: ReactElement = (
 
 /** How many questions of `bot` (and its threads) wait: the tab shows only while there are any. */
 export function useNeedsCount(bot: string): number {
-  return selectNeeds(useStore(), bot).length;
+  const blocked = useBlockedAsks().filter((k) => k.bot === bot).length;
+  return selectNeeds(useStore(), bot).length + blocked;
 }
 
 /** A new question of the selected bot turns an open panel to this view. A closed panel stays closed: the chat card
@@ -64,7 +69,8 @@ export function NeedsTab({ bot }: { bot: Bot }) {
   const s = useStore();
   const asks = selectNeeds(s, bot.name);
   const answered = selectAnswered(s, bot.name);
-  const now = useNow(asks.length > 0, 30_000);
+  const blocked = useBlockedAsks().filter((k) => k.bot === bot.name);
+  const now = useNow(asks.length + blocked.length > 0, 30_000);
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => setNote(null), [bot.name]);
   return (
@@ -74,7 +80,10 @@ export function NeedsTab({ bot }: { bot: Bot }) {
           {note}
         </div>
       )}
-      {asks.length === 0 && answered.length === 0 ? (
+      {blocked.map((k) => (
+        <BlockedCard key={k.task} ask={k} bot={bot} now={now} />
+      ))}
+      {asks.length === 0 && answered.length === 0 && blocked.length === 0 ? (
         <div className="pn-empty nd-empty" data-testid="needs-panel-empty">
           {t("nd.empty", { name: bot.display_name })}
         </div>
@@ -107,6 +116,29 @@ export function NeedsTab({ bot }: { bot: Bot }) {
         </button>
       ))}
     </div>
+  );
+}
+
+/** A Kanban task blocked on the person: its own kind, opened on its item page (Unblock, comment). */
+function BlockedCard({ ask, bot, now }: { ask: BlockedAsk; bot: Bot; now: number }) {
+  const s = useStore();
+  return (
+    <button type="button" className="nd-card nd-blocked" onClick={() => void s.jumpToAsk(blockedKey(ask), ask.task)} data-testid="needs-panel-blocked" data-task={ask.task}>
+      <span className="nd-head">
+        <Avatar bot={bot.name} size={20} />
+        <b className="nd-name">{bot.display_name}</b>
+        <span className="needs-tag" data-testid="needs-panel-tag">
+          {t("needs.blocked")}
+        </span>
+        <span className="nd-time">{shortTime(ask.ts, now)}</span>
+      </span>
+      <span className="nd-q">{ask.title}</span>
+      {ask.reason && (
+        <span className="nd-why" title={ask.reason} data-testid="needs-panel-reason">
+          {ask.reason}
+        </span>
+      )}
+    </button>
   );
 }
 

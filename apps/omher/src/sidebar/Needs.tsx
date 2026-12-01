@@ -20,6 +20,11 @@
 // pull request: ⌘J steps through the asks alone and the Dock count does not include it.
 // The restore question after an unclean end, left for later (app/restoreAsk.ts), is listed first, with its own tag
 // (Restore) and the number of saved terminals it holds; its item opens the question again.
+// A Kanban task blocked on the person (items/blocked.ts: status `blocked`, a bot of this computer, not waiting on CI
+// or a limit reset) is an ask too, in the same time order: the bot's face, the tag Blocked and its block reason on up to
+// two lines like an ask (the task's title when Hermes gave none; the title in the tooltip); its item opens Tasks › Items on that bot
+// with the item page, where Unblock is. ⌘J steps
+// through it and the Dock counts it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useNow } from "../elsewhere/useNow";
 import { t } from "../i18n";
@@ -34,6 +39,7 @@ import type { FailingThread } from "../threads/prs";
 import { useOverlapPairs } from "../sessions/editOverlap";
 import { OverlapEntry, overlapName } from "../sessions/OverlapMark";
 import { reopen, useRestoreAsk } from "../app/restoreAsk";
+import { blockedKey, useBlockedAsks, type BlockedAsk } from "../items/blocked";
 
 /** An ask as one plain line, with `code` spans set in mono instead of showing raw backticks. */
 export function AskLine({ text }: { text: string }) {
@@ -156,9 +162,14 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   // the restore question waits here only while its card is closed and no undo window is counting down
   const restore = ask && !ask.open && ask.goneUntil === null ? ask : null;
   const overlaps = useOverlapPairs();
-  const now = useNow(asks.length + terms.length > 0, 5_000);
-  // bot asks and terminal agents' asks, oldest first
-  const entries: ({ bot: Ask } | { term: TermAsk })[] = [...asks.map((a) => ({ bot: a, ts: a.ts })), ...terms.map((x) => ({ term: x, ts: x.ts }))].sort((a, b) => a.ts - b.ts);
+  const blocked = useBlockedAsks();
+  const now = useNow(asks.length + terms.length + blocked.length > 0, 5_000);
+  // bot asks, terminal agents' asks and blocked Kanban tasks, oldest first
+  const entries: ({ bot: Ask } | { term: TermAsk } | { kanban: BlockedAsk })[] = [
+    ...asks.map((a) => ({ bot: a, ts: a.ts })),
+    ...terms.map((x) => ({ term: x, ts: x.ts })),
+    ...blocked.map((k) => ({ kanban: k, ts: k.ts })),
+  ].sort((a, b) => a.ts - b.ts);
   const total = (restore ? 1 : 0) + entries.length + overlaps.length + prs.length;
   useEffect(() => {
     if (!open) setAll(false);
@@ -188,7 +199,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   // who waits, in the list's order (the restore question, the asks oldest first, then the rows editing the same file,
   // then the failing pull requests)
   const agents = getSessions().getState().agents;
-  const line = stripText(n, [...(restore ? [t("restore.who")] : []), ...entries.map((e) => ("bot" in e ? name(e.bot.bot) : e.term.name)), ...overlaps.flatMap((p) => [overlapName(p.a, agents), overlapName(p.b, agents)]), ...prs.map((f) => prWho(s, f, name(f.bot)))]);
+  const line = stripText(n, [...(restore ? [t("restore.who")] : []), ...entries.map((e) => ("bot" in e ? name(e.bot.bot) : "kanban" in e ? name(e.kanban.bot) : e.term.name)), ...overlaps.flatMap((p) => [overlapName(p.a, agents), overlapName(p.b, agents)]), ...prs.map((f) => prWho(s, f, name(f.bot)))]);
   const key = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘J" : "Ctrl+J";
   return (
     <div
@@ -251,6 +262,39 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
             </button>
           )}
           {shown.map((e) => {
+            if ("kanban" in e) {
+              const k = e.kanban;
+              // the question itself first: in the sidebar's width a title before it cut the reason off
+              const line = k.reason || k.title;
+              return (
+                <button
+                  key={`kanban:${k.task}`}
+                  type="button"
+                  role="listitem"
+                  className="needs-item"
+                  data-testid="needs-blocked"
+                  data-task={k.task}
+                  onClick={() => {
+                    setOpen(false);
+                    void s.jumpToAsk(blockedKey(k), k.task);
+                  }}
+                >
+                  <Avatar bot={k.bot} size={20} />
+                  <span className="needs-m">
+                    <span className="needs-r1">
+                      <span className="needs-b">{name(k.bot)}</span>
+                      <span className="needs-tag" data-testid="needs-tag">
+                        {t("needs.blocked")}
+                      </span>
+                      <span className="needs-age">{age(k.ts, now)}</span>
+                    </span>
+                    <span className="needs-q" title={k.reason ? `${k.title} · ${k.reason}` : k.title}>
+                      {line}
+                    </span>
+                  </span>
+                </button>
+              );
+            }
             if ("term" in e) {
               const x = e.term;
               return (

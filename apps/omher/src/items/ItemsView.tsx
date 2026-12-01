@@ -2,6 +2,9 @@
 // bot's tasks by status; a row opens the item: title, id, status, what "done" means, its links (parent and child
 // tasks, the pull request, the session it came from), its activity, and a comment box. A blocked item has Unblock.
 // The only writes are the person's comment and Unblock, each one bridge call on their own click.
+// A gray switch picks "This bot" (this list, then the bot's dag-ulw plans as cards of their own, PlanCards.tsx) or
+// "All bots" (the whole board, BoardView.tsx, rule 77). A blocked task picked in Needs you opens here on its bot with its
+// item page open (blocked.ts).
 //
 // After Orca's item page (stablyai/orca, MIT License, Copyright (c) 2026 Lovecast Inc.: components/bots/items,
 // BotActivityPanel.tsx); the behaviour is borrowed, the code is omher's.
@@ -17,6 +20,10 @@ import { kanbanComment, kanbanList, kanbanShow, kanbanUnblock } from "./client";
 import { withBridge } from "../addbot/bots";
 import { notePool } from "../settings/accounts/poolWait";
 import { COMMENT_MAX, doneMeans, GROUP_KEY, grouped, kanbanVersionOk, markOf, prLabel, STATUS_KEY, waitingLine, type KanbanDetail, type KanbanStatus, type KanbanTask } from "./items";
+import { setItemsView, useTasks } from "../tasks/state";
+import { takeItemsTarget, useItemsTarget } from "./blocked";
+import { BoardView } from "./BoardView";
+import { PlanCards, SourceTag } from "./PlanCards";
 import "./items.css";
 
 /** The bridge refused because its Hermes is older than 0.21.4 (it ran nothing). */
@@ -60,7 +67,25 @@ function PrChip({ pr }: { pr: NonNullable<KanbanTask["pr"]> }) {
   );
 }
 
+/** "This bot | All bots": gray, remembered in the Tasks page's own state. */
+export function ViewSwitch() {
+  const view = useTasks().itemsView;
+  return (
+    <div className="tk-seg" role="group" aria-label={t("kv.view")} data-testid="items-view">
+      {(["bot", "all"] as const).map((v) => (
+        <button key={v} type="button" className={view === v ? "on" : undefined} aria-pressed={view === v} onClick={() => setItemsView(v)} data-testid={`items-view-${v}`}>
+          {v === "bot" ? t("kv.thisBot") : t("kv.allBots")}
+        </button>
+      ))}
+    </div>
+  );
+}
+
 export function ItemsView() {
+  return useTasks().itemsView === "all" ? <BoardView /> : <BotItems />;
+}
+
+function BotItems() {
   const s = useStore();
   const version = s.hello?.hermes.version;
   const local = s.bots.filter((b) => !b.host);
@@ -93,10 +118,20 @@ export function ItemsView() {
     setSel(null);
     void load();
   }, [load]);
+  // a blocked task picked in Needs you (or ⌘J): its bot, then its item page (after the reset above, in the same commit)
+  const target = useItemsTarget();
+  useEffect(() => {
+    if (!target) return;
+    if (target.bot !== bot?.name && local.some((b) => b.name === target.bot)) setPick(target.bot);
+    const task = takeItemsTarget(bot?.name);
+    if (task) setSel(task);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [target, bot?.name, load]);
 
   if (old)
     return (
       <div className="tk-empty" data-testid="items-old">
+        <ViewSwitch />
         <p>{t("items.needsHermes")}</p>
       </div>
     );
@@ -104,6 +139,7 @@ export function ItemsView() {
     <div className={`tk-body${sel ? " has-detail" : ""}`} data-testid="items">
       <div className="tk-main">
         <div className="tk-chrome">
+          <ViewSwitch />
           <BotChip bots={local} bot={bot} onPick={setPick} testId="items-bot" />
           <span className="it-ro">{t("items.from")}</span>
           <button type="button" className="tk-btn ghost" onClick={() => void load()} data-testid="items-refresh">
@@ -123,12 +159,14 @@ export function ItemsView() {
             <div className="tk-empty">
               <Spinner />
             </div>
-          ) : tasks.length === 0 ? (
+          ) : (
+            <>
+            {tasks.length === 0 && (
             <div className="tk-empty" data-testid="items-none">
               <p>{t("items.none", { bot: bot.display_name })}</p>
             </div>
-          ) : (
-            grouped(tasks).map(({ group, tasks: rows }) => (
+            )}
+            {grouped(tasks).map(({ group, tasks: rows }) => (
               <section key={group} className="it-group" data-testid={`items-group-${group}`}>
                 <div className="tk-dr-sh it-gh">
                   {t(GROUP_KEY[group])} <span>{rows.length}</span>
@@ -149,12 +187,15 @@ export function ItemsView() {
                         )}
                       </span>
                       {r.pr && <span className="it-row-pr">#{r.pr.number}</span>}
+                      <SourceTag kind="board" />
                       <span className="tk-age">{shortTime(r.completed_at ?? r.started_at ?? r.created_at ?? 0)}</span>
                     </button>
                   );
                 })}
               </section>
-            ))
+            ))}
+            <PlanCards bot={bot} />
+            </>
           )}
         </div>
       </div>
@@ -163,7 +204,7 @@ export function ItemsView() {
   );
 }
 
-function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: string; task: string; onOpen: (id: string) => void; onChanged: () => void; onClose: () => void }) {
+export function ItemPage({ bot, task, onOpen, onChanged, onClose }: { bot: string; task: string; onOpen: (id: string) => void; onChanged: () => void; onClose: () => void }) {
   const [d, setD] = useState<KanbanDetail | null>(null);
   const [err, setErr] = useState<string | null>(null);
   const [text, setText] = useState("");
