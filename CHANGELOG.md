@@ -451,6 +451,14 @@ All notable changes will be documented here.
   provider at its limit says so, from Settings › Accounts' pool read ("waiting on usage limit · back at 18:00").
   (`docs/OMHER-BOUNDARY.md` rule 74; `apps/omher/src/items/`,
   `apps/omher/bridge/omher_bridge.py`)
+- **Memory: reworded copies of one record share one pack slot, so the budget goes to other records.** Recall kept
+  one slot per exact summary, so three approved records stating one lesson in different words took three slots while
+  other records were cut `over_budget`. Before the budget cut, two records of one scope, record type and subject (or
+  none) whose summaries' character trigrams overlap at least 60% and whose words change no value (the same numbers
+  and dates, no two English words trading places, no short swap of other words or of a negation, in English or
+  Korean) now keep one slot by the exact-duplicate rule (pinned, newest approval, smaller id); the other is excluded
+  as `near_duplicate_record` with `duplicate_of`. `omh_memory` recall still finds every copy. On a 501-record live
+  store this collapses one pair, the one reworded copy. (`src/plugin_bundle/omh/memory_recall_selector.py`)
 - **omher: assign a Slack or Discord channel to a bot.** A bot's Where to reply now leads with Assign a channel: pick a
   channel the bot's own sessions saw (labelled as seen before) or paste a Slack or Discord channel link (ids read from
   the link, nothing fetched), and the app already connected on this computer that receives it; the preview says the
