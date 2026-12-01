@@ -102,6 +102,14 @@ describe("fromDag on real (redacted) runs", () => {
       expect(JSON.parse(JSON.stringify(ts))).toEqual(b);
     }
   });
+  it("keeps a run's goal criteria as the bridge's dag_to_run does: id and one clipped line, bad ones dropped", () => {
+    const run = fromDag(
+      { run: "r", session_id: "s", nodes: [{ id: "a" }], criteria: [{ id: "c1", text: "  The tool is\n opt-in  " }, { id: "Bad Id", text: "x" }, { id: "c2", text: " " }, { id: "c3", text: "y".repeat(300) }] },
+      "kami",
+    );
+    expect(run.criteria).toEqual([{ id: "c1", text: "The tool is opt-in" }, { id: "c3", text: `${"y".repeat(239)}…` }]);
+    expect("criteria" in fromDag({ run: "r", session_id: "s", nodes: [] }, "kami")).toBe(false);
+  });
   it("a record cut mid-write does not parse (the bridge keeps the last good one)", () => {
     expect(() => JSON.parse(fx("dag-truncated.json"))).toThrow();
   });

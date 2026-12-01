@@ -498,6 +498,25 @@ All notable changes will be documented here.
   now lists every Hermes command the bridge runs (rule 76's delete was missing). New rule 78; rules 9, 10, 29 and 75
   updated.
   (`apps/omher/src/bots`, `apps/omher/src/platforms`, `apps/omher/bridge/omher_bridge.py`)
+- **omher: the whole Kanban board, plans as items, and blocked tasks in Needs you.** Tasks › Items has a gray
+  This bot | All bots switch, remembered. All bots draws the whole Hermes Kanban board across bots from OMH's
+  read-only board read (`bots.kanban_board`): Triage · To do · Ready · Running · Blocked · Review · Done, each
+  column scrolling by itself (scheduled tasks wait in To do, archived ones are not shown). A card shows its title
+  and id, the assignee bot's face and name, the worker's model mark, the waiting line, and for a done task a green
+  check only when Hermes verified it (gray "reported done" otherwise); a click opens the existing item page on that
+  bot. It says so when no board dispatcher is running, when Hermes is older than the board read needs, and how tasks
+  appear on an empty board; a switcher names the boards when there are several. This bot now lists the bot's
+  dag-ulw runs as Plans cards after its Kanban groups (the goal, its state and "3/5 done", a `plan` tag beside the
+  rows' `board`); a card opens Done means (the run's criteria, which `runs.get` now carries) and its pull requests,
+  and its title opens the Plans tab on that run. A Kanban task blocked on you (assigned to a bot of this computer,
+  its block typed by Hermes as a question for you or something only you can grant, never a wait that time clears, a
+  dependency or a retry Hermes makes itself; an untyped legacy block shows as "Blocked · reason not typed") joins the
+  Needs-you strip and the panel's Needs you as a Blocked entry with its reason and age, counts in the Dock badge and
+  is reached by ⌘J; it opens its item page, where Unblock is. The board scrolls sideways with a faded edge where more
+  columns wait. No new op, no new write and no new connection: rule 77's read (one shared answer, 30 s, over the
+  app's own bridge connection, never at boot) and rule 74's item page.
+  (`docs/OMHER-BOUNDARY.md` rules 14, 74 and 77; `apps/omher/src/items/`, `apps/omher/src/sidebar/Needs.tsx`,
+  `apps/omher/src/needs/NeedsTab.tsx`, `apps/omher/bridge/omher_bridge.py`)
 
 ## 5.0.1 - 2026-11-26
 

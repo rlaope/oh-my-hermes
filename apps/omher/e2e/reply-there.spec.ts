@@ -56,6 +56,8 @@ const ALLOWED = new Set([
   "links.places",
   // the bot's own plans, for the header's panel button (a read of its dag runs)
   "runs.list",
+  // the Kanban board through OMH's read-only reader (rule 77), for the tasks blocked on the person in Needs you
+  "bots.kanban_board",
   // a remote machine saved in ~/.omher/peers.json comes back on boot: its bots join the list (rule 31)
   "peers.attach",
   "peers.detach",
