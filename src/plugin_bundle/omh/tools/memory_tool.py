@@ -164,7 +164,7 @@ from ..memory_store_io import (
 )
 from ..host_observation import OBSERVATION_SCHEMA, attach_public_observation, host_session_id, observe_plugin_tool_call
 from ..memory_blocks import read_memory_block, read_memory_blocks, select_memory_blocks
-from ..memory_dreaming import read_dreaming_state, read_latest_consolidation
+from ..memory_dreaming import read_dreaming_state, read_latest_consolidation, resolve_consolidation_brief
 from ..memory_origin import origin_session_id, origin_source_ref, resolve_origin
 from ..project_identity import resolve_project_identity
 
@@ -176,6 +176,8 @@ RECALL_QUERY_MAX_CHARS = 500
 # Labels a recall that matched nothing lists; `stored_count` says how many exist.
 RECALL_LIST_MAX = 20
 RETIRE_REASONS = ("no_longer_true", "superseded", "user_asked")
+# What `consolidation` accepts as `resolve`: the brief needed no memory change.
+CONSOLIDATION_RESOLUTIONS = ("nothing_needed",)
 # The surfaces whose recall rows carry an `origin` handle into Hermes' session store.
 ORIGIN_SURFACE_CLASSES = frozenset({SURFACE_OPERATOR_CONSOLE, SURFACE_OWNER_DIRECT, SURFACE_DIRECT, SURFACE_CHANNEL})
 RECALL_ORIGIN_NEXT_ACTION = (
@@ -237,7 +239,7 @@ OMH_MEMORY_SCHEMA = {
         "unsure what is already held. 'status' compares Hermes' built-in memory (MEMORY.md, USER.md) "
         "with OMH's approved records; 'blocks' lists blocks with admission and replay state; 'read' "
         "returns a replay-eligible block's value; 'consolidation' reads the latest reminder without "
-        "evaluating it. 'demote' copies one Hermes entry (entry_sha256) into OMH; only if status is "
+        "evaluating it; with resolve='nothing_needed' it closes a brief that needed no change. 'demote' copies one Hermes entry (entry_sha256) into OMH; only if status is "
         "demoted or already_covered, remove it with Hermes' memory tool per remove_from_hermes. Hermes "
         "entries are otherwise only counted and hashed. 'recall' searches OMH records. With a record_id: "
         "'confirm' one that proved true or useful, 'correct' it (summary), 'retire' it (reason) when it no "
@@ -292,6 +294,7 @@ OMH_MEMORY_SCHEMA = {
             "limit": {"type": "integer", "description": "recall: 1-6."},
             "record_id": {"type": "string"},
             "reason": {"type": "string", "enum": list(RETIRE_REASONS)},
+            "resolve": {"type": "string", "enum": list(CONSOLIDATION_RESOLUTIONS)},
             "observation": OBSERVATION_SCHEMA,
         },
     },
@@ -364,7 +367,8 @@ def omh_memory_handler(args: dict, **kwargs) -> str:
     elif action == "read":
         payload, backend = _read_block(str((args or {}).get("label", "") or ""), kwargs), "bundle_memory"
     elif action == "consolidation":
-        payload, backend = _consolidation(kwargs)
+        resolve = str((args or {}).get("resolve", "") or "").strip().lower()
+        payload, backend = _resolve_consolidation(resolve, kwargs) if resolve else _consolidation(kwargs)
     elif action == "capture":
         payload, backend = _capture(args or {}, kwargs), "bundle_memory"
     elif action == "demote":
@@ -529,6 +533,41 @@ def _consolidation(kwargs: dict) -> tuple[dict[str, object], str]:
         return payload, "bundle_memory"
     except Exception as exc:
         return _unavailable(_safe_error_type(type(exc).__name__)), "bundle_memory_error"
+
+
+def _resolve_consolidation(resolve: str, kwargs: dict) -> tuple[dict[str, object], str]:
+    """Close the calling profile's due brief with no memory change.
+
+    A model that found nothing to change had no way to say so: only a Hermes
+    replace/remove retired the brief, so each new session was served the same
+    one again. The profile is the session lens's, as `_consolidation` reads;
+    another profile's brief is never touched. The session must be one that may
+    write OMH memory (`_surface_write_refusal`, the rule capture follows).
+    """
+    if resolve not in CONSOLIDATION_RESOLUTIONS:
+        return {
+            "status": "refused",
+            "reason": "unsupported_resolve",
+            "next_action": f"Nothing changed. Pass resolve as one of: {', '.join(CONSOLIDATION_RESOLUTIONS)}.",
+        }, "bundle_memory"
+    try:
+        lens = _session_lens(kwargs)
+        refusal = _surface_write_refusal(lens)
+        if refusal:
+            return {"status": "refused", "reason": refusal[0], "next_action": "Nothing changed. " + refusal[1]}, "bundle_memory"
+        closed = resolve_consolidation_brief(
+            _home("OMH_HOME", "~/.omh"), lens.settings_home(), trigger="model_nothing_needed", at=utc_now()
+        )
+    except (OSError, ValueError) as exc:  # a store fault, or a home that cannot be resolved (RuntimeBindingError)
+        return _unavailable(_safe_error_type(type(exc).__name__)), "bundle_memory_error"
+    if closed is None:
+        return {"status": "no_due_brief"}, "bundle_memory"
+    return {
+        "status": "resolved",
+        "raised_at": closed["raised_at"],
+        "superseded_at": closed["superseded_at"],
+        "superseded_by_trigger": closed["superseded_by_trigger"],
+    }, "bundle_memory"
 
 
 def _capture(args: dict, kwargs: dict) -> dict[str, object]:

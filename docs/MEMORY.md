@@ -2498,8 +2498,10 @@ put a capture request on nearly every console turn). Those turns are not lost:
 the counter persists in the dreaming state and carries into the next session's
 interval. A brief is also served at most once per session: on the modes where
 Hermes replays provider context for the rest of the session, the same brief
-(`raised_at` and trigger) would otherwise ride every later turn, so it is not
-rendered again. `/new` and `/reset` start a new conversation and are served a
+(its `brief_id`; a brief written before that field, its `raised_at` and
+trigger) would otherwise ride every later turn, so it is not rendered again. A
+brief raised again within the second the last one was served is a new brief and
+is served. `/new` and `/reset` start a new conversation and are served a
 still-due brief again; a same-conversation session rebind is not.
 
 ### Per-profile dreaming state and the mode setting
@@ -2601,7 +2603,15 @@ recorded brief and scheduler counters without starting a provider session or
 evaluating triggers. It returns `evaluated: false`; `due` and the brief's other
 fields are present only when a readable brief exists. No brief is not evidence
 that nothing is due. Repeated status queries leave counters, suppression state,
-and the pending brief unchanged. `omh memory dream` is likewise read-only;
+and the pending brief unchanged. With `resolve="nothing_needed"` it closes
+the calling profile's due brief instead (`due: false`,
+`superseded_by_trigger: "model_nothing_needed"`) and clears the counters as a
+raised brief does: a standing condition stays quiet until its value changes,
+and the next turn interval or compaction raises a new brief. It answers
+`resolved`, or `no_due_brief` and writes nothing; a shared surface or a
+background run is refused, as for `capture`. Without that answer the brief
+stayed due and every new session was served it again. `omh memory dream` is
+likewise read-only;
 explicit `omh memory dream --evaluate` evaluates once under the `manual` trigger
 and may write a reminder. Provider lifecycle hooks retain their scheduled
 evaluation behavior.
@@ -2621,8 +2631,10 @@ bounded line each; when Hermes memory is nearly full (a
 `headroom_below_floor` reason), move the entries the brief names into OMH with
 `omh_memory(action="demote")` and remove them from Hermes (see
 [Demotion](#hermes-memory-tiering-demotion-l1--l2)), otherwise trim or merge
-with Hermes' own memory tool; then tell the user in one short line what it
-remembered or trimmed, or that nothing needed changing. A brief is a
+with Hermes' own memory tool; then tell the user in one short line what
+changed, unless the user set the reply's format or length. When nothing needs
+changing, the model closes the brief with
+`omh_memory(action="consolidation", resolve="nothing_needed")`. A brief is a
 request, not recalled memory and not evidence of consolidation: it never moves
 the recall count or the recall line, and only the capture results and memory
 writes the model actually makes are observed.

@@ -282,6 +282,18 @@ All notable changes will be documented here.
   quiet word the person typed still holds until they address the bot), and a message a muted thread skips gets a 🔇
   reaction so the person can see why no answer comes.
 
+- **Fixed — consolidation brief can be closed with "nothing needed" and no longer repeats each session; its user
+  report yields to a user-set reply format.** A model that found nothing to change had no way to say so: only a
+  Hermes replace/remove retired the brief, so every new session (each `hermes chat -q`) was served the same brief
+  again. `omh_memory(action="consolidation", resolve="nothing_needed")` now closes the calling profile's due brief
+  and clears its counters as a raise does, so a standing condition stays quiet until its value changes while a new
+  turn interval or compaction still raises a new brief; shared surfaces and background runs are refused as for
+  capture. The brief's closing `<do>` line offers that resolve, and the one-line report to the user is skipped when
+  the user set the reply's format or length; each raised brief carries its own `brief_id`, so one raised again within
+  the second the last was resolved is still served in the running session.
+  (`src/plugin_bundle/omh/memory_dreaming.py`, `src/plugin_bundle/omh/memory_provider.py`,
+  `src/plugin_bundle/omh/tools/memory_tool.py`)
+
 ## 5.0.1 - 2026-11-26
 
 - **TUI: session picker shows conversations rather than background runs.** On a shared Hermes gateway, `/sessions` and

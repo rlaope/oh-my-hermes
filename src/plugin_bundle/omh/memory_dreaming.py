@@ -34,6 +34,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 import json
 import os
+import secrets
 from pathlib import Path
 import re
 from typing import Any, Callable, Iterable, Mapping
@@ -337,6 +338,39 @@ def clear_after_consolidation(state: dict[str, Any], *, at: str, reasons: list[s
     updated["last_consolidated_at"] = at
     updated["last_reasons"] = list(reasons)
     return updated
+
+
+def resolve_consolidation_brief(
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    *,
+    trigger: str,
+    at: str,
+) -> dict[str, Any] | None:
+    """Close this profile's due brief with no memory change; the closed brief, or None when none was due.
+
+    A model may answer a brief with "nothing needs changing", and that answer
+    used to leave the brief due: only a Hermes replace/remove retires it, so
+    every new session was served the same `raised_at` brief again. Closing it
+    clears the counters as a raise does (`clear_after_consolidation`):
+    `last_reasons` keeps the brief's reasons, so a standing condition stays
+    quiet until its value changes, while event counters restart and a new
+    event raises a new brief. Raises ``OSError``.
+    """
+    brief = read_latest_consolidation(omh_home, hermes_home)
+    if not brief or not brief.get("due"):
+        return None
+    closed = dict(brief)
+    closed["due"] = False
+    closed["superseded_at"] = at
+    closed["superseded_by_trigger"] = trigger
+    path = consolidation_path(omh_home, hermes_home)
+    guard_store_write(path, omh_home=Path(omh_home).expanduser())
+    write_text_locked(path, json.dumps(closed, ensure_ascii=False, sort_keys=True))
+    update_dreaming_state(
+        omh_home, hermes_home, lambda current: clear_after_consolidation(current, at=at, reasons=list(brief["reasons"]))
+    )
+    return closed
 
 
 def consolidation_reasons(
@@ -732,6 +766,10 @@ def build_consolidation_handoff(
         # state is when the PREVIOUS brief fired, which is strictly earlier;
         # labelling that "raised_at" mislabelled it for every consumer.
         "raised_at": raised_at,
+        # What identifies this brief. `raised_at` has second precision, so a
+        # brief raised again within the second it was resolved carried the
+        # same stamp and a running session took it for the one it had served.
+        "brief_id": secrets.token_hex(8) if reasons else "",
         "session_id": session_id,
         "messages_at_risk": messages_at_risk,
         "reasons": list(reasons),
@@ -794,6 +832,7 @@ def read_latest_consolidation(
     )
     normalized["trigger"] = str(data.get("trigger", "") or "")
     normalized["raised_at"] = str(data.get("raised_at", "") or "")
+    normalized["brief_id"] = str(data.get("brief_id", "") or "")
     normalized["record_expiry"] = normalize_record_expiry(data.get("record_expiry"))
     normalized["demotion_rows"] = normalize_demotion_rows(data.get("demotion_rows"))
     normalized["hermes_files"] = normalize_hermes_files(data.get("hermes_files"))

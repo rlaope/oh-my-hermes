@@ -180,8 +180,19 @@ PROVIDER_NAME = "omh"
 # actually put OMH memory into the turn.
 PROVIDER_LABEL = "OMH"
 # The brief rides in the prefetch pack, bounded so a long reason list or eviction
-# plan cannot crowd out the memory it is asking the model to keep.
-CONSOLIDATION_RENDER_BUDGET_CHARS = 1600
+# plan cannot crowd out the memory it is asking the model to keep. 1600 -> 1690:
+# the closing line grew by 83 chars (resolve + user-format exception), and main's
+# promote/stale advice rows each need a slot, so the budget carries the line's
+# growth (plus slack) instead of the rows paying for it.
+CONSOLIDATION_RENDER_BUDGET_CHARS = 1690
+# The brief's closing line. A model that changed nothing closes the brief
+# itself, or every new session is served it again; the report to the user
+# yields to a reply format or length the user set. One line, so the demote rows
+# keep the share of the render budget they had before it.
+CONSOLIDATION_CLOSING_INSTRUCTION = (
+    "Then tell the user in one short line what changed, unless they set the reply's format or length; if nothing "
+    "needs changing, call omh_memory action=consolidation resolve=nothing_needed."
+)
 CONSOLIDATION_MAX_ITEMS = 6
 # Three moves of the largest entries free most of a
 # nearly-full file, and the rows have to share the render budget above.
@@ -248,8 +259,8 @@ _SESSION_ENDING_TRIGGERS = frozenset({"session_end", "shutdown", "session_start_
 
 
 def _brief_key(brief: dict[str, Any]) -> str:
-    """What identifies one brief: `raised_at` has second precision, so the trigger rides with it."""
-    return f"{brief.get('raised_at', '')}|{brief.get('trigger', '')}"
+    """What identifies one brief: its `brief_id`, with `raised_at` and trigger for a brief written before it had one."""
+    return f"{brief.get('brief_id', '')}|{brief.get('raised_at', '')}|{brief.get('trigger', '')}"
 
 
 class OmhMemoryProvider(_MemoryProviderBase):
@@ -2436,7 +2447,7 @@ def render_consolidation_brief(
             )
             if any(row.startswith(f"  <{kind} ") for row in rendered)
         )
-        tail.append("  <do>Then tell the user in one short line what you remembered or trimmed, or that nothing needed changing.</do>")
+        tail.append(f"  <do>{CONSOLIDATION_CLOSING_INSTRUCTION}</do>")
         tail.append("</memory_consolidation>")
         return tail
 
