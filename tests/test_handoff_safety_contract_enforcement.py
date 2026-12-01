@@ -343,7 +343,7 @@ PROCESS_SPAWN_ALLOWLIST: dict[str, str] = {
     ),
     "src/tui/diff_pager.py": (
         "the OMH TUI's `/diff` pager, only when the person runs `/diff`, toggles mode, or refreshes: "
-        "bounded read-only local Git probes (`rev-parse`, `symbolic-ref`, `config --get-regexp`, `diff`) "
+        "bounded read-only local Git probes (`rev-parse`, `symbolic-ref`, `config --get-regexp`, `ls-files`, `diff`) "
         "in the session's explicitly reported workspace with `core.fsmonitor=false`, sanitized `GIT_*` env, "
         "a shared 3-second deadline, and output byte/line caps on a single reader thread; never reached "
         "from a prepared-handoff path."
@@ -2212,6 +2212,12 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
         "confirmed worktree checks for configured clean/process filters before running an unstaged diff so "
         "`/diff` fails closed instead of executing repo-configured filter helpers. Read-only local config "
         "lookup under a sanitized `GIT_*` env, names no remote, writes nothing"
+    ),
+    ("src/tui/diff_pager.py", ("core.fsmonitor=false", "ls-files")): (
+        "`git -c core.fsmonitor=false ls-files -z -- :(attr:filter=<name>)` lists the tracked paths whose attributes "
+        "bind a configured clean/process filter driver, so `/diff` refuses only a driver that would actually run "
+        "(a global Git LFS install bound to nothing does not refuse). Reads the index and attributes only, runs no "
+        "driver, under a sanitized `GIT_*` env and the shared 3-second deadline. Names no remote, writes nothing"
     ),
     ("src/tui/diff_pager.py", ("core.fsmonitor=false", "rev-parse")): (
         "`git -c core.fsmonitor=false rev-parse --show-toplevel --is-inside-work-tree` and `rev-parse --short HEAD` "
