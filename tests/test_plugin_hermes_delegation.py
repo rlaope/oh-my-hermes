@@ -1405,12 +1405,12 @@ class HermesNativeSubagentReaderTest(unittest.TestCase):
         self.assertAlmostEqual(row["tokens_per_second"], 4000 / 280)
         # The host recorded no cost (subscription billing), so the row carries
         # the token-derived approximation, flagged so the widget renders `~$`:
-        # 10k input @ $4/M + 30k cache reads @ a tenth of input + 4k output
-        # @ $20/M.
+        # 10k input @ $5/M + 30k cache reads @ a tenth of input + 4k output
+        # @ $30/M (GPT-5.6 Sol's list card).
         self.assertTrue(row["cost_approximate"])
         self.assertAlmostEqual(
             row["cost_usd"],
-            (10_000 * 4.0 + 30_000 * 0.40 + 4_000 * 20.0) / 1_000_000,
+            (10_000 * 5.0 + 30_000 * 0.50 + 4_000 * 30.0) / 1_000_000,
         )
 
     def test_inherited_base_price_override_keeps_operator_provenance(self):

@@ -1583,13 +1583,14 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # was read. A number without that is unauditable -- a reader cannot tell
     # a current price from one that drifted, which is how the Claude rows
     # went stale before anyone noticed.
-    # OpenAI published price (developers.openai.com/api/docs/models/gpt-5.6-sol
-    # and /api/docs/pricing, read 2026-09-23): 4/20, cached input 0.40. The
-    # page labels it promotional, "available at least through November 21,
-    # 2026", and names no later price; re-read the page after that date. The
-    # earlier 1.25/10 matched neither page. The id left the shipped chains
-    # on 2026-09-23 and stays priced for overrides.
-    "gpt-5.6-sol": (4.0, 20.0),
+    # OpenAI list price (developers.openai.com/api/docs/models/gpt-5.6-sol,
+    # re-read 2026-12-02): 5/30, cached input 0.50 (the default tenth), cache
+    # writes 6.25. The 4/20 promotional card read on 2026-09-23 ran "at least
+    # through November 21, 2026" and the page no longer shows it. Prompts over
+    # 272K input bill 2x input and 1.5x output for the whole request; this
+    # table has no column for that. The id left the shipped chains on
+    # 2026-09-23 and stays priced for overrides.
+    "gpt-5.6-sol": (5.0, 30.0),
     # OpenAI list price (developers.openai.com/api/docs/models/gpt-6-astra,
     # 2026-09): 10/50; cached input 1 (the default tenth). The $12.5 cache
     # write and the 2x/1.5x multiplier above 272K input have no column in

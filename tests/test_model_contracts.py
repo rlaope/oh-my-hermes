@@ -1085,7 +1085,8 @@ class Gpt6SolContractTests(unittest.TestCase):
         self.assertNotIn("gpt-6-sol", APPROX_CACHE_READ_RATIO)
         self.assertAlmostEqual(pricing["input"] / 10, pricing["cached_input"])
         # Both superseded ids stay priced at their documented list rates.
-        self.assertEqual(APPROX_PRICE_PER_MTOK["gpt-5.6-sol"], (4.0, 20.0))
+        # GPT-5.6 Sol's 4/20 promotion ended after 2026-11-21; the list card is 5/30.
+        self.assertEqual(APPROX_PRICE_PER_MTOK["gpt-5.6-sol"], (5.0, 30.0))
         self.assertEqual(APPROX_PRICE_PER_MTOK["gpt-5.6-terra"], (2.0, 12.0))
 
     def test_none_keeps_its_spelling_and_off_is_sent_as_none_on_every_profile(self) -> None:

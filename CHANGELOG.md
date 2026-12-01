@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **GPT-5.6 Sol costs out at its list price again.** OpenAI's model page, re-read 2026-12-02, lists $5 / $30 per
+  million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
+  Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
+  shipped chain; a chain you set yourself can still name it.
+
 - **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
   owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
   `session.resume`), each gateway RPC is bounded on its own, and the overall bound follows the phases the read

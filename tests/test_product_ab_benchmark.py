@@ -1801,7 +1801,9 @@ class MatrixTests(unittest.TestCase):
         uncached = {**inclusive, "input_tokens": 230_419, "total_tokens": None}
         cost = runner.approximate_cost_usd("gpt-5.6-sol", inclusive)
         self.assertAlmostEqual(cost, runner.approximate_cost_usd("gpt-5.6-sol", uncached), places=9)
-        self.assertLess(cost, 5.0)
+        # Priced once at GPT-5.6 Sol's list card (5 / 30, cached input 0.50):
+        # 230,419 uncached input + 6,431,616 cache reads + 22,033 output.
+        self.assertAlmostEqual(cost, (230_419 * 5.0 + 6_431_616 * 0.50 + 22_033 * 30.0) / 1_000_000, places=6)
         # Without a total the reading cannot be told apart, so it is priced as given.
         self.assertGreater(
             runner.approximate_cost_usd("gpt-5.6-sol", {**inclusive, "total_tokens": None}), 29.0
