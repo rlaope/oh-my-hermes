@@ -180,8 +180,11 @@ PROVIDER_NAME = "omh"
 # actually put OMH memory into the turn.
 PROVIDER_LABEL = "OMH"
 # The brief rides in the prefetch pack, bounded so a long reason list or eviction
-# plan cannot crowd out the memory it is asking the model to keep.
-CONSOLIDATION_RENDER_BUDGET_CHARS = 1600
+# plan cannot crowd out the memory it is asking the model to keep. 1600 -> 1690:
+# the closing line grew by 83 chars (resolve + user-format exception), and main's
+# promote/stale advice rows each need a slot, so the budget carries the line's
+# growth (plus slack) instead of the rows paying for it.
+CONSOLIDATION_RENDER_BUDGET_CHARS = 1690
 # The brief's closing line. A model that changed nothing closes the brief
 # itself, or every new session is served it again; the report to the user
 # yields to a reply format or length the user set. One line, so the demote rows
