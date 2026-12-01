@@ -8,6 +8,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import unicodedata
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -37,7 +38,6 @@ from .memory_recall_support import (
     _MEMORY_ATTENTION_RANK,
     _MEMORY_CADENCE_DEFAULTS,
     _MEMORY_PINS_LIMIT,
-    _QUERY_KOREAN_SUFFIXES,
     _RECALL_BM25_B,
     _RECALL_BM25_K1,
     _RECALL_BM25_RECORD_TYPE_WEIGHT,
@@ -226,10 +226,9 @@ def effective_recall_configuration() -> dict[str, object]:
         "query_fallback": "active_tier_unless_unstemmed_common_terms_only/v2",
         "duplicate_collapse": "normalized_exact_match/v1",
         "near_duplicate_collapse": {
-            "rule": "same_scope_type_subject_char_trigram_jaccard_then_same_numbers_no_swapped_roles_few_new_words_no_short_substitution_or_negation/v1",
-            "new_words_pct": _NEAR_DUPLICATE_NEW_WORDS_PCT,
-            "short_edit_max_words": _SHORT_EDIT_MAX_WORDS,
-            "trigram_pct": _NEAR_DUPLICATE_TRIGRAM_PCT,
+            "rule": "same_scope_type_subject_same_token_sequence_function_words_only_inserted_one_leading_date_may_move/v2",
+            "date_move_max_words_before": _DATE_MOVE_MAX_WORDS_BEFORE,
+            "function_words": sorted(_NEAR_DUPLICATE_FUNCTION_WORDS),
         },
         "subject_collapse": "newest_non_retired_per_scope_subject/v2",
         "subject_score_transfer": "kept_record_shares_a_query_term/v1",
@@ -344,132 +343,80 @@ def _split_duplicates(
     return remaining, duplicates
 
 
-# Two summaries are reworded copies of one record when their character
-# trigrams overlap at least this much (Jaccard, in percent, compared in
-# integers) and `_same_facts` finds no changed value. Measured on a 501-record
-# live store, pairs within one scope and record type: one reached 60, a true
-# copy (73); the next scored 46 and was two different decisions.
-_NEAR_DUPLICATE_TRIGRAM_PCT = 60
-_SUMMARY_WORD = re.compile(r"\w+(?:['+./:-]\w+)*")
-_NEGATION_WORDS = frozenset(
-    {"not", "no", "never", "none", "nothing", "nobody", "neither", "nor", "without", "cannot", "안", "말고", "마라", "말라"}
+# Two summaries are copies of one record only when they say the same words in
+# the same order, up to formatting (`near_duplicate`): structural equality,
+# not similarity. A collapse takes a fact out of the turn, so any other
+# difference keeps two records. Accepted consequence: a rewording that adds,
+# drops, swaps or reorders a content word ("retain"/"keep", a dropped
+# clause, a moved Korean eojeol) keeps its own slot -- a missed collapse
+# costs one slot, a wrong one hides a fact.
+#
+# The only words a copy may add or drop. Closed on purpose: no negation, no
+# modal, no "do" (each turns a fact around). They may only be added, never
+# moved or traded ("from a to b" / "from b to a", "is" / "was").
+_NEAR_DUPLICATE_FUNCTION_WORDS = frozenset(
+    {"a", "an", "the", "on", "at", "in", "of", "to", "that", "this", "is", "are", "was", "were"}
 )
-_NEGATION_SYLLABLES = ("않", "못", "없")
-
-# When the words only one side holds are at most this many on each side, they
-# are a changed value if both sides have some ("Friday" / "Monday", "base
-# revision" / "ticket id") or they add or drop a negation ("must run" / "must
-# not run", 돌린다 / 돌리지 않는다); more than that is a restated clause.
-_SHORT_EDIT_MAX_WORDS = 3
-# A rewording adds or drops at most this share of either side's words: "X"
-# and "X and the base revision" are two facts, one more specific.
-_NEAR_DUPLICATE_NEW_WORDS_PCT = 20
-
-SummaryShape = tuple[tuple[str, ...], tuple[str, ...], frozenset[str]]
-
-
-def _summary_shape(summary: str) -> SummaryShape:
-    """(words, sorted words with a digit, character trigrams) of one normalized summary.
-
-    A word is a run of letters and digits, kept whole across ``' + . / : -``
-    (``ctrl+enter``, ``2026-11-27``, ``don't``), never stemmed.
-    """
-    key = normalized_summary_key(summary)
-    words = tuple(_SUMMARY_WORD.findall(key))
-    numbers = tuple(sorted(word for word in words if any(char.isdigit() for char in word)))
-    trigrams = frozenset(key[index : index + 3] for index in range(max(len(key) - 2, 1)))
-    return words, numbers, trigrams
+# A word kept whole across inner ``' . , : / -`` (2026-11-27, 1.5, src/x.py,
+# can't), a minus sign before a digit, or one other mark. Punctuation is
+# formatting except ``?`` (a question) and ``%`` (a unit); symbols such as
+# ``+ $ ° < =`` are words. Korean is never stemmed or stripped of a
+# particle: a changed eojeol is a changed word.
+_SUMMARY_TOKEN = re.compile(r"(?P<minus>(?<!\w)-(?=\d))|\w+(?:['’.,:/-]\w+)*|(?P<mark>[^\w\s])")
+_SUMMARY_DATE = re.compile(r"\d{4}([-./])\d{1,2}\1\d{1,2}")
+# A date that opens one summary may sit at most this many words in on the
+# other: "the team decided on D: X" is "On D the team decided X", but "A left
+# and B joined on D" dates only B's step.
+_DATE_MOVE_MAX_WORDS_BEFORE = 3
 
 
-def _negations(words: tuple[str, ...]) -> int:
-    """English no-words and ``n't``, and Korean words holding 않, 못 or 없 (or 안), counted not parsed."""
-    return sum(
-        word in _NEGATION_WORDS or word.endswith("n't") or any(syllable in word for syllable in _NEGATION_SYLLABLES)
-        for word in words
+def _summary_tokens(summary: str) -> tuple[str, ...]:
+    """A summary's tokens in order: NFC, casefolded, punctuation dropped."""
+    return tuple(
+        match.group()
+        for match in _SUMMARY_TOKEN.finditer(unicodedata.normalize("NFC", str(summary or "")).casefold())
+        if not (match.lastgroup == "mark" and match.group() not in "?%" and (match.group() == "`" or unicodedata.category(match.group())[0] == "P"))
     )
 
 
-_ENGLISH_INFLECTIONS = ("ing", "es", "ed", "s", "d")
+def _content(tokens: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(token for token in tokens if token not in _NEAR_DUPLICATE_FUNCTION_WORDS)
 
 
-def _bare_word(word: str) -> str:
-    """A word without one closed-list ending: a Korean particle or an English inflection.
+def _same_sequence(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    """The same content words in order, and one side is the other with only function words inserted."""
+    short, long = sorted((left, right), key=len)
+    rest = iter(long)
+    return _content(left) == _content(right) and all(token in rest for token in short)
 
-    The Korean list is the query's (`_QUERY_KOREAN_SUFFIXES`); at least two
-    characters stay, so 배포는 is 배포 and 일 stays 일.
+
+def _without_date(tokens: tuple[str, ...], date: str) -> tuple[str, ...]:
+    """The tokens without the date and the function words just before it ("on", "at")."""
+    start = end = tokens.index(date)
+    while start and tokens[start - 1] in _NEAR_DUPLICATE_FUNCTION_WORDS:
+        start -= 1
+    return tokens[:start] + tokens[end + 1 :]
+
+
+def near_duplicate(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
+    """Whether two `_summary_tokens` sequences are copies of one record.
+
+    `_same_sequence`, or the same once the one date both hold is set aside
+    when it opens one summary and comes within a few words on the other:
+    "On 2026-11-27 X decided Y" / "X decided on 2026-11-27: Y" stamp the
+    whole statement. Every other date or number keeps its place ("2 replicas
+    for 30 days" is not "30 replicas for 2 days").
     """
-    endings = _ENGLISH_INFLECTIONS if word.isascii() else _QUERY_KOREAN_SUFFIXES
-    ending = next((ending for ending in endings if word.endswith(ending) and len(word) - len(ending) >= 2), "")
-    return word[: len(word) - len(ending)]
-
-
-def _swapped_roles(left: tuple[str, ...], right: tuple[str, ...]) -> bool:
-    """Whether two English words trade places, each taking the other's two neighbours.
-
-    English says who does what by word order: "from mysql to postgres" and
-    "from postgres to mysql", or "staging runs before production" and
-    "production runs before staging", keep every word and swap two roles.
-    A rewording moves whole phrases instead ("On 2026-11-27 we decided X" /
-    "We decided on 2026-11-27: X"), and a moved phrase never hands one
-    word's neighbours to another. Only words each side holds once are read.
-    Korean marks the role on the word itself (서버를, 서버가), so a Korean
-    word that moves keeps its role, and a changed particle is a changed word.
-    Not caught: two multi-word names trading places ("the ops group owns
-    deploys and the app team owns incidents" with the teams swapped).
-    """
-    def neighbours(words: tuple[str, ...]) -> dict[str, tuple[str, str]]:
-        padded = ("", *words, "")
-        counts = Counter(words)
-        return {word: (padded[index], padded[index + 2]) for index, word in enumerate(words) if counts[word] == 1 and word.isascii()}
-
-    before, after = neighbours(left), neighbours(right)
-    moved = {word: place for word, place in before.items() if word in after and after[word] != place}
-    by_place = {place: word for word, place in moved.items()}
-    return any(
-        (other := by_place.get(after[word])) not in (None, word) and after[other] == place
-        for word, place in moved.items()
-    )
-
-
-def _same_facts(left: SummaryShape, right: SummaryShape) -> bool:
-    """Whether two summaries can be one fact reworded: no value in one is changed in the other.
-
-    Words may move, and a few may be added or dropped
-    (`_NEAR_DUPLICATE_NEW_WORDS_PCT`) -- that is what rewording does. But
-    every number and date must be the same; no two English words may trade
-    places (`_swapped_roles`); and when the words only one side holds are few
-    (`_SHORT_EDIT_MAX_WORDS`), they must not be words on both sides (Friday
-    for Monday, staging for production, Ctrl+Enter for Shift+Enter, ticket
-    id for base revision) or a negation (``not``, ``can't``, 않는다). Words
-    are compared without their inflection (`_bare_word`), so a Korean
-    particle or an English suffix is not a new word. A trigram overlap alone
-    reads each of those pairs as one text. Not caught: one changed word in a
-    restatement that also adds or drops more than that many other words.
-    """
-    if left[1] != right[1] or _swapped_roles(left[0], right[0]):
-        return False
-    left_bare, right_bare = Counter(map(_bare_word, left[0])), Counter(map(_bare_word, right[0]))
-    dropped, added = left_bare - right_bare, right_bare - left_bare
-    for words, extra in ((left[0], dropped), (right[0], added)):
-        if sum(extra.values()) * 100 > len(words) * _NEAR_DUPLICATE_NEW_WORDS_PCT:
-            return False
-    if max(sum(dropped.values()), sum(added.values())) > _SHORT_EDIT_MAX_WORDS:
+    if _same_sequence(left, right):
         return True
-    return not (dropped and added) and _negations(tuple(dropped.elements())) == _negations(tuple(added.elements()))
-
-
-def near_duplicate(left: SummaryShape, right: SummaryShape) -> bool:
-    """Whether two `_summary_shape`s are reworded copies of one record.
-
-    The size check first: a Jaccard of t needs the smaller trigram set to be
-    at least t of the larger, so most pairs cost two lengths.
-    """
-    small, large = sorted((len(left[2]), len(right[2])))
-    if small * 100 < large * _NEAR_DUPLICATE_TRIGRAM_PCT:
+    left_words, right_words = _content(left), _content(right)
+    dates = [word for word in left_words if _SUMMARY_DATE.fullmatch(word)]
+    if len(dates) != 1 or dates != [word for word in right_words if _SUMMARY_DATE.fullmatch(word)]:
         return False
-    if len(left[2] & right[2]) * 100 < len(left[2] | right[2]) * _NEAR_DUPLICATE_TRIGRAM_PCT:
+    first, other = sorted((left_words.index(dates[0]), right_words.index(dates[0])))
+    if first != 0 or other > _DATE_MOVE_MAX_WORDS_BEFORE:
         return False
-    return _same_facts(left, right)
+    return _same_sequence(_without_date(left, dates[0]), _without_date(right, dates[0]))
 
 
 def _collapse_near_duplicate_summaries(
@@ -486,18 +433,17 @@ def _collapse_near_duplicate_summaries(
     first kept record it matches, so `duplicate_of` always names a record it
     matched directly, never through a chain. ``n`` is the pack's candidate
     list before the budget cut (the whole lens for an unqueried inspection);
-    a pair costs a size check, then a set overlap, and only a pair past the
-    threshold is aligned word by word.
+    a pair costs one comparison of two token tuples.
     """
     order = sorted(included, key=lambda item: str(item.get("record_id", "")))
     order.sort(key=lambda item: (str(item.get("record_id", "")) in pins, str(item.get("approved_at", ""))), reverse=True)
-    kept_by_group: dict[tuple[str, str, str, str], list[tuple[str, SummaryShape]]] = {}
+    kept_by_group: dict[tuple[str, str, str, str], list[tuple[str, tuple[str, ...]]]] = {}
     keep_by_id: dict[str, str] = {}
     for item in order:
         scope = item.get("scope")
         scope = scope if isinstance(scope, dict) else {}
         group = (str(scope.get("kind", "")), str(scope.get("ref", "")), str(item.get("record_type", "")), str(item.get("subject", "") or ""))
-        shape = _summary_shape(str(item.get("summary", "")))
+        shape = _summary_tokens(str(item.get("summary", "")))
         record_id = str(item.get("record_id", ""))
         kept = kept_by_group.setdefault(group, [])
         match = next((kept_id for kept_id, kept_shape in kept if near_duplicate(shape, kept_shape)), "")
