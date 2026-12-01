@@ -598,12 +598,15 @@ def recall_candidate_rows(
         # Distinct questions INSIDE the window: a key counts only when it last
         # served this record within it, so old questions plus one repeat today
         # are not three recent ones.
-        key_stamps = entry.get("query_key_seen") if isinstance(entry.get("query_key_seen"), Mapping) else {}
+        raw_stamps = entry.get("query_key_seen")
+        key_stamps: Mapping[str, Any] = raw_stamps if isinstance(raw_stamps, Mapping) else {}
         window_start = moment - timedelta(days=RECALL_PROMOTE_WINDOW_DAYS)
+        # Both ends bound the window: a stamp later than `now` (written before a
+        # clock rollback) is not evidence of a recent question either.
         distinct = sum(
             1
             for key in (entry.get("query_keys") if isinstance(entry.get("query_keys"), list) else [])
-            if (key_seen := _parse_utc(str(key_stamps.get(key, "") or ""))) is not None and key_seen >= window_start
+            if (key_seen := _parse_utc(str(key_stamps.get(key, "") or ""))) is not None and window_start <= key_seen <= moment
         )
         admission = record.get("admission") if isinstance(record.get("admission"), dict) else {}
         approved_at = str(record.get("approved_at", "") or admission.get("admitted_at", "") or "")

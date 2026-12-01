@@ -210,6 +210,21 @@ class CandidateRowTests(unittest.TestCase):
         rows = recall_candidate_rows([record("edge", approved_days_ago=45)], {"edge": entry(1, 30)}, now=NOW)
         self.assertEqual([(row["kind"], row["record_id"]) for row in rows], [("stale_candidate", "edge")])
 
+    def test_promote_window_includes_exactly_fourteen_days(self) -> None:
+        rows = recall_candidate_rows([record("edge")], {"edge": entry(3, 14)}, now=NOW)
+        self.assertEqual([(row["kind"], row["distinct_queries"]) for row in rows], [("promote_candidate", 3)])
+
+    def test_future_stamps_after_a_clock_rollback_do_not_count(self) -> None:
+        # Two questions stamped tomorrow (clock later rolled back), one now: one recent question.
+        home = Path(self.enterContext(TemporaryDirectory())).resolve()
+        tomorrow = stamp(-1)
+        record_served(home, ["r"], now=tomorrow, query="question a")
+        record_served(home, ["r"], now=tomorrow, query="question b")
+        record_served(home, ["r"], now=stamp(0), query="question c")
+        served = read_served_counts(home)
+        self.assertEqual(len(served["r"]["query_keys"]), 3)
+        self.assertEqual(recall_candidate_rows([record("r")], served, now=NOW), [])
+
     def test_each_kind_is_capped_and_ordered(self) -> None:
         records = [record(f"p{index}") for index in range(8)] + [record(f"s{index}", approved_days_ago=40 + index) for index in range(8)]
         served = {f"p{index}": entry(3 + index % 6, 1) for index in range(8)}
