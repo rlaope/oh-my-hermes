@@ -60,7 +60,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.2.5"
+VERSION = "1.2.6"
 BOT_CHAT_TITLE = "Bot Chat"
 FOLDER_CHAT_PREFIX = "omher · "
 MAX_FOLDER_CHATS = 16
@@ -2711,6 +2711,8 @@ def _to_ts(value) -> float:
 # ---------------------------------------------------------------- runs: OMH dag records (read-only)
 
 DAG_ID = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")  # OMH's own id rule for runs and nodes
+DAG_CRITERIA_MAX = 12  # OMH's MAX_CRITERIA: a run's goal criteria, each an id and one line
+DAG_CRITERION_CHARS = 240  # OMH's MAX_CRITERION_CHARS
 HANDOFF_MAX = 8000  # chars of one node's handoff sent to the UI
 _OUTCOME_STATE = {"accepted": "done", "failed": "failed", "blocked": "blocked", "parked": "parked", "retry": "waiting"}
 
@@ -2835,6 +2837,13 @@ def dag_to_run(record: dict, bot: str, handoffs=()) -> dict:
            "started": _num(record.get("defined_at")) or 0.0, "updated": _num(record.get("updated_at")) or 0.0}
     if isinstance(record.get("goal"), str) and record["goal"]:
         out["goal"] = record["goal"]
+    # the goal's separately checkable criteria (OMH `criteria`, given at define or extend): what "done" means for the
+    # run, shown as a plan card's Done means; each kept as its id and one clipped line, a run without them has none
+    criteria = [{"id": c["id"], "text": _one_line(mask_secrets(c["text"]), DAG_CRITERION_CHARS)}
+                for c in record.get("criteria") or [] if isinstance(c, dict) and isinstance(c.get("id"), str)
+                and DAG_ID.match(c["id"]) and isinstance(c.get("text"), str) and c["text"].strip()]
+    if criteria:
+        out["criteria"] = criteria[:DAG_CRITERIA_MAX]
     if run_state != "running":
         ends = [a["ended"] for node in nodes for a in node["attempts"] if "ended" in a]
         ended = _num(record.get("cancelled_at")) if cancelled else (max(ends) if ends else None)

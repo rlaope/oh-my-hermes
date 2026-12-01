@@ -6,7 +6,7 @@ import type { HistoryHost } from "./term/history";
 import { AGENTS, acpRow, agentDef, HERMES_LABEL, type AcpRow, type AgentId, type AgentInfo } from "./agents";
 import { mockPtyOut, nextMockPty } from "./fg";
 import { GIVES_ID } from "./termConv";
-import { RTERM } from "./rterm";
+import { RTERM, type RemoteLaunch, type RemoteProbe } from "./rterm";
 import type { MoveChecked, MovedConv, MoveRefusal, MoveSent } from "./convMove";
 import mockAcpAgents from "./mockAcpAgents.json";
 import { botRefusal, mockCheck, mockNewId, type CustomEntry, type CustomList, type CustomPreview, type CustomWhy } from "./custom";
@@ -103,10 +103,12 @@ export interface SessionHost extends HistoryHost {
    *  the row's link id. Only where it runs (`on`: a Remote machines id, or `server`), the link id and a size go to the
    *  shell, which takes the host from its own files and refuses with a reason; then it is written, acknowledged,
    *  resized and closed as any terminal. */
-  rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void, moved?: MovedConv): Promise<number>;
+  rtermStart?(on: string, link: string, cols: number, rows: number, onData: (data: Uint8Array | string) => void, onExit: (code: number | null) => void, moved?: MovedConv, launch?: RemoteLaunch): Promise<number>;
   /** End that row's tmux session on its computer (one fixed `ssh ... tmux kill-session`), after the person confirmed:
    *  true when it ended, false when there was no such session there. */
   rtermEnd?(on: string, link: string): Promise<boolean>;
+  /** Read-only probe of a saved remote computer (`on`): `$HOME`, OS/arch, `tmux`, and allow-listed agent binaries. */
+  rtermProbe?(on: string): Promise<RemoteProbe>;
   /** A TERMINALS row whose program kept running across Restart to update (rule 69, kept.ts): attach it to that program.
    *  Only its link id goes to the shell, which answers once, for a row it took back from its keeper, with the session
    *  id and the size the terminal had; nothing is started. Then it is written, acknowledged, resized and closed as any
@@ -242,17 +244,31 @@ export class TauriHost implements SessionHost {
     exit.onmessage = (c) => onExit(c);
     return invoke<number>("session_start", { agent, cwd, sessionId: sessionId ?? null, resume: resume ?? null, link: link ?? null, account: account ?? null, hooks: hooks === true, cols, rows, onData: data, onExit: exit });
   }
-  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, moved?: MovedConv) {
+  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void, moved?: MovedConv, launch?: RemoteLaunch) {
     const { invoke, Channel } = await this.core();
     const data = new Channel<ArrayBuffer>();
     data.onmessage = (b) => onData(new Uint8Array(b));
     const exit = new Channel<number | null>();
     exit.onmessage = (c) => onExit(c);
-    return invoke<number>("rterm_start", { on, link, cols, rows, moved: moved ?? null, onData: data, onExit: exit });
+    return invoke<number>("rterm_start", {
+      on,
+      link,
+      cols,
+      rows,
+      moved: moved ?? null,
+      agent: launch?.agent ?? null,
+      cwd: launch?.cwd ?? null,
+      onData: data,
+      onExit: exit,
+    });
   }
   async rtermEnd(on: string, link: string) {
     const { invoke } = await this.core();
     return invoke<boolean>("rterm_end", { on, link });
+  }
+  async rtermProbe(on: string) {
+    const { invoke } = await this.core();
+    return invoke<RemoteProbe>("rterm_probe", { on });
   }
   async keptAttach(link: string, remote: boolean, onData: (d: Uint8Array) => void, onExit: (c: number | null) => void) {
     const { invoke, Channel } = await this.core();
@@ -1023,9 +1039,9 @@ export class MockHost implements SessionHost {
   }
   /** As the shell's `rterm_start`: the refusal a test set, else a mock `ssh` in the mock tmux session, which ends at once
    *  with the code a test set (`__omherMockRtermExit`) or runs as a mock shell does (`after <ms> exit 255` drops it). */
-  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, moved?: MovedConv) {
+  async rtermStart(on: string, link: string, cols: number, rows: number, onData: (d: string) => void, onExit: (c: number | null) => void, moved?: MovedConv, launch?: RemoteLaunch) {
     const id = nextMockPty();
-    this.log({ op: "rterm.start", id, on, link, cols, rows, ...(moved ? { moved } : {}) });
+    this.log({ op: "rterm.start", id, on, link, cols, rows, ...(moved ? { moved } : {}), ...(launch?.agent ? { agent: launch.agent } : {}), ...(launch?.cwd ? { cwd: launch.cwd } : {}) });
     const refusal = this.g.__omherMockRtermRefuse?.[on];
     if (refusal) throw new Error(refusal);
     const out = (d: string) => {
@@ -1041,7 +1057,8 @@ export class MockHost implements SessionHost {
         this.live.delete(id);
         return onExit(code);
       }
-      out(`\x1b[2m(mock) tmux omher-${link} on ${on}\x1b[0m\r\n${PROMPT}`);
+      const extra = launch?.agent ? ` (${launch.agent})` : "";
+      out(`\x1b[2m(mock) tmux omher-${link} on ${on}${extra}\x1b[0m\r\n${PROMPT}`);
     }, 30);
     return id;
   }
@@ -1085,6 +1102,10 @@ export class MockHost implements SessionHost {
     const refusal = this.g.__omherMockRtermEndFail?.[on];
     if (refusal) throw new Error(refusal);
     return !this.g.__omherMockRtermEndNone?.includes(on);
+  }
+  async rtermProbe(_on: string): Promise<RemoteProbe> {
+    await new Promise((r) => setTimeout(r, 40));
+    return { home: "/Users/demo", os: "Darwin", arch: "arm64", has_tmux: true, agents: ["claude", "codex", "omo", "omh", "agy"] };
   }
   /** As the shell's `move_check`: the refusal a test set, else a conversation of 48 KB in the folder a test set. */
   async moveCheck(on: string, conv: string, pty: number) {

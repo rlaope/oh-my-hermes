@@ -161,6 +161,23 @@ class ProfileIsolationTests(_SharedStore):
                     status = json.loads(omh_memory_handler({"action": "consolidation"}))
                 self.assertEqual(status.get("due") is True, expect_brief)
 
+    def test_resolve_closes_only_the_calling_sessions_profile_brief(self) -> None:
+        # Both profiles are full, so both have a due brief; the process's own
+        # Hermes home is B, and the session lens names A. Only A's closes.
+        write_hermes_memory(self.profile_a, "x" * 2100)
+        write_hermes_memory(self.profile_b, "x" * 2100)
+        self.start(self.profile_a, "session-a")
+        self.start(self.profile_b, "session-b")
+        brief_b, state_b = consolidation_path(self.store, self.profile_b).read_bytes(), dreaming_state_path(self.store, self.profile_b).read_bytes()
+        with patch.dict(os.environ, {"OMH_HOME": str(self.store), "HERMES_HOME": str(self.profile_b)}):
+            result = json.loads(omh_memory_handler({"action": "consolidation", "resolve": "nothing_needed"}, session_id="session-a"))
+        self.assertEqual(result["status"], "resolved", result)
+        self.assertFalse(read_latest_consolidation(self.store, self.profile_a)["due"])
+        self.assertEqual(consolidation_path(self.store, self.profile_b).read_bytes(), brief_b)
+        self.assertEqual(dreaming_state_path(self.store, self.profile_b).read_bytes(), state_b)
+        self.assertNotIn(BRIEF, self.turns(self.start(self.profile_a, "session-a2"), 1))
+        self.assertIn(BRIEF, self.turns(self.start(self.profile_b, "session-b2"), 1))
+
     def test_turn_and_compaction_counters_count_only_their_own_profile(self) -> None:
         write_hermes_memory(self.profile_a, "one short fact")
         write_hermes_memory(self.profile_b, "another short fact")

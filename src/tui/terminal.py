@@ -268,6 +268,8 @@ INLINE_KITTY = "kitty"
 INLINE_UNICODE = "unicode"
 # The first omher release that paints kitty Unicode placeholders and says its version in `TERM_PROGRAM_VERSION`.
 OMHER_PLACEHOLDER_VERSION = (1, 1, 4)
+# The first omher release that mounts inline image/GIF/video overlays via `OSC 1337;OmherMedia=...`.
+OMHER_MEDIA_VERSION = (1, 2, 5)
 
 
 def inline_graphics(environ: Mapping[str, str]) -> str:
@@ -298,16 +300,31 @@ def inline_graphics(environ: Mapping[str, str]) -> str:
     return INLINE_UNICODE
 
 
+def _omher_version_at_least(version: str, minimum: tuple[int, ...]) -> bool:
+    parts = version.strip().split("-", 1)[0].split(".")
+    if not parts or not all(part.isdigit() for part in parts):
+        return False
+    return tuple(int(part) for part in parts) >= minimum
+
+
 def _omher_paints_placeholders(version: str) -> bool:
     """Whether the omher that set `TERM_PROGRAM_VERSION` to `version` paints kitty Unicode placeholders.
 
     omher 1.1.3 and earlier set `TERM_PROGRAM=omher` and no version, and paint none: the placeholder cells show as
     tofu boxes and the transmitted picture lands where the cursor was. Only a version at or past
     `OMHER_PLACEHOLDER_VERSION` gets kitty; no version, or one that does not read as numbers, gets half-blocks."""
-    parts = version.strip().split("-", 1)[0].split(".")
-    if not parts or not all(part.isdigit() for part in parts):
+    return _omher_version_at_least(version, OMHER_PLACEHOLDER_VERSION)
+
+
+def supports_omher_media(environ: Mapping[str, str]) -> bool:
+    """Whether this terminal is a local omher desktop session that renders inline `OSC 1337;OmherMedia=...` media."""
+    if environ.get("TMUX") or environ.get("STY") or environ.get("ZELLIJ") or environ.get("SSH_CONNECTION") or environ.get("SSH_TTY"):
         return False
-    return tuple(int(part) for part in parts) >= OMHER_PLACEHOLDER_VERSION
+    if environ.get("TERM_PROGRAM", "").lower() != "omher":
+        return False
+    if environ.get("OMHER_INLINE_MEDIA") == "1":
+        return True
+    return _omher_version_at_least(environ.get("TERM_PROGRAM_VERSION", ""), OMHER_MEDIA_VERSION)
 
 
 def keyboard_protocol_request(environ: Mapping[str, str]) -> str:

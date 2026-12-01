@@ -3,7 +3,12 @@
 import { useEffect, useState } from "react";
 import { getShellHost, type ShellInfo } from "../terminal/host";
 
-const openers = new Set<(folder?: string) => void>();
+export interface OpenNewSessionOpts {
+  folder?: string;
+  device?: string;
+}
+
+const openers = new Set<(opts?: OpenNewSessionOpts) => void>();
 
 let shellsAsked: Promise<ShellInfo[]> | null = null;
 /** The shells a Shell row may run here (the shell's `shells_available`, default first); [] when it cannot say. */
@@ -30,14 +35,15 @@ export function useShells(): ShellInfo[] | null {
   return list;
 }
 
-export function onOpenNewSessionMenu(f: (folder?: string) => void): () => void {
+export function onOpenNewSessionMenu(f: (opts?: OpenNewSessionOpts) => void): () => void {
   openers.add(f);
   return () => {
     openers.delete(f);
   };
 }
 
-/** Open the + menu; `folder` (a folder header's +) is the folder its new terminal starts in. */
-export function openNewSessionMenu(folder?: string): void {
-  for (const f of [...openers]) f(folder);
+/** Open the + menu; a string sets the folder (folder header's +), or an options object may also pre-select a device. */
+export function openNewSessionMenu(opts?: string | OpenNewSessionOpts): void {
+  const norm = typeof opts === "string" ? { folder: opts } : opts;
+  for (const f of [...openers]) f(norm);
 }

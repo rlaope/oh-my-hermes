@@ -6,12 +6,16 @@ import type { BridgeEvent } from "../lib/protocol";
 /** Why a link failed, as the shell sorts `ssh`'s own words (peers.rs `FailKind`). */
 export type FailKind = "auth" | "host_key" | "unreachable" | "timeout" | "no_hermes" | "bad_copy" | "bridge" | "port" | "dropped" | "no_ssh";
 
+/** Whether a remote machine runs Hermes (`hermes`, default) or is terminal-only (`ssh`). */
+export type PeerMode = "hermes" | "ssh";
+
 export interface PeerStatus {
   id: string;
   label: string;
   host: string;
   port?: number;
-  state: "connecting" | "connected" | "reconnecting" | "failed" | "removed";
+  mode?: PeerMode;
+  state: "connecting" | "connected" | "ready" | "reconnecting" | "failed" | "removed";
   /** The forwarded loopback address while connected. */
   url?: string;
   kind?: FailKind;
@@ -55,13 +59,22 @@ export interface Failure {
   line: string;
 }
 
+export interface PeerRemoteProbe {
+  home: string;
+  os: string;
+  arch: string;
+  has_tmux: boolean;
+  agents: string[];
+}
+
 export interface PeersHost {
   list(): Promise<PeerStatus[]>;
   watch(fn: (st: PeerStatus) => void): Promise<void>;
   hosts(): Promise<string[]>;
   check(host: string, port?: number): Promise<CheckResult>;
   checkClose(check: string): Promise<void>;
-  add(label: string, host: string, port: number | undefined, check: string | undefined): Promise<PeerStatus>;
+  probeHost?(host: string, port?: number): Promise<PeerRemoteProbe>;
+  add(label: string, host: string, port: number | undefined, check: string | undefined, mode?: PeerMode): Promise<PeerStatus>;
   remove(id: string): Promise<void>;
   retry(id: string): Promise<void>;
   /** This computer's name (`host_name`, empty when the system gives none), for the card's "this computer" warning. */
@@ -93,8 +106,11 @@ class TauriPeers implements PeersHost {
   checkClose(check: string) {
     return this.call<void>("peers_check_close", { check });
   }
-  add(label: string, host: string, port: number | undefined, check: string | undefined) {
-    return this.call<PeerStatus>("peers_add", { label, host, port: port ?? null, check: check ?? null });
+  probeHost(host: string, port?: number) {
+    return this.call<PeerRemoteProbe>("rterm_probe_host", { host, port: port ?? null });
+  }
+  add(label: string, host: string, port: number | undefined, check: string | undefined, mode?: PeerMode) {
+    return this.call<PeerStatus>("peers_add", { label, host, port: port ?? null, check: check ?? null, mode: mode ?? null });
   }
   remove(id: string) {
     return this.call<void>("peers_remove", { id });
@@ -130,13 +146,13 @@ class MockPeers implements PeersHost {
   constructor() {
     try {
       const saved = JSON.parse(localStorage.getItem("omher.mockPeers") || "[]") as PeerStatus[];
-      this.peers = saved.map((p) => ({ ...p, state: "connected", url: mockPeerUrl(), attempt: 0 }));
+      this.peers = saved.map((p) => (p.mode === "ssh" ? { ...p, mode: "ssh", state: "ready", attempt: 0 } : { ...p, state: "connected", url: mockPeerUrl(), attempt: 0 }));
     } catch {
       this.peers = [];
     }
   }
   private save() {
-    localStorage.setItem("omher.mockPeers", JSON.stringify(this.peers.map(({ id, label, host, port }) => ({ id, label, host, port }))));
+    localStorage.setItem("omher.mockPeers", JSON.stringify(this.peers.map(({ id, label, host, port, mode }) => ({ id, label, host, port, ...(mode === "ssh" ? { mode } : {}) }))));
   }
   private tell(st: PeerStatus) {
     for (const f of this.fns) f(st);
@@ -167,11 +183,24 @@ class MockPeers implements PeersHost {
     };
   }
   async checkClose() {}
-  async add(label: string, host: string, port: number | undefined) {
+  async probeHost(host: string): Promise<PeerRemoteProbe> {
+    await new Promise((r) => setTimeout(r, 80));
+    const word = host.split("@").pop() ?? host;
+    if (word === "denied" || word === "nowhere" || word === "slow") throw new Error(MOCK_FAIL[word]?.line || "unreachable");
+    return { home: "/Users/demo", os: "Darwin", arch: "arm64", has_tmux: true, agents: ["claude", "codex", "omo", "agy"] };
+  }
+  async add(label: string, host: string, port: number | undefined, _check?: string, mode?: PeerMode) {
     if (this.peers.some((p) => p.host === host)) throw new Error("that computer is already connected");
     const base = label.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 24) || "peer";
     let id = base;
     for (let n = 2; this.peers.some((p) => p.id === id); n++) id = `${base}-${n}`;
+    if (mode === "ssh") {
+      const st: PeerStatus = { id, label, host, ...(port ? { port } : {}), mode: "ssh", state: "ready", attempt: 0 };
+      this.peers.push(st);
+      this.save();
+      this.tell(st);
+      return st;
+    }
     const st: PeerStatus = { id, label, host, ...(port ? { port } : {}), state: "connecting", attempt: 0 };
     this.peers.push(st);
     this.save();

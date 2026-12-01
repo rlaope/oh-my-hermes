@@ -143,7 +143,7 @@ from functools import lru_cache
 import unicodedata
 
 from .escapes import strip_escapes
-from .style import CSI, SGR_RESET, Line, Span, Style, is_fill
+from .style import CSI, SGR_RESET, Line, Span, Style, is_fill, media_of
 from .wallpaper import Cell
 from .width import is_unpainted, line_width, truncate_line
 
@@ -868,7 +868,8 @@ class LiveRegion:
         self._move_to(0, ops)
         for index, line in enumerate(lines):
             painted, blank = _flushed_row(line, width, self._ground)
-            ops.append(painted)
+            osc = media_of(line)
+            ops.append(painted + osc if osc else painted)
             ops.append(NEWLINE)
             self._above_blank.append(blank)
             self._above_lines.append((line, width))

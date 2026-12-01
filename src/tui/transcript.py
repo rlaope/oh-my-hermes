@@ -127,7 +127,16 @@ from .escapes import strip_escapes
 from .gateway import Event
 from . import gateway_contract as contract
 from .gateway_contract import TOOL_CALL_BRIDGE
-from .inline_image import MODE_KITTY, PREVIEW_KEEP, Preview
+from .inline_image import (
+    MODE_KITTY,
+    OMHER_MEDIA_COLS,
+    OMHER_MEDIA_MAX_PER_REPLY,
+    OMHER_MEDIA_ROWS,
+    PREVIEW_KEEP,
+    Preview,
+    encode_omher_media,
+    split_media_lines,
+)
 from .markdown import (
     GrowingLine,
     MarkdownState,
@@ -140,7 +149,7 @@ from .markdown import (
     render_lines,
     wrap_prefixed,
 )
-from .style import NO_COLOR, Line, Span, Style, fill
+from .style import NO_COLOR, Line, Span, Style, fill, media_mark
 from .slash import slash_spans, slash_token_ranges
 from .theme import TOOL_FAMILIES, Theme, agent_style, kind_style, on_band
 from .width import cell_width, cluster_width, clusters, line_width, truncate, truncate_left, truncate_line
@@ -354,10 +363,11 @@ class AssistantBlock:
     text: str = ""
     done: bool = False
     model: str | None = ""  # the session's model as it began (`Transcript.model`); None: not known (a resumed reply)
-    # The rows the last full redraw measured for it once done, with what they were drawn from: (text, model, width,
-    # theme, rows), while it is inside that redraw's tail (`Transcript._measure_tail`). The next redraw at that width
-    # and theme takes them as they are instead of wrapping the reply again.
-    kept: tuple[str, str | None, int, Theme, tuple[Line, ...]] | None = field(default=None, compare=False, repr=False)
+    omher_media: bool = False  # emit inline OmherMedia blocks for `MEDIA:` paths once done
+    # The rows the last full redraw measured for it once done, with what they were drawn from: (text, model,
+    # omher_media, width, theme, rows), while it is inside that redraw's tail (`Transcript._measure_tail`). The next
+    # redraw at that width and theme takes them as they are instead of wrapping the reply again.
+    kept: tuple[str, str | None, bool, int, Theme, tuple[Line, ...]] | None = field(default=None, compare=False, repr=False)
 
 
 @dataclass
@@ -1287,23 +1297,48 @@ def _reply_width(width: int) -> int:
     return max(1, width - len(ASSISTANT_INDENT))
 
 
-def _assistant_rows(block: AssistantBlock, width: int, theme: Theme) -> list[Line]:
+def _omher_media_rows(paths: tuple[str, ...], width: int, theme: Theme, has_lead: bool) -> list[Line]:
+    out: list[Line] = []
+    gutter = replace(theme.muted, gutter=True)
+    media_cols = max(8, min(OMHER_MEDIA_COLS, _reply_width(width)))
+    for path in paths[:OMHER_MEDIA_MAX_PER_REPLY]:
+        osc = encode_omher_media(path, cols=media_cols, rows=OMHER_MEDIA_ROWS, col=len(ASSISTANT_INDENT))
+        if not osc:
+            continue
+        if has_lead or out:
+            out.append(())
+        out.append((media_mark(osc),))
+        out.extend(() for _ in range(OMHER_MEDIA_ROWS - 1))
+        out.append(_within((Span(ASSISTANT_INDENT, gutter), Span(path, theme.muted)), width))
+    return out
+
+
+def _assistant_rows(block: AssistantBlock, width: int, theme: Theme, kitty_previews: bool = True) -> list[Line]:
     if not block.done and may_become_interrupt_sentinel(block.text):
         return []  # it may yet be Hermes' cancellation sentinel, never painted as prose
-    rows = render_lines(_display_lines(block.text), MarkdownState(), _reply_width(width), theme)[0]
-    return _marked(rows, True, theme, width, block.model)
+    media_paths: tuple[str, ...] = ()
+    text = block.text
+    if block.done and block.omher_media and kitty_previews:
+        cleaned, found = split_media_lines(block.text, limit=OMHER_MEDIA_MAX_PER_REPLY)
+        if found:
+            text, media_paths = cleaned, found
+    rows = render_lines(_display_lines(text), MarkdownState(), _reply_width(width), theme)[0] if text or not media_paths else []
+    out = _marked(rows, True, theme, width, block.model) if rows else []
+    if media_paths:
+        out.extend(_omher_media_rows(media_paths, width, theme, has_lead=bool(out)))
+    return out
 
 
 def _tail_rows(block: Block, width: int, theme: Theme) -> list[Line]:
     """`block_rows` as a full redraw measures it: a finished reply's rows are kept on it (`AssistantBlock.kept`) and
-    taken again while its text, model, width and theme are the ones they were drawn from."""
+    taken again while its text, model, omher_media, width and theme are the ones they were drawn from."""
     if not (isinstance(block, AssistantBlock) and block.done):
         return block_rows(block, width, theme)
     kept = block.kept
-    if kept is not None and kept[0] == block.text and kept[1] == block.model and kept[2] == width and kept[3] is theme:
-        return list(kept[4])
+    if kept is not None and kept[0] == block.text and kept[1] == block.model and kept[2] == block.omher_media and kept[3] == width and kept[4] is theme:
+        return list(kept[5])
     rows = block_rows(block, width, theme)
-    block.kept = (block.text, block.model, width, theme, tuple(rows))
+    block.kept = (block.text, block.model, block.omher_media, width, theme, tuple(rows))
     return rows
 
 
@@ -1689,7 +1724,7 @@ def block_rows(
     if isinstance(block, SteerBlock):
         return _steer_rows(block, width, theme)
     if isinstance(block, AssistantBlock):
-        return _assistant_rows(block, width, theme)
+        return _assistant_rows(block, width, theme, kitty_previews=kitty_previews)
     if isinstance(block, ThinkingBlock):
         return _thinking_rows(block, width, theme, expanded, max_rows)
     if isinstance(block, DagBlock):
@@ -1705,9 +1740,10 @@ def block_rows(
 class Transcript:
     """Blocks in order, the turn's transient state, and how far the terminal has been handed lines."""
 
-    def __init__(self, clock: Callable[[], float] = time.monotonic, under_output: bool = False) -> None:
+    def __init__(self, clock: Callable[[], float] = time.monotonic, under_output: bool = False, omher_media: bool = False) -> None:
         """`under_output`: its first lines go under lines already printed (another session's), so they open with
         the spacer every block opens with."""
+        self.omher_media = omher_media
         self.cwd = ""  # the session's working directory; paths inside it are shown relative to it
         self.model = ""  # the session's model, named on the header of each reply begun under it
         self.blocks: list[Block] = []
@@ -2151,8 +2187,11 @@ class Transcript:
                     row.status = TOOL_INTERRUPTED
 
     def _append(self, block: Block) -> None:
-        if isinstance(block, AssistantBlock) and block.model == "":
-            block.model = self.model
+        if isinstance(block, AssistantBlock):
+            if block.model == "":
+                block.model = self.model
+            if self.omher_media:
+                block.omher_media = True
         self._close_live()
         self._write_held()
         self.blocks.append(block)
@@ -2470,19 +2509,27 @@ class Transcript:
             return len(table_block(run, 0, _reply_width(width), theme)[0])
 
         sources = _display_lines(block.text) if block.done else _stable_lines(block.text, final, cap, height)
+        if block.done and block.omher_media and self._cursor_lines == 0:
+            rows = _assistant_rows(block, width, theme, kitty_previews=True)
+            self._cursor_lines = len(sources)
+            return self._spaced(rows, opens_block=True)
         fresh = sources[self._cursor_lines :]
         ending = block.done or final  # nothing more of the reply will come: a table left open is closed
-        if not fresh and not (ending and self._cursor_state.table):
+        media_paths = split_media_lines(block.text, limit=OMHER_MEDIA_MAX_PER_REPLY)[1] if (block.done and block.omher_media) else ()
+        if not fresh and not (ending and self._cursor_state.table) and not media_paths:
             return []
         opens_block = self._cursor_lines == 0
-        rows, state = render_lines(fresh, self._cursor_state, _reply_width(width), theme, closed=ending)
-        if opens_block and not rows:
+        rows, state = render_lines(fresh, self._cursor_state, _reply_width(width), theme, closed=ending) if (fresh or (ending and self._cursor_state.table)) else ([], self._cursor_state)
+        if opens_block and not rows and not media_paths:
             return []  # lines that draw no row (a code fence's opening line): the header waits for the first row
         self._cursor_state = state
         if not fresh:
             self._version += 1  # only the open table's bottom was taken: the live rows drawn with it are stale
         self._cursor_lines = len(sources)
-        return self._spaced(_marked(rows, opens_block, theme, width, block.model), opens_block)
+        marked = _marked(rows, opens_block, theme, width, block.model) if rows else []
+        if media_paths:
+            marked.extend(_omher_media_rows(media_paths, width, theme, has_lead=bool(marked or not opens_block)))
+        return self._spaced(marked, opens_block)
 
     def _spaced(self, rows: list[Line], opens_block: bool) -> list[Line]:
         if not rows:
@@ -2767,7 +2814,7 @@ class Transcript:
         diffs."""
         rows: list[Line] = []
         for block in self.shown_blocks():
-            block_lines = block_rows(block, width, theme, expanded=details)
+            block_lines = block_rows(block, width, theme, expanded=details, kitty_previews=False)
             if block_lines:
                 if rows:
                     rows.append(())

@@ -378,6 +378,10 @@ export interface SessionRec {
    *  (rterm.ts `isOn`), and that computer's name as it was when the row was made. Kept across restarts. */
   on?: string;
   onLabel?: string;
+  /** Optional allow-listed agent started inside a remote terminal (rule 68). Kept across restarts. */
+  remoteAgent?: AgentId;
+  /** Optional validated remote working folder for a remote terminal (rule 68). Kept across restarts. */
+  remoteCwd?: string;
   /** Such a row opened for a conversation moved from this computer (rule 70): its Claude Code id and the folder it
    *  continues in there; its tmux runs `claude --resume` with them. Kept across restarts. */
   moved?: MovedConv;
@@ -523,15 +527,19 @@ export function termEnd(o: {
   return o.keyed || o.code === 0 ? "close" : "ended";
 }
 
-/** The mark a TERMINALS row shows: the foreground CLI when one is known, else the session's own agent, else null
- *  (the shell icon). A row on another computer is a plain terminal: no CLI's mark or keys (rule 68). */
-export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent">): string | null => rec.fgAgent ?? (isShell(rec.agent) || rec.agent === RTERM ? null : rec.agent);
+/** The mark a TERMINALS row shows: the foreground CLI when one is known, else the session's own agent (or its
+ *  requested remote agent for a remote row), else null (the shell icon). */
+export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent" | "remoteAgent">): string | null =>
+  rec.fgAgent ?? (rec.agent === RTERM ? (rec.remoteAgent ?? null) : isShell(rec.agent) ? null : rec.agent);
 
 /** A terminal's name when nothing named it (the person, the agent's own title): the foreground CLI's label (a Shell
  *  running grok reads "Grok"), else its agent's, else "Shell". */
-export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Partial<Pick<SessionRec, "on" | "onLabel">>, agents: AgentInfo[] | null | undefined): string {
-  // a row on another computer is named by that computer (rule 68)
-  if (rec.agent === RTERM && rec.on) return t("rterm.name", { computer: rec.onLabel || rec.on });
+export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Partial<Pick<SessionRec, "on" | "onLabel" | "remoteAgent" | "remoteCwd">>, agents: AgentInfo[] | null | undefined): string {
+  // a row on another computer: show its requested harness (or remote folder name) when launched with one, else "On <computer>"
+  if (rec.agent === RTERM && rec.on) {
+    if (rec.remoteAgent) return agentLabel(rec.remoteAgent, agents);
+    return t("rterm.name", { computer: rec.onLabel || rec.on });
+  }
   if (rec.fgAgent) {
     const h = harness(harnessByName(rec.fgAgent));
     return h.id === "generic" ? rec.fgAgent : h.label;

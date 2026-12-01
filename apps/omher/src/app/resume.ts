@@ -8,7 +8,7 @@ import { continues, isAgentId, isShell, type AgentId } from "../sessions/agents"
 import { isLinkId } from "../sessions/termLink";
 import { cleanShellId } from "../sessions/term/settings";
 import { fgHasId, isFgCli, isUuid, type FgCli } from "../sessions/fgResume";
-import { isOn, RTERM } from "../sessions/rterm";
+import { isOn, isRemoteAgent, RTERM, validRemoteCwd } from "../sessions/rterm";
 import { parseMoved, type MovedConv } from "../sessions/convMove";
 
 export const RESUME_KEY = "omher.resume";
@@ -78,6 +78,10 @@ export interface SavedSession {
   /** A TERMINALS row on another computer (rule 68): where it runs and that computer's name. */
   on?: string;
   onLabel?: string;
+  /** Optional allow-listed agent started inside a remote terminal (rule 68). */
+  remoteAgent?: AgentId;
+  /** Optional validated remote working directory (rule 68). */
+  remoteCwd?: string;
   /** Such a row opened for a conversation moved there (rule 70): its Claude Code id and folder (convMove.ts). */
   moved?: MovedConv;
 }
@@ -151,6 +155,8 @@ function parseSession(v: unknown): SavedSession | null {
     out.on = v.on;
     const label = str(v.onLabel, 40);
     if (label) out.onLabel = label;
+    if (isRemoteAgent(v.remoteAgent)) out.remoteAgent = v.remoteAgent;
+    if (validRemoteCwd(v.remoteCwd)) out.remoteCwd = v.remoteCwd;
     const moved = parseMoved(v.moved);
     if (moved) out.moved = moved;
   }

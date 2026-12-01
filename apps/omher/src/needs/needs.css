@@ -185,3 +185,27 @@
   border-color: var(--line);
   outline: 0;
 }
+
+/* a Kanban task blocked on the person (items/blocked.ts): the card is one button that opens its item page */
+.nd-blocked {
+  width: 100%;
+  text-align: left;
+  cursor: pointer;
+}
+.nd-blocked:hover {
+  border-color: var(--line-strong);
+}
+.nd-blocked .needs-tag {
+  margin-left: 2px;
+}
+.nd-why {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}

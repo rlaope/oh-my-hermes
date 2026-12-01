@@ -76,6 +76,15 @@ MEMORY_PINS_SCHEMA_VERSION = "omh_memory_pins/v1"
 # `usage.json` on purpose: the ranking reads `usage.json` and nothing else, so
 # a served count can never raise the rank that earns the next serve.
 MEMORY_SERVED_SCHEMA_VERSION = "omh_memory_served/v1"
+# Each served entry also keeps the distinct questions that served it, as
+# `query_keys`: the first 12 hex chars of the sha256 of the normalized prefetch
+# query (lowercase, whitespace collapsed, stripped), newest last, at most 8.
+# A serve count alone says how often a record rode a pack, not how many
+# different questions needed it, and the dreaming brief's promote rows need the
+# second. A key is a digest, never query text; 8 keys keep an entry under
+# ~150 bytes, so the 500-entry cap below still bounds the file.
+SERVED_QUERY_KEYS_MAX = 8
+SERVED_QUERY_KEY_HEX_CHARS = 12
 # The control plane's cap on usage entries (`_RECALL_USAGE_MAX_ENTRIES`),
 # shared by both counters so neither file grows without bound.
 COUNTER_MAX_ENTRIES = 500
@@ -612,14 +621,27 @@ def read_served_counts(omh_home: Path) -> dict[str, dict[str, object]]:
         served[str(record_id)] = {
             "times_served": times if isinstance(times, int) and not isinstance(times, bool) and times > 0 else 0,
             "last_served_at": str(entry.get("last_served_at", "")),
+            # A file written before the field existed reads as no keys.
+            "query_keys": (query_keys := _query_keys(entry.get("query_keys"))),
+            # When each key last served this record, so a window counts only the
+            # questions asked inside it, not every key the record ever kept.
+            "query_key_seen": _query_key_seen(entry.get("query_key_seen"), query_keys),
         }
     return served
 
 
-def record_served(omh_home: Path, record_ids: list[str] | tuple[str, ...], *, now: str) -> int:
-    """Count one serve per record a prefetch handed to Hermes. Ranking never reads it."""
+def served_query_key(query: str) -> str:
+    """The served counter's key for one prefetch query; "" for a query with no text."""
+    normalized = " ".join(str(query or "").lower().split())
+    return _sha256(normalized)[:SERVED_QUERY_KEY_HEX_CHARS] if normalized else ""
+
+
+def record_served(omh_home: Path, record_ids: list[str] | tuple[str, ...], *, now: str, query: str = "") -> int:
+    """Count one serve per record a prefetch handed to Hermes, and the query that served it. Ranking never reads it."""
     path = Path(omh_home).expanduser() / "memory" / "served.json"
-    return _bump_counter(path, MEMORY_SERVED_SCHEMA_VERSION, ("times_served", "last_served_at"), record_ids, now)
+    return _bump_counter(
+        path, MEMORY_SERVED_SCHEMA_VERSION, ("times_served", "last_served_at"), record_ids, now, query_key=served_query_key(query)
+    )
 
 
 def record_used(omh_home: Path, record_ids: list[str] | tuple[str, ...], *, now: str) -> int:
@@ -639,6 +661,8 @@ def _bump_counter(
     keys: tuple[str, str],
     record_ids: list[str] | tuple[str, ...],
     now: str,
+    *,
+    query_key: str = "",
 ) -> int:
     count_key, stamp_key = keys
     bumped = list(dict.fromkeys(str(record_id) for record_id in record_ids if _SAFE_REF.fullmatch(str(record_id))))
@@ -659,6 +683,14 @@ def _bump_counter(
             count = entry.get(count_key)
             previous = count if isinstance(count, int) and not isinstance(count, bool) and count > 0 else 0
             counters[record_id] = {**entry, count_key: previous + 1, stamp_key: now}
+            if query_key:
+                # Only `served.json` passes a key: a repeat moves to the end, the oldest falls off.
+                kept_keys = [key for key in _query_keys(entry.get("query_keys")) if key != query_key]
+                query_keys = [*kept_keys, query_key][-SERVED_QUERY_KEYS_MAX:]
+                seen = _query_key_seen(entry.get("query_key_seen"), query_keys)
+                seen[query_key] = now
+                counters[record_id]["query_keys"] = query_keys
+                counters[record_id]["query_key_seen"] = {key: seen[key] for key in query_keys if key in seen}
         if len(counters) > COUNTER_MAX_ENTRIES:
             # Never evict a just-counted id; the oldest stamps go first.
             kept = sorted(
@@ -669,6 +701,27 @@ def _bump_counter(
             counters = dict(kept + [(key, counters[key]) for key in bumped])
         atomic_write_json(path, {"schema_version": schema_version, "updated_at": now, "records": dict(sorted(counters.items()))})
     return len(bumped)
+
+
+def _query_keys(value: object) -> list[str]:
+    """Well-formed served query keys, in order, without repeats, at most the cap."""
+    keys: list[str] = []
+    for item in value if isinstance(value, list) else []:
+        if (
+            isinstance(item, str)
+            and len(item) == SERVED_QUERY_KEY_HEX_CHARS
+            and all(char in "0123456789abcdef" for char in item)
+            and item not in keys
+        ):
+            keys.append(item)
+    return keys[-SERVED_QUERY_KEYS_MAX:]
+
+
+def _query_key_seen(value: object, query_keys: list[str]) -> dict[str, str]:
+    """Last-serve stamps for the kept keys only; anything else (a dropped key, a non-string) is ignored."""
+    if not isinstance(value, dict):
+        return {}
+    return {key: str(value[key])[:40] for key in query_keys if isinstance(value.get(key), str) and value.get(key)}
 
 
 def _read_pins(path: Path) -> set[str]:
@@ -737,6 +790,8 @@ __all__ = [
     "RECORD_SUMMARY_LIMIT_CHARS",
     "RecordStoreSnapshot",
     "RenderedRecordSection",
+    "SERVED_QUERY_KEYS_MAX",
+    "SERVED_QUERY_KEY_HEX_CHARS",
     "SNAPSHOT_RULE",
     "origin_record_ids",
     "prefetch_required_scope_kinds",
@@ -747,6 +802,7 @@ __all__ = [
     "read_served_counts",
     "record_served",
     "record_used",
+    "served_query_key",
     "render_memory_records",
     "render_selected_memory_records",
     "select_prefetch_records",

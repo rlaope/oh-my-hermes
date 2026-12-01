@@ -34,7 +34,9 @@ def action(text: str, *, muted: bool = False, mode: str = "on", **fields) -> str
 class QuietWordTests(unittest.TestCase):
     def test_whole_message_quiet_words_mute_in_a_thread(self) -> None:
         for text in (
-            "조용히 해", "조용히해!!", "닥쳐", "그만 끼어들어", "shut up", "Be quiet.", "SHUT UP 🙄",
+            "조용히 해", "조용히해!!", "조용히 좀", "이제 조용히 좀", "닥쳐", "닥처", "닥처 이제", "이제 닥쳐",
+            "좀 닥처", "닥치라고", "그만 끼어들어", "이제 그만 끼어들어", "그만 끼어들어 좀",
+            "shut up", "shut up now", "please shut up", "Be quiet.", "be quiet please", "SHUT UP 🙄",
             "黙って", "静かにして。", "闭嘴", "別說了", "cállate", "tais-toi", "Halt den Mund", "sei still",
             "cala a boca", "замолчи", "im đi", "　黙って　",
         ):
@@ -42,13 +44,20 @@ class QuietWordTests(unittest.TestCase):
                 self.assertEqual(action(text, in_thread=True), "mute")
 
     def test_ordinary_single_words_mute_only_when_aimed_at_the_bot(self) -> None:
-        for text in ("Silencio", "うるさい", "安静！", "silêncio", "Тихо!", "im lặng", "quiet", "조용히", "빠져", "silence"):
+        for text in (
+            "Silencio", "うるさい", "安静！", "silêncio", "Тихо!", "im lặng", "quiet",
+            "조용히", "빠져", "쉿", "말하지 마", "답하지 마", "답장하지 마", "그만 말해", "silence",
+        ):
             with self.subTest(text=text):
                 self.assertEqual(action(text, in_thread=True), "allow")
                 self.assertEqual(action(text, in_thread=True, reply_to_own=True), "mute")
 
     def test_questions_and_formatted_text_never_mute(self) -> None:
-        for text in ("shut up?", "조용히 해？", "~조용히 해~", "`shut up`", "```shut up```"):
+        for text in (
+            "shut up?", "조용히 해？", "닥처 이제?", "shut up? please", "닥쳐? 이제",
+            "please \"shut up\"", "이제 \"조용히 해\"", "이제 `닥쳐`", "좀 ~조용히 해~",
+            "please > shut up", "~조용히 해~", "`shut up`", "```shut up```",
+        ):
             with self.subTest(text=text):
                 self.assertNotEqual(action(text, in_thread=True, reply_to_own=True), "mute")
 
@@ -64,6 +73,8 @@ class QuietWordTests(unittest.TestCase):
     def test_quiet_aimed_at_the_bot_by_mention_or_name(self) -> None:
         self.assertEqual(action("shut up", raw_text=f"<@{BOT}> shut up"), "mute")
         self.assertEqual(action("루미야 조용히 해"), "mute")
+        self.assertEqual(action("루미야 닥처 이제"), "mute")
+        self.assertEqual(action("루미야 이제 그만 끼어들어", muted=True), "mute")
         self.assertEqual(action("조용히 해, 루미야"), "mute")
         self.assertEqual(action("lumi, be quiet"), "mute")
         self.assertEqual(action("be quiet", reply_to_own=True), "mute")

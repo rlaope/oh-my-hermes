@@ -11,6 +11,7 @@
 import type { IDisposable, ILink, Terminal } from "@xterm/xterm";
 import { t } from "../../i18n";
 import { openFileLink, probeFileLink, type FileLinkAct } from "../../lib/fileLinks";
+import { hideTermMediaHover, mediaAllowedForAct, openTermMediaViewer, showTermMediaHover } from "../../lib/termMedia";
 import type { CellRow } from "./engine-cell-links";
 import { cellRows, isMacPlatform, linkModifier, tipTop } from "./engine-links";
 import { readTermSettings } from "./settings";
@@ -165,6 +166,11 @@ export function setTermPlace(host: HTMLElement, find: () => TermPlace | null): v
   placeOf.set(host, find);
 }
 
+/** Read the current place for a terminal host element (used by inline media overlays). */
+export function getTermPlace(host: HTMLElement): TermPlace | null {
+  return placeOf.get(host)?.() ?? null;
+}
+
 /** The shell's answers, by terminal, folder and path, each for FILE_PROBE_KEEP_MS. */
 const answers = new Map<string, { act: FileLinkAct | null; at: number }>();
 const ANSWERS_MAX = 64;
@@ -186,6 +192,12 @@ export function activateFileLink(event: MouseEvent, confirmed: boolean, place: T
   if (!linkModifier(event, mac)) return false;
   if (!readTermSettings().fileLinks) return false;
   if (!confirmed) return false;
+  const act = answers.get(keyOf(place, path))?.act;
+  if (open === openFileLink && mediaAllowedForAct(path, act) && readTermSettings().images) {
+    hideTermMediaHover();
+    openTermMediaViewer(place, path);
+    return true;
+  }
   void open(place.pty, path, place.cwd).catch(() => undefined);
   return true;
 }
@@ -209,6 +221,7 @@ export function attachFileLinks(term: Terminal, host: HTMLElement): () => void {
   const hide = () => {
     tip?.remove();
     tip = null;
+    hideTermMediaHover();
   };
   const show = (e: MouseEvent, text: string) => {
     const box = term.element;
@@ -298,7 +311,13 @@ export function attachFileLinks(term: Terminal, host: HTMLElement): () => void {
                 confirmed = true;
                 link.decorations.underline = true;
                 link.decorations.pointerCursor = true;
-                show(e, fileLinkHint(act, l.found, isMacPlatform()));
+                const mac = isMacPlatform();
+                if (mediaAllowedForAct(l.found.path, act) && readTermSettings().images) {
+                  const keyLabel = mac ? "⌘" : "Ctrl";
+                  showTermMediaHover(place, l.found.path, e.clientX, e.clientY, t("tmedia.hoverHint", { key: keyLabel }));
+                } else {
+                  show(e, fileLinkHint(act, l.found, mac));
+                }
               });
             return link;
           }),

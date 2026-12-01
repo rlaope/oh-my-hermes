@@ -71,6 +71,7 @@ import type {
   ProcessDone,
 } from "../lib/protocol";
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
+import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
@@ -1397,6 +1398,14 @@ let termAskOpen: ((session: string) => void) | null = null;
 export function setTermAskOpen(fn: ((session: string) => void) | null): void {
   termAskOpen = fn;
 }
+/** The key prefix of a blocked Kanban task's entry in Needs you (items/blocked.ts): `kanban:<bot>`, the task id as the
+ *  ask's id. */
+export const KANBAN_ASK = "kanban:";
+let kanbanAskOpen: ((bot: string, task: string) => void) | null = null;
+/** Set by Tasks › Items: open the bot's item page for a blocked task (Needs you or ⌘J picked it). */
+export function setKanbanAskOpen(fn: ((bot: string, task: string) => void) | null): void {
+  kanbanAskOpen = fn;
+}
 /** Key of a folder chat's events. */
 export const folderKey = (bot: string, session: string) => `fold:${bot}:${session}`;
 /** True for a SESSIONS chat key (not a bot's main chat). */
@@ -2644,6 +2653,9 @@ export interface Actions {
   /** Runs tab reads (read-only: nothing here retries or cancels a run). */
   runsList(bot: string): Promise<{ runs: AgentRunSummary[] }>;
   runsGet(bot: string, run: string): Promise<RunDetail>;
+  /** The whole Kanban board through OMH's read-only reader (rule 77), over this client's own connection (never a
+   *  socket of its own); items/board.ts shares and keeps the answer. */
+  kanbanBoard(): Promise<KanbanBoardRead>;
   /** The GitHub state of the PRs a run's nodes name (the bridge asks `gh`, apart from `runsGet`). */
   runsPrs(bot: string, run: string): Promise<{ prs: Record<string, NodePr> }>;
   /** The PRs a thread's bot named and GitHub's state and checks for each (the bridge's `thread.prs`, rule 40). */
@@ -3842,6 +3854,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.focusAsk", bot, id });
       // a terminal agent's ask opens its TERMINALS row, the keyboard in its terminal (1/2/3/Enter answer it there)
       if (bot.startsWith(TERM_ASK)) return termAskOpen?.(bot.slice(TERM_ASK.length));
+      // a blocked Kanban task opens its item page in Tasks › Items, where Unblock and the comment box are
+      if (bot.startsWith(KANBAN_ASK)) return kanbanAskOpen?.(bot.slice(KANBAN_ASK.length), id);
       // a SESSIONS chat's ask opens that session; a bot's opens the bot's chat
       const route = isSessionChat(bot) ? chatRoute(bot) : undefined;
       if (route) route.open();
@@ -3934,6 +3948,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     panelDiff: (bot, path) => bridge.request("panel.diff", { bot, path }),
     readMedia: (bot, path, info) => bridge.request("media.read", info ? { bot, path, info } : { bot, path }),
     runsList: (bot) => bridge.request("runs.list", { bot }),
+    kanbanBoard: () => bridge.request("bots.kanban_board", {}),
     runsGet: (bot, run) => bridge.request("runs.get", { bot, run }),
     runsPrs: (bot, run) => bridge.request("runs.prs", { bot, run }),
     threadPrs: (bot, thread, fresh) => threadReq("thread.prs", { bot, thread, ...(fresh ? { fresh } : {}) }),

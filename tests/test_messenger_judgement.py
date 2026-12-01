@@ -50,7 +50,8 @@ def _reads_as_silence(text):
                for form in forms)
 
 
-def hermes_modules(*, platform="slack", chat_type="thread", chat_id="C1", thread_id="171.1", profile="", config=None):
+def hermes_modules(*, platform="slack", chat_type="thread", chat_id="C1", thread_id="171.1", profile="", config=None,
+                   with_display_config=False, with_stream_loader=False):
     """Stand-ins for Hermes' `gateway.session_context` and `gateway.response_filters`."""
     context = ModuleType("gateway.session_context")
     for name, value in (("_SESSION_PROFILE", profile), ("_SESSION_PLATFORM", platform), ("_SESSION_CHAT_ID", chat_id),
@@ -66,12 +67,43 @@ def hermes_modules(*, platform="slack", chat_type="thread", chat_id="C1", thread
     package.session_context = context
     package.response_filters = filters
     package.run = run
+    patched = {
+        "gateway": package, "gateway.session_context": context, "gateway.response_filters": filters,
+        "gateway.run": run,
+    }
+    if with_display_config:
+        run._platform_config_key = lambda plat: str(getattr(plat, "value", plat) or "").strip().lower()
+        display_config = ModuleType("gateway.display_config")
+
+        def _resolve(cfg, plat_key, setting):
+            plats = (cfg.get("display") or {}).get("platforms") if isinstance(cfg, dict) else None
+            plat = plats.get(plat_key) if isinstance(plats, dict) else None
+            return plat.get(setting) if isinstance(plat, dict) else None
+
+        display_config.resolve_display_setting = _resolve
+        package.display_config = display_config
+        patched["gateway.display_config"] = display_config
+    if with_stream_loader:
+        loaders = ModuleType("gateway.run_config_loaders")
+
+        def _scfg(runner, source):
+            cfg = getattr(runner, "config", None)
+            if getattr(cfg, "multiplex_profiles", False) is True and source is not None:
+                rt = getattr(source, "profile", None)
+                if rt and rt != (getattr(runner, "_primary_profile_name", None) or "default"):
+                    cfg = (getattr(runner, "_profile_configs", None) or {}).get(rt, cfg)
+            return getattr(cfg, "streaming", None)
+
+        loaders.streaming_config_for_source = _scfg
+        package.run_config_loaders = loaders
+        patched["gateway.run_config_loaders"] = loaders
     async_utils = ModuleType("agent.async_utils")
     async_utils.safe_schedule_threadsafe = _schedule_like_hermes
     agent = ModuleType("agent")
     agent.async_utils = async_utils
-    return patch_modules({"gateway": package, "gateway.session_context": context, "gateway.response_filters": filters,
-                          "gateway.run": run, "agent": agent, "agent.async_utils": async_utils})
+    patched["agent"] = agent
+    patched["agent.async_utils"] = async_utils
+    return patch_modules(patched)
 
 
 def judged_gateway(adapter, *, allow=True, streaming=False, capable=True, loop=None):
@@ -107,9 +139,11 @@ class StoreReset(unittest.TestCase):
         judge._rooms.clear()
         judge._turns.clear()
         judge._worked.clear()
+        judge._silence_rooms.clear()
         self.addCleanup(judge._rooms.clear)
         self.addCleanup(judge._turns.clear)
         self.addCleanup(judge._worked.clear)
+        self.addCleanup(judge._silence_rooms.clear)
         hermes = hermes_modules()
         hermes.start()
         self.addCleanup(hermes.stop)
@@ -287,6 +321,76 @@ class RoomTests(StoreReset):
             judge.note_room(f"k{n}", judge.Room(0.0, "on", lambda t: None, lambda: None, None))
         self.assertEqual(len(judge._rooms), judge.ROOM_LIMIT)
         self.assertNotIn("k0", judge._rooms)
+
+    def test_multiplexed_routed_profile_with_streaming_off_is_judged(self) -> None:
+        # Launch profile has streaming on, while the routed profile disables it.
+        routed_source = SimpleNamespace(
+            platform=SimpleNamespace(value="slack"), chat_id="C1", thread_id="171.1",
+            chat_type="group", user_id="U9", profile="alpha-bot",
+        )
+        gateway = judged_gateway(self.adapter, streaming=True)
+        gateway.config.multiplex_profiles = True
+        gateway._primary_profile_name = "default"
+        gateway._profile_configs = {
+            "alpha-bot": SimpleNamespace(streaming=SimpleNamespace(globally_enabled=False)),
+        }
+        # Works both via Hermes' streaming_config_for_source seam and via _profile_configs fallback.
+        for use_loader in (True, False):
+            with self.subTest(use_loader=use_loader), hermes_modules(with_stream_loader=use_loader):
+                self.assertFalse(judge.streaming_possible(gateway, routed_source, self.home))
+                self.assertTrue(judge.judged_room(gateway, routed_source, self.home))
+        # A different profile without an override stays on the launch profile's streaming=True.
+        other_source = SimpleNamespace(
+            platform=SimpleNamespace(value="slack"), chat_id="C1", thread_id="171.1",
+            chat_type="group", user_id="U9", profile="default",
+        )
+        self.assertTrue(judge.streaming_possible(gateway, other_source, self.home))
+        self.assertFalse(judge.judged_room(gateway, other_source, self.home))
+
+    def test_uncached_or_non_multiplex_routed_profile_fails_closed_even_if_yaml_says_false(self) -> None:
+        # Hermes keeps gateway.config.streaming when multiplex_profiles is False or the profile is uncached.
+        routed_source = SimpleNamespace(
+            platform=SimpleNamespace(value="slack"), chat_id="C1", thread_id="171.1",
+            chat_type="group", user_id="U9", profile="alpha-bot",
+        )
+        gateway = judged_gateway(self.adapter, streaming=True)
+        with hermes_modules(config={"model": {"default": "m"}, "streaming": {"enabled": False}}):
+            self.assertTrue(judge.streaming_possible(gateway, routed_source, self.home))
+            self.assertFalse(judge.judged_room(gateway, routed_source, self.home))
+        gateway.config.multiplex_profiles = True
+        gateway._profile_configs = {}
+        with hermes_modules(config={"model": {"default": "m"}, "streaming": {"enabled": False}}, with_stream_loader=True):
+            self.assertTrue(judge.streaming_possible(gateway, routed_source, self.home))
+            self.assertFalse(judge.judged_room(gateway, routed_source, self.home))
+
+    def test_per_platform_display_streaming_false_uses_hermes_capability_seam(self) -> None:
+        slack_source = SimpleNamespace(
+            platform=SimpleNamespace(value="slack"), chat_id="C1", thread_id="171.1",
+            chat_type="group", user_id="U9", profile="alpha-bot",
+        )
+        discord_source = SimpleNamespace(
+            platform=SimpleNamespace(value="discord"), chat_id="D1", thread_id="171.1",
+            chat_type="group", user_id="U9", profile="alpha-bot",
+        )
+        gateway = judged_gateway(self.adapter, streaming=True)
+        cfg = {
+            "model": {"default": "m"},
+            "display": {"platforms": {"slack": {"streaming": False}, "discord": {"streaming": True}}},
+        }
+        # With Hermes' display_config seam present: Slack is judged, Discord stays streaming.
+        with hermes_modules(config=cfg, with_display_config=True):
+            self.assertFalse(judge.streaming_possible(gateway, slack_source, self.home))
+            self.assertTrue(judge.judged_room(gateway, slack_source, self.home))
+            self.assertTrue(judge.streaming_possible(gateway, discord_source, self.home))
+            self.assertFalse(judge.judged_room(gateway, discord_source, self.home))
+        # Without Hermes' display_config seam (older Hermes): fails closed to streaming=True.
+        with hermes_modules(config=cfg, with_display_config=False):
+            self.assertTrue(judge.streaming_possible(gateway, slack_source, self.home))
+            self.assertFalse(judge.judged_room(gateway, slack_source, self.home))
+        # Unreadable config ({}): fails closed.
+        with hermes_modules(config={}, with_display_config=True):
+            self.assertTrue(judge.streaming_possible(gateway, slack_source, self.home))
+            self.assertFalse(judge.judged_room(gateway, slack_source, self.home))
 
 
 class InstructionTests(StoreReset):
@@ -740,6 +844,64 @@ class ReplyTests(StoreReset):
         self.assertFalse(judge._schedule(lambda: None, loop))
         self.assertFalse(judge._schedule(lambda: self.fail("no loop, no call"), None))
         self.assertEqual(self.reactions.calls, [])
+
+    def test_invisible_only_reply_in_judged_turn_becomes_silent_not_blank_message(self) -> None:
+        for blank in ("\u200b", "\u200b\n", "\ufeff", " \u200b ", "\u200c\u200d", "\u2800", "\u3164"):
+            with self.subTest(blank=repr(blank)):
+                verdict, muted, logged = self.outcome(blank)
+                self.assertEqual(verdict, (True, judge.SILENT_TOKEN))
+                self.assertEqual(muted, 0)
+                self.assertEqual(logged, [judge.SILENT_TOKEN])
+        # Real text containing a zero-width character still passes untouched.
+        verdict, muted, logged = self.outcome("hello\u200bworld")
+        self.assertEqual(verdict, (False, None))
+        self.assertEqual((muted, logged), (0, []))
+
+    def test_invisible_only_reply_in_allow_silence_room_suppressed_even_when_streaming_kept_judged_off(self) -> None:
+        # Streaming is on so judged_room is False, yet the room allows silence: a lone ZWSP must not post blank.
+        streaming_gw = judged_gateway(self.adapter, allow=True, streaming=True)
+        result, ack = self.gate(event("아니 민수야"), streaming_gw)
+        self.assertIsNone(result)
+        self.assertIsNone(ack)
+        self.assertEqual(judge._rooms, {})
+        with hermes_modules():
+            self.assertEqual(
+                result_transforms.transform_llm_output(response_text="\u200b", turn_id="unkept", platform="slack"),
+                judge.SILENT_TOKEN,
+            )
+            self.assertEqual(
+                result_transforms.transform_llm_output(response_text="\u2800", turn_id="unkept2", platform="slack"),
+                judge.SILENT_TOKEN,
+            )
+            # Plain empty string is Hermes' empty-response path, never rewritten here.
+            self.assertIsNone(
+                result_transforms.transform_llm_output(response_text="", turn_id="unkept3", platform="slack"),
+            )
+            # Non-gated platforms (subagents, etc.) are never rewritten.
+            self.assertIsNone(
+                result_transforms.transform_llm_output(response_text="\u200b", turn_id="c1", platform="subagent"),
+            )
+        # Turning allow_silence off evicts the stale silence-room entry immediately.
+        no_silence_gw = judged_gateway(self.adapter, allow=False, streaming=True)
+        self.gate(event("still there?"), no_silence_gw)
+        with hermes_modules():
+            self.assertIsNone(
+                result_transforms.transform_llm_output(response_text="\u200b", turn_id="unkept4", platform="slack"),
+            )
+
+    def test_silence_room_store_is_bounded_and_expires(self) -> None:
+        for n in range(judge.ROOM_LIMIT + 5):
+            judge.note_silence_room(f"s{n}", now=100.0)
+        self.assertEqual(len(judge._silence_rooms), judge.ROOM_LIMIT)
+        self.assertNotIn("s0", judge._silence_rooms)
+        self.assertEqual(
+            judge.judged_reply("unkept", "\u200b", room_key="s10", now=100.0 + judge.TURN_TTL_SECONDS),
+            (True, judge.SILENT_TOKEN),
+        )
+        self.assertEqual(
+            judge.judged_reply("unkept", "\u200b", room_key="s10", now=100.0 + judge.TURN_TTL_SECONDS + 1),
+            (False, None),
+        )
 
 
 class MuteLifetimeTests(StoreReset):

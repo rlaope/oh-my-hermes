@@ -516,3 +516,28 @@
 .peer-fwd-stop:hover {
   color: var(--ink);
 }
+.peer-dot.ready {
+  background: var(--ansi-4, #7aa7f5);
+}
+.peer-ssh-only {
+  border-color: color-mix(in srgb, var(--ansi-4, #7aa7f5) 35%, var(--line));
+}
+.peer-ssh-only-h {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12px;
+  color: var(--ink);
+  margin-bottom: 4px;
+}
+.peer-tool-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 21px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  border: 1px solid var(--line-strong);
+  font-size: 11px;
+  color: var(--ink);
+}

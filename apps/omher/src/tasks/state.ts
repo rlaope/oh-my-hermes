@@ -12,6 +12,8 @@ import { DASH_TABS, FILTERS, KINDS, SOURCES, accountId, accountIdOk, repoOk } fr
 export const ACCOUNT_COLORS: readonly string[] = ["#4c8dff", "#f2994a", "#3fb68b", "#b07cff", "#e5534b", "#d4a72c"];
 
 export type TaskScope = "repo" | "me" | "gh" | "items";
+/** Tasks › Items: one bot's tasks and plans, or the whole Kanban board across bots. */
+export type ItemsView = "bot" | "all";
 /** The most repositories the GitHub dashboard pins. */
 export const MAX_PINS = 12;
 export type MeGroup = "section" | "repo";
@@ -47,6 +49,8 @@ export interface TasksState {
   dashRepo: string;
   /** the dashboard's pull request tab */
   dashTab: DashTab;
+  /** Tasks › Items: "This bot" or "All bots" */
+  itemsView: ItemsView;
 }
 
 const KEY = "omher.tasks";
@@ -70,6 +74,7 @@ function fresh(): TasksState {
     pins: [],
     dashRepo: "all",
     dashTab: "all",
+    itemsView: "bot",
   };
 }
 
@@ -106,6 +111,7 @@ function read(): TasksState {
       for (const p of v.pins) if (typeof p === "string" && repoOk("github", p) && !s.pins.includes(p) && s.pins.length < MAX_PINS) s.pins.push(p);
     if (typeof v.dashRepo === "string" && s.pins.includes(v.dashRepo)) s.dashRepo = v.dashRepo;
     if (v.dashTab && DASH_TABS.includes(v.dashTab)) s.dashTab = v.dashTab;
+    if (v.itemsView === "all") s.itemsView = "all";
   } catch {
     // a broken record starts fresh
   }
@@ -163,6 +169,10 @@ export function setRepo(source: CliSource, repo: string, folder?: string | null)
 
 export function setScope(scope: TaskScope) {
   if (scope !== state.scope) set({ scope });
+}
+/** Tasks › Items: "This bot" or "All bots". */
+export function setItemsView(view: ItemsView) {
+  if (view !== state.itemsView) set({ itemsView: view });
 }
 export function setGroup(group: MeGroup) {
   set({ group });

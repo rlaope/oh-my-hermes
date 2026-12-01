@@ -2,9 +2,9 @@
 // back after a restart, and that nothing of a local row's extras applies to it.
 import { readdirSync, readFileSync, statSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { afterRemoteExit, FIRST_WAIT_MS, HEALTHY_MS, isOn, isRemote, MAX_TRIES, MAX_WAIT_MS, NO_TMUX, retryWait, RTERM, SERVER, SSH_FAILED } from "./rterm";
+import { afterRemoteExit, FIRST_WAIT_MS, HEALTHY_MS, isOn, isRemote, isRemoteAgent, MAX_TRIES, MAX_WAIT_MS, NO_TMUX, retryWait, RTERM, SERVER, SSH_FAILED, validRemoteCwd } from "./rterm";
 import { check, type Front, type Look } from "./termDeliver";
-import { agentDef, isAgentId, termFallbackName } from "./agents";
+import { agentDef, isAgentId, termFallbackName, termMarkAgent } from "./agents";
 import { termComesBack } from "./termConv";
 import { termMenuItems } from "./SessionsSection";
 import { parseResume, RESUME_VERSION } from "../app/resume";
@@ -90,8 +90,8 @@ describe("what a row on another computer does and does not do", () => {
   it("has no file links, ports, foreground watch or account, and its start sends only where, the link and a size", () => {
     const ss = src("./sessions.ts");
     expect(ss).toContain("return r && !isRemote(r) && !tt.closed && !tt.held && tt.hostId !== null ? { pty: tt.hostId, cwd: termActs.get(id).cwd || r.cwd || null } : null;");
-    // and, for a row rule 70 opened, its moved conversation's id and folder
-    expect(ss).toContain("hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit, r.moved);");
+    // and, for a row rule 70 opened, its moved conversation's id and folder (or optional allow-listed remote agent/cwd)
+    expect(ss).toContain("hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit, r.moved, launch);");
     expect(ss).toContain("      if (!remote)\n        fgOff.set(id, onSessionFg(hostId,");
     expect(ss).toContain("if (!live() || t.keyHold?.holding() || isRemote(rec(id))) return none;");
     expect(src("./SessionsSection.tsx")).toContain('const ports = useRowPorts(rec.id, rec.status === "running" && !remoteRow);');
@@ -108,6 +108,27 @@ describe("after a restart", () => {
     const got = parseResume(snap([{ id: "s1", agent: RTERM, cwd: "/Users/demo", startedAt: 1, view: "terminal", open: "terminal", running: true, linkId: "abcd2345wx", on: "mini", onLabel: "Mac mini" }]));
     expect(got?.sessions[0]).toMatchObject({ agent: RTERM, on: "mini", onLabel: "Mac mini", running: true, linkId: "abcd2345wx" });
     expect(termComesBack(got!.sessions[0]!)).toBe(true);
+    // optional allow-listed remoteAgent and validated remoteCwd survive resume, while bad values are dropped
+    const withHarness = parseResume(
+      snap([
+        { id: "s2", agent: RTERM, cwd: "/Users/demo", startedAt: 1, view: "terminal", open: "terminal", running: true, linkId: "abcd2345wx", on: "mini", onLabel: "Mac mini", remoteAgent: "claude", remoteCwd: "~/work/app" },
+        { id: "s3", agent: RTERM, cwd: "/Users/demo", startedAt: 1, view: "terminal", open: "terminal", running: true, linkId: "bcde2345wx", on: "mini", remoteAgent: "rm -rf /", remoteCwd: "../etc" },
+      ]),
+    );
+    expect(withHarness?.sessions[0]).toMatchObject({ remoteAgent: "claude", remoteCwd: "~/work/app" });
+    expect(withHarness?.sessions[1]?.remoteAgent).toBeUndefined();
+    expect(withHarness?.sessions[1]?.remoteCwd).toBeUndefined();
+    expect(isRemoteAgent("claude")).toBe(true);
+    expect(isRemoteAgent("agy")).toBe(true);
+    expect(isRemoteAgent("omh")).toBe(true);
+    expect(isRemoteAgent("omo")).toBe(true);
+    expect(isRemoteAgent("dsh")).toBe(false);
+    expect(validRemoteCwd("~")).toBe(true);
+    expect(validRemoteCwd("~/work/app")).toBe(true);
+    expect(validRemoteCwd("/Users/demo/code")).toBe(true);
+    expect(validRemoteCwd("../etc")).toBe(false);
+    expect(termMarkAgent({ agent: RTERM, fgAgent: null, remoteAgent: "agy" })).toBe("agy");
+    expect(termFallbackName({ agent: RTERM, on: "mini", onLabel: "Mac mini", fgAgent: null, remoteAgent: "claude" }, null)).toBe("Claude Code");
     // one with no place it can run is not one
     expect(parseResume(snap([{ id: "s1", agent: RTERM, cwd: "/x", startedAt: 1, view: "terminal", running: true, on: "-oProxyCommand=x" }]))?.sessions).toEqual([]);
     expect(parseResume(snap([{ id: "s1", agent: RTERM, cwd: "/x", startedAt: 1, view: "terminal", running: true }]))?.sessions).toEqual([]);
