@@ -39,6 +39,7 @@ class SelectionOptions(TypedDict, total=False):
     limit: int
     max_chars: int
     query_intent: str
+    near_duplicate_collapse: bool
 
 
 def mapping(value: Json) -> Payload:

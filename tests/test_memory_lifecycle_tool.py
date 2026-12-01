@@ -306,6 +306,14 @@ class RecallTests(_Home):
         result = self.call("recall", query="deploy release runbook", limit=2)
         self.assertEqual([row["record_id"] for row in result["records"]], full[:2])
 
+    def test_recall_finds_every_reworded_copy_that_the_live_pack_serves_once(self) -> None:
+        ids = [
+            self.seed("On 2026-11-27 the team decided release checklists live in the docs folder"),
+            self.seed("The team decided on 2026-11-27: release checklists live in the docs folder"),
+        ]
+        self.assertEqual(sorted(self.recalled("release checklists docs folder")), sorted(ids))
+        self.assertEqual(len(rendered_ids(hermes_turn(start(self.store, self.root), 1, "release checklists docs folder"))), 1)
+
     def test_bad_query_or_limit_is_refused(self) -> None:
         for args, reason in (
             ({"query": "nul\x00byte"}, "query_invalid"),

@@ -16,10 +16,10 @@ import unittest
 from _local_package import load_local_package
 
 load_local_package()
-from memory_recall_fixture import Json, included_ids, mapping, payload, reviewed, selection, text  # noqa: E402
-from omh.plugin_bundle.omh.memory_provider import RecallStatus  # noqa: E402
+from memory_recall_fixture import GLOBAL, PROJECT, Json, included_ids, mapping, payload, reviewed, selection, text  # noqa: E402
+from omh.plugin_bundle.omh.memory_provider import RecallStatus, _askable_record_ids  # noqa: E402
 from omh.plugin_bundle.omh.memory_recall_support import normalized_summary_key  # noqa: E402
-from omh.workflows import memory  # noqa: E402
+from omh.workflows import memory, memory_recall_incident_model  # noqa: E402
 from test_memory_prefetch_canonical import SESSION, approve, provider, rendered_ids  # noqa: E402
 
 _NO_MATCH = "quantum ledger reconciliation"
@@ -175,7 +175,7 @@ class DuplicateSummaryCollapseTests(unittest.TestCase):
         self.assertEqual(_excluded(result)["mem-new"]["duplicate_of"], "mem-old")
 
     def test_summaries_that_only_look_alike_both_stay(self) -> None:
-        pairs = [reviewed("mem-a", summary="Release checklist requires tests"), reviewed("mem-b", summary="Release checklist requires tests!")]
+        pairs = [reviewed("mem-a", summary="Release checklist requires tests"), reviewed("mem-b", summary="Release checklist requires lint")]
         result = selection(pairs)
         self.assertEqual(included_ids(result), ["mem-a", "mem-b"])
         self.assertEqual(result.exclusion_reason_counts, {})
@@ -184,6 +184,121 @@ class DuplicateSummaryCollapseTests(unittest.TestCase):
         for value in ("Release  Checklist\trequires tests", "  Ｃａｆｅ́ ", "", "배포는  금요일"):
             with self.subTest(value=value):
                 self.assertEqual(normalized_summary_key(value), memory._normalized_summary_key(value))
+
+
+_COPIES = (
+    ("mem-copy-a", "On 2026-11-27 the team decided release checklists live in the docs folder", "2026-11-25T00:00:00Z"),
+    ("mem-copy-b", "The team decided on 2026-11-27: release checklists live in the docs folder", "2026-11-28T00:00:00Z"),
+    ("mem-copy-c", "On 2026-11-27, the team decided that release checklists live in the docs folder", "2026-11-26T00:00:00Z"),
+)
+
+
+def _stay_apart(test: unittest.TestCase, left: str, right: str, *, record_type: str = "fact", subject: str = "") -> None:
+    extra: dict[str, Json] = {"record_type": record_type, **({"subject": subject} if subject else {})}
+    result = selection([reviewed("mem-l", summary=left), reviewed("mem-r", summary=right, **extra)], "release", limit=6)
+    test.assertEqual(sorted(included_ids(result)), ["mem-l", "mem-r"])
+    test.assertEqual(result.exclusion_reason_counts, {})
+
+
+class NearDuplicateSummaryCollapseTests(unittest.TestCase):
+    def test_three_rewordings_of_one_record_take_one_slot(self) -> None:
+        result = selection([reviewed(rid, summary=text_, approved_at=at) for rid, text_, at in _COPIES])
+        self.assertEqual(included_ids(result), ["mem-copy-b"])
+        for loser in ("mem-copy-a", "mem-copy-c"):
+            cut = _excluded(result)[loser]
+            self.assertEqual((cut["reason"], cut["duplicate_of"]), ("near_duplicate_record", "mem-copy-b"))
+        self.assertEqual(result.exclusion_reason_counts, {"near_duplicate_record": 2})
+        self.assertEqual(memory.validate_project_memory_recall_pack(payload(result)), [])
+
+    def test_the_freed_slots_go_to_the_next_records_before_the_budget_cut(self) -> None:
+        # The copies rank first (active tier); the others are reference tier,
+        # so without the collapse the three copies would fill all three slots.
+        others = [
+            reviewed(f"mem-other{index}", summary=summary, tags=["release"], attention={"tier": "reference"})
+            for index, summary in enumerate(("Release owners rotate weekly", "Release builds run on the nightly runner", "Release tags are signed"), 1)
+        ]
+        pairs = [reviewed(rid, summary=text_, approved_at=at) for rid, text_, at in _COPIES] + others
+        result = selection(pairs, limit=3)
+        self.assertEqual(included_ids(result)[0], "mem-copy-b")
+        self.assertEqual(len(included_ids(result)), 3)
+        self.assertEqual(len([rid for rid in included_ids(result) if rid.startswith("mem-other")]), 2)
+        self.assertEqual(result.exclusion_reason_counts, {"near_duplicate_record": 2, "over_budget": 1})
+        apart = selection(pairs, limit=3, near_duplicate_collapse=False)
+        self.assertEqual(sorted(included_ids(apart)), ["mem-copy-a", "mem-copy-b", "mem-copy-c"])
+
+    def test_a_pinned_copy_keeps_the_slot(self) -> None:
+        result = selection([reviewed(rid, summary=text_, approved_at=at) for rid, text_, at in _COPIES], pins={"mem-copy-a"})
+        self.assertEqual(included_ids(result), ["mem-copy-a"])
+        self.assertEqual(_excluded(result)["mem-copy-b"]["duplicate_of"], "mem-copy-a")
+
+    def test_punctuation_alone_is_a_near_duplicate_not_an_exact_one(self) -> None:
+        result = selection([reviewed("mem-a", summary="Release checklist requires tests"), reviewed("mem-b", summary="Release checklist requires tests!")])
+        self.assertEqual(included_ids(result), ["mem-a"])
+        self.assertEqual(result.exclusion_reason_counts, {"near_duplicate_record": 1})
+
+    def test_a_swapped_key_binding_stays_two_decisions(self) -> None:
+        _stay_apart(
+            self,
+            "In the release notes editor, Enter sends the draft and Shift+Enter adds a new line",
+            "In the release notes editor, Ctrl+Enter sends the draft and Enter adds a new line",
+        )
+
+    def test_a_changed_number_or_date_stays_two_facts(self) -> None:
+        _stay_apart(self, "The release gateway timeout is 30s for every provider call", "The release gateway timeout is 90s for every provider call")
+        _stay_apart(self, "Release freeze starts on 2026-12-18 for the holidays", "Release freeze starts on 2026-12-21 for the holidays")
+        # A longer restatement adds more than a short edit's words, so only the number tells the two apart.
+        said = (
+            "The release gateway timeout is 30s for every provider call that the billing, search, checkout, ledger, invoice"
+            " and refund services make in production"
+        )
+        restated = (
+            "In production, the release gateway timeout is {} for every single outbound remote provider call that the"
+            " billing, search, checkout, ledger, invoice and refund services make"
+        )
+        _stay_apart(self, said, restated.format("90s"))
+        result = selection([reviewed("mem-l", summary=said), reviewed("mem-r", summary=restated.format("30s"))])
+        self.assertEqual(result.exclusion_reason_counts, {"near_duplicate_record": 1})
+
+    def test_a_negation_or_a_swapped_role_stays_two_facts(self) -> None:
+        _stay_apart(self, "Release builds must run the full test suite first", "Release builds must not run the full test suite first")
+        _stay_apart(self, "Release builds can run on fridays", "Release builds can't run on fridays")
+        _stay_apart(self, "Release staging runs before production", "Release production runs before staging")
+        _stay_apart(self, "Release data migrates from mysql to postgres", "Release data migrates from postgres to mysql")
+
+    def test_one_more_detail_stays_two_facts(self) -> None:
+        _stay_apart(self, "Release handoffs cite the branch name", "Release handoffs cite the branch name and the base revision")
+
+    def test_another_scope_type_or_subject_stays_apart(self) -> None:
+        same = "Release notes are written in the changelog before tagging"
+        reworded = "Before tagging, the release notes are written in the changelog"
+        _stay_apart(self, same, reworded, record_type="decision")
+        _stay_apart(self, same, reworded, subject="release-notes")
+        pairs = [reviewed("mem-l", summary=same), reviewed("mem-r", summary=reworded, scope=GLOBAL)]
+        result = selection(pairs, allowed_scopes=[PROJECT, GLOBAL])
+        self.assertEqual(sorted(included_ids(result)), ["mem-l", "mem-r"])
+
+    def test_korean_rewording_collapses_and_a_korean_different_fact_stays(self) -> None:
+        result = selection(
+            [reviewed("mem-ko-a", summary="금요일에는 릴리스 배포를 하지 않는다"), reviewed("mem-ko-b", summary="릴리스 배포를 금요일에는 하지 않는다")],
+            "릴리스",
+        )
+        self.assertEqual(included_ids(result), ["mem-ko-a"])
+        self.assertEqual(_excluded(result)["mem-ko-b"]["reason"], "near_duplicate_record")
+        for left, right in (
+            ("릴리스 배포는 금요일에 한다", "릴리스 배포는 월요일에 한다"),
+            ("릴리스 전에 전체 테스트를 반드시 돌린다", "릴리스 전에 전체 테스트를 반드시 돌리지 않는다"),
+            ("릴리스 서버 백업 결제", "릴리스 결제 서버 백업"),
+        ):
+            with self.subTest(left=left):
+                pairs = [reviewed("mem-l", summary=left), reviewed("mem-r", summary=right)]
+                self.assertEqual(sorted(included_ids(selection(pairs, "릴리스"))), ["mem-l", "mem-r"])
+
+    def test_the_reason_reads_like_a_duplicate_everywhere_it_is_consumed(self) -> None:
+        result = selection([reviewed(rid, summary=text_, approved_at=at) for rid, text_, at in _COPIES])
+        # Not askable, like `duplicate_record`: the reminder asks about the record kept.
+        self.assertEqual(_askable_record_ids(result.pack), {"mem-copy-b"})
+        stage = memory_recall_incident_model.diagnose_synthetic_recall_stage("near_duplicate_record")
+        self.assertEqual(stage["stage"], memory_recall_incident_model.diagnose_synthetic_recall_stage("duplicate_record")["stage"])
 
 
 class HermesOrderFallbackTests(unittest.TestCase):
