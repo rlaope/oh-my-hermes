@@ -490,6 +490,15 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "returns None, which Hermes reads as no gate opinion: the message dispatches as without OMH.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/memory_flush.py",
+        "post_llm_call",
+        INTENTIONAL,
+        "The pre-boundary memory flush calls Hermes' experimental `ctx.fork_session`, which raises "
+        "`PluginHostUnsupported` under `plugins.isolation: host` and may change shape in a later "
+        "release. Any raise means no fork was started: the handler logs the exception class once at "
+        "debug, leaves the review window open, and returns None, so the turn finishes as without OMH.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/hooks/gateway_hooks.py",
         "_acknowledge",
         INTENTIONAL,
@@ -1158,8 +1167,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # warning row naming the exception class, never a healthy report).
 # 117 -> 118 / 106 -> 107: the monitor-recipe HTTP read, `api_watch.Client.call` (a malformed reply is a
 # fixed `unreachable reason=bad_response`, exit 1, never a change).
-EXPECTED_HANDLER_COUNT = 118
-EXPECTED_ANCHOR_COUNT = 107
+# 118 -> 119 / 107 -> 108: the pre-boundary memory flush's `memory_flush.post_llm_call` around the
+# experimental `ctx.fork_session` (any raise is "no fork", logged once by class name at debug).
+EXPECTED_HANDLER_COUNT = 119
+EXPECTED_ANCHOR_COUNT = 108
 
 
 class DerivedSite(NamedTuple):

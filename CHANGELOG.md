@@ -4,6 +4,16 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
+  memory every `memory.nudge_interval` user turns, and on `/new`, a reset or a gateway idle release it calls
+  `on_session_end` with no model turn, so everything since the last review was lost. OMH now registers
+  `post_llm_call`: on a messenger platform, with two or more unreviewed turns and Hermes' own review not due, it
+  starts one background `ctx.fork_session` per review window that may call only `omh_memory` (`capture`) and
+  otherwise answers `NO_REPLY`. It never waits on the fork, leaves the shared side-question token to Jev when the
+  person asked for Jev, and treats a refused or failing fork as a no-op. Needs the `llm.session_fork` capability,
+  which Hermes asks you to grant once; `plugins.entries.omh.settings.memory_flush: off` turns it off.
+  (`src/plugin_bundle/omh/memory_flush.py`, `src/plugin_bundle/omh/plugin.yaml`, `docs/MEMORY.md`)
+
 - **Gemini 3.8 Flash and 3.6 Flash cost out at $1.50 / $7.50 from 2027-01-01 on their own.** Google's pricing page
   (re-read 2026-12-01) ends their $0.75 / $3.75 introductory card on 2026-12-31. A new dated price-step table moves a
   run's estimate to the new card when the run started at or after 2027-01-01T00:00:00Z; earlier runs keep the price
@@ -23,6 +33,17 @@ All notable changes will be documented here.
   for is now estimated at twice the old figure, input, output and cached input alike, and Argon's model contract
   shows the new list price. The cache-read ratio stays 0.05, and Gemini 4 Hydrogen's $1.50 / $7.50 is unchanged.
   (`src/plugin_bundle/omh/hermes_delegation.py`, `src/coding/model_contracts.py`)
+
+- **OMH memory: a new session's first pack lists the work approved today and yesterday.** Beside the "since your
+  last session" digest, the first pack on an operator console (or the owner's DM) now carries a `<recent_work>`
+  section: up to five `episode` records approved on today's or yesterday's date in the profile's time zone (not UTC),
+  newest first, one line each with the date and the summary cut to 160 characters, then `+N more`. It lists only
+  records this render's recall selection holds eligible under its lens, so nothing retired, superseded, expired or
+  out of scope, and skips any the records section already shows. Shared surfaces, cron and subagent runs and Kanban
+  workers get none, later packs of the session get none, and it is the first section to give way to the 9,000-character
+  pack budget. `recent_work: off` under `plugins.entries.omh.settings` turns it off.
+  (`src/plugin_bundle/omh/memory_recent_work.py`, `src/plugin_bundle/omh/memory_provider.py`,
+  `src/plugin_bundle/omh/memory_recall_settings.py`)
 
 - **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
   now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
@@ -51,6 +72,15 @@ All notable changes will be documented here.
   line says how many children keep running and where to pause them. The pause notice counts what Hermes answered and
   never claims a child has stopped. (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/dag_pause.py`,
   `src/plugin_bundle/omh/tools/dag_tool.py`, `src/tui/agent_view.py`, `src/tui/dag_tree.py`)
+
+- **OMH memory: the consolidation brief names records worth pinning and records nobody asks about.** A serve
+  count could not tell them apart: on one measured store, 383 of 497 records had 3 or more serves in 14 days.
+  `served.json` now also keeps up to 8 distinct-query keys per record (a 12-hex sha256 of the normalized prefetch
+  query, never its text) with the time each key last served it, and a brief that fires on the operator console lists
+  up to 5 `promote_candidate` rows (unpinned, 3+ distinct questions that each served it within 14 days) and up to 5
+  `stale_candidate` rows (approved 30+ days ago, not served for 30+ days). The rows are advice only and never make a brief due. Pinning stays `omh memory pin`, and
+  retiring stays `omh_memory(action="retire")`. The ranking still reads only `usage.json`.
+  (`src/plugin_bundle/omh/memory_records.py`, `memory_dreaming.py`, `memory_provider.py`)
 
 - **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
   replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
