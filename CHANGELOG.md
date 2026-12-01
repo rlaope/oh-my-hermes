@@ -10,6 +10,12 @@ All notable changes will be documented here.
   that the worktree binds to a tracked path (a globally installed but unbound Git LFS does not refuse).
   (#3333 by @DanRioDev) (`src/tui/diff_pager.py`)
 
+- **TUI: `/diff [unstaged|staged]` opens a read-only pager on the session workspace's Git diff.** `s` toggles
+  staged/unstaged, `r` refreshes, `q`/`Esc` closes; it runs during a turn, sends nothing to Hermes and never
+  mutates Git state. It reads only the active session's own `cwd` and refuses a `clean`/`process` filter driver
+  that the worktree binds to a tracked path (a globally installed but unbound Git LFS does not refuse).
+  (#3333 by @DanRioDev) (`src/tui/diff_pager.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
