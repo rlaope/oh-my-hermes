@@ -846,8 +846,11 @@ All Git reads run off the input thread (`DiffReader`, single daemon thread
 and disables fsmonitor with `-c core.fsmonitor=false`. Diff calls suppress
 color, external diff commands, text conversion, rename detection, and submodule
 diffs. The Git calls share a 3-second deadline; output is capped at 512 KiB
-and 4,000 lines. Unstaged queries refuse configured `filter.*.clean` and
-`filter.*.process` helpers before running `git diff`. The pager never runs
+and 4,000 lines. Unstaged queries refuse a `filter.*.clean` or
+`filter.*.process` driver that the worktree's attributes bind to a tracked path
+before running `git diff` (the binding is read with `ls-files`
+`:(attr:filter=<name>)`, which runs no driver). A driver configured but bound to
+nothing, such as a global Git LFS install, does not refuse. The pager never runs
 `git status` or reads untracked file contents, and strips terminal escape
 sequences via `clean_text`.
 

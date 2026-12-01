@@ -362,6 +362,29 @@ class GitSafetyAndModesTests(unittest.TestCase):
             self.assertEqual(unavail.status, "unavailable")
             self.assertIn("not a Git worktree", unavail.error)
 
+    def test_a_configured_filter_no_path_binds_does_not_refuse_and_never_runs(self) -> None:
+        """Git LFS configures `filter.lfs.clean`/`.process` globally; a repo that binds no path to it must still diff
+        (CI runners ship LFS, so every unstaged read was `unavailable` there), and the driver must not run."""
+        with make_test_tempdir("diff-pager-") as tmp:
+            repo = Path(tmp) / "repo"
+            _init_repo(repo)
+            marker = Path(tmp) / "unbound_filter_ran.marker"
+            script = f"import pathlib, sys; pathlib.Path({str(marker)!r}).write_text('ran'); sys.stdout.write(sys.stdin.read())"
+            _git(repo, "config", "filter.unbound.clean", f"{sys.executable} -c \"{script}\"")
+            _git(repo, "config", "filter.unbound.process", f"{sys.executable} -c \"{script}\"")
+            (repo / "tracked.py").write_text("changed\n", encoding="utf-8")
+            snap = read_git_diff(DiffContext("s1", str(repo), "unstaged"), 1)
+            self.assertEqual(snap.status, "ok", snap.error)
+            self.assertIn("+changed", "\n".join(line.text for line in snap.lines))
+            self.assertFalse(marker.exists(), "an unbound filter must never execute")
+
+            (repo / ".gitattributes").write_text("*.py filter=unbound\n", encoding="utf-8")
+            _git(repo, "add", ".gitattributes")
+            bound = read_git_diff(DiffContext("s1", str(repo), "unstaged"), 2)
+            self.assertEqual(bound.status, "unavailable")
+            self.assertIn("filter", bound.error.lower())
+            self.assertFalse(marker.exists(), "a bound filter must be refused before it runs")
+
     def test_refuses_configured_clean_and_process_filters_before_unstaged_query_marker_fixture(self) -> None:
         with make_test_tempdir("diff-pager-") as tmp:
             repo = Path(tmp) / "repo"

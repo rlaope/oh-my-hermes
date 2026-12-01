@@ -48,6 +48,8 @@ DIFF_KEYS_NARROW = "s Mode  r Refresh  ↑↓  q Close"
 DIFF_USAGE = "Usage: /diff [unstaged|staged]"
 
 _FILTER_CONFIG_PATTERN = r"^filter\..*\.(clean|process)$"
+# A driver name safe to put in `:(attr:filter=<name>)` pathspec magic; anything else refuses (fail closed).
+_FILTER_NAME_RE = re.compile(r"[A-Za-z0-9._-]+")
 _DIFF_GIT_RE = re.compile(r"^diff --git a/(.+?) b/(.+)$")
 _BINARY_RE = re.compile(r"^Binary files (.+?) and (.+?) differ$")
 
@@ -368,7 +370,13 @@ def _has_effective_clean_or_process_filter(
     timeout_seconds: float,
     track: Callable[[subprocess.Popen[bytes] | None], None] | None,
 ) -> tuple[bool, str]:
-    """Check whether any `filter.<name>.clean` or `filter.<name>.process` is configured."""
+    """Check whether a configured `filter.<name>.clean`/`.process` driver is bound to a tracked path.
+
+    A driver only runs for paths whose attributes name it (`filter=<name>`), so a driver that is merely
+    configured (Git LFS installs `filter.lfs.*` globally for every repo) must not refuse a repo that never
+    binds it. The binding check reads attributes only (`ls-files` pathspec magic), so no driver runs.
+    """
+    deadline = time.monotonic() + timeout_seconds
     res = _run_git_bounded(
         [
             "git",
@@ -391,7 +399,28 @@ def _has_effective_clean_or_process_filter(
         return False, ""
     if res.returncode != 0:
         return True, "filter config check failed"
-    return True, "unsupported Git filter config (clean/process)"
+    names = sorted({
+        key[len("filter."):].rsplit(".", 1)[0]
+        for key in (line.split(" ", 1)[0] for line in res.data.decode("utf-8", errors="replace").splitlines())
+        if key.startswith("filter.")
+    })
+    for name in names:
+        if not _FILTER_NAME_RE.fullmatch(name):
+            return True, "unsupported Git filter config (clean/process)"
+        bound = _run_git_bounded(
+            ["git", "-c", "core.fsmonitor=false", "ls-files", "-z", "--", f":(attr:filter={name})"],
+            cwd=root,
+            env=env,
+            timeout_seconds=deadline - time.monotonic(),
+            max_bytes=4096,
+            max_lines=512,
+            track=track,
+        )
+        if bound.timed_out or bound.error or bound.returncode != 0:
+            return True, bound.error or "filter config check failed"
+        if bound.data or bound.clipped:
+            return True, "unsupported Git filter config (clean/process)"
+    return False, ""
 
 
 def read_git_diff(
@@ -862,7 +891,7 @@ class DiffPager(Pager):
 
         if snap.status == "clean":
             body.append((Span(f" Clean · no {self.mode} changes", theme.muted),))
-            body.append((Span(f" Press s for {other_label}", theme.dim),))
+            body.append((Span(f" Press s for {other_label}", theme.muted),))
             return body
 
         if snap.clipped:
