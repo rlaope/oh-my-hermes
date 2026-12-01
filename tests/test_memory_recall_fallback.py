@@ -246,27 +246,68 @@ class NearDuplicateSummaryCollapseTests(unittest.TestCase):
     def test_a_changed_number_or_date_stays_two_facts(self) -> None:
         _stay_apart(self, "The release gateway timeout is 30s for every provider call", "The release gateway timeout is 90s for every provider call")
         _stay_apart(self, "Release freeze starts on 2026-12-18 for the holidays", "Release freeze starts on 2026-12-21 for the holidays")
-        # A longer restatement adds more than a short edit's words, so only the number tells the two apart.
-        said = (
-            "The release gateway timeout is 30s for every provider call that the billing, search, checkout, ledger, invoice"
-            " and refund services make in production"
-        )
-        restated = (
-            "In production, the release gateway timeout is {} for every single outbound remote provider call that the"
-            " billing, search, checkout, ledger, invoice and refund services make"
-        )
-        _stay_apart(self, said, restated.format("90s"))
-        result = selection([reviewed("mem-l", summary=said), reviewed("mem-r", summary=restated.format("30s"))])
-        self.assertEqual(result.exclusion_reason_counts, {"near_duplicate_record": 1})
+        _stay_apart(self, "The release cache expires after 30 minutes", "The release cache expires after 30 seconds")
+        # Numbers keep their place: only one date that opens a summary may move.
+        _stay_apart(self, "The release keeps 2 replicas for 30 days", "The release keeps 30 replicas for 2 days")
+        _stay_apart(self, "The release clock offset is -5 hours", "The release clock offset is 5 hours")
 
     def test_a_negation_or_a_swapped_role_stays_two_facts(self) -> None:
         _stay_apart(self, "Release builds must run the full test suite first", "Release builds must not run the full test suite first")
         _stay_apart(self, "Release builds can run on fridays", "Release builds can't run on fridays")
         _stay_apart(self, "Release staging runs before production", "Release production runs before staging")
         _stay_apart(self, "Release data migrates from mysql to postgres", "Release data migrates from postgres to mysql")
+        _stay_apart(self, "Release traffic moves from a to b", "Release traffic moves from b to a")
 
-    def test_one_more_detail_stays_two_facts(self) -> None:
+    def test_a_negation_anywhere_in_a_long_summary_stays_two_facts(self) -> None:
+        said = (
+            "During the release window, after the change manager has reviewed the signed audit manifest and all related"
+            " monitoring alerts for the billing, search, checkout, refund and invoice teams, the on-call operator {} the audit service"
+        )
+        korean = "정기 릴리스 당일 운영 담당자는 서명된 변경 기록과 감사 보고서를 작성하고 결제 검색 주문 팀의 검토 결과를 내부 문서 저장소에 올린 뒤 운영 서버를 {}"
+        for left, right in (
+            (said.format("must restart"), said.format("must not restart")),
+            (said.format("must restart"), said.format("must never restart")),
+            (said.format("restarts"), said.format("no longer restarts")),
+            ("Release builds ship with the debug symbols", "Release builds ship without the debug symbols"),
+            ("Release builds must not run lint and must run tests", "Release builds must run lint and must not run tests"),
+            (korean.format("재시작"), korean.format("재시작 금지")),
+            (korean.format("재시작한다"), korean.format("재시작하지 않는다")),
+            (korean.format("재시작한다"), korean.format("안 재시작한다")),
+            ("릴리스 전에 운영 서버를 재시작할 것", "릴리스 전에 운영 서버를 재시작하지 말 것"),
+        ):
+            with self.subTest(right=right[-40:]):
+                _stay_apart(self, left, right)
+
+    def test_a_swapped_name_changed_verb_tense_or_modal_stays_two_facts(self) -> None:
+        for left, right in (
+            ("The platform team owns release signing and the data group owns release auditing", "The data group owns release signing and the platform team owns release auditing"),
+            ("결제 팀이 릴리스 서명을 맡고 검색 팀이 릴리스 감사를 맡는다", "검색 팀이 릴리스 서명을 맡고 결제 팀이 릴리스 감사를 맡는다"),
+            ("For the release keep this branch and delete that branch", "For the release keep that branch and delete this branch"),
+            ("The release operator archives the signed manifest", "The release operator deletes the signed manifest"),
+            ("The release owner is Dana", "The release owner was Dana"),
+            ("The release manager must sign the manifest", "The release manager should sign the manifest"),
+            ("Release builds run on fridays", "Release builds run on fridays?"),
+        ):
+            with self.subTest(right=right):
+                _stay_apart(self, left, right)
+
+    def test_a_rewording_with_other_words_keeps_its_own_slot(self) -> None:
+        # Precision over recall: only formatting and the closed function words
+        # make a copy, so a restatement that adds or swaps a content word stays.
         _stay_apart(self, "Release handoffs cite the branch name", "Release handoffs cite the branch name and the base revision")
+        _stay_apart(self, "The release captain must retain the signed manifest", "The release captain must keep the signed manifest")
+        _stay_apart(self, "Before tagging, the release notes are written", "The release notes are written before tagging")
+
+    def test_case_punctuation_whitespace_and_function_words_alone_are_copies(self) -> None:
+        for left, right in (
+            ("Release checklist requires tests", "release checklist requires TESTS!"),
+            ("Release  checklist\trequires   tests", "Release checklist requires tests."),
+            ("Archive the signed checksums in the release artifact repository", "Archive signed checksums in release artifact repository"),
+            ("On 2026-11-27 khope decided release slash commands stay local", "khope decided on 2026-11-27: release slash commands stay local"),
+        ):
+            with self.subTest(right=right):
+                result = selection([reviewed("mem-l", summary=left), reviewed("mem-r", summary=right)], "release", limit=6)
+                self.assertEqual(result.exclusion_reason_counts, {"near_duplicate_record": 1})
 
     def test_another_scope_type_or_subject_stays_apart(self) -> None:
         same = "Release notes are written in the changelog before tagging"
@@ -277,9 +318,9 @@ class NearDuplicateSummaryCollapseTests(unittest.TestCase):
         result = selection(pairs, allowed_scopes=[PROJECT, GLOBAL])
         self.assertEqual(sorted(included_ids(result)), ["mem-l", "mem-r"])
 
-    def test_korean_rewording_collapses_and_a_korean_different_fact_stays(self) -> None:
+    def test_a_korean_copy_collapses_and_a_changed_eojeol_stays(self) -> None:
         result = selection(
-            [reviewed("mem-ko-a", summary="금요일에는 릴리스 배포를 하지 않는다"), reviewed("mem-ko-b", summary="릴리스 배포를 금요일에는 하지 않는다")],
+            [reviewed("mem-ko-a", summary="금요일에는 릴리스 배포를 하지 않는다"), reviewed("mem-ko-b", summary="금요일에는,  릴리스 배포를 하지 않는다.")],
             "릴리스",
         )
         self.assertEqual(included_ids(result), ["mem-ko-a"])
@@ -288,6 +329,9 @@ class NearDuplicateSummaryCollapseTests(unittest.TestCase):
             ("릴리스 배포는 금요일에 한다", "릴리스 배포는 월요일에 한다"),
             ("릴리스 전에 전체 테스트를 반드시 돌린다", "릴리스 전에 전체 테스트를 반드시 돌리지 않는다"),
             ("릴리스 서버 백업 결제", "릴리스 결제 서버 백업"),
+            # No particle stripping: a moved or changed eojeol is a changed word.
+            ("금요일에는 릴리스 배포를 하지 않는다", "릴리스 배포를 금요일에는 하지 않는다"),
+            ("릴리스 배포 보고서를 내부 위키에 저장한다", "릴리스 배포 보고서 내부 위키에 저장한다"),
         ):
             with self.subTest(left=left):
                 pairs = [reviewed("mem-l", summary=left), reviewed("mem-r", summary=right)]
