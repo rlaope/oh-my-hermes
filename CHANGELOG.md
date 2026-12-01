@@ -8,6 +8,19 @@ All notable changes will be documented here.
   million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
   shipped chain; a chain you set yourself can still name it.
+
+- **TUI: `/diff [unstaged|staged]` opens a read-only pager on the session workspace's Git diff.** `s` toggles
+  staged/unstaged, `r` refreshes, `q`/`Esc` closes; it runs during a turn, sends nothing to Hermes and never
+  mutates Git state. It reads only the active session's own `cwd` and refuses a `clean`/`process` filter driver
+  that the worktree binds to a tracked path (a globally installed but unbound Git LFS does not refuse).
+  (#3333 by @DanRioDev) (`src/tui/diff_pager.py`)
+
+- **TUI: `/diff [unstaged|staged]` opens a read-only pager on the session workspace's Git diff.** `s` toggles
+  staged/unstaged, `r` refreshes, `q`/`Esc` closes; it runs during a turn, sends nothing to Hermes and never
+  mutates Git state. It reads only the active session's own `cwd` and refuses a `clean`/`process` filter driver
+  that the worktree binds to a tracked path (a globally installed but unbound Git LFS does not refuse).
+  (#3333 by @DanRioDev) (`src/tui/diff_pager.py`)
+
 - **TUI `/dag`: step evidence is exact and attempt-scoped.** `e` in `/dag` (and `Enter`/`e` on a settled node in
   the bottom tree) shows the evidence of that step's own attempt, reads rotated run segments, and says when the
   ledger was pruned or a check never emitted, instead of substituting handoff prose or a live working-tree diff as

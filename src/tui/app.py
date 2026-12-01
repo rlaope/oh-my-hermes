@@ -2648,6 +2648,9 @@ class App(ModesMixin, AgentViewMixin):
         self.make_board_reader: Callable[..., BoardReader] | None = None  # `bot_board.BoardReader` when None
         self.dag_history_reader: DagHistoryReader | None = None
         self.make_dag_history_reader: Callable[..., DagHistoryReader] | None = None
+        self.session_cwd = ""
+        self.diff_reader: Any = None
+        self.make_diff_reader: Callable[..., Any] | None = None
         # What a clarify question shows above it when the model wrote its explanation only as reasoning; a test seam.
         self.read_silent_lead: Callable[[str, str, str], str] = read_silent_lead
         self.redraw_after_pager = False  # a full redraw the main screen is owed once the pager is left
@@ -3158,6 +3161,8 @@ class App(ModesMixin, AgentViewMixin):
         self.usage_restarts = False
         self.turn_streamed, self.turn_shown = 0.0, 0
         cwd = as_text(info.get("cwd")) if isinstance(info, dict) else ""
+        self.session_cwd = cwd if cwd and os.path.isabs(cwd) else ""
+        self._invalidate_diff_pager("session changed")
         self.transcript.cwd = cwd or str(self._create_params().get("cwd", ""))
         self.turn_pending = resumed_running(result)
         self.authority_epoch = result.get("authority_epoch")
@@ -3201,6 +3206,7 @@ class App(ModesMixin, AgentViewMixin):
             self.opened_ids = [*self.opened_ids, self.stored_id][-OPENED_IDS_KEPT:]
         left, self.stored_id = self.stored_id, stored
         self._stop_dag_history_reader()
+        self._invalidate_diff_pager("session changed")
         self._record_live(left)
         self._forget_waits()  # the waits and their end line were the session being left
         write_active_session(self.environ.get("HERMES_TUI_ACTIVE_SESSION_FILE", ""), stored)
@@ -3383,6 +3389,7 @@ class App(ModesMixin, AgentViewMixin):
         self._take_hud()
         self._take_board()
         self._take_dag_history()
+        self._take_diff()
         self._take_profile_sessions()
         self._take_update_check()
         self._take_proofread()
@@ -3508,6 +3515,7 @@ class App(ModesMixin, AgentViewMixin):
                 self.pager = None
                 self._stop_board_reader()
                 self._stop_dag_history_reader()
+                self._stop_diff_reader()
                 self.terminal.write(ALT_SCREEN_OFF + SHOW_CURSOR)
                 self._write_owed_transmits()  # the echo the last take prints may show it
                 if self.redraw_after_pager:  # owed while it showed: what is left is the session as it now stands
@@ -3538,6 +3546,8 @@ class App(ModesMixin, AgentViewMixin):
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
                     self.dag_history_reader.close()
+                if self.diff_reader is not None:
+                    self.diff_reader.close()
             finally:
                 try:
                     if self.sid:  # the gateway may outlive the TUI by its close grace, or longer
@@ -4031,10 +4041,14 @@ class App(ModesMixin, AgentViewMixin):
             if answered and answered != self.sid:
                 self._request("session.close", {"session_id": answered}, lambda _result: None, lambda _error: True)
             return
+        info = result.get("info")
         if answered and answered != self.sid:
             # Hermes moved the session to a newer id (a compression's tip). Its events under that id were dropped until
             # now, so neither `seen` nor `running` says what the shown turn did: it closes, and its later events show.
             self.sid = answered
+            cwd = as_text(info.get("cwd")) if isinstance(info, dict) else ""
+            self.session_cwd = cwd if cwd and os.path.isabs(cwd) else ""
+            self._invalidate_diff_pager("session changed")
             if self._busy():
                 if self.transcript.running:
                     self.transcript.fail_turn(TURN_MOVED_NOTICE.format(session=answered))
@@ -4044,6 +4058,12 @@ class App(ModesMixin, AgentViewMixin):
                 if not resumed_running(result):
                     self._turn_ended()
             return
+        if isinstance(info, dict) and "cwd" in info:
+            raw_cwd = as_text(info.get("cwd"))
+            new_cwd = raw_cwd if raw_cwd and os.path.isabs(raw_cwd) else ""
+            if new_cwd != self.session_cwd:
+                self.session_cwd = new_cwd
+                self._invalidate_diff_pager("session workspace changed" if new_cwd else "session workspace unknown")
         if self.lifecycle_seen != seen:  # the turn's own events came after the resume went out: they are newer
             return
         running = resumed_running(result)
@@ -4458,6 +4478,7 @@ class App(ModesMixin, AgentViewMixin):
         the person left while it restarted or `dropped` is False (a gateway that answers but refuses the protocol)."""
         if self.exit_code is not None:
             return
+        self._invalidate_diff_pager("gateway disconnected")
         if dropped and reason != RESPAWN_LEFT_REASON:
             self.end_reason = GATEWAY_LOST_END
         self.transcript.add_notice(f"{reason}.", NOTICE_ERROR)
@@ -4806,6 +4827,12 @@ class App(ModesMixin, AgentViewMixin):
         self.transcript.add_notice(CONNECTION_NOTICE, NOTICE_WARN)
 
     def _on_session_info(self, payload: Mapping[str, Any]) -> None:
+        if "cwd" in payload:
+            raw_cwd = as_text(payload.get("cwd"))
+            new_cwd = raw_cwd if raw_cwd and os.path.isabs(raw_cwd) else ""
+            if new_cwd != self.session_cwd:
+                self.session_cwd = new_cwd
+                self._invalidate_diff_pager("session workspace changed" if new_cwd else "session workspace unknown")
         self._take_skills(payload)
         self._take_title(payload)
         self.model = as_text(payload.get("model")) or self.model
@@ -8385,6 +8412,7 @@ class App(ModesMixin, AgentViewMixin):
             "reasoning": self._reasoning_command,
             "yolo": self._yolo_command,
             "logs": self._logs,
+            "diff": self._diff,
             "dag": self._dag,
             "bots": self._bots,
             "copy": self._copy,
@@ -9559,6 +9587,76 @@ class App(ModesMixin, AgentViewMixin):
         if self.dag_history_reader is not None:
             self.dag_history_reader.stop()
 
+    def _stop_diff_reader(self) -> None:
+        if self.diff_reader is not None:
+            self.diff_reader.stop()
+
+    def _invalidate_diff_pager(self, reason: str) -> None:
+        self._stop_diff_reader()
+        from .diff_pager import DiffPager
+
+        if isinstance(self.pager, DiffPager):
+            self.pager.invalidate_workspace(reason)
+            self.dirty = True
+
+    def _diff(self, arg: str) -> None:
+        """Open the active session workspace's read-only Git diff in a pager (`DiffPager`)."""
+        from .diff_pager import DIFF_TITLE, DIFF_USAGE, DiffContext, DiffMode, DiffPager, DiffReader, parse_diff_arg
+
+        mode = parse_diff_arg(arg)
+        if mode is None:
+            self.transcript.add_notice(DIFF_USAGE, NOTICE_WARN)
+            return
+        if not self.session_cwd:
+            self.transcript.add_notice("Diff unavailable · session workspace unknown", NOTICE_WARN)
+            return
+        if self.diff_reader is None:
+            self.diff_reader = (self.make_diff_reader or DiffReader)(environ=self.environ, clock=self.wall_clock)
+        reader = self.diff_reader
+        sid = self.sid
+        cwd = self.session_cwd
+
+        def _on_mode_change(new_mode: DiffMode) -> None:
+            if not self.session_cwd or self.sid != sid or self.session_cwd != cwd:
+                self._invalidate_diff_pager("session workspace changed" if self.session_cwd else "session workspace unknown")
+                return
+            reader.select(DiffContext(sid, cwd, new_mode))
+
+        def _on_refresh() -> None:
+            if not self.session_cwd or self.sid != sid or self.session_cwd != cwd:
+                self._invalidate_diff_pager("session workspace changed" if self.session_cwd else "session workspace unknown")
+                return
+            reader.refresh()
+
+        pager = DiffPager(
+            DIFF_TITLE,
+            session_id=sid,
+            cwd=cwd,
+            mode=mode,
+            home=self.environ.get("HOME", ""),
+            clock=self.wall_clock,
+            on_mode_change=_on_mode_change,
+            on_refresh=_on_refresh,
+        )
+        self._show_pager(pager)
+        reader.start(DiffContext(sid, cwd, mode), wake=self._wake_loop)
+
+    def _take_diff(self) -> None:
+        reader = self.diff_reader
+        if reader is None:
+            return
+        from .diff_pager import DiffPager
+
+        if not isinstance(self.pager, DiffPager):
+            reader.take()
+            return
+        snapshot = reader.take(self.pager.current_context())
+        if snapshot is None:
+            return
+        if snapshot.context.session_id == self.sid and snapshot.context.cwd == self.session_cwd:
+            if self.pager.apply_snapshot(snapshot):
+                self.dirty = True
+
     def _bots(self, arg: str) -> None:
         """This machine's Hermes profiles, their gateways and sessions, read-only, in the pager (`BotBoard`).
 
@@ -10117,6 +10215,7 @@ class App(ModesMixin, AgentViewMixin):
         self._drop_selection()  # the main screen comes back with it, and the next frame there paints it off
         self._stop_board_reader()  # a board this replaces reads no more
         self._stop_dag_history_reader()  # a pager this replaces reads no more
+        self._stop_diff_reader()  # a diff pager this replaces reads no more
         self.pager = pager
         self.log_agent = ""
         self.composer._drop_pending()
@@ -10127,6 +10226,7 @@ class App(ModesMixin, AgentViewMixin):
         self.log_agent = ""
         self._stop_board_reader()
         self._stop_dag_history_reader()
+        self._stop_diff_reader()
         self.terminal.write(ALT_SCREEN_OFF + self._caret_visibility())
         self._write_owed_transmits()
         self.composer._drop_pending()

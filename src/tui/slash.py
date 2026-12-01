@@ -118,6 +118,7 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("yolo", LOCAL,
                  "Turn this session's approval prompts off or back on (/yolo [on|off]; Shift+Tab's accept all)"),
     SlashCommand("logs", LOCAL, "Show the gateway's recent stderr (kept in memory only)", echo_bare=False),
+    SlashCommand("diff", LOCAL, "Show unstaged or staged Git diff in a pager", echo_bare=False),
     SlashCommand("dag", LOCAL, "Show the delegation graph whole, with full boxes, in a pager", echo_bare=False),
     SlashCommand("bots", LOCAL, "Watch this machine's Hermes profiles, gateways and sessions, read-only (also Ctrl+S)",
                  echo_bare=False),
@@ -264,6 +265,7 @@ RUNS_DURING_TURN = frozenset({
     "todos",  # prints the plan the panel already shows
     "details",  # shows or hides thinking and tool detail on the screen
     "logs",  # pages through the gateway's stderr, kept in memory
+    "diff",  # pages through the active session workspace's read-only Git diff
     "dag",  # pages through the delegation graph the HUD already read
     "bots",  # the read-only bot board
     "copy",  # copies the last reply to the clipboard
