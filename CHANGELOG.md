@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **coding fanout: a unit that committed correctly is no longer failed by its own test run's `__pycache__/`.** An
+  external executor (Devin and others) that edited, tested and committed was reported `failed` when the test left an
+  untracked `__pycache__/` in a repo that does not ignore it, with a reason saying no commit existed. Units now run
+  with `PYTHONDONTWRITEBYTECODE=1` unless the environment policy denies or overrides it, producer intake disregards
+  untracked `__pycache__/*.pyc|*.pyo` the way it already disregards `.omx/`/`.omc/` (tracked changes and other
+  untracked files still refuse), and a refusal after a real commit names the commit and up to five offending paths.
+  Fixes #3287. Thanks @brixtonpham (#3317). (`src/coding/fanout_dispatch.py`, `src/coding/fanout_environment.py`)
+
 - **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
   now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
   thread; Enter pins one exactly by its owning segment and run id, and `e` reads that node's handoff from the owning
