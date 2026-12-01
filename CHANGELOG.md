@@ -12,6 +12,13 @@ All notable changes will be documented here.
   untracked files still refuse), and a refusal after a real commit names the commit and up to five offending paths.
   Fixes #3287. Thanks @brixtonpham (#3317). (`src/coding/fanout_dispatch.py`, `src/coding/fanout_environment.py`)
 
+- **Gemini 4 Argon and Gemini 4 Carbon cost estimates double.** Google's introductory $2 / $10 per million tokens
+  (cached input $0.10) for both models ended on 2026-11-30; the pricing page, read on 2026-12-01, lists $4 / $20 and
+  cached input $0.20 from that day. A run on `gemini-4-argon` or `gemini-4-carbon` that the host recorded no cost
+  for is now estimated at twice the old figure, input, output and cached input alike, and Argon's model contract
+  shows the new list price. The cache-read ratio stays 0.05, and Gemini 4 Hydrogen's $1.50 / $7.50 is unchanged.
+  (`src/plugin_bundle/omh/hermes_delegation.py`, `src/coding/model_contracts.py`)
+
 - **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
   now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
   thread; Enter pins one exactly by its owning segment and run id, and `e` reads that node's handoff from the owning

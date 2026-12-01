@@ -1875,14 +1875,14 @@ _GEMINI_4_ARGON: Final[dict[str, object]] = {
         "it can spend more of `max_output_tokens` on thinking than earlier models",
         "hard prompts can take several minutes, so client timeouts need room",
     ),
-    # Google list price (ai.google.dev/gemini-api/docs/pricing, read
-    # 2026-10-28), Standard paid tier, no prompt-size tier. The rates step up
+    # Google list price (aistudio.google.com/docs/pricing, read
+    # 2026-12-01), Standard paid tier, no prompt-size tier. The rates doubled
     # on 2026-12-01; the cache-read ratio is 0.05 in both periods.
     "pricing_usd_per_mtok": {
-        "input": 2.0,
-        "cached_input": 0.10,
-        "output": 10.0,
-        "from_2026_12_01": "input 4.00, cached input 0.20, output 20.00",
+        "input": 4.0,
+        "cached_input": 0.20,
+        "output": 20.0,
+        "through_2026_11_30": "input 2.00, cached input 0.10, output 10.00",
         "batch": "half of the standard rates",
     },
     "data_handling": _DATA_HANDLING_NOT_READ,
