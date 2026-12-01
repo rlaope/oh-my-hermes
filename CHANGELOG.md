@@ -68,6 +68,15 @@ All notable changes will be documented here.
   never claims a child has stopped. (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/dag_pause.py`,
   `src/plugin_bundle/omh/tools/dag_tool.py`, `src/tui/agent_view.py`, `src/tui/dag_tree.py`)
 
+- **OMH memory: the consolidation brief names records worth pinning and records nobody asks about.** A serve
+  count could not tell them apart: on one measured store, 383 of 497 records had 3 or more serves in 14 days.
+  `served.json` now also keeps up to 8 distinct-query keys per record (a 12-hex sha256 of the normalized prefetch
+  query, never its text), and a brief that fires on the operator console lists up to 5 `promote_candidate` rows
+  (unpinned, 3+ distinct questions, served within 14 days) and up to 5 `stale_candidate` rows (approved over 30 days
+  ago, not served in 30). The rows are advice only and never make a brief due. Pinning stays `omh memory pin`, and
+  retiring stays `omh_memory(action="retire")`. The ranking still reads only `usage.json`.
+  (`src/plugin_bundle/omh/memory_records.py`, `memory_dreaming.py`, `memory_provider.py`)
+
 - **dag-ulw: two runs of one conversation settling at once no longer fail on Windows.** The run record's write
   replaced the file with a bare `os.replace`, which Windows denies while another settle or ready has the record open
   (WinError 5/32). The call then answered `dag_store_unavailable`: "The dag run record could not be reached." It now
