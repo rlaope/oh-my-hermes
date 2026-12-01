@@ -14,6 +14,7 @@ mod disk;
 mod dsh_chat;
 mod fg;
 mod file_links;
+mod term_media;
 mod folder_open;
 mod forward;
 mod gh_dash;
@@ -474,7 +475,18 @@ async fn shell_start(
 /// and port come from omher's own checked files. No foreground watch: nothing omher reads from a local terminal's
 /// program applies to it. Written, acknowledged, resized and closed with the `session_*` commands like any other.
 #[tauri::command]
-async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u16, rows: u16, moved: Option<MovedConv>, on_data: Channel<InvokeResponseBody>, on_exit: Channel<Option<u32>>) -> Result<u32, String> {
+async fn rterm_start(
+    shell: State<'_, Shell>,
+    on: String,
+    link: String,
+    cols: u16,
+    rows: u16,
+    moved: Option<MovedConv>,
+    agent: Option<String>,
+    cwd: Option<String>,
+    on_data: Channel<InvokeResponseBody>,
+    on_exit: Channel<Option<u32>>,
+) -> Result<u32, String> {
     let sessions = shell.sessions.clone();
     let remote_active = shell.remote.active();
     tauri::async_runtime::spawn_blocking(move || {
@@ -484,7 +496,7 @@ async fn rterm_start(shell: State<'_, Shell>, on: String, link: String, cols: u1
         // a conversation moved there (rule 70): the same argv, whose tmux runs Claude Code's own resume in its folder
         let args = match moved {
             Some(m) => conv_move::prepare(&ssh, &home, remote_active, &on, &link, &m.cwd, &m.conv, rterm::LOOK_WAIT)?,
-            None => rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?,
+            None => rterm::prepare_with(&ssh, &home, remote_active, &on, &link, agent.as_deref(), cwd.as_deref(), rterm::LOOK_WAIT)?,
         };
         let argv: Vec<std::ffi::OsString> = std::iter::once(ssh).chain(args.into_iter().map(Into::into)).collect();
         sessions.spawn(argv, &home, None, &[], cols, rows, move |ev| match ev {
@@ -579,6 +591,24 @@ async fn move_send(shell: State<'_, Shell>, on: String, conv: String, pty: u32) 
 async fn rterm_end(shell: State<'_, Shell>, on: String, link: String) -> Result<bool, String> {
     let remote_active = shell.remote.active();
     tauri::async_runtime::spawn_blocking(move || rterm::end(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, &link, rterm::LOOK_WAIT, rterm::END_WAIT))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Read-only probe of a saved remote computer (`on`): `$HOME`, OS/arch, `tmux`, and allow-listed agent binaries.
+#[tauri::command]
+async fn rterm_probe(shell: State<'_, Shell>, on: String) -> Result<rterm::RemoteProbe, String> {
+    let remote_active = shell.remote.active();
+    tauri::async_runtime::spawn_blocking(move || rterm::probe(rterm::ssh_here()?.as_os_str(), &user_home()?, remote_active, &on, rterm::LOOK_WAIT, rterm::PROBE_WAIT))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Read-only probe of a checked SSH target during Connect over SSH when Hermes is not installed on that computer.
+#[tauri::command]
+async fn rterm_probe_host(shell: State<'_, Shell>, host: String, port: Option<u16>) -> Result<rterm::RemoteProbe, String> {
+    no_peer_links_in_remote_mode(&shell.remote)?;
+    tauri::async_runtime::spawn_blocking(move || rterm::probe_host(rterm::ssh_here()?.as_os_str(), &host, port, rterm::LOOK_WAIT, rterm::PROBE_WAIT))
         .await
         .map_err(|e| e.to_string())?
 }
@@ -1202,6 +1232,17 @@ async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Opt
     tauri::async_runtime::spawn_blocking(move || file_links::open_link(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())?
 }
 
+/// Read an allow-listed local media file (image, animated GIF, or video) referenced in terminal session `id`, after
+/// repeating the local-only foreground and trusted-folder checks, bounded size cap, and magic-header verification.
+#[tauri::command]
+async fn term_media_read(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<tauri::ipc::Response, String> {
+    let sessions = shell.sessions.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || term_media::read_for_terminal(&sessions, id, &path, cwd.as_deref()))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// The conversation the Claude Code in the foreground of TERMINALS Shell session `id` runs, for the row to continue it
 /// after a restart (rule 11): only the id, checked as a UUID, from Claude Code's own record of that running process
 /// (`<claude home>/sessions/<pid>.json`, `fg::claude_session_id`). The page sends only the session id.
@@ -1371,10 +1412,10 @@ async fn peers_check_close(shell: State<'_, Shell>, check: String) -> Result<(),
 
 /// The confirm card's Connect: the one call that adds a row to `~/.omher/peers.json`.
 #[tauri::command]
-async fn peers_add(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>) -> Result<peers::PeerStatus, String> {
+async fn peers_add(shell: State<'_, Shell>, label: String, host: String, port: Option<u16>, check: Option<String>, mode: Option<peers::PeerMode>) -> Result<peers::PeerStatus, String> {
     no_peer_links_in_remote_mode(&shell.remote)?;
     let p = shell.peers.clone();
-    tauri::async_runtime::spawn_blocking(move || p.add(&label, &host, port, check.as_deref())).await.map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || p.add(&label, &host, port, check.as_deref(), mode.unwrap_or_default())).await.map_err(|e| e.to_string())?
 }
 
 /// Settings › Remote machines' Remove: the row leaves peers.json and the link stops.
@@ -1580,6 +1621,8 @@ pub fn run() {
             shells_available,
             rterm_start,
             rterm_end,
+            rterm_probe,
+            rterm_probe_host,
             move_check,
             move_send,
             session_write,
@@ -1625,6 +1668,7 @@ pub fn run() {
             session_shell_in_front,
             term_path_probe,
             term_path_open,
+            term_media_read,
             host_name,
             asks_badge,
             peers_list,

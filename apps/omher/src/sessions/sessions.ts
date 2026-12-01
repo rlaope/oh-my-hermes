@@ -71,7 +71,7 @@ import { windowWatched, type SessionNote } from "../lib/notify";
 import { createCloseGrace, graceMs, restoreSplitIn, type SplitWas } from "./closeGrace";
 import { getSplit, groupOf, leaveIn, setSplit } from "./splitState";
 import { folderGroups, getFolderPrefs, orderFolders, pathKey, ranElsewhere, revealFolder as openFolderGroup, setFolderGone } from "./folders";
-import { afterRemoteExit, isOn, isRemote, RTERM, SERVER } from "./rterm";
+import { afterRemoteExit, isOn, isRemote, isRemoteAgent, rememberRemoteFolder, RTERM, SERVER, validRemoteCwd, type RemoteLaunch, type RemoteProbe } from "./rterm";
 import { getPeersHost } from "../peers/host";
 import { dropKept, isKept, keepSupported, type KeepRow } from "./kept";
 import { resizeHold, sizeSender, type SizeSender } from "../terminal/resizeHold";
@@ -1228,14 +1228,59 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * `label`. It is listed under the home folder's group; the view mounts it and starts the person's own `ssh` there.
    * Nothing while Settings › Terminal › Remote terminals is off.
    */
-  const startRemote = (on: string, label: string, moved?: MovedConv, title?: string): string | null => {
+  const startRemote = (on: string, label: string, moved?: MovedConv, title?: string, launch?: RemoteLaunch): string | null => {
     const home = state.home;
     if (!isOn(on) || !home || !readTermSettings().remoteTerms) return null;
+    const remoteAgent = launch?.agent && isRemoteAgent(launch.agent) ? launch.agent : undefined;
+    const rawCwd = launch?.cwd?.trim();
+    const remoteCwd = rawCwd && rawCwd !== "~" && validRemoteCwd(rawCwd) ? rawCwd : undefined;
+    if (remoteCwd) rememberRemoteFolder(on, remoteCwd);
     const id = `s${++seq}`;
-    const r: SessionRec = { id, linkId: freshLinkId(), agent: RTERM, open: "terminal", cwd: home, startedAt: Date.now(), status: "starting", view: "terminal", on, onLabel: label.slice(0, 40), remote: { state: "connecting" }, fgAgent: null, ...(moved ? { moved } : {}), ...(title ? { title } : {}) };
+    const r: SessionRec = {
+      id,
+      linkId: freshLinkId(),
+      agent: RTERM,
+      open: "terminal",
+      cwd: home,
+      startedAt: Date.now(),
+      status: "starting",
+      view: "terminal",
+      on,
+      onLabel: label.slice(0, 40),
+      remote: { state: "connecting" },
+      fgAgent: null,
+      ...(remoteAgent ? { remoteAgent } : {}),
+      ...(remoteCwd ? { remoteCwd } : {}),
+      ...(moved ? { moved } : {}),
+      ...(title ? { title } : {}),
+    };
     set({ list: [r, ...state.list] });
     store().actions.openSession(id);
     return id;
+  };
+
+  const PROBE_TTL_MS = 60_000;
+  const probeCache = new Map<string, { at: number; data: RemoteProbe }>();
+  const probeInflight = new Map<string, Promise<RemoteProbe | null>>();
+  /** Non-blocking read-only probe of a remote computer (`on`), cached for 60s. */
+  const probeRemote = (on: string, force = false): Promise<RemoteProbe | null> => {
+    if (!isOn(on) || !host.rtermProbe || !readTermSettings().remoteTerms) return Promise.resolve(null);
+    const cached = !force ? probeCache.get(on) : undefined;
+    if (cached && Date.now() - cached.at < PROBE_TTL_MS) return Promise.resolve(cached.data);
+    const existing = probeInflight.get(on);
+    if (existing) return existing;
+    const p = host
+      .rtermProbe(on)
+      .then((data) => {
+        probeCache.set(on, { at: Date.now(), data });
+        return data;
+      })
+      .catch(() => null)
+      .finally(() => {
+        probeInflight.delete(on);
+      });
+    probeInflight.set(on, p);
+    return p;
   };
 
   /** A row on another computer's `ssh` ended with `code` after running `ranMs` (rterm.ts `afterRemoteExit`): it is
@@ -2063,9 +2108,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (at) openFolderGroup(r.cwd);
         }
       } else if (remote) {
-        // only where it runs, its link id and a size go to the shell (rule 68)
+        // only where it runs, its link id, optional allow-listed agent/folder and a size go to the shell (rule 68)
         if (!host.rtermStart || !isLinkId(r.linkId)) throw new Error(tr("rterm.endNot"));
-        hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit, r.moved);
+        const launch = r.remoteAgent || r.remoteCwd ? { ...(r.remoteAgent ? { agent: r.remoteAgent } : {}), ...(r.remoteCwd ? { cwd: r.remoteCwd } : {}) } : undefined;
+        hostId = await host.rtermStart(r.on!, r.linkId, cols, rows, onData, onExit, r.moved, launch);
       } else hostId = await host.start(r.agent, r.cwd, cols, rows, onData, onExit, resume, accountOf(r), sessionId, link, r.agent === "claude" && readTermSettings().claudeHooks);
       if (t.run !== run) {
         // replaced while starting
@@ -3011,8 +3057,17 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         ...(s.mode ? { mode: s.mode } : {}),
         ...(s.effort ? { effort: s.effort } : {}),
         ...(s.shell && isShell(s.agent) ? { shell: s.shell } : {}),
-        // a row on another computer keeps where it runs (rule 68)
-        ...(s.on && s.agent === RTERM ? { on: s.on, ...(s.onLabel ? { onLabel: s.onLabel } : {}), ...(s.moved ? { moved: s.moved } : {}), ...(termAuto ? { remote: { state: "connecting" as const } } : {}) } : {}),
+        // a row on another computer keeps where it runs, optional harness and remote folder (rule 68)
+        ...(s.on && s.agent === RTERM
+          ? {
+              on: s.on,
+              ...(s.onLabel ? { onLabel: s.onLabel } : {}),
+              ...(s.remoteAgent && isRemoteAgent(s.remoteAgent) ? { remoteAgent: s.remoteAgent } : {}),
+              ...(s.remoteCwd && validRemoteCwd(s.remoteCwd) ? { remoteCwd: s.remoteCwd } : {}),
+              ...(s.moved ? { moved: s.moved } : {}),
+              ...(termAuto ? { remote: { state: "connecting" as const } } : {}),
+            }
+          : {}),
         // what its restore line puts back is kept (and saved) until that CLI is in front or the line is dropped
         ...(termAuto && line && isFgCli(s.fgCli) ? { fgBack: { cli: s.fgCli, ...(s.fgSession ? { session: s.fgSession } : {}) } } : {}),
         ...(s.running && !auto && !termAuto && !folderAuto ? { paused: true } : {}),
@@ -3408,6 +3463,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     startTerminal,
     startRemote,
     endRemote,
+    probeRemote,
     moveCheck,
     moveTo,
     isMoving,
@@ -3585,6 +3641,7 @@ function watchAgentStates(s: SessionsStore): void {
   startAgentStatePoll({
     rows: () =>
       s.getState().list.flatMap((r) => {
+        if (isRemote(r)) return [];
         const agent = termMarkAgent(r);
         const pty = s.ptyOf(r.id);
         if (r.status !== "running" || pty === null || !agent || !STATE_AGENTS.includes(agent) || !isTerminalRec(s.getState().agents, r)) return [];

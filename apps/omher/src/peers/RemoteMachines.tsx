@@ -155,7 +155,7 @@ export function RemoteMachines() {
                 </>
               ) : (
                 <>
-                  {p.state === "failed" && (
+                  {p.state === "failed" && p.mode !== "ssh" && (
                     <button type="button" className="st-btn" onClick={() => void retryPeer(p.id)} data-testid={`remote-retry-${p.id}`}>
                       {t("peer.retry")}
                     </button>

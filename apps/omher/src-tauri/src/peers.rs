@@ -104,6 +104,22 @@ pub fn valid_port(port: Option<u16>) -> bool {
     port.map_or(true, |p| p > 0)
 }
 
+/// Whether a remote machine runs Hermes (`hermes`, default: bridge link + bots + terminals) or is terminal-only
+/// (`ssh`: no background bridge link; used for remote terminals and coding agents over SSH).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PeerMode {
+    #[default]
+    Hermes,
+    Ssh,
+}
+
+impl PeerMode {
+    pub fn is_hermes(&self) -> bool {
+        matches!(self, PeerMode::Hermes)
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Peer {
     pub id: String,
@@ -111,6 +127,8 @@ pub struct Peer {
     pub host: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
+    #[serde(default, skip_serializing_if = "PeerMode::is_hermes")]
+    pub mode: PeerMode,
 }
 
 impl Peer {
@@ -861,7 +879,9 @@ pub struct PeerStatus {
     pub host: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub port: Option<u16>,
-    /// `connecting` | `connected` | `reconnecting` | `failed` | `removed`
+    #[serde(skip_serializing_if = "PeerMode::is_hermes")]
+    pub mode: PeerMode,
+    /// `connecting` | `connected` | `ready` (ssh-only) | `reconnecting` | `failed` | `removed`
     pub state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
@@ -928,6 +948,7 @@ impl PeerStatus {
             label: p.label.clone(),
             host: p.host.clone(),
             port: p.port,
+            mode: p.mode,
             state,
             url: None,
             kind: None,
@@ -946,6 +967,7 @@ impl PeerStatus {
             label: self.label.clone(),
             host: self.host.clone(),
             port: self.port,
+            mode: self.mode,
             state,
             url: None,
             kind: None,
@@ -1051,16 +1073,26 @@ impl Peers {
         let links = self.links.lock().unwrap();
         let mut out: Vec<PeerStatus> = read_peers(&self.home)
             .iter()
-            .map(|p| links.get(&p.id).map(|l| l.status.clone()).unwrap_or_else(|| PeerStatus::of(p, "connecting")))
+            .map(|p| {
+                if p.mode == PeerMode::Ssh {
+                    PeerStatus::of(p, "ready")
+                } else {
+                    links.get(&p.id).map(|l| l.status.clone()).unwrap_or_else(|| PeerStatus::of(p, "connecting"))
+                }
+            })
             .collect();
         out.sort_by(|a, b| a.label.cmp(&b.label));
         out
     }
 
-    /// Start a link for every peer in peers.json (app start).
+    /// Start a link for every Hermes peer in peers.json (app start). Terminal-only (`ssh`) peers run no bridge link.
     pub fn start_all(self: &Arc<Self>) {
         for p in read_peers(&self.home) {
-            self.start(p);
+            if p.mode == PeerMode::Ssh {
+                self.publish(PeerStatus::of(&p, "ready"));
+            } else {
+                self.start(p);
+            }
         }
     }
 
@@ -1177,9 +1209,13 @@ impl Peers {
         }
     }
 
-    /// Try a failed or waiting peer again now.
+    /// Try a failed or waiting peer again now. Terminal-only (`ssh`) peers run no bridge link and stay ready.
     pub fn retry(self: &Arc<Self>, id: &str) -> Result<(), String> {
         let peer = read_peers(&self.home).into_iter().find(|p| p.id == id).ok_or("no such remote machine")?;
+        if peer.mode == PeerMode::Ssh {
+            self.publish(PeerStatus::of(&peer, "ready"));
+            return Ok(());
+        }
         self.start(peer);
         Ok(())
     }
@@ -1227,8 +1263,9 @@ impl Peers {
     }
 
     /// The confirm card's Connect: the one write of peers.json that adds a row. A check tunnel the card used is
-    /// closed first; the link then starts as its own `ssh`.
-    pub fn add(self: &Arc<Self>, label: &str, host: &str, port: Option<u16>, check: Option<&str>) -> Result<PeerStatus, String> {
+    /// closed first; for a Hermes peer the link then starts as its own `ssh`, while a terminal-only (`ssh`) peer
+    /// runs no background bridge link and is ready for remote terminals at once.
+    pub fn add(self: &Arc<Self>, label: &str, host: &str, port: Option<u16>, check: Option<&str>, mode: PeerMode) -> Result<PeerStatus, String> {
         let label = label.trim();
         if !valid_label(label) {
             return Err("the name must be 1 to 40 characters".into());
@@ -1251,9 +1288,14 @@ impl Peers {
             return Err(format!("at most {MAX_PEERS} remote machines"));
         }
         let taken: Vec<String> = peers.iter().map(|p| p.id.clone()).collect();
-        let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port };
+        let peer = Peer { id: id_for(label, &taken), label: label.to_string(), host: host.to_string(), port, mode };
         peers.push(peer.clone());
         write_peers(&self.home, &peers)?;
+        if mode == PeerMode::Ssh {
+            let st = PeerStatus::of(&peer, "ready");
+            self.publish(st.clone());
+            return Ok(st);
+        }
         self.start(peer.clone());
         Ok(PeerStatus::of(&peer, "connecting"))
     }
@@ -1360,7 +1402,7 @@ mod tests {
     fn write_then_read_round_trips_and_refuses_a_bad_row() {
         let dir = std::env::temp_dir().join(format!("omher-peers-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@host.example".into(), port: None };
+        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@host.example".into(), port: None, mode: PeerMode::Hermes };
         write_peers(&dir, &[p.clone()]).unwrap();
         assert_eq!(read_peers(&dir), vec![p.clone()]);
         let text = std::fs::read_to_string(peers_path(&dir)).unwrap();
@@ -1737,7 +1779,7 @@ mod tests {
     }
 
     fn mini() -> PeerStatus {
-        PeerStatus::of(&Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None }, "connecting")
+        PeerStatus::of(&Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes }, "connecting")
     }
 
     #[test]
@@ -1926,19 +1968,43 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(home.join(".ssh")).unwrap();
         std::fs::write(home.join(".ssh/config"), "Host mini\n  HostName mini.local\n  User me\n").unwrap();
-        write_peers(&home, &[Peer { id: "mac-mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None }]).unwrap();
+        write_peers(&home, &[Peer { id: "mac-mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes }]).unwrap();
         let peers = Peers::new(home.clone());
         for dup in ["mini", "MINI", "me@mini.local", "me@MINI.local."] {
-            assert_eq!(peers.add("Again", dup, None, None).unwrap_err(), "that computer is already connected as Mac mini", "{dup}");
+            assert_eq!(peers.add("Again", dup, None, None, PeerMode::Hermes).unwrap_err(), "that computer is already connected as Mac mini", "{dup}");
         }
-        assert_eq!(peers.add("Again", "me@mini.local", Some(22), None).unwrap_err(), "that computer is already connected as Mac mini");
+        assert_eq!(peers.add("Again", "me@mini.local", Some(22), None, PeerMode::Hermes).unwrap_err(), "that computer is already connected as Mac mini");
         assert_eq!(read_peers(&home).len(), 1, "nothing was written");
         let _ = std::fs::remove_dir_all(&home);
     }
 
     #[test]
+    fn ssh_only_peer_round_trips_and_skips_bridge_link() {
+        let home = std::env::temp_dir().join(format!("omher-peers-ssh-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&home);
+        std::fs::create_dir_all(&home).unwrap();
+        let peers = Peers::new(home.clone());
+        let st = peers.add("MacBook Air", "khope@air.local", None, None, PeerMode::Ssh).unwrap();
+        assert_eq!(st.mode, PeerMode::Ssh);
+        assert_eq!(st.state, "ready");
+        let saved = read_peers(&home);
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].mode, PeerMode::Ssh);
+        // statuses reports ready without spawning a bridge link
+        let listed = peers.statuses();
+        assert_eq!(listed.len(), 1);
+        assert_eq!(listed[0].state, "ready");
+        assert_eq!(listed[0].mode, PeerMode::Ssh);
+        assert_eq!(serde_json::to_value(&listed[0]).unwrap()["mode"], "ssh");
+        // legacy entries without mode default to hermes
+        let legacy = parse_peers(r#"{"peers":[{"id":"mini","label":"Mac mini","host":"mini"}]}"#);
+        assert_eq!(legacy[0].mode, PeerMode::Hermes);
+        let _ = std::fs::remove_dir_all(&home);
+    }
+
+    #[test]
     fn statuses_serialise_for_the_ui() {
-        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None };
+        let p = Peer { id: "mini".into(), label: "Mac mini".into(), host: "mini".into(), port: None, mode: PeerMode::Hermes };
         let s = PeerStatus { kind: Some(FailKind::Auth), reason: "Permission denied".into(), ..PeerStatus::of(&p, "failed") };
         assert_eq!(
             serde_json::to_value(&s).unwrap(),

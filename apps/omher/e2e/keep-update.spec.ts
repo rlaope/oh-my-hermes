@@ -180,7 +180,9 @@ test("a kept row on another computer whose ssh ends is not connected again: it e
   await open(page);
   await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
   await expect(page.getByTestId("session-menu")).toBeVisible();
-  await page.locator('[data-testid="session-remote"][data-on="mini"]').click();
+  await page.getByTestId("session-device-trigger").click();
+  await page.getByTestId("session-device-mini").click();
+  await page.getByTestId("session-agent-shell").click();
   await expect(page.locator('[data-testid="terminal"] .xterm-rows').last()).toContainText("tmux");
   type Rec = { id: string; agent: string; linkId?: string; status: string; remote?: { state: string } };
   const list = () => page.evaluate(() => (window as unknown as { __omherSessions: { getState(): { list: Rec[] } } }).__omherSessions.getState().list);

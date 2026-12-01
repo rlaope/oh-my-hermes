@@ -22,12 +22,14 @@
 //! =omher-<id>` there, on the person's own click, after the same `ssh -G` look ([`end`]).
 
 use std::ffi::OsStr;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
+
+use serde::Serialize;
 
 use crate::peers::{read_peers, sh_quote, valid_host, valid_port, SSH_OPTIONS};
 
@@ -51,7 +53,15 @@ pub const EXTRA_OPTIONS: [&str; 6] = [
 /// Folders the remote command also looks in for tmux, after the `PATH` the person's login shell gives a command
 /// (`ssh host cmd` runs no profile, so a Homebrew or MacPorts tmux is not on it there).
 pub const TMUX_DIRS: &str = "/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin";
-/// The remote command's exit code when tmux is not on the other computer.
+/// Standard user and package-manager CLI install folders added when running or probing remote harnesses.
+pub const REMOTE_CLI_DIRS: &str = "/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/.cargo/bin:$HOME/.volta/bin:$HOME/.fnm/current/bin:$HOME/.npm-global/bin:/Applications/Codex.app/Contents/Resources:/Applications/ChatGPT.app/Contents/Resources";
+/// Longest remote working directory accepted.
+pub const REMOTE_CWD_MAX: usize = 1024;
+/// How long a remote probe (`rterm_probe` / `rterm_probe_host`) may take, connect included.
+pub const PROBE_WAIT: Duration = Duration::from_secs(8);
+/// Cap on bytes read from a remote probe's stdout.
+pub const PROBE_MAX_BYTES: usize = 8192;
+/// The remote command's exit code when tmux is not on the other computer (still used by End session).
 pub const NO_TMUX: u32 = 97;
 /// End session's exit code when tmux there has no session of that name (or no server): nothing to end. Its own code,
 /// since 1 is also what a login shell that cannot run the script gives (`/bin/false`, nologin, no `sh`).
@@ -104,16 +114,206 @@ pub fn parse_on(on: &str) -> Option<On> {
     crate::peers::valid_id(on).then(|| On::Peer(on.to_string()))
 }
 
+/// One allow-listed coding agent omher may launch in a remote terminal (fixed metadata; never from the page).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RemoteAgentSpec {
+    pub id: &'static str,
+    pub program: &'static str,
+    pub label: &'static str,
+    pub install: &'static str,
+}
+
+/// Every allow-listed terminal-capable agent from `sessions::AGENTS` and `acp_agents::ACP_LIST`.
+pub const REMOTE_AGENTS: [RemoteAgentSpec; 14] = [
+    RemoteAgentSpec { id: "claude", program: "claude", label: "Claude Code", install: "npm i -g @anthropic-ai/claude-code" },
+    RemoteAgentSpec { id: "codex", program: "codex", label: "Codex", install: "npm i -g @openai/codex" },
+    RemoteAgentSpec { id: "omo", program: "omo", label: "OmO", install: "npm i -g omo-ai" },
+    RemoteAgentSpec { id: "omh", program: "omh", label: "oh-my-hermes", install: "curl -fsSL https://raw.githubusercontent.com/rlaope/oh-my-hermes/main/install.sh | sh" },
+    RemoteAgentSpec { id: "pi", program: "pi", label: "pi", install: "npm i -g --ignore-scripts @earendil-works/pi-coding-agent" },
+    RemoteAgentSpec { id: "omp", program: "omp", label: "oh-my-pi", install: "curl -fsSL https://omp.sh/install | sh" },
+    RemoteAgentSpec { id: "grok", program: "grok", label: "Grok", install: "curl -fsSL https://x.ai/cli/install.sh | bash" },
+    RemoteAgentSpec { id: "opencode", program: "opencode", label: "OpenCode", install: "npm install -g opencode-ai" },
+    RemoteAgentSpec { id: "gemini", program: "gemini", label: "Gemini CLI", install: "npm install -g @google/gemini-cli" },
+    RemoteAgentSpec { id: "qwen", program: "qwen", label: "Qwen Code", install: "npm install -g @qwen-code/qwen-code@latest" },
+    RemoteAgentSpec { id: "kimi", program: "kimi", label: "Kimi Code", install: "npm install -g @moonshot-ai/kimi-code" },
+    RemoteAgentSpec { id: "copilot", program: "copilot", label: "Copilot CLI", install: "npm install -g @github/copilot" },
+    RemoteAgentSpec { id: "cline", program: "cline", label: "Cline", install: "npm install -g cline" },
+    RemoteAgentSpec { id: "agy", program: "agy", label: "Antigravity", install: "curl -fsSL https://antigravity.google/cli/install.sh | bash" },
+];
+
+/// Look up an allow-listed remote terminal agent by id (`None` for unknown or non-terminal agents).
+pub fn remote_agent_spec(id: &str) -> Option<&'static RemoteAgentSpec> {
+    REMOTE_AGENTS.iter().find(|a| a.id == id)
+}
+
+/// Validate a remote working directory (`~`, `~/...`, or `/...`): bounded, no control chars, `\`, `!`, `.` or `..`
+/// segments, or empty path components.
+pub fn valid_remote_cwd(cwd: &str) -> bool {
+    if cwd == "~" || cwd == "/" {
+        return true;
+    }
+    if cwd.is_empty() || cwd.len() > REMOTE_CWD_MAX || cwd.ends_with('/') {
+        return false;
+    }
+    if cwd.chars().any(|c| c.is_control() || c == '\\' || c == '!') {
+        return false;
+    }
+    let rest = if let Some(r) = cwd.strip_prefix("~/") {
+        r
+    } else if let Some(r) = cwd.strip_prefix('/') {
+        r
+    } else {
+        return false;
+    };
+    !rest.is_empty() && rest.split('/').all(|p| !p.is_empty() && p != "." && p != "..")
+}
+
+/// What a read-only remote environment probe returns (`rterm_probe` / `rterm_probe_host`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RemoteProbe {
+    pub home: String,
+    pub os: String,
+    pub arch: String,
+    pub has_tmux: bool,
+    pub agents: Vec<String>,
+}
+
+/// POSIX shell snippet that augments `PATH` with common CLI install directories and nvm node bins.
+fn remote_path_setup() -> String {
+    format!(
+        "PATH=\"$PATH:{REMOTE_CLI_DIRS}\"; for _d in \"$HOME\"/.nvm/versions/node/*/bin; do [ -d \"$_d\" ] && PATH=\"$_d:$PATH\"; done; export PATH"
+    )
+}
+
+/// Wrap a POSIX `sh` body so a POSIX login shell (`zsh`, `bash`, `sh`, `dash`, `ksh`, `ash`) loads login profiles
+/// first, while a non-POSIX `$SHELL` (e.g., `fish`, `csh`) still executes the POSIX snippet via `sh`.
+fn run_in_login_shell(inner: &str) -> String {
+    let q = sh_quote(inner);
+    format!("_s=\"${{SHELL:-/bin/sh}}\"; case \"$_s\" in */zsh|*/bash|*/sh|*/dash|*/ksh|*/ash) exec \"$_s\" -l -c {q} ;; *) exec sh -c {q} ;; esac")
+}
+
 /// The one script the other computer's `sh` runs, with only the checked id put in: `tmux` on the `PATH` or in
 /// [`TMUX_DIRS`], else exit [`NO_TMUX`]; then `then`, fixed words with the id in them.
 pub(crate) fn script(id: &str, then: &str) -> Option<String> {
     valid_id(id).then(|| format!("PATH=\"$PATH:{TMUX_DIRS}\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; {then}"))
 }
 
-/// The remote command that opens the row: attach to `omher-<id>`, or create it (`new-session -A`: "The -A flag makes
-/// new-session behave like attach-session if session-name already exists", tmux(1)). `None` for an id that is not one.
+/// The remote command that opens a row: attaches to or creates tmux session `omher-<id>` when tmux is installed, or
+/// prints a single notice and opens a plain login shell over the SSH PTY when tmux is missing. Optionally changes to
+/// a validated remote folder and runs an allow-listed agent program (falling back to the remote login shell with an
+/// install hint when that program is missing).
+pub fn attach_command_with(id: &str, agent: Option<&str>, cwd: Option<&str>) -> Option<String> {
+    if !valid_id(id) {
+        return None;
+    }
+    let spec = match agent {
+        Some(a) if !a.is_empty() => Some(remote_agent_spec(a)?),
+        _ => None,
+    };
+    let dir = match cwd.map(str::trim) {
+        Some("") | Some("~") | None => None,
+        Some(d) => {
+            if !valid_remote_cwd(d) {
+                return None;
+            }
+            Some(d)
+        }
+    };
+    let no_tmux_msg = "printf '\\033[33m[omher] tmux is not installed here; opening a plain SSH session (ends on disconnect; brew install tmux).\\033[0m\\n'";
+    let outer = if spec.is_none() && dir.is_none() {
+        format!(
+            "PATH=\"$PATH:{TMUX_DIRS}\"; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s {SESSION_PREFIX}{id}; else {no_tmux_msg}; exec \"${{SHELL:-/bin/sh}}\" -l; fi"
+        )
+    } else {
+        let mut inner = remote_path_setup();
+        if let Some(d) = dir {
+            let cd_target = if let Some(rel) = d.strip_prefix("~/") {
+                format!("\"$HOME\"/{}", sh_quote(rel))
+            } else {
+                sh_quote(d)
+            };
+            inner.push_str(&format!(
+                "; cd -- {cd_target} 2>/dev/null || printf '\\033[33m[omher] Folder not found on this computer, starting in home: %s\\033[0m\\n' {}",
+                sh_quote(d)
+            ));
+        }
+        if let Some(a) = spec {
+            inner.push_str(&format!(
+                "; if command -v {} >/dev/null 2>&1; then {}; else printf '\\033[33m[omher] %s (%s) is not installed on this computer.\\033[0m\\n\\033[2mInstall: %s\\033[0m\\n\\n' {} {} {}; fi",
+                a.program,
+                a.program,
+                sh_quote(a.label),
+                sh_quote(a.program),
+                sh_quote(a.install)
+            ));
+        }
+        inner.push_str("; exec \"${SHELL:-/bin/sh}\" -l");
+        let login = run_in_login_shell(&inner);
+        format!(
+            "PATH=\"$PATH:{TMUX_DIRS}\"; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s {SESSION_PREFIX}{id} {}; else {no_tmux_msg}; {login}; fi",
+            sh_quote(&login)
+        )
+    };
+    Some(format!("sh -c {}", sh_quote(&outer)))
+}
+
+/// The remote command that opens a plain shell row: attach to `omher-<id>`, or create it (`new-session -A`), falling
+/// back to a login shell when tmux is not installed. `None` for an id that is not one.
 pub fn attach_command(id: &str) -> Option<String> {
-    script(id, &format!("exec tmux new-session -A -s {SESSION_PREFIX}{id}")).map(|s| format!("sh -c {}", sh_quote(&s)))
+    attach_command_with(id, None, None)
+}
+
+/// Fixed read-only remote command that checks `$HOME`, OS/arch, `tmux`, and allow-listed agent binaries.
+pub fn probe_command() -> String {
+    let checks: Vec<String> = REMOTE_AGENTS
+        .iter()
+        .map(|a| format!("command -v {} >/dev/null 2>&1 && _a=\"$_a {}\"", a.program, a.id))
+        .collect();
+    let inner = format!(
+        "{}; _t=0; command -v tmux >/dev/null 2>&1 && _t=1; _a=''; {}; printf 'OMHER_PROBE_HOME %s\\nOMHER_PROBE_OS %s\\nOMHER_PROBE_ARCH %s\\nOMHER_PROBE_TMUX %s\\nOMHER_PROBE_AGENTS%s\\n' \"$HOME\" \"$(uname -s 2>/dev/null || echo unknown)\" \"$(uname -m 2>/dev/null || echo unknown)\" \"$_t\" \"$_a\"",
+        remote_path_setup(),
+        checks.join("; ")
+    );
+    format!("sh -c {}", sh_quote(&run_in_login_shell(&inner)))
+}
+
+/// Parse the tagged lines printed by [`probe_command`]. Unknown agent ids or control characters are dropped.
+pub fn parse_probe(text: &str) -> Option<RemoteProbe> {
+    let mut home = None;
+    let mut os = String::new();
+    let mut arch = String::new();
+    let mut has_tmux = false;
+    let mut agents = Vec::new();
+    let clean = |s: &str, max: usize| -> String {
+        s.trim().chars().filter(|c| !c.is_control()).take(max).collect()
+    };
+    for line in text.lines() {
+        if let Some(v) = line.strip_prefix("OMHER_PROBE_HOME ") {
+            let h = clean(v, REMOTE_CWD_MAX);
+            if !h.is_empty() {
+                home = Some(h);
+            }
+        } else if let Some(v) = line.strip_prefix("OMHER_PROBE_OS ") {
+            os = clean(v, 40);
+        } else if let Some(v) = line.strip_prefix("OMHER_PROBE_ARCH ") {
+            arch = clean(v, 40);
+        } else if let Some(v) = line.strip_prefix("OMHER_PROBE_TMUX ") {
+            has_tmux = v.trim() == "1";
+        } else if let Some(v) = line.strip_prefix("OMHER_PROBE_AGENTS") {
+            for tok in v.split_whitespace() {
+                if remote_agent_spec(tok).is_some() && !agents.iter().any(|x| x == tok) {
+                    agents.push(tok.to_string());
+                }
+            }
+        }
+    }
+    Some(RemoteProbe {
+        home: home?,
+        os: if os.is_empty() { "unknown".into() } else { os },
+        arch: if arch.is_empty() { "unknown".into() } else { arch },
+        has_tmux,
+        agents,
+    })
 }
 
 /// The remote command that ends it: `kill-session` on the exact name ("If the session name is prefixed with an '=',
@@ -216,12 +416,13 @@ pub(crate) fn target_words(a: &mut Vec<String>, host: &str, port: Option<u16>) {
 }
 
 /// The whole argv after `ssh` for the row: fixed words, the checked host and port, and the remote command with the
-/// checked id. `-t`: a terminal there (tmux needs one); `-x`, `-a`: no X11 or agent forwarding.
-pub fn start_args(host: &str, port: Option<u16>, id: &str) -> Option<Vec<String>> {
+/// checked id, optional allow-listed agent and optional checked working directory. `-t`: a terminal there; `-x`, `-a`:
+/// no X11 or agent forwarding.
+pub fn start_args_with(host: &str, port: Option<u16>, id: &str, agent: Option<&str>, cwd: Option<&str>) -> Option<Vec<String>> {
     if !valid_host(host) || !valid_port(port) {
         return None;
     }
-    let cmd = attach_command(id)?;
+    let cmd = attach_command_with(id, agent, cwd)?;
     let mut a = Vec::new();
     options(&mut a);
     a.push("-t".into());
@@ -229,6 +430,27 @@ pub fn start_args(host: &str, port: Option<u16>, id: &str) -> Option<Vec<String>
     a.push("-a".into());
     target_words(&mut a, host, port);
     a.push(cmd);
+    Some(a)
+}
+
+/// The whole argv after `ssh` for a plain shell row.
+pub fn start_args(host: &str, port: Option<u16>, id: &str) -> Option<Vec<String>> {
+    start_args_with(host, port, id, None, None)
+}
+
+/// The argv after `ssh` for the read-only remote environment probe: the same options, no terminal (`-T`), and
+/// [`probe_command`].
+pub fn probe_args(host: &str, port: Option<u16>) -> Option<Vec<String>> {
+    if !valid_host(host) || !valid_port(port) {
+        return None;
+    }
+    let mut a = Vec::new();
+    options(&mut a);
+    a.push("-T".into());
+    a.push("-x".into());
+    a.push("-a".into());
+    target_words(&mut a, host, port);
+    a.push(probe_command());
     Some(a)
 }
 
@@ -365,17 +587,30 @@ pub(crate) fn looked(program: &OsStr, args: Vec<String>, wait: Duration) -> Resu
 // The starts
 // ---------------------------------------------------------------------------------------------
 
-/// The argv after `ssh` for row `id` on `on`, after the look found nothing that would make the start do something
-/// else; why not in one line. Starts `ssh -G` only (forward.rs `read_config`: gated, its own process group, nothing on
-/// stdin, at most `wait` and 256 KB). The terminal itself starts through the same pseudo-terminal spawn as every
-/// TERMINALS row (sessions.rs `spawn_cmd_with`, which asks `session_end::may_start()`).
-pub fn prepare(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str, wait: Duration) -> Result<Vec<String>, String> {
+/// The argv after `ssh` for row `id` on `on` (with optional allow-listed agent and checked remote folder), after the
+/// look found nothing that would make the start do something else; why not in one line.
+pub fn prepare_with(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str, agent: Option<&str>, cwd: Option<&str>, wait: Duration) -> Result<Vec<String>, String> {
     if !valid_id(id) {
         return Err("not a session id omher made".into());
     }
+    if let Some(a) = agent {
+        if !a.is_empty() && remote_agent_spec(a).is_none() {
+            return Err("unknown agent".into());
+        }
+    }
+    if let Some(d) = cwd.map(str::trim) {
+        if !d.is_empty() && !valid_remote_cwd(d) {
+            return Err("not a remote folder omher can use".into());
+        }
+    }
     let (host, port) = target(home, remote_active, on)?;
-    let args = start_args(&host, port, id).ok_or("not a host omher can use")?;
+    let args = start_args_with(&host, port, id, agent, cwd).ok_or("not a host omher can use")?;
     looked(program, args, wait)
+}
+
+/// The argv after `ssh` for a plain shell row `id` on `on`.
+pub fn prepare(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str, wait: Duration) -> Result<Vec<String>, String> {
+    prepare_with(program, home, remote_active, on, id, None, None, wait)
 }
 
 /// "End the session" of row `id` on `on`, on the person's own click: the look (at most `look_wait`), then `ssh` with
@@ -388,15 +623,37 @@ pub fn end(program: &OsStr, home: &Path, remote_active: bool, on: &str, id: &str
     let (host, port) = target(home, remote_active, on)?;
     let args = end_args(&host, port, id).ok_or("not a host omher can use")?;
     let args = looked(program, args, look_wait)?;
-    let (code, last) = run_end(program, &args, wait)?;
+    let (code, _out, last) = run_ssh_once(program, &args, wait, 0)?;
     end_outcome(code, &last)
 }
 
-/// The ONE place "End the session"'s `ssh` is started. Its exit code (`None`: a signal) and the last line it wrote.
-fn run_end(program: &OsStr, args: &[String], wait: Duration) -> Result<(Option<i32>, String), String> {
+/// Read-only probe of a saved remote computer (`on`): `$HOME`, OS/arch, `tmux`, and installed allow-listed agents.
+pub fn probe(program: &OsStr, home: &Path, remote_active: bool, on: &str, look_wait: Duration, wait: Duration) -> Result<RemoteProbe, String> {
+    let (host, port) = target(home, remote_active, on)?;
+    probe_host(program, &host, port, look_wait, wait)
+}
+
+/// Read-only probe of a checked SSH target (`host`, `port`): runs `ssh -G` look first, then the fixed [`probe_args`].
+pub fn probe_host(program: &OsStr, host: &str, port: Option<u16>, look_wait: Duration, wait: Duration) -> Result<RemoteProbe, String> {
+    let args = probe_args(host, port).ok_or("not a host omher can use")?;
+    let args = looked(program, args, look_wait)?;
+    let (code, out, last) = run_ssh_once(program, &args, wait, PROBE_MAX_BYTES)?;
+    match code {
+        Some(0) => parse_probe(&out).ok_or_else(|| "could not read that computer's environment".into()),
+        Some(255) | None => Err(crate::forward::failure_line(&[last], "ssh could not reach that computer")),
+        Some(c) => Err(crate::forward::failure_line(&[last], &format!("could not inspect that computer (exit {c})"))),
+    }
+}
+
+/// The ONE place this module spawns `ssh` (End session and read-only remote probe). Captures up to `max_stdout` bytes
+/// of stdout (0 = `/dev/null`) and the last non-empty stderr line, bounded by `wait`.
+fn run_ssh_once(program: &OsStr, args: &[String], wait: Duration, max_stdout: usize) -> Result<(Option<i32>, String, String), String> {
     crate::session_end::may_start()?; // nothing new starts while omher is quitting
     let mut cmd = Command::new(program);
-    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());
+    cmd.args(args)
+        .stdin(Stdio::null())
+        .stdout(if max_stdout > 0 { Stdio::piped() } else { Stdio::null() })
+        .stderr(Stdio::piped());
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
@@ -411,6 +668,26 @@ fn run_end(program: &OsStr, args: &[String], wait: Duration) -> Result<(Option<i
             format!("could not start ssh: {e}")
         }
     })?;
+    let out_buf: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    if max_stdout > 0 {
+        if let Some(mut stdout) = child.stdout.take() {
+            let b = Arc::clone(&out_buf);
+            thread::spawn(move || {
+                let mut chunk = [0u8; 1024];
+                let mut total = 0usize;
+                while let Ok(n) = stdout.read(&mut chunk) {
+                    if n == 0 {
+                        break;
+                    }
+                    if total < max_stdout {
+                        let take = n.min(max_stdout - total);
+                        b.lock().unwrap().extend_from_slice(&chunk[..take]);
+                        total += take;
+                    }
+                }
+            });
+        }
+    }
     let last: Arc<Mutex<String>> = Arc::new(Mutex::new(String::new()));
     if let Some(err) = child.stderr.take() {
         let l = Arc::clone(&last);
@@ -433,9 +710,10 @@ fn run_end(program: &OsStr, args: &[String], wait: Duration) -> Result<(Option<i
             }
         }
     };
-    thread::sleep(Duration::from_millis(50)); // the reader's last line
+    thread::sleep(Duration::from_millis(50)); // the readers' last bytes
+    let out = String::from_utf8_lossy(&out_buf.lock().unwrap()).into_owned();
     let line = last.lock().unwrap().clone();
-    Ok((status.code(), line))
+    Ok((status.code(), out, line))
 }
 
 /// Stop a hung end's `ssh` and its group, and wait for it.
@@ -471,7 +749,7 @@ mod tests {
         "ServerAliveCountMax=3", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "ForwardAgent=no", "-o", "ForwardX11=no",
         "-o", "PermitLocalCommand=no", "-o", "ClearAllForwardings=yes", "-o", "Tunnel=no", "-o", "RemoteCommand=none",
     ];
-    const ATTACH: &str = "sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux >/dev/null 2>&1 || exit 97; exec tmux new-session -A -s omher-abcd2345wx'";
+    const ATTACH: &str = "sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; if command -v tmux >/dev/null 2>&1; then exec tmux new-session -A -s omher-abcd2345wx; else printf '\"'\"'\\033[33m[omher] tmux is not installed here; opening a plain SSH session (ends on disconnect; brew install tmux).\\033[0m\\n'\"'\"'; exec \"${SHELL:-/bin/sh}\" -l; fi'";
     const KILL: &str = "sh -c 'PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux >/dev/null 2>&1 || exit 97; tmux has-session -t =omher-abcd2345wx 2>/dev/null || exit 98; exec tmux kill-session -t =omher-abcd2345wx'";
 
     #[test]
@@ -538,6 +816,41 @@ mod tests {
         assert_eq!(a, want);
         assert_eq!(end_args("mini", None, "nope"), None);
         assert_eq!(end_args("bad host", None, ID), None);
+    }
+
+    #[test]
+    fn remote_agents_and_cwd_are_strictly_validated() {
+        for ok in ["claude", "codex", "omo", "omh", "agy", "grok", "opencode", "gemini", "qwen", "kimi", "copilot", "cline", "pi", "omp"] {
+            assert!(remote_agent_spec(ok).is_some(), "{ok}");
+            let cmd = attach_command_with(ID, Some(ok), Some("~/work/app")).unwrap();
+            assert!(cmd.contains("omher-abcd2345wx"), "{ok}");
+            assert!(cmd.contains("is not installed on this computer"), "{ok}");
+            assert!(cmd.contains("tmux is not installed here"), "{ok}");
+        }
+        for bad in ["dsh", "rm -rf /", "claude;id", "$(whoami)", "unknown", "shell"] {
+            assert_eq!(remote_agent_spec(bad), None, "{bad}");
+            assert_eq!(attach_command_with(ID, Some(bad), None), None, "{bad}");
+        }
+        for ok in ["~", "/", "~/work", "~/work/my app", "/Users/demo/code"] {
+            assert!(valid_remote_cwd(ok), "{ok}");
+        }
+        assert!(!valid_remote_cwd(""));
+        for bad in ["work", "../etc", "~/../etc", "/a//b", "/a/./b", "/a/", "/a\\b", "/a!b", "/a\nb"] {
+            assert!(!valid_remote_cwd(bad), "{bad:?}");
+            assert_eq!(attach_command_with(ID, Some("claude"), Some(bad)), None, "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn probe_parses_tagged_output_and_filters_unknown_agents() {
+        let raw = "banner noise\nOMHER_PROBE_HOME /Users/demo\nOMHER_PROBE_OS Darwin\nOMHER_PROBE_ARCH arm64\nOMHER_PROBE_TMUX 1\nOMHER_PROBE_AGENTS claude agy omh evil_bin claude\n";
+        let got = parse_probe(raw).unwrap();
+        assert_eq!(got.home, "/Users/demo");
+        assert_eq!(got.os, "Darwin");
+        assert_eq!(got.arch, "arm64");
+        assert!(got.has_tmux);
+        assert_eq!(got.agents, vec!["claude", "agy", "omh"]);
+        assert_eq!(parse_probe("no home line here"), None);
     }
 
     #[test]
@@ -610,7 +923,7 @@ localcommand echo hi\nforwardagent no\nproxycommand ssh -W %h:%p jump\n";
         let home = std::env::temp_dir().join(format!("omher-rterm-target-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&home);
         std::fs::create_dir_all(&home).unwrap();
-        crate::peers::write_peers(&home, &[crate::peers::Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@mini".into(), port: Some(2222) }]).unwrap();
+        crate::peers::write_peers(&home, &[crate::peers::Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@mini".into(), port: Some(2222), mode: crate::peers::PeerMode::Hermes }]).unwrap();
         assert_eq!(target(&home, false, "mini"), Ok(("demo@mini".into(), Some(2222))));
         assert!(target(&home, false, "box").unwrap_err().contains("no longer under Remote machines"));
         assert!(target(&home, true, "mini").unwrap_err().starts_with("remote machines are off"));
@@ -633,7 +946,7 @@ localcommand echo hi\nforwardagent no\nproxycommand ssh -W %h:%p jump\n";
 for a in "$@"; do last="$a"; done
 host=""; prev=""; for a in "$@"; do [ "$prev" = "--" ] && host="$a"; prev="$a"; done
 if [ "$1" = "-G" ]; then
-  { for a in "$@"; do echo "$a"; done; } > "$0.$$.g"
+  { for a in "$@"; do printf '%s\n' "$a"; done; } > "$0.$$.g"
   case "$host" in
     *gfail*) echo "ssh: Could not resolve hostname gfail: nodename nor servname provided" >&2; exit 255;;
     *ghang*) exec sleep 60;;
@@ -649,7 +962,7 @@ if [ "$1" = "-G" ]; then
   esac
   exit 0
 fi
-{ for a in "$@"; do echo "$a"; done; } > "$0.$$.run"
+{ for a in "$@"; do printf '%s\n' "$a"; done; } > "$0.$$.run"
 case "$host" in
   *@end0) exit 0;;
   *@end1) echo "can't find session: omher-x" >&2; exit 1;;
@@ -688,7 +1001,7 @@ exit 0
     fn home_with(dir: &std::path::Path, hosts: &[(&str, &str)]) -> std::path::PathBuf {
         let home = dir.join("home");
         std::fs::create_dir_all(&home).unwrap();
-        let peers: Vec<crate::peers::Peer> = hosts.iter().map(|(id, host)| crate::peers::Peer { id: (*id).into(), label: (*id).into(), host: (*host).into(), port: None }).collect();
+        let peers: Vec<crate::peers::Peer> = hosts.iter().map(|(id, host)| crate::peers::Peer { id: (*id).into(), label: (*id).into(), host: (*host).into(), port: None, mode: crate::peers::PeerMode::Hermes }).collect();
         crate::peers::write_peers(&home, &peers).unwrap();
         home
     }
@@ -857,22 +1170,32 @@ exit 0
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let inner = |cmd: &str| -> String {
-            // `sh -c '<script>'`: the script, as the other computer's sh gets it
+            // `sh -c '<script>'`: the script, unquoted as the other computer's sh gets it
             let q = cmd.strip_prefix("sh -c '").unwrap().strip_suffix('\'').unwrap();
-            q.to_string()
+            q.replace("'\"'\"'", "'")
         };
         let tmpdir = dir.join("sock");
         std::fs::create_dir_all(&tmpdir).unwrap();
-        // no tmux anywhere it looks (its fixed folders pointed at an empty one here, since this computer may have a tmux
-        // in one of them): exit 97 and nothing else runs
+        // no tmux anywhere it looks: end_command exits NO_TMUX (97), while attach_command prints a notice and falls
+        // back to the login shell rather than refusing to open
         let empty = dir.join("empty");
         std::fs::create_dir_all(&empty).unwrap();
-        for cmd in [attach_command(ID).unwrap(), end_command(ID).unwrap()] {
-            let script = inner(&cmd).replace(TMUX_DIRS, &empty.to_string_lossy());
-            let st = Command::new("/bin/sh").arg("-c").arg(script).env("PATH", &empty).env("TMUX_TMPDIR", &tmpdir).status().unwrap();
-            assert_eq!(st.code(), Some(NO_TMUX as i32));
-            assert!(st.signal().is_none());
-        }
+        let end_script = inner(&end_command(ID).unwrap()).replace(TMUX_DIRS, &empty.to_string_lossy());
+        let st = Command::new("/bin/sh").arg("-c").arg(end_script).env("PATH", &empty).env("TMUX_TMPDIR", &tmpdir).status().unwrap();
+        assert_eq!(st.code(), Some(NO_TMUX as i32));
+        assert!(st.signal().is_none());
+        let attach_script = inner(&attach_command(ID).unwrap()).replace(TMUX_DIRS, &empty.to_string_lossy());
+        let out = Command::new("/bin/sh")
+            .arg("-c")
+            .arg(attach_script)
+            .stdin(Stdio::null())
+            .env("PATH", &empty)
+            .env("SHELL", "/bin/sh")
+            .env("TMUX_TMPDIR", &tmpdir)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{:?}", out.status);
+        assert!(String::from_utf8_lossy(&out.stdout).contains("tmux is not installed here"));
         let has_tmux = Command::new("/bin/sh").arg("-c").arg(format!("PATH=\"$PATH:{TMUX_DIRS}\"; command -v tmux")).env("PATH", "/usr/bin:/bin").stdout(Stdio::null()).status().unwrap().success();
         if !has_tmux {
             eprintln!("no tmux on this computer: only the missing-tmux exit was checked");

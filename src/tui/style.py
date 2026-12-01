@@ -114,6 +114,8 @@ class Style:
     # copy joins the two instead of putting a line break between them (`pager.Selection.text`). Never painted: an
     # empty span has no cells, and `screen.paint_line` drops it with the rest of a row's empty spans.
     wrap: str | None = None
+    # On an empty span: an `OSC 1337;OmherMedia=...` sequence emitted once when the row flushes to scrollback.
+    omher_media: str | None = None
 
     def sgr(self) -> str:
         """The SGR sequence that turns this style on; "" for the default style."""
@@ -171,3 +173,13 @@ def wrap_mark(kind: str) -> Span:
 def wrap_of(line: Line) -> str | None:
     """How `line` goes on from the row above it (`Style.wrap`); None for a row that starts a line of its own."""
     return next((span.style.wrap for span in line if span.style.wrap is not None), None)
+
+
+def media_mark(osc: str) -> Span:
+    """An empty span carrying a scrollback-only `OSC 1337;OmherMedia=...` sequence."""
+    return Span("", Style(omher_media=osc))
+
+
+def media_of(line: Line) -> str | None:
+    """The `OSC 1337;OmherMedia=...` sequence carried by `line`, if any."""
+    return next((span.style.omher_media for span in line if span.style.omher_media), None)

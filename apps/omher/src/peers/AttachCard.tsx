@@ -9,12 +9,13 @@ import { BridgeClient } from "../lib/bridge";
 import type { PeerProbe } from "../lib/protocol";
 import { t } from "../i18n";
 import { Spinner } from "../ui";
-import { failKey, getPeersHost, type CheckResult, type Failure } from "./host";
+import { failKey, getPeersHost, type CheckResult, type Failure, type PeerRemoteProbe, type PeerStatus } from "./host";
 import { labelFor, namesThisComputer, validHost, validLabel } from "./draft";
 import { SshIcon } from "./SshMarker";
 import { markFresh } from "./links";
 import { CopyButton } from "../chat/parts/Copy";
 import { isTopDialog } from "../lib/topDialog";
+import { agentDef } from "../sessions/agents";
 
 /** The command as the card shows it: one option per line (`\` continuations), so it never breaks inside a word. */
 export function commandLines(cmd: string): string {
@@ -47,6 +48,7 @@ type Step =
   | { at: "form" }
   | { at: "checking" }
   | { at: "found"; check: CheckResult; probe: PeerProbe }
+  | { at: "ssh_only"; env: PeerRemoteProbe | null }
   | { at: "failed"; fail: Failure }
   | { at: "connecting" };
 
@@ -68,7 +70,7 @@ const failOf = (e: unknown): Failure => {
   return { kind: "bridge", line };
 };
 
-export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClose: () => void; onDone?: () => void }) {
+export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClose: () => void; onDone?: (st: PeerStatus) => void }) {
   const [host, setHost] = useState(seed.host ?? "");
   const [label, setLabel] = useState(seed.label ?? "");
   const [labelTouched, setLabelTouched] = useState(!!seed.label);
@@ -154,18 +156,29 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
       const p = await probe(c.url, shownLabel);
       setStep({ at: "found", check: c, probe: p });
     } catch (e) {
-      setStep({ at: "failed", fail: failOf(e) });
+      const f = failOf(e);
+      // SSH succeeded, but Hermes is not installed on that computer: probe its environment so the person can still
+      // connect it as a terminal-only machine (`mode: "ssh"`).
+      if (f.kind === "no_hermes") {
+        const env = await getPeersHost().probeHost?.(h, seed.port).catch(() => null) ?? null;
+        if (gone.current) return;
+        setStep({ at: "ssh_only", env });
+        return;
+      }
+      setStep({ at: "failed", fail: f });
     }
   };
 
   const connect = async () => {
-    if (step.at !== "found") return;
+    if (step.at !== "found" && step.at !== "ssh_only") return;
+    const sshOnly = step.at === "ssh_only";
+    const chk = step.at === "found" ? step.check.check : undefined;
     setStep({ at: "connecting" });
     try {
-      const st = await getPeersHost().add(shownLabel, h, seed.port, step.check.check);
-      markFresh(st.id);
+      const st = await getPeersHost().add(shownLabel, h, seed.port, chk, sshOnly ? "ssh" : "hermes");
+      if (!sshOnly) markFresh(st.id);
       checkId.current = null;
-      onDone?.();
+      onDone?.(st);
       onClose();
     } catch (e) {
       setErr(failOf(e).line);
@@ -295,6 +308,34 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
           </div>
         )}
 
+        {step.at === "ssh_only" && (
+          <div className="peer-found peer-ssh-only" data-testid="peer-ssh-only">
+            <div className="peer-ssh-only-h">
+              <i className="peer-dot ready" aria-hidden="true" />
+              <b>
+                {t("rterm.sshOnlyTitle", {
+                  os: step.env ? `${step.env.os === "Darwin" ? "macOS" : step.env.os}${step.env.arch && step.env.arch !== "unknown" ? ` (${step.env.arch})` : ""}` : "SSH",
+                })}
+              </b>
+            </div>
+            <p className="peer-note">{t("rterm.sshOnlyDesc")}</p>
+            {step.env && (
+              <>
+                <div className="peer-k">{t("rterm.sshOnlyFound")}</div>
+                <div className="peer-chips" data-testid="peer-ssh-tools">
+                  {step.env.agents.map((id) => (
+                    <span key={id} className="peer-tool-chip">
+                      {agentDef(id).label}
+                    </span>
+                  ))}
+                  {step.env.has_tmux && <span className="peer-tool-chip">{t("rterm.tmux")}</span>}
+                </div>
+              </>
+            )}
+            <p className="peer-note">{t("peer.writes")}</p>
+          </div>
+        )}
+
         {err && (
           <p className="peer-warn" role="alert" data-testid="peer-error">
             {err}
@@ -305,9 +346,9 @@ export function AttachCard({ seed, onClose, onDone }: { seed: AttachSeed; onClos
           <button type="button" className="upd-dlg-btn" onClick={onClose} data-testid="peer-cancel">
             {t("update.cancel")}
           </button>
-          {step.at === "found" || step.at === "connecting" ? (
+          {step.at === "found" || step.at === "ssh_only" || step.at === "connecting" ? (
             <button type="button" className="upd-dlg-btn primary" onClick={() => void connect()} disabled={busy} data-testid="peer-connect">
-              {step.at === "connecting" ? t("peer.connectingNow") : t("peer.connect")}
+              {step.at === "connecting" ? t("peer.connectingNow") : step.at === "ssh_only" ? t("rterm.sshOnlyConnect") : t("peer.connect")}
             </button>
           ) : (
             <button type="button" className="upd-dlg-btn primary" onClick={() => void check()} disabled={busy || !hostOk || !labelOk} data-testid="peer-check">
