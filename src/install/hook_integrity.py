@@ -187,6 +187,19 @@ HOOK_REVIEWS: dict[str, dict[str, Any]] = {
             "commands only after its last one"
         ),
     },
+    "post_llm_call": {
+        "source_path": "memory_flush.py",
+        "event_scope": ("post_llm_call",),
+        "reviewed_timeout_ms": 1000,
+        "capability": (
+            "the pre-boundary memory flush: once per Hermes memory-review window, on a messenger "
+            "platform with at least two unreviewed user turns, starting one background fork of the "
+            "session through ctx.fork_session (capability llm.session_fork) that may call only "
+            "omh_memory to save lasting facts or answer NO_REPLY; never waits on the fork, stands "
+            "down when the person asked for Jev, writes nothing itself, logs no user text, and is "
+            "off under memory_flush: off"
+        ),
+    },
     "post_tool_call": {
         "source_path": "hooks/tool_hooks.py",
         "event_scope": ("post_tool_call",),

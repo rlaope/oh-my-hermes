@@ -544,6 +544,11 @@ def register(ctx: _PluginContext) -> None:
     _register_optional_hook(ctx, "transform_tool_result", transform_tool_result)
     _register_optional_hook(ctx, "transform_llm_output", transform_llm_output)
     _register_optional_hook(ctx, "pre_gateway_dispatch", pre_gateway_dispatch)
+    # Pre-boundary memory flush (`memory_flush`): forks the session once per
+    # review window through `ctx.fork_session`; a no-op without the grant.
+    from .memory_flush import post_llm_call as memory_flush_post_llm_call
+
+    _register_optional_hook(ctx, "post_llm_call", partial(memory_flush_post_llm_call, ctx))
     get_config = getattr(ctx, "get_config", None)
     browser_config = get_config("browser_adapter", {}) if callable(get_config) else {}
     if isinstance(browser_config, dict) and browser_config.get("enabled") is True:
