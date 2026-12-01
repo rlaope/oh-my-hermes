@@ -336,6 +336,39 @@ def clear_after_consolidation(state: dict[str, Any], *, at: str, reasons: list[s
     return updated
 
 
+def resolve_consolidation_brief(
+    omh_home: str | Path,
+    hermes_home: str | Path,
+    *,
+    trigger: str,
+    at: str,
+) -> dict[str, Any] | None:
+    """Close this profile's due brief with no memory change; the closed brief, or None when none was due.
+
+    A model may answer a brief with "nothing needs changing", and that answer
+    used to leave the brief due: only a Hermes replace/remove retires it, so
+    every new session was served the same `raised_at` brief again. Closing it
+    clears the counters as a raise does (`clear_after_consolidation`):
+    `last_reasons` keeps the brief's reasons, so a standing condition stays
+    quiet until its value changes, while event counters restart and a new
+    event raises a new brief. Raises ``OSError``.
+    """
+    brief = read_latest_consolidation(omh_home, hermes_home)
+    if not brief or not brief.get("due"):
+        return None
+    closed = dict(brief)
+    closed["due"] = False
+    closed["superseded_at"] = at
+    closed["superseded_by_trigger"] = trigger
+    path = consolidation_path(omh_home, hermes_home)
+    guard_store_write(path, omh_home=Path(omh_home).expanduser())
+    write_text_locked(path, json.dumps(closed, ensure_ascii=False, sort_keys=True))
+    update_dreaming_state(
+        omh_home, hermes_home, lambda current: clear_after_consolidation(current, at=at, reasons=list(brief["reasons"]))
+    )
+    return closed
+
+
 def consolidation_reasons(
     state: dict[str, Any],
     *,

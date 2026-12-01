@@ -2054,6 +2054,153 @@ class ConsolidationResetsTheClockTests(unittest.TestCase):
             self.assertTrue(read_latest_consolidation(root / ".omh", root / ".hermes")["due"])
 
 
+class ResolveNothingNeededTests(unittest.TestCase):
+    """A model that found nothing to change can close the brief itself.
+
+    Reported: a model answered a brief "nothing needed changing", an answer the
+    brief allows, and the brief stayed due -- only a Hermes replace/remove
+    retired it -- so every new session (each `hermes chat -q`) was served the
+    same `raised_at` brief again.
+    """
+
+    def _session(self, root: Path, session_id: str, platform: str = "cli") -> OmhMemoryProvider:
+        provider = OmhMemoryProvider(root / ".omh")
+        provider.initialize(session_id, platform=platform, hermes_home=str(root / ".hermes"), agent_context="primary", cwd=str(root))
+        return provider
+
+    def _pack(self, provider: OmhMemoryProvider) -> str:
+        provider.on_turn_start(1, "keep going")
+        return provider.prefetch("keep going")
+
+    def _resolve(self, root: Path, session_id: str, resolve: str = "nothing_needed") -> dict:
+        with patch.dict(os.environ, {"OMH_HOME": str(root / ".omh"), "HERMES_HOME": str(root / ".hermes")}):
+            return json.loads(omh_memory_handler({"action": "consolidation", "resolve": resolve}, session_id=session_id))
+
+    def _latest(self, root: Path) -> dict | None:
+        return read_latest_consolidation(root / ".omh", root / ".hermes")
+
+    def _standing_brief(self, root: Path) -> dict:
+        _write_hermes_memory(root / ".hermes", "x" * 2100)
+        self._session(root, "s1")
+        brief = self._latest(root)
+        self.assertTrue(brief and brief["due"])
+        return brief
+
+    def test_resolve_closes_the_brief_and_the_next_session_is_not_served_it(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            brief = self._standing_brief(root)
+            # The reported repeat: a fresh session is served the same brief.
+            self.assertIn(f'raised_at="{brief["raised_at"]}"', self._pack(self._session(root, "s2")))
+            result = self._resolve(root, "s2")
+            self.assertEqual(result["status"], "resolved", result)
+            self.assertEqual((result["action"], result["raised_at"]), ("consolidation", brief["raised_at"]))
+            closed = json.loads(consolidation_path(root / ".omh", root / ".hermes").read_text(encoding="utf-8"))
+            self.assertFalse(closed["due"])
+            self.assertEqual(closed["superseded_by_trigger"], "model_nothing_needed")
+            self.assertEqual(closed["superseded_at"], result["superseded_at"])
+            self.assertEqual(closed["reasons"], brief["reasons"])
+            self.assertNotIn("<memory_consolidation", self._pack(self._session(root, "s3")))
+
+    def test_resolve_with_no_due_brief_writes_nothing(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _write_hermes_memory(root / ".hermes", "one short fact")
+            self._session(root, "s1")
+            self.assertIsNone(self._latest(root))
+            state = dreaming_state_path(root / ".omh", root / ".hermes")
+            before = state.read_bytes() if state.exists() else None
+            self.assertEqual(self._resolve(root, "s1")["status"], "no_due_brief")
+            self.assertFalse(consolidation_path(root / ".omh", root / ".hermes").exists())
+            self.assertEqual(state.read_bytes() if state.exists() else None, before)
+            # A brief already closed is not closed twice.
+            self._standing_brief(root)
+            self.assertEqual(self._resolve(root, "s1")["status"], "resolved")
+            written = consolidation_path(root / ".omh", root / ".hermes").read_bytes(), state.read_bytes()
+            self.assertEqual(self._resolve(root, "s1")["status"], "no_due_brief")
+            self.assertEqual((consolidation_path(root / ".omh", root / ".hermes").read_bytes(), state.read_bytes()), written)
+
+    def test_after_resolve_the_turn_interval_raises_a_fresh_brief(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            _write_hermes_memory(root / ".hermes", "one short fact")
+            provider = self._session(root, "s1")
+            for turn in range(1, DEFAULT_TURN_INTERVAL + 3):
+                provider.on_turn_start(turn, "hi")
+            # Raised at the interval; two more turns counted since.
+            first = self._latest(root)
+            self.assertTrue(first["due"])
+            self.assertEqual(read_dreaming_state(root / ".omh", root / ".hermes")["turns_since_consolidation"], 2)
+            self.assertEqual(self._resolve(root, "s1")["status"], "resolved")
+            # The clock restarts at the resolve, as at a consolidation.
+            self.assertEqual(read_dreaming_state(root / ".omh", root / ".hermes")["turns_since_consolidation"], 0)
+            for turn in range(1, DEFAULT_TURN_INTERVAL):
+                provider.on_turn_start(100 + turn, "hi")
+            self.assertFalse(self._latest(root)["due"])
+            provider.on_turn_start(200, "hi")
+            fresh = self._latest(root)
+            self.assertTrue(fresh["due"])
+            self.assertEqual(fresh["trigger"], "turn")
+            self.assertNotIn("superseded_by_trigger", fresh)
+            self.assertIn(f'raised_at="{fresh["raised_at"]}"', self._pack(self._session(root, "s2")))
+
+    def test_a_standing_condition_stays_quiet_until_its_value_changes(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            brief = self._standing_brief(root)
+            provider = self._session(root, "s2")
+            # A compaction after the raise: an event the resolve settles too.
+            provider.on_pre_compress([{"role": "user", "content": "hi"}])
+            raised = self._latest(root)
+            self.assertIn("context_compaction_observed", raised["reasons"])
+            # Turns the model spent on the brief before answering it; without
+            # the resolve's clear, the two sessions below would reach the
+            # interval and raise again.
+            for turn in range(1, DEFAULT_TURN_INTERVAL):
+                provider.on_turn_start(turn, "hi")
+            self.assertEqual(self._resolve(root, "s2")["status"], "resolved")
+            state = read_dreaming_state(root / ".omh", root / ".hermes")
+            self.assertFalse(state["compaction_pending"])
+            self.assertEqual(state["last_reasons"], raised["reasons"])
+            for session in ("s3", "s4"):
+                self.assertNotIn("<memory_consolidation", self._pack(self._session(root, session)))
+            self.assertFalse(self._latest(root)["due"])
+            # The headroom moves: a new condition string, a new brief.
+            _write_hermes_memory(root / ".hermes", "x" * 2150)
+            self.assertIn("<memory_consolidation", self._pack(self._session(root, "s5")))
+            fresh = self._latest(root)
+            self.assertTrue(fresh["due"])
+            self.assertNotEqual(
+                [reason for reason in fresh["reasons"] if reason.startswith("headroom_below_floor")],
+                [reason for reason in brief["reasons"] if reason.startswith("headroom_below_floor")],
+            )
+
+    def test_resolve_follows_the_capture_write_policy(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            self._standing_brief(root)
+            path = consolidation_path(root / ".omh", root / ".hermes")
+            before = path.read_bytes()
+            self._session(root, "discord-1", platform="discord")
+            for session_id, reason in (("discord-1", "shared_surface_writes_refused"), ("", "session_lens_unavailable")):
+                with self.subTest(session_id=session_id):
+                    result = self._resolve(root, session_id)
+                    self.assertEqual((result["status"], result["reason"]), ("refused", reason))
+                    self.assertEqual(path.read_bytes(), before)
+            result = self._resolve(root, "s1", resolve="all_done")
+            self.assertEqual((result["status"], result["reason"]), ("refused", "unsupported_resolve"))
+            self.assertEqual(path.read_bytes(), before)
+
+    def test_the_brief_offers_the_resolve_and_yields_the_report_to_a_user_format(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            text = render_consolidation_brief(self._standing_brief(root), hermes_home=root / ".hermes")
+            self.assertIn("<do>If nothing needs changing, close this with omh_memory action=consolidation resolve=nothing_needed.</do>", text)
+            self.assertIn("skip that line when the user set the reply's format or length.</do>", text)
+            self.assertNotIn("or that nothing needed changing", text)
+            self.assertEqual(OMH_MEMORY_SCHEMA["parameters"]["properties"]["resolve"]["enum"], ["nothing_needed"])
+
+
 class NoticeLocaleCoverageTests(unittest.TestCase):
     """The notice speaks every locale the copy system supports, gated."""
 

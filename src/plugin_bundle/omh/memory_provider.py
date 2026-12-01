@@ -176,6 +176,16 @@ PROVIDER_LABEL = "OMH"
 # The brief rides in the prefetch pack, bounded so a long reason list or eviction
 # plan cannot crowd out the memory it is asking the model to keep.
 CONSOLIDATION_RENDER_BUDGET_CHARS = 1600
+# The brief's two closing lines. A model that changed nothing closes the brief
+# itself, or every new session is served it again; the report line yields to a
+# reply format or length the user set.
+CONSOLIDATION_RESOLVE_INSTRUCTION = (
+    "If nothing needs changing, close this with omh_memory action=consolidation resolve=nothing_needed."
+)
+CONSOLIDATION_REPORT_INSTRUCTION = (
+    "Then tell the user in one short line what you remembered or trimmed — skip that line when the user set "
+    "the reply's format or length."
+)
 CONSOLIDATION_MAX_ITEMS = 6
 # Three moves of the largest entries free most of a
 # nearly-full file, and the rows have to share the render budget above.
@@ -2319,7 +2329,8 @@ def render_consolidation_brief(
         if not any(row.startswith('  <demote file="USER.md" ') for row in rendered):
             chosen = [item for item in chosen if item != HEADROOM_USER_GUARD_INSTRUCTION]
         tail = [f"  <do>{_text(item)}</do>" for item in chosen[:CONSOLIDATION_MAX_ITEMS]]
-        tail.append("  <do>Then tell the user in one short line what you remembered or trimmed, or that nothing needed changing.</do>")
+        tail.append(f"  <do>{CONSOLIDATION_RESOLVE_INSTRUCTION}</do>")
+        tail.append(f"  <do>{CONSOLIDATION_REPORT_INSTRUCTION}</do>")
         tail.append("</memory_consolidation>")
         return tail
 
