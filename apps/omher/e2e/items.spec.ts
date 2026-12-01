@@ -36,12 +36,14 @@ async function shot(page: Page, name: string) {
   await page.screenshot({ path: join(SHOTS, name), animations: "disabled" });
 }
 
-async function openItems(page: Page) {
+// `shown`: the view the page settles on. An old Hermes swaps `items` for `items-old` as soon as the bridge refuses,
+// so `items` may never be seen there; waiting on it made that test fail by timing.
+async function openItems(page: Page, shown = "items") {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.getByTestId("tasks-open").click();
   await page.getByTestId("tasks-scope-items").click();
-  await expect(page.getByTestId("items")).toBeVisible();
+  await expect(page.getByTestId(shown)).toBeVisible();
 }
 
 test.beforeEach(async ({ page }) => {
@@ -116,11 +118,11 @@ test("Unblock on a blocked item sends one kanban.unblock and the item moves out 
 
 test("Hermes older than 0.21.4: the view says so and lists nothing", async ({ page }) => {
   await mock("mock.kanban", { hermes: "0.21.3" });
-  await openItems(page);
+  await openItems(page, "items-old");
   await expect(page.getByTestId("items-old")).toContainText("Hermes 0.21.4");
   await expect(page.getByTestId("items-list")).toHaveCount(0);
   // the one list the page asked was refused by the bridge before Hermes ran; nothing else is asked
-  expect((await kanbanCalls()).map((c) => c.op)).toEqual(["kanban.list"]);
+  await expect.poll(async () => (await kanbanCalls()).map((c) => c.op)).toEqual(["kanban.list"]);
 });
 
 test("a running item says it waits on a spent subscription, from the bot's accounts.pool read (rule 73)", async ({ page }) => {
