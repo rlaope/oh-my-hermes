@@ -47,7 +47,7 @@ from omh.plugin_bundle.omh.orchestration_say import (  # noqa: E402
 )
 from omh.plugin_bundle.omh.todo_reconciliation import DONE_UNVERIFIED, EVIDENCE_REASONS  # noqa: E402
 from omh.plugin_bundle.omh.tools import builtin_tool_schemas  # noqa: E402
-from omh.plugin_bundle.omh.tools.agent_board_tool import omh_agent_board_handler  # noqa: E402
+from omh.plugin_bundle.omh.tools.agent_board_tool import DONE_MEANS_SAY, omh_agent_board_handler  # noqa: E402
 from omh.plugin_bundle.omh.tools.delegate_route_tool import omh_delegate_route_handler  # noqa: E402
 from omh.plugin_bundle.omh.tools.loop_tool import omh_loop_handler  # noqa: E402
 from omh.plugin_bundle.omh.tools.todo_tool import omh_todo_handler  # noqa: E402
@@ -572,13 +572,16 @@ class BoardHandlerTests(unittest.TestCase):
     def test_a_prepared_role_create_speaks_and_a_plain_create_does_not(self) -> None:
         from five_issue_cases.kanban import request
 
-        base = {"title": "lane-task", "assignee": "worker-profile"}
+        base = {"title": "lane-task", "assignee": "worker-profile", "completion_contract": "local-only"}
         builder = self.call(request("create", "lane-1", dict(base, lane_role="builder")))
         self.assertEqual(builder["state"], "prepared", builder)
         self.assertEqual(builder["say"], LANE_ROLE_SAY["builder"])
         plain = self.call(request("create", "lane-2", dict(base)))
         self.assertEqual(plain["state"], "prepared")
         self.assertNotIn("say", plain)
+        # a create that says nothing of what done looks like is still prepared, and asks for it (test_agent_board_done_means)
+        undeclared = self.call(request("create", "lane-4", {"title": "lane-task", "assignee": "worker-profile"}))
+        self.assertEqual((undeclared["state"], undeclared["say"]), ("prepared", DONE_MEANS_SAY))
         refused = self.call(request("create", "lane-3", dict(base, lane_role="reviewer")))
         self.assertNotIn("say", refused)
         self.assertNotIn("say", self.call({"action": "status", "request_id": "lane-1"}))
@@ -586,7 +589,7 @@ class BoardHandlerTests(unittest.TestCase):
     def test_the_sentence_is_the_only_field_it_adds(self) -> None:
         from five_issue_cases.kanban import request
 
-        arguments = {"title": "t", "assignee": "p", "lane_role": "qa"}
+        arguments = {"title": "t", "assignee": "p", "lane_role": "qa", "completion_contract": "local-only"}
         with_say = self.call(request("create", "lane-8", dict(arguments)))
         with mock.patch("omh.plugin_bundle.omh.tools.agent_board_tool.board_say", return_value=None):
             without = self.call(request("create", "lane-9", dict(arguments)))

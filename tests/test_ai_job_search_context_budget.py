@@ -611,7 +611,9 @@ class AiJobSearchContextBudgetTests(unittest.TestCase):
         # 47bcd46d...a50a. Re-derived from the producer.
         # The dag-ulw fast path adds one opening step (fast=true, batch settles) to dag-ulw's body; dropping only
         # that step reproduces 776c5e14...5fe5. Re-derived from the producer.
-        self.assertEqual(_digest(legacy_hashes), '04d155fc33bf0d88ef30c92ed9756d22b48dc0a1374a738db258c5c50ff97362')
+        # agent-board's checklist gains the Done means / unblock-reason line; dropping only that line reproduces
+        # 04d155fc...7362. Re-derived from the producer.
+        self.assertEqual(_digest(legacy_hashes), '2fc7ddea16dcd21edbb5eb17b4ee6bc7f40df4d8369d0ea2380d036e181017f1')
         legacy = _skill_context_cost_profile('full', legacy_templates, refs)
         current = _skill_context_cost_profile('full', templates, refs)
         # Main's search guidance adds 305; repro-audit's mandatory rails 1,943.

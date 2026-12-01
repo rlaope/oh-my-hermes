@@ -1926,7 +1926,7 @@ class ReadOnlyRule(BridgeCase):
         # _hermes_run: rule 24's one `hermes -p <bot> cron create` for the briefing (test_brief_setup pins its argv);
         # _run_hermes_argv: rule 41's `hermes -p <bot> mcp install|login|remove <name>` (test_apps pins its argv) and
         # rule 44's `hermes -p default profile create <name> --no-alias` (test_bot_create pins it), each built by its own
-        # checked argv function; run_omh_read: rules 43 and 44's read-only `omh` argvs from OMH_READS (test_platforms
+        # checked argv function; run_omh_read: rules 43, 44 and 77's read-only `omh` argvs from OMH_READS (test_platforms
         # and test_bot_create pin the table); _windows_kill_tree: rule 48's one fixed System32 `taskkill.exe /T /F /PID <pid>` that
         # `_stop_run` runs on Windows (test_stop_run pins its argv); _git_capped: the argv _git built, read with an
         # output cap (rule 62's one `git status`; test_folder_git pins that _git is its only caller); run_hermes_kanban:

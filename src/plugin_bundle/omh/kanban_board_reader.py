@@ -77,6 +77,19 @@ REQUIRED_COLUMNS = frozenset(
         "workspace_path",
     }
 )
+# The columns the whole-board read (`_query_tasks(..., board=True)`, `omh hermes
+# kanban`) needs beyond REQUIRED_COLUMNS: the PR contract `kanban_create`
+# persists and the typed block reason `block_task` keeps. Hermes' schema has
+# declared both since v0.22 (`kanban_db_connect._LATER_TASK_COLUMNS`); a board
+# without them predates it.
+BOARD_COLUMNS = frozenset({"completion_contract", "block_kind"})
+# At most this many tasks in one whole-board read, newest first.
+BOARD_TASK_LIMIT = 500
+# A `task_events` payload longer than this is not read at all (a `blocked`
+# reason or a `pr_acceptance` receipt is short; a longer one is not parsed).
+_EVENT_PAYLOAD_LIMIT = 16_384
+# Link ids kept per task and direction; Hermes ids are `t_` + 8 hex.
+_LINK_LIMIT = 64
 _ROW_LIMIT = 8
 _SELECT_LIMIT = 64
 _ACTION_LIMIT = 96
@@ -241,7 +254,7 @@ def _has_table(connection: sqlite3.Connection, table: str) -> bool:
     return any(connection.execute(f'PRAGMA table_info("{table}")'))
 
 
-def _query_tasks(db: Path, *, now: float) -> list[dict[str, Any]] | None:
+def _query_tasks(db: Path, *, now: float, whole_board: bool = False) -> list[dict[str, Any]] | None:
     """One bounded SELECT over the open lanes plus the lingering finished ones.
 
     Each task's latest run rides along: its ``metadata`` is where the worker
@@ -249,6 +262,13 @@ def _query_tasks(db: Path, *, now: float) -> list[dict[str, Any]] | None:
     bounds the fallback match. A board whose schema has no ``task_runs`` (an
     older install, a foreign file) still projects its lanes -- the run columns
     simply read as absent, and every row is then unlinked.
+
+    ``whole_board`` is the board view's read (``read_kanban_board``): every
+    task whatever its status, newest first, at most ``BOARD_TASK_LIMIT`` (plus
+    the one past it), with ``BOARD_COLUMNS`` and the latest run's outcome,
+    status, end and the task's run count beside the lane columns. It needs
+    ``BOARD_COLUMNS`` too; a board without them reads as ``None`` here, and
+    ``read_kanban_board`` tells that case apart first.
 
     ``None`` when the board could not be read at all (no connection, a
     ``tasks`` table without the columns above, a failed query), so a caller
@@ -261,34 +281,49 @@ def _query_tasks(db: Path, *, now: float) -> list[dict[str, Any]] | None:
     except sqlite3.Error:
         return None
     try:
-        if not REQUIRED_COLUMNS <= _tasks_columns(connection):
+        required = REQUIRED_COLUMNS | BOARD_COLUMNS if whole_board else REQUIRED_COLUMNS
+        if not required <= _tasks_columns(connection):
             return None
         # The correlated subquery is bounded by the outer LIMIT and served by
         # Hermes' own ``idx_runs_task`` index on (task_id, started_at).
         has_runs = _has_table(connection, "task_runs")
         run_columns = "runs.metadata, runs.started_at" if has_runs else "NULL, NULL"
+        if whole_board:
+            run_columns += (
+                ", runs.outcome, runs.status, runs.ended_at, "
+                "(SELECT COUNT(*) FROM task_runs WHERE task_id = t.id)"
+            ) if has_runs else ", NULL, NULL, NULL, 0"
         run_join = (
             " LEFT JOIN task_runs runs ON runs.id = ("
             "SELECT id FROM task_runs WHERE task_id = t.id "
             "ORDER BY COALESCE(started_at, 0) DESC, id DESC LIMIT 1)"
         ) if has_runs else ""
-        open_marks = ",".join("?" for _ in OPEN_STATUSES)
-        finished_marks = ",".join("?" for _ in FINISHED_STATUSES)
-        cursor = connection.execute(
+        board_columns = "t.completion_contract, t.block_kind, " if whole_board else ""
+        select = (
             "SELECT t.id, t.title, t.assignee, t.status, t.created_at, t.started_at, "
             "t.completed_at, t.claim_lock, t.worker_pid, t.last_failure_error, "
             "t.last_heartbeat_at, t.skills, t.model_override, t.provider_override, "
-            "t.reasoning_effort, t.session_id, t.workspace_path, "
+            f"t.reasoning_effort, t.session_id, t.workspace_path, {board_columns}"
             f"COALESCE(links.parent_count, 0), {run_columns} "
             "FROM tasks t LEFT JOIN ("
             "SELECT child_id, COUNT(*) AS parent_count FROM task_links GROUP BY child_id"
             ") links ON links.child_id = t.id" + run_join + " "
-            f"WHERE t.status IN ({open_marks}) "
-            f"OR (t.status IN ({finished_marks}) AND t.completed_at >= ?) "
-            "ORDER BY CASE WHEN t.status = 'running' THEN 0 ELSE 1 END, t.created_at ASC "
-            "LIMIT ?",
-            (*OPEN_STATUSES, *FINISHED_STATUSES, now - COMPLETED_LINGER_SECONDS, _SELECT_LIMIT + 1),
         )
+        if whole_board:
+            cursor = connection.execute(
+                select + "ORDER BY t.created_at DESC, t.id DESC LIMIT ?", (BOARD_TASK_LIMIT + 1,)
+            )
+        else:
+            open_marks = ",".join("?" for _ in OPEN_STATUSES)
+            finished_marks = ",".join("?" for _ in FINISHED_STATUSES)
+            cursor = connection.execute(
+                select
+                + f"WHERE t.status IN ({open_marks}) "
+                f"OR (t.status IN ({finished_marks}) AND t.completed_at >= ?) "
+                "ORDER BY CASE WHEN t.status = 'running' THEN 0 ELSE 1 END, t.created_at ASC "
+                "LIMIT ?",
+                (*OPEN_STATUSES, *FINISHED_STATUSES, now - COMPLETED_LINGER_SECONDS, _SELECT_LIMIT + 1),
+            )
         rows = cursor.fetchall()
     except sqlite3.Error:
         # A schema Hermes has since changed, a lock the dispatcher holds: the
@@ -303,9 +338,189 @@ def _query_tasks(db: Path, *, now: float) -> list[dict[str, Any]] | None:
         "id", "title", "assignee", "status", "created_at", "started_at", "completed_at",
         "claim_lock", "worker_pid", "last_failure_error", "last_heartbeat_at", "skills",
         "model_override", "provider_override", "reasoning_effort", "session_id",
-        "workspace_path", "parent_count", "run_metadata", "run_started_at",
+        "workspace_path",
+        *(("completion_contract", "block_kind") if whole_board else ()),
+        "parent_count", "run_metadata", "run_started_at",
+        *(("run_outcome", "run_status", "run_ended_at", "run_count") if whole_board else ()),
     )
     return [dict(zip(keys, row, strict=True)) for row in rows]
+
+
+def _event_payload(value: Any) -> dict[str, Any]:
+    """A ``task_events.payload`` as a dict, or ``{}`` (absent, too long, not JSON, not an object)."""
+    if not isinstance(value, str) or not value or len(value) > _EVENT_PAYLOAD_LIMIT:
+        return {}
+    try:
+        parsed = json.loads(value)
+    except ValueError:
+        return {}
+    return parsed if isinstance(parsed, dict) else {}
+
+
+def _query_board_relations(db: Path, task_ids: list[str]) -> dict[str, dict[str, Any]] | None:
+    """For each of ``task_ids``: its parent and child ids (``task_links``) and the
+    payload of its latest ``blocked`` / ``block_loop_detected`` event and of its
+    latest ``pr_acceptance`` event (``task_events``), read-only and bounded.
+
+    ``block_task`` appends ``blocked`` with ``{reason, kind, ...}`` and the loop
+    breaker ``block_loop_detected`` with the same keys; ``record_acceptance``
+    appends ``pr_acceptance`` with the exact-head receipt (``ok``,
+    ``classification``, ``pr_url``, ``head_sha``) when a PR task completes. A
+    board without ``task_events`` answers with links only. ``None`` when the
+    board could not be read at all.
+    """
+    relations: dict[str, dict[str, Any]] = {
+        identity: {"parents": [], "children": [], "blocked_event": {}, "acceptance_event": {}}
+        for identity in task_ids
+    }
+    if not task_ids:
+        return relations
+    try:
+        connection = connect_readonly(db, timeout=0.25)
+    except sqlite3.Error:
+        return None
+    try:
+        # Hermes' ids are bounded and the list is at most BOARD_TASK_LIMIT long;
+        # the ids go in as bound parameters, a temp table would be a write.
+        marks = ",".join("?" for _ in task_ids)
+        for parent, child in connection.execute(
+            f"SELECT parent_id, child_id FROM task_links WHERE parent_id IN ({marks}) "
+            f"OR child_id IN ({marks}) ORDER BY parent_id, child_id",
+            (*task_ids, *task_ids),
+        ):
+            if child in relations and len(relations[child]["parents"]) < _LINK_LIMIT:
+                relations[child]["parents"].append(_text(parent, limit=40))
+            if parent in relations and len(relations[parent]["children"]) < _LINK_LIMIT:
+                relations[parent]["children"].append(_text(child, limit=40))
+        if _has_table(connection, "task_events"):
+            # Served by Hermes' ``idx_events_task`` on (task_id, created_at);
+            # the newest event of each kind per task wins.
+            for task_id, kind, payload in connection.execute(
+                "SELECT e.task_id, e.kind, e.payload FROM task_events e JOIN ("
+                "SELECT task_id, kind, MAX(id) AS id FROM task_events "
+                f"WHERE task_id IN ({marks}) AND kind IN ('blocked', 'block_loop_detected', 'pr_acceptance') "
+                "GROUP BY task_id, CASE WHEN kind = 'pr_acceptance' THEN 1 ELSE 0 END"
+                ") latest ON latest.id = e.id",
+                tuple(task_ids),
+            ):
+                key = "acceptance_event" if kind == "pr_acceptance" else "blocked_event"
+                if task_id in relations:
+                    # `event` is the event's own kind; the payload's `kind` is the typed block kind.
+                    relations[task_id][key] = {**_event_payload(payload), "event": _text(kind, limit=40)}
+    except sqlite3.Error:
+        return None
+    finally:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+    return relations
+
+
+def board_slugs(hermes_home: str | Path, *, limit: int = 64) -> list[str]:
+    """``default`` and every named board Hermes would accept (``_existing_slug``), sorted, at most ``limit``."""
+    root = _board_root(hermes_home)
+    found = {DEFAULT_BOARD}
+    boards = root / "kanban" / "boards"
+    if boards.is_dir() and not boards.is_symlink():
+        try:
+            names = sorted(entry.name for entry in boards.iterdir())
+        except OSError:
+            names = []
+        found.update(slug for slug in (_existing_slug(root, name) for name in names[: limit * 4]) if slug)
+    return sorted(found, key=lambda slug: (slug != DEFAULT_BOARD, slug))[: max(1, limit)]
+
+
+def board_schema_state(db: Path) -> str:
+    """``ok`` when the board's ``tasks`` table has every column the whole-board
+    read needs, ``old`` when it has the lane columns but not ``BOARD_COLUMNS``
+    (a board older than the PR contract and typed blocks), else ``unreadable``."""
+    try:
+        connection = connect_readonly(db, timeout=0.25)
+    except sqlite3.Error:
+        return "unreadable"
+    try:
+        columns = _tasks_columns(connection)
+    except sqlite3.Error:
+        return "unreadable"
+    finally:
+        try:
+            connection.close()
+        except sqlite3.Error:
+            pass
+    if not REQUIRED_COLUMNS <= columns:
+        return "unreadable"
+    return "ok" if BOARD_COLUMNS <= columns else "old"
+
+
+def read_kanban_board(
+    hermes_home: str | Path,
+    *,
+    now: float | None = None,
+    board: str = "",
+) -> dict[str, Any]:
+    """Every task on one board, for a whole-board view (``omh hermes kanban``).
+
+    The lane reader's own pieces over the whole board: ``kanban_db_path`` and
+    ``current_board`` pick the file, ``_query_tasks(whole_board=True)`` reads
+    the rows (newest first, at most ``BOARD_TASK_LIMIT``),
+    ``_query_board_relations`` their links and latest block and acceptance
+    events, ``_lane_state`` and ``_dispatcher_presence`` the verdicts and
+    ``_task_worker_usage`` the worker's own session figures, each opened
+    read-only. Raw rows: the caller bounds and words them.
+
+    ``read_status``: ``refused`` (a slug Hermes would refuse, or a link),
+    ``absent`` (no such board or no file), ``old_schema`` (no
+    ``BOARD_COLUMNS``), ``unreadable``, else ``read``. ``selection_capped``
+    when the board held more than ``BOARD_TASK_LIMIT`` tasks.
+    """
+    current = float(now) if now is not None else time.time()
+    board_name = board.strip().lower() or current_board(hermes_home)
+    payload: dict[str, Any] = {
+        "board": board_name,
+        "read_status": "read",
+        "tasks": [],
+        "dispatcher_presence": "unknown",
+        "selection_capped": False,
+    }
+    db = kanban_db_path(hermes_home, board_name)
+    if db is None:
+        payload["read_status"] = "refused"
+        return payload
+    if not _board_exists(_board_root(hermes_home), board_name) or not db.is_file():
+        payload["read_status"] = "absent"
+        return payload
+    schema = board_schema_state(db)
+    if schema != "ok":
+        payload["read_status"] = "old_schema" if schema == "old" else "unreadable"
+        return payload
+    tasks = _query_tasks(db, now=current, whole_board=True)
+    if tasks is None:
+        payload["read_status"] = "unreadable"
+        return payload
+    payload["selection_capped"] = len(tasks) > BOARD_TASK_LIMIT
+    tasks = tasks[:BOARD_TASK_LIMIT]
+    relations = _query_board_relations(db, [str(task["id"]) for task in tasks])
+    if relations is None:
+        payload["read_status"] = "unreadable"
+        return payload
+    open_tasks = [task for task in tasks if _text(task["status"], limit=20) in OPEN_STATUSES]
+    payload["dispatcher_presence"] = _dispatcher_presence(open_tasks, now=current)
+    root = hermes_root(hermes_home)
+    connections: dict[Path, sqlite3.Connection | None] = {}
+    try:
+        for task in tasks:
+            task["lane_state"] = _lane_state(task, now=current)
+            task.update(relations.get(str(task["id"]), {}))
+            # A task that never ran has no worker session to look for.
+            task["usage"] = (
+                _task_worker_usage(task, root=root, connections=connections)
+                if int(task.get("run_count") or 0) > 0 else None
+            )
+    finally:
+        _close_connections(connections)
+    payload["tasks"] = tasks
+    return payload
 
 
 def _worker_state_db(root: Path, assignee: str) -> Path | None:

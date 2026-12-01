@@ -49,3 +49,5 @@ Artifact expectations:
 
 - agent-board/v1 metadata-only runtime or wrapper card when recorded
 - agent_board_state/v1 bounded board snapshot under the OMH home: request digests, receipts, and task references only; never raw bodies, comments, attachments, or host identity
+- Done means on every durable create: Hermes' own `completion_contract` (`OWNER/REPO` for PR work, which Hermes checks against the PR's required CI at completion; an exact PR URL for existing work; `local-only` for work with no PR) or a `Done means:` line in the body that someone else can check (a command that passes, a file that exists, a page that renders); a create with neither is still prepared and its `say` asks for one
+- Unblock reason on every block: the `reason` names what will unblock the task and who or what owns it (`CI on #N`, `usage limit resets 18:00`, `owner answer: which API key name`), with the matching `kind` (`dependency`, `needs_input`, `capability`, `transient`); `omh hermes kanban` shows that reason and where it came from, and a done task reads `reported done` until Hermes' own PR acceptance receipt says success

@@ -31,8 +31,8 @@ const APPLY = { name: "omh-bot-template", description: "Apply one OMH bot templa
 async function openNewBot(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  // the + opens New first (plan B1)
   await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-new-open").click();
   await expect(page.getByTestId("addbot-new")).toBeVisible();
 }
 
@@ -44,7 +44,9 @@ test("the gallery lists OMH's templates beside No template, and the name follows
   await openNewBot(page);
   await expect(page.getByTestId("addbot-template-none")).toHaveAttribute("aria-checked", "true");
   await expect(page.getByTestId("addbot-template-pr-review")).toContainText("PR reviewer");
-  await expect(page.getByTestId("addbot-template-inbox-triage")).toContainText("Schedules, each created paused: 2");
+  await page.getByTestId("addbot-template-inbox-triage").click();
+  await expect(page.getByTestId("addbot-template-sub")).toContainText("Schedules, each created paused: 2");
+  await page.getByTestId("addbot-template-none").click();
   const name = page.getByTestId("addbot-name");
   const create = page.getByTestId("addbot-create");
   await expect(create).toBeDisabled();
@@ -57,7 +59,9 @@ test("the gallery lists OMH's templates beside No template, and the name follows
   await expect(create).toBeDisabled();
   await name.fill("omh-tui");
   await expect(page.getByTestId("addbot-name-error")).toContainText("omh-tui is oh-my-hermes' own TUI profile");
-  await expect(page.getByTestId("addbot-mirror")).toContainText("copies the main profile's API keys and model and shares its logins");
+  await expect(page.getByTestId("addbot-mirror")).toContainText("copies the main bot's API keys and model");
+  // the New bot dialog's help names no logins (the Logins row is gone, rule 44)
+  await expect(page.getByTestId("addbot-mirror")).not.toContainText(/login/i);
   await name.fill("  PR-Bot ");
   await expect(page.getByTestId("addbot-name-error")).toHaveCount(0);
   await expect(create).toBeEnabled();
@@ -138,7 +142,8 @@ test("without oh-my-hermes, or one that gives no templates, the gallery says so 
   await expect(page.getByTestId("addbot-omh-missing")).toContainText("oh-my-hermes is not on this computer");
   await expect(page.getByTestId("addbot-gallery").getByRole("radio")).toHaveCount(1);
   await mock("mock.templates", { omh: "unavailable" });
-  await page.getByTestId("addbot-new").getByRole("button", { name: "Back" }).click();
+  // New reads the templates each time it opens
+  await page.getByTestId("addbot-tab-here").click();
   await page.getByTestId("addbot-new-open").click();
   await expect(page.getByTestId("addbot-omh-unavailable")).toContainText("oh-my-hermes gave no bot templates");
   await page.getByTestId("addbot-name").fill("plain");

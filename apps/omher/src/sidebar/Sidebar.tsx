@@ -66,6 +66,12 @@ export function Sidebar() {
   const [sessionMenu, setSessionMenu] = useState<{ x: number; y: number; focus: HTMLElement } | null>(null);
   const closeSessionMenu = useCallback(() => setSessionMenu(null), []);
   const [adding, setAdding] = useState(false);
+  // ⌘⇧N / Ctrl+Shift+N (shortcuts.ts) opens the + on New bot, as a click does
+  useEffect(() => {
+    const open = () => setAdding(true);
+    window.addEventListener("omher:new-bot", open);
+    return () => window.removeEventListener("omher:new-bot", open);
+  }, []);
   const [ssh, setSsh] = useState(false);
   // the bots whose threads all show ("Show N more" pressed): the rest of a bot's threads are out of view, so their
   // unread answers count on its row
