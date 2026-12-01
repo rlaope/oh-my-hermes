@@ -2972,4 +2972,9 @@ export const en = {
   "items.poolBackAt": "waiting on usage limit · back at {at}",
   "items.poolLeft": "waiting on usage limit · {left} left",
   "items.poolReady": "waiting on usage limit · ready again",
+  "tmedia.openExt": "Open in app",
+  "tmedia.close": "Close",
+  "tmedia.expand": "View larger",
+  "tmedia.hoverHint": "{key}+click to view here",
+  "tmedia.failed": "Could not load media",
 };

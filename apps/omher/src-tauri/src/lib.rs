@@ -14,6 +14,7 @@ mod disk;
 mod dsh_chat;
 mod fg;
 mod file_links;
+mod term_media;
 mod folder_open;
 mod forward;
 mod gh_dash;
@@ -1231,6 +1232,17 @@ async fn term_path_open(shell: State<'_, Shell>, id: u32, path: String, cwd: Opt
     tauri::async_runtime::spawn_blocking(move || file_links::open_link(&sessions, id, &path, cwd.as_deref())).await.map_err(|e| e.to_string())?
 }
 
+/// Read an allow-listed local media file (image, animated GIF, or video) referenced in terminal session `id`, after
+/// repeating the local-only foreground and trusted-folder checks, bounded size cap, and magic-header verification.
+#[tauri::command]
+async fn term_media_read(shell: State<'_, Shell>, id: u32, path: String, cwd: Option<String>) -> Result<tauri::ipc::Response, String> {
+    let sessions = shell.sessions.clone();
+    let bytes = tauri::async_runtime::spawn_blocking(move || term_media::read_for_terminal(&sessions, id, &path, cwd.as_deref()))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(tauri::ipc::Response::new(bytes))
+}
+
 /// The conversation the Claude Code in the foreground of TERMINALS Shell session `id` runs, for the row to continue it
 /// after a restart (rule 11): only the id, checked as a UUID, from Claude Code's own record of that running process
 /// (`<claude home>/sessions/<pid>.json`, `fg::claude_session_id`). The page sends only the session id.
@@ -1656,6 +1668,7 @@ pub fn run() {
             session_shell_in_front,
             term_path_probe,
             term_path_open,
+            term_media_read,
             host_name,
             asks_badge,
             peers_list,

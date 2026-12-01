@@ -2968,4 +2968,9 @@ export const ko: Record<Key, string> = {
   "items.poolBackAt": "사용 한도 대기 · {at}부터 다시 사용",
   "items.poolLeft": "사용 한도 대기 · {left} 남음",
   "items.poolReady": "사용 한도 대기 · 다시 사용 가능",
+  "tmedia.openExt": "기본 앱으로 열기",
+  "tmedia.close": "닫기",
+  "tmedia.expand": "크게 보기",
+  "tmedia.hoverHint": "{key}+클릭: 여기서 보기",
+  "tmedia.failed": "미디어를 불러오지 못했어요",
 };
