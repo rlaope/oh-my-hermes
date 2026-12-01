@@ -1826,9 +1826,9 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # 2026-11-18), paid tier, no prompt-size tier: Gemini 3.8 Flash and 3.6
     # Flash 0.75/3.75, cached input 0.075 (the default tenth). Both are an
     # introductory price through 2026-12-31; from 2027-01-01 they are
-    # 1.50/7.50 (cache 0.15), and a scheduled job re-reads the page that day
-    # and moves both rows. 3.8 Flash went GA 2026-09-02 and 3.6 Flash
-    # 2026-07-21; both take 1,048,576 input and 65,536 output tokens. Thinking levels: 3.8 Flash `low`/`medium`/
+    # 1.50/7.50 (cache 0.15); APPROX_PRICE_STEPS applies that card to runs
+    # that start on or after 2027-01-01T00:00:00Z. 3.8 Flash went GA
+    # 2026-09-02 and 3.6 Flash 2026-07-21; both take 1,048,576 input and 65,536 output tokens. Thinking levels: 3.8 Flash `low`/`medium`/
     # `high` (default `medium`, `minimal` errors), 3.6 Flash `minimal` to
     # `high` (default `medium`). Gemini 3.7 Flash and 3.5 Flash were
     # deprecated on 2026-10-08 and route to 3.8 Flash and 3.6 Flash; neither
@@ -2078,6 +2078,30 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
 _DEFAULT_CACHE_READ_RATIO = 0.1
 
 
+# Dated list-price steps a vendor has already published. Each row is
+# (effective UTC epoch seconds, (input, output) per MTok); a run that started
+# at or after the instant is priced at the step, an earlier one keeps the
+# APPROX_PRICE_PER_MTOK row, so the switch needs no edit on the day and a
+# finished run keeps the price it ran at. Cache ratios are unchanged by a
+# step (each vendor below doubles cached input with the token price).
+APPROX_PRICE_STEPS: dict[str, tuple[tuple[float, tuple[float, float]], ...]] = {
+    # Google list price (aistudio.google.com/docs/pricing, read
+    # 2026-12-01): Gemini 3.8 Flash and 3.6 Flash 0.75/3.75 through
+    # 2026-12-31, 1.50/7.50 (cache 0.15) starting 2027-01-01.
+    "gemini-3.8-flash": ((1798761600.0, (1.50, 7.50)),),  # 2027-01-01T00:00:00Z
+    "gemini-3.6-flash": ((1798761600.0, (1.50, 7.50)),),  # 2027-01-01T00:00:00Z
+}
+
+
+def _stepped_price(price_key: str, prices: tuple[float, float], at: float | None) -> tuple[float, float]:
+    """The (input, output) list price in force at `at` (now when None)."""
+    when = time.time() if at is None else at
+    for effective, stepped in sorted(APPROX_PRICE_STEPS.get(price_key, ()), reverse=True):
+        if when >= effective:
+            return stepped
+    return prices
+
+
 # Token prices differ per user and drift over time: a gateway applies its own
 # markup, an enterprise contract is not the list price, a free tier bills
 # nothing, and vendors reprice. The shipped table below is a ballpark, so the
@@ -2170,6 +2194,7 @@ def _approximate_cost_usd(
     output_tokens: float,
     cache_read_tokens: float,
     overrides: Mapping[str, tuple[float, float, float | None]] | None = None,
+    at: float | None = None,
 ) -> float | None:
     if (input_tokens + output_tokens) <= 0:
         return None
@@ -2204,7 +2229,7 @@ def _approximate_cost_usd(
     prices = APPROX_PRICE_PER_MTOK.get(price_key)
     if not prices:
         return None
-    input_price, output_price = prices
+    input_price, output_price = _stepped_price(price_key, prices, at)
     cache_ratio = APPROX_CACHE_READ_RATIO.get(
         canonical_key,
         APPROX_CACHE_READ_RATIO.get(base_key, _DEFAULT_CACHE_READ_RATIO),
@@ -3399,7 +3424,8 @@ def read_hermes_native_subagents(
         cost_override = bool(_model_price_override_key(priced_model, price_overrides))
         if not cost and not informative_cost_rows:
             approx = _approximate_cost_usd(
-                priced_model, input_tokens, output_tokens, cache_read, price_overrides
+                priced_model, input_tokens, output_tokens, cache_read, price_overrides,
+                at=child["started_at"] or None,
             )
             if approx is not None:
                 cost = approx

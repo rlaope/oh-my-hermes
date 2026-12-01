@@ -14,6 +14,11 @@ All notable changes will be documented here.
   which Hermes asks you to grant once; `plugins.entries.omh.settings.memory_flush: off` turns it off.
   (`src/plugin_bundle/omh/memory_flush.py`, `src/plugin_bundle/omh/plugin.yaml`, `docs/MEMORY.md`)
 
+- **Gemini 3.8 Flash and 3.6 Flash cost out at $1.50 / $7.50 from 2027-01-01 on their own.** Google's pricing page
+  (re-read 2026-12-01) ends their $0.75 / $3.75 introductory card on 2026-12-31. A new dated price-step table moves a
+  run's estimate to the new card when the run started at or after 2027-01-01T00:00:00Z; earlier runs keep the price
+  they ran at, cached input doubles with the step, and a rate in your own price-override file still wins.
+
 - **coding fanout: a unit that committed correctly is no longer failed by its own test run's `__pycache__/`.** An
   external executor (Devin and others) that edited, tested and committed was reported `failed` when the test left an
   untracked `__pycache__/` in a repo that does not ignore it, with a reason saying no commit existed. Units now run
