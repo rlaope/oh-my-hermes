@@ -82,7 +82,8 @@ All notable changes will be documented here.
     delete a bot after it is made; assign a Slack or Discord channel to a bot; Settings › Accounts shows the
     subscriptions each bot's Hermes rotates (#3312, #3315, #3306).
   - **Needs you and tasks:** answer a bot's questions with one click from the right panel; a bot's Hermes Kanban tasks
-    show under Tasks › Items (#3306).
+    show under Tasks › Items, with an All bots switch for the whole board, dag-ulw plans as cards, and tasks blocked on
+    you in Needs you (#3306, #3322).
   - **Terminals:** the right panel opens on TERMINALS and follows the focused pane; a split's sidebar card rearranges
     the split by dragging and no longer flickers on resize; a program hears its new size once per drag; an Antigravity
     terminal keeps its conversation after `agy` updates itself; a Claude Code conversation continues on another

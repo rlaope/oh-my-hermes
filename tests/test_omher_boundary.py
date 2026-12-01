@@ -6660,6 +6660,14 @@ class KanbanBoardThroughOmh(unittest.TestCase):
         " under this rule.",
         "A bot on another computer (rule 31) is not read by this computer's `omh`, and `bots.kanban_board` is never"
         " forwarded to another computer's bridge.",
+        # what the page asks it for (All bots reads the server's board in remote-only mode; Needs you never does)
+        "The page asks it over its own bridge connection, never a socket of its own.",
+        "in remote-only mode (rule 47) it goes to the server's bridge, which reads its own board, as rule 74's items do.",
+        "Needs you never reads it at boot: only while the bridge on this computer is connected and a bot of this"
+        " computer is listed, first at the first minute's poll or when a Needs-you list opens, then at most once a"
+        " minute; it is never read for Needs you in remote-only mode.",
+        "whose block Hermes typed as waiting on the person (`needs_input` or `capability`, never `transient` or"
+        " `dependency`) or did not type at all (listed as not typed)",
     )
 
     def setUp(self) -> None:
@@ -6675,6 +6683,8 @@ class KanbanBoardThroughOmh(unittest.TestCase):
         text = _flat(DOC.read_text(encoding="utf-8"))
         for sentence in self.RULE_77:
             self.assertIn(_flat(sentence), text)
+        # All bots does read the server's board in remote-only mode: the rule never says the board is never read there
+        self.assertNotIn("connected, never in remote-only mode (rule 47), at most once a minute", text)
 
     def test_one_more_fixed_entry_run_only_by_its_op(self) -> None:
         table = ast.literal_eval(self._const("OMH_READS"))
