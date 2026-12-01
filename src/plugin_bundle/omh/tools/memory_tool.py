@@ -1350,6 +1350,8 @@ def _recall(args: dict, lens: _SessionLens) -> dict[str, object]:
             shared_surface=lens.shared_surface,
             required_scope_kinds=lens.required_scope_kinds,
             query_fallback=unqueried,
+            # An explicit recall finds every reworded copy; only packs share a slot.
+            near_duplicate_collapse=False,
         )
         scope_status = selection.scope_status
         return list(selection.pack.get("included_records", []))

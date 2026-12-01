@@ -1460,8 +1460,15 @@ back. Two eligible records whose summaries are equal after NFC, lowercasing
 and whitespace collapse — the same normalization capture uses for
 `duplicate_of` — take one slot: the pinned one, else the newest
 `approved_at`, else the smaller record id stays, and the other is excluded as
-`duplicate_record` with `duplicate_of` naming the record kept. The collapse
-runs after eligibility and before ranking, so a duplicate never spends budget.
+`duplicate_record` with `duplicate_of` naming the record kept. Reworded copies
+of one record take one slot too, by the same keep rule: two records of one
+scope, record type and subject (or none) whose character trigrams overlap at
+least 60% and whose words change no value (the same numbers and dates, no two
+English words trading places, no short swap of other words or of a negation)
+leave one in the pack, and the other is excluded as `near_duplicate_record`
+with `duplicate_of`. `omh_memory` recall keeps every copy findable. Both
+collapses run after eligibility and before ranking, so a duplicate never
+spends budget.
 
 The memory provider's prefetch pack does not inject that fallback. When
 `query_fallback` is set, the readmitted records are withheld: no summary, no

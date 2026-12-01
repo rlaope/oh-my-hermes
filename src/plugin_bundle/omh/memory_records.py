@@ -256,6 +256,7 @@ def select_prefetch_records(
     required_scope_kinds: tuple[str, ...] = ("project",),
     query_fallback: bool = True,
     session_served: Mapping[str, str] | None = None,
+    near_duplicate_collapse: bool = True,
 ) -> MemoryRecallSelection:
     """The canonical selection for a live prefetch: delivery mode, never inspection."""
     return select_memory_recall(
@@ -279,6 +280,7 @@ def select_prefetch_records(
         shared_surface=shared_surface,
         query_fallback=query_fallback,
         session_served=session_served,
+        near_duplicate_collapse=near_duplicate_collapse,
     )
 
 
