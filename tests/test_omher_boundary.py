@@ -4632,11 +4632,11 @@ class SshPeersOnlyOverTheOwnSsh(unittest.TestCase):
         self.assertIn("n.iter().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'.' | b'-'))", host)
         self.assertIn("connect(host: &str, port: Option<u16>, script: &[u8])", self.peers)
         self.assertIn("if !valid_host(host) || !valid_port(port)", self.peers.split("pub fn connect(", 1)[1].split("\n}\n", 1)[0])
-        # the Tauri commands take a host, label, port or id, never a command, argv or script
+        # the Tauri commands take a host, label, port, mode or id, never a command, argv or script
         for fn in ("peers_check", "peers_add", "peers_remove", "peers_retry", "peers_check_close"):
             sig = re.search(rf"async fn {fn}\((.*?)\) -> ", self.lib, re.S).group(1)
             params = [x.split(":", 1)[0].strip() for x in sig.split(",") if ":" in x]
-            self.assertTrue(set(params) <= {"shell", "host", "port", "label", "check", "id"}, (fn, params))
+            self.assertTrue(set(params) <= {"shell", "host", "port", "label", "check", "id", "mode"}, (fn, params))
         # the remote script's only inputs are hex and numbers made here
         script = self.peers.split("pub fn remote_script(", 1)[1].split("\n}\n", 1)[0]
         self.assertIn("sha12: &str, size: usize, remote_port: u16, token: &str", script)
@@ -8068,7 +8068,7 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         "Settings › Terminal \"Remote terminals\" (on by default) turns this off, and then the menu offers none,"
         " a saved such row comes back paused and is not started (Resume and Restart say why), and nothing else changes.",
         "with a fixed argv, its `ssh` the first `ssh` (`ssh.exe` on Windows) in an absolute folder of `PATH`, found once and"
-        " run by that absolute path for the look, the start and End session alike: `ssh -o BatchMode=yes -o ConnectTimeout=10"
+        " run by that absolute path for the look, the start, the read-only probe and End session alike: `ssh -o BatchMode=yes -o ConnectTimeout=10"
         " -o ExitOnForwardFailure=yes -o ServerAliveInterval=5 -o ServerAliveCountMax=3 -o ControlMaster=no -o"
         " ControlPath=none -o ForwardAgent=no -o ForwardX11=no -o PermitLocalCommand=no -o ClearAllForwardings=yes -o"
         " Tunnel=no -o RemoteCommand=none [-o ForkAfterAuthentication=no -o SessionType=default -o StdinNull=no] -t -x -a"
@@ -8085,8 +8085,7 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         "On that computer the tmux session is that computer's: any process of that account there, a Hermes bot on it"
         " included, can read it or type into it as tmux lets any process, and it stays after Close; that is outside what"
         " omher controls.",
-        "`PATH=\"$PATH:/usr/local/bin:/opt/homebrew/bin:/opt/local/bin:/home/linuxbrew/.linuxbrew/bin\"; command -v tmux"
-        " >/dev/null 2>&1 || exit 97; exec tmux new-session -A -s omher-<link id>`",
+        "exec tmux new-session -A -s omher-<link id>",
         "Nothing typed by anyone and nothing a bot says reaches that argv, and the program gets the terminal variables every"
         " TERMINALS row gets and no other: no account variable, no `OMHER_TERMINAL_LINK`, no `OSC7577_TOKEN`.",
         "and refuses, naming the setting in one line, when what it prints still has any `LocalForward`, `RemoteForward` or"
@@ -8096,8 +8095,7 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         "What remains the person's config's to decide is how `ssh` reaches and logs in to that host (`HostName`, `User`,"
         " `Port`, `ProxyCommand`, `ProxyJump`, `KnownHostsCommand`, `UserKnownHostsFile`, `IdentityFile`, `Include`,"
         " `Match exec` and the like,",
-        "When tmux is not on that computer, the script exits with 97 and runs nothing else: the row ends saying tmux is"
-        " needed there and is not started again",
+        "When tmux is not on that computer, opening a row prints a one-line notice and falls back to the remote login shell directly over the SSH PTY",
         "after 1, 2, 4, 8, 16, 32 and then 60 seconds",
         "and after 10 starts in a row that each ran less than 30 seconds it stops trying and offers Restart;",
         "No try starts once the row is closed, while it waits to be undone, while its End session runs, while the session"
@@ -8134,17 +8132,19 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertIn("pub const NO_TMUX: u32 = 97;", self.rs)
         self.assertIn('valid_id(id).then(|| format!("PATH=\\"$PATH:{TMUX_DIRS}\\"; command -v tmux >/dev/null 2>&1 || exit {NO_TMUX}; {then}"))',
                       self._fn(self.rs, "fn script("))
-        self.assertIn('script(id, &format!("exec tmux new-session -A -s {SESSION_PREFIX}{id}"))', self._fn(self.rs, "pub fn attach_command("))
+        self.assertIn('attach_command_with(id, None, None)', self._fn(self.rs, "pub fn attach_command("))
+        self.assertIn('exec tmux new-session -A -s {SESSION_PREFIX}{id}', self._fn(self.rs, "pub fn attach_command_with("))
         self.assertIn('script(id, &format!("tmux has-session -t {name} 2>/dev/null || exit {NO_SESSION}; exec tmux kill-session -t {name}"))',
                       self._fn(self.rs, "pub fn end_command("))
         self.assertIn("pub const NO_SESSION: u32 = 98;", self.rs)
         later = re.search(r"pub const LATER_OPTIONS: \[&str; 3\] = \[(.*?)\];", self.rs, re.S).group(1)
         self.assertEqual(re.findall(r'"([^"]+)"', later), ["ForkAfterAuthentication=no", "SessionType=default", "StdinNull=no"])
         self.assertIn("id.len() == ID_LEN && id.bytes().all(|b| b.is_ascii_lowercase() || (b'2'..=b'7').contains(&b))", self._fn(self.rs, "pub fn valid_id("))
-        start = self._fn(self.rs, "pub fn start_args(")
+        start = self._fn(self.rs, "pub fn start_args_with(")
         self.assertIn("if !valid_host(host) || !valid_port(port) {", start)
         self.assertEqual(re.findall(r'a\.push\("([^"]*)"', start), ["-t", "-x", "-a"])
         self.assertEqual(re.findall(r'a\.push\("([^"]*)"', self._fn(self.rs, "pub fn end_args(")), ["-T", "-x", "-a"])
+        self.assertEqual(re.findall(r'a\.push\("([^"]*)"', self._fn(self.rs, "pub fn probe_args(")), ["-T", "-x", "-a"])
         self.assertIn("for o in SSH_OPTIONS.iter().chain(EXTRA_OPTIONS.iter())", self._fn(self.rs, "fn options("))
         for word in ('"-L"', '"-R"', '"-D"', '"-f"', '"-N"', "fs::write", "create_dir", "reqwest"):
             self.assertNotIn(word, self.rs, word)
@@ -8155,7 +8155,7 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
                                                          "remotecommand", "sessiontype", "stdinnull", "forwardagent", "forwardx11",
                                                          "permitlocalcommand", "controlmaster"])
         self.assertIn('std::iter::once("-G".to_string()).chain(start.iter().cloned()).collect()', self._fn(self.rs, "pub fn look_args("))
-        for fn in ("pub fn prepare(", "pub fn end("):
+        for fn in ("pub fn prepare_with(", "pub fn end("):
             body = self._fn(self.rs, fn)
             self.assertLess(body.index("if !valid_id(id) {"), body.index("target(home, remote_active, on)?"))
             self.assertIn("looked(program, args,", body)
@@ -8165,23 +8165,25 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertEqual(looked.count("if let Some(why) = config_refusal(&config) {"), 2)
         self.assertLess(looked.index("if !knows_later_keys(&config) {"), looked.index("let args = with_later(&args);"))
         end = self._fn(self.rs, "pub fn end(")
-        self.assertLess(end.index("looked(program, args,"), end.index("run_end(program, &args, wait)"))
-        run = self._fn(self.rs, "fn run_end(")
+        self.assertLess(end.index("looked(program, args,"), end.index("run_ssh_once(program, &args, wait, 0)"))
+        probe_host = self._fn(self.rs, "pub fn probe_host(")
+        self.assertLess(probe_host.index("looked(program, args,"), probe_host.index("run_ssh_once(program, &args, wait, PROBE_MAX_BYTES)"))
+        run = self._fn(self.rs, "fn run_ssh_once(")
         self.assertIn("crate::session_end::may_start()?;", run)
-        self.assertIn("cmd.args(args).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::piped());", run)
+        self.assertIn(".stdin(Stdio::null())", run)
         self.assertIn("cmd.process_group(0);", run)
         self.assertEqual(self.rs.count("Command::new("), 1)
-        self.assertIn('("rterm.rs", "run_end", Site::Gated),', self.end)
+        self.assertIn('("rterm.rs", "run_ssh_once", Site::Gated),', self.end)
         self.assertIn("pub const END_WAIT: Duration = Duration::from_secs(20);", self.rs)
 
     def test_the_page_sends_only_where_the_link_id_and_a_size(self) -> None:
         sig = re.search(r"async fn rterm_start\((.*?)\) -> ", self.lib, re.S).group(1)
-        # `moved`: a row rule 70 opened for a moved conversation (its id and folder, checked again by conv_move.rs)
-        self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"shell", "on", "link", "cols", "rows", "moved", "on_data", "on_exit"})
+        # `moved`: rule 70 moved conversation; `agent` & `cwd`: optional allow-listed remote agent and validated folder
+        self.assertEqual({p.split(":")[0].strip() for p in sig.split(",") if ":" in p}, {"shell", "on", "link", "cols", "rows", "moved", "agent", "cwd", "on_data", "on_exit"})
         body = self._fn(self.lib, "async fn rterm_start(")
         # one `ssh`, found once by its absolute path, for the look and the start, and for End session (review S6)
         self.assertIn("let ssh = rterm::ssh_here()?.into_os_string();", body)
-        self.assertIn("rterm::prepare(&ssh, &home, remote_active, &on, &link, rterm::LOOK_WAIT)?", body)
+        self.assertIn("rterm::prepare_with(&ssh, &home, remote_active, &on, &link, agent.as_deref(), cwd.as_deref(), rterm::LOOK_WAIT)?", body)
         self.assertIn("std::iter::once(ssh).chain(", body)
         self.assertIn("rterm::end(rterm::ssh_here()?.as_os_str(),", self._fn(self.lib, "async fn rterm_end("))
         self.assertIn("sessions.spawn(argv, &home, None, &[], cols, rows,", body)
@@ -8196,7 +8198,9 @@ class TerminalRowOnAnotherComputer(unittest.TestCase):
         self.assertIn("  remoteTerms: true,\n", settings)
         self.assertIn("    remoteTerms: bool(o.remoteTerms, d.remoteTerms),\n", settings)
         host = read("sessions/host.ts")
-        self.assertIn('return invoke<number>("rterm_start", { on, link, cols, rows, moved: moved ?? null, onData: data, onExit: exit });', host)
+        self.assertIn('return invoke<number>("rterm_start", {', host)
+        self.assertIn("agent: launch?.agent ?? null,", host)
+        self.assertIn("cwd: launch?.cwd ?? null,", host)
         self.assertIn('return invoke<boolean>("rterm_end", { on, link });', host)
         share = read("sessions/termShare.ts")
         self.assertIn('if (isRemote(rec)) {\n        note(r.link, r.id, "refused", "ssh");\n        continue;\n      }', share)
@@ -8462,7 +8466,7 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         "and the person's own keys and pastes in that row; nothing else of this computer, except the conversation rule 70"
         " moves.",
         "a row rule 70 opens for a moved conversation has the one other script that rule states.",
-        "the row's link id and a size (`rterm_start`), and for a row rule 70 opens its conversation id and folder;",
+        "and for a row rule 70 opens its conversation id and folder;",
     )
 
     @classmethod

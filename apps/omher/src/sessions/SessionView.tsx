@@ -38,6 +38,8 @@ import { getSessions, useSessions, type ModelOption } from "./sessions";
 import { FindBar } from "./term/find-bar";
 import { FIND_EVENT, type FindRequest } from "./term/engine-find";
 import { askCloseRow, sessionAccountSuffix } from "./SessionsSection";
+import { isRemote } from "./rterm";
+import { MachineGlyph } from "./RemoteTerm";
 import { PanelToggle } from "../chat/parts/PanelButton";
 import { workingSubagents } from "./SessionPlans";
 import { waitingSubs } from "../chat/activity/Subagents";
@@ -1005,11 +1007,17 @@ export function SessionView() {
           <span className="head-title" data-testid="session-title" title={name}>
             {name}
           </span>
+          {isRemote(rec) && (
+            <span className="ss-host-chip" data-testid="session-host-chip" title={rec.onLabel || rec.on}>
+              <MachineGlyph size={11} />
+              <span>{rec.onLabel || rec.on}</span>
+            </span>
+          )}
           {/* the same order as the row's second line: where, then which agent */}
-          <span className="ss-head-path" title={rec.cwd}>
-            <span data-testid="session-cwd">{tildePath(rec.cwd, ss.home)}</span>
+          <span className="ss-head-path" title={isRemote(rec) ? (rec.remoteCwd || "~") : rec.cwd}>
+            <span data-testid="session-cwd">{isRemote(rec) ? (rec.remoteCwd || "~") : tildePath(rec.cwd, ss.home)}</span>
             {" · "}
-            <span data-testid="session-agent">{label}</span>
+            <span data-testid="session-agent">{isRemote(rec) ? (rec.remoteAgent ? agentLabel(rec.remoteAgent, ss.agents) : tr("term.shell")) : label}</span>
           </span>
           <span className="ss-head-now">
             {termHead && rec.status === "running" && !rec.paused ? (

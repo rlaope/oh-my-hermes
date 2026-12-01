@@ -247,11 +247,31 @@ for (const theme of ["dark", "light"] as const) {
     await expect(fail).toContainText("Could not reach nowhere");
     await card.getByTestId("peer-host").fill("bare");
     await card.getByTestId("peer-check").click();
-    await expect(fail).toHaveAttribute("data-kind", "no_hermes");
-    await expect(fail).toContainText("Hermes is not installed on bare");
+    const sshOnly = card.getByTestId("peer-ssh-only");
+    await expect(sshOnly).toBeVisible();
+    await expect(sshOnly).toContainText("Hermes is not installed");
+    await expect(card.getByTestId("peer-connect")).toHaveText("Connect for terminals");
     expect((await calls()).some((c) => c.op.startsWith("peers."))).toBe(false);
   });
 }
+
+test("connecting a computer without Hermes saves it as an SSH-only terminal peer", async ({ page }) => {
+  await open(page);
+  await page.getByRole("button", { name: "Add a bot" }).click();
+  await page.getByTestId("addbot-ssh").click();
+  const card = page.getByTestId("peer-card");
+  await card.getByTestId("peer-host").fill("bare");
+  await card.getByTestId("peer-label").fill("Lab Mac");
+  await card.getByTestId("peer-check").click();
+  await expect(card.getByTestId("peer-ssh-only")).toBeVisible();
+  await card.getByTestId("peer-connect").click();
+  await expect(card).toHaveCount(0);
+  // Available in the New terminal device picker as an SSH-only machine
+  await page.getByTestId("session-new").or(page.getByTestId("session-start")).first().click();
+  await page.getByTestId("session-device-trigger").click();
+  await expect(page.getByTestId("session-device-lab-mac")).toContainText("Lab Mac");
+  await expect(page.getByTestId("session-device-lab-mac")).toContainText("SSH");
+});
 
 test("a remote bot: folder chats and Restart refuse it; Settings removes the computer after asking once", async ({ page }) => {
   await open(page);

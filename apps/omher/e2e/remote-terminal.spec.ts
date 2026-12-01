@@ -63,12 +63,15 @@ async function plusMenu(page: Page) {
   await expect(page.getByTestId("session-agent-shell")).toBeVisible();
 }
 
-/** Start a row on the Mac mini from the + menu; its session id once its mock `ssh` printed. */
+/** Start a Shell row on the Mac mini from the + menu's device picker; its session id once its mock `ssh` printed. */
 async function onMini(page: Page): Promise<string> {
   await plusMenu(page);
-  const item = page.locator('[data-testid="session-remote"][data-on="mini"]');
-  await expect(item).toHaveText("On Mac mini");
-  await item.click();
+  await page.getByTestId("session-device-trigger").click();
+  const dev = page.getByTestId("session-device-mini");
+  await expect(dev).toContainText("Mac mini");
+  await dev.click();
+  await expect(page.getByTestId("session-device-trigger")).toHaveAttribute("data-device", "mini");
+  await page.getByTestId("session-agent-shell").click();
   await expect.poll(async () => (await list(page)).find((r) => r.on === "mini")?.id ?? null).not.toBeNull();
   return (await list(page)).find((r) => r.on === "mini")!.id;
 }
@@ -175,6 +178,7 @@ test("with Settings › Terminal's switch off the menu offers none, and a saved 
   expect(await rterm(page, "rterm.start")).toHaveLength(0);
   expect((await list(page)).find((r) => r.id === id)?.error).toBe("Remote terminals are off in Settings › Terminal.");
   await plusMenu(page);
+  await expect(page.getByTestId("session-device-trigger")).toHaveCount(0);
   await expect(page.getByTestId("session-remote")).toHaveCount(0);
 });
 
@@ -368,4 +372,26 @@ test("a click outside the End card closes it without pulling the keyboard back t
   await page.getByTestId("probe-modal").click();
   await expect(page.getByTestId("rterm-end-confirm")).toHaveCount(0);
   await expect(row.locator(".ss-open")).not.toBeFocused();
+});
+
+test("device picker launches a remote harness in a chosen folder, groups it by machine, and shows the host chip", async ({ page }) => {
+  await open(page);
+  await plusMenu(page);
+  await page.getByTestId("session-device-trigger").click();
+  await page.getByTestId("session-device-mini").click();
+  await page.getByTestId("session-folder").click();
+  await page.getByTestId("session-remote-cwd-input").fill("~/work");
+  await page.getByTestId("session-remote-cwd-apply").click();
+  await page.getByTestId("session-agent-claude").click();
+  await expect.poll(async () => (await list(page)).find((r) => r.on === "mini")?.id ?? null).not.toBeNull();
+  const id = (await list(page)).find((r) => r.on === "mini")!.id;
+  await expect.poll(async () => (await rterm(page, "rterm.start")).length).toBe(1);
+  const starts = await rterm(page, "rterm.start");
+  expect(starts[0]).toMatchObject({ on: "mini", agent: "claude", cwd: "~/work" });
+  const group = page.locator('[data-testid="term-remote-group"][data-on="mini"]');
+  await expect(group).toBeVisible();
+  await expect(group.getByTestId(`session-${id}`)).toHaveAttribute("data-remote", "connected");
+  await expect(page.getByTestId("session-host-chip")).toContainText("Mac mini");
+  await expect(page.getByTestId("session-cwd")).toHaveText("~/work");
+  await expect(page.getByTestId("session-agent")).toHaveText("Claude Code");
 });

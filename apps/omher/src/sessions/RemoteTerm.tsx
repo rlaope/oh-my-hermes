@@ -6,13 +6,52 @@ import { createPortal } from "react-dom";
 import { t } from "../i18n";
 import { serverLabel, useServerMode } from "../app/remote";
 import { usePeers } from "../peers/links";
+import { getPeersHost } from "../peers/host";
+import type { AttachSeed } from "../peers/AttachCard";
 import { getSessions } from "./sessions";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { TermRowMark } from "./TermRowMark";
 import { SERVER } from "./rterm";
 import type { SessionRec } from "./agents";
+import { ChevronDown, ChevronRight } from "../ui/icons";
+import { PlusIcon } from "../ui";
 
-/** Where a new row on another computer can run now: each Remote machine whose link is connected, or, in remote-only
+export const LaptopGlyph = ({ size = 12 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2.5" y="3" width="11" height="7.5" rx="1.2" />
+    <path d="M1 12.5h14" />
+  </svg>
+);
+
+export const MachineGlyph = ({ size = 12 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <rect x="2" y="2.5" width="12" height="8.5" rx="1.4" />
+    <path d="M5.5 13.5h5M8 11v2.5" />
+  </svg>
+);
+
+const CheckGlyph = () => (
+  <svg width="11" height="11" viewBox="0 0 12 12" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M2.2 6.3 4.8 8.9 9.8 3.3" />
+  </svg>
+);
+
+const BoltGlyph = () => (
+  <svg width="11" height="11" viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <path d="M7.8 1.5 3 8h4l-.8 4.5L11 6H7l.8-4.5Z" />
+  </svg>
+);
+
+export interface RemoteDevice {
+  on: string;
+  label: string;
+  host?: string;
+  mode: "hermes" | "ssh" | "server";
+  state: "connected" | "ready" | "connecting" | "reconnecting" | "failed";
+  ready: boolean;
+}
+
+/** Where a new row on another computer can run now: each connected or SSH-ready Remote machine, or, in remote-only
  *  mode, the server; none while Settings › Terminal's switch is off. */
 export function useRemotePlaces(): { on: string; label: string }[] {
   const peers = usePeers();
@@ -20,10 +59,191 @@ export function useRemotePlaces(): { on: string; label: string }[] {
   const on = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings).remoteTerms;
   if (!on) return [];
   if (server.mode === "remote") return [{ on: SERVER, label: serverLabel(server) || SERVER }];
-  return peers.filter((p) => p.state === "connected").map((p) => ({ on: p.id, label: p.label }));
+  return peers.filter((p) => p.state === "connected" || p.state === "ready" || p.mode === "ssh").map((p) => ({ on: p.id, label: p.label }));
 }
 
-/** The + menu's "On <computer>" items (after Shell): picking one opens a terminal there. */
+/** Full list of registered remote computers for the device selector (including offline/connecting Hermes peers). */
+export function useRemoteDevices(): RemoteDevice[] {
+  const peers = usePeers();
+  const server = useServerMode();
+  const on = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings).remoteTerms;
+  if (!on) return [];
+  if (server.mode === "remote") {
+    return [{ on: SERVER, label: serverLabel(server) || SERVER, mode: "server", state: "connected", ready: true }];
+  }
+  return peers
+    .filter((p) => p.state !== "removed")
+    .map((p) => {
+      const mode = p.mode === "ssh" ? "ssh" : "hermes";
+      const state: RemoteDevice["state"] =
+        mode === "ssh"
+          ? "ready"
+          : p.state === "connected" || p.state === "connecting" || p.state === "reconnecting" || p.state === "failed"
+            ? p.state
+            : "connecting";
+      return {
+        on: p.id,
+        label: p.label,
+        host: p.host,
+        mode,
+        state,
+        ready: state === "connected" || state === "ready",
+      };
+    });
+}
+
+/** Compact device picker pill sitting next to the "New terminal" header text (`Cmd+T`). */
+export function RemoteDevicePill({
+  device,
+  devices,
+  open,
+  onToggle,
+}: {
+  device: string;
+  devices: RemoteDevice[];
+  open: boolean;
+  onToggle: () => void;
+}) {
+  const current = device === "local" ? null : devices.find((d) => d.on === device) ?? null;
+  const kind = !current ? "local" : current.mode === "ssh" ? "ssh" : "remote";
+  return (
+    <button
+      type="button"
+      className={`ss-dev-pill ${kind}${open ? " open" : ""}`}
+      aria-haspopup="listbox"
+      aria-expanded={open}
+      aria-label={t("rterm.pickDevice")}
+      title={t("rterm.pickDeviceTip")}
+      onClick={onToggle}
+      data-testid="session-device-trigger"
+      data-device={device}
+    >
+      {current ? (
+        <span className={`ss-dev-dot ${current.state}`} aria-hidden="true" />
+      ) : (
+        <LaptopGlyph size={11} />
+      )}
+      <span className="ss-dev-lbl">{current ? current.label : t("rterm.thisComputer")}</span>
+      <span className="ss-dev-chev" aria-hidden="true">
+        <ChevronDown size={9} />
+      </span>
+    </button>
+  );
+}
+
+/** Slide-down device selector inside the New terminal popover. */
+export function RemoteDeviceDrawer({
+  device,
+  devices,
+  remoteOnlyMode,
+  onPick,
+  onConnect,
+}: {
+  device: string;
+  devices: RemoteDevice[];
+  remoteOnlyMode: boolean;
+  onPick: (id: string) => void;
+  onConnect: (seed: AttachSeed) => void;
+}) {
+  const [sshHosts, setSshHosts] = useState<string[]>([]);
+  useEffect(() => {
+    if (remoteOnlyMode) return;
+    let live = true;
+    void getPeersHost()
+      .hosts()
+      .then((h) => live && setSshHosts(h))
+      .catch(() => live && setSshHosts([]));
+    return () => {
+      live = false;
+    };
+  }, [remoteOnlyMode]);
+
+  const savedHosts = new Set(devices.map((d) => (d.host ?? "").toLowerCase()));
+  const quickHosts = sshHosts.filter((h) => !savedHosts.has(h.toLowerCase())).slice(0, 4);
+
+  const stateLabel = (d: RemoteDevice) => {
+    if (d.mode === "ssh") return t("rterm.sshOnly");
+    if (d.state === "connected") return t("rterm.connected");
+    if (d.state === "connecting" || d.state === "reconnecting") return t("rterm.connecting");
+    return t("rterm.offline");
+  };
+
+  return (
+    <div className="ss-dev-drawer" role="group" aria-label={t("rterm.pickDevice")} data-testid="session-device-drawer">
+      <button
+        type="button"
+        role="menuitem"
+        className={`ss-dev-row${device === "local" ? " on" : ""}`}
+        onClick={() => onPick("local")}
+        data-testid="session-device-local"
+      >
+        <span className="ss-dev-ck">{device === "local" ? <CheckGlyph /> : null}</span>
+        <span className="ss-dev-ic">
+          <LaptopGlyph size={12} />
+        </span>
+        <span className="ss-dev-nm">{t("rterm.thisComputer")}</span>
+        <span className="ss-dev-st">{t("rterm.default")}</span>
+      </button>
+      {devices.map((d) => (
+        <button
+          key={d.on}
+          type="button"
+          role="menuitem"
+          className={`ss-dev-row${device === d.on ? " on" : ""}${!d.ready ? " dim" : ""}`}
+          title={d.host || d.label}
+          onClick={() => onPick(d.on)}
+          data-testid={`session-device-${d.on}`}
+        >
+          <span className="ss-dev-ck">{device === d.on ? <CheckGlyph /> : null}</span>
+          <span className="ss-dev-ic">
+            <MachineGlyph size={12} />
+          </span>
+          <span className="ss-dev-nm">{d.label}</span>
+          <span className="ss-dev-st">
+            <span className={`ss-dev-dot ${d.state}`} aria-hidden="true" />
+            {stateLabel(d)}
+          </span>
+        </button>
+      ))}
+      {!remoteOnlyMode && quickHosts.length > 0 && (
+        <>
+          <div className="ss-dev-subh">{t("rterm.sshConfigQuick")}</div>
+          {quickHosts.map((h) => (
+            <button
+              key={h}
+              type="button"
+              role="menuitem"
+              className="ss-dev-row quick"
+              onClick={() => onConnect({ host: h })}
+              data-testid={`session-device-quick-${h}`}
+            >
+              <span className="ss-dev-ck" />
+              <span className="ss-dev-ic bolt">
+                <BoltGlyph />
+              </span>
+              <span className="ss-dev-nm">{h}</span>
+              <span className="ss-dev-st">
+                {t("rterm.connectQuick")} <ChevronRight size={9} />
+              </span>
+            </button>
+          ))}
+        </>
+      )}
+      {!remoteOnlyMode && (
+        <div className="ss-dev-add">
+          <button type="button" role="menuitem" className="ss-dev-row add" onClick={() => onConnect({})} data-testid="session-device-add">
+            <span className="ss-dev-ck">
+              <PlusIcon size={11} />
+            </span>
+            <span className="ss-dev-nm">{t("rterm.addMachine")}</span>
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Legacy flat items kept as an empty export for compatibility; the device picker in the menu header replaces them. */
 export function RemoteTermItems({ onPick }: { onPick: () => void }) {
   const places = useRemotePlaces();
   if (!places.length) return null;

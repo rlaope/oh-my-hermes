@@ -82,8 +82,16 @@ function snapshot(): ResumeSnap {
         ...(r.mode ? { mode: r.mode } : {}),
         ...(r.effort ? { effort: r.effort } : {}),
         ...(r.shell ? { shell: r.shell } : {}),
-        // a row on another computer: where it runs (rule 68)
-        ...(r.on ? { on: r.on, ...(r.onLabel ? { onLabel: r.onLabel } : {}), ...(r.moved ? { moved: r.moved } : {}) } : {}),
+        // a row on another computer: where it runs, optional harness and remote folder (rule 68)
+        ...(r.on
+          ? {
+              on: r.on,
+              ...(r.onLabel ? { onLabel: r.onLabel } : {}),
+              ...(r.remoteAgent ? { remoteAgent: r.remoteAgent } : {}),
+              ...(r.remoteCwd ? { remoteCwd: r.remoteCwd } : {}),
+              ...(r.moved ? { moved: r.moved } : {}),
+            }
+          : {}),
         // a Shell row's foreground Claude Code, Codex or oh-my-hermes, and its conversation, come back with it (one put
         // back by the last restart keeps what it was put back with until that CLI is in front again)
         ...(isShell(r.agent) && isFgCli(r.fgAgent)

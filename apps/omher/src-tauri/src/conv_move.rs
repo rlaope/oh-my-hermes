@@ -1078,7 +1078,16 @@ HOME="$dir/home" PATH="$dir/bin:/usr/bin:/bin" exec "$login" -c "$last"
         std::fs::create_dir_all(&work).unwrap();
         let home = dir.join("omher-home");
         std::fs::create_dir_all(&home).unwrap();
-        crate::peers::write_peers(&home, &[crate::peers::Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@mini".into(), port: None }, crate::peers::Peer { id: "down".into(), label: "down".into(), host: "demo@down".into(), port: None }, crate::peers::Peer { id: "lf".into(), label: "lf".into(), host: "demo@lf".into(), port: None }, crate::peers::Peer { id: "lost".into(), label: "lost".into(), host: "demo@lost".into(), port: None }]).unwrap();
+        crate::peers::write_peers(
+            &home,
+            &[
+                crate::peers::Peer { id: "mini".into(), label: "Mac mini".into(), host: "demo@mini".into(), port: None, mode: crate::peers::PeerMode::Hermes },
+                crate::peers::Peer { id: "down".into(), label: "down".into(), host: "demo@down".into(), port: None, mode: crate::peers::PeerMode::Hermes },
+                crate::peers::Peer { id: "lf".into(), label: "lf".into(), host: "demo@lf".into(), port: None, mode: crate::peers::PeerMode::Hermes },
+                crate::peers::Peer { id: "lost".into(), label: "lost".into(), host: "demo@lost".into(), port: None, mode: crate::peers::PeerMode::Hermes },
+            ],
+        )
+        .unwrap();
         let root = dir.join("claude-here");
         let cwd = work.to_string_lossy().into_owned();
         put(&root, &crate::past_chats::claude_slug(&cwd), ID, &transcript(&cwd, "2.1.332", 50));

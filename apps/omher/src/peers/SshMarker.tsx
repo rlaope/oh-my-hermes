@@ -17,6 +17,7 @@ export const SshIcon = ({ size = 11 }: { size?: number }) => (
 /** The link's state in words: "" while connected; `short` is the marker's few words, the long one the sentence. */
 export function linkText(st: PeerStatus | undefined, short = false): string {
   if (!st || st.state === "connected") return "";
+  if (st.state === "ready") return t("rterm.sshOnlyBadge");
   if (st.state === "connecting") return t("peer.connecting");
   if (st.state === "reconnecting") return t("peer.reconnecting");
   if (st.state === "failed") return short ? t(st.kind === "auth" ? "peer.short.auth" : "peer.short.failed") : t(failKey(st.kind), { host: st.host });

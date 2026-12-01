@@ -4,13 +4,93 @@
 // the link id and a size. Because the session lives in tmux there, a dropped connection does not lose it: the page
 // starts the same argv again, after the waits below, and the row shows how that goes. These helpers are pure.
 
-import type { SessionRec } from "./agents";
+import type { AgentId, SessionRec } from "./agents";
 
 /** The agent id of such a row. Not an id the shell's allow-list or a custom agent can have (`@` is outside the agent
  *  id shape), so no other path of an agent's takes it. */
 export const RTERM = "@ssh";
 /** `on` for the server of remote-only mode. */
 export const SERVER = "server";
+
+/** Allow-listed terminal-capable agents that may be launched inside a remote terminal (mirrors `rterm::REMOTE_AGENTS`). */
+export const REMOTE_AGENT_IDS: readonly AgentId[] = [
+  "claude",
+  "codex",
+  "omo",
+  "omh",
+  "pi",
+  "omp",
+  "grok",
+  "opencode",
+  "gemini",
+  "qwen",
+  "kimi",
+  "copilot",
+  "cline",
+  "agy",
+];
+
+/** Whether `v` is an allow-listed remote terminal agent id. */
+export function isRemoteAgent(v: unknown): v is AgentId {
+  return typeof v === "string" && REMOTE_AGENT_IDS.includes(v as AgentId);
+}
+
+/** Validate a remote working directory (`~`, `~/...`, or `/...`, mirroring `rterm::valid_remote_cwd`). */
+export function validRemoteCwd(cwd: unknown): cwd is string {
+  if (typeof cwd !== "string") return false;
+  if (cwd === "~" || cwd === "/") return true;
+  if (!cwd || cwd.length > 1024 || cwd.endsWith("/")) return false;
+  if (/[\x00-\x1f\x7f\\!]/.test(cwd)) return false;
+  const rest = cwd.startsWith("~/") ? cwd.slice(2) : cwd.startsWith("/") ? cwd.slice(1) : "";
+  if (!rest) return false;
+  return rest.split("/").every((p) => p.length > 0 && p !== "." && p !== "..");
+}
+
+/** Optional remote launch parameters sent alongside `rterm_start`. */
+export interface RemoteLaunch {
+  agent?: AgentId;
+  cwd?: string;
+}
+
+/** Read-only environment probe returned by `rterm_probe` / `rterm_probe_host`. */
+export interface RemoteProbe {
+  home: string;
+  os: string;
+  arch: string;
+  has_tmux: boolean;
+  agents: string[];
+}
+
+const REMOTE_FOLDERS_KEY = "omher.remote.folders";
+const MAX_REMOTE_FOLDERS = 6;
+
+/** Recent remote folders remembered per computer id (`on`), newest first. */
+export function readRemoteFolders(on: string): string[] {
+  try {
+    const raw = localStorage.getItem(REMOTE_FOLDERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as Record<string, unknown>;
+    const list = parsed?.[on];
+    if (!Array.isArray(list)) return [];
+    return list.filter((x): x is string => validRemoteCwd(x) && x !== "~").slice(0, MAX_REMOTE_FOLDERS);
+  } catch {
+    return [];
+  }
+}
+
+/** Remember a remote working directory for computer `on` (skipping `~` which is always offered). */
+export function rememberRemoteFolder(on: string, cwd: string): void {
+  const clean = cwd.trim();
+  if (!isOn(on) || !validRemoteCwd(clean) || clean === "~") return;
+  try {
+    const raw = localStorage.getItem(REMOTE_FOLDERS_KEY);
+    const parsed = (raw ? JSON.parse(raw) : {}) as Record<string, unknown>;
+    const next = [clean, ...readRemoteFolders(on).filter((x) => x !== clean)].slice(0, MAX_REMOTE_FOLDERS);
+    localStorage.setItem(REMOTE_FOLDERS_KEY, JSON.stringify({ ...parsed, [on]: next }));
+  } catch {
+    /* ignore storage errors */
+  }
+}
 
 /** What the shell's `rterm.rs` `NO_TMUX` exit code says: tmux is not on that computer. */
 export const NO_TMUX = 97;
