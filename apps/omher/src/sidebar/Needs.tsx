@@ -20,9 +20,10 @@
 // pull request: ⌘J steps through the asks alone and the Dock count does not include it.
 // The restore question after an unclean end, left for later (app/restoreAsk.ts), is listed first, with its own tag
 // (Restore) and the number of saved terminals it holds; its item opens the question again.
-// A Kanban task blocked on the person (items/blocked.ts: status `blocked`, a bot of this computer, not waiting on CI
-// or a limit reset) is an ask too, in the same time order: the bot's face, the tag Blocked and its block reason on up to
-// two lines like an ask (the task's title when Hermes gave none; the title in the tooltip); its item opens Tasks › Items on that bot
+// A Kanban task blocked on the person (items/blocked.ts: status `blocked`, a bot of this computer, its block typed as
+// waiting on the person) is an ask too, in the same time order: the bot's face, the tag Blocked and its block reason on up to
+// two lines like an ask (the task's title when Hermes gave none, "Blocked · reason not typed" for an untyped legacy
+// block; the title in the tooltip); its item opens Tasks › Items on that bot
 // with the item page, where Unblock is. ⌘J steps
 // through it and the Dock counts it.
 import { useEffect, useRef, useState, type ReactNode } from "react";
@@ -39,7 +40,7 @@ import type { FailingThread } from "../threads/prs";
 import { useOverlapPairs } from "../sessions/editOverlap";
 import { OverlapEntry, overlapName } from "../sessions/OverlapMark";
 import { reopen, useRestoreAsk } from "../app/restoreAsk";
-import { blockedKey, useBlockedAsks, type BlockedAsk } from "../items/blocked";
+import { blockedKey, useBlockedAsks, useBoardNow, type BlockedAsk } from "../items/blocked";
 
 /** An ask as one plain line, with `code` spans set in mono instead of showing raw backticks. */
 export function AskLine({ text }: { text: string }) {
@@ -163,6 +164,8 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
   const restore = ask && !ask.open && ask.goneUntil === null ? ask : null;
   const overlaps = useOverlapPairs();
   const blocked = useBlockedAsks();
+  // the open list reads the board at once when no minute's poll has yet
+  useBoardNow(open);
   const now = useNow(asks.length + terms.length + blocked.length > 0, 5_000);
   // bot asks, terminal agents' asks and blocked Kanban tasks, oldest first
   const entries: ({ bot: Ask } | { term: TermAsk } | { kanban: BlockedAsk })[] = [
@@ -264,8 +267,9 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
           {shown.map((e) => {
             if ("kanban" in e) {
               const k = e.kanban;
-              // the question itself first: in the sidebar's width a title before it cut the reason off
-              const line = k.reason || k.title;
+              // the question itself first: in the sidebar's width a title before it cut the reason off; a legacy block
+              // Hermes kept no kind for says so, its reason in the tooltip
+              const line = k.typed ? k.reason || k.title : t("needs.untyped");
               return (
                 <button
                   key={`kanban:${k.task}`}

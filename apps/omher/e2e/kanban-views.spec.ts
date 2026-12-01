@@ -40,7 +40,10 @@ const task = (id: string, title: string, status: string, assignee: string, over:
   created_at: NOW - 3600, updated_at: NOW - 600, started_at: null, completed_at: null, runs: 0, retry_pending: false, contract: null, worker: null, ...over,
 });
 // three bots, every column, a scheduled and an archived task, a verified and a reported done, a blocked task that waits
-// on the person and one that waits on CI, and a task of a bot on another computer
+// on the person (typed needs_input) and one that waits on CI (typed transient), a legacy block Hermes kept no kind for,
+// a retry Hermes makes itself, its PR-acceptance receipt, and a task of a bot on another computer
+const ACCEPTANCE =
+  "PR acceptance pending: required checks still running on 1a2b3c4 Fix required failures, rerun infrastructure checks or wait, then retry completion. Use kanban_block if human input is needed; receipts remain on the task event log.";
 const TASKS = [
   task("t_1a2b3c01", "Sort the incoming bug reports", "triage", "friren"),
   task("t_1a2b3c02", "Draft the release notes", "todo", "kami"),
@@ -48,7 +51,10 @@ const TASKS = [
   task("t_1a2b3c04", "Write the migration guide", "ready", "friren"),
   task("t_1a2b3c05", "Build the board view", "running", "kami", { lane: "running", evidence: "running", worker: { model: "claude-opus-5-5", effort: "high", tokens: 1, turns: 1, tools: 1 } }),
   task("t_1a2b3c06", "Pick the bucket region", "blocked", "kami", { lane: "blocked", evidence: "blocked", block_reason: "Which region should the bucket be in: Seoul or Tokyo?", block_reason_source: "blocked", block_kind: "needs_input", updated_at: NOW - 900 }),
-  task("t_1a2b3c07", "Wait for CI on the docs PR", "blocked", "default", { lane: "blocked", evidence: "blocked", block_reason: "CI on #3300", block_reason_source: "blocked", block_kind: "needs_input" }),
+  task("t_1a2b3c07", "Wait for CI on the docs PR", "blocked", "default", { lane: "blocked", evidence: "blocked", block_reason: "PR #3300 checks pending", block_reason_source: "blocked", block_kind: "transient" }),
+  task("t_1a2b3c0d", "Tidy the old labels", "blocked", "friren", { lane: "blocked", evidence: "blocked", block_reason: "stuck", block_reason_source: "blocked", updated_at: NOW - 300 }),
+  task("t_1a2b3c0e", "Ship the docs PR", "blocked", "kami", { lane: "blocked", evidence: "blocked", block_reason: ACCEPTANCE, block_reason_source: "last_failure_error" }),
+  task("t_1a2b3c0f", "Retry the upload", "blocked", "kami", { lane: "blocked", evidence: "blocked", block_reason: "Which bucket?", block_reason_source: "blocked", block_kind: "needs_input", retry_pending: true }),
   task("t_1a2b3c08", "Review the copy", "review", "friren"),
   task("t_1a2b3c09", "Pin the boundary rule", "done", "kami", { lane: "done", evidence: "verified", completed_at: NOW - 300, worker: { model: "gpt-6.1-sol", effort: "medium", tokens: 1, turns: 1, tools: 1 } }),
   task("t_1a2b3c0a", "Update the changelog", "done", "default", { lane: "done", evidence: "reported done", completed_at: NOW - 200 }),
@@ -101,6 +107,13 @@ test("All bots: every column from bots.kanban_board, faces, model marks, evidenc
   await expect(page.getByTestId("kv-card-t_1a2b3c06").getByTestId("kv-wait")).toHaveText("Which region should the bucket be in: Seoul or Tokyo?");
   // each column scrolls by itself
   expect(await page.getByTestId("kv-col-done").locator(".kv-col-list").evaluate((el) => getComputedStyle(el).overflowY)).toBe("auto");
+  // the board scrolls sideways with a cue: the edge with columns beyond it fades
+  await expect(cols).toHaveAttribute("data-more", "right");
+  expect(await cols.evaluate((el) => getComputedStyle(el).maskImage)).toContain("linear-gradient");
+  await cols.evaluate((el) => el.scrollBy({ left: 10_000 }));
+  await expect(cols).toHaveAttribute("data-more", "left");
+  await cols.evaluate((el) => el.scrollTo({ left: 0 }));
+  await expect(cols).toHaveAttribute("data-more", "right");
   // one board, no switcher; a dispatcher was seen, no line about it
   await expect(page.getByTestId("kv-boards")).toHaveCount(0);
   await expect(page.getByTestId("kv-no-dispatcher")).toHaveCount(0);
@@ -115,6 +128,13 @@ test("All bots: every column from bots.kanban_board, faces, model marks, evidenc
   await expect(page.getByTestId("kv-card-t_1a2b3c06")).toHaveClass(/\bon\b/);
   // the opened card stays in view beside the item page (the board scrolls to it)
   await expect(page.getByTestId("kv-card-t_1a2b3c06")).toBeInViewport({ ratio: 0.9 });
+  // its whole column, past the board's left fade (never under it) and inside the board's right edge
+  await expect
+    .poll(async () => {
+      const [c, b] = await Promise.all([page.getByTestId("kv-col-blocked").boundingBox(), cols.boundingBox()]);
+      return !!c && !!b && c.x >= b.x + 60 && c.x + c.width <= b.x + b.width + 1;
+    })
+    .toBe(true);
   // with the item page open the columns keep their width and the board scrolls sideways (never crushed)
   const w = await page.getByTestId("kv-col-triage").evaluate((el) => el.getBoundingClientRect().width);
   expect(w).toBeGreaterThanOrEqual(195);
@@ -205,11 +225,15 @@ test("This bot: an opened plan card shows Done means from the run's criteria and
   await shot(page, "kv-plan-open-dark.png");
 });
 
-test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘J, Dock); one waiting on CI is not", async ({ page }) => {
-  await mock("mock.board", { board: BOARD, items: ITEMS });
+test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘J, Dock); a CI wait, a retry and Hermes' acceptance receipt are not", async ({ page }) => {
+  await mock("mock.board", { board: { ...BOARD, tasks: TASKS.filter((x) => x.id !== "t_1a2b3c0d") }, items: ITEMS });
   await page.emulateMedia({ colorScheme: "dark" });
+  await page.clock.install();
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  // nothing is read at boot; the first minute's poll reads the board
+  expect(await calls("bots.kanban_board")).toEqual([]);
+  await page.clock.runFor(61_000);
   const strip = page.getByTestId("needs-strip");
   await expect(strip).toBeVisible();
   await expect(page.getByTestId("needs-line")).toContainText("1 needs you");
@@ -218,14 +242,17 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
   await strip.click();
   const list = page.getByTestId("needs-list");
   const entry = list.getByTestId("needs-blocked");
-  // only kami's question: not the CI wait (default), not the bot of another computer
+  // only kami's question: not the CI wait typed transient (default), not the retry Hermes makes itself, not its
+  // PR-acceptance receipt, not the bot of another computer
   await expect(entry).toHaveCount(1);
   await expect(entry).toHaveAttribute("data-task", "t_1a2b3c06");
   await expect(entry.getByTestId("needs-tag")).toHaveText("Blocked");
   // the question first, on one line; the title is in the tooltip
   await expect(entry.locator(".needs-q")).toHaveText("Which region should the bucket be in: Seoul or Tokyo?");
   await expect(entry.locator(".needs-q")).toHaveAttribute("title", "Pick the bucket region · Which region should the bucket be in: Seoul or Tokyo?");
-  await expect(list.locator('[data-task="t_1a2b3c07"]')).toHaveCount(0);
+  for (const id of ["t_1a2b3c07", "t_1a2b3c0e", "t_1a2b3c0f"]) await expect(list.locator(`[data-task="${id}"]`)).toHaveCount(0);
+  const stripAge = (await entry.locator(".needs-age").innerText()).trim();
+  expect(stripAge).toMatch(/^\d+m$/);
   await shot(page, "kv-needs-dark.png");
 
   // click: Tasks › Items on that bot with the item page open
@@ -250,6 +277,10 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
   await expect(card).toHaveCount(1);
   await expect(card.getByTestId("needs-panel-tag")).toHaveText("Blocked");
   await expect(card.getByTestId("needs-panel-reason")).toHaveText("Which region should the bucket be in: Seoul or Tokyo?");
+  // its age, as the strip says it ("15m"), never a clock time
+  const tabAge = card.locator(".nd-time");
+  await expect(tabAge).toHaveText(/^\d+m$/);
+  expect(Math.abs(parseInt(await tabAge.innerText()) - parseInt(stripAge))).toBeLessThanOrEqual(1);
   await shot(page, "kv-needs-tab-dark.png");
   await page.emulateMedia({ colorScheme: "light" });
   await shot(page, "kv-needs-tab-light.png");
@@ -262,10 +293,33 @@ test("Needs you: a blocked task waiting on the person is listed (strip, tab, ⌘
   expect(ops.filter((o) => /kanban\.(comment|unblock)/.test(o))).toEqual([]);
 });
 
-test("Needs you: nothing from a board that is not ok, and no Blocked entry once only CI waits", async ({ page }) => {
-  await mock("mock.board", { board: { ...BOARD, state: "needs_hermes", hermes_version_ok: false } });
+test("Needs you: a legacy block with no kind is listed as not typed, in the strip and the panel's tab", async ({ page }) => {
+  await mock("mock.board", { board: { ...BOARD, tasks: TASKS.filter((x) => x.id === "t_1a2b3c0d") } });
+  await page.clock.install();
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.waitForTimeout(500);
+  expect(await calls("bots.kanban_board")).toEqual([]);
+  await page.clock.runFor(61_000);
+  await page.getByTestId("needs-strip").click();
+  const entry = page.getByTestId("needs-list").getByTestId("needs-blocked");
+  await expect(entry).toHaveAttribute("data-task", "t_1a2b3c0d");
+  await expect(entry.locator(".needs-q")).toHaveText("Blocked · reason not typed");
+  await expect(entry.locator(".needs-q")).toHaveAttribute("title", "Tidy the old labels · stuck");
+  await page.getByTestId("needs-strip").click();
+  // the panel's tab on friren says the same
+  await page.getByTestId("bot-friren").click();
+  if (!/\bpanel-open\b/.test((await page.getByTestId("window").getAttribute("class")) ?? "")) await page.getByTestId("places").click();
+  await page.getByTestId("panel-tab-needs").click();
+  await expect(page.getByTestId("needs-panel-blocked").getByTestId("needs-panel-reason")).toHaveText("Blocked · reason not typed");
+});
+
+test("Needs you: nothing from a board that is not ok", async ({ page }) => {
+  await mock("mock.board", { board: { ...BOARD, state: "needs_hermes", hermes_version_ok: false } });
+  await page.clock.install();
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.clock.runFor(61_000);
   await expect.poll(async () => (await calls("bots.kanban_board")).length).toBeGreaterThanOrEqual(1);
   await expect(page.getByTestId("needs-blocked")).toHaveCount(0);
   await expect(page.getByTestId("needs-strip")).toHaveCount(0);

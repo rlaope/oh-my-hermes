@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { KanbanBoard, KanbanBoardRead, KanbanTask } from "../lib/kanbanBoard";
 import type { AgentRunSummary, RunNode } from "../lib/runs";
 import fixture from "../lib/__fixtures__/kanban-board.json";
-import { BOARD_COLUMNS, BOARD_TTL_MS, blockedAsks, boardColumns, boardNow, boardWaitLine, columnOf, doneEvidence, readBoard, resetBoard, waitsOnTime } from "./board";
+import { BOARD_COLUMNS, BOARD_TTL_MS, blockedAsks, boardColumns, boardNow, boardWaitLine, columnOf, doneEvidence, readBoard, resetBoard, sideOf, waitsOnPerson } from "./board";
 import { planCard, planDetail, planRuns } from "./plans";
 
 const base: KanbanTask = {
@@ -62,30 +62,58 @@ describe("All bots: the board's columns", () => {
     expect(boardWaitLine(task({ status: "running" }), (b) => (b === "kami" ? "waiting on usage limit · back at 18:00" : null))).toBe("waiting on usage limit · back at 18:00");
     expect(boardWaitLine(task({ status: "todo", block_reason: "x" }), noPool)).toBeNull();
   });
+
+  it("the sideways cue names the side(s) with columns out of view", () => {
+    expect(sideOf({ scrollLeft: 0, clientWidth: 800, scrollWidth: 1400 })).toBe("right");
+    expect(sideOf({ scrollLeft: 300, clientWidth: 800, scrollWidth: 1400 })).toBe("both");
+    expect(sideOf({ scrollLeft: 600, clientWidth: 800, scrollWidth: 1400 })).toBe("left");
+    expect(sideOf({ scrollLeft: 0, clientWidth: 1400, scrollWidth: 1400 })).toBeNull();
+  });
 });
 
 describe("Needs you: blocked tasks the person can act on", () => {
   const local = new Set(["kami", "friren"]);
   it("lists a blocked task of a local bot, with its reason and age, oldest first", () => {
     const read = board([
-      task({ id: "t_2", status: "blocked", block_reason: "Which region should the bucket be in?", updated_at: 300 }),
-      task({ id: "t_1", status: "blocked", assignee: "friren", block_reason: "", updated_at: 200, title: "Pick a name" }),
+      task({ id: "t_2", status: "blocked", block_kind: "needs_input", block_reason: "Which region should the bucket be in?", updated_at: 300 }),
+      task({ id: "t_1", status: "blocked", block_kind: "capability", assignee: "friren", block_reason: "", updated_at: 200, title: "Pick a name" }),
       task({ id: "t_3", status: "running" }),
     ]);
     expect(blockedAsks(read, local, noPool)).toEqual([
-      { bot: "friren", task: "t_1", title: "Pick a name", reason: "", ts: 200 },
-      { bot: "kami", task: "t_2", title: "x", reason: "Which region should the bucket be in?", ts: 300 },
+      { bot: "friren", task: "t_1", title: "Pick a name", reason: "", typed: true, ts: 200 },
+      { bot: "kami", task: "t_2", title: "x", reason: "Which region should the bucket be in?", typed: true, ts: 300 },
     ]);
   });
 
-  it("leaves out a task waiting on CI or a limit reset, and one whose bot's subscriptions are spent", () => {
-    for (const reason of ["CI on #3300", "waiting for checks on #12", "rate limit, retry after 18:00", "usage limit resets at 09:00", "GitHub Actions run still going", "사용 한도 리셋 대기"])
-      expect(waitsOnTime(task({ block_reason: reason }), noPool), reason).toBe(true);
-    for (const reason of ["Which region?", "needs the API key from you", "pick one of the two designs", "check the copy with me first"])
-      expect(waitsOnTime(task({ block_reason: reason }), noPool), reason).toBe(false);
-    expect(waitsOnTime(task({ block_reason: "Which region?" }), (b) => (b === "kami" ? "waiting on usage limit · back at 18:00" : null))).toBe(true);
-    // the K4 fixture's blocked task waits on CI: not listed
-    expect(blockedAsks(fixture.read as KanbanBoardRead, local, noPool)).toEqual([]);
+  it("goes by Hermes' typed block_kind, never the reason's words: CI waits typed transient stay out, questions that name CI are in", () => {
+    const blocked = (block_reason: string, block_kind: string) => task({ status: "blocked", block_reason, block_kind, block_reason_source: "blocked" });
+    // the verify round's three CI waits, as Hermes types a wait that time clears
+    for (const reason of ["PR #3300 checks pending", "Waiting on GitHub checks", "waiting for the build to finish"])
+      expect(waitsOnPerson(blocked(reason, "transient"), noPool), reason).toBe(false);
+    // and its three questions for the person, whatever words they hold
+    for (const reason of ["Should I turn CI off for the docs folder?", "Which pipeline should the deploy use, staging or prod?", "owner answer: rate limit for the public API, 100 or 1000 per minute?"])
+      expect(waitsOnPerson(blocked(reason, "needs_input"), noPool), reason).toBe(true);
+    expect(waitsOnPerson(blocked("grant the deploy key", "capability"), noPool)).toBe(true);
+    // a dependency waits on another task
+    expect(waitsOnPerson(blocked("Which region?", "dependency"), noPool)).toBe(false);
+    // the K4 fixture's blocked task is typed needs_input: listed, whatever its reason says
+    expect(blockedAsks(fixture.read as KanbanBoardRead, local, noPool).map((a) => a.task)).toEqual(["t_par00002"]);
+  });
+
+  it("a legacy block with no kind is listed, untyped; a retry Hermes makes itself and a spent subscription are not", () => {
+    const legacy = task({ id: "t_l", status: "blocked", block_reason: "CI on #3300", block_reason_source: "blocked" });
+    expect(waitsOnPerson(legacy, noPool)).toBe(true);
+    expect(blockedAsks(board([legacy]), local, noPool)).toEqual([{ bot: "kami", task: "t_l", title: "x", reason: "CI on #3300", typed: false, ts: 100 }]);
+    expect(waitsOnPerson(task({ status: "blocked", block_kind: "needs_input", retry_pending: true }), noPool)).toBe(false);
+    expect(waitsOnPerson(task({ status: "blocked", retry_pending: true }), noPool)).toBe(false);
+    // Hermes' PR-acceptance receipt, as the board reader gives it for a card the failure breaker parked untyped
+    const acceptance =
+      "PR acceptance pending: required checks still running on abc123 Fix required failures, rerun infrastructure checks or wait, then retry completion. Use kanban_block if human input is needed; receipts remain on the task event log.";
+    expect(waitsOnPerson(task({ status: "blocked", block_reason: acceptance, block_reason_source: "last_failure_error" }), noPool)).toBe(false);
+    // another breaker failure line is still a legacy block to look at
+    expect(waitsOnPerson(task({ status: "blocked", block_reason: "worker crashed", block_reason_source: "last_failure_error" }), noPool)).toBe(true);
+    // the pool's wait (rule 73) still keeps a typed question out
+    expect(waitsOnPerson(task({ status: "blocked", block_kind: "needs_input" }), (b) => (b === "kami" ? "waiting on usage limit · back at 18:00" : null))).toBe(false);
   });
 
   it("never lists a bot of another computer, an unassigned task, or anything from a board that is not ok", () => {

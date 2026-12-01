@@ -2974,4 +2974,5 @@ export const ja: Record<Key, string> = {
   "kv.noDispatcher": "ボードのディスパッチャーが動いていません。Hermes ゲートウェイが起動するまでタスクは進みません。",
   "kv.unassigned": "担当なし",
   "needs.blocked": "ブロック中",
+  "needs.untyped": "ブロック中 · 理由の種類なし",
 };

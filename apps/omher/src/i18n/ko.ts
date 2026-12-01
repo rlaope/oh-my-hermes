@@ -2974,4 +2974,5 @@ export const ko: Record<Key, string> = {
   "kv.noDispatcher": "보드 디스패처가 돌고 있지 않아요. Hermes 게이트웨이가 켜지기 전까지 작업이 움직이지 않아요.",
   "kv.unassigned": "담당 없음",
   "needs.blocked": "막힘",
+  "needs.untyped": "막힘 · 이유 종류 없음",
 };

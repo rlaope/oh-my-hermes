@@ -2978,4 +2978,5 @@ export const en = {
   "kv.noDispatcher": "No board dispatcher is running, so tasks will not move until the Hermes gateway runs.",
   "kv.unassigned": "Unassigned",
   "needs.blocked": "Blocked",
+  "needs.untyped": "Blocked · reason not typed",
 };

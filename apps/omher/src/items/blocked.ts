@@ -1,8 +1,8 @@
 // Blocked Kanban tasks in Needs you (K5): a task Hermes marked `blocked`, assigned to a bot of this computer, that waits
-// on the person (not on CI or a limit reset), joins the asks wherever they show: the sidebar's strip and list, the
-// right panel's Needs you, ⌘J and the Dock count. Its entry opens Tasks › Items on that bot with the item page open,
-// where Unblock and the comment box are. Read from the one shared board read (board.ts, rule 77), never on a server
-// (remote-only mode, rule 47) and never for a bot of another computer.
+// on the person by the kind Hermes typed it with (board.ts `waitsOnPerson`), joins the asks wherever they show: the
+// sidebar's strip and list, the right panel's Needs you, ⌘J and the Dock count. Its entry opens Tasks › Items on that bot
+// with the item page open, where Unblock and the comment box are. Read from the one shared board read (board.ts, rule
+// 77), lazily (never at boot), never on a server (remote-only mode, rule 47) and never for a bot of another computer.
 import { useEffect, useMemo, useSyncExternalStore } from "react";
 import { getStore, KANBAN_ASK, setKanbanAskOpen, useStore } from "../state/store";
 import { remoteOnly, useServerMode } from "../app/remote";
@@ -32,23 +32,41 @@ export function useBlockedAsks(): BlockedAsk[] {
 /** The key a blocked task goes by in ⌘J's order and `jumpToAsk`: `kanban:<bot>`, the task id as the ask's id. */
 export const blockedKey = (a: Pick<BlockedAsk, "bot">) => `${KANBAN_ASK}${a.bot}`;
 
-/** Read the board while the bridge is connected on this computer: at once, every minute while the window shows, and
- *  when the window comes back to the front. The shared read keeps each answer 30 s, so the board view open beside it
- *  asks no second time. */
+/** Whether Needs you may read the board now: the bridge on this computer is connected, a bot of this computer is
+ *  listed, and the app is not in remote-only mode (rule 47). */
+export function useBoardOn(): boolean {
+  const s = useStore();
+  const mode = useServerMode().mode;
+  return s.conn === "open" && mode === "local" && s.bots.some((b) => !b.host);
+}
+
+/** Read the board for Needs you, lazily: nothing at boot; the first read is the first minute's poll (or `useBoardNow`,
+ *  when a Needs-you list shows first), then every minute while the window shows, and when the window comes back to
+ *  the front once a board was read. The shared read keeps each answer 30 s, so the board view open beside it asks no
+ *  second time. */
 export function useBoardPoll(on: boolean): void {
   useEffect(() => {
     if (!on) return;
-    void readBoard();
     const id = setInterval(() => {
       if (document.visibilityState !== "hidden") void readBoard();
     }, BOARD_POLL_MS);
-    const back = () => void readBoard();
+    const back = () => {
+      if (boardNow()) void readBoard();
+    };
     window.addEventListener("focus", back);
     return () => {
       clearInterval(id);
       window.removeEventListener("focus", back);
     };
   }, [on]);
+}
+
+/** A Needs-you list shows (the panel's tab, the strip's open list): read the board now if it was not read yet. */
+export function useBoardNow(show: boolean): void {
+  const on = useBoardOn();
+  useEffect(() => {
+    if (show && on) void readBoard();
+  }, [show, on]);
 }
 
 // ---- the item to open in Tasks › Items --------------------------------------------------------------------------------

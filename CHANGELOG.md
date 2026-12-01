@@ -479,9 +479,12 @@ All notable changes will be documented here.
   dag-ulw runs as Plans cards after its Kanban groups (the goal, its state and "3/5 done", a `plan` tag beside the
   rows' `board`); a card opens Done means (the run's criteria, which `runs.get` now carries) and its pull requests,
   and its title opens the Plans tab on that run. A Kanban task blocked on you (assigned to a bot of this computer,
-  not waiting on CI or a usage-limit reset) joins the Needs-you strip and the panel's Needs you as a Blocked entry
-  with its reason and age, counts in the Dock badge and is reached by ⌘J; it opens its item page, where Unblock is.
-  No new op and no new write: rule 77's read (one shared answer, 30 s) and rule 74's item page.
+  its block typed by Hermes as a question for you or something only you can grant, never a wait that time clears, a
+  dependency or a retry Hermes makes itself; an untyped legacy block shows as "Blocked · reason not typed") joins the
+  Needs-you strip and the panel's Needs you as a Blocked entry with its reason and age, counts in the Dock badge and
+  is reached by ⌘J; it opens its item page, where Unblock is. The board scrolls sideways with a faded edge where more
+  columns wait. No new op, no new write and no new connection: rule 77's read (one shared answer, 30 s, over the
+  app's own bridge connection, never at boot) and rule 74's item page.
   (`docs/OMHER-BOUNDARY.md` rules 14, 74 and 77; `apps/omher/src/items/`, `apps/omher/src/sidebar/Needs.tsx`,
   `apps/omher/src/needs/NeedsTab.tsx`, `apps/omher/bridge/omher_bridge.py`)
 

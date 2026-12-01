@@ -16,8 +16,7 @@ import { SessionList, SessionsHeader } from "../sessions/SessionsSection";
 import { SessionBackgroundMenu } from "../sessions/SessionBackgroundMenu";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { NeedsStrip } from "./Needs";
-import { useBoardPoll } from "../items/blocked";
-import { useServerMode } from "../app/remote";
+import { useBoardOn, useBoardPoll } from "../items/blocked";
 import { useThreadPrs } from "../threads/ThreadPrs";
 import { UpdateButton } from "./UpdateButton";
 import { FirstRunHint } from "../onboarding/FirstRun";
@@ -85,9 +84,9 @@ export function Sidebar() {
     ? listed.filter((b) => matchesSearch(needle, b.display_name, b.name))
     : listed;
   const asks = selectAsks(s);
-  // the Kanban board (rule 77), for the tasks blocked on the person: read while the bridge on this computer is up
-  const mode = useServerMode().mode;
-  useBoardPoll(s.conn === "open" && mode === "local");
+  // the Kanban board (rule 77), for the tasks blocked on the person: polled once a minute while the bridge on this
+  // computer is up and a bot of this computer is listed, never at boot and never in remote-only mode
+  useBoardPoll(useBoardOn());
   // threads whose pull request is open with failing checks, still listed (rule 40: shown, never acted on)
   const failing = useThreadPrs()
     .failing()

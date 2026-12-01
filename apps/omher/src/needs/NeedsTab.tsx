@@ -27,7 +27,8 @@ import { answerOf, EMPTY, pickText } from "../chat/cards/answers";
 import { respond } from "../chat/cards/respond";
 import { foldedRows, QuestionInput, type QuestionKeys } from "../chat/cards/Cards.slot";
 import { answerLine, changeLine, EMPTY_DRAFT, multiOf, openLine, questionsOf, recommendedAt, selectAnswered, selectNeeds, stepAnswers, type NeedAsk } from "./asks";
-import { blockedKey, useBlockedAsks, type BlockedAsk } from "../items/blocked";
+import { blockedKey, useBlockedAsks, useBoardNow, type BlockedAsk } from "../items/blocked";
+import { age } from "../sidebar/Needs";
 
 /** The context lines a card shows at most. */
 const CONTEXT_LINES = 5;
@@ -70,6 +71,8 @@ export function NeedsTab({ bot }: { bot: Bot }) {
   const asks = selectNeeds(s, bot.name);
   const answered = selectAnswered(s, bot.name);
   const blocked = useBlockedAsks().filter((k) => k.bot === bot.name);
+  // the tab shows: read the board at once when no minute's poll has yet
+  useBoardNow(true);
   const now = useNow(asks.length + blocked.length > 0, 30_000);
   const [note, setNote] = useState<string | null>(null);
   useEffect(() => setNote(null), [bot.name]);
@@ -130,12 +133,18 @@ function BlockedCard({ ask, bot, now }: { ask: BlockedAsk; bot: Bot; now: number
         <span className="needs-tag" data-testid="needs-panel-tag">
           {t("needs.blocked")}
         </span>
-        <span className="nd-time">{shortTime(ask.ts, now)}</span>
+        <span className="nd-time">{age(ask.ts, now)}</span>
       </span>
       <span className="nd-q">{ask.title}</span>
-      {ask.reason && (
-        <span className="nd-why" title={ask.reason} data-testid="needs-panel-reason">
-          {ask.reason}
+      {ask.typed ? (
+        ask.reason && (
+          <span className="nd-why" title={ask.reason} data-testid="needs-panel-reason">
+            {ask.reason}
+          </span>
+        )
+      ) : (
+        <span className="nd-why" title={ask.reason || undefined} data-testid="needs-panel-reason">
+          {t("needs.untyped")}
         </span>
       )}
     </button>

@@ -2974,4 +2974,5 @@ export const zh: Record<Key, string> = {
   "kv.noDispatcher": "看板调度器未运行,Hermes 网关运行前任务不会推进。",
   "kv.unassigned": "未分配",
   "needs.blocked": "已阻塞",
+  "needs.untyped": "已阻塞 · 原因未分类",
 };

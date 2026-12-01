@@ -2064,8 +2064,11 @@ const OPS = {
     routesRev += 1;
     return { outcome: "ok", note: "Running gateway applied it now: restarted slack", ...routesFor(b.name) };
   },
-  // the Hermes Kanban board (rule 77): the bridge's checked answer, from the same fixture the vitest pins
-  "bots.kanban_board": () => structuredClone(boardRead ?? { omh: "ok", board: KANBAN_BOARD }),
+  // the Hermes Kanban board (rule 77): the bridge's checked answer, from the same fixture the vitest pins, less its
+  // blocked task (typed needs_input, so a Needs-you ask): the specs that predate Needs-you board entries count every
+  // ask; a spec that wants a blocked ask sets one with mock.board
+  "bots.kanban_board": () =>
+    structuredClone(boardRead ?? { omh: "ok", board: { ...KANBAN_BOARD, tasks: KANBAN_BOARD.tasks.filter((t) => t.status !== "blocked") } }),
   "bots.templates": () =>
     templatesOmh === "ok" ? { omh: "ok", templates: structuredClone(TEMPLATE_SEED) } : { omh: templatesOmh, templates: [] },
   "bots.create": (p) => {

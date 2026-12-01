@@ -7,13 +7,13 @@
 // them, the current one picked: rule 77's read takes nothing from the page, so it is always Hermes' current board and
 // the others say how Hermes switches (`hermes kanban boards switch`). Read when shown, when the window comes back to
 // the front, and every minute; nothing here writes.
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { Avatar, ModelIcon, Spinner } from "../ui";
 import { poolWaitFor } from "../settings/accounts/poolWait";
 import type { KanbanTask as BoardTask } from "../lib/kanbanBoard";
-import { BOARD_POLL_MS, boardColumns, boardWaitLine, COLUMN_KEY, doneEvidence, readBoard, useBoard } from "./board";
+import { BOARD_POLL_MS, boardColumns, boardWaitLine, COLUMN_KEY, doneEvidence, readBoard, sideOf, useBoard } from "./board";
 import { ItemPage, ViewSwitch } from "./ItemsView";
 
 export function BoardView() {
@@ -33,14 +33,19 @@ export function BoardView() {
       window.removeEventListener("focus", back);
     };
   }, []);
-  // the item page takes the right of the board: the card it opened scrolls back into view beside it
+  // the item page takes the right of the board: the card it opened scrolls back into view beside it, its whole column
+  // at the board's left edge (the columns snap, so none stands half cut there)
   useEffect(() => {
     if (!open) return;
     const raf = requestAnimationFrame(() =>
-      document.querySelector(`[data-testid="kv-card-${CSS.escape(open.task)}"]`)?.scrollIntoView({ block: "nearest", inline: "nearest" }),
+      document
+        .querySelector(`[data-testid="kv-card-${CSS.escape(open.task)}"]`)
+        ?.closest(".kv-col")
+        ?.scrollIntoView({ block: "nearest", inline: "start" }),
     );
     return () => cancelAnimationFrame(raf);
   }, [open]);
+  const cols = useSideFade();
   const b = read?.omh === "ok" ? read.board : null;
   const local = new Map(s.bots.filter((x) => !x.host).map((x) => [x.name, x]));
   const boards = b?.boards ?? [];
@@ -94,7 +99,7 @@ export function BoardView() {
             <p data-testid="kv-note-empty">{t("kv.empty")}</p>
           </div>
         ) : (
-          <div className="kv-cols" data-testid="kv-cols">
+          <div className="kv-cols" ref={cols} data-testid="kv-cols">
             {boardColumns(b!.tasks).map(({ column, tasks }) => (
               <section key={column} className="kv-col" data-testid={`kv-col-${column}`} aria-label={t(COLUMN_KEY[column])}>
                 <div className="kv-col-h">
@@ -113,6 +118,29 @@ export function BoardView() {
       {open && <ItemPage key={`${open.bot}:${open.task}`} bot={open.bot} task={open.task} onOpen={(id) => setOpen({ ...open, task: id })} onChanged={() => void readBoard(true)} onClose={() => setOpen(null)} />}
     </div>
   );
+}
+
+/** The board's sideways cue: `data-more` names the side(s) with columns out of view, and the CSS fades that edge. */
+function useSideFade(): (el: HTMLDivElement | null) => void {
+  const stop = useRef<(() => void) | null>(null);
+  return useCallback((el: HTMLDivElement | null) => {
+    stop.current?.();
+    stop.current = null;
+    if (!el) return;
+    const read = () => {
+      const m = sideOf(el);
+      if (m) el.dataset.more = m;
+      else delete el.dataset.more;
+    };
+    read();
+    el.addEventListener("scroll", read, { passive: true });
+    const ro = new ResizeObserver(read);
+    ro.observe(el);
+    stop.current = () => {
+      el.removeEventListener("scroll", read);
+      ro.disconnect();
+    };
+  }, []);
 }
 
 function Card({ task, name, mine, on, onOpen }: { task: BoardTask; name: string; mine: boolean; on: boolean; onOpen: () => void }) {

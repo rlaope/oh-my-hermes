@@ -252,10 +252,25 @@ button.it-chip:hover {
   grid-auto-columns: minmax(196px, 1fr);
   gap: 8px;
   padding: 10px 12px 12px;
-  scroll-padding-inline: 12px;
+  /* a column scrolled to (the opened card's) stops just past the left fade, never under it */
+  scroll-padding-inline: var(--kv-fade);
   overflow-x: auto;
+  /* each column snaps to the left edge: none stands half cut there after a scroll */
+  scroll-snap-type: x proximity;
+  --kv-fade: 64px;
+}
+/* the sideways cue: the edge with more columns beyond it fades out (BoardView's useSideFade sets data-more) */
+.kv-cols[data-more="right"] {
+  mask-image: linear-gradient(to right, #000 calc(100% - var(--kv-fade)), transparent);
+}
+.kv-cols[data-more="left"] {
+  mask-image: linear-gradient(to left, #000 calc(100% - var(--kv-fade)), transparent);
+}
+.kv-cols[data-more="both"] {
+  mask-image: linear-gradient(to right, transparent, #000 var(--kv-fade), #000 calc(100% - var(--kv-fade)), transparent);
 }
 .kv-col {
+  scroll-snap-align: start;
   display: flex;
   flex-direction: column;
   min-height: 0;
