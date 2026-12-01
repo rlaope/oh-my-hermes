@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.2 - 2026-12-01
+
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
   memory every `memory.nudge_interval` user turns, and on `/new`, a reset or a gateway idle release it calls
   `on_session_end` with no model turn, so everything since the last review was lost. OMH now registers
@@ -230,6 +232,10 @@ All notable changes will be documented here.
   group with the failure it answers (`answers`, outside the digest), so a failure settled after the group is answered
   by none and the run asks for a repair or stops; a group stored before the stamp is dated by when its first node went
   out. (`src/plugin_bundle/omh/dag_run.py`)
+
+- **TUI: a slash command sent now with Ctrl+Enter keeps its place in the queue.** When the interrupted turn left
+  unread steers behind, they went ahead of the command and the queue was held instead of running it; Up on the queue
+  head now cancels the send-now, and pressing it again sends no second interrupt (#3266).
 
 - **OMH TUI: Up/Down walks the input history past slash commands.** Recalling an earlier `/model` or `/config`
   with Up opened the `/` menu over it, and the next Up or Down moved the menu's highlight instead of the history, so
