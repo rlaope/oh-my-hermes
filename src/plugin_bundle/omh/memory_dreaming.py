@@ -40,6 +40,7 @@ from typing import Any, Callable, Iterable, Mapping
 
 from . import runtime_paths
 from .group_activity_status import profile_slot
+from .hermes_memory import _parse_expires_at
 from .memory_state_files import state_file_lock, write_text_atomic, write_text_locked
 from .memory_store_io import guard_store_write
 
@@ -642,12 +643,11 @@ def normalize_recall_candidate_rows(value: Any) -> list[dict[str, object]]:
 
 
 def _parse_utc(value: str) -> datetime | None:
-    """An aware UTC datetime from an ISO stamp; naive means UTC; None when unreadable."""
-    try:
-        parsed = datetime.fromisoformat(str(value or "").strip().replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+    """An aware UTC datetime from an ISO stamp; naive means UTC; None when unreadable.
+
+    The record-expiry parser's rule, hour 24 refused on every Python.
+    """
+    return _parse_expires_at(value)[0]
 
 
 def normalize_hermes_files(value: Any) -> list[dict[str, object]]:
