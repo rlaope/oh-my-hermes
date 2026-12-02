@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { addBeat, BEAT_GAP_MS, drawsText, outputWorking, printsLines, workChangeAt, type Beat } from "./workSignal";
+import { addBeat, BEAT_GAP_MS, drawsText, HOLD_MS, outputWorking, printsLines, workChangeAt, type Beat } from "./workSignal";
 
 const enc = new TextEncoder();
 const b = (s: string) => enc.encode(s);
@@ -103,9 +103,9 @@ describe("whether the output means work", () => {
     expect(on[0]).toBeGreaterThanOrEqual(1_800);
     expect(on[0]).toBeLessThanOrEqual(2_500);
     expect(off[1]).toBe(false);
-    // it stops within NEWEST_MS of the last line
-    expect(off[0]).toBeGreaterThan(30_000);
-    expect(off[0]).toBeLessThanOrEqual(30_000 + 2_250);
+    // it holds through a quiet stretch and stops HOLD_MS after the last line (29_800)
+    expect(off[0]).toBeGreaterThanOrEqual(29_800 + HOLD_MS);
+    expect(off[0]).toBeLessThanOrEqual(29_800 + HOLD_MS + 50);
   });
 
   it("a build printing a line every 1.5 s still reads as working throughout", () => {
@@ -114,7 +114,7 @@ describe("whether the output means work", () => {
   });
 
   it("an agent's spinner animating in place is work", () => {
-    const flips = run(every(0, 10_000, 100, (n) => `\x1b[2K\r${"✻✶✳✢"[n % 4]} Thinking… (${Math.floor(n / 10)}s)`), [], 14_000);
+    const flips = run(every(0, 10_000, 100, (n) => `\x1b[2K\r${"✻✶✳✢"[n % 4]} Thinking… (${Math.floor(n / 10)}s)`), [], 18_000);
     expect(flips[0]).toEqual([expect.any(Number), true]);
     expect(flips.length).toBe(2);
   });
@@ -127,10 +127,24 @@ describe("whether the output means work", () => {
 
   it("an agent working while the person types: not work while they type, work again once the echo time passes", () => {
     const out = every(0, 20_000, 300, (n) => `step ${n}\r\n`);
-    const flips = run(out, [5_000, 5_200, 5_400], 25_000);
+    const flips = run(out, [5_000, 5_200, 5_400], 27_000);
     expect(flips.map(([, w]) => w)).toEqual([true, false, true, false]);
     expect(flips[1]![0]).toBe(5_000);
     expect(flips[2]![0]).toBeGreaterThanOrEqual(5_400 + 1_500 + 800);
+  });
+
+  it("an agent quiet for a few seconds mid-run (a tool call that prints nothing) stays working, without a flap", () => {
+    // work, 5 s of silence, work again: one flip on, one flip off HOLD_MS after the last line
+    const out = [...every(0, 4_000, 300, (n) => `step ${n}\r\n`), ...every(9_000, 12_000, 300, (n) => `step ${n}\r\n`)];
+    const flips = run(out, [], 20_000);
+    expect(flips.map(([, w]) => w)).toEqual([true, false]);
+    expect(flips[1]![0]).toBeGreaterThanOrEqual(12_000 - 0 + HOLD_MS - 300);
+  });
+
+  it("a key after the last work ends the hold at once: the program waits on the person", () => {
+    const flips = run(every(0, 4_000, 300, (n) => `step ${n}\r\n`), [5_000], 12_000);
+    expect(flips.map(([, w]) => w)).toEqual([true, false]);
+    expect(flips[1]![0]).toBe(5_000);
   });
 
   it("workChangeAt names the next time the answer can change by the clock alone", () => {

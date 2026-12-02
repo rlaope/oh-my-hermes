@@ -491,7 +491,8 @@ test("status glyph from the session events: arc while output flows; a CLI's end 
   const row = page.getByTestId(`session-${a}`);
   void work(page, a, "• Ran pnpm test\r\n").catch(() => undefined);
   await expect(row).toHaveAttribute("data-term-status", "busy");
-  await expect(row).toHaveAttribute("data-term-status", "idle", { timeout: 6000 });
+  // idle once the hold has passed (workSignal.ts HOLD_MS, 6 s after the last working beat)
+  await expect(row).toHaveAttribute("data-term-status", "idle", { timeout: 10_000 });
   await page.locator(".xterm-helper-textarea").last().focus();
   await page.keyboard.type("after 10 exit 3\r");
   await expect(row.getByTestId("term-row-mark")).toHaveAttribute("data-agent", "shell");

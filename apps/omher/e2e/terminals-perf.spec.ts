@@ -123,8 +123,9 @@ test("a hidden printing row keeps its spinner and second line live, then goes id
   const first = await row.getByTestId("term-line").textContent();
   await expect.poll(() => row.getByTestId("term-line").textContent(), { timeout: 3_000 }).not.toBe(first);
   await run;
-  // output stopped: idle again (BUSY_MS 2 s after the last mark), the last line stays
-  await expect(row).toHaveAttribute("data-term-status", "idle", { timeout: 4_000 });
+  // output stopped: idle again once the hold has passed (workSignal.ts HOLD_MS, 6 s after the last working beat: a
+  // CLI's quiet stretch mid-run must not flap the spinner), the last line stays
+  await expect(row).toHaveAttribute("data-term-status", "idle", { timeout: 9_000 });
   await expect(row.getByTestId("term-line")).toContainText(`Working ${hidden}`);
   await expect(row.getByTestId("term-age")).toHaveText("now");
   // the program's title (OSC 2) is the second line while its screen shows nothing printed (cleared)
@@ -148,5 +149,6 @@ test("a collapsed folder's spinner follows its hidden sessions' output", async (
   const run = printFor(page, [ids[1]!], 1_500);
   await expect(group.getByTestId("term-group-summary")).toHaveAttribute("data-busy", "true", { timeout: 2_000 });
   await run;
-  await expect(group.getByTestId("term-group-summary")).not.toHaveAttribute("data-busy", "true", { timeout: 4_000 });
+  // off once the hold has passed (workSignal.ts HOLD_MS, 6 s after the last working beat)
+  await expect(group.getByTestId("term-group-summary")).not.toHaveAttribute("data-busy", "true", { timeout: 9_000 });
 });
