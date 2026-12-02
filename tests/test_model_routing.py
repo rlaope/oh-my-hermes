@@ -208,6 +208,28 @@ class FamilyPrefixParityTests(unittest.TestCase):
         self.assertEqual(model_family("minimaxi-m3"), "unknown")
         self.assertEqual(model_family("minimax/abab6.5s-chat"), "unknown")
 
+    def test_ergo_family_is_recognized(self) -> None:
+        # Amazon Ergo-1.0 (released 2026-12-01) as Bedrock serves it: the base
+        # model id and the US Geo and Global inference profiles (Ergo-1.0
+        # model card), plus the relay and Hugging Face spellings.
+        for model in (
+            "ergo-1.0",
+            "amazon.ergo-1.0",
+            "us.amazon.ergo-1.0",
+            "global.amazon.ergo-1.0",
+            "bedrock/global.amazon.ergo-1.0",
+            "amazon/ergo-1.0",
+            "Amazon-FMR/Ergo-1.0",
+        ):
+            with self.subTest(model=model):
+                self.assertEqual(model_family(model), "ergo")
+        # Negative controls: the bare product word, a near-miss prefix, a
+        # vendor segment with nothing after it, and a non-alphabetic profile
+        # head stay unknown.
+        for model in ("ergo", "ergonomic-1", "amazon.", "amazon/ergo", "1.amazon.ergo-1.0", "amazon.nova-pro-v1"):
+            with self.subTest(model=model):
+                self.assertEqual(model_family(model), "unknown")
+
     def test_qwen_dotted_minor_versions_are_bounded_family_aliases(self) -> None:
         from omh.coding.unit_prompt_protocol import (
             MAIN_AGENT_COMPOSITION_CALIBRATIONS,

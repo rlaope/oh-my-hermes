@@ -568,6 +568,12 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Catalog sync, 2026-11-26: Solar Pro 4 Contributor's own card,
         # cached input a fifth of input (console.upstage.ai/docs/models/solar-pro-4).
         "solar-pro-4-contributor": (0.09, 0.36, 0.018),
+        # Catalog sync, 2026-12-02: Amazon Ergo-1.0 on the Bedrock model
+        # card, Global and US cross-Region profiles, cache read 3% of input;
+        # the bare id carries the vendor's headline (Global) card.
+        "ergo-1.0": (1.0, 3.0, 0.03),
+        "global.amazon.ergo-1.0": (1.0, 3.0, 0.03),
+        "us.amazon.ergo-1.0": (1.10, 3.30, 0.033),
     }
 
     def test_catalog_sync_rows_cost_out_at_the_vendor_list_price(self):

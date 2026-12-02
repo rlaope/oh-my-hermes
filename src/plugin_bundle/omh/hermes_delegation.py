@@ -1943,6 +1943,23 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # not serve them. Recognition-only, in no shipped chain.
     "minimax-m3": (0.30, 1.20),
     "minimax-m3.1-flash": (0.15, 0.60),
+    # Amazon Bedrock list price for Amazon Ergo-1.0 (released 2026-12-01;
+    # docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+    # and aws.amazon.com/products/ergo/pricing, read 2026-12-02), on-demand
+    # Standard tier; Flex and Batch bill the same. Global cross-Region
+    # inference 1.00/3.00, cache read 0.03, cache write 1.25 (30-minute TTL);
+    # US Geo cross-Region 1.10/3.30, cache read 0.033, cache write 1.375. The
+    # cache write is not representable here. Bedrock serves it only through
+    # the `global.` and `us.` inference profiles (in-Region inference is not
+    # supported, so the bare `amazon.ergo-1.0` has no price of its own).
+    # `ergo-1.0` carries the vendor's headline 1/3 (aboutamazon.com/amazon-ergo),
+    # which is also what `<relay>/ergo-1.0` spellings resolve to. 1M-token
+    # context, 131,072 output, text in and out. Turbo mode's price is not
+    # announced, so it has no row. No provider row: the vocabulary has no
+    # Bedrock family. Recognition-only, in no shipped chain.
+    "ergo-1.0": (1.0, 3.0),
+    "global.amazon.ergo-1.0": (1.0, 3.0),
+    "us.amazon.ergo-1.0": (1.10, 3.30),
     # xAI list price (docs.x.ai/developers/models/grok-build-0.1, read
     # 2026-10-01): 1/2 below 200K prompt tokens, 2/4 at or above; cached input
     # 0.20, a fifth of input (APPROX_CACHE_READ_RATIO below). The page's
@@ -2075,6 +2092,11 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # (Singapore; docs.qwencloud.com explicit-cache-qwen4 billing, read
     # 2026-11-19). Beijing/Global's 0.071 against 1.413 is the same 5%.
     "qwen4-max": 0.05,
+    # Amazon Ergo-1.0 cache read 0.03 against 1.00 (Global) and 0.033 against
+    # 1.10 (US) on the Bedrock model card (read 2026-12-02): 3% on both.
+    "ergo-1.0": 0.03,
+    "global.amazon.ergo-1.0": 0.03,
+    "us.amazon.ergo-1.0": 0.03,
 }
 _DEFAULT_CACHE_READ_RATIO = 0.1
 
