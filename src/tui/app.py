@@ -3463,6 +3463,10 @@ class App(ModesMixin, AgentViewMixin):
         polled = poll_due_at(self.viewing, self.clock())
         if polled is not None:
             due.append(polled)
+        if self.redraw_at is None and isinstance(self.pager, DagPager):
+            evidence_due = self.pager.evidence_due_at()
+            if evidence_due is not None:
+                due.append(evidence_due)
         if self.notification is not None and self.notification.expires_at < math.inf:
             due.append(self.notification.expires_at)
         if self.wait_end is not None:
@@ -9510,6 +9514,7 @@ class App(ModesMixin, AgentViewMixin):
             read_at=lambda: self.hud.received_at if self.hud is not None else None,
             depth=self.color_depth,
             clock=self.wall_clock,  # the HUD poller stamps its reads with the wall clock
+            monotonic_clock=self.clock,
             aura=self._aura_phase,
             history_enabled=history_enabled,
             on_select_pin=_select_pin if reader is not None else None,
@@ -9559,6 +9564,7 @@ class App(ModesMixin, AgentViewMixin):
             read_at=lambda: frozen_read_at,
             depth=self.color_depth,
             clock=self.wall_clock,
+            monotonic_clock=self.clock,
             aura=self._aura_phase,
             node=node_key,
             initial_evidence=True,
@@ -10737,6 +10743,9 @@ class App(ModesMixin, AgentViewMixin):
         move: those surfaces then draw the node as they always have."""
         return self._spinner_frame() if self._aura_moves() else None
 
+    def _evidence_due(self) -> bool:
+        return isinstance(self.pager, DagPager) and self.pager.evidence_due()
+
     def _render_when_due(self) -> None:
         if self.terminal.resized():  # one that came during this step's work: no frame is drawn at the old size
             self._on_resize()
@@ -10747,7 +10756,7 @@ class App(ModesMixin, AgentViewMixin):
         due = (self._busy() or self._compressing_since() is not None or self._panel_live() or self._aura_live()
                or self._tree_spins() or bool(self.held_submits) or self._view_working()
                ) and now - self.last_render >= self._tick_seconds()  # the same set `_read_timeout` waits on
-        if not (self.dirty or due or self._background_due() or self._tree_second_due()):
+        if not (self.dirty or due or self._background_due() or self._tree_second_due() or self._evidence_due()):
             if self._wallpaper_moves() and now - self.ambient_at >= WALLPAPER_TICK_SECONDS:
                 self.ambient_at = now  # only the wallpaper's cells that moved: no frame is built
                 self.region.paint_ambient(self._ambient() or (), self.size[1])
