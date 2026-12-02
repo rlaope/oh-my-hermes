@@ -17,7 +17,7 @@
   width: min(420px, 100%);
 }
 /* a video, audio, a file row, an error line take a whole grid row */
-.media[data-grid="2"] > :not(.media-img):not(.media-skel-image) {
+.media[data-grid="2"] > :not(.media-img):not(.media-skel-image):not(.media-box-image) {
   grid-column: 1 / -1;
   justify-self: var(--media-edge, start);
 }
@@ -179,4 +179,73 @@
   object-fit: contain;
   border-radius: 6px;
   transition: transform 80ms ease-out;
+}
+
+/* a picture or video the bot sent, in the desktop app: the tile, then one quiet row under it (name, size, Open,
+   Show in Finder, Copy path), as Codex shows a file it made. The box is as wide as its tile. */
+.media-box {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-width: min(420px, 100%);
+  min-width: 0;
+}
+.media-box > .media-img,
+.media-box > .media-video {
+  max-width: 100%;
+}
+.media-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  height: 24px;
+  font-size: 12px;
+}
+.media-meta .media-name {
+  color: var(--body);
+}
+.media-meta .media-acts {
+  margin-left: auto;
+}
+.media-meta .media-copy {
+  height: 24px;
+  width: 24px;
+  padding: 0;
+  border: 0;
+  opacity: 1; /* a bubble's copy icon waits for hover; this row is the file's own controls and always shows */
+}
+/* the next file sits clearly apart from the row above it, so each row reads as its own tile's */
+/* (stacked only: in the two-column grid the cells share a row, and the grid's own gap spaces them) */
+.media:not([data-grid="2"]) > .media-box + * {
+  margin-top: 4px;
+}
+/* two or more pictures: each box is one grid cell, its tile the same 3:2 box as a bare tile */
+.media[data-grid="2"] > .media-box-image {
+  grid-column: auto;
+  justify-self: stretch;
+  width: 100%;
+  max-width: none;
+}
+.media[data-grid="2"] > .media-box-image > .media-img {
+  width: 100%;
+  aspect-ratio: 3 / 2;
+}
+.media[data-grid="2"] > .media-box-image > .media-img img {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: cover;
+}
+/* in a narrow cell the name takes its own line and the buttons the next, so neither is cut to nothing */
+.media[data-grid="2"] > .media-box-image .media-meta {
+  flex-wrap: wrap;
+  height: auto;
+  row-gap: 2px;
+}
+.media[data-grid="2"] > .media-box-image .media-name {
+  flex: 1 1 60%;
+}
+.media[data-grid="2"] > .media-box-image .media-acts {
+  margin-left: 0;
 }

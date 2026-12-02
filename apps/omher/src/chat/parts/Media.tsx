@@ -2,7 +2,8 @@ import { useEffect, useRef, useState, type ReactNode, type WheelEvent } from "re
 import { createPortal } from "react-dom";
 import type { MediaFile } from "../../lib/protocol";
 import { canOpenFiles, openMedia, revealLabel } from "../../lib/openMedia";
-import { useStore } from "../../state/store";
+import { getStore, useStore } from "../../state/store";
+import { CopyButton } from "./Copy";
 import { fileName, fileSize, mediaKind, type MediaKind } from "./mediaLines";
 import "./media.css";
 import { t } from "../../i18n";
@@ -67,11 +68,62 @@ function MediaItem({ bot, path }: { bot: string; path: string }) {
       </div>
     );
   const { file, url } = m;
-  if (url && kind === "image") return <ImageTile url={url} name={file.name} />;
+  if (url && kind === "image") return <WithActions file={file} kind="image"><ImageTile url={url} name={file.name} /></WithActions>;
   if (url && kind === "video")
-    return <video className="media-video" data-testid="media-video" src={url} controls preload="metadata" />;
+    return (
+      <WithActions file={file} kind="video">
+        <video className="media-video" data-testid="media-video" src={url} controls preload="metadata" />
+      </WithActions>
+    );
   if (url && kind === "audio") return <audio className="media-audio" data-testid="media-audio" src={url} controls />;
   return <FileCard file={file} />;
+}
+
+/** Open a file the bot sent (or show it in Finder / Explorer); a refusal shows on the app's error line. */
+async function openFile(path: string, reveal: boolean): Promise<void> {
+  try {
+    await openMedia(path, reveal);
+  } catch (e) {
+    getStore().dispatch({ type: "error", message: t("md.openFailed", { error: (e as { message?: string })?.message || String(e) }) });
+  }
+}
+
+/** Whether a picture or video the bot sent gets its actions row: in the desktop app, for a file on this computer. */
+export const showsActions = (file: MediaFile, desktop: boolean = canOpenFiles()): boolean => desktop && !file.remote && !remoteOnly();
+
+/** The row under a picture or a video the bot sent, as Codex shows a file it made: name, size, Open, Show in Finder
+ *  and Copy path. */
+export function MediaActions({ file }: { file: MediaFile }) {
+  return (
+    <div className="media-meta" data-testid="media-actions" title={file.path}>
+      <span className="media-name" data-testid="media-file-name">
+        {file.name}
+      </span>
+      <span className="media-size" data-testid="media-file-size">
+        {fileSize(file.size)}
+      </span>
+      <span className="media-acts">
+        <button type="button" data-testid="media-open" onClick={() => void openFile(file.path, false)}>
+          {t("md.open")}
+        </button>
+        <button type="button" data-testid="media-reveal" onClick={() => void openFile(file.path, true)}>
+          {revealLabel()}
+        </button>
+        <CopyButton className="media-copy" testId="media-copy" text={() => file.path} />
+      </span>
+    </div>
+  );
+}
+
+/** A tile with its actions row under it, one grid cell wide (the tile alone where there are no actions). */
+export function WithActions({ file, kind, children, desktop = canOpenFiles() }: { file: MediaFile; kind: "image" | "video"; children: ReactNode; desktop?: boolean }) {
+  if (!showsActions(file, desktop)) return <>{children}</>;
+  return (
+    <div className={`media-box media-box-${kind}`} data-testid="media-box">
+      {children}
+      <MediaActions file={file} />
+    </div>
+  );
 }
 
 export function ImageTile({ url, name }: { url: string; name: string }) {
