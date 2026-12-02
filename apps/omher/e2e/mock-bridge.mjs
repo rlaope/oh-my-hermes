@@ -2268,7 +2268,9 @@ const OPS = {
   "media.read": (p) => {
     const b = needBot(p);
     const path = needStr(p, "path");
-    const named = history[b.name].some((m) => m.role === "assistant" && mediaLines(m.text).includes(path));
+    // the bot's main chat and its threads (as the bridge's media_named reads them)
+    const said = (rows) => (rows ?? []).some((m) => m.role === "assistant" && mediaLines(m.text).includes(path));
+    const named = said(history[b.name]) || [...folders.entries()].some(([id, f]) => f.thread && f.bot === b.name && said(threadHistory.get(id)));
     const name = path.split("/").pop();
     const file = join(MEDIA_DIR, name);
     let size;

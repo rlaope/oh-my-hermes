@@ -192,6 +192,27 @@ test("a pick in the main chat moves no thread: an open one and a new one stay on
   await expect(page.getByTestId("header").getByTestId("model-label")).toHaveText("Sonnet 5.5");
 });
 
+test("a thread's header opens the bot's right panel, as its main chat does", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const { first } = await seed(page);
+  const head = await openThread(page, first);
+  const btn = head.getByTestId("panel-button");
+  await expect(btn).toBeVisible();
+  // right of the model control, the main chat's order
+  expect((await btn.boundingBox())!.x).toBeGreaterThan((await head.getByTestId("model-pill").boundingBox())!.x);
+  const win = page.getByTestId("window");
+  await expect(win).not.toHaveClass(/\bpanel-open\b/);
+  await btn.click();
+  await expect(win).toHaveClass(/\bpanel-open\b/);
+  await expect(page.getByTestId("panel-tabs")).toBeVisible();
+  // the thread stays open beside it, and the button closes it again
+  await expect(page.getByTestId("thread-chat")).toHaveAttribute("data-thread", first);
+  await expect(btn).toHaveAttribute("aria-pressed", "true");
+  await btn.click();
+  await expect(win).not.toHaveClass(/\bpanel-open\b/);
+  await shot(page, "panel-button");
+});
+
 test("a long bot name gives way before the model control in a narrow window", async ({ page }) => {
   await page.setViewportSize({ width: 760, height: 700 });
   await mock("bots.rename", { bot: "kami", name: "Kami the nightly release and build watcher of the whole team" });

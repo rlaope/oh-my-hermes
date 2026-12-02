@@ -1099,8 +1099,10 @@ MEDIA_TYPES = {
     "mp3": "audio/mpeg", "m4a": "audio/mp4", "wav": "audio/wav", "ogg": "audio/ogg", "pdf": "application/pdf",
     "zip": "application/zip",
 }
-# The main chat by title, and every elsewhere place (what `elsewhere.list` shows); never subagent rows.
-_MEDIA_SESSIONS = ("(s.title = ? OR s.source NOT IN ("
+# The main chat by title, the threads and folder chats omher made (their title starts with THREAD_PREFIX, compared
+# with instr so no LIKE wildcard reads into it), and every elsewhere place (what `elsewhere.list` shows); never
+# subagent or one-shot rows.
+_MEDIA_SESSIONS = ("(s.title = ? OR (instr(s.title, ?) = 1 AND s.source NOT IN (?, ?)) OR s.source NOT IN ("
                    + ",".join("?" * (len(LOCAL_SOURCES) + 2)) + "))")
 
 
@@ -1124,8 +1126,8 @@ def media_paths(text: str) -> list[str]:
 
 
 def media_named(profile_dir: Path, path: str) -> bool:
-    """True when an assistant message of the bot's main chat or one of its elsewhere sessions has a
-    `MEDIA:` line naming exactly *path*. state.db is opened read-only."""
+    """True when an assistant message of the bot's main chat, one of its omher threads or folder chats, or one of
+    its elsewhere sessions has a `MEDIA:` line naming exactly *path*. state.db is opened read-only."""
     import sqlite3
     db = profile_dir / "state.db"
     if not path or not db.is_file():
@@ -1137,7 +1139,8 @@ def media_named(profile_dir: Path, path: str) -> bool:
                 "SELECT m.content FROM messages m JOIN sessions s ON s.id = m.session_id"
                 f" WHERE m.role = 'assistant' AND instr(m.content, ?) > 0 AND {_MEDIA_SESSIONS}"
                 " ORDER BY m.id DESC LIMIT ?",
-                (path, BOT_CHAT_TITLE, *sorted(LOCAL_SOURCES), "subagent", "oneshot", MEDIA_SCAN)).fetchall()
+                (path, BOT_CHAT_TITLE, THREAD_PREFIX, "subagent", "oneshot", *sorted(LOCAL_SOURCES), "subagent",
+                 "oneshot", MEDIA_SCAN)).fetchall()
         finally:
             con.close()
     except sqlite3.Error:

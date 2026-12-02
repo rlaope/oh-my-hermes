@@ -1723,7 +1723,7 @@ body.split-dragging .xterm {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* the folder's git state after its branch (rule 62): uncommitted files in the amber the running count uses, ahead and
+/* the folder's git state after its branch (rule 62): uncommitted files in the violet the running count uses, ahead and
    behind in the line's own muted colour */
 .tg-gc,
 .tg-ga {
@@ -1755,7 +1755,7 @@ body.split-dragging .xterm {
   color: #a8700f;
 }
 /* spacing (2026-11-16): each session is its own card, Orca's feel: 8px corners, a 1px edge that shows on hover and
-   when selected, two lines (status, mark, name, age / the CLI and what it last printed, muted), and a thin amber
+   when selected, two lines (status, mark, name, age / the CLI and what it last printed, muted), and a thin violet
    lane on the left edge while a CLI runs in it */
 .ss-row.tr {
   position: relative;
@@ -1894,14 +1894,16 @@ body.split-dragging .xterm {
 .side,
 .head,
 .dock,
+/* the running colour (a row's lane and spinner, the running dots and counts): omher's brand violet, the wordmark
+   lavender on dark (6.2:1 on the sidebar) and the logo violet on light (4.5:1), never the warning yellow */
 .sd {
-  --term-run: #f2b705;
+  --term-run: var(--w1);
 }
 [data-theme="light"] .side,
 [data-theme="light"] .head,
 [data-theme="light"] .dock,
 [data-theme="light"] .sd {
-  --term-run: #c48a00;
+  --term-run: var(--l1);
 }
 .tst.busy {
   color: var(--term-run);

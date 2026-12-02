@@ -1656,6 +1656,7 @@ export const ja: Record<Key, string> = {
   "md.loading": "ファイルを読み込み中",
   "md.failed": "ファイルを読み込めませんでした",
   "md.openOf": "{name} を開く",
+  "md.openFailed": "ファイルを開けませんでした: {error}",
   "md.open": "開く",
   "md.finder": "Finder で表示",
   "md.explorer": "エクスプローラーで表示",

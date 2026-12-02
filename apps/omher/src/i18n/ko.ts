@@ -1656,6 +1656,7 @@ export const ko: Record<Key, string> = {
   "md.loading": "파일 불러오는 중",
   "md.failed": "파일을 불러오지 못했어요",
   "md.openOf": "{name} 열기",
+  "md.openFailed": "파일을 열지 못했어요: {error}",
   "md.open": "열기",
   "md.finder": "Finder에서 보기",
   "md.explorer": "탐색기에서 보기",
