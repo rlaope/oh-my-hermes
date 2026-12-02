@@ -1,7 +1,7 @@
 // Shots for finding, opening and switching sessions: a session row's right-click menu, the sidebar search over
-// sessions, and the + menu's "Continue a conversation" list. Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
+// sessions, and the + menu. Run with OMHER_SHOTS=<dir> OMHER_SHOT_TAG=before|after.
 // On a tree without the feature the same steps show what was there (two menu items, a search that leaves sessions
-// alone, a + menu with no continue rows).
+// alone).
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -72,15 +72,10 @@ for (const theme of ["dark", "light"] as const) {
     await shot(page, "search", theme);
     await search.fill("");
 
-    // the + menu, and its Claude Code conversations
+    // the + menu
     await page.getByTestId("bot-kami").click();
     await page.getByTestId("session-new").click();
     await expect(page.getByTestId("session-menu")).toBeVisible();
-    const pastRow = page.getByTestId("session-past-claude");
-    if (await pastRow.count()) {
-      await pastRow.click();
-      await expect(page.getByTestId("session-past-list")).toBeVisible();
-    }
-    await shot(page, "continue", theme);
+    await shot(page, "new", theme);
   });
 }

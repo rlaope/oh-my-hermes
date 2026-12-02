@@ -1,12 +1,11 @@
 // Finding, opening and switching sessions (DAG omher-sessions/manage): the row's right-click menu, the sidebar search
-// over sessions, continuing a Claude Code or Codex conversation made outside omher, ⌘N / ⌘⇧] / ⌘⇧[, and the asks count.
+// over sessions, ⌘N / ⌘⇧] / ⌘⇧[, and the asks count.
 import { expect, test, type Page } from "@playwright/test";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
 const CLAUDE_SESSION = "11111111-2222-4333-8444-555555555555"; // the mock Claude Code's session id
-const PAST = "bbbbbbbb-1111-4222-8333-444444444444"; // host.ts MOCK_PAST: Claude Code in /home/you/code/omher
 
 async function mock(op: string): Promise<void> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
@@ -161,59 +160,6 @@ for (const theme of ["dark", "light"] as const) {
     expect(covered).toBe(false);
   });
 }
-
-test("continue a Claude Code conversation made in its CLI: the list, then the session with its earlier messages", async ({ page }) => {
-  await open(page, [{ agent: "claude", cwd: "/home/you/code/omher", at: 2 }]);
-  await page.getByTestId("session-new").click();
-  const menu = page.getByTestId("session-menu");
-  // the + menu ends with one row per agent that keeps conversations
-  await expect(menu.getByTestId("session-past-claude")).toBeVisible();
-  await expect(menu.getByTestId("session-past-codex")).toBeVisible();
-  await menu.getByTestId("session-past-claude").click();
-  const past = page.getByTestId("session-past-menu");
-  await expect(past.getByTestId(`session-past-row-${PAST}`)).toContainText("Remember the word MARIGOLD for later");
-  await expect(past.getByTestId(`session-past-row-${PAST}`)).toContainText("~/code/omher · 3d");
-  // only that agent's conversations in the menu's folders (the recent one and home)
-  expect(await page.evaluate(() => (window as unknown as { __omherPastReads: unknown[] }).__omherPastReads)).toEqual([
-    { op: "list", agent: "claude", cwds: ["/home/you/code/omher", "/home/you"] },
-  ]);
-  // the back row is one line inside the menu: ‹, the agent's mark and its name side by side, nothing outside
-  const geo = await past.evaluate((el) => {
-    const pop = el.getBoundingClientRect();
-    const back = el.querySelector('[data-testid="session-past-back"]')!;
-    const kids = [...back.children].map((c) => c.getBoundingClientRect());
-    const b = back.getBoundingClientRect();
-    return { inside: kids.every((k) => k.left >= pop.left - 0.5 && k.right <= pop.right + 0.5 && k.top >= b.top - 0.5 && k.bottom <= b.bottom + 0.5), height: b.height, n: kids.length };
-  });
-  expect(geo).toEqual({ inside: true, height: 30, n: 3 });
-  // ← goes back to the agents
-  await page.keyboard.press("ArrowLeft");
-  await expect(menu).toBeVisible();
-  await menu.getByTestId("session-past-claude").click();
-  await page.getByTestId(`session-past-row-${PAST}`).click();
-
-  // a session in that folder shows the earlier messages, and its agent continues that conversation
-  await expect(rows(page)).toHaveCount(1);
-  await expect(rows(page).first().getByTestId("session-name")).toHaveText("Remember the word MARIGOLD for later");
-  await expect(page.getByTestId("session-chat")).toContainText("Noted: MARIGOLD.");
-  await expect.poll(async () => (await calls(page)).find((c) => c.op === "chat.start")).toMatchObject({ agent: "claude", cwd: "/home/you/code/omher", resume: PAST });
-  await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  await page.getByTestId("composer").fill("What was the word?");
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  // nothing was written: the mock logs no file op for it
-  expect((await calls(page)).filter((c) => c.op.startsWith("file.") && c.op !== "file.prune")).toEqual([]);
-});
-
-test("an agent with no conversations in these folders says so", async ({ page }) => {
-  await open(page, [{ agent: "codex", cwd: "/home/you/code/empty", at: 1 }]);
-  await page.evaluate(() => ((window as unknown as { __omherPastChats: unknown[] }).__omherPastChats = []));
-  await page.getByTestId("session-new").click();
-  await page.getByTestId("session-past-codex").click();
-  await expect(page.getByTestId("session-past-none")).toHaveText("No Codex conversations in these folders");
-  await page.getByTestId("session-past-back").click();
-  await expect(page.getByTestId("session-menu")).toBeVisible();
-});
 
 test("⌘N opens the + menu; ⌘⇧] and ⌘⇧[ move between sessions; nothing while a Korean word is composing", async ({ page }) => {
   await open(page);

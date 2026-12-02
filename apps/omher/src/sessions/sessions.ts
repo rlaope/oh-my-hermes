@@ -47,7 +47,7 @@ import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink"
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
 import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
 import { getDraft, setDraft as setUnsent } from "../app/drafts";
-import { getHost, type ChatEvent, type ChatInput, type ConvState, type PastChat, type SessionHost } from "./host";
+import { getHost, type ChatEvent, type ChatInput, type ConvState, type SessionHost } from "./host";
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
 import { folderKey, getStore, notifyEnabled, notifySessionEvent, notifySessionNote, onBridgeEvent, selectAsks, setChatRoute, setSessionKeyLookup, setTermAskOpen, type OutFile, type SentFile, type Store } from "../state/store";
@@ -61,7 +61,6 @@ import { noteEdits, overlapOn } from "./editOverlap";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
 import { continuesItself, type SavedSession } from "../app/resume";
-import { ownsPast, shellOnPast } from "./pastRunning";
 import { sessionEnding } from "../app/sessionEnd";
 import { accountGroups } from "../settings/accounts/useAccounts";
 import { modesOf, steersOf } from "./controls";
@@ -1188,9 +1187,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
    * TERMINALS +: start `agent` (or the Shell, `SHELL`) in a terminal in `cwd` (none: the last folder used, else home)
    * at once, and open it. Never a chat: an agent that usually opens as omher's chat is opened as its own terminal.
    * A Shell runs `shell` (an id from the shell's list; none: Settings › Terminal › Default shell, else the login shell).
-   * `conv`: the conversation it continues (continuePast), as a row that had it continues it after a restart.
    */
-  const startTerminal = (agent: AgentId, cwd?: string, shell?: string, conv?: Pick<SessionRec, "agentSession" | "used" | "agentTitle" | "promptTitle">): string | null => {
+  const startTerminal = (agent: AgentId, cwd?: string, shell?: string): string | null => {
     const at = cwd || draftFolder(state.recent, state.home);
     if (!at) return null;
     const id = `s${++seq}`;
@@ -1209,7 +1207,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       ...(asTerminal ? { open: "terminal" as const } : {}),
       ...(account ? { account } : {}),
       ...(shellId ? { shell: shellId } : {}),
-      ...conv,
       fgAgent: null,
     };
     const recent = pushRecent(state.recent, { agent, cwd: at, at: startedAt });
@@ -1465,35 +1462,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     fgIdTimer.delete(id);
     const t = terms.get(id);
     if (isShell(r.agent) && isFgCli(agent) && fgHasId(agent) && t && t.hostId !== null && !t.closed) findFgId(id, t, t.run, t.hostId, agent, ID_ASK_FIRST_MS);
-  };
-
-  /**
-   * Continue a conversation Claude Code or Codex keeps (made in its CLI, or anywhere else) as a TERMINALS row: that
-   * agent's own terminal in the conversation's folder, holding the conversation as a row does that continues it after
-   * a restart (termStart: `claude --resume <id>`, `codex resume <id>`; rule 11), so the CLI shows its own history.
-   * The conversation was used (it has the person's words), so a file of it that is gone was deleted and the row says
-   * so instead of starting a new one. A row that already holds that conversation is opened instead, so no second CLI
-   * runs on the same id: that agent's own row (started again when it ended), or a Shell row with that CLI in front on
-   * that conversation. A row closed moments ago is still one: its program runs on hidden for the undo window, so the
-   * close is undone and the row opens, instead of a second CLI writing the same conversation.
-   * Only a terminal row counts as the agent's own: a saved chat-mode row of that agent is kept but never listed and
-   * never starts again (`restore`, terminalOnly), and no new chat-mode row can be made (no caller opens a
-   * draft), so no chat-view row can hold a live CLI on that id.
-   */
-  const continuePast = (chat: PastChat): string | null => {
-    const ownRow = (r: SessionRec) => ownsPast(r, chat, state.agents);
-    const shellOn = (r: SessionRec) => shellOnPast(r, chat);
-    const held = [...heldRecs.values()].find((r) => ownRow(r) || shellOn(r));
-    if (held && undoClose(held.id)) return held.id;
-    const own = state.list.find(ownRow);
-    const inShell = state.list.find((r) => shellOn(r) && r.status === "running");
-    const there = own ?? inShell;
-    if (there) {
-      store().actions.openSession(there.id);
-      if (there === own && (there.status === "exited" || there.status === "failed")) void restart(there.id);
-      return there.id;
-    }
-    return startTerminal(chat.agent, chat.cwd, undefined, { agentSession: chat.id, used: true, ...(chat.named ? { agentTitle: chat.title } : { promptTitle: chat.title }) });
   };
 
   /** Show session `id`'s folder in the file manager; a failure is said under its chat. */
@@ -3496,7 +3464,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     },
     /** The native folder dialog (TERMINALS + menu's "Choose folder…"); null when cancelled. */
     pickFolder: (at: string) => host.pickFolder(at),
-    continuePast,
     revealFolder,
     openTerminal,
     setDraft,

@@ -1,7 +1,7 @@
 // The generic coding agents on the Agent Client Protocol adapter (Gemini CLI, Qwen Code, Kimi Code, Copilot CLI,
 // Cline: rows of the shell's list), on the mock host (the browser build's MockHost sends what acp_chat.rs sends for the
 // real CLIs: signed out, as none has a free model). Kilo Code is no longer offered. The + menu shows the installed agents and folds the rest behind one "More
-// agents" row, with "Continue a conversation" under it from the first view; folded or opened it stays inside a
+// agents" row; folded or opened it stays inside a
 // 900x600 window (its list scrolls there) and at 1280x820 the first view needs no scrolling. A missing agent's row
 // gives its whole install line as copyable text. An installed agent that is not signed in ends in one plain line
 // with its own sign-in command and Open in Terminal, never a raw error or a field that takes a key.
@@ -88,17 +88,16 @@ const geometry = (page: Page) =>
           return b.top >= box.top - 0.5 && b.bottom <= box.bottom + 0.5;
         })
         .map((r) => r.dataset.testid!),
-      // the height of every row that holds one line (an agent with no second line, More agents, a past-conversation row)
+      // the height of every row that holds one line (an agent with no second line, More agents)
       oneLine: [...new Set(rows.filter((r) => !r.querySelector(".ss-as")).map((r) => r.getBoundingClientRect().height))],
     };
   });
 
 /** The agents that are not installed in these tests' usual set. */
 const MISSING: string[] = ["dsh", "pi", "omp", "grok", "qwen", "kimi", "copilot", "cline"];
-const PAST = ["session-past-claude", "session-past-codex"];
 
 for (const theme of ["dark", "light"]) {
-  test(`the + menu at 900x600: installed agents, one More agents row, then Continue a conversation, in the window (${theme})`, async ({ page }) => {
+  test(`the + menu at 900x600: installed agents, then one More agents row, in the window (${theme})`, async ({ page }) => {
     await page.setViewportSize({ width: 900, height: 600 });
     await open(page, ["claude", "codex", "omo", "omh", "opencode", "gemini"], theme);
     await plus(page);
@@ -113,11 +112,10 @@ for (const theme of ["dark", "light"]) {
     for (const a of ["qwen", "kimi", "copilot", "cline", "pi", "kilo"]) await expect(menu.getByTestId(`session-agent-${a}`)).toHaveCount(0);
     // the generic agent's row carries the mark its shell row names, never a letter
     await expect(menu.getByTestId("session-agent-gemini").locator('svg[data-agent]:not([data-agent="letter"])')).toHaveCount(1);
-    // "Continue a conversation" is in the menu as first opened, under More agents, which stays closed
-    await expect(menu.locator(".ss-h").last()).toHaveText("Continue a conversation");
-    expect(await menu.locator("[role=menuitem]").evaluateAll((els) => els.slice(-3).map((e) => e.getAttribute("data-testid")))).toEqual(["session-more", ...PAST]);
+    // More agents is the menu's last row as first opened, and stays closed
+    expect(await menu.locator("[role=menuitem]").evaluateAll((els) => els.slice(-1).map((e) => e.getAttribute("data-testid")))).toEqual(["session-more"]);
     const g = await geometry(page);
-    expect(g.rows).toBe(9);
+    expect(g.rows).toBe(7);
     // every row holding one line is the usual 30px, folded as opened
     expect(g.oneLine).toEqual([30]);
     // More agents stays at full contrast on the first open. A visible scrollbar still says the list scrolls;
@@ -141,11 +139,11 @@ for (const theme of ["dark", "light"]) {
       expect(cs.mask).toBe("none");
     }
     expect(g.inView.slice(0, 6)).toEqual(["claude", "codex", "omo", "omh", "opencode", "gemini"].map((a) => `session-agent-${a}`));
-    // End reaches the last past-conversation row without More agents being opened
+    // End reaches More agents without opening it
     await page.keyboard.press("End");
-    await expect(menu.getByTestId("session-past-codex")).toBeFocused();
+    await expect(more).toBeFocused();
     await expect(more).toHaveAttribute("aria-expanded", "false");
-    expect((await geometry(page)).inView.slice(-2)).toEqual(PAST);
+    expect((await geometry(page)).inView.slice(-1)).toEqual(["session-more"]);
     expect(g.top).toBeGreaterThanOrEqual(0);
     expect(g.bottom).toBeLessThanOrEqual(g.footTop);
     // a borderless left-aligned row, 12-13px, no box: the same look as the agent rows
@@ -159,20 +157,19 @@ for (const theme of ["dark", "light"]) {
     expect(look.align).toBe("left");
   });
 
-  test(`the + menu at 1280x820 as first opened: More agents and both Continue a conversation rows, no scrolling (${theme})`, async ({ page }) => {
+  test(`the + menu at 1280x820 as first opened: the agents and More agents, no scrolling (${theme})`, async ({ page }) => {
     await page.setViewportSize({ width: 1280, height: 820 });
     await open(page, ["claude", "codex", "omo", "omh", "opencode", "gemini"], theme);
     await plus(page);
     const menu = page.getByTestId("session-menu");
     await expect(menu.getByTestId("session-more")).toHaveAttribute("aria-expanded", "false");
-    await expect(menu.locator(".ss-h").last()).toHaveText("Continue a conversation");
     const g = await geometry(page);
-    expect(g.rows).toBe(9);
+    expect(g.rows).toBe(7);
     expect(g.scroll).toBe(false);
     expect(g.fade).toBe(false);
-    // all nine rows are wholly in view: six agents, More agents, and the two past-conversation rows
-    expect(g.inView).toHaveLength(9);
-    expect(g.inView.slice(-3)).toEqual(["session-more", ...PAST]);
+    // all seven rows are wholly in view: six agents and More agents
+    expect(g.inView).toHaveLength(7);
+    expect(g.inView.slice(-1)).toEqual(["session-more"]);
     expect(g.oneLine).toEqual([30]);
     expect(g.top).toBeGreaterThanOrEqual(0);
     expect(g.bottom).toBeLessThanOrEqual(g.footTop);
@@ -186,9 +183,6 @@ for (const theme of ["dark", "light"]) {
         .filter((r) => r.height > 0 && r.top < top - 0.5 && r.bottom > top + 0.5).length;
     });
     expect(half).toBe(0);
-    // a past-conversation row opens its list straight from here
-    await menu.getByTestId("session-past-claude").click();
-    await expect(page.getByTestId("session-past-menu")).toBeVisible();
   });
 
   for (const [width, height] of [
@@ -256,7 +250,7 @@ for (const theme of ["dark", "light"]) {
     // arrow keys reach the last folded agent
     await menu.getByTestId("session-more").focus();
     await page.keyboard.press("End");
-    await expect(menu.getByTestId("session-past-codex")).toBeFocused();
+    await expect(menu.locator("[role=menuitem]").last()).toBeFocused();
     await expect(menu.getByTestId("session-agent-cline")).toBeAttached();
     await menu.getByTestId("session-agent-cline").evaluate((e) => e.scrollIntoView({ block: "nearest" }));
     const r = (await menu.getByTestId("session-agent-cline").boundingBox())!;

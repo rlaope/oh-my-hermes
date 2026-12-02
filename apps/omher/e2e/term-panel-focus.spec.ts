@@ -107,7 +107,7 @@ test("a plain shell's panel shows its folder, program and running time, and no h
   await openFromSidebar(page, id);
   await page.getByTestId("panel-button").click();
   await expect(details(page)).toHaveAttribute("data-harness", "shell");
-  await expect(page.getByTestId("session-details-harness")).toHaveText("Shell");
+  await expect(page.getByTestId("session-details-harness")).toHaveText("Terminal");
   await expect(page.getByTestId("session-details-folder")).toHaveText("~/code/notes");
   await expect(page.getByTestId("session-details-program")).not.toBeEmpty();
   await expect(page.getByTestId("session-details-time")).toHaveText(/^\d+s$/);

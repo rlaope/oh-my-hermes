@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
+  Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
+  of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it
+  used. The read-only conversation checks that terminal restarts, rule 58 and the move to another computer use stay.
+  A bare shell's row, its details and its split-pane name read "Terminal" (ja "ターミナル") instead of "Shell"; ids
+  and the `Shell ▸` picker are unchanged. (`apps/omher/src/sessions/SessionsSection.tsx`,
+  `apps/omher/src-tauri/src/past_chats.rs`, `apps/omher/src/sessions/agents.ts`, `docs/OMHER-BOUNDARY.md` rule 30)
+
 - **omher: each thread has its own model.** A thread's header now holds the same model and reasoning control as the
   bot's main chat. A thread still starts on its bot's model; a pick there changes that thread only, through
   `chat.set_model` with the thread as `session` (Hermes' own `session.mutate` on that session), and leaves the main

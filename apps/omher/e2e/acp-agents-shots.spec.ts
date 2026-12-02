@@ -67,7 +67,7 @@ for (const theme of ["dark", "light"]) {
     if (await more.count()) {
       await more.click();
       // three of the new agents that are not installed, their whole install lines in view and clear of the fade at
-      // the list's cut edge (a line there reads dimmer than the others), then "Continue a conversation" under them
+      // the list's cut edge (a line there reads dimmer than the others)
       await page.getByTestId("session-agent-kimi").evaluate((e) => e.scrollIntoView({ block: "start" }));
     } else {
       await page.getByTestId("session-menu-list").evaluate((el) => (el.scrollTop = el.scrollHeight));

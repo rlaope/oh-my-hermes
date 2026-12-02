@@ -177,7 +177,7 @@ export const isShell = (agent: AgentId | null | undefined): boolean => agent ===
 export const agentDef = (id: AgentId): AgentDef => {
   const b = AGENTS.find((a) => a.id === id);
   if (b) return b;
-  if (id === SHELL) return { id, program: "shell", label: "Shell", mode: "terminal" };
+  if (id === SHELL) return { id, program: "shell", label: "Terminal", mode: "terminal" };
   // a TERMINALS row on another computer (rterm.ts, rule 68): the person's own `ssh`, never an agent
   if (id === RTERM) return { id, program: "ssh", label: "SSH", mode: "terminal" };
   const row = acpRow(id);
@@ -533,7 +533,7 @@ export const termMarkAgent = (rec: Pick<SessionRec, "agent" | "fgAgent" | "remot
   rec.fgAgent ?? (rec.agent === RTERM ? (rec.remoteAgent ?? null) : isShell(rec.agent) ? null : rec.agent);
 
 /** A terminal's name when nothing named it (the person, the agent's own title): the foreground CLI's label (a Shell
- *  running grok reads "Grok"), else its agent's, else "Shell". */
+ *  running grok reads "Grok"), else its agent's, else "Terminal" (`term.shell`). */
 export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Partial<Pick<SessionRec, "on" | "onLabel" | "remoteAgent" | "remoteCwd">>, agents: AgentInfo[] | null | undefined): string {
   // a row on another computer: show its requested harness (or remote folder name) when launched with one, else "On <computer>"
   if (rec.agent === RTERM && rec.on) {
@@ -548,7 +548,7 @@ export function termFallbackName(rec: Pick<SessionRec, "agent" | "fgAgent"> & Pa
 }
 
 /** A pane's name in the split's small drawings (Plans minimap, the row glyph's label): its title, but its folder's name
- *  when nothing named it, so three bare shells read `web-app`, `api-server`, `docs` and not "Shell" three times (the
+ *  when nothing named it, so three bare shells read `web-app`, `api-server`, `docs` and not "Terminal" three times (the
  *  row already sits under its folder group). */
 export function splitPaneName(rec: Pick<SessionRec, "agent" | "fgAgent" | "cwd" | "title" | "agentTitle" | "promptTitle">, agents: AgentInfo[] | null | undefined): string {
   const got = pickTitle(rec, termFallbackName(rec, agents));

@@ -308,7 +308,7 @@ describe("splitPaneName", () => {
     expect(splitPaneName(shell("/w/a", { promptTitle: "add tests" }), null)).toBe("add tests");
   });
   it("falls back to the agent's name when the folder has none", () => {
-    expect(splitPaneName(shell(""), null)).toBe("Shell");
+    expect(splitPaneName(shell(""), null)).toBe("Terminal");
   });
 });
 

@@ -39,10 +39,9 @@ import { agentWorking, gitFace, useFolderGit } from "./folderGit";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
 import { CUE_PX, useEdgeFade } from "../sidebar/edgeFade";
-import { getHost, type PastChat } from "./host";
+import { getHost } from "./host";
 import { getSessions, useSessions } from "./sessions";
 import { pickTitle } from "./titles";
-import { pastRunning } from "./pastRunning";
 import { onOpenNewSessionMenu, openNewSessionMenu, useShells } from "./newMenu";
 import { onTermSettings, readTermSettings } from "./term/settings";
 import { TermLinkGone } from "./termLinkOpen";
@@ -57,7 +56,7 @@ import { askMoveConv, canMoveNow, MoveConvAsk } from "./MoveConv";
 import { isRemote, readRemoteFolders, REMOTE_AGENT_IDS, validRemoteCwd, type RemoteProbe } from "./rterm";
 import { AttachCard, type AttachSeed } from "../peers/AttachCard";
 import { usePeers } from "../peers/links";
-import { matchesSearch, searchKey } from "../lib/textMatch";
+import { matchesSearch } from "../lib/textMatch";
 
 /** The Accounts CLI a new session of `agent` signs in as (mirrors `session_cli` in src-tauri/src/accounts.rs). */
 const SESSION_CLI: Partial<Record<AgentId, AccountCli>> = { claude: "claude", codex: "codex", grok: "grok" };
@@ -257,7 +256,7 @@ function useMenuFit(box: RefObject<HTMLDivElement | null>, ready: boolean, shape
     addEventListener("resize", measure);
     return () => {
       removeEventListener("resize", measure);
-      // the next thing shown in this box (an agent's past conversations) keeps the plain band
+      // the next thing shown in this box keeps the plain band
       pop?.style.removeProperty("--ss-air");
     };
     // measured again once placed on its side: the gap to the row differs above and below
@@ -289,7 +288,7 @@ const REMOTE_PRIMARY: readonly AgentId[] = ["claude", "codex", "omo", "omh", "gr
 
 /** The SESSIONS + menu: the installed agents with their mark and name (by tier; the last one used has the focus), then one "More
  *  agents" row that opens the agents that are not installed, dimmed, each with its install line as text (picking one
- *  copies that line; omher installs nothing), then "Continue a conversation", there as the menu first opens. A compact
+ *  copies that line; omher installs nothing), there as the menu first opens. A compact
  *  device picker beside the "New terminal" heading switches between this computer (default) and any remote computer.
  *  Arrow keys move, Tab toggles the device drawer, Enter picks, Esc closes. */
 function NewSessionMenu({
@@ -357,13 +356,11 @@ function NewSessionMenu({
   const [copied, setCopied] = useState<AgentId | null>(null);
   // the first row takes the focus once the list is there (installed first, so it is the one Enter should pick)
   const ready = agents !== null;
-  // the second step: one agent's past conversations (its own list: this menu is not measured while it shows)
-  const [past, setPast] = useState<PastAgent | null>(null);
   // the folder it starts in: the chip at the top (the last folder used, else home)
   const [folder, setFolder] = useState<string | null>(initialFolder ?? null);
   const [folders, setFolders] = useState(false);
   // measured again whenever its rows change (the folded agents, the folder list, the device drawer)
-  const fit = useMenuFit(box, ready && !past, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${deviceOpen ? "dev" : ""}:${device}`);
+  const fit = useMenuFit(box, ready, `${unfold ? "open" : "folded"}:${folders ? "folders" : ""}:${deviceOpen ? "dev" : ""}:${device}`);
   // once placed (a hidden menu cannot take focus)
   const placed = fit !== null;
   const list = useRef<HTMLDivElement>(null);
@@ -455,8 +452,6 @@ function NewSessionMenu({
     setFolders(false);
   };
   const { recent: recentFolders, home } = folderChoices(ss.recent, ss.home);
-  // the agents whose conversations can be continued, when this computer has them
-  const keeps = PAST_AGENTS.filter((id) => agents?.some((a) => a.id === id && a.path));
   // an agent that is not installed: its install line goes to the clipboard, as text (omher runs nothing)
   const copyInstall = (id: AgentId) => {
     void navigator.clipboard?.writeText(installLine(id)).then(
@@ -534,12 +529,6 @@ function NewSessionMenu({
       </button>
     );
   };
-  if (past)
-    return (
-      <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("ss.past.title", { agent: agentLabel(past, ss.agents) })} className="ss-pop">
-        <PastList agent={past} folder={at} onBack={() => setPast(null)} onPick={() => close("pick")} />
-      </Popover>
-    );
   return (
     <Popover open onClose={close} align="left" side={fit?.side ?? "bottom"} width={MENU_W} label={t("term.new")} className={`ss-pop${ready && !fit ? " ss-pop-measuring" : ""}`}>
       <div
@@ -824,23 +813,6 @@ function NewSessionMenu({
               </button>
             )}
             {unfold && parts?.more.map(row)}
-            {keeps.length > 0 && (
-              <>
-                <div className="ss-sep" />
-                <div className="ss-h">{t("ss.past.head")}</div>
-                {keeps.map((id) => (
-                  <button key={id} type="button" role="menuitem" className="ss-item" onClick={() => setPast(id)} data-testid={`session-past-${id}`}>
-                    <span className="ss-ic">
-                      <AgentMark agent={id} />
-                    </span>
-                    <span className="ss-n">{agentLabel(id, ss.agents)}</span>
-                    <span className="ss-chev" aria-hidden="true">
-                      ›
-                    </span>
-                  </button>
-                ))}
-              </>
-            )}
           </>
         )}
         </div>
@@ -863,10 +835,6 @@ function NewSessionMenu({
   );
 }
 
-/** The agents whose conversations can be continued here: they keep them in files omher can read. */
-const PAST_AGENTS = ["claude", "codex"] as const;
-type PastAgent = (typeof PAST_AGENTS)[number];
-
 /** How long ago `at` (seconds since the epoch) was: \"now\", \"5m\", \"3h\", \"2d\". */
 export function ageOf(at: number, nowMs = Date.now()): string {
   const s = Math.max(0, Math.floor(nowMs / 1000 - at));
@@ -874,222 +842,6 @@ export function ageOf(at: number, nowMs = Date.now()): string {
   if (s < 3600) return t("unit.m", { n: Math.floor(s / 60) });
   if (s < 86_400) return t("unit.h", { n: Math.floor(s / 3600) });
   return t("unit.d", { n: Math.floor(s / 86_400) });
-}
-
-/** Which conversations the + menu's second step lists: those of the menu's folder, or of every folder. */
-export type PastScope = "here" | "all";
-const PAST_SCOPE_KEY = "omher.past.scope";
-
-/** The scope the person last picked (This folder unless they picked All folders). */
-export function readPastScope(): PastScope {
-  try {
-    return localStorage.getItem(PAST_SCOPE_KEY) === "all" ? "all" : "here";
-  } catch {
-    return "here";
-  }
-}
-
-export function savePastScope(scope: PastScope): void {
-  try {
-    localStorage.setItem(PAST_SCOPE_KEY, scope);
-  } catch {
-    /* no storage: it is asked again next time */
-  }
-}
-
-/** A row's dim line: the last thing said, as "You: …" or "Agent: …"; empty when the file's end held none. */
-export function pastSaid(c: Pick<PastChat, "last">): string {
-  if (!c.last?.text) return "";
-  return t(c.last.role === "user" ? "ss.past.you" : "ss.past.agentSaid", { text: c.last.text });
-}
-
-/** A Codex fork's mark: "fork of <title>" when the conversation it came from is listed, else "fork"; empty when it
- *  is not a fork. */
-export function pastFork(c: Pick<PastChat, "fork">): string {
-  if (c.fork === undefined || c.fork === null) return "";
-  return c.fork ? t("ss.past.forkOf", { title: c.fork }) : t("ss.past.fork");
-}
-
-/** Whether conversation `c` matches the filter `needle`: by its title, its last line or its folder (as the row shows
- *  it, or whole), as every list search compares (`matchesSearch`: case ignored, Unicode composed, so a decomposed
- *  Korean folder name as the CLI wrote it matches the same name typed). */
-export function pastMatches(c: PastChat, needle: string, home: string | null): boolean {
-  const n = searchKey(needle.trim());
-  return matchesSearch(n, c.title, c.last?.text, c.cwd, tildePath(c.cwd.normalize("NFC"), home?.normalize("NFC") ?? null), pastFork(c));
-}
-
-/** The + menu's second step: `agent`'s recent conversations in the menu's folder (`folder`, its chip), or in every
- *  folder that agent keeps conversations for (the switch, remembered), newest first. Each row is its title (and a
- *  Codex fork's mark) over the last thing said and its folder and age; a filter narrows them. Picking one continues it
- *  as a TERMINALS row. ← (from a row) goes back to the agents. */
-function PastList({ agent, folder, onBack, onPick }: { agent: PastAgent; folder: string; onBack: () => void; onPick: () => void }) {
-  const ss = useSessions();
-  const box = useRef<HTMLDivElement>(null);
-  const [rows, setRows] = useState<PastChat[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [scope, setScope] = useState<PastScope>(readPastScope);
-  const [needle, setNeedle] = useState("");
-  const all = scope === "all";
-  useEffect(() => {
-    let live = true;
-    setRows(null);
-    setError(null);
-    getHost()
-      .pastChats(agent, folder ? [folder] : [], all)
-      .then((r) => live && setRows(r))
-      .catch((e: unknown) => live && (setRows([]), setError(e instanceof Error ? e.message : String(e))));
-    return () => {
-      live = false;
-    };
-  }, [agent, folder, all]);
-  const loaded = rows !== null;
-  useEffect(() => {
-    if (!loaded) return;
-    // the filter once the list is there (typing narrows it at once); else the first row
-    (box.current?.querySelector<HTMLElement>(".ss-past-filter input") ?? box.current?.querySelector<HTMLElement>("[role=menuitem]"))?.focus({ preventScroll: true });
-  }, [loaded]);
-  const pick = (s: PastScope) => {
-    savePastScope(s);
-    setScope(s);
-  };
-  const shown = (rows ?? []).filter((c) => pastMatches(c, needle, ss.home));
-  const label = agentLabel(agent, ss.agents);
-  return (
-    <div
-      ref={box}
-      role="menu"
-      aria-label={t("ss.past.title", { agent: label })}
-      data-testid="session-past-menu"
-      onKeyDown={(e) => {
-        const inField = (e.target as HTMLElement).tagName === "INPUT";
-        if (e.key === "ArrowLeft" && !inField) {
-          e.preventDefault();
-          onBack();
-          return;
-        }
-        // in the filter only ↓ and ↑ move (the other keys edit it)
-        if (inField && e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-        const items = [...(box.current?.querySelectorAll<HTMLElement>(".ss-past-filter input, [role=menuitem], [role=menuitemradio]") ?? [])];
-        const i = items.indexOf(document.activeElement as HTMLElement);
-        const to = e.key === "ArrowDown" ? i + 1 : e.key === "ArrowUp" ? i - 1 : e.key === "Home" ? 0 : e.key === "End" ? items.length - 1 : null;
-        if (to === null || !items.length) return;
-        e.preventDefault();
-        const next = items[(to + items.length) % items.length];
-        next?.focus({ preventScroll: true });
-        next?.scrollIntoView({ block: "nearest" });
-      }}
-    >
-      <button type="button" role="menuitem" className="ss-item ss-past-back" onClick={onBack} data-testid="session-past-back" aria-label={t("ss.past.back")}>
-        <span className="ss-ic" aria-hidden="true">
-          ‹
-        </span>
-        <span className="ss-ic">
-          <AgentMark agent={agent} />
-        </span>
-        <span className="ss-n">{label}</span>
-      </button>
-      <div className="ss-h">{t("ss.past.head")}</div>
-      <div className="ss-past-scope" role="group" aria-label={t("ss.past.scope")} data-testid="session-past-scope">
-        {(["here", "all"] as const).map((s) => (
-          <button
-            key={s}
-            type="button"
-            role="menuitemradio"
-            aria-checked={scope === s}
-            className={scope === s ? "on" : undefined}
-            title={s === "here" ? folder : undefined}
-            onClick={() => pick(s)}
-            data-testid={`session-past-scope-${s}`}
-          >
-            {t(s === "here" ? "ss.past.here" : "ss.past.all")}
-          </button>
-        ))}
-      </div>
-      {loaded && rows.length > 0 && (
-        <label className="ss-past-filter">
-          <input
-            type="search"
-            value={needle}
-            placeholder={t("ss.past.filter")}
-            aria-label={t("ss.past.filter")}
-            spellCheck={false}
-            onChange={(e) => setNeedle(e.target.value)}
-            data-testid="session-past-filter"
-          />
-        </label>
-      )}
-      {!loaded && <div className="ss-empty">{t("ss.past.looking")}</div>}
-      {loaded && rows.length === 0 && (
-        <div className="ss-empty" data-testid="session-past-none" title={error ?? undefined}>
-          {all ? t("ss.past.noneAll", { agent: label }) : t("ss.past.none", { agent: label })}
-        </div>
-      )}
-      {loaded && rows.length > 0 && shown.length === 0 && (
-        <div className="ss-empty" data-testid="session-past-nomatch">
-          {t("ss.past.noMatch")}
-        </div>
-      )}
-      {shown.length > 0 && (
-        <div className="ss-scroll ss-past" data-testid="session-past-list">
-          {shown.map((c) => {
-            const said = pastSaid(c);
-            const fork = pastFork(c);
-            // open now: in a TERMINALS row here (picking it opens that row), or elsewhere (it cannot be opened twice)
-            const run = pastRunning(c, ss.list, ss.agents);
-            const runLine = run?.where === "here" ? t("ss.past.runHere", { name: run.name }) : run ? t("ss.past.runElsewhere") : "";
-            const runShort = run?.where === "elsewhere" ? t("ss.past.runAway") : runLine;
-            return (
-              <button
-                key={c.id}
-                type="button"
-                role="menuitem"
-                className={`ss-item ss-past-row${run?.where === "elsewhere" ? " ss-past-away" : ""}`}
-                aria-disabled={run?.where === "elsewhere" || undefined}
-                title={[c.title, fork, runLine, said, c.cwd].filter(Boolean).join("\n")}
-                onClick={() => {
-                  if (run?.where === "elsewhere") return;
-                  onPick();
-                  getSessions().continuePast(c);
-                }}
-                data-testid={`session-past-row-${c.id}`}
-                data-running={run?.where}
-              >
-                <span className="ss-n ss-n-as">
-                  <span className="ss-head">
-                    <span className="ss-l">{c.title}</span>
-                    {fork && (
-                      <span className="ss-past-fork" data-testid="session-past-fork">
-                        {fork}
-                      </span>
-                    )}
-                    {run && (
-                      <span className="ss-past-run" data-testid="session-past-running">
-                        {t("ss.past.running")}
-                      </span>
-                    )}
-                  </span>
-                  {run ? (
-                    <span className="ss-as ss-past-said" data-testid="session-past-where">
-                      {runShort}
-                    </span>
-                  ) : (
-                    said && (
-                      <span className="ss-as ss-past-said" data-testid="session-past-said">
-                        {said}
-                      </span>
-                    )
-                  )}
-                  <span className="ss-as">
-                    {tildePath(c.cwd, ss.home)} · {ageOf(c.at)}
-                  </span>
-                </span>
-              </button>
-            );
-          })}
-        </div>
-      )}
-    </div>
-  );
 }
 
 /** The + menu's one quiet line for a person who has Hermes but not oh-my-hermes: "Add oh-my-hermes" closes the menu

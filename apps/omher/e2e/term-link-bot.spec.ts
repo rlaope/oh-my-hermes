@@ -117,7 +117,7 @@ test("a bot's request shows a card and types nothing until Allow; Deny types not
   await ask(page, link, "rm -rf build\nmake");
   const card = page.getByTestId("term-share-card");
   await expect(card).toHaveCount(1);
-  await expect(card.locator(".card-title")).toHaveText("Kami wants to type into Shell");
+  await expect(card.locator(".card-title")).toHaveText("Kami wants to type into Terminal");
   await expect(card.getByTestId("term-share-prompt")).toHaveText("rm -rf build\nmake");
   await expect(card.locator("button")).toHaveText(["Deny", "Allow once"]);
   // Deny has the focus: a stray Enter is not an Allow
@@ -186,7 +186,7 @@ test("every request asks: two from Kami are two cards, and the second types noth
   // the same sender name again: its own card, nothing typed while it waits
   await ask(page, la, "two");
   await expect(card).toHaveCount(1);
-  await expect(card.locator(".card-title")).toHaveText("Kami wants to type into Shell");
+  await expect(card.locator(".card-title")).toHaveText("Kami wants to type into Terminal");
   await expect(card.getByTestId("term-share-prompt")).toHaveText("two");
   await page.waitForTimeout(3500);
   expect(await ours()).toEqual(["one"]);

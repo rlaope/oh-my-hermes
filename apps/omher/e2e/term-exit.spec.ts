@@ -183,7 +183,7 @@ test("Claude Code /exit: the same row and terminal go on as the login shell, the
   // the same row, now a shell: shell icon, name Shell, running, the same terminal element
   await expect(page.getByTestId(`session-${id}`)).toHaveCount(1);
   await expect(row.getByTestId("term-row-mark")).toHaveAttribute("data-agent", "shell");
-  await expect(row.getByTestId("session-name")).toHaveText("Shell");
+  await expect(row.getByTestId("session-name")).toHaveText("Terminal");
   await expect(row).toHaveAttribute("data-term-status", /idle|busy/);
   expect((await list(page)).find((r) => r.id === id)).toMatchObject({ agent: "shell", status: "running" });
   const shellPty = await pty(page, id);

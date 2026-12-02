@@ -756,18 +756,6 @@ fn list_with(home: &Path, run: impl FnOnce() -> Option<Vec<Listed>>) -> Option<A
     got
 }
 
-/// The conversations Claude Code's own list held at its last answer, in every Claude home a row asked for, when that
-/// answer is at most `LIST_KEEP * 4` old (as long as the memo keeps it); `None` when there is none. It reads the memo
-/// only: nothing is run for it (rule 30's list marks what is open now with it).
-pub fn listed_now() -> Option<std::collections::HashSet<String>> {
-    let m = memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let fresh: Vec<&Arc<Vec<Listed>>> = m.lists.values().filter(|(at, _)| at.elapsed() < LIST_KEEP * 4).filter_map(|(_, got)| got.as_ref()).collect();
-    if fresh.is_empty() {
-        return None;
-    }
-    Some(fresh.iter().flat_map(|l| l.iter().map(|x| x.session_id.clone())).collect())
-}
-
 /// When Claude home `home`'s list held in the memo was read, in ms since the epoch.
 fn listed_at(home: &Path) -> Option<f64> {
     let m = memo().lock().unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -1178,24 +1166,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&home);
     }
 
-    /// Rule 30's running mark takes the last answer and runs nothing: a conversation in a fresh answer is listed.
+    /// When the last answer was read, on the wall clock (rule 66 weighs a hook reading against it).
     #[test]
-    fn the_last_answer_names_what_is_open_now_and_asking_runs_nothing() {
-        let home = scratch("listed-now");
+    fn the_last_answer_is_dated_on_the_wall_clock() {
+        let home = scratch("listed-at");
         let id = "0f0f0f0f-1111-4222-8333-444444444444";
         let before = SystemTime::now().duration_since(UNIX_EPOCH).unwrap().as_secs_f64() * 1000.0;
         list_with(&home, || Some(vec![Listed { session_id: id.into(), pid: Some(7), status: "idle", waiting_for: None }]));
-        assert!(listed_now().is_some_and(|ids| ids.contains(id)));
-        // when that answer was read (rule 66 weighs a hook reading against it), on the wall clock
         let at = listed_at(&home).unwrap();
         assert!(at >= before - 5.0 && at <= before + 5_000.0, "{at} {before}");
         assert_eq!(listed_at(&home.join("never-asked")), None);
-        let src = include_str!("agent_state.rs").replace("\r\n", "\n");
-        let body = &src[src.find("pub fn listed_now()").unwrap()..];
-        let body = &body[..body.find("\n}\n").unwrap()];
-        for runs in ["list_for(", "list_with(", "run_list(", "launch_for("] {
-            assert!(!body.contains(runs), "{runs}");
-        }
         let _ = std::fs::remove_dir_all(&home);
     }
 

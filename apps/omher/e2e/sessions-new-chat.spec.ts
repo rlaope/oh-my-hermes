@@ -245,7 +245,7 @@ test("the + menu: installed agents first by tier (the last one used has the focu
   await expect(menu.getByTestId("session-agent-dsh")).toBeFocused();
   await menu.getByTestId("session-more").click();
   await page.keyboard.press("Home");
-  // the agent rows ("Continue a conversation" follows them): the tiers hold even though DSH was used last
+  // the agent rows: the tiers hold even though DSH was used last
   const items = menu.locator("[role=menuitem][data-testid^=session-agent-]");
   await expect(menu.getByTestId("session-agent-claude")).toBeFocused();
   expect(await items.evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")))).toEqual(
@@ -292,10 +292,7 @@ test("the + menu: installed agents first by tier (the last one used has the focu
   await expect(menu.getByTestId("session-agent-codex")).toBeFocused();
   await page.keyboard.press("ArrowUp");
   await page.keyboard.press("ArrowUp");
-  // up from the top wraps to the menu's last row: "Continue a conversation" with Codex, under the agents
-  await expect(menu.getByTestId("session-past-codex")).toBeFocused();
-  await page.keyboard.press("ArrowUp");
-  await page.keyboard.press("ArrowUp");
+  // up from the top wraps to the menu's last row, the last agent
   await expect(menu.getByTestId("session-agent-agy")).toBeFocused();
   await page.keyboard.press("Escape");
   await expect(menu).toHaveCount(0);
