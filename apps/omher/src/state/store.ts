@@ -3986,7 +3986,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     panelTerminal: (bot) => bridge.request("panel.terminal", { bot }),
     panelWorktrees: (bot) => bridge.request("panel.worktrees", { bot }),
     panelDiff: (bot, path) => bridge.request("panel.diff", { bot, path }),
-    readMedia: (bot, path, info) => bridge.request("media.read", info ? { bot, path, info } : { bot, path }),
+    // a thread's bubbles name their chat key (`fold:<bot>:<thread>`): the file is the bot's, asked as the bot
+    readMedia: (key, path, info) => {
+      const bot = chatTarget(key, botNames(state)).bot;
+      return bridge.request("media.read", info ? { bot, path, info } : { bot, path });
+    },
     runsList: (bot) => bridge.request("runs.list", { bot }),
     kanbanBoard: () => bridge.request("bots.kanban_board", {}),
     runsGet: (bot, run) => bridge.request("runs.get", { bot, run }),

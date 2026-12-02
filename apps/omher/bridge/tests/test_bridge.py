@@ -3374,7 +3374,8 @@ class Media(BridgeCase):
         con.execute("CREATE TABLE messages (id INTEGER PRIMARY KEY, session_id TEXT, role TEXT, content TEXT)")
         con.executemany("INSERT INTO sessions VALUES (?, ?, ?)",
                         [("main", "tui", ob.BOT_CHAT_TITLE), ("sl", "slack", None), ("cli", "cli", "scratch"),
-                         ("sub", "subagent", None)])
+                         ("sub", "subagent", None), ("th", "tui", ob.THREAD_PREFIX + "Render the clip"),
+                         ("fake", "cli", "omher  Render the clip"), ("like", "cli", "omher _ x")])
         con.executemany("INSERT INTO messages (session_id, role, content) VALUES (?, ?, ?)", rows)
         con.commit()
         con.close()
@@ -3383,7 +3384,8 @@ class Media(BridgeCase):
         out = d / "out"
         out.mkdir()
         f = {"png": out / "a.png", "slack": out / "s.mp4", "user": out / "u.png", "cli": out / "c.png",
-             "sub": out / "sub.png", "prose": out / "p.png", "secret": d / "secret.txt"}
+             "sub": out / "sub.png", "prose": out / "p.png", "secret": d / "secret.txt", "thread": out / "t.mp4",
+             "fake": out / "fake.png", "like": out / "like.png"}
         for p in f.values():
             p.write_bytes(b"\x89PNG-ish")
         (out / "link.png").symlink_to(f["secret"])
@@ -3404,6 +3406,9 @@ class Media(BridgeCase):
                 ("cli", "assistant", f"MEDIA:{f['cli']}"),
                 ("sub", "assistant", f"MEDIA:{f['sub']}"),
                 ("main", "assistant", f"see MEDIA:{f['prose']} and\n```\nMEDIA:{f['secret']}\n```"),
+                ("th", "assistant", f"Rendered.\n\nMEDIA:{f['thread']}"),
+                ("fake", "assistant", f"MEDIA:{f['fake']}"),
+                ("like", "assistant", f"MEDIA:{f['like']}"),
             ])
             s = await self.open(env)
             r = await s.req("media.read", bot="kami", path=str(f["png"]))
@@ -3419,10 +3424,14 @@ class Media(BridgeCase):
             self.assertTrue((await s.req("media.read", bot="kami", path=str(f["slack"])))["ok"], "elsewhere session")
             self.assertTrue((await s.req("media.read", bot="kami", path=str(out / "inner.png")))["ok"],
                             "a symlink inside its own folder")
+            # a thread (or folder chat) omher made is the bot's own chat too: what it sends there plays in the thread
+            self.assertTrue((await s.req("media.read", bot="kami", path=str(f["thread"])))["ok"], "a thread's answer")
             for path, why in [(f["user"], "a user message"), (f["cli"], "a cli session"), (f["sub"], "a subagent"),
                               (f["prose"], "not a whole line"), (f["secret"], "fenced code"),
                               (out / "link.png", "symlink escape"), (out / "dir.png", "a directory"),
-                              (out / "never.png", "never named"), (Path("/etc/hosts"), "never named")]:
+                              (out / "never.png", "never named"), (Path("/etc/hosts"), "never named"),
+                              (f["fake"], "a cli session titled like a thread"),
+                              (f["like"], "a LIKE wildcard in the prefix")]:
                 r = await s.req("media.read", bot="kami", path=str(path))
                 self.assertFalse(r["ok"], why)
                 self.assertEqual(r["error"]["code"], "not_found", why)

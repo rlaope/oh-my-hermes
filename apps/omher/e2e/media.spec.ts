@@ -197,6 +197,25 @@ test("media.read serves only files the bot named; anything else says it couldn't
   await expect(tl).not.toContainText("MEDIA:");
 });
 
+test("a file the bot sends in a thread plays in that thread, read as the bot's own", async ({ page }) => {
+  const { result } = await mock("mock.threads", { bot: "default", threads: [{ title: "Render the clip", ago: 60 }] });
+  const thread = result.threads[0];
+  await mock("mock.threadAnswer", { bot: "default", thread, text: "Rendered.\n\nMEDIA:/w/media/clip.mp4" });
+  await page.goto("/");
+  await page.getByText("Render the clip", { exact: true }).click();
+  const pane = page.getByTestId("thread-chat");
+  await expect(pane).toHaveAttribute("data-thread", thread);
+  const video = pane.getByTestId("media-video");
+  await expect.poll(() => video.evaluate((v: HTMLVideoElement) => v.readyState), { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+  await expect(pane).not.toContainText("MEDIA:");
+  // asked as the bot, never as the thread's chat key
+  const reads = (await mock("mock.calls")).result.calls.filter((c: any) => c.op === "media.read" && c.params.path === "/w/media/clip.mp4");
+  expect(reads.length).toBeGreaterThan(0);
+  for (const c of reads) expect(c.params.bot).toBe("default");
+  // a browser has nothing to open the file with: the bare player, no actions row
+  await expect(pane.getByTestId("media-actions")).toHaveCount(0);
+});
+
 test("screenshots: media in the chat, dark and light", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   await page.setViewportSize({ width: 1440, height: 900 });

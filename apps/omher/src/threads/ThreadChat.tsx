@@ -6,6 +6,7 @@ import { selectAsks, useStore } from "../state/store";
 import type { Bot } from "../lib/protocol";
 import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
+import { PanelButton } from "../chat/parts/PanelButton";
 import { LostTurnBlock } from "../chat/parts/LostTurnBlock";
 import { promptsOf } from "../chat/parts/promptHistory";
 import { Avatar } from "../ui";
@@ -51,12 +52,12 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         <span className="head-title th-head-title" data-testid="thread-title" title={title}>
           {title}
         </span>
-        {Picker && (
-          <div className="head-right" data-testid="thread-head-right">
-            {/* one control per thread: a request still out for another thread never holds or notes on this one */}
-            <Picker key={thread} bot={bot} chat={chat} thread={thread} />
-          </div>
-        )}
+        <div className="head-right" data-testid="thread-head-right">
+          {/* one control per thread: a request still out for another thread never holds or notes on this one */}
+          {Picker && <Picker key={thread} bot={bot} chat={chat} thread={thread} />}
+          {/* the bot's right panel (Details, Plans), as in its main chat: a thread's work runs under the same bot */}
+          <PanelButton bot={bot} />
+        </div>
       </header>
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
         <Timeline
