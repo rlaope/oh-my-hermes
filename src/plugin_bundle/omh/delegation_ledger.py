@@ -362,6 +362,9 @@ def _valid_child(value: object) -> dict[str, Any] | None:
     index = value.get("task_index")
     if isinstance(index, int) and not isinstance(index, bool) and 0 <= index < 1024:
         entry["task_index"] = index
+    ended = exit_of(value.get("exit")) if isinstance(value.get("exit"), dict) else {}
+    if ended:
+        entry["exit"] = ended
     stop = value.get("stop")
     if isinstance(stop, dict) and _number(stop.get("observed_at")) is not None:
         entry["stop"] = {
@@ -370,6 +373,25 @@ def _valid_child(value: object) -> dict[str, Any] | None:
             "duration_ms": _duration(stop.get("duration_ms")),
         }
     return entry
+
+
+def exit_of(entry: object) -> dict[str, Any]:
+    """How Hermes says one child ended, from its result entry (or a stored ``exit``): ``exit_reason`` (a word),
+    ``truncated`` (budget exhausted) and ``schema_valid`` (only when a schema was asked). ``{}`` when none is given.
+
+    Hermes keeps ``status: completed`` for a child that ran out of iterations with a summary in hand; these fields are
+    what tell that apart from finished work (#3309). Metadata only: no summary text is kept.
+    """
+    if not isinstance(entry, dict):
+        return {}
+    ended: dict[str, Any] = {}
+    reason = _text(entry.get("exit_reason"), WORD_LIMIT)
+    if reason:
+        ended["exit_reason"] = reason
+    for key in ("truncated", "schema_valid"):
+        if isinstance(entry.get(key), bool):
+            ended[key] = entry[key]
+    return ended
 
 
 def _duration(value: object) -> int | None:
@@ -717,12 +739,15 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
                 observed = reported.get(index)
                 if observed:
                     child["observed_route"] = observed
+                if exits.get(index):
+                    child["exit"] = exits[index]
         else:
             ledger_declines["sync_children_unpaired"] += 1
         return True
 
-    # Hermes 0.22.5+ reports, per task, where a backend-routed child ran.
+    # Hermes 0.22.5+ reports, per task, where a backend-routed child ran, and how each one ended.
     reported: dict[int, dict[str, Any]] = {}
+    exits: dict[int, dict[str, Any]] = {}
     for position, entry in enumerate(results):
         if not isinstance(entry, dict):
             continue
@@ -731,6 +756,9 @@ def observe_delegate_call(kwargs: dict[str, object], *, now: float | None = None
         observed = valid_observed_route(entry.get("route"))
         if observed:
             reported[index] = observed
+        ended = exit_of(entry)
+        if ended:
+            exits[index] = ended
 
     return _update(omh_home, root, bind_sync, now=moment)
 

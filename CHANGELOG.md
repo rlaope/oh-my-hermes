@@ -12,6 +12,18 @@ All notable changes will be documented here.
   control. (#3341) (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/model/ModelPicker.slot.tsx`,
   `apps/omher/bridge/omher_bridge.py`)
 
+- **dag-ulw: a node can say what its child must not do and when it stops, and settle no longer accepts a child
+  that only ran out of budget.** A node takes `forbidden` and `stop` (up to 8 one-line entries each); the child gets
+  them right after its prompt, and an exported Codex/Claude Code unit gets them in its goal section. A node with
+  either stores `contract: 2`; one with neither stores no key, keeps its digest and reads as contract 1, and a record
+  naming a newer contract is not read as an older one. Settle now reads how Hermes said the child ended
+  (`exit_reason`, `truncated`, `schema_valid`; from the call's own result, or for a background child from Hermes'
+  stored `async_delegations.result_json`): a child that stopped on `max_iterations` is refused `accepted`
+  (`child_budget_exhausted`) though Hermes reports it `completed`, so is one whose answer failed its output schema
+  (`child_output_invalid`), and the settled attempt records `child_exit`. Without those fields settle reads the stop
+  status as before. Metadata only: no child summary is kept. (#3309)
+  (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/plugin_bundle/omh/delegation_ledger.py`)
+
 - **GPT-5.6 Sol costs out at its list price again.** OpenAI's model page, re-read 2026-12-02, lists $5 / $30 per
   million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
