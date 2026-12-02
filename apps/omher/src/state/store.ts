@@ -1265,6 +1265,18 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   } else if (!res.running && next.turn && next.turn.startedAt < since) {
     next = endTurn(next, now, "done");
   }
+  // the running turn's live line sits under the last message steered into it (owner rule: a steered row moves the live
+  // block under it). mergeByTs put it back at the turn's start time, above those messages, so every re-read mid-turn
+  // (a background notice, a reconnect) made the dots and the activity line jump up and then down again
+  if (next.turn) {
+    const live = next.items.findIndex((i) => i.kind === "activity" && i.id === next.turn!.id);
+    let steer: string | undefined;
+    for (let k = live + 1; live >= 0 && k < next.items.length; k++) {
+      const i = next.items[k];
+      if (i.kind === "user" && (i.steered || i.autoSteer)) steer = i.id;
+    }
+    if (steer) next = liveBeside(next, steer, 1);
+  }
   // the turn the bridge's outage cut off here finished meanwhile: Hermes runs nothing, lost no turn, and the last row
   // is the bot's answer to THIS turn (written after it started, or right after the person's row that started it; an
   // older answer is the previous turn's, when Hermes has not saved this turn's message). It ended as done, not as
