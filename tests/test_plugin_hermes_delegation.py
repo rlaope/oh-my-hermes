@@ -540,6 +540,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         "gemini-3.6-flash": (0.75, 3.75, 0.075),
         "gemini-3.5-flash-lite": (0.30, 2.50, 0.03),
         "glm-5.3-flashx": (0.37, 1.25, 0.075),
+        # Catalog sync, 2026-12-02: GLM-5.4's pay-as-you-go card, the
+        # GLM-5.3 rates (docs.z.ai/guides/overview/pricing).
+        "glm-5.4": (1.4, 4.4, 0.26),
         # Alibaba publishes no per-model cache-hit rate: the default tenth.
         "qwen3.8-max": (2.0, 6.0, 0.20),
         "qwen3.8-flash": (0.15, 0.47, 0.015),

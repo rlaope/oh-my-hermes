@@ -551,7 +551,8 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     "glm-5.3-flash": ("zai", "openrouter", "opencode"),
     # Recognition-only, in no shipped chain (2026-11-23): Z.ai opened GLM-5.4
     # to every GLM Coding Plan user; no OpenRouter or OpenCode listing was
-    # observed, so no relay family. No page or price published yet.
+    # observed, so no relay family. Z.ai's model page and pay-as-you-go price
+    # followed (docs.z.ai, read 2026-12-02); the price row is below.
     "glm-5.4": ("zai",),
     # Recognition-only, in no shipped chain (catalog sync, 2026-10-28): Z.ai's
     # pricing page lists it and OpenRouter lists `z-ai/glm-5.3-flashx`; no
@@ -1714,6 +1715,13 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # output side dominates real spend; still an approximation, not billing.
     "glm-5.3": (1.4, 4.4),
     "glm-5.3-flash": (0.15, 0.5),
+    # Z.ai list price (docs.z.ai/guides/overview/pricing, read 2026-12-02):
+    # GLM-5.4 1.4/4.4, cached input 0.26 (APPROX_CACHE_READ_RATIO), the
+    # GLM-5.3 card; cached-input storage is free for a limited time and is
+    # not a per-token rate. The model page (docs.z.ai/guides/llm/glm-5.4)
+    # lists a 1M context, 128K output, video/image/text/file in and text out,
+    # and thinking `enabled` only. Recognition-only, in no shipped chain.
+    "glm-5.4": (1.4, 4.4),
     # Z.ai list price (docs.z.ai/guides/overview/pricing, read 2026-10-28):
     # GLM-5.3-FlashX 0.37/1.25, cached input 0.075 (APPROX_CACHE_READ_RATIO).
     # The id is listed on the glm-5.3-flash model page (it has no page of its
@@ -2062,6 +2070,8 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # tenth.
     "glm-5.3": 0.186,
     "glm-5.3-flash": 0.2,
+    # GLM-5.4: the same 0.26 against 1.4 (docs.z.ai pricing, read 2026-12-02).
+    "glm-5.4": 0.186,
     "glm-5.3-ultrafast": 0.186,
     # The same page, read 2026-10-28: GLM-5.2 cached input $0.26 against $1.4
     # (its Ultrafast serving carries the base ratio, as above), and
