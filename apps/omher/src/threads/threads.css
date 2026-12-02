@@ -243,9 +243,9 @@
 .th-g svg {
   display: block;
 }
-/* one running colour in the sidebar: a working thread turns in the running terminals' amber */
+/* one running colour in the sidebar: a working thread turns in the running terminals' violet */
 .th-g-running {
-  color: var(--term-run, #f2b705);
+  color: var(--term-run, var(--w1));
 }
 .th-g-running svg {
   animation: th-spin 0.9s linear infinite;

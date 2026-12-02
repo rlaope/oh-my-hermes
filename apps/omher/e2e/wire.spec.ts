@@ -809,7 +809,7 @@ test("no row is drawn cut at a region's end: a collapsed bot under an expanded o
   await noCutRows(page);
 });
 
-test("one running colour: a working thread's spinner is the running terminals' amber", async ({ page }) => {
+test("one running colour: a working thread's spinner is the running terminals' violet", async ({ page }) => {
   test.setTimeout(60_000);
   await open(page);
   const { gw } = await seedThreads(page);
@@ -821,8 +821,8 @@ test("one running colour: a working thread's spinner is the running terminals' a
     return { thread: getComputedStyle(glyph).color, term: getComputedStyle(mark).getPropertyValue("--term-run").trim(), run: getComputedStyle(glyph).getPropertyValue("--term-run").trim() };
   }, [gw, a] as const);
   expect(colours.run).toBe(colours.term);
-  // the theme's running amber (#f2b705 dark, #c48a00 light), never the bots' pink accent
-  expect(["rgb(242, 183, 5)", "rgb(196, 138, 0)"]).toContain(colours.thread);
+  // the theme's running violet (--w1 #be79d0 dark, --l1 #a646c4 light), never the warning yellow or the pink accent
+  expect(["rgb(190, 121, 208)", "rgb(166, 70, 196)"]).toContain(colours.thread);
 });
 
 test("the usage meter's state is a short bar, never a dot (a red dot means a failed turn only)", async ({ page }) => {
