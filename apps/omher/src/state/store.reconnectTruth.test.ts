@@ -364,16 +364,14 @@ it("an SSH bot's thread chat is read again after a reconnect, its held message a
   expect(f.store.getState().chats[SSH_TH].queue ?? []).toEqual([]);
 });
 
-it("an SSH bot's held thread message goes out when the turn ends, and Send now stops that thread", async () => {
+it("an SSH bot's held thread message goes out when that thread's turn ends", async () => {
   const f = await started({ bot: SSH });
   await f.store.actions.openThread(SSH, "th1");
   await f.store.actions.threadSend(SSH, "th1", "build it");
   f.event({ event: "turn.start", bot: SSH, session: "th1" } as BridgeEvent);
   await f.store.actions.threadSend(SSH, "th1", "and the tests");
-  const id = f.store.getState().chats[SSH_TH].queue![0];
-  await f.store.actions.queueSendNow(id, SSH_TH);
-  expect(f.calls.filter((c) => c.op === "chat.interrupt").map((c) => c.params)).toEqual([{ bot: SSH, session: "th1" }]);
-  f.event({ event: "turn.end", bot: SSH, session: "th1", outcome: "interrupted" } as BridgeEvent);
+  expect(f.store.getState().chats[SSH_TH].queue).toHaveLength(1);
+  f.event({ event: "turn.end", bot: SSH, session: "th1", outcome: "done" } as BridgeEvent);
   await settle();
   expect(f.calls.filter((c) => c.op === "chat.send").map((c) => [c.params.bot, c.params.session, c.params.text])).toEqual([
     [SSH, "th1", "build it"],

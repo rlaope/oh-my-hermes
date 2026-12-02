@@ -2207,15 +2207,6 @@ export const zh: Record<Key, string> = {
   "ab.ssh": "通过 SSH 连接",
   "ab.sshSub": "另一台电脑上的 Hermes",
   // steer queue
-  "sq.sendNow": "立即发送",
-  "sq.sendNowTip": "停止当前回答，接着发送这条",
-  "sq.steer": "Steer",
-  "sq.steerTip": "不停止，交给当前回答",
-  "sq.commandNoSteer": "命令单独运行，不会交给当前回答",
-  "sq.edit": "编辑",
-  "sq.editTip": "放回输入框",
-  "sq.delete": "删除",
-  "sq.deleteTip": "不发送",
   "bub.read": "已读",
   "bub.readAt": "已读 · {time}",
   "lost.paused": "{bot} 在一轮对话中途停止了（Hermes 重启或崩溃），因此此聊天已暂停。该轮可能已完成部分工作，Hermes 不会再次运行它。",
@@ -2228,12 +2219,7 @@ export const zh: Record<Key, string> = {
   "bub.queued": "等待中 · 当前这一轮结束后运行",
   "sq.unknown": "可能已经在回答里了",
   "sq.unused": "未使用 · 回答先停止了",
-  "sq.send": "发送",
-  "sq.sendTip": "作为新消息发送",
   "sq.heldReread": "等待中 · 连接已恢复，正在重新读取对话",
-  // steer queue sessions
-  "sqs.handed": "已交给 {agent} · 它接下来会读",
-  "sqs.noSteer": "{agent} 无法在回答中途接收消息",
   // threads under a bot (src/threads)
   "thread.new": "新线程 · {name}",
   "thread.untitled": "新线程",

@@ -1,7 +1,7 @@
 // A message typed in a bot's main chat while the bot answers is steered into the running answer at once (chat.steer,
 // no interrupt), messenger style: a plain sent bubble at the bottom with its read mark, the live dots under it.
-// Where Hermes refuses the steer (mock.steerMode reject) it waits in omher with the ↵ ↓ × buttons and no text line:
-// ↵ steers it again (or sends it now), ↓ edits, × deletes; untouched, it goes out after the turn, in order.
+// Where Hermes refuses the steer (mock.steerMode reject) it waits in omher as a muted bubble with no buttons and no
+// text line, and goes out after the turn, in order.
 // Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -49,7 +49,7 @@ async function say(page: Page, text: string) {
 }
 const held = (page: Page, text: string) => page.locator("[data-testid=bubble-user][data-held]", { hasText: text });
 const endTurn = (outcome = "done") => mock("mock.endTurn", { bot: "kami", outcome });
-/** Hermes refuses steers: what is typed mid-answer waits (the fallback), with its ↵ ↓ × buttons. */
+/** Hermes refuses steers: what is typed mid-answer waits (the fallback). */
 const refuse = () => mock("mock.steerMode", { bot: "kami", mode: "reject" });
 const accept = () => mock("mock.steerMode", { bot: "kami", mode: "accept" });
 
@@ -61,7 +61,7 @@ test("default: typed mid-answer it is steered at once (no interrupt), a plain se
   const row = page.locator("[data-testid=bubble-user]", { hasText: "keep the old timeout too" });
   await expect(row).toHaveAttribute("data-steered", "true");
   await expect(row.getByTestId("bubble-read")).toHaveText(/^Read · \d\d:\d\d$/);
-  // no ↵ mark, no waiting / steering / sent line
+  // no buttons, no waiting / steering / sent line
   await expect(row.getByTestId("queue-acts")).toHaveCount(0);
   await expect(row.locator(".msg-wait")).toHaveCount(0);
   await expect(page.locator("[data-testid=bubble-user][data-held]")).toHaveCount(0);
@@ -86,35 +86,25 @@ test("there is no setting for it: Settings › General has no While it answers c
   await expect(page.getByTestId("busy-send-seg")).toHaveCount(0);
 });
 
-test("steer refused: it waits with the ↵ ↓ × buttons and no text line under it; nothing else goes to Hermes", async ({ page }) => {
+test("steer refused: it waits with no buttons and no text line under it, then goes out after the turn", async ({ page }) => {
   await refuse();
   await running(page);
   await say(page, "and add a test for it");
   const b = held(page, "and add a test for it");
   await expect(b).toBeVisible();
-  await expect(b.getByTestId("queue-mark")).toBeVisible();
-  await expect(b.getByTestId("queue-mark")).toHaveText("↵");
+  // no × ↵ ↓ before the bubble, not even on hover
+  await b.hover();
+  await expect(b.getByTestId("queue-acts")).toHaveCount(0);
+  await expect(b.getByTestId("queue-mark")).toHaveCount(0);
+  await expect(b.getByRole("button")).toHaveCount(0);
   await expect(b.locator(".msg-wait")).toHaveCount(0);
   await expect(b.getByTestId("bubble-read")).toHaveCount(0);
-  // the mark sits before the bubble, on its line
-  const mark = (await b.getByTestId("queue-mark").boundingBox())!;
-  const bub = (await b.locator(".b").boundingBox())!;
-  expect(mark.x + mark.width).toBeLessThanOrEqual(bub.x);
-  expect(await sent()).toEqual(["Refactor the gateway retry code"]);
-  // no menu: ↵ (Steer here), ↓ (back to the box) and × (drop, shown on hover) sit before the bubble
-  await expect(b.getByTestId("queue-acts").getByRole("button")).toHaveText(["×", "↵", "↓"]);
-  // ↓ sits right beside the bubble, whether or not × shows
-  const down = (await b.getByTestId("queue-edit").boundingBox())!;
-  expect(Math.abs((await b.locator(".b").boundingBox())!.x - (down.x + down.width) - 6)).toBeLessThanOrEqual(1);
-  await expect(b.getByTestId("queue-mark")).toHaveAttribute("aria-label", "Steer");
-  await expect(b.getByTestId("queue-edit")).toHaveAttribute("aria-label", "Edit");
-  await expect(page.getByTestId("queue-menu")).toHaveCount(0);
-  await page.mouse.move(0, 0);
-  await expect(b.getByTestId("queue-delete")).toHaveCSS("opacity", "0");
-  await b.hover();
-  await expect(b.getByTestId("queue-delete")).toHaveCSS("opacity", "1");
   // a waiting bubble is muted
   expect(Number(await b.locator(".b").evaluate((el) => getComputedStyle(el).opacity))).toBeLessThan(1);
+  expect(await sent()).toEqual(["Refactor the gateway retry code"]);
+  await endTurn();
+  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "and add a test for it"]);
+  await expect(held(page, "and add a test for it")).toHaveCount(0);
 });
 
 test("auto-send: untouched messages go out after the turn ends, one per turn, in order", async ({ page }) => {
@@ -134,53 +124,10 @@ test("auto-send: untouched messages go out after the turn ends, one per turn, in
   await expect(page.locator("[data-testid=bubble-user][data-held]")).toHaveCount(0);
 });
 
-test("↵ steers a waiting one in one click: one more chat.steer, Read, never sent again, no interrupt", async ({ page }) => {
-  await refuse();
-  await running(page);
-  await say(page, "also keep the old timeout");
-  const b = held(page, "also keep the old timeout");
-  await expect.poll(async () => (await calls("chat.steer")).length).toBe(1);
-  await accept();
-  await b.getByTestId("queue-mark").click();
-  const row = page.locator("[data-testid=bubble-user][data-steered]", { hasText: "also keep the old timeout" });
-  // Hermes queued it: the bot has it, read right away (messenger style), with the time
-  await expect(row.getByTestId("bubble-read")).toHaveText(/^Read · \d\d:\d\d$/);
-  await expect(row.locator(".msg-wait")).toHaveCount(0);
-  await expect(row.getByTestId("queue-mark")).toHaveCount(0);
-  const steer = await calls("chat.steer");
-  expect(steer.map((c) => c.params)).toEqual([
-    { bot: "kami", text: "also keep the old timeout" },
-    { bot: "kami", text: "also keep the old timeout" },
-  ]);
-  expect((await mock("mock.steers")).steers).toEqual([{ bot: "kami", text: "also keep the old timeout" }]);
-  await endTurn();
-  await page.waitForTimeout(400);
-  expect(await sent()).toEqual(["Refactor the gateway retry code"]);
-  expect((await calls("chat.interrupt")).length).toBe(0);
-});
-
-test("Steer refused: the message stays waiting and is sent normally after the turn", async ({ page }) => {
-  await mock("mock.steerMode", { bot: "kami", mode: "reject" });
-  await running(page);
-  await say(page, "a");
-  await say(page, "b goes first");
-  await expect.poll(async () => (await calls("chat.steer")).length).toBe(1); // "a", refused as it was typed
-  await held(page, "b goes first").getByTestId("queue-mark").click();
-  await expect.poll(async () => (await calls("chat.steer")).length).toBe(2);
-  await expect(held(page, "b goes first")).toBeVisible();
-  await expect(page.locator("[data-testid=bubble-user] .msg-wait")).toHaveCount(0);
-  // refused: the bot does not have it, so no read mark on it
-  await expect(held(page, "b goes first").getByTestId("bubble-read")).toHaveCount(0);
-  await endTurn();
-  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "b goes first"]);
-  await endTurn();
-  await expect.poll(sent).toEqual(["Refactor the gateway retry code", "b goes first", "a"]);
-});
-
 test("refused at once: it waits and goes out after the turn; one behind a waiting message is not steered ahead of it", async ({ page }) => {
   await refuse();
   await running(page);
-  // refused, like the button's steer: it waits and goes out after the turn
+  // refused: it waits and goes out after the turn
   await say(page, "first, steered for me");
   await expect.poll(async () => (await calls("chat.steer")).map((c) => c.params.text)).toEqual(["first, steered for me"]);
   await expect(held(page, "first, steered for me")).toBeVisible();
@@ -196,24 +143,6 @@ test("refused at once: it waits and goes out after the turn; one behind a waitin
   expect((await calls("chat.interrupt")).length).toBe(0);
 });
 
-test("↓ puts the text back in the box; × drops it; neither is sent", async ({ page }) => {
-  await refuse();
-  await running(page);
-  await say(page, "fix teh typo");
-  await say(page, "never mind this");
-  await held(page, "fix teh typo").getByTestId("queue-edit").click();
-  await expect(page.getByTestId("composer")).toHaveValue("fix teh typo");
-  await expect(page.getByTestId("composer")).toBeFocused();
-  await expect(held(page, "fix teh typo")).toHaveCount(0);
-  await held(page, "never mind this").hover();
-  await held(page, "never mind this").getByTestId("queue-delete").click();
-  await expect(page.getByTestId("bubble-user").filter({ hasText: "never mind this" })).toHaveCount(0);
-  await page.getByTestId("composer").fill("");
-  await endTurn();
-  await page.waitForTimeout(400);
-  expect(await sent()).toEqual(["Refactor the gateway retry code"]);
-});
-
 test("Stop keeps the waiting messages; they go out after the stopped turn", async ({ page }) => {
   await refuse();
   await running(page);
@@ -222,27 +151,6 @@ test("Stop keeps the waiting messages; they go out after the stopped turn", asyn
   await page.getByTestId("stop").click();
   await expect.poll(sent).toEqual(["Refactor the gateway retry code", "still wanted"]);
   expect((await calls("chat.interrupt")).length).toBe(1);
-});
-
-test("keyboard: ↵, ↓ and × are buttons in tab order; Enter on × drops it without touching the answer", async ({ page }) => {
-  await refuse();
-  await running(page);
-  await say(page, "keyboard one");
-  const b = held(page, "keyboard one");
-  const mark = b.getByTestId("queue-mark");
-  await expect(mark).not.toHaveAttribute("aria-haspopup", /.+/);
-  await mark.focus();
-  await page.keyboard.press("Tab");
-  await expect(b.getByTestId("queue-edit")).toBeFocused();
-  await page.keyboard.press("Shift+Tab");
-  await page.keyboard.press("Shift+Tab");
-  const x = b.getByTestId("queue-delete");
-  await expect(x).toBeFocused();
-  await expect(x).toHaveCSS("opacity", "1"); // focus shows it, as hover does
-  await page.keyboard.press("Enter");
-  await expect(page.getByTestId("bubble-user").filter({ hasText: "keyboard one" })).toHaveCount(0);
-  expect((await calls("chat.interrupt")).length).toBe(0);
-  expect((await calls("chat.steer")).length).toBe(1); // the one refused as it was typed
 });
 
 test("read receipt: the last message the bot has says Read; a held one does not until it goes out", async ({ page }) => {
@@ -298,7 +206,7 @@ test("live line: a long command is cut to a glance with the full text on hover, 
   await expect(page.getByTestId("typing-ring")).toHaveCount(1);
 });
 
-test("shots: a waiting bubble and its menu, dark/light, en/ko, 900x600", async ({ page }) => {
+test("shots: a waiting bubble, dark/light, en/ko, 900x600", async ({ page }) => {
   test.skip(!SHOTS, "OMHER_SHOTS not set");
   mkdirSync(SHOTS, { recursive: true });
   await page.setViewportSize({ width: 900, height: 600 });
@@ -317,13 +225,7 @@ test("shots: a waiting bubble and its menu, dark/light, en/ko, 900x600", async (
       await refuse();
       await say(page, lang === "ko" ? "끝나면 테스트도 돌려줘" : "run the tests when you are done");
       await say(page, lang === "ko" ? "그리고 PR 설명도 써줘" : "and write the PR description");
-      // the last waiting message hovered: its three buttons, none over a bubble of the person's
-      const last = page.locator("[data-testid=bubble-user][data-held]").last();
-      await last.hover();
-      await expect(last.getByTestId("queue-delete")).toHaveCSS("opacity", "1");
-      const acts = (await last.getByTestId("queue-acts").boundingBox())!;
-      for (const box of await page.locator("[data-testid=bubble-user] .b").evaluateAll((els) => els.map((el) => el.getBoundingClientRect().toJSON())))
-        expect(acts.x + acts.width <= box.x || acts.y + acts.height <= box.y || box.y + box.height <= acts.y, JSON.stringify({ acts, box })).toBe(true);
+      await expect(page.locator("[data-testid=bubble-user][data-held]")).toHaveCount(2);
       // contrast of a waiting bubble's text and of its Waiting line, as drawn (opacity included)
       console.log(lang, theme, JSON.stringify(await page.evaluate(() => {
         const rgb = (c: string) => (c.match(/[\d.]+/g) ?? []).map(Number);

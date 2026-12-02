@@ -2210,15 +2210,6 @@ export const en = {
   "ab.ssh": "Connect over SSH",
   "ab.sshSub": "A Hermes on another computer",
   // steer queue
-  "sq.sendNow": "Send now",
-  "sq.sendNowTip": "Stop the current answer and send this next",
-  "sq.steer": "Steer",
-  "sq.steerTip": "Hand it to the current answer without stopping it",
-  "sq.commandNoSteer": "A command runs on its own, not inside the answer",
-  "sq.edit": "Edit",
-  "sq.editTip": "Put it back in the message box",
-  "sq.delete": "Delete",
-  "sq.deleteTip": "Do not send it",
   "bub.read": "Read",
   "bub.readAt": "Read · {time}",
   "lost.paused": "{bot} stopped in the middle of a turn (Hermes restarted or crashed), so this chat is paused. Hermes does not run that turn again, since it may have done part of the work.",
@@ -2231,12 +2222,7 @@ export const en = {
   "bub.queued": "Waiting · runs after the current turn",
   "sq.unknown": "Might already be in the answer",
   "sq.unused": "Not used · the answer stopped first",
-  "sq.send": "Send",
-  "sq.sendTip": "Send it as a new message",
   "sq.heldReread": "Waiting · reading the chat again after the connection came back",
-  // steer queue sessions
-  "sqs.handed": "Already with {agent} · it takes it next",
-  "sqs.noSteer": "{agent} has no way to take a message mid-answer",
   // threads under a bot (src/threads)
   "thread.new": "New thread · {name}",
   "thread.untitled": "New thread",

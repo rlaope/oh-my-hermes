@@ -30,7 +30,7 @@ describe("i18n", () => {
     "pn.where", "pn.ran", "pn.noRuns", "pn.worked", "pn.foot", "pl.where", "ss.agentCouldNotStart",
     "ss.agentNotRunning", "ctl.queuedTip", "ss.couldNotStartWhy", "ss.signedOut", "ss.stopIn", "ss.stopQ",
     "ss.termFresh", "ss.missing", "ss.noChatMode", "ss.modelNextTip", "ss.gone", "peer.fail.host_key",
-    "peer.fail.timeout", "peer.fail.dropped", "peer.chipTip", "sqs.noSteer", "thread.newHint", "watch.form.hint",
+    "peer.fail.timeout", "peer.fail.dropped", "peer.chipTip", "thread.newHint", "watch.form.hint",
     "thread.cmdHint", "thread.newWith", "remote.authOnServer",
     ]);
     const particle = /\{\w+\}(?:으로|이|가|을|를|은|는|로|와|과)/;
@@ -45,7 +45,7 @@ describe("i18n", () => {
 
   it("keeps setting values, the agents' mode names and technical terms in English in every language", () => {
     // demo 2026-11-16: what needs no translation stays as written (a translated term hides which setting it is)
-    const same = ["ctl.mode.ask", "ctl.mode.plan", "ctl.mode.acceptEdits", "ctl.mode.readOnly", "ctl.mode.auto", "sq.steer",
+    const same = ["ctl.mode.ask", "ctl.mode.plan", "ctl.mode.acceptEdits", "ctl.mode.readOnly", "ctl.mode.auto",
       "pn.diff", "pn.worktree", "pn.worktrees", "pn.detached", "rn.chainHead", "rn.fallback", "graph.effort", "graph.main",
       "term.scrollback", "term.gpu", "look.graphite", "look.ocean", "look.forest", "look.sunset", "look.rose"] as const;
     for (const l of LANGS) for (const k of same) expect(DICT[l][k], `${l} ${k}`).toBe(DICT.en[k]);

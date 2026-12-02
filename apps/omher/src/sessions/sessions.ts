@@ -46,7 +46,7 @@ import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
 import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
-import { getDraft, setDraft as setUnsent } from "../app/drafts";
+import { setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type ConvState, type PastChat, type SessionHost } from "./host";
 import { localBot } from "../peers/peerKey";
 import { modeKnown, remoteOnly } from "../app/remote";
@@ -64,7 +64,7 @@ import { continuesItself, type SavedSession } from "../app/resume";
 import { ownsPast, shellOnPast } from "./pastRunning";
 import { sessionEnding } from "../app/sessionEnd";
 import { accountGroups } from "../settings/accounts/useAccounts";
-import { modesOf, steersOf } from "./controls";
+import { modesOf } from "./controls";
 import { parseCommands, type AgentCommand } from "../chat/parts/commands";
 import { t as tr, type Key } from "../i18n";
 import { windowWatched, type SessionNote } from "../lib/notify";
@@ -843,16 +843,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
 
   // ---- steer queue sessions ------------------------------------------------------------------
   //
-  // A message sent while an agent chat's turn runs stays in omher (a held row with the ↵ mark, "Waiting") instead of
-  // going to the agent's own queue, so it can still be sent now, steered in, edited or deleted. When the turn ends the
-  // head goes out, one per turn, in order. The rows reuse the bot chat's steer queue (held rows, `queue.take` /
-  // `queue.front` / `queue.drop`); the store's own flush, which sends through the Hermes bridge, is kept off agent
+  // A message sent while an agent chat's turn runs stays in omher (a held row, "Waiting") instead of going to the
+  // agent's own queue. When the turn ends the head goes out, one per turn, in order. The rows reuse the bot chat's steer queue (held rows, `queue.take`); the store's own flush, which sends through the Hermes bridge, is kept off agent
   // chats by a standing `steering` mark (HOLD_MARK), so only this code sends them, to the agent.
 
   /** What each held row sends, by its bubble id. */
   const heldInputs = new Map<string, { id: string; input: Extract<ChatInput, { kind: "send" }>; sent?: () => void }>();
-  /** Sessions whose running turn Send now stopped: its end sends the chosen one first and keeps the rest waiting. */
-  const sendingNow = new Set<string>();
   const HOLD_MARK = "agent-hold";
   const chatOf = (key: string) => store().getState().chats[key];
   /** Held for agent chats only (a Hermes folder chat goes through the bridge as before). */
@@ -884,13 +880,11 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       setTimeout(() => void sendHead(id), 0);
     }
   };
-  /** A turn ended. Stop (not Send now) throws away what waited, as the agents themselves do; otherwise the head goes. */
+  /** A turn ended. Stop throws away what waited, as the agents themselves do; otherwise the head goes. */
   const afterTurn = (id: string, stopped: boolean) => {
     const key = keys.get(id);
-    // a Send now mark is used by this turn's end, whatever waits: a later real Stop is never read as Send now
-    const now = sendingNow.delete(id);
     if (!key || !chatOf(key)?.queue?.length) return;
-    if (stopped && !now) {
+    if (stopped) {
       for (const lid of [...(chatOf(key)?.queue ?? [])]) {
         heldInputs.delete(lid);
         store().dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });
@@ -900,56 +894,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     }
     setTimeout(() => void sendHead(id), 0);
   };
-  const heldIn = (id: string, lid: string) => {
-    const key = keys.get(id);
-    return key && chatOf(key)?.queue?.includes(lid) && heldInputs.get(lid)?.id === id ? key : null;
-  };
-  /** The ↵ ↓ × buttons of a waiting message in session `id`'s chat. */
-  const queuePick = async (id: string, lid: string, c: "now" | "steer" | "edit" | "delete") => {
-    const key = heldIn(id, lid);
-    if (!key) return; // already with the agent: the menu offers nothing
-    const st = store();
-    if (c === "delete" || c === "edit") {
-      const text = heldInputs.get(lid)?.input.text ?? "";
-      heldInputs.delete(lid);
-      st.dispatch({ type: "queue.drop", bot: key, id: lid });
-      if (c === "edit") {
-        const typed = getDraft(key).trim();
-        st.dispatch({ type: "ui.draft", bot: key, text: typed ? `${text}\n${typed}` : text });
-      }
-      return;
-    }
-    if (c === "now") {
-      st.dispatch({ type: "queue.front", bot: key, id: lid });
-      if (!chatOf(key)?.turn) return void sendHead(id);
-      // one Stop, however often it is pressed; the stopped turn's end sends this one first
-      if (sendingNow.has(id)) return;
-      sendingNow.add(id);
-      await input(id, { kind: "interrupt" }).catch((e) => {
-        sendingNow.delete(id);
-        note(id, errText(e));
-      });
-      return;
-    }
-    // Steer: the agent's own mid-turn input, text only; with pictures, or no turn left to steer, it goes out next
-    const h = heldInputs.get(lid)!;
-    const agent = rec(id)?.agent ?? "";
-    if (!steersOf(agent)) return;
-    if (!chatOf(key)?.turn || h.input.images?.length) {
-      st.dispatch({ type: "queue.front", bot: key, id: lid });
-      if (!chatOf(key)?.turn) void sendHead(id);
-      return;
-    }
-    try {
-      await input(id, { kind: "steer", id: lid, text: h.input.text });
-      heldInputs.delete(lid);
-      // with the agent now: no longer held, "Waiting" until the agent says it took it
-      st.dispatch({ type: "queue.take", bot: key, id: lid, now: Date.now() });
-    } catch {
-      st.dispatch({ type: "queue.front", bot: key, id: lid });
-    }
-  };
-
   /** Send chat text: the bubble shows at once; a refusal marks it "Not sent". */
   const send = async (id: string, text: string) => {
     const t = text.trim();
@@ -3546,8 +3490,6 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const t = terms.get(id);
       return !!t && t.hostId !== null && !t.closed && !t.held;
     },
-    /** The ↵ ↓ × buttons of a waiting message (steer queue sessions): Send now or Steer, Edit, Delete. */
-    queuePick,
     /** Esc / Stop: the agent's own interrupt. */
     interrupt: (id: string) => input(id, { kind: "interrupt" }).catch(() => undefined),
     /** Edit and resend: the agent takes back the last message (its own rewind), then the box holds its text. */

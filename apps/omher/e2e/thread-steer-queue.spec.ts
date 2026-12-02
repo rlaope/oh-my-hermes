@@ -1,6 +1,6 @@
 // Steer queue in a thread: a message typed in a thread while its turn runs is held like the main chat's (a bubble
-// with the ↵ mark, never "Not sent · a turn is running"), goes out after that turn with `chat.send {session, queued}`,
-// and Steer hands it to that thread's running turn (`chat.steer {session}`). Main-chat cases: steer-queue.spec.ts.
+// with no buttons, never "Not sent · a turn is running"), goes out after that turn with `chat.send {session, queued}`,
+// and one typed mid-turn is steered into that thread's running turn (`chat.steer {session}`). Main-chat cases: steer-queue.spec.ts.
 import { expect, test, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -45,13 +45,13 @@ async function say(page: Page, text: string) {
   await page.getByTestId("composer").press("Enter");
 }
 
-test("a follow-up whose steer the thread refuses is held with ↵ and goes out after turn.end, never an error", async ({ page }) => {
+test("a follow-up whose steer the thread refuses is held with no buttons and goes out after turn.end, never an error", async ({ page }) => {
   const id = await runningThread(page); // resets the mock: refuse steers after it
   await mock("mock.steerMode", { bot: "kami", mode: "reject" });
   await say(page, "keep the old timeout");
   const b = page.locator("[data-testid=bubble-user][data-held]", { hasText: "keep the old timeout" });
   await expect(b).toBeVisible();
-  await expect(b.getByTestId("queue-mark")).toHaveText("↵");
+  await expect(b.getByTestId("queue-acts")).toHaveCount(0);
   await expect(b.locator(".msg-wait")).toHaveCount(0);
   await expect(b.locator(".msg-err")).toHaveCount(0);
   // held in omher: only the first message went to the thread
@@ -73,30 +73,13 @@ test("typed during a thread's turn it is steered into that turn at once (chat.st
   await expect.poll(async () => (await calls("chat.steer")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "also check the retry policy" }]);
   expect((await mock("mock.steers")).steers).toEqual([{ bot: "kami", session: id, text: "also check the retry policy" }]);
   const row = page.getByTestId("bubble-user").filter({ hasText: "also check the retry policy" });
-  await expect(row.getByTestId("queue-mark")).toHaveCount(0);
+  await expect(row.getByTestId("queue-acts")).toHaveCount(0);
   await expect(row.locator(".msg-err")).toHaveCount(0);
   await expect(row.getByTestId("bubble-read")).toBeVisible();
   // steered in, never sent again as a message after the turn
   await mock("mock.emit", { events: [{ event: "turn.end", bot: "kami", session: id, outcome: "done" }] });
   await page.waitForTimeout(400);
   expect((await calls("chat.send")).map((c) => c.params.text)).toEqual(["first running task"]);
-});
-
-test("a Steer the thread's bot refuses: the message waits and goes out after that thread's turn", async ({ page }) => {
-  const id = await runningThread(page); // resets the mock: refuse steers after it
-  await mock("mock.steerMode", { bot: "kami", mode: "reject" });
-  await say(page, "b goes first");
-  const b = page.locator("[data-testid=bubble-user][data-held]", { hasText: "b goes first" });
-  await expect.poll(async () => (await calls("chat.steer")).length).toBe(1);
-  await b.getByTestId("queue-mark").click();
-  await expect.poll(async () => (await calls("chat.steer")).map((c) => c.params)).toEqual([
-    { bot: "kami", session: id, text: "b goes first" },
-    { bot: "kami", session: id, text: "b goes first" },
-  ]);
-  await expect(b).toBeVisible();
-  await mock("mock.emit", { events: [{ event: "turn.end", bot: "kami", session: id, outcome: "done" }] });
-  await expect.poll(async () => (await calls("chat.send")).map((c) => c.params.text)).toEqual(["first running task", "b goes first"]);
-  expect((await calls("chat.interrupt")).length).toBe(0);
 });
 
 // x -> confirm on a thread that holds messages: they are dropped, never sent to the archived session (the archive

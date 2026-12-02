@@ -1,6 +1,6 @@
 // Shots of a message sent while the bot answers (ko, dark/light, 1280x820, Retina): BUSY_SEND_SHOTS=<dir>.
 // `steer`: the default, steered in at once (a plain sent bubble, Read beside it, the live dots under it).
-// `refused`: Hermes refused the steer, so it waits with its ↵ ↓ × buttons and no text line.
+// `refused`: Hermes refused the steer, so it waits as a muted bubble with no buttons and no text line.
 import { expect, test } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
