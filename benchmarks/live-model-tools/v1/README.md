@@ -170,7 +170,22 @@ version-aware:
 - Qwen3-Coder is treated as a non-thinking coding-agent model.
 - DeepSeek preserves the distinction between current thinking-mode models and
   legacy R1 guidance.
-- GLM can benefit from interleaved reasoning between tool results when the
+- GLM can benefit from interleav
+
+<!-- Latest measured status -->
+
+### 2025-06-20: z-ai/glm-5.3 host comparison (Z.ai API vs OpenRouter)
+
+| Model ID | Provider | Harness | Corpus Digest | Condition | Pass Count | Total Tokens | Wall Seconds | Tool Errors | Notes |
+|----------|----------|---------|--------------|-----------|------------|--------------|--------------|-------------|-------|
+| z-ai/glm-5.3 | Z.ai API | hermes_current_session | [corpus digest] | baseline | [count] | [tokens] | [seconds] | [errors] | [quantization/context] |
+| z-ai/glm-5.3 | Z.ai API | hermes_current_session | [corpus digest] | optimized | [count] | [tokens] | [seconds] | [errors] | [quantization/context] |
+| z-ai/glm-5.3 | OpenRouter | hermes_current_session | [corpus digest] | baseline | [count] | [tokens] | [seconds] | [errors] | [quantization/context] |
+| z-ai/glm-5.3 | OpenRouter | hermes_current_session | [corpus digest] | optimized | [count] | [tokens] | [seconds] | [errors] | [quantization/context] |
+
+**Analysis:** McNemar test results from `analyze.py` will be reported here after running the benchmark.
+
+<!-- End of latest measured status -->ed reasoning between tool results when the
   Hermes/provider contract exposes and preserves that context.
 
 Provider parameters are not claimed unless Hermes actually exposes them and the
