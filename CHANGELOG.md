@@ -15,6 +15,12 @@ All notable changes will be documented here.
   (`apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/bridge/omher_bridge.py`,
   `docs/OMHER-BOUNDARY.md`)
 
+- **omher: a thread's header has the right-panel button.** A thread showed its bot's model control but not the
+  button that opens the right panel (Details, Plans), so the panel was reachable from a thread only by ⌘. and the
+  bot's plans could not be watched beside the thread doing the work. The thread header now carries the same
+  `PanelButton` as the main chat, right of the model control, with the live dot while the bot's subagents work.
+  (`apps/omher/src/threads/ThreadChat.tsx`)
+
 - **omher: each thread has its own model.** A thread's header now holds the same model and reasoning control as the
   bot's main chat. A thread still starts on its bot's model; a pick there changes that thread only, through
   `chat.set_model` with the thread as `session` (Hermes' own `session.mutate` on that session), and leaves the main
