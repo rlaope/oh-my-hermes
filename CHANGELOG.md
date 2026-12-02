@@ -58,7 +58,7 @@ All notable changes will be documented here.
   (1.4/4.4, Z.ai's new pay-as-you-go card), StepFun Step 5 (1.00/2.70), Tencent Hy4 flash (0.07/0.281, the list
   card, not the 50% promotion) and Meta Muse Ember (0.10/0.50 up to 200K input tokens) get price rows from each
   vendor's own pricing page. All stay in no shipped chain, with no contract and no calibration; Ergo keeps the
-  generic block. (`src/coding/model_routing.py`, `src/plugin_bundle/omh/hermes_delegation.py`, `MODEL_OPTI.md`)
+  generic block. (#3343) (`src/coding/model_routing.py`, `src/plugin_bundle/omh/hermes_delegation.py`, `MODEL_OPTI.md`)
 
 ## 5.0.2 - 2026-12-01
 
