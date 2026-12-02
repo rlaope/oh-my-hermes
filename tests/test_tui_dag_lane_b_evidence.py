@@ -435,6 +435,17 @@ class LaneBStepEvidenceAndReceiptTests(unittest.TestCase):
             self.assertIn("node evidence", footer_text)
 
 
+def _close_history_reader(app) -> None:
+    """Close the app's `/dag` history reader and wait for its thread, so nothing holds the test home's files open."""
+    reader = app.dag_history_reader
+    if reader is None:
+        return
+    reader.close()
+    thread = getattr(reader, "_thread", None)
+    if thread is not None:
+        thread.join(timeout=5)
+
+
 class LaneBBottomTreeNavigationTests(unittest.TestCase):
     def _setup_app(self, tmp_dir: str, *, verify_parked: bool = False):
         omh_home = Path(tmp_dir).resolve() / "omh"
@@ -587,16 +598,22 @@ class LaneBBottomTreeNavigationTests(unittest.TestCase):
             )
             app.stored_id = "sess-1"
             with_hud(app, {"status": "inactive", "reason": "settled", "scope": "session"}, received_at=5.0)
-            send(app, "/dag")
-            self.assertIsInstance(app.pager, DagPager)
-            assert app.dag_history_reader is not None
-            app.dag_history_reader.poll_once()
-            app._take_dag_history()
-            screen(app)
-            rows = "\n".join(press(app, Key(CHAR, "e")))
-            self.assertIn("Evidence · Export API", rows)
-            self.assertIn("Settled /dag handoff", rows)
-            self.assertEqual(client.calls, [])
+            try:
+                send(app, "/dag")
+                self.assertIsInstance(app.pager, DagPager)
+                assert app.dag_history_reader is not None
+                app.dag_history_reader.poll_once()
+                app._take_dag_history()
+                screen(app)
+                rows = "\n".join(press(app, Key(CHAR, "e")))
+                self.assertIn("Evidence · Export API", rows)
+                self.assertIn("Settled /dag handoff", rows)
+                self.assertEqual(client.calls, [])
+            finally:
+                # `/dag` started the real history reader's thread, which reads this home's state.db. Close it and wait
+                # for the thread inside `homes()`: Windows cannot delete a state.db that thread still has open
+                # (WinError 32), which failed this test on test-windows shards of unrelated PRs.
+                _close_history_reader(app)
 
     def test_direct_evidence_freezes_graph_against_different_owner_or_run_hud_update(self) -> None:
         with homes() as home:
