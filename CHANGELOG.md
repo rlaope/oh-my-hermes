@@ -63,7 +63,7 @@ All notable changes will be documented here.
 - **omher: running sessions show in omher's violet, not yellow.** The thin lane on a running terminal row, its
   spinner, the running dots, a working thread's spinner and the folder's changed-file count now take the brand
   violet (the wordmark lavender `--w1` on dark, the logo violet `--l1` on light, 4.5:1 on the light sidebar) instead
-  of the warning yellow. Waiting-on-you amber, errors and the accent stay as they were. (#TBD)
+  of the warning yellow. Waiting-on-you amber, errors and the accent stay as they were. (#3345)
   (`apps/omher/src/sessions/sessions.css`, `apps/omher/src/threads/threads.css`)
 
 ## 5.0.2 - 2026-12-01
