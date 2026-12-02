@@ -35,6 +35,7 @@ provides_tools:
   - omh_status
   - omh_team
   - omh_todo
+  - omh_ui
 capabilities:
   - llm.session_fork
 provides_hooks:

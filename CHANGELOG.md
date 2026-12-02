@@ -141,6 +141,15 @@ All notable changes will be documented here.
   (`src/plugin_bundle/omh/memory_recent_work.py`, `src/plugin_bundle/omh/memory_provider.py`,
   `src/plugin_bundle/omh/memory_recall_settings.py`)
 
+- **TUI: the model can show a read-only panel.** A new `omh_ui` tool takes an A2UI Basic Catalog v1.0 tree
+  (`Card`, `Column`, `Row`, `List`, `Divider`, `Text`) and the OMH terminal draws it under the call row, so a
+  comparison or a status board reads as a laid-out panel instead of a Markdown table. Display only: no buttons,
+  inputs or actions, and asking the person stays with `clarify`. The handler refuses an unknown component, a missing
+  child, a cycle, or a tree over 64 records or 8 levels and names why; other Hermes clients show the call only, and
+  rendering requires `display.tool_progress` enabled (not `"off"`), since Hermes suppresses plugin tool lifecycle
+  events when progress is off.
+  (`src/plugin_bundle/omh/tools/ui_tool.py`, `src/tui/a2ui_surface.py`, `src/tui/transcript.py`)
+
 - **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
   now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
   thread; Enter pins one exactly by its owning segment and run id, and `e` reads that node's handoff from the owning

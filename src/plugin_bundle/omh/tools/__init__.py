@@ -36,6 +36,7 @@ BUILTIN_TOOL_NAMES: tuple[str, ...] = (
     "omh_status",
     "omh_team",
     "omh_todo",
+    "omh_ui",
 )
 
 
@@ -77,6 +78,7 @@ def builtin_tool_schemas() -> tuple[dict[str, Any], ...]:
     from .status_tool import OMH_STATUS_SCHEMA
     from .team_tool import OMH_TEAM_SCHEMA
     from .todo_tool import OMH_TODO_SCHEMA
+    from .ui_tool import OMH_UI_SCHEMA
 
     schemas = (
         OMH_AGENT_BOARD_SCHEMA,
@@ -108,6 +110,7 @@ def builtin_tool_schemas() -> tuple[dict[str, Any], ...]:
         OMH_STATUS_SCHEMA,
         OMH_TEAM_SCHEMA,
         OMH_TODO_SCHEMA,
+        OMH_UI_SCHEMA,
     )
     return tuple(sorted(schemas, key=lambda schema: str(schema.get("name", ""))))
 
