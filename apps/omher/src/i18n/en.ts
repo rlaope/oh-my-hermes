@@ -134,7 +134,6 @@ export const en = {
   "sounds.play": "Play",
   "sounds.on": "On",
   "sounds.off": "Off",
-  // while it answers (Settings › General)
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "Update to {version}?",
   "update.body": "omher will restart. Your chats, panels and sessions pick up where you left off.",

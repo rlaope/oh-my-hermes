@@ -133,7 +133,6 @@ export const ja: Record<Key, string> = {
   "sounds.play": "再生",
   "sounds.on": "オン",
   "sounds.off": "オフ",
-  // while it answers (Settings › General)
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} にアップデートしますか？",
   "update.body": "omher が再起動します。チャット、パネル、セッションは中断したところから続きます。",

@@ -133,7 +133,6 @@ export const zh: Record<Key, string> = {
   "sounds.play": "试听",
   "sounds.on": "开",
   "sounds.off": "关",
-  // while it answers (Settings › General)
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "更新到 {version}？",
   "update.body": "omher 将重新启动。聊天、面板和会话会从中断处继续。",

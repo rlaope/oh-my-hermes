@@ -133,7 +133,6 @@ export const ko: Record<Key, string> = {
   "sounds.play": "재생",
   "sounds.on": "켬",
   "sounds.off": "끔",
-  // while it answers (Settings › General)
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} 업데이트를 설치할까요?",
   "update.body": "omher가 다시 시작돼요. 채팅, 패널, 세션은 하던 곳에서 이어져요.",
