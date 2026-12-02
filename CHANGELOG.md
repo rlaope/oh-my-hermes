@@ -60,6 +60,12 @@ All notable changes will be documented here.
   vendor's own pricing page. All stay in no shipped chain, with no contract and no calibration; Ergo keeps the
   generic block. (#3343) (`src/coding/model_routing.py`, `src/plugin_bundle/omh/hermes_delegation.py`, `MODEL_OPTI.md`)
 
+- **omher: running sessions show in omher's violet, not yellow.** The thin lane on a running terminal row, its
+  spinner, the running dots, a working thread's spinner and the folder's changed-file count now take the brand
+  violet (the wordmark lavender `--w1` on dark, the logo violet `--l1` on light, 4.5:1 on the light sidebar) instead
+  of the warning yellow. Waiting-on-you amber, errors and the accent stay as they were. (#TBD)
+  (`apps/omher/src/sessions/sessions.css`, `apps/omher/src/threads/threads.css`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews

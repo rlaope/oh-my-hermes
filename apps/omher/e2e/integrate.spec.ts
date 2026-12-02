@@ -3,7 +3,7 @@
 // - thread rows carry HarnessStack marks from the thread's live subagents; the thread chat shows the same subagent row
 // - the terminal panel's next tab starts in the open thread's folder (home in the main chat)
 // - SESSIONS is back as TERMINALS only (2026-11-16): ⌘N opens its + menu (no chat choice)
-// - threads: connector lighter than the hairline, running spinner in the running amber (--term-run) at 1.5px, needs-you pulse >= 0.6 in
+// - threads: connector lighter than the hairline, running spinner in the running violet (--term-run) at 1.5px, needs-you pulse >= 0.6 in
 //   the strip's amber, idle rows a hollow dot, titles >= 20px past the bot name and smaller, the bot row's time
 //   follows its newest thread
 // - split: link lines a tight list with an underline, Send there primary, the quoted message labelled
@@ -269,7 +269,7 @@ test("thread rows: connector, spinner, pulse, idle dot, indent and size; bot row
     }, c);
   // (1) the connector is one step lighter than the 1px hairline on dark, and still under the text
   expect(await lum(look.line)).toBeGreaterThan(await lum(look.hair));
-  // (2) running: the sidebar's one running colour (the running terminals' amber, polish 4), 1.5px stroke
+  // (2) running: the sidebar's one running colour (the running terminals' violet, polish 4), 1.5px stroke
   expect(look.stroke).toBe("1.5px");
   const toRgb = await page.evaluate((c) => {
     const s = document.createElement("span");
