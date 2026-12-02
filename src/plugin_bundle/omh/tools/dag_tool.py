@@ -67,7 +67,7 @@ from typing import Any
 
 from .. import dag_run, omh_identities as _omh_identities, runtime_paths
 from ..delegation_graph import closing_usage, run_usage_text
-from ..delegation_ledger import oneshot_children_spawned, read_ledger, with_unjoined_stop
+from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
 from ..delegation_backend_mode import (
     DEFAULT_BACKEND,
@@ -191,7 +191,7 @@ OMH_DAG_SCHEMA = {
     "description": (
         "Keep a dag-ulw run: small nodes the parent dispatches via delegate_task. define records nodes "
         "(id, label, category, prompt with TASK / DELIVERABLE / SCOPE / VERIFY / STOP WHEN, depends_on, "
-        "write_scope, role, owner, local, read_only, identity, review_focus) and refuses cycles, unknown or self-edges, write scopes shared without an edge, more "
+        "write_scope, role, owner, local, read_only, identity, review_focus, forbidden, stop) and refuses cycles, unknown or self-edges, write scopes shared without an edge, more "
         "than 48 nodes, and prompts naming none of the markers; a one-shot session caps nodes at "
         "delegation.oneshot_max_children. Lint is advice. ready returns delegate_task calls per category "
         "within the free slots: route each via omh_delegate_route, then delegate_task unchanged. After each "
@@ -237,6 +237,8 @@ OMH_DAG_SCHEMA = {
                                      "description": "Optional identity reference: builtin:<name> or custom:<name>."},
                         "review_focus": {"type": "string", "description": "What the parent will look for when it "
                                                                           "reads this node's work."},
+                        "forbidden": {"type": "array", "items": {"type": "string"}},
+                        "stop": {"type": "array", "items": {"type": "string"}},
                     },
                     "required": ["id", "label", "category", "prompt"],
                 },
@@ -697,7 +699,68 @@ def _children(omh_home: Path, segments: list[str], hermes_home: Path | None = No
     for index in gone:
         if "waiting_resume" not in children[index]:
             children[index]["lost"] = True
-    return children
+    return _with_background_exits(hermes_home, children)
+
+
+# A background unit's stored result is read only up to this size (`delegation_graph.RESULT_JSON_BYTES`).
+EXIT_RESULT_JSON_BYTES = 1_048_576
+
+
+def _with_background_exits(hermes_home: Path | None, children: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """``children`` with how each returned background dag child ended, read from Hermes' own stored result.
+
+    A synchronous call's result names it at once (`delegation_ledger.observe_delegate_call`); a background one's
+    arrives later, kept per unit in `state.db` ``async_delegations.result_json`` with each task's ``exit_reason``,
+    ``truncated`` and ``schema_valid``. Read-only and bounded; a Hermes without the column, a store this cannot read,
+    or no ``hermes_home`` adds nothing, which leaves settle reading the stop status alone (#3309).
+    """
+    wanted = [child for child in children if "dag" in child and isinstance(child.get("stop"), dict)
+              and "exit" not in child and child.get("delegation_id") and isinstance(child.get("task_index"), int)]
+    if hermes_home is None or not wanted:
+        return children
+    state_db = Path(hermes_home) / "state.db"
+    if not state_db.is_file():
+        return children
+    ids = sorted({str(child["delegation_id"]) for child in wanted})[:32]
+    try:
+        connection = connect_readonly(state_db, timeout=0.25)
+        try:
+            columns = {str(row[1]) for row in connection.execute('PRAGMA table_info("async_delegations")')}
+            if "result_json" not in columns:
+                return children
+            rows = connection.execute(
+                f"SELECT delegation_id, CASE WHEN length(result_json) <= {EXIT_RESULT_JSON_BYTES} THEN result_json END "
+                f"FROM async_delegations WHERE delegation_id IN ({', '.join('?' for _ in ids)})", ids,
+            ).fetchall()
+        finally:
+            connection.close()
+    except sqlite3.Error:
+        return children
+    exits: dict[tuple[str, int], dict[str, Any]] = {}
+    for delegation_id, raw in rows:
+        try:
+            result = json.loads(raw) if isinstance(raw, str) else None
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(result, dict):
+            continue
+        listed = result.get("results")
+        entries = listed if isinstance(listed, list) else [result]
+        for position, entry in enumerate(entries[:64]):
+            if not isinstance(entry, dict):
+                continue
+            index = entry.get("task_index")
+            index = index if isinstance(index, int) and not isinstance(index, bool) else position
+            ended = exit_of(entry)
+            if ended:
+                exits[(str(delegation_id), index)] = ended
+    if not exits:
+        return children
+    out: list[dict[str, Any]] = []
+    for child in children:
+        ended = exits.get((str(child.get("delegation_id")), child.get("task_index"))) if child in wanted else None
+        out.append({**child, "exit": ended} if ended else child)
+    return out
 
 
 def _resume_promises(hermes_home: Path | None, subagent_ids: list[str]) -> dict[str, dict[str, Any]]:
@@ -1825,6 +1888,7 @@ def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]]) -> str:
         # (`unit.shared_machine`), and a second copy in the goal section was the g62 verifier's duplicate.
         if node.get("review_focus"):
             lines.append(f"{dag_run.REVIEW_FOCUS_PREFIX}{node['review_focus']}")
+        lines.extend(dag_run.contract_lines(node))
     return "\n".join(lines)
 
 

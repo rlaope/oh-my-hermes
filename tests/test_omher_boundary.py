@@ -4821,6 +4821,35 @@ class MidTurnCommands(unittest.TestCase):
         self.assertIn("const RUN_NOW = /^\\/(usage|status|model)(?=\\s|$)(.*)$/is;", store)
         self.assertEqual(store.count('bridge.request("chat.command"'), 1)
 
+    def test_a_threads_model_pick_reaches_that_thread_alone(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        self.assertIn(
+            "A thread's model picker is its own, in that thread's header: its `chat.set_model` names the thread as "
+            "`session`, which the bridge takes only for a chat of rule 3, and changes the model or reasoning level of "
+            "that one session through Hermes' own `session.mutate` (`model`, `reasoning`); the bot's main chat, its "
+            "other threads and its `config.yaml` are not touched, so a new thread still starts on the bot's model.",
+            doc)
+        ui = ROOT / "apps" / "omher" / "src"
+        store = (ui / "state" / "store.ts").read_text(encoding="utf-8")
+        # the page's two call sites: the main chat's (no session) and one thread's (that thread as session)
+        self.assertIn('bridge.request("chat.set_model", { bot, ...change })', store)
+        self.assertIn('bridge.request("chat.set_model", { bot, session: thread, ...change })', store)
+        # a thread's pick lands on that thread's chat only: never the bot's row or the main chat's picker state
+        case = store[store.index('case "thread.model":'):]
+        case = case[: case.index("case ", 10)]
+        self.assertIn("touchChat(state, threadKey(a.bot, a.thread)", case)
+        self.assertNotIn("bots:", case)
+        self.assertNotIn("models:", case)
+        thread = (ui / "threads" / "ThreadChat.tsx").read_text(encoding="utf-8")
+        self.assertIn("<Picker key={thread} bot={bot} chat={chat} thread={thread} />", thread)
+        # the bridge: one target rule for every chat op, and the only Hermes calls of the op are resume and mutate
+        src = BRIDGE.read_text(encoding="utf-8")
+        op = self._fn(src, ast.parse(src), "op_set_model")
+        self.assertIn("main, _chat = await self._target(conn, p)", op)
+        self.assertEqual(set(re.findall(r'_call\(conn, "([a-z._]+)"', op)), {"session.resume", "session.mutate"})
+        self.assertEqual(set(re.findall(r'operation="([a-z]+)"', op)), {"model"})
+        self.assertIn('await mutate("reasoning", {"effort": reasoning})', op)
+
 
 class BotThreads(unittest.TestCase):
     """Rules 3, 11 and 32 for bot threads: a thread is removed by interrupt + Hermes' own archive, never a

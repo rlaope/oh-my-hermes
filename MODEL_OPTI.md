@@ -68,6 +68,7 @@ identical prompt. Nothing else about the pipeline changes per model.
 | `codestral` | `codestral-` | Codestral coding ids |
 | `solar` | `solar-` | Upstage Solar Pro ids |
 | `minimax` | `minimax-` | `MiniMax-M3`, `MiniMax-M2.7` (recognized, uncalibrated — see the coverage matrix) |
+| `ergo` | `ergo-`; Bedrock's `amazon.` vendor segment strips like `anthropic.` | `ergo-1.0`, `amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`, `amazon/ergo-1.0` (recognized, uncalibrated — see the coverage matrix) |
 | `jev` | `jev-`; bare `jev` | `jev-1.13.0`, `jev-latest`, `jev-preview`, `typesafe/jev` (non-generative — see below) |
 | `unknown` | anything else | emerging families before a prefix lands |
 
@@ -2451,6 +2452,7 @@ choose models by, not a guarantee for another persona or skill.
 | `qwen4-max` (exact-model override) | yes → `qwen` | yes, both override tables, resolved before the family block | exact documented contract (`low`/`high`/`xhigh` ladder, `high` default, the vendor's mapping table for every other rung, so nothing is raised); hybrid thinking on by default, so the override replaces the Qwen3-Coder non-thinking rule for this id only; priced (Singapore list, own 5% cache rate), no provider row, in no shipped chain (placement is an open owner decision); editorial and unmeasured, the 3.8-Max-vs-4-Max and `family` vs `optimized` pairs are the named follow-up. `qwen4-max-preview` is recognized only and keeps the family block |
 | `jev` (non-generative) | yes | no, and none applies → no calibration pair | recognized, contracted (`jev-1.13.0`, with `jev-latest` and `jev-preview` as declared aliases), priced with a free output side, and in no chain by decision; the route answers `model_refused` and both chain editors refuse it. The coverage audit reports `effort`, `category_projection`, and `provider_eligibility` as `missing`, which is the honest reading for a model with no effort parameter and no chain membership — greening any of them would need an invented rung or an invented chain entry |
 | `minimax` | yes | no → `generic` | prefix landed in #1304 (`MiniMax-M3`, released 2026-05-31, and `MiniMax-M2.7`, 2026-03-18, per minimax.io release notes and the platform.minimax.io model list); the calibration pair waits on an observed failure mode or a provider-stated characteristic worth countering |
+| `ergo` | yes | no → `generic` | Amazon Ergo-1.0, released 2026-12-01 (aboutamazon.com/amazon-ergo; the Bedrock Ergo-1.0 model card and the Hugging Face `Amazon-FMR/Ergo` card, read 2026-12-02): priced from the Bedrock card, no contract, no chain slot. The vendor states traits (text only, always reasons, first-attempt accuracy below the strongest closed models with a recommendation to let the agent test and verify its own changes), but none is countered yet: the last one is the vendor's keep-working advice, which the calibration rules reject, and no `family` vs `optimized` pair has run |
 | emerging families | no → `unknown` | no → `generic` | add a prefix and a calibration pair when one lands (the #1051/#1052 pattern) |
 
 Gaps close by evidence, not by copywriting: a new calibration entry needs an

@@ -201,7 +201,7 @@ it("verifier: a quiet re-read whose reply is lost on an open socket does not str
     return (original as (o: string, p: Record<string, unknown>) => Promise<unknown>)(op, p);
   }) as BridgeLike["request"];
   await a.send("follow-up after approval");
-  await vi.advanceTimersByTimeAsync(TURN_QUIET_MAX_MS * 3);
+  await vi.advanceTimersByTimeAsync(CHAT_READ_MS + TURN_QUIET_MAX_MS * 3);
   expect(store.getState().conn).toBe("open");
   expect(f.sends(), JSON.stringify({attempts:missing, turn:!!chat().turn, held:heldOf(chat())})).toEqual(["follow-up after approval"]);
 });

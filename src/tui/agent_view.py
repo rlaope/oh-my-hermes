@@ -100,6 +100,13 @@ TREE_HINTS = (
     TREE_HINT, "←/→ fold · ⏎ view · x interrupt · s steer · esc back", "←/→ fold · x interrupt · s steer · esc back",
     "←/→ fold · esc back",
 )
+TREE_EVIDENCE_HINT = "↑↓ select · ←/→ or space fold · ⏎/e evidence · esc back"
+TREE_EVIDENCE_HINTS = (
+    TREE_EVIDENCE_HINT,
+    "←/→ fold · ⏎/e evidence · esc back",
+    "⏎/e evidence · esc back",
+)
+_SETTLED_TREE_STATES = frozenset({"done", "failed", "interrupted", "unknown"})
 # The run's own row (the tree's top one, `dag_tree.RUN_KEY`): its keys, longest first, while the run goes on and
 # while the person holds it.
 RUN_HINT = "↑↓ select · x pause run · r resume · esc back"
@@ -411,7 +418,25 @@ class AgentViewMixin:
                 forms = PAUSE_AGAIN_CONFIRMS if paused else PAUSE_CONFIRMS
                 return tuple(form.format(name=self._run_name(graph)) for form in forms), self.theme.warn
             return (RUN_PAUSED_HINTS if paused else RUN_HINTS), self.theme.hint
+        key = self.tree_selected or ""
+        if key and agents.get(key) is None and self._settled_persisted_node(key) is not None and self.stored_id:
+            return TREE_EVIDENCE_HINTS, self.theme.hint
         return TREE_HINTS, self.theme.hint
+
+    def _persisted_dag_node(self, key: str) -> Mapping[str, Any] | None:
+        from .dag_evidence import selected_node
+
+        payload = self.hud.payload if self.hud is not None else None
+        return selected_node(payload, key, allow_settled=True)
+
+    def _settled_persisted_node(self, key: str) -> Mapping[str, Any] | None:
+        node = self._persisted_dag_node(key)
+        if node is None:
+            return None
+        state = node.get("state")
+        if not isinstance(state, str) or state not in _SETTLED_TREE_STATES:
+            return None
+        return node
 
     def _dag_graph(self) -> Mapping[str, Any] | None:
         """The conversation's dag run as the HUD last read it, or None when its graph is not one."""
@@ -498,6 +523,11 @@ class AgentViewMixin:
         elif name == ENTER:
             if agent is not None:
                 self._open_agent(agent)
+            elif self._settled_persisted_node(key) is not None and self.stored_id:
+                self._open_dag_evidence(key)
+        elif action == "e":
+            if self._persisted_dag_node(key) is not None and self.stored_id:
+                self._open_dag_evidence(key)
         elif key == RUN_KEY and action in ("x", "r"):
             self._run_key_action(action, armed_run)
         elif action in ("x", "s"):
@@ -1004,6 +1034,8 @@ class AgentViewMixin:
             agent = self.tree_state.agents.get(target) if self.tree_state is not None else None
             if agent is not None:
                 self._open_agent(agent)
+            elif self._settled_persisted_node(target) is not None and self.stored_id:
+                self._open_dag_evidence(target)
             return
         if self.list_selected is not None:
             self.list_selected = target if target != MAIN_ID else None  # main has no log: the click leaves the list

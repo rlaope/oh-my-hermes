@@ -15,6 +15,68 @@ All notable changes will be documented here.
   (`apps/omher/src-tauri/src/fg.rs`, `apps/omher/src/sessions/termConv.ts`, `apps/omher/src/sessions/fgResume.ts`,
   `apps/omher/src/sessions/sessions.ts`, `apps/omher/src/sidebar/restartRisk.ts`)
 
+- **omher: each thread has its own model.** A thread's header now holds the same model and reasoning control as the
+  bot's main chat. A thread still starts on its bot's model; a pick there changes that thread only, through
+  `chat.set_model` with the thread as `session` (Hermes' own `session.mutate` on that session), and leaves the main
+  chat, the bot's other threads and the model a new thread starts on as they were. The levels offered are those of the
+  route the thread runs on, and a bare `/model` typed during a turn of a thread that has been read opens that thread's
+  control. (#3341) (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/model/ModelPicker.slot.tsx`,
+  `apps/omher/bridge/omher_bridge.py`)
+
+- **dag-ulw: a node can say what its child must not do and when it stops, and settle no longer accepts a child
+  that only ran out of budget.** A node takes `forbidden` and `stop` (up to 8 one-line entries each); the child gets
+  them right after its prompt, and an exported Codex/Claude Code unit gets them in its goal section. A node with
+  either stores `contract: 2`; one with neither stores no key, keeps its digest and reads as contract 1, and a record
+  naming a newer contract is not read as an older one. Settle now reads how Hermes said the child ended
+  (`exit_reason`, `truncated`, `schema_valid`; from the call's own result, or for a background child from Hermes'
+  stored `async_delegations.result_json`): a child that stopped on `max_iterations` is refused `accepted`
+  (`child_budget_exhausted`) though Hermes reports it `completed`, so is one whose answer failed its output schema
+  (`child_output_invalid`), and the settled attempt records `child_exit`. Without those fields settle reads the stop
+  status as before. Metadata only: no child summary is kept. (#3309)
+  (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/plugin_bundle/omh/delegation_ledger.py`)
+
+- **GPT-5.6 Sol costs out at its list price again.** OpenAI's model page, re-read 2026-12-02, lists $5 / $30 per
+  million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
+  Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
+  shipped chain; a chain you set yourself can still name it.
+
+- **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
+  owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
+  `session.resume`), each gateway RPC is bounded on its own, and the overall bound follows the phases the read
+  actually runs, so the app's dead-link timer (now 300 s) only catches a bridge that is gone. Fixes #3281.
+  (#3324 by @brixtonpham) (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`)
+
+- **TUI: `/diff [unstaged|staged]` opens a read-only pager on the session workspace's Git diff.** `s` toggles
+  staged/unstaged, `r` refreshes, `q`/`Esc` closes; it runs during a turn, sends nothing to Hermes and never
+  mutates Git state. It reads only the active session's own `cwd` and refuses a `clean`/`process` filter driver
+  that the worktree binds to a tracked path (a globally installed but unbound Git LFS does not refuse).
+  (#3333 by @DanRioDev) (`src/tui/diff_pager.py`)
+
+- **TUI: `/diff [unstaged|staged]` opens a read-only pager on the session workspace's Git diff.** `s` toggles
+  staged/unstaged, `r` refreshes, `q`/`Esc` closes; it runs during a turn, sends nothing to Hermes and never
+  mutates Git state. It reads only the active session's own `cwd` and refuses a `clean`/`process` filter driver
+  that the worktree binds to a tracked path (a globally installed but unbound Git LFS does not refuse).
+  (#3333 by @DanRioDev) (`src/tui/diff_pager.py`)
+
+- **TUI `/dag`: step evidence is exact and attempt-scoped.** `e` in `/dag` (and `Enter`/`e` on a settled node in
+  the bottom tree) shows the evidence of that step's own attempt, reads rotated run segments, and says when the
+  ledger was pruned or a check never emitted, instead of substituting handoff prose or a live working-tree diff as
+  proof. (#3334 by @DanRioDev) (`src/tui/dag_evidence.py`, `src/tui/dag_pager.py`)
+
+- **Amazon Ergo is recognized, and five recent models now show a cost.** `ergo-1.0` and its Bedrock spellings
+  (`amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`) classify as the new `ergo` family instead of
+  `unknown`, and are priced from the Bedrock model card (Global 1.00/3.00, US 1.10/3.30, cache read 3%). GLM-5.4
+  (1.4/4.4, Z.ai's new pay-as-you-go card), StepFun Step 5 (1.00/2.70), Tencent Hy4 flash (0.07/0.281, the list
+  card, not the 50% promotion) and Meta Muse Ember (0.10/0.50 up to 200K input tokens) get price rows from each
+  vendor's own pricing page. All stay in no shipped chain, with no contract and no calibration; Ergo keeps the
+  generic block. (#3343) (`src/coding/model_routing.py`, `src/plugin_bundle/omh/hermes_delegation.py`, `MODEL_OPTI.md`)
+
+- **omher: running sessions show in omher's violet, not yellow.** The thin lane on a running terminal row, its
+  spinner, the running dots, a working thread's spinner and the folder's changed-file count now take the brand
+  violet (the wordmark lavender `--w1` on dark, the logo violet `--l1` on light, 4.5:1 on the light sidebar) instead
+  of the warning yellow. Waiting-on-you amber, errors and the accent stay as they were. (#3345)
+  (`apps/omher/src/sessions/sessions.css`, `apps/omher/src/threads/threads.css`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews

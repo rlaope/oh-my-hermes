@@ -243,9 +243,9 @@
 .th-g svg {
   display: block;
 }
-/* one running colour in the sidebar: a working thread turns in the running terminals' amber */
+/* one running colour in the sidebar: a working thread turns in the running terminals' violet */
 .th-g-running {
-  color: var(--term-run, #f2b705);
+  color: var(--term-run, var(--w1));
 }
 .th-g-running svg {
   animation: th-spin 0.9s linear infinite;
@@ -346,10 +346,16 @@
 .th-head {
   gap: 8px;
 }
-/* the bot's name only as wide as it is: "Kami / <title>" reads as one breadcrumb, no fixed name slot */
+/* the bot's name only as wide as it is: "Kami / <title>" reads as one breadcrumb, no fixed name slot. A name too
+   long for the header beside the thread's model control is cut (down to its picture), never the control */
 .th-head .who-btn {
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 35px;
   width: auto;
+}
+/* the control yields last: only once the name is down to its picture and the title is gone */
+.th-head .head-right {
+  flex: 0 0.001 auto;
 }
 .th-head-bot {
   color: var(--muted);
@@ -362,6 +368,9 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  /* the title takes the room the rest of the header leaves: a long one is cut before the thread's model control
+     (the header's right end) gives up a pixel, and only a header too narrow for the control shrinks that */
+  flex: 1 1 0;
 }
 .th-empty {
   padding: 0 24px 12px;

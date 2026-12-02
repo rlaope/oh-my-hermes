@@ -175,10 +175,10 @@ for (const theme of ["dark", "light"]) {
     const shop = head(page, SHOP);
     await expect(shop.getByTestId("term-group-changed")).toHaveText("±3");
     await expect(head(page, LIB).getByTestId("term-group-branch")).toHaveText(OID);
-    // the changed count is drawn in the running amber, a colour of its own in each theme; ahead/behind in the line's
+    // the changed count is drawn in the running violet, a colour of its own in each theme; ahead/behind in the line's
     const amber = await shop.getByTestId("term-group-changed").evaluate((e) => getComputedStyle(e).color);
     const line = await shop.getByTestId("term-group-ahead").evaluate((e) => getComputedStyle(e).color);
-    expect(amber).toBe(theme === "dark" ? "rgb(242, 183, 5)" : "rgb(196, 138, 0)");
+    expect(amber).toBe(theme === "dark" ? "rgb(190, 121, 208)" : "rgb(166, 70, 196)");
     expect(line).not.toBe(amber);
     mkdirSync(SHOTS, { recursive: true });
     await page.waitForTimeout(250);

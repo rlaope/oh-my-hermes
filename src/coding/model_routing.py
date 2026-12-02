@@ -668,6 +668,10 @@ _MODEL_FAMILY_PREFIXES: Final[tuple[tuple[str, str], ...]] = (
     # like any other family so its ids get a contract, a price, and a named
     # refusal instead of falling to `unknown` and being prepared as generic.
     ("jev-", "jev"),
+    # Amazon's Ergo (aboutamazon.com/amazon-ergo, released 2026-12-01):
+    # recognized so `ergo-1.0` and its Bedrock spellings get a named family
+    # instead of `unknown`; uncalibrated, so it keeps the generic block.
+    ("ergo-", "ergo"),
 )
 _MODEL_FAMILY_ALIASES: Final[tuple[tuple[str, str], ...]] = (
     ("openai-gpt-", "gpt"),
@@ -720,6 +724,12 @@ def model_family(model_id: str) -> str:
     # inference-profile prefix (`us.anthropic.claude-sonnet-5-5`). The vendor
     # segment names where the model comes from, like a provider path above.
     head, vendor, tail = normalized.partition("anthropic.")
+    if vendor and tail and (not head or (head.endswith(".") and head[:-1].isalpha())):
+        normalized = tail
+    # Amazon's own models take the same shape on Bedrock (`amazon.ergo-1.0`,
+    # `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`; the Ergo-1.0 model
+    # card, read 2026-12-02), so the vendor segment strips the same way.
+    head, vendor, tail = normalized.partition("amazon.")
     if vendor and tail and (not head or (head.endswith(".") and head[:-1].isalpha())):
         normalized = tail
     if normalized in _CLAUDE_TIER_ALIASES:

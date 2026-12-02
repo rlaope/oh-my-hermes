@@ -1613,6 +1613,8 @@ export const ja: Record<Key, string> = {
   "mp.inHermes": "現在は Hermes で変更してください",
   "mp.appliesChat": "このチャットに適用 · {link}",
   "mp.appliesNext": "このチャットの次のターンから適用、今のターンはそのまま · {link}",
+  "mp.appliesThread": "このスレッドにのみ適用 · {link}",
+  "mp.appliesThreadNext": "このスレッドの次のターンから適用、今のターンはそのまま · {link}",
   "mp.botSettings": "ボット設定",
   "mp.setUp": "{link}で追加できます",
   "head.details": "詳細（{key}）",

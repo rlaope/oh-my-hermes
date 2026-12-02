@@ -227,7 +227,15 @@ SHARED_MACHINE_LINE: Final = ("Other agents share this machine: run only the bui
 SAME_LAYER_NOTE: Final = ("These tasks start with the same run-wide block. OMH does not stagger their start, so "
                           "children that start together may each write that block to the provider prompt cache.")
 NODE_FIELDS: Final = frozenset({"id", "label", "category", "prompt", "depends_on", "write_scope", "role", "owner",
-                                "local", "read_only", "identity", "review_focus"})
+                                "local", "read_only", "identity", "review_focus", "forbidden", "stop"})
+# A node's contract version (#3309). A node that declares `forbidden` or `stop` stores `contract: 2`; one that declares
+# neither stores no key and reads as contract 1, exactly as every node defined before the fields existed.
+NODE_CONTRACT_VERSION: Final = 2
+MAX_CONTRACT_LINES: Final = 8
+MAX_CONTRACT_LINE_CHARS: Final = 200
+# The lines a child gets for its contract, right after its prompt (native task and external export alike).
+FORBIDDEN_PREFIX: Final = "Do not (your contract forbids it; if the task needs it, stop and say so): "
+STOP_PREFIX: Final = "Stop and report instead of continuing when: "
 # What a node is for, as the parent declares it (``build`` when it names none). A ``build`` node with a write scope is a
 # producer; baseline, verify and review nodes stay native whoever builds, and only a ``verify`` node verifies the goal.
 ROLES: Final = ("build", "baseline", "verify", "review")
@@ -412,6 +420,12 @@ def _record_shape_ok(raw: object) -> bool:
             return False
         if "owner" in node and (node["owner"] not in admitted or not is_coding(node)):
             return False
+        if "contract" in node and node["contract"] != NODE_CONTRACT_VERSION:
+            # A contract this OMH does not know (a newer one) is not read as an older one.
+            return False
+        for key in ("forbidden", "stop"):
+            if key in node and (not isinstance(node[key], list) or not all(isinstance(i, str) for i in node[key])):
+                return False
     if dag_core.layers(ids, {node["id"]: node["depends_on"] for node in nodes}) is None:
         return False
     repairs = raw.get("repairs")
@@ -520,7 +534,7 @@ def _validated_node(raw: object, owners: Collection[str] = EXTERNAL_OWNERS) -> d
     if not isinstance(raw, Mapping) or set(raw) - NODE_FIELDS:
         raise DagRefusal("invalid_node",
                          "Each node takes only id, label, category, prompt, depends_on, write_scope, role, owner, "
-                         "local, read_only, identity and review_focus.")
+                         "local, read_only, identity, review_focus, forbidden and stop.")
     node_id = valid_id(raw.get("id"), "invalid_node_id", "Each node needs a short lowercase id (a-z, 0-9, -).")
     label = _plain(raw.get("label"), MAX_LABEL_CHARS, "invalid_label", f"Node {node_id} needs a short label.")
     # Either lane's reader also takes a marker that opens a goal (one handed out before an update), so a label holding
@@ -573,6 +587,15 @@ def _validated_node(raw: object, owners: Collection[str] = EXTERNAL_OWNERS) -> d
     if focus:
         # Stored only when given, so a node without one keeps the digest it had before the field existed.
         validated["review_focus"] = focus
+    contract = False
+    for key in ("forbidden", "stop"):
+        lines = _contract_lines(raw.get(key), node_id, key)
+        if lines:
+            # Stored only when given, like `review_focus`, so an old node keeps its digest and its contract 1.
+            validated[key] = lines
+            contract = True
+    if contract:
+        validated["contract"] = NODE_CONTRACT_VERSION
     guess = guessed_role(validated) if "role" not in raw else DEFAULT_ROLE
     if guess == DEFAULT_ROLE and "role" not in raw and _DOUBLE_CHECK.search(label.casefold()):
         guess = "verify"
@@ -609,6 +632,49 @@ def _validated_node(raw: object, owners: Collection[str] = EXTERNAL_OWNERS) -> d
         if raw["read_only"]:
             validated["read_only"] = True
     return validated
+
+
+def _contract_lines(value: object, node_id: str, key: str) -> list[str]:
+    """A node's `forbidden` or `stop` list as one-line entries: absent (``[]``) when left out, null or empty. Refused
+    when it is not a list of plain lines, holds more than `MAX_CONTRACT_LINES`, or an entry runs past
+    `MAX_CONTRACT_LINE_CHARS`."""
+    if value is None or value == []:
+        return []
+    say = (f"Node {node_id}: {key} lists at most {MAX_CONTRACT_LINES} plain lines of at most "
+           f"{MAX_CONTRACT_LINE_CHARS} characters ({'what the child must not do' if key == 'forbidden' else 'when it stops and reports'}); "
+           "leave it out when there is none.")
+    if not isinstance(value, list) or len(value) > MAX_CONTRACT_LINES:
+        raise DagRefusal(f"invalid_{key}", say)
+    lines: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or _CONTROL.search(item):
+            raise DagRefusal(f"invalid_{key}", say)
+        text = " ".join(item.split())
+        if not text or len(text) > MAX_CONTRACT_LINE_CHARS:
+            raise DagRefusal(f"invalid_{key}", say)
+        if text not in lines:
+            lines.append(text)
+    return lines
+
+
+def contract_lines(node: Mapping[str, Any]) -> list[str]:
+    """What a child is told of its node's contract, after its prompt: the forbidden list, then the stop list."""
+    lines: list[str] = []
+    forbidden = node.get("forbidden")
+    if isinstance(forbidden, list) and forbidden:
+        lines.append(FORBIDDEN_PREFIX + "; ".join(str(item) for item in forbidden))
+    stops = node.get("stop")
+    if isinstance(stops, list) and stops:
+        lines.append(STOP_PREFIX + "; ".join(str(item) for item in stops))
+    return lines
+
+
+def child_exit(child: Mapping[str, Any] | None) -> dict[str, Any] | None:
+    """How Hermes said the node's child ended (`exit_reason`, `truncated`, `schema_valid`), or None when not known."""
+    if not isinstance(child, Mapping):
+        return None
+    value = child.get("exit")
+    return dict(value) if isinstance(value, Mapping) and value else None
 
 
 def _review_focus(value: object, node_id: str) -> str:
@@ -2154,6 +2220,9 @@ def task_for(
     lines = [str(node["prompt"]), ""]
     if node.get("review_focus"):
         lines.extend([f"{REVIEW_FOCUS_PREFIX}{node['review_focus']}", ""])
+    contract = contract_lines(node)
+    if contract:
+        lines.extend([*contract, ""])
     attempts = node.get("attempts") or []
     if attempts and attempts[-1].get("resume_handle"):
         lines.extend([f"Resume the still-running wait: {attempts[-1]['resume_handle']}. "
@@ -2526,6 +2595,22 @@ def settle(
             "child_reported_failure",
             f"Hermes reported node {node_id}'s child {stop.get('status')}; settle it failed or blocked, not accepted.",
         )
+    ended = child_exit(child)
+    if outcome == "accepted" and ended is not None and (ended.get("truncated") is True
+                                                        or ended.get("exit_reason") == "max_iterations"):
+        # Hermes keeps status "completed" for a child that ran out of iterations with a summary in hand; only
+        # `exit_reason`/`truncated` say the budget ended it, not the work (#3309).
+        raise DagRefusal(
+            "child_budget_exhausted",
+            f"Hermes reported node {node_id}'s child stopped on its iteration budget (exit_reason max_iterations), "
+            "not because the work was done. Settle it failed and repair it with a smaller task, or blocked.",
+        )
+    if outcome == "accepted" and ended is not None and ended.get("schema_valid") is False:
+        raise DagRefusal(
+            "child_output_invalid",
+            f"Hermes reported node {node_id}'s child answer does not satisfy the output schema it was given "
+            "(schema_valid false). Settle it failed or blocked, not accepted.",
+        )
     if reason and record.get("backend"):
         # A run on a Docker or SSH terminal checks the reason before its backend is asked, so a bad one sends nothing.
         _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.")
@@ -2580,6 +2665,9 @@ def settle(
     attempt = nodes[node_id]["attempts"][-1]
     note = _plain(reason, MAX_REASON_CHARS, "invalid_reason", "The reason is one short line.") if reason else ""
     attempt.update(settled_at=now, reason=note, provider_error=bool(provider_error))
+    if ended is not None:
+        # How the child ended, as Hermes reported it: the settled outcome is the parent's judgement beside it.
+        attempt["child_exit"] = ended
     if retrying:
         attempt["outcome"] = "retry"
         return "retry"

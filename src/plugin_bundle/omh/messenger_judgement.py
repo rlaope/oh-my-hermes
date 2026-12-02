@@ -56,7 +56,10 @@ ELSEWHERE_LINE = (
     f"If it is clearly meant for someone else and not for you, reply with exactly {SILENT_TOKEN} "
     "and nothing else."
 )
-CLOSING_LINE = "Otherwise answer as you normally would."
+CLOSING_LINE = (
+    "Never reply with blank text or invisible characters to stay quiet; use the marker. "
+    "Otherwise answer as you normally would."
+)
 INSTRUCTION_HEAD = "[OMH group chat]"
 
 ROOM_LIMIT = 256
@@ -70,6 +73,9 @@ NOT_MUTED_AFTER_WORK = "[SHUTUP] not_muted_after_work"
 _TOKEN_LENGTH_CAP = 64
 _ACKNOWLEDGEMENT_CHARS = 60
 _CODE_OR_LINK_MARKS = frozenset('=`"[]()<>{}')
+# Invisible filler codepoints models emit to fake silence even though Python's `str.isspace()` is False
+# (format/control chars Cf/Cc such as U+200B ZWSP and U+FEFF BOM are checked by Unicode category).
+_INVISIBLE_BLANKS = frozenset("\u034f\u115f\u1160\u2800\u3164\uffa0")
 # What ends a sentence, read after `_normalized`: NFKC has made ``…`` into ``...`` and fullwidth ``！？`` into ASCII.
 _SENTENCE_ENDS = frozenset(".!?。؟।۔‽")
 _TOKEN_LINE_WRAP = "`*~_"  # all that may open a line of several token lines: any other mark shows the token
@@ -107,12 +113,12 @@ _STATE_HOLDER = "_omh_messenger_judgement_state"
 
 def _shared_state() -> types.SimpleNamespace:
     candidate = types.SimpleNamespace(lock=threading.Lock(), rooms=OrderedDict(), turns=OrderedDict(),
-                                      worked=OrderedDict())
+                                      worked=OrderedDict(), silence_rooms=OrderedDict())
     holder = sys.modules.setdefault(_STATE_HOLDER, types.ModuleType(_STATE_HOLDER))
     state = holder.__dict__.setdefault("state", candidate)
-    # A copy loaded before `worked` existed (a plugin reload in a running gateway) shares a state without it.
-    if not hasattr(state, "worked"):
-        state.worked = OrderedDict()
+    # A copy loaded before `worked` or `silence_rooms` existed (a plugin reload in a running gateway) shares state without it.
+    state.__dict__.setdefault("worked", OrderedDict())
+    state.__dict__.setdefault("silence_rooms", OrderedDict())
     return state
 
 
@@ -121,22 +127,113 @@ _lock = _state.lock
 _rooms: OrderedDict[str, Room] = _state.rooms
 _turns: OrderedDict[str, Room] = _state.turns
 _worked: OrderedDict[str, float] = _state.worked
+_silence_rooms: OrderedDict[str, float] = _state.silence_rooms
 
 
 # --- the room ---------------------------------------------------------------------
 
 
-def streaming_possible(gateway: object) -> bool:
-    """Whether Hermes may stream this gateway's replies: its ``streaming.enabled`` switch.
+def _load_profile_config(hermes_home: Path | None) -> dict[str, Any] | None:
+    """The serving profile's `config.yaml` as Hermes loads it, or None when unreadable/unavailable."""
+    if hermes_home is None:
+        return None
+    try:
+        from gateway.run import _load_gateway_config
+    except (ImportError, AttributeError):
+        return None
+    config = _load_gateway_config(Path(hermes_home) / "config.yaml")
+    return config if isinstance(config, dict) and config else None
 
-    A per-platform display setting can only narrow that switch, so off here is
-    off everywhere. Unknown reads as on: a raw ``[SHUTUP]`` must never stream.
+
+def _streaming_config_for_source(gateway: object, source: object) -> object:
+    """The ``StreamingConfig`` Hermes will use for `source` on `gateway`.
+
+    Mirrors Hermes' own `gateway.run_config_loaders.streaming_config_for_source`: under
+    `multiplex_profiles`, a routed profile cached in `gateway._profile_configs` uses its own
+    `StreamingConfig`; otherwise (launch profile, uncached profile, or older Hermes) Hermes uses
+    `gateway.config.streaming`. Never guesses from disk `config.yaml`, which would fail open on
+    an uncached profile or older Hermes.
     """
-    streaming = getattr(getattr(gateway, "config", None), "streaming", None)
-    return getattr(streaming, "globally_enabled", True) is not False
+    gw_config = getattr(gateway, "config", None)
+    if gw_config is None:
+        return None
+    if source is not None:
+        try:
+            from gateway.run_config_loaders import streaming_config_for_source
+        except (ImportError, AttributeError):
+            streaming_config_for_source = None
+        if callable(streaming_config_for_source):
+            try:
+                scfg = streaming_config_for_source(gateway, source)
+            except (AttributeError, LookupError, TypeError, ValueError):
+                scfg = None
+            if scfg is not None:
+                return scfg
+        if getattr(gw_config, "multiplex_profiles", False) is True:
+            runtime = None
+            try:
+                from gateway.session_identity import identity_of
+            except (ImportError, AttributeError):
+                identity_of = None
+            if callable(identity_of):
+                try:
+                    identity = identity_of(source)
+                    runtime = getattr(identity, "runtime_profile", None) if identity is not None else None
+                except (AttributeError, LookupError, TypeError, ValueError):
+                    runtime = None
+            if not runtime:
+                runtime = getattr(source, "profile", None) or None
+            primary = getattr(gateway, "_primary_profile_name", None) or "default"
+            if isinstance(runtime, str) and runtime and runtime != primary:
+                profile_configs = getattr(gateway, "_profile_configs", None)
+                if isinstance(profile_configs, dict) and runtime in profile_configs:
+                    gw_config = profile_configs[runtime]
+    return getattr(gw_config, "streaming", None)
 
 
-def posts_before_output_hook(hermes_home: Path | None) -> bool:
+def _platform_streaming_disabled(config: dict[str, Any] | None, source: object) -> bool:
+    """Whether Hermes' per-platform display setting disables streaming for `source`.
+
+    Uses Hermes' own `gateway.display_config.resolve_display_setting` + `_platform_config_key`
+    as the capability check: an older Hermes without them ignores `display.platforms.<p>.streaming`
+    and still streams, so missing/failing helpers fail closed (False).
+    """
+    if not isinstance(config, dict) or not config or source is None:
+        return False
+    try:
+        from gateway.display_config import resolve_display_setting
+        from gateway.run import _platform_config_key
+    except (ImportError, AttributeError):
+        return False
+    if not (callable(resolve_display_setting) and callable(_platform_config_key)):
+        return False
+    try:
+        key = _platform_config_key(getattr(source, "platform", None))
+        return resolve_display_setting(config, key, "streaming") is False
+    except (AttributeError, LookupError, TypeError, ValueError):
+        return False
+
+
+def streaming_possible(gateway: object, source: object = None, hermes_home: Path | None = None, *,
+                       config: dict[str, Any] | None = None) -> bool:
+    """Whether Hermes may stream replies for `source` on `gateway`.
+
+    Checks the serving profile's `StreamingConfig` (including multiplexed routed profiles) and
+    Hermes' per-platform `display.platforms.<platform>.streaming` override, which can only narrow
+    the global switch. Unknown reads as on: a raw ``[SHUTUP]`` must never stream.
+    """
+    streaming = _streaming_config_for_source(gateway, source)
+    if getattr(streaming, "globally_enabled", True) is False:
+        return False
+    if getattr(gateway, "config", None) is None:
+        return True
+    profile_config = config if config is not None else _load_profile_config(hermes_home)
+    if _platform_streaming_disabled(profile_config, source):
+        return False
+    return True
+
+
+def posts_before_output_hook(hermes_home: Path | None, *, config: dict[str, Any] | None = None) -> bool:
     """Whether the serving profile may run Codex's app-server, read as Hermes reads it.
 
     That runtime posts a finished message (`_emit_interim_assistant_message`)
@@ -145,38 +242,40 @@ def posts_before_output_hook(hermes_home: Path | None) -> bool:
     profile that names the runtime can get it. Hermes' loader answers ``{}`` for
     a config it could not read, which is unknown here and reads as yes.
     """
-    if hermes_home is None:
+    loaded = config if isinstance(config, dict) and config else _load_profile_config(hermes_home)
+    if loaded is None:
         return True
-    try:
-        from gateway.run import _load_gateway_config
-    except (ImportError, AttributeError):
-        return True
-    config = _load_gateway_config(Path(hermes_home) / "config.yaml")
-    if not isinstance(config, dict) or not config:
-        return True
-    model = config.get("model")
+    model = loaded.get("model")
     if not isinstance(model, dict):
         return False
-    providers, name = config.get("providers"), model.get("provider")
+    providers, name = loaded.get("providers"), model.get("provider")
     provider = providers.get(name) if isinstance(providers, dict) and isinstance(name, str) else None
     named = (model.get("openai_runtime"), model.get("api_mode"),
              provider.get("api_mode") if isinstance(provider, dict) else None)
     return any(str(value or "").strip().lower() == _CODEX_APP_SERVER for value in named)
 
 
-def judged_room(gateway: object, source: object, hermes_home: Path | None) -> bool:
-    """Whether the model judges messages in `source`'s room: Hermes lets a silence marker stand there."""
+def allow_silence_room(gateway: object, source: object) -> bool:
+    """Whether Hermes resolves `allow_silence: true` for `source`'s room."""
     lookup = getattr(gateway, "_room_allow_silence", None)
     if not callable(lookup) or not callable(getattr(gateway, "_silence_allowed_for_source", None)):
         return False
-    if streaming_possible(gateway):
-        return False
     try:
-        if lookup(source) is not True:
-            return False
+        return lookup(source) is True
     except (AttributeError, LookupError, OSError, TypeError, ValueError):
         return False
-    return not posts_before_output_hook(hermes_home)
+
+
+def judged_room(gateway: object, source: object, hermes_home: Path | None, *,
+                allow_silence: bool | None = None) -> bool:
+    """Whether the model judges messages in `source`'s room: Hermes lets a silence marker stand there."""
+    allowed = allow_silence_room(gateway, source) if allow_silence is None else (allow_silence is True)
+    if not allowed:
+        return False
+    config = _load_profile_config(hermes_home)
+    if streaming_possible(gateway, source, hermes_home, config=config):
+        return False
+    return not posts_before_output_hook(hermes_home, config=config)
 
 
 def gateway_loop(gateway: object) -> Any:
@@ -184,7 +283,7 @@ def gateway_loop(gateway: object) -> Any:
     return getattr(gateway, "_gateway_loop", None)
 
 
-def _put(store: OrderedDict, key: Any, value: Room, limit: int) -> None:
+def _put(store: OrderedDict, key: Any, value: Any, limit: int) -> None:
     store[key] = value
     store.move_to_end(key)
     while len(store) > limit:
@@ -200,6 +299,39 @@ def note_room(key: str, room: Room) -> None:
     with _lock:
         held = _rooms.get(key)
         _put(_rooms, key, room._replace(addressed=room.addressed or bool(held and held.addressed)), ROOM_LIMIT)
+
+
+def forget_room(key: str) -> None:
+    """Drop a previously noted judged room when it is no longer judged."""
+    if not key:
+        return
+    with _lock:
+        _rooms.pop(key, None)
+
+
+def note_silence_room(key: str, now: float | None = None) -> None:
+    """Remember that `key` resolves `allow_silence: true`, even when streaming keeps model judgement off."""
+    if not key:
+        return
+    tick = time.time() if now is None else now
+    with _lock:
+        _put(_silence_rooms, key, tick, ROOM_LIMIT)
+
+
+def forget_silence_room(key: str) -> None:
+    """Drop a previously noted `allow_silence` room when silence is turned off for it."""
+    if not key:
+        return
+    with _lock:
+        _silence_rooms.pop(key, None)
+
+
+def _is_silence_room(key: str, now: float) -> bool:
+    if not key:
+        return False
+    with _lock:
+        noted = _silence_rooms.get(key)
+    return noted is not None and now - noted <= TURN_TTL_SECONDS
 
 
 # --- the turn -----------------------------------------------------------------------
@@ -259,6 +391,14 @@ def _take_turn(turn_id: object, now: float) -> tuple[Room | None, bool]:
 
 
 # --- the reply ----------------------------------------------------------------------
+
+
+def has_visible_text(text: str) -> bool:
+    """Whether `text` contains at least one visible character (not whitespace, format/control, or blank filler)."""
+    return any(
+        not (ch.isspace() or ch in _INVISIBLE_BLANKS or unicodedata.category(ch) in ("Cf", "Cc"))
+        for ch in text
+    )
 
 
 def _normalized(text: str) -> str:
@@ -422,23 +562,31 @@ def _schedule(react: Callable[[], object], loop: Any) -> bool:
     return safe_schedule_threadsafe(pending, loop, logger=_LOG, log_message="omh messenger judgement reaction") is not None
 
 
-def judged_reply(turn_id: object, response_text: object, *, now: float | None = None) -> tuple[bool, str | None]:
+def judged_reply(turn_id: object, response_text: object, *, room_key: str = "",
+                 now: float | None = None) -> tuple[bool, str | None]:
     """``(handled, replacement)`` for a turn's final reply.
 
-    `handled` is True only for a kept turn whose reply is a marker, and the
-    caller then adds nothing to it. ``[SHUTUP]`` becomes ``[SILENT]`` (the
-    thread muted, the 🫡 scheduled once the mute is written). A silence marker
-    is logged and comes back clean: no replacement when Hermes already reads it
-    exactly, ``[SILENT]`` when it was wrapped. An answer with a token at its edge
-    is not handled and comes back without it, unless what is left is a marker by
-    `_remainder_marker`: then it is handled as one, as ``[SHUTUP]`` when one came
-    off the edge. A ``[SHUTUP]`` from a turn that ran a tool (`note_tool_call`)
-    is handled as ``[SILENT]`` with no mute and no reaction. So the caller is never given what Hermes would read as silence
-    to add to. Every other reply is ``(False, None)``.
+    `handled` is True only for a kept turn whose reply is a marker (or invisible-only blank text
+    such as U+200B zero-width space), or an invisible-only reply in a noted `allow_silence` room,
+    and the caller then adds nothing to it. ``[SHUTUP]`` becomes ``[SILENT]`` (the thread muted,
+    the 🫡 scheduled once the mute is written). A silence marker is logged and comes back clean:
+    no replacement when Hermes already reads it exactly, ``[SILENT]`` when it was wrapped. An
+    answer with a token at its edge is not handled and comes back without it, unless what is left
+    is a marker by `_remainder_marker`: then it is handled as one, as ``[SHUTUP]`` when one came
+    off the edge. A ``[SHUTUP]`` from a turn that ran a tool (`note_tool_call`) is handled as
+    ``[SILENT]`` with no mute and no reaction. So the caller is never given what Hermes would read
+    as silence to add to. Every other reply is ``(False, None)``.
     """
     tick = time.time() if now is None else now
     room, worked = _take_turn(turn_id, tick)
-    if room is None or not isinstance(response_text, str):
+    if not isinstance(response_text, str):
+        return False, None
+    if room is None:
+        # Even when a turn was not judged (e.g. streaming enabled, or a follow-up turn), a reply of
+        # solely invisible characters (`\u200b`, `\ufeff`, `\u2800`, `\u3164`) passes Python's `.strip()`
+        # and posts a blank bubble on Slack; convert it to `[SILENT]` whenever the room allows silence.
+        if response_text.strip() and not has_visible_text(response_text) and _is_silence_room(room_key, tick):
+            return True, SILENT_TOKEN
         return False, None
     marker = reply_marker(response_text)
     answer = without_edge_tokens(response_text)
@@ -446,7 +594,7 @@ def judged_reply(turn_id: object, response_text: object, *, now: float | None = 
         marker = _remainder_marker(answer)
         if marker is not None and response_text.count(SHUTUP_TOKEN) > answer.count(SHUTUP_TOKEN):
             marker = SHUTUP_TOKEN
-    if marker is None and answer.strip():
+    if marker is None and has_visible_text(answer):
         return False, (answer if answer != response_text else None)
     shutup = marker == SHUTUP_TOKEN
     # A turn that worked before answering `[SHUTUP]` misread a request: stay silent this once, never mute.

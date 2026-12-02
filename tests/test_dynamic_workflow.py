@@ -490,5 +490,22 @@ class MiniMaxTargetClassificationTests(unittest.TestCase):
         self.assertEqual(parse_agent_spec("minimax-review-agent").target_type, "model")
 
 
+class ErgoTargetClassificationTests(unittest.TestCase):
+    def test_ergo_ids_classify_as_model_targets(self) -> None:
+        # Mirrors the `ergo-` row in `_MODEL_FAMILY_PREFIXES`: Amazon's Ergo
+        # (2026-12-01) is a model target on both classifier surfaces.
+        for target in ("ergo-1.0", "Ergo-1.0"):
+            with self.subTest(target=target):
+                self.assertEqual(parse_agent_spec(target).target_type, "model")
+                self.assertEqual(parse_agent_spec(target).cost_tier, "operator-selected")
+
+    def test_ergo_near_misses_keep_their_own_classification(self) -> None:
+        # The bare product word stays unknown in model_routing, so it is not
+        # a model here either; a word that merely starts with the letters is
+        # not a model.
+        self.assertEqual(parse_agent_spec("ergo").target_type, "agent")
+        self.assertEqual(parse_agent_spec("ergonomics-review").target_type, "agent")
+
+
 if __name__ == "__main__":
     unittest.main()

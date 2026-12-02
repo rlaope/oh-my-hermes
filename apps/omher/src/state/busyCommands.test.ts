@@ -1,6 +1,6 @@
 // Slash commands typed while a bot chat's turn runs, as Claude Code does them mid-turn (measured on 2.1.332): /usage
 // and /status run at once beside the turn (chat.command) and their answer shows above the running answer; /model
-// opens the header's model picker; every other command (and /model with Hermes' own flags) waits in the steer queue
+// opens the header's model picker (a thread's own in a thread); every other command (and /model with Hermes' own flags) waits in the steer queue
 // for the turn's end, where its ↵ sends it now (one interrupt), as Claude Code's ctrl+x ctrl+s does.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, type BridgeLike } from "./store";
@@ -142,6 +142,46 @@ describe("a slash command typed during a turn", () => {
     await a.threadSend("kami", "t1", "/status");
     await tick();
     expect(f.ops("chat.command")).toEqual([{ bot: "kami", session: "t1", text: "/status" }]);
+  });
+
+  it("a bare /model in a thread's turn opens that thread's own picker and sends nothing", async () => {
+    const { f, a, store } = await busy();
+    // the thread is read (its header's picker stands), then its turn starts
+    store.dispatch({ type: "chat.opened", bot: "fold:kami:t1", res: { session_id: "t1", messages: [], running: false, model: "m", provider: "p", reasoning: "high" }, now: T0 });
+    f.emit({ event: "turn.start", bot: "kami", session: "t1" } as BridgeEvent);
+    await a.threadSend("kami", "t1", "/model");
+    await tick();
+    expect(opened).toEqual(["fold:kami:t1"]);
+    expect(f.calls.filter((c) => c.op === "chat.send" || c.op === "chat.command" || c.op === "chat.set_model")).toEqual([]);
+    expect(store.getState().chats["fold:kami:t1"]!.queue ?? []).toEqual([]);
+  });
+
+  it("a thread whose first read failed has no picker either; one already read keeps it when a later read fails", async () => {
+    const { f, a, store } = await busy();
+    f.emit({ event: "turn.start", bot: "kami", session: "t1" } as BridgeEvent);
+    store.dispatch({ type: "chat.failed", bot: "fold:kami:t1", message: "the gateway did not answer in time" });
+    await a.threadSend("kami", "t1", "/model");
+    await tick();
+    expect(opened).toEqual([]);
+    expect(store.getState().chats["fold:kami:t1"]!.queue).toHaveLength(1);
+
+    store.dispatch({ type: "chat.opened", bot: "fold:kami:t2", res: { session_id: "t2", messages: [], running: false, model: "m", provider: "p", reasoning: "high" }, now: T0 });
+    f.emit({ event: "turn.start", bot: "kami", session: "t2" } as BridgeEvent);
+    store.dispatch({ type: "chat.failed", bot: "fold:kami:t2", message: "the gateway did not answer in time" });
+    await a.threadSend("kami", "t2", "/model");
+    await tick();
+    expect(opened).toEqual(["fold:kami:t2"]);
+    expect(store.getState().chats["fold:kami:t2"]!.queue ?? []).toEqual([]);
+  });
+
+  it("a bare /model in a thread not read yet waits in the queue: there is no picker to open", async () => {
+    const { f, a, store } = await busy();
+    f.emit({ event: "turn.start", bot: "kami", session: "t1" } as BridgeEvent);
+    await a.threadSend("kami", "t1", "/model");
+    await tick();
+    expect(opened).toEqual([]);
+    expect(f.ops("chat.send")).toEqual([]);
+    expect(store.getState().chats["fold:kami:t1"]!.queue).toHaveLength(1);
   });
 
   it("an older bridge without chat.command says so as an error and queues nothing", async () => {

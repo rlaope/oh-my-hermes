@@ -1,6 +1,10 @@
 // Header right: the ONE control. `● <Model> | <Reasoning> ⌄` opens a popover with the providers' models
 // and a reasoning control. Changes go to `chat.set_model` for the bot's main chat; when the bridge refuses
 // (e.g. `unsupported`) the old value stays and a one-line note says to change it in Hermes.
+// In a thread's header (`thread`) the same control shows and changes that thread's own model and level
+// (`chat.set_model` with its `session`): a thread starts on its bot's model and keeps it until a pick here, which
+// touches no other thread and not the main chat. The model list is the bot's (`models.options`); the current pick
+// and the route's levels are the thread's own.
 // The list has a search field (focused on open; Up/Down/Enter pick, Esc closes) and one chip per vendor.
 // A bot Hermes says cannot answer (ready.ts, the chat's connect block) has a gray dot, not the green one.
 // Rows and the button name a model as people say it ("Opus 5.5", "GPT-6.1 Terra"); the id is the title. The chat may
@@ -21,25 +25,38 @@ import { t, tx } from "../../i18n";
 import { composing } from "../../lib/ime";
 import { useBotReady } from "../connect/ready";
 import { OPEN_MODEL_PICKER } from "../../lib/modelPickerEvent";
+import { threadKey } from "../../threads/types";
 
 export const slot = "modelPicker";
 
 type Change = { model?: string; provider?: string; reasoning?: string };
 
-export default function ModelPicker({ bot, chat }: SlotProps["modelPicker"]) {
+export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicker"]) {
   const s = useStore();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState<string | null>(null);
   const opts = s.models[bot.name];
-  const model = chat?.model || opts?.current.model || bot.model;
-  const provider = chat?.provider || opts?.current.provider || bot.provider;
-  const reasoning = chat?.reasoning || opts?.current.reasoning || "";
+  // the chat this control works on: the bot's main chat, or one thread of it
+  const key = thread ? threadKey(bot.name, thread) : bot.name;
+  // `models.options`' current pick and the bot's row are the main chat's: a thread reads its own chat only. Until
+  // that chat is read (thread.open), and while its first read failed, its model is not known, and the bot's would be
+  // a guess (the main chat may run another one), so the control shows none and stays shut. A thread already read
+  // keeps the model it had when a later read of it fails
+  const main = thread ? undefined : opts?.current;
+  const pending = !!thread && (!chat?.loaded || (!!chat.openError && !chat.model));
+  const model = thread ? chat?.model || "" : chat?.model || main?.model || bot.model;
+  const provider = thread ? chat?.provider || "" : chat?.provider || main?.provider || bot.provider;
+  const reasoning = chat?.reasoning || main?.reasoning || "";
   // what the route sends for that level, from the same source as the level itself
-  const wire = chat?.reasoning ? chat.reasoningWire : opts?.current.reasoning_wire;
+  const wire = chat?.reasoning ? chat.reasoningWire : main?.reasoning_wire;
+  // the levels of the route this chat runs on. A thread's own (thread.open, a pick here); from a bridge that sends
+  // none, the main chat's only while the thread runs the same model, else Hermes' whole ladder (levelOptions)
+  const sameRoute = !!opts && opts.current.model === model && opts.current.provider === provider;
+  const levels = thread ? (chat?.reasoningLevels ?? (sameRoute ? opts?.reasoning_levels : undefined)) : opts?.reasoning_levels;
   // the control selects the level the route sends: a saved `ultra` on a route that sends max selects max, and a
   // saved `none` on a route that cannot send it selects nothing
-  const sent = sentLevel(reasoning, wire, opts?.reasoning_levels);
+  const sent = sentLevel(reasoning, wire, levels);
   const offline = bot.status === "offline";
   const noAccount = useBotReady(bot.name).status === "not";
   const [query, setQuery] = useState("");
@@ -76,14 +93,14 @@ export default function ModelPicker({ bot, chat }: SlotProps["modelPicker"]) {
   useEffect(() => {
     setOpen(false);
     setNote(null);
-  }, [bot.name]);
+  }, [key]);
   useEffect(() => {
     const onOpen = (e: Event) => {
-      if ((e as CustomEvent<string>).detail === bot.name) setOpen(true);
+      if ((e as CustomEvent<string>).detail === key && !pending) setOpen(true);
     };
     window.addEventListener(OPEN_MODEL_PICKER, onOpen);
     return () => window.removeEventListener(OPEN_MODEL_PICKER, onOpen);
-  }, [bot.name]);
+  }, [key, pending]);
   useEffect(() => {
     if (!open) return;
     setQuery("");
@@ -117,9 +134,10 @@ export default function ModelPicker({ bot, chat }: SlotProps["modelPicker"]) {
     setNote(null);
     // The store reports a failed request only through lastError: clear it, then look after the call.
     store.dispatch({ type: "error", message: null });
-    await s.setModel(change);
+    if (thread) await s.threadSetModel(bot.name, thread, change);
+    else await s.setModel(change);
     const after = store.getState();
-    const c = after.chats[bot.name];
+    const c = after.chats[key];
     const got: Change = { model: c?.model, provider: c?.provider, reasoning: c?.reasoning };
     const applied = (Object.keys(change) as (keyof Change)[]).every((k) => got[k] === change[k]);
     if (!applied && after.lastError !== null) setNote(after.lastError);
@@ -158,10 +176,12 @@ export default function ModelPicker({ bot, chat }: SlotProps["modelPicker"]) {
         type="button"
         className={`mp${open ? " on" : ""}`}
         onClick={() => setOpen((v) => !v)}
+        disabled={pending}
         aria-haspopup="dialog"
         aria-expanded={open}
         title={t("mp.title")}
         data-testid="model-pill"
+        data-chat={key}
       >
         <span
           className="mp-mk"
@@ -171,7 +191,7 @@ export default function ModelPicker({ bot, chat }: SlotProps["modelPicker"]) {
           <span className={`mp-d${offline || noAccount ? "" : " live"}`} aria-hidden="true" data-testid="model-dot" />
         </span>
         <span className="mp-l" title={model || undefined} data-testid="model-label">
-          {model ? modelName(model) : t("mp.pick")}
+          {pending ? "…" : model ? modelName(model) : t("mp.pick")}
         </span>
         {sent && (
           <>
@@ -290,7 +310,7 @@ export default function ModelPicker({ bot, chat }: SlotProps["modelPicker"]) {
               <Seg
                 label={t("mp.reasoning")}
                 value={sent}
-                options={levelOptions(opts?.reasoning_levels)}
+                options={levelOptions(levels)}
                 onChange={(r) => void apply({ reasoning: r })}
                 repick={sent !== reasoning}
                 disabled={busy || offline}
@@ -304,7 +324,7 @@ export default function ModelPicker({ bot, chat }: SlotProps["modelPicker"]) {
             </div>
           )}
           <div className="mp-f">
-            {tx(empty ? "mp.setUp" : chat?.turn ? "mp.appliesNext" : "mp.appliesChat", {
+            {tx(empty ? "mp.setUp" : thread ? (chat?.turn ? "mp.appliesThreadNext" : "mp.appliesThread") : chat?.turn ? "mp.appliesNext" : "mp.appliesChat", {
               link: (
                 <button
                   type="button"

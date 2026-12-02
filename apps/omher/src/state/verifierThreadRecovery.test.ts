@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { createStore, TURN_QUIET_MAX_MS, type BridgeLike } from "./store";
+import { CHAT_READ_MS, createStore, TURN_QUIET_MAX_MS, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import type { BridgeStatus } from "../lib/bridge";
 
@@ -64,7 +64,7 @@ it.each([
     f.onStatus("connecting");
     f.onStatus("open");
   }
-  await vi.advanceTimersByTimeAsync(TURN_QUIET_MAX_MS * 3);
+  await vi.advanceTimersByTimeAsync((drop ? CHAT_READ_MS : 0) + TURN_QUIET_MAX_MS * 3);
   const c = f.getState().chats[KEY];
   expect(f.getState().conn).toBe("open");
   expect(f.sends, JSON.stringify({ opens: f.opened.calls, lists: f.lists(), stale: c.stale, turn: !!c.turn, queue: c.queue }))

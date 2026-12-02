@@ -58,7 +58,9 @@ from typing import Any, NamedTuple
 from . import runtime_paths
 from .awareness_delivery import _awareness_delivery_lock, _write_delivery_record
 from .messenger_gate_words import LANGUAGES
-from .messenger_judgement import Room, gateway_loop, judged_room, note_room
+from .messenger_judgement import (
+    Room, allow_silence_room, forget_room, forget_silence_room, gateway_loop, judged_room, note_room, note_silence_room,
+)
 
 GATE_SETTING = "messenger_gate"
 SELF_NAMES_SETTING = "messenger_self_names"
@@ -148,6 +150,7 @@ def _trim(folded: str) -> str:
 
 _QUIET = frozenset(compact(word) for language in LANGUAGES for word in language.quiet)
 _QUIET_NEEDS_ADDRESS = frozenset(compact(w) for language in LANGUAGES for w in language.quiet_needs_address)
+_QUIET_MODIFIERS = frozenset(compact(m) for language in LANGUAGES for m in language.quiet_modifiers)
 _SUFFIXES = tuple(sorted({_fold(s) for lang in LANGUAGES for s in lang.vocative_suffixes}, key=len, reverse=True))
 _PREFIXES = tuple(sorted({_fold(p) for lang in LANGUAGES for p in lang.vocative_prefixes}, key=len, reverse=True))
 _YOU_TOKENS = frozenset(_fold(t) for lang in LANGUAGES for t in lang.second_person_tokens)
@@ -240,6 +243,41 @@ class Decision(NamedTuple):
     reason: str = ""
 
 
+_QUIET_DISALLOWED_CHARS = _QUOTE_OPENERS | _QUESTION_MARKS | frozenset("~`")
+
+
+def _quiet_word(body: str) -> str:
+    """The normalized quiet word `body` matches, stripping optional edge modifiers (`이제`, `좀`, `now`, `please`).
+
+    Tests candidate slices from longest to shortest so a modifier that also opens a quiet phrase
+    (e.g. `이제 그만 끼어들어` -> `그만 끼어들어`, `이제 조용히 좀` -> `조용히 좀`) keeps the full phrase.
+    """
+    word = compact(body)
+    if word in _QUIET:
+        return word
+    tokens = _words(body)
+    n = len(tokens)
+    if n < 2:
+        return word
+    left_max = 0
+    while left_max < n and tokens[left_max] in _QUIET_MODIFIERS:
+        left_max += 1
+    right_min = n
+    while right_min > 0 and tokens[right_min - 1] in _QUIET_MODIFIERS:
+        right_min -= 1
+    if left_max == 0 and right_min == n:
+        return word
+    for length in range(n - 1, 0, -1):
+        for start in range(0, min(left_max, n - length) + 1):
+            end = start + length
+            if end < right_min:
+                continue
+            candidate = "".join(tokens[start:end])
+            if candidate in _QUIET:
+                return candidate
+    return word
+
+
 def decide(message: Message, *, muted: bool, mode: str = DEFAULT_GATE_MODE, judged: bool = False) -> Decision:
     """The gate's answer for one group message. Pure: no I/O.
 
@@ -263,12 +301,13 @@ def decide(message: Message, *, muted: bool, mode: str = DEFAULT_GATE_MODE, judg
     addressed = (
         self_mentioned or called or message.reply_to_own or message.reply_expected is True
     )
-    word = compact(body)
+    word = _quiet_word(body)
     if (
         not judged
         and word in _QUIET
-        and body[0] not in _QUOTE_OPENERS
-        and not body.startswith("&gt;")
+        and body
+        and not any(ch in _QUIET_DISALLOWED_CHARS for ch in body)
+        and "&gt;" not in body
         # a question mark anywhere in the closing punctuation run (`?!`, `!?`, folded `？`, `‽`, `¿`) asks, not orders.
         and not any(mark in _QUESTION_MARKS for mark in region[len(body):])
         and not region.startswith(("~", "`"))
@@ -730,8 +769,13 @@ def gate_event(event: object, gateway: object, *, hermes_home: Path | None = Non
         str(getattr(source, "chat_id", "") or ""), str(getattr(source, "thread_id", "") or ""),
     )
     mutes = read_mutes(omh_home)
-    judged = judged_room(gateway, source, hermes_home)
+    allow_silence = allow_silence_room(gateway, source)
+    judged = judged_room(gateway, source, hermes_home, allow_silence=allow_silence) if allow_silence else False
     tick = float(now if now is not None else time.time())
+    if not allow_silence:
+        forget_silence_room(key)
+    if not judged:
+        forget_room(key)
     if key in mutes and not mute_active(mutes[key], tick):
         # A lapsed judged mute: cleared, so the thread reads as it did before the misread.
         write_mute(omh_home, key, None)
@@ -740,6 +784,8 @@ def gate_event(event: object, gateway: object, *, hermes_home: Path | None = Non
     if decision.action in ("allow", "unmute"):
         if decision.action == "unmute" and key in mutes:
             write_mute(omh_home, key, None)
+        if allow_silence:
+            note_silence_room(key, tick)
         if judged:
             note_room(key, _judged_room_record(omh_home, key, adapter, event, platform, settings["mode"], tick,
                                                gateway_loop(gateway), addressed=decision.action == "unmute"))
