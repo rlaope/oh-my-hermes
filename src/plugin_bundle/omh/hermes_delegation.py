@@ -1968,6 +1968,17 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     "ergo-1.0": (1.0, 3.0),
     "global.amazon.ergo-1.0": (1.0, 3.0),
     "us.amazon.ergo-1.0": (1.10, 3.30),
+    # StepFun list price for Step 5 (platform.stepfun.ai/docs/en/guides/
+    # pricing/details, "Pricing for Multimodal Reasoning Models", read
+    # 2026-12-02): 1.00 input (cache miss, which includes the cache write),
+    # 0.10 cache hit (the default tenth, so no ratio row), 2.70 output, which
+    # includes reasoning tokens. The model page (docs/en/guides/models/step-5)
+    # lists `step-5`: 1M context, 64K output, text/image/video in, text out,
+    # reasoning effort `low` to `max`, tool calling. No family prefix: `step-`
+    # is also how workflow step ids are spelled, and StepFun ids stay a held,
+    # unrecognized family in the portfolio qualification. Recognition-only,
+    # in no shipped chain.
+    "step-5": (1.0, 2.7),
     # xAI list price (docs.x.ai/developers/models/grok-build-0.1, read
     # 2026-10-01): 1/2 below 200K prompt tokens, 2/4 at or above; cached input
     # 0.20, a fifth of input (APPROX_CACHE_READ_RATIO below). The page's

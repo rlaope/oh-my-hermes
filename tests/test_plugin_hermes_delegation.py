@@ -577,6 +577,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         "ergo-1.0": (1.0, 3.0, 0.03),
         "global.amazon.ergo-1.0": (1.0, 3.0, 0.03),
         "us.amazon.ergo-1.0": (1.10, 3.30, 0.033),
+        # Catalog sync, 2026-12-02: StepFun Step 5's own card, cache hit the
+        # default tenth (platform.stepfun.ai pricing details).
+        "step-5": (1.0, 2.7, 0.10),
     }
 
     def test_catalog_sync_rows_cost_out_at_the_vendor_list_price(self):
