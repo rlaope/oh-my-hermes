@@ -15,6 +15,23 @@ All notable changes will be documented here.
   (`apps/omher/src-tauri/src/fg.rs`, `apps/omher/src/sessions/termConv.ts`, `apps/omher/src/sessions/fgResume.ts`,
   `apps/omher/src/sessions/sessions.ts`, `apps/omher/src/sidebar/restartRisk.ts`)
 
+- **omher: a picture or video the bot sends has Open and Show in Finder, and it plays in a thread too.** In the
+  desktop app a picture or video from a `MEDIA:` line now has one quiet row under it, as Codex shows a file it made:
+  name, size, Open (its own app), Show in Finder / Explorer and Copy path, through the same `open_media` that only
+  opens a file the bridge just served. A browser, a bot over SSH and remote-only mode keep the bare tile. A file the
+  bot names in a thread or folder chat omher made (its title starts with `omher · `) is now served as one in its main
+  chat: `media.read` found only the main chat and elsewhere sessions, so a clip a bot rendered in a thread showed
+  "Couldn't load file", and a thread's bubbles asked with the thread's chat key instead of the bot's name. Subagent
+  and one-shot rows stay out, and the prefix is compared with `instr`, not `LIKE`.
+  (`apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/bridge/omher_bridge.py`,
+  `docs/OMHER-BOUNDARY.md`)
+
+- **omher: a thread's header has the right-panel button.** A thread showed its bot's model control but not the
+  button that opens the right panel (Details, Plans), so the panel was reachable from a thread only by ⌘. and the
+  bot's plans could not be watched beside the thread doing the work. The thread header now carries the same
+  `PanelButton` as the main chat, right of the model control, with the live dot while the bot's subagents work.
+  (`apps/omher/src/threads/ThreadChat.tsx`)
+
 - **omher: each thread has its own model.** A thread's header now holds the same model and reasoning control as the
   bot's main chat. A thread still starts on its bot's model; a pick there changes that thread only, through
   `chat.set_model` with the thread as `session` (Hermes' own `session.mutate` on that session), and leaves the main
