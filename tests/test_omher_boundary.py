@@ -441,9 +441,9 @@ RULES = (
     " session, and never removes the main chat or a session the bridge did not create or list as a thread.",
     "Files the person attaches go to that same chat only, as bytes through Hermes' own `image.attach_bytes`,",
     "the bridge never opens the person's files.",
-    "on the person's press it may instead steer that chat's running turn through Hermes' own `session.steer` (`chat.steer`),"
+    "omher may instead steer it into that chat's running turn through Hermes' own `session.steer` (`chat.steer`),"
     " only in the main chat or a thread or folder chat the bridge created (the same chats `chat.send` takes, with that"
-    " chat's own execution generation) and never any other session,",
+    " chat's own execution generation) and never any other session;",
     "A steer Hermes refuses is sent as a normal message after the turn; the bridge never sends it another way.",
     "A bot that an automation delivers to (`deliver: bot-chat:<bot>` in `cron/jobs.json`) has its existing `Bot Chat`"
     " attached the same way, without the person opening it,",

@@ -1,7 +1,7 @@
 // A slash command typed in a bot's chat while the bot answers follows Claude Code's mid-turn rule (2.1.332): /usage
 // and /status run at once beside the turn (chat.command) and their answer shows above the running answer; a bare
 // /model opens the header's model picker, which says a pick applies from the next turn; any other command waits in
-// the steer queue, and its ↵ stops the turn and sends it first. Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
+// the steer queue and goes out after the turn. Shots (dark/light, en/ko, 900x600): OMHER_SHOTS=<dir>.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
 import { join } from "node:path";
@@ -85,13 +85,14 @@ test("a bare /model mid-answer opens the model picker, which says the pick appli
   if (SHOTS) await page.screenshot({ path: join(SHOTS, "model-mid-turn.png") });
 });
 
-test("/compress mid-answer waits; its ↵ stops the answer and sends it first", async ({ page }) => {
+test("/compress mid-answer waits with no queue buttons, and goes out after the turn", async ({ page }) => {
   await running(page);
   await say(page, "/compress");
   const row = page.locator("[data-testid=bubble-user][data-held]", { hasText: "/compress" });
   await expect(row).toBeVisible();
+  await expect(row.getByTestId("queue-acts")).toHaveCount(0);
   expect(await calls("chat.command")).toEqual([]);
-  await row.getByTestId("queue-mark").click();
-  await expect.poll(async () => (await calls("chat.interrupt")).length).toBe(1);
+  await mock("mock.endTurn", { bot: "kami", outcome: "done" });
   await expect.poll(async () => (await calls("chat.send")).map((c) => c.params.text).slice(-1)).toEqual(["/compress"]);
+  expect(await calls("chat.interrupt")).toEqual([]);
 });

@@ -101,11 +101,11 @@ test("a thread's prompt carries the same control", async ({ page, context }) => 
   expect(await copied(page)).toBe(TEXT);
 });
 
-test("a held prompt has no copy control; one whose steer never answered has it, before its marks", async ({ page, context }) => {
+test("a held prompt has no copy control; one whose steer never answered has it, and neither has queue buttons", async ({ page, context }) => {
   await context.grantPermissions(["clipboard-read", "clipboard-write"]);
   await mock("mock.manual", { bot: "kami" });
-  // Hermes refuses the steer made as it is typed (it waits, held), then answers the ↵ one with "uncertain": the row
-  // stays marked (↵ Send, × Delete) and may have reached the bot
+  // Hermes answers the first steer made as it is typed with "uncertain" (it may have reached the bot), and refuses the
+  // second (it waits, held)
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
     const server = ws.connectToServer();
     const ops = new Map<string, string>();
@@ -117,7 +117,7 @@ test("a held prompt has no copy control; one whose steer never answered has it, 
     });
     server.onMessage((raw) => {
       const msg = JSON.parse(String(raw));
-      if (ops.get(msg.id) === "chat.steer" && msg.ok) return ws.send(JSON.stringify({ ...msg, result: { status: ++steers === 1 ? "rejected" : "uncertain" } }));
+      if (ops.get(msg.id) === "chat.steer" && msg.ok) return ws.send(JSON.stringify({ ...msg, result: { status: ++steers === 1 ? "uncertain" : "rejected" } }));
       ws.send(raw);
     });
   });
@@ -130,21 +130,21 @@ test("a held prompt has no copy control; one whose steer never answered has it, 
   await box.fill(TEXT);
   await box.press("Enter");
   const row = page.getByTestId("bubble-user").filter({ hasText: TEXT });
-  await expect(row).toHaveAttribute("data-held", "true");
-  // not sent yet: its ↓ puts it back in the box, there is nothing to copy
-  await expect(row.getByTestId("copy-prompt")).toHaveCount(0);
-
-  await row.getByTestId("queue-mark").click();
   await expect(row.getByTestId("bubble-steer-unknown")).toBeVisible();
+
+  await box.fill("and write the notes");
+  await box.press("Enter");
+  const waiting = page.getByTestId("bubble-user").filter({ hasText: "and write the notes" });
+  await expect(waiting).toHaveAttribute("data-held", "true");
+  // not sent yet: there is nothing to copy
+  await expect(waiting.getByTestId("copy-prompt")).toHaveCount(0);
+  await expect(waiting.getByTestId("queue-acts")).toHaveCount(0);
+
+  await expect(row.getByTestId("queue-acts")).toHaveCount(0);
   const copy = row.getByTestId("copy-prompt");
   await expect(copy).toHaveCount(1);
   await row.hover();
   await expect.poll(() => copy.evaluate((el) => getComputedStyle(el).opacity)).toBe("1");
-  // before the marks, on their line: never on top of them
-  const c = (await copy.boundingBox())!;
-  const acts = (await row.getByTestId("queue-acts").boundingBox())!;
-  expect(c.x + c.width).toBeLessThanOrEqual(acts.x);
-  expect(Math.abs(c.y + c.height / 2 - (acts.y + acts.height / 2))).toBeLessThanOrEqual(2);
   await copy.click();
   expect(await copied(page)).toBe(TEXT);
 });

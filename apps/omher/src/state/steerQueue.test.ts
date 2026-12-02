@@ -1,7 +1,6 @@
 // Steer queue (a bot's main chat): a message typed while a turn runs is steered into it at once (chat.steer, no
 // interrupt). Where Hermes refuses the steer it is held in omher and goes out with chat.send when the turn ends, in
-// order, exactly once; its ↵ buttons send it now (one interrupt), steer it again, edit or delete it. Holds across a
-// reconnect, a bot switch and Stop.
+// order, exactly once. Holds across a reconnect, a bot switch and Stop.
 import { describe, expect, it } from "vitest";
 import { answerSlot, createStore, heldDrafts, initialState, reduce, reduceQueue, type AppState, type BridgeLike, type Chat } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
@@ -150,7 +149,7 @@ describe("typed during a turn: steered in at once (messenger style)", () => {
     expect(store.getState().chats.kami.items.filter((i) => i.kind === "user" && i.steered).map((i) => i.kind === "user" && i.text)).toEqual(["one", "two"]);
     expect(f.sends()).toEqual([]);
   });
-  it("refused: it and the one behind it wait (↵ ↓ ×) and go out after the turn, in order; nothing is lost", async () => {
+  it("refused: it and the one behind it wait and go out after the turn, in order; nothing is lost", async () => {
     const { f, a, chat } = await busy();
     await a.send("refused");
     await a.send("behind");
@@ -218,22 +217,7 @@ describe("steer queue: FIFO", () => {
   });
 });
 
-describe("steer queue: the ↵ menu", () => {
-  it("Send now: exactly one interrupt, and this one goes out first when the turn ends", async () => {
-    const { f, a, chat } = await busy();
-    await a.send("a");
-    await a.send("b");
-    const [, b] = heldIds(chat());
-    await Promise.all([a.queueSendNow(b), a.queueSendNow(b)]);
-    expect(f.count("chat.interrupt")).toBe(1);
-    expect(f.sends()).toEqual([]);
-    await turn(f, "interrupted");
-    expect(f.sends()).toEqual(["b"]);
-    await start(f);
-    await turn(f);
-    expect(f.sends()).toEqual(["b", "a"]);
-  });
-
+describe("steer queue: queueSteer", () => {
   it("Steer: one chat.steer; taken, the row leaves the queue as Steered and is never sent", async () => {
     const { f, a, chat } = await busy();
     await a.send("also check the logs"); // refused at once: it waits
@@ -284,29 +268,6 @@ describe("steer queue: the ↵ menu", () => {
     expect(f.sends()).toEqual(["late", "later"]);
   });
 
-  it("Edit: the text goes back to the composer and is never sent", async () => {
-    const { f, a, store, chat } = await busy();
-    await a.send("typo here");
-    const [id] = heldIds(chat());
-    a.queueEdit(id);
-    expect(store.getState().ui.draft).toMatchObject({ bot: "kami", text: "typo here" });
-    expect(userTexts(chat())).not.toContain("typo here");
-    await turn(f);
-    expect(f.sends()).toEqual([]);
-  });
-
-  it("Delete: gone, never sent; the rest keep their order", async () => {
-    const { f, a, chat } = await busy();
-    await a.send("1");
-    await a.send("2");
-    await a.send("3");
-    a.queueDelete(heldIds(chat())[1]);
-    expect(userTexts(chat())).not.toContain("2");
-    await turn(f);
-    await start(f);
-    await turn(f);
-    expect(f.sends()).toEqual(["1", "3"]);
-  });
 });
 
 describe("steer queue: order and exactly-once", () => {
@@ -381,10 +342,9 @@ describe("reduceQueue (pure)", () => {
     expect(c.items.map((i) => i.id)).toEqual(["b", "a"]);
     expect(c.items[1]).not.toHaveProperty("held");
   });
-  it("front, drop, steered and a stale take", () => {
+  it("front, steered and a stale take", () => {
     const c0 = base().chats.kami;
     expect(reduceQueue(c0, { type: "queue.front", bot: "kami", id: "b" }).queue).toEqual(["b", "a"]);
-    expect(reduceQueue(c0, { type: "queue.drop", bot: "kami", id: "a" }).items.map((i) => i.id)).toEqual(["b"]);
     expect(reduceQueue(c0, { type: "queue.steered", bot: "kami", id: "b", ok: false, now: T0 }).queue).toEqual(["b", "a"]);
     const ok = reduceQueue(c0, { type: "queue.steered", bot: "kami", id: "a", ok: true, now: T0 + 9 });
     expect(ok.queue).toEqual(["b"]);
@@ -432,36 +392,6 @@ describe("steer queue: review fixes", () => {
   const order = (c: Chat) =>
     c.items.flatMap((i) => (i.kind === "user" || i.kind === "assistant" ? [`${i.kind}:${i.text}${i.kind === "user" && i.held ? "(held)" : ""}`] : []));
 
-  it("R1: deleting the first waiting message keeps the answer above the next one", () => {
-    const ev = (e: Record<string, unknown>) => ({ type: "event" as const, ev: { bot: "kami", ...e } as BridgeEvent, now: T0 + 100 });
-    let s = reduce(initialState(), { type: "local.user", bot: "kami", id: "q", text: "q", now: T0 });
-    s = reduce(s, ev({ event: "turn.start" }));
-    s = reduce(s, { type: "local.user", bot: "kami", id: "A", text: "A", now: T0 + 200, held: true });
-    s = reduce(s, { type: "local.user", bot: "kami", id: "B", text: "B", now: T0 + 300, held: true });
-    s = reduce(s, { type: "queue.drop", bot: "kami", id: "A" });
-    expect(s.chats.kami.turn?.before).toBe("B");
-    expect(s.chats.kami.items[answerSlot(s.chats.kami)]).toMatchObject({ id: "B" });
-    s = reduce(s, ev({ event: "message", id: "a1", text: "answer" }));
-    s = reduce(s, ev({ event: "turn.end", outcome: "done" }));
-    expect(order(s.chats.kami)).toEqual(["user:q", "assistant:answer", "user:B(held)"]);
-    // the only waiting one gone: the answer goes back to the end
-    let one = reduce(initialState(), { type: "local.user", bot: "kami", id: "q", text: "q", now: T0 });
-    one = reduce(one, ev({ event: "turn.start" }));
-    one = reduce(one, { type: "local.user", bot: "kami", id: "A", text: "A", now: T0 + 200, held: true });
-    one = reduce(one, { type: "queue.drop", bot: "kami", id: "A" });
-    expect(one.chats.kami.turn?.before).toBeUndefined();
-  });
-
-  it("Edit of the first waiting message moves the answer's place too", async () => {
-    const { a, chat } = await busy();
-    await a.send("A");
-    await a.send("B");
-    const [A, B] = heldIds(chat());
-    expect(chat().turn?.before).toBe(A);
-    a.queueEdit(A);
-    expect(chat().turn?.before).toBe(B);
-  });
-
   it("R2: a steer with no answer (disconnect, bot offline, timeout, internal) or an uncertain one is never sent again on its own", async () => {
     for (const mode of ["disconnected", "bot_offline", "timeout", "internal", "uncertain"] as const) {
       const { f, a, chat } = await busy();
@@ -482,24 +412,6 @@ describe("steer queue: review fixes", () => {
     }
   });
 
-  it("an unknown steer: Send puts it out next as a normal message; Delete drops it", async () => {
-    const { f, a, chat } = await busy();
-    await a.send("maybe");
-    await a.send("gone");
-    f.setSteer("disconnected");
-    const [m, g] = heldIds(chat());
-    await a.queueSteer(m);
-    f.setSteer("timeout");
-    await a.queueSteer(g);
-    a.queueDelete(g);
-    expect(userTexts(chat())).not.toContain("gone");
-    a.queueResend(m);
-    expect(chat().items.find((i) => i.id === m)).toMatchObject({ held: true });
-    expect(chat().items.find((i) => i.id === m)).not.toHaveProperty("steerUnknown");
-    await turn(f);
-    expect(f.sends()).toEqual(["maybe"]);
-  });
-
   it("M2: a held message goes out queued", async () => {
     const { f, a, chat } = await busy();
     await a.send("one");
@@ -508,27 +420,25 @@ describe("steer queue: review fixes", () => {
     expect(chat().queue).toEqual([]);
   });
 
-  it("M3: Stop or Send now before the turn read a steered message: it is marked not used, never lost or resent", async () => {
-    for (const how of ["stop", "now"] as const) {
+  it("M3: Stop before the turn read a steered message: it is marked not used, never lost or resent", async () => {
+    {
       const { f, a, chat } = await busy();
       await a.send("A");
       await a.send("B");
-      const [A, B] = heldIds(chat());
+      const [A] = heldIds(chat());
       f.setSteer("queued");
       await a.queueSteer(A);
       expect(chat().items.find((i) => i.id === A)).toMatchObject({ steered: true });
-      if (how === "now") await a.queueSendNow(B);
-      else await a.interrupt();
+      await a.interrupt();
       await turn(f, "interrupted");
       const row = chat().items.find((i) => i.id === A)!;
-      expect(row, how).toMatchObject({ steerUnknown: true, steerUnused: true });
-      expect(row, how).not.toHaveProperty("steered");
-      expect(f.sends(), how).toEqual(["B"]);
-      // Send: it goes out as a normal message, once
-      a.queueResend(A);
+      expect(row).toMatchObject({ steerUnknown: true, steerUnused: true });
+      expect(row).not.toHaveProperty("steered");
+      expect(f.sends()).toEqual(["B"]);
+      // never sent again on its own
       await start(f);
       await turn(f);
-      expect(f.sends(), how).toEqual(["B", "A"]);
+      expect(f.sends()).toEqual(["B"]);
     }
   });
 

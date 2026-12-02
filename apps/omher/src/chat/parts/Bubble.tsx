@@ -15,7 +15,6 @@ import { AgentChips } from "./AgentChip";
 import { draftsAllowed, stripDrafts } from "./agentDraft";
 import { t } from "../../i18n";
 import { hhmm } from "../../app/time";
-import { QueueMark, type QueueChoice, type QueueOffReasons } from "./QueueMark";
 import type { Quote } from "./answers";
 import { koText } from "./textLang";
 
@@ -35,9 +34,6 @@ export const Bubble = memo(function Bubble({
   onEdit,
   editKeepsFiles,
   from,
-  onQueue,
-  queueBusy,
-  queueOff,
   last,
   paused,
   quote,
@@ -65,18 +61,12 @@ export const Bubble = memo(function Bubble({
   /** A user bubble someone else sent (a parent agent, in a read-only agent-to-agent chat): their small mark and name
    *  above it. */
   from?: ReactNode;
-  /** A held message (steer queue): its ↵ mark's menu. */
-  onQueue?: (c: QueueChoice) => void;
   /** Why a held message waits, when the turn is not the reason (the chat is being read again after a reconnect). */
   heldWhy?: string;
-  /** Its steer is on the way: the mark waits. */
-  queueBusy?: boolean;
   /** The person's last message in the chat: it carries the "Read" mark. */
   last?: boolean;
   /** The chat is paused on a turn Hermes lost: a row waiting in Hermes' queue says it runs after that is discarded. */
   paused?: boolean;
-  /** Menu items that are off, with their reasons (a SESSIONS chat's agent). */
-  queueOff?: QueueOffReasons;
   /** A bot answer: the message of the person's it replies to, when that is not plain from where it sits; a click
    *  scrolls to that message. */
   quote?: Quote | null;
@@ -87,10 +77,8 @@ export const Bubble = memo(function Bubble({
   if (item.kind === "user") {
     // one being steered into the running answer reads as a plain sent message (messenger style), not a held one
     const held = !!item.held && !item.autoSteer;
-    // a SESSIONS chat's waiting message carries the mark too (held by omher, or already with the agent)
-    const marked = (held || item.wait === "queued" || !!item.steerUnknown) && !!onQueue;
-    // copy the prompt, as typed (on hover; it takes no room). Not a held one: it is not sent yet, and its ↓ puts it
-    // back in the box; one whose steer never answered may have reached the bot, so it has it (promptHistory.ts)
+    // copy the prompt, as typed (on hover; it takes no room). Not a held one: it is not sent yet; one whose steer
+    // never answered may have reached the bot, so it has it (promptHistory.ts)
     const copy = item.text.trim() && !(held && !item.steerUnknown) && (
       <CopyButton className="msg-prompt" text={() => item.text} testId="copy-prompt" />
     );
@@ -115,16 +103,7 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         {(item.text || !item.files?.length) &&
-          (marked && onQueue ? (
-            // a held message: its ↵ mark before the bubble, on the bubble's first line
-            <div className="msg-line">
-              {copy}
-              <QueueMark onPick={onQueue} busy={queueBusy} off={queueOff} unknown={!!item.steerUnknown} />
-              <div className="b" lang={koText(item.text)}>
-                <SkillText text={item.text} skills={item.skills} />
-              </div>
-            </div>
-          ) : read ? (
+          (read ? (
             // the read mark beside the bubble's bottom edge; the copy button before it, so the two never overlap
             <div className="msg-line msg-line-read">
               <span className="msg-side">

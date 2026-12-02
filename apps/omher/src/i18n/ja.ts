@@ -133,7 +133,6 @@ export const ja: Record<Key, string> = {
   "sounds.play": "再生",
   "sounds.on": "オン",
   "sounds.off": "オフ",
-  // while it answers (Settings › General)
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} にアップデートしますか？",
   "update.body": "omher が再起動します。チャット、パネル、セッションは中断したところから続きます。",
@@ -2207,15 +2206,6 @@ export const ja: Record<Key, string> = {
   "ab.ssh": "SSHで接続",
   "ab.sshSub": "別のコンピュータの Hermes",
   // steer queue
-  "sq.sendNow": "今すぐ送信",
-  "sq.sendNowTip": "今の回答を止めて、これを次に送ります",
-  "sq.steer": "Steer",
-  "sq.steerTip": "止めずに今の回答に渡します",
-  "sq.commandNoSteer": "コマンドは回答の中ではなく単独で実行されます",
-  "sq.edit": "編集",
-  "sq.editTip": "入力欄に戻します",
-  "sq.delete": "削除",
-  "sq.deleteTip": "送信しません",
   "bub.read": "既読",
   "bub.readAt": "既読 · {time}",
   "lost.paused": "{bot} はターンの途中で止まりました（Hermes の再起動またはクラッシュ）。このチャットは一時停止しています。そのターンは作業の一部を済ませている可能性があるため、Hermes は再実行しません。",
@@ -2228,12 +2218,7 @@ export const ja: Record<Key, string> = {
   "bub.queued": "待機中 · 今のターンの後に実行されます",
   "sq.unknown": "すでに回答に入っているかもしれません",
   "sq.unused": "使われませんでした · 回答が先に止まりました",
-  "sq.send": "送信",
-  "sq.sendTip": "新しいメッセージとして送信します",
   "sq.heldReread": "待機中 · 接続が戻ったのでチャットを読み直しています",
-  // steer queue sessions
-  "sqs.handed": "すでに {agent} に渡しました · 次に読みます",
-  "sqs.noSteer": "{agent} は回答中にメッセージを受け取れません",
   // threads under a bot (src/threads)
   "thread.new": "新しいスレッド · {name}",
   "thread.untitled": "新しいスレッド",

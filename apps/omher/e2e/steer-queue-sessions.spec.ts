@@ -1,6 +1,5 @@
-// steer queue sessions: in a SESSIONS chat, a message sent while the agent answers waits with the ↵ mark; its menu
-// offers Send now, Steer (only for an agent with its own mid-turn input; otherwise off with a reason), Edit and
-// Delete (only while omher still holds it). Runs on the mock host (src/sessions/host.ts MockChat).
+// steer queue sessions: in a SESSIONS chat, a message sent while the agent answers waits as a plain "Waiting" bubble
+// with no buttons, and goes out after the turn. Runs on the mock host (src/sessions/host.ts MockChat).
 import { expect, test, type Page } from "@playwright/test";
 
 test.skip(true, "chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)");
@@ -67,82 +66,20 @@ async function busy(page: Page, ...texts: string[]) {
 }
 const bubble = (page: Page, text: string) => page.getByTestId("bubble-user").filter({ hasText: text });
 
-test("Codex: a waiting message's ↵ steers it in one click (one steer input); ↓ and × are on", async ({ page }) => {
+test("Codex: a waiting message has no buttons and goes out after the turn", async ({ page }) => {
   await running(page, "codex");
   await busy(page, "also check the changelog");
   const b = bubble(page, "also check the changelog");
   await expect(b.getByTestId("bubble-queued")).toHaveText("Waiting");
+  await b.hover();
+  await expect(b.getByTestId("queue-acts")).toHaveCount(0);
+  await expect(b.getByTestId("queue-mark")).toHaveCount(0);
   // held in omher: not sent to the agent yet
   expect(await sent(page)).toEqual(["/status", "/slow"]);
-  for (const c of ["mark", "edit", "delete"]) await expect(b.getByTestId(`queue-${c}`)).not.toHaveAttribute("aria-disabled", "true");
-  await expect(b.getByTestId("queue-mark")).toHaveAttribute("data-choice", "steer");
-  await b.getByTestId("queue-mark").click();
-  await expect.poll(async () => (await inputs(page)).filter((i) => i.kind === "steer")).toEqual([
-    { kind: "steer", id: expect.stringMatching(/^local-s/), text: "also check the changelog" },
-  ]);
-  // the agent took it into the running turn: no mark, never sent as its own message
-  await expect(b).not.toHaveAttribute("data-wait", /.+/);
-  await expect(b.getByTestId("queue-mark")).toHaveCount(0);
-  await page.getByTestId("stop").click();
-  await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  expect(await sent(page)).toEqual(["/status", "/slow"]);
+  await expect.poll(() => sent(page), { timeout: 15000 }).toEqual(["/status", "/slow", "also check the changelog"]);
 });
 
-test("an agent with no steer of its own: ↵ is Send now (one Stop, this one first); the other keeps waiting", async ({ page }) => {
-  await running(page, "dsh");
-  await busy(page, "second", "third");
-  await expect(bubble(page, "third").getByTestId("queue-mark")).toHaveAttribute("data-choice", "now");
-  await expect(bubble(page, "third").getByTestId("queue-mark")).toHaveAttribute("title", "Stop the current answer and send this next");
-  await bubble(page, "third").getByTestId("queue-mark").click();
-  await expect.poll(() => sent(page)).toEqual(["/status", "/slow", "third"]);
-  expect((await inputs(page)).filter((i) => i.kind === "interrupt")).toHaveLength(1);
-  await expect(bubble(page, "second")).toHaveAttribute("data-held", "true");
-  // after third's turn, second goes out by itself
-  await expect.poll(() => sent(page), { timeout: 8000 }).toEqual(["/status", "/slow", "third", "second"]);
-  await expect(page.getByTestId("bubble-bot").filter({ hasText: "You said: second" })).toBeVisible();
-});
-
-test("↓ and × take a message back while omher holds it", async ({ page }) => {
-  await running(page, "omo");
-  await busy(page, "drop me", "fix me");
-  await bubble(page, "drop me").hover();
-  await bubble(page, "drop me").getByTestId("queue-delete").click();
-  await expect(bubble(page, "drop me")).toHaveCount(0);
-  await bubble(page, "fix me").getByTestId("queue-edit").click();
-  await expect(bubble(page, "fix me")).toHaveCount(0);
-  await expect(page.getByTestId("composer")).toHaveValue("fix me");
-  // (with text in the box the composer shows Send, not Stop)
-  await page.getByTestId("composer").fill("");
-  await page.getByTestId("stop").click();
-  await expect(page.getByTestId("session-status")).toHaveText("Ready");
-  expect(await sent(page)).toEqual(["/status", "/slow"]);
-});
-
-test("a steered message the agent has not taken yet: every button off, each saying why", async ({ page }) => {
-  await running(page, "codex");
-  await busy(page, "steered one");
-  // the mock agent takes a steer after 60 ms: hold that back so the row stays with the agent
-  await page.evaluate(() => {
-    const real = window.setTimeout;
-    (window as unknown as { __hold?: boolean }).__hold = true;
-    window.setTimeout = ((fn: () => void, ms?: number) => real(fn, ms === 60 ? 60_000 : ms)) as typeof window.setTimeout;
-  });
-  const b = bubble(page, "steered one");
-  await b.getByTestId("queue-mark").click();
-  await expect(b).not.toHaveAttribute("data-held", "true");
-  await expect(b).toHaveAttribute("data-wait", "queued");
-  for (const c of ["mark", "edit", "delete"]) {
-    await expect(b.getByTestId(`queue-${c}`)).toHaveAttribute("aria-disabled", "true");
-    await expect(b.getByTestId(`queue-${c}`)).toHaveAttribute("title", "Already with Codex · it takes it next");
-  }
-  await b.hover();
-  await b.getByTestId("queue-delete").click({ force: true });
-  await expect(b).toHaveCount(1);
-  expect((await inputs(page)).filter((i) => i.kind === "steer")).toHaveLength(1);
-  if (process.env.OMHER_SHOTS) await shot(page, "handed");
-});
-
-test("shots: Codex waiting messages with their buttons", async ({ page }) => {
+test("shots: Codex waiting messages", async ({ page }) => {
   test.skip(!process.env.OMHER_SHOTS, "OMHER_SHOTS not set");
   await running(page, "codex");
   await busy(page, "also check the changelog", "then run the tests");

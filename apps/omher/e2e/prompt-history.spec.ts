@@ -2,7 +2,7 @@
 // the first line shows the previous one (newest first, caret at the end), ArrowDown on the last line goes newer and past
 // the newest gives back the draft. Open pickers keep their arrows; middle lines of a multi-line draft only move the caret
 // (Alt+arrow recalls from any line).
-// A prompt held in omher's queue joins the history once it is sent; text the app puts in the box ends a walk.
+// A prompt held in omher's queue joins the history once it is sent.
 import { expect, test, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -150,7 +150,7 @@ test("Alt+ArrowUp/Down recall from any line of a multi-line draft", async ({ pag
   await expect(box).toHaveValue(draft);
 });
 
-test("a held prompt is not recalled until it is sent; text the app puts in the box ends the walk", async ({ page }) => {
+test("a held prompt is not recalled until it is sent", async ({ page }) => {
   await mock("mock.manual", { bot: "kami" });
   // Hermes refuses the steer: what is typed mid-answer waits in omher's queue
   await mock("mock.steerMode", { bot: "kami", mode: "reject" });
@@ -167,12 +167,6 @@ test("a held prompt is not recalled until it is sent; text the app puts in the b
   // the held row waits in omher's queue: ArrowUp skips it
   await box.press("ArrowUp");
   await expect(box).toHaveValue("Refactor the gateway retry code");
-  // its ↓ puts it in the box (store ui.draft) mid-walk: that text is the draft now, an arrow never swaps it away
-  await held("and add a test for it").getByTestId("queue-edit").click();
-  const injected = "and add a test for it\nRefactor the gateway retry code";
-  await expect(box).toHaveValue(injected);
-  await box.press("ArrowDown");
-  await expect(box).toHaveValue(injected);
 
   // once sent, it is history
   await box.fill("also keep the old timeout");
@@ -181,6 +175,9 @@ test("a held prompt is not recalled until it is sent; text the app puts in the b
   await box.press("ArrowUp");
   await expect(box).toHaveValue("Refactor the gateway retry code");
   await box.fill("");
+  // the held ones go out one per turn, in order
+  await mock("mock.endTurn", { bot: "kami", outcome: "done" });
+  await expect.poll(sent, { timeout: 15000 }).toContain("and add a test for it");
   await mock("mock.endTurn", { bot: "kami", outcome: "done" });
   await expect.poll(sent, { timeout: 15000 }).toContain("also keep the old timeout");
   await expect(held("also keep the old timeout")).toHaveCount(0);
