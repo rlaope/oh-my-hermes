@@ -2989,8 +2989,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const name = m[1].toLowerCase();
     if (name === "model") {
       if (m[2].trim()) return false;
-      // a thread not read yet (or whose read failed) has no picker to open: the command waits, as any other does
-      if (session && (!c.loaded || c.openError)) return false;
+      // a thread whose model is not known yet (not read, or its first read failed) has no picker to open: the
+      // command waits, as any other does
+      if (session && (!c.loaded || (c.openError && !c.model))) return false;
       // a thread's own picker (its header's), which changes that thread only
       openModelPicker(session ? key : bot);
       return true;

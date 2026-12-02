@@ -156,6 +156,24 @@ describe("a slash command typed during a turn", () => {
     expect(store.getState().chats["fold:kami:t1"]!.queue ?? []).toEqual([]);
   });
 
+  it("a thread whose first read failed has no picker either; one already read keeps it when a later read fails", async () => {
+    const { f, a, store } = await busy();
+    f.emit({ event: "turn.start", bot: "kami", session: "t1" } as BridgeEvent);
+    store.dispatch({ type: "chat.failed", bot: "fold:kami:t1", message: "the gateway did not answer in time" });
+    await a.threadSend("kami", "t1", "/model");
+    await tick();
+    expect(opened).toEqual([]);
+    expect(store.getState().chats["fold:kami:t1"]!.queue).toHaveLength(1);
+
+    store.dispatch({ type: "chat.opened", bot: "fold:kami:t2", res: { session_id: "t2", messages: [], running: false, model: "m", provider: "p", reasoning: "high" }, now: T0 });
+    f.emit({ event: "turn.start", bot: "kami", session: "t2" } as BridgeEvent);
+    store.dispatch({ type: "chat.failed", bot: "fold:kami:t2", message: "the gateway did not answer in time" });
+    await a.threadSend("kami", "t2", "/model");
+    await tick();
+    expect(opened).toEqual(["fold:kami:t2"]);
+    expect(store.getState().chats["fold:kami:t2"]!.queue ?? []).toEqual([]);
+  });
+
   it("a bare /model in a thread not read yet waits in the queue: there is no picker to open", async () => {
     const { f, a, store } = await busy();
     f.emit({ event: "turn.start", bot: "kami", session: "t1" } as BridgeEvent);

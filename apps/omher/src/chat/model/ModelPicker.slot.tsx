@@ -40,10 +40,11 @@ export default function ModelPicker({ bot, chat, thread }: SlotProps["modelPicke
   // the chat this control works on: the bot's main chat, or one thread of it
   const key = thread ? threadKey(bot.name, thread) : bot.name;
   // `models.options`' current pick and the bot's row are the main chat's: a thread reads its own chat only. Until
-  // that chat is read (thread.open), and while its read failed, its model is not known, and the bot's would be a
-  // guess (the main chat may run another one), so the control shows none and stays shut
+  // that chat is read (thread.open), and while its first read failed, its model is not known, and the bot's would be
+  // a guess (the main chat may run another one), so the control shows none and stays shut. A thread already read
+  // keeps the model it had when a later read of it fails
   const main = thread ? undefined : opts?.current;
-  const pending = !!thread && (!chat?.loaded || !!chat.openError);
+  const pending = !!thread && (!chat?.loaded || (!!chat.openError && !chat.model));
   const model = thread ? chat?.model || "" : chat?.model || main?.model || bot.model;
   const provider = thread ? chat?.provider || "" : chat?.provider || main?.provider || bot.provider;
   const reasoning = chat?.reasoning || main?.reasoning || "";
