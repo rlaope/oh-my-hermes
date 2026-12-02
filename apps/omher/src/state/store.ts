@@ -1223,6 +1223,11 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     if (ids.has(i.id)) {
       const twin = server.find((s) => s.id === i.id);
       if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
+      // a row the last read already matched to the person's send keeps what only this app has: its pictures, and the
+      // text as typed with its skill tokens. History carries neither, so every later read used to drop them and the
+      // picture the person sent vanished from the chat on the next re-read (a background notice, a reconnect)
+      if (twin && i.kind === "user" && (i.files || i.sent || i.skills))
+        Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       return false;
     }
     // the words before a question, kept live above its card: the history now carries that row too (bridge

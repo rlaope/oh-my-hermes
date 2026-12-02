@@ -1,7 +1,7 @@
 // A running turn read again mid-turn (chat.open after a background notice, a reconnect) keeps what the person sees
-// still: the live block stays under the message steered into it.
+// still: the live block stays under the message steered into it, and a picture the person sent stays in its bubble.
 import { describe, expect, it } from "vitest";
-import { initialState, reduce, reduceQueue, type AppState } from "./store";
+import { initialState, reduce, reduceQueue, type AppState, type SentFile } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 
 const T0 = 1_800_000_000_000;
@@ -55,5 +55,21 @@ describe("a re-read mid-turn keeps the live block where it was", () => {
     s = ev(s, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, T0 + 100);
     s = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true, [{ id: "h2", role: "user", text: "run it", ts: T0 / 1000 - 0.5 }]), now: T0 + 3000, since: T0 + 2900 });
     expect(order(s).slice(-2)).toEqual(["user:h2", "activity:kami-t1"]);
+  });
+});
+
+describe("a picture the person sent stays through every re-read", () => {
+  it("the second read keeps it as the first did", () => {
+    const pic: SentFile = { name: "a.png", size: 10, kind: "image", url: "blob:pic" };
+    let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });
+    s = reduce(s, { type: "local.user", bot: "kami", id: "local-1", text: "look", now: T0, files: [pic] });
+    const saved: Row[] = [{ id: "r7", role: "user", text: "look", ts: T0 / 1000 + 1 }];
+    const files = (st: AppState) => st.chats.kami.items.find((i) => i.id === "r7" && i.kind === "user");
+    s = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true, saved), now: T0 + 3000, since: T0 + 2900 });
+    expect(files(s)).toMatchObject({ files: [pic] });
+    s = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true, saved), now: T0 + 6000, since: T0 + 5900 });
+    expect(files(s)).toMatchObject({ files: [pic] });
+    // and the same object: the tile is not handed a new picture
+    expect((files(s) as { files?: SentFile[] }).files?.[0]).toBe(pic);
   });
 });
