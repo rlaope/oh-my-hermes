@@ -18,6 +18,7 @@
 // mock.offline {bot, on} (a bot's gateway down for the Automations / Plugins writes),
 // mock.threadCreate {delay_ms?, line?} (thread.create takes delay_ms to answer and/or is refused with `line`, as the
 // gateway's error or the 48-open-thread cap; no params = back to normal),
+// mock.threadOpen {delay_ms?} (thread.open takes delay_ms to answer, as a slow session.resume; no params = at once),
 // mock.restart {bot, outcome: "ok"|"refused"|"failed"|"slow", work?, line?} (what Hermes' restart answers next),
 // mock.pluginLoad {load: "live"|"reload"|"restart"|"failed"} (what the next plugin install / reload says),
 // mock.pluginsList {ms?, code?, line?} (every plugins.list from now on takes `ms` to answer and, with `code`, fails with
@@ -665,6 +666,16 @@ function wireOf(bot, m) {
   return below.length ? below[below.length - 1] : set.find((l) => l !== "none") ?? level;
 }
 const current = (bot) => ({ ...models[bot], reasoning_wire: wireOf(bot, models[bot]) });
+// A thread's own model: the profile's (config.yaml's) until the person picks another for that thread (chat.set_model
+// with its session). A pick in the bot's main chat is that session's alone, as Hermes' session.mutate is: it leaves
+// the profile's model, so a thread without its own pick and a thread made afterwards do not follow it. `profiles`
+// holds the model a bot had before its main chat's first pick; without one the profile's is `models[bot]`.
+// With the model go what its route sends for the level and that route's levels, as the bridge's thread.open answers.
+const profileModel = (bot) => profiles[bot] ?? models[bot];
+const threadModel = (bot, f) => {
+  const m = f.model ?? profileModel(bot);
+  return { model: m.model, provider: m.provider, reasoning: m.reasoning, reasoning_wire: wireOf(bot, m), reasoning_levels: routeLevels(bot, m) };
+};
 const providersOf = (bot) => (codexRuntime.has(bot) ? [...PROVIDERS, SIGN_IN_MODELS["openai-codex"]] : PROVIDERS);
 
 // ---- mutable state ---------------------------------------------------------------------------
@@ -673,12 +684,13 @@ let calls = [];
 // What the bridge would hand Hermes' prompt.submit (the text after the reply-target block is added).
 let submits = [];
 let stagedAttachments = new Map(); // attachment_id -> bot name (single-use, main chat only)
-let bots, history, models, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
+let bots, history, models, profiles, turns, pending, idSeq, queues, avatars, folders, runs, cliRuns, cliTitles, peers, peerBots;
 // Automations and plugins: what the pages read and change (reset with everything else).
 let automations, plugins, inspected, offlineWrites;
 /** bots.restart: what the next restart answers per bot, which bot refused last (for "Restart anyway"). */
 let restartNext, restartRefused, pluginLoadNext;
 let threadCreateRule = null; // mock.threadCreate: {delay_ms, line}
+let threadOpenDelay = 0; // mock.threadOpen: ms a thread.open takes to answer
 const STANDALONE = new Set(["omh-tui"]);
 const gatewayOf = (name) => (STANDALONE.has(name) ? name : "default");
 const gatewayBots = (gw) => Object.values(bots).filter((x) => gatewayOf(x.name) === gw);
@@ -1131,6 +1143,7 @@ function reset() {
     ]),
   );
   models = Object.fromEntries(BOT_SEED.map((b) => [b.name, { model: b.model, provider: b.provider, reasoning: b.reasoning }]));
+  profiles = {};
   turns = {};
   queues = {};
   avatars = {};
@@ -1153,6 +1166,7 @@ function reset() {
   deleteGateway = new Set();
   restartNext = new Map();
   threadCreateRule = null;
+  threadOpenDelay = 0;
   for (const h of restartTimers) clearTimeout(h);
   restartTimers.clear();
   restartRefused = new Set();
@@ -1748,9 +1762,8 @@ const OPS = {
       setTimeout(() => broadcast({ event: "thread.added", bot: b.name, thread, title: p.title?.trim() ?? "" }), 0);
     }
     const f = folders.get(thread);
-    const m = models[b.name];
     return { thread, title: f.title, cwd: f.cwd, started_at: f.started, running: false, needs: false, message_count: 0, preview: "",
-      model: m.model, provider: m.provider, reasoning: m.reasoning };
+      ...threadModel(b.name, f) };
   },
   "thread.list": (p) => {
     const b = needBot(p);
@@ -1765,14 +1778,20 @@ const OPS = {
     return { threads };
   },
   "thread.open": (p) => {
+    // mock.threadOpen: the read takes a while, as a slow session.resume does (the answer is what it is by then)
+    if (threadOpenDelay) return new Promise((resolve, reject) => setTimeout(() => {
+      try { resolve(OPS["thread.open.now"](p)); } catch (e) { reject(e); }
+    }, threadOpenDelay));
+    return OPS["thread.open.now"](p);
+  },
+  "thread.open.now": (p) => {
     const b = needBot(p);
     const f = needThread(p, b);
-    const m = models[b.name];
     const key = folderTurnKey(b.name, p.thread);
     return { thread: p.thread, session_id: p.thread, title: f.title, cwd: f.cwd,
       messages: [...(threadHistory.get(p.thread) ?? []), ...(lostQueue.get(key) ?? []).map((q) => ({ id: q.id, role: "user", text: q.text, ts: q.ts, queued: true }))],
       lost: lostTurns.get(key) ?? [],
-      running: Boolean(turns[key]), model: m.model, provider: m.provider, reasoning: m.reasoning };
+      running: Boolean(turns[key]), ...threadModel(b.name, f) };
   },
   "thread.prs": (p) => {
     const b = needBot(p);
@@ -2459,7 +2478,18 @@ const OPS = {
   "chat.set_model": (p) => {
     const b = needBot(p);
     if (p.session !== undefined) {
-      needFolder(p, b); // a folder chat's model changes for that chat only
+      const f = needFolder(p, b); // a folder chat's model changes for that chat only
+      if (f.thread) {
+        // a thread's own model and level: kept on the thread, so the bot's main chat and its other threads stay
+        if (p.model === undefined && p.reasoning === undefined) throw new OpError("bad_request", "need model or reasoning");
+        if (p.model !== undefined && (typeof p.model !== "string" || !p.model.trim())) throw new OpError("bad_request", "model must be a non-empty string");
+        if (p.provider !== undefined && p.model === undefined) throw new OpError("bad_request", "provider needs a model");
+        if (p.provider !== undefined && !providersOf(b.name).some((x) => x.slug === p.provider)) throw new OpError("bad_request", `unknown provider ${p.provider}`);
+        if (p.reasoning !== undefined && !REASONING_LEVELS.includes(p.reasoning)) throw new OpError("bad_request", `unknown reasoning level ${p.reasoning}`);
+        const was = f.model ?? profileModel(b.name);
+        f.model = { model: p.model ?? was.model, provider: p.provider ?? was.provider, reasoning: p.reasoning ?? was.reasoning };
+        return threadModel(b.name, f);
+      }
       if (typeof p.model !== "string") throw new OpError("bad_request", "need model");
       return { model: p.model, provider: p.provider ?? models[b.name].provider, reasoning: models[b.name].reasoning };
     }
@@ -2467,6 +2497,7 @@ const OPS = {
     if (p.provider !== undefined && !providersOf(b.name).some((x) => x.slug === p.provider) && !(notReady.get(b.name) === p.provider && SIGN_IN_MODELS[p.provider])) throw new OpError("bad_request", `unknown provider ${p.provider}`);
     if (p.reasoning !== undefined && !REASONING_LEVELS.includes(p.reasoning)) throw new OpError("bad_request", `unknown reasoning level ${p.reasoning}`);
     if (p.model !== undefined && typeof p.model !== "string") throw new OpError("bad_request", "model must be a string");
+    profiles[b.name] ??= cur; // the main chat's pick is its session's: the profile keeps the model it had
     models[b.name] = {
       model: p.model ?? cur.model,
       provider: p.provider ?? cur.provider,
@@ -2581,6 +2612,7 @@ const OPS = {
   "mock.codex": (p) => {
     const b = needBot(p);
     codexRuntime.add(b.name);
+    delete profiles[b.name]; // the profile's own config: its threads start on it
     models[b.name] = { model: "gpt-6-sol", provider: "openai-codex", reasoning: p.reasoning ?? "ultra" };
     return current(b.name);
   },
@@ -2686,6 +2718,10 @@ const OPS = {
   "mock.restart": (p) => {
     needStr(p, "bot");
     restartNext.set(p.bot, { outcome: p.outcome, work: p.work, line: p.line });
+    return {};
+  },
+  "mock.threadOpen": (p) => {
+    threadOpenDelay = Number(p.delay_ms) || 0;
     return {};
   },
   "mock.threadCreate": (p) => {

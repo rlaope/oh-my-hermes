@@ -1613,6 +1613,8 @@ export const zh: Record<Key, string> = {
   "mp.inHermes": "目前请在 Hermes 中更改",
   "mp.appliesChat": "仅对此聊天生效 · {link}",
   "mp.appliesNext": "从此聊天的下一轮起生效，当前一轮不变 · {link}",
+  "mp.appliesThread": "仅对此线程生效 · {link}",
+  "mp.appliesThreadNext": "从此线程的下一轮起生效，当前一轮不变 · {link}",
   "mp.botSettings": "机器人设置",
   "mp.setUp": "可在{link}中添加",
   "head.details": "详情（{key}）",

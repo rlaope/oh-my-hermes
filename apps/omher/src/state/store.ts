@@ -531,6 +531,9 @@ export interface Chat {
   reasoning: string;
   /** What the route sends for `reasoning` when Hermes says so (`reasoning_wire`); "" when it does not. */
   reasoningWire: string;
+  /** A thread's chat only: the levels its own route sends (`thread.open`, a `chat.set_model` on it). A thread can
+   *  run another model than the bot's main chat, whose levels are `models[bot].reasoning_levels`. */
+  reasoningLevels?: string[];
   loaded: boolean;
   sessionId: string | null;
   turnSeq: number;
@@ -1159,6 +1162,14 @@ const SOURCE_NAMES: Record<string, string> = { slack: "Slack", discord: "Discord
 
 /** `since`: when the chat.open request went out. A turn that started or ended after that is newer than the reply's
  *  `running`, which then changes nothing: the live events are the truth for it. */
+/** A thread chat's route levels after an answer about its model (`thread.open`, a `chat.set_model` on it): the
+ *  answer's own; from a bridge that sends none, the ones the chat had while it stays on the same model and provider,
+ *  else none (another route's levels would offer what this one does not send; the picker then falls back). */
+function routeLevels(chat: Chat, said: { model: string; provider: string; reasoning_levels?: string[] }): string[] | undefined {
+  if (said.reasoning_levels?.length) return said.reasoning_levels;
+  return chat.model === said.model && chat.provider === said.provider ? chat.reasoningLevels : undefined;
+}
+
 function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: string, since = Infinity): Chat {
   // rows that are no message (rule 59: a teammate card, its reply line, a teammate's message, a finished process)
   // take their place among the messages and nothing else below reads them
@@ -1243,6 +1254,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     provider: res.provider,
     reasoning: res.reasoning,
     reasoningWire: res.reasoning_wire ?? "",
+    reasoningLevels: routeLevels(chat, res),
     loaded: true,
     sessionId: res.session_id,
     stale: false,
@@ -1329,6 +1341,8 @@ export type Action =
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "model.set"; bot: string; current: ModelCurrent & { reasoning_levels?: string[] } }
+  /** A thread's own model changed (`chat.set_model` with its `session`): that thread's chat only. */
+  | { type: "thread.model"; bot: string; thread: string; current: ModelCurrent & { reasoning_levels?: string[] } }
   | { type: "ui.panel"; open?: boolean }
   | { type: "ui.panelTab"; tab: PanelTabId }
   | { type: "ui.run"; run: string | null }
@@ -2116,6 +2130,16 @@ export function reduce(state: AppState, a: Action): AppState {
           : next.models,
       };
     }
+    case "thread.model":
+      // the thread's chat alone: the bot's row, its main chat and `models[bot].current` keep the main chat's model
+      return touchChat(state, threadKey(a.bot, a.thread), (c) => ({
+        ...c,
+        model: a.current.model,
+        provider: a.current.provider,
+        reasoning: a.current.reasoning,
+        reasoningWire: a.current.reasoning_wire ?? "",
+        reasoningLevels: routeLevels(c, a.current),
+      }));
     case "ui.panel": {
       const open = a.open ?? !state.ui.panelOpen;
       // closing the panel also restores it: it opens again at its own width
@@ -2585,6 +2609,10 @@ export interface Actions {
   loadModels(bot?: string): Promise<void>;
   /** Change the main chat's model (the selected bot's, or `bot`'s). */
   setModel(change: { model?: string; provider?: string; reasoning?: string }, bot?: string): Promise<void>;
+  /** Change the model or reasoning level of one thread of `bot` (`chat.set_model` with its `session`): that thread
+   *  only. The bot's main chat, its other threads and the model a new thread starts on stay as they were. A refusal
+   *  is reported through `lastError`, as `setModel`'s. */
+  threadSetModel(bot: string, thread: string, change: { model?: string; provider?: string; reasoning?: string }): Promise<void>;
   /** Hermes' own readiness probe for a bot (`bots.ready`); never cached in the store (chat/connect/ready.ts keeps it). */
   botReady(bot: string, provider?: string): Promise<BotReady>;
   togglePanel(open?: boolean): void;
@@ -2951,7 +2979,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
    *  send it now. */
   /** A slash command typed while `key`'s turn runs, done at once as Claude Code does it mid-turn: `/usage` and
    *  `/status` run beside the turn (`chat.command`, their answer shows above the running one) and `/model` opens the
-   *  header's picker (a pick then applies from the next turn). True when it was one of those; every other command
+   *  header's picker of that chat, a thread's own in a thread (a pick then applies from the next turn). True when it was one of those; every other command
    *  and any message wait in the queue as before. `/model` with an argument waits too: it is Hermes' own form. */
   const runNow = (key: string, bot: string, text: string, session?: string): boolean => {
     const c = state.chats[key];
@@ -2960,8 +2988,11 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (!m) return false;
     const name = m[1].toLowerCase();
     if (name === "model") {
-      if (m[2].trim() || session) return false;
-      openModelPicker(bot);
+      if (m[2].trim()) return false;
+      // a thread not read yet (or whose read failed) has no picker to open: the command waits, as any other does
+      if (session && (!c.loaded || c.openError)) return false;
+      // a thread's own picker (its header's), which changes that thread only
+      openModelPicker(session ? key : bot);
       return true;
     }
     void bridge.request("chat.command", session ? { bot, session, text: text.trim() } : { bot, text: text.trim() }).catch(fail);
@@ -3408,10 +3439,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       const key = `t${Date.now().toString(36)}${(threadSeq += 1)}`;
       const r = await threadReq("thread.create", title === undefined ? { bot, key } : { bot, key, title });
-      const { model, provider, reasoning, ...row } = r;
+      const { model, provider, reasoning, reasoning_wire, reasoning_levels, ...row } = r;
       dispatch({ type: "thread.upsert", bot, row: { ...row, ...(title === undefined ? {} : { title: row.title || title }), last: now() / 1000 } });
       const ck = threadRoute(bot, row.thread);
-      dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning }, now: now() });
+      dispatch({ type: "chat.opened", bot: ck, res: { session_id: row.thread, messages: [], running: false, model, provider, reasoning, reasoning_wire, reasoning_levels }, now: now() });
       dispatch({ type: "ui.thread", bot, thread: row.thread });
       return row.thread;
     } catch (e) {
@@ -3795,6 +3826,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       try {
         const current = await bridge.request("chat.set_model", { bot, ...change });
         dispatch({ type: "model.set", bot, current });
+      } catch (e) {
+        fail(e);
+      }
+    },
+    async threadSetModel(bot, thread, change) {
+      try {
+        const current = await bridge.request("chat.set_model", { bot, session: thread, ...change });
+        dispatch({ type: "thread.model", bot, thread, current });
       } catch (e) {
         fail(e);
       }

@@ -1,5 +1,6 @@
 // A thread of a bot in the main column: the bot's own header, timeline and composer, fed by the thread's chat
-// (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs.
+// (`fold:<bot>:<thread>`). Same Chat parts as the main chat; only where the words go differs. The header's right
+// end holds the thread's own model control (chat/model/ModelPicker.slot.tsx with `thread`).
 import { useEffect } from "react";
 import { selectAsks, useStore } from "../state/store";
 import type { Bot } from "../lib/protocol";
@@ -8,6 +9,7 @@ import { Composer } from "../chat/parts/Composer";
 import { LostTurnBlock } from "../chat/parts/LostTurnBlock";
 import { promptsOf } from "../chat/parts/promptHistory";
 import { Avatar } from "../ui";
+import { slots } from "../features";
 import { t } from "../i18n";
 import { threadKey } from "./types";
 import { rowStatus } from "./ThreadTree";
@@ -33,6 +35,8 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
   const cards = withState(namedPrs(chat?.items ?? []), prs.get(bot.name, thread)?.prs);
   const remote = !!bot.host;
   const busy = prs.busy(bot.name, thread);
+  // the thread's own model control: it starts on the bot's model, and a pick here changes this thread only
+  const Picker = slots.modelPicker;
   return (
     <>
       <header className="head th-head" data-testid="thread-header">
@@ -47,6 +51,12 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
         <span className="head-title th-head-title" data-testid="thread-title" title={title}>
           {title}
         </span>
+        {Picker && (
+          <div className="head-right" data-testid="thread-head-right">
+            {/* one control per thread: a request still out for another thread never holds or notes on this one */}
+            <Picker key={thread} bot={bot} chat={chat} thread={thread} />
+          </div>
+        )}
       </header>
       <div className="pane" data-pane={key} data-testid="thread-chat" data-thread={thread}>
         <Timeline

@@ -32,10 +32,18 @@ export interface ThreadOpenResult {
   model: string;
   provider: string;
   reasoning: string;
+  /** As ModelCurrent's: what the thread's route sends for `reasoning` (an older bridge sends none). */
+  reasoning_wire?: string;
+  /** The levels the thread's own route sends: a thread can run another model than its bot's main chat (an older
+   *  bridge sends none). */
+  reasoning_levels?: string[];
 }
 
+/** The model a thread runs on, as `thread.create` and `thread.open` say it. */
+export type ThreadModel = Pick<ThreadOpenResult, "model" | "provider" | "reasoning" | "reasoning_wire" | "reasoning_levels">;
+
 export interface ThreadOps {
-  "thread.create": { params: { bot: string; title?: string; cwd?: string; key?: string }; result: ThreadRow & { model: string; provider: string; reasoning: string } };
+  "thread.create": { params: { bot: string; title?: string; cwd?: string; key?: string }; result: ThreadRow & ThreadModel };
   "thread.list": { params: { bot: string }; result: { threads: ThreadRow[] } };
   "thread.open": { params: { bot: string; thread: string }; result: ThreadOpenResult };
   "thread.remove": { params: { bot: string; thread: string }; result: { thread: string; archived: boolean } };

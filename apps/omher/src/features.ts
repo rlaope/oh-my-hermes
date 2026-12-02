@@ -49,8 +49,12 @@ export interface HeaderPlacesSlotProps {
 /** Header right: the ONE control (model | reasoning pill + popover). Render a single root element. */
 export interface ModelPickerSlotProps {
   bot: Bot;
-  /** The bot's main chat (model/provider/reasoning come from `chat.open` and `chat.set_model`). */
+  /** The bot's main chat (model/provider/reasoning come from `chat.open` and `chat.set_model`), or with `thread`
+   *  that thread's chat (`thread.open`). */
   chat: Chat | undefined;
+  /** A thread of `bot`: the control shows and changes that thread's own model (`chat.set_model` with its
+   *  `session`), never the bot's main chat's or another thread's. */
+  thread?: string;
 }
 /** Main column when `ui.view === "settings"`, below the "Settings" header. */
 export interface SettingsSlotProps {
