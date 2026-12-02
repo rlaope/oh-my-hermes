@@ -540,6 +540,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         "gemini-3.6-flash": (0.75, 3.75, 0.075),
         "gemini-3.5-flash-lite": (0.30, 2.50, 0.03),
         "glm-5.3-flashx": (0.37, 1.25, 0.075),
+        # Catalog sync, 2026-12-02: GLM-5.4's pay-as-you-go card, the
+        # GLM-5.3 rates (docs.z.ai/guides/overview/pricing).
+        "glm-5.4": (1.4, 4.4, 0.26),
         # Alibaba publishes no per-model cache-hit rate: the default tenth.
         "qwen3.8-max": (2.0, 6.0, 0.20),
         "qwen3.8-flash": (0.15, 0.47, 0.015),
@@ -568,6 +571,21 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Catalog sync, 2026-11-26: Solar Pro 4 Contributor's own card,
         # cached input a fifth of input (console.upstage.ai/docs/models/solar-pro-4).
         "solar-pro-4-contributor": (0.09, 0.36, 0.018),
+        # Catalog sync, 2026-12-02: Amazon Ergo-1.0 on the Bedrock model
+        # card, Global and US cross-Region profiles, cache read 3% of input;
+        # the bare id carries the vendor's headline (Global) card.
+        "ergo-1.0": (1.0, 3.0, 0.03),
+        "global.amazon.ergo-1.0": (1.0, 3.0, 0.03),
+        "us.amazon.ergo-1.0": (1.10, 3.30, 0.033),
+        # Catalog sync, 2026-12-02: StepFun Step 5's own card, cache hit the
+        # default tenth (platform.stepfun.ai pricing details).
+        "step-5": (1.0, 2.7, 0.10),
+        # Catalog sync, 2026-12-02: Hy4 flash's list card, not the 50%
+        # promotion (cloud.tencent.com/tokenhub/hy4-flash-en).
+        "hy4-flash": (0.07, 0.281, 0.003),
+        # Catalog sync, 2026-12-02: Muse Ember's up-to-200K card
+        # (dev.meta.ai/docs/pricing-rate-limits).
+        "muse-ember-1.0": (0.10, 0.50, 0.004),
     }
 
     def test_catalog_sync_rows_cost_out_at_the_vendor_list_price(self):

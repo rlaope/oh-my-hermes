@@ -52,6 +52,14 @@ All notable changes will be documented here.
   ledger was pruned or a check never emitted, instead of substituting handoff prose or a live working-tree diff as
   proof. (#3334 by @DanRioDev) (`src/tui/dag_evidence.py`, `src/tui/dag_pager.py`)
 
+- **Amazon Ergo is recognized, and five recent models now show a cost.** `ergo-1.0` and its Bedrock spellings
+  (`amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`) classify as the new `ergo` family instead of
+  `unknown`, and are priced from the Bedrock model card (Global 1.00/3.00, US 1.10/3.30, cache read 3%). GLM-5.4
+  (1.4/4.4, Z.ai's new pay-as-you-go card), StepFun Step 5 (1.00/2.70), Tencent Hy4 flash (0.07/0.281, the list
+  card, not the 50% promotion) and Meta Muse Ember (0.10/0.50 up to 200K input tokens) get price rows from each
+  vendor's own pricing page. All stay in no shipped chain, with no contract and no calibration; Ergo keeps the
+  generic block. (#3343) (`src/coding/model_routing.py`, `src/plugin_bundle/omh/hermes_delegation.py`, `MODEL_OPTI.md`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews

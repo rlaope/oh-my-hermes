@@ -551,7 +551,8 @@ HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES: dict[str, tuple[str, ...]] = {
     "glm-5.3-flash": ("zai", "openrouter", "opencode"),
     # Recognition-only, in no shipped chain (2026-11-23): Z.ai opened GLM-5.4
     # to every GLM Coding Plan user; no OpenRouter or OpenCode listing was
-    # observed, so no relay family. No page or price published yet.
+    # observed, so no relay family. Z.ai's model page and pay-as-you-go price
+    # followed (docs.z.ai, read 2026-12-02); the price row is below.
     "glm-5.4": ("zai",),
     # Recognition-only, in no shipped chain (catalog sync, 2026-10-28): Z.ai's
     # pricing page lists it and OpenRouter lists `z-ai/glm-5.3-flashx`; no
@@ -1714,6 +1715,13 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # output side dominates real spend; still an approximation, not billing.
     "glm-5.3": (1.4, 4.4),
     "glm-5.3-flash": (0.15, 0.5),
+    # Z.ai list price (docs.z.ai/guides/overview/pricing, read 2026-12-02):
+    # GLM-5.4 1.4/4.4, cached input 0.26 (APPROX_CACHE_READ_RATIO), the
+    # GLM-5.3 card; cached-input storage is free for a limited time and is
+    # not a per-token rate. The model page (docs.z.ai/guides/llm/glm-5.4)
+    # lists a 1M context, 128K output, video/image/text/file in and text out,
+    # and thinking `enabled` only. Recognition-only, in no shipped chain.
+    "glm-5.4": (1.4, 4.4),
     # Z.ai list price (docs.z.ai/guides/overview/pricing, read 2026-10-28):
     # GLM-5.3-FlashX 0.37/1.25, cached input 0.075 (APPROX_CACHE_READ_RATIO).
     # The id is listed on the glm-5.3-flash model page (it has no page of its
@@ -1943,6 +1951,56 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # not serve them. Recognition-only, in no shipped chain.
     "minimax-m3": (0.30, 1.20),
     "minimax-m3.1-flash": (0.15, 0.60),
+    # Amazon Bedrock list price for Amazon Ergo-1.0 (released 2026-12-01;
+    # docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
+    # and aws.amazon.com/products/ergo/pricing, read 2026-12-02), on-demand
+    # Standard tier; Flex and Batch bill the same. Global cross-Region
+    # inference 1.00/3.00, cache read 0.03, cache write 1.25 (30-minute TTL);
+    # US Geo cross-Region 1.10/3.30, cache read 0.033, cache write 1.375. The
+    # cache write is not representable here. Bedrock serves it only through
+    # the `global.` and `us.` inference profiles (in-Region inference is not
+    # supported, so the bare `amazon.ergo-1.0` has no price of its own).
+    # `ergo-1.0` carries the vendor's headline 1/3 (aboutamazon.com/amazon-ergo),
+    # which is also what `<relay>/ergo-1.0` spellings resolve to. 1M-token
+    # context, 131,072 output, text in and out. Turbo mode's price is not
+    # announced, so it has no row. No provider row: the vocabulary has no
+    # Bedrock family. Recognition-only, in no shipped chain.
+    "ergo-1.0": (1.0, 3.0),
+    "global.amazon.ergo-1.0": (1.0, 3.0),
+    "us.amazon.ergo-1.0": (1.10, 3.30),
+    # StepFun list price for Step 5 (platform.stepfun.ai/docs/en/guides/
+    # pricing/details, "Pricing for Multimodal Reasoning Models", read
+    # 2026-12-02): 1.00 input (cache miss, which includes the cache write),
+    # 0.10 cache hit (the default tenth, so no ratio row), 2.70 output, which
+    # includes reasoning tokens. The model page (docs/en/guides/models/step-5)
+    # lists `step-5`: 1M context, 64K output, text/image/video in, text out,
+    # reasoning effort `low` to `max`, tool calling. No family prefix: `step-`
+    # is also how workflow step ids are spelled, and StepFun ids stay a held,
+    # unrecognized family in the portfolio qualification. Recognition-only,
+    # in no shipped chain.
+    "step-5": (1.0, 2.7),
+    # Tencent list price for Hy4 flash (cloud.tencent.com/tokenhub/
+    # hy4-flash-en and hy.tencent.ai/research/hy4-flash, read 2026-12-02):
+    # 0.07 input, 0.281 output, cache hit 0.003 (APPROX_CACHE_READ_RATIO).
+    # TokenHub shows a limited-time 50% discount (0.035/0.1405/0.0015) that
+    # the launch post says runs through November 30; this table carries the
+    # list card, never a promotion. TokenHub lists `hy4-flash` with a 1024K
+    # context (960K max input), 64K output, image and text in, text out,
+    # reasoning, function calling, structured output, and prompt caching.
+    # Hy ids stay an unrecognized family and a portfolio qualification hold.
+    # Recognition-only, in no shipped chain.
+    "hy4-flash": (0.07, 0.281),
+    # Meta Model API list price for Muse Ember (dev.meta.ai/docs/
+    # pricing-rate-limits, read 2026-12-02), Standard mode (it has no
+    # Contributor variant): 0.10/0.50 with cached input 0.004
+    # (APPROX_CACHE_READ_RATIO) for a request of up to 200K input tokens;
+    # a larger request bills 0.30/1.50 (cached 0.012) in full. Like the
+    # Gemini 3.1 Pro row, this table carries the lower card. The model page
+    # (dev.meta.ai/docs/muse-ember) lists `muse-ember-1.0`: 1,048,576-token
+    # context, 524,288 output, text/image/video/audio/PDF in, text out,
+    # reasoning effort `minimal` to `max` (default `max`), tool calling.
+    # Recognition-only, in no shipped chain.
+    "muse-ember-1.0": (0.10, 0.50),
     # xAI list price (docs.x.ai/developers/models/grok-build-0.1, read
     # 2026-10-01): 1/2 below 200K prompt tokens, 2/4 at or above; cached input
     # 0.20, a fifth of input (APPROX_CACHE_READ_RATIO below). The page's
@@ -2045,6 +2103,8 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # tenth.
     "glm-5.3": 0.186,
     "glm-5.3-flash": 0.2,
+    # GLM-5.4: the same 0.26 against 1.4 (docs.z.ai pricing, read 2026-12-02).
+    "glm-5.4": 0.186,
     "glm-5.3-ultrafast": 0.186,
     # The same page, read 2026-10-28: GLM-5.2 cached input $0.26 against $1.4
     # (its Ultrafast serving carries the base ratio, as above), and
@@ -2075,6 +2135,17 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # (Singapore; docs.qwencloud.com explicit-cache-qwen4 billing, read
     # 2026-11-19). Beijing/Global's 0.071 against 1.413 is the same 5%.
     "qwen4-max": 0.05,
+    # Amazon Ergo-1.0 cache read 0.03 against 1.00 (Global) and 0.033 against
+    # 1.10 (US) on the Bedrock model card (read 2026-12-02): 3% on both.
+    "ergo-1.0": 0.03,
+    "global.amazon.ergo-1.0": 0.03,
+    "us.amazon.ergo-1.0": 0.03,
+    # Hy4 flash cache hit 0.003 against 0.07 input (TokenHub list card, read
+    # 2026-12-02).
+    "hy4-flash": 0.0429,
+    # Muse Ember cached input 0.004 against 0.10 up to 200K input tokens,
+    # and 0.012 against 0.30 above (dev.meta.ai pricing, read 2026-12-02).
+    "muse-ember-1.0": 0.04,
 }
 _DEFAULT_CACHE_READ_RATIO = 0.1
 
