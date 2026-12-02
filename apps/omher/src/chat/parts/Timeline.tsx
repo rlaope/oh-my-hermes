@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
@@ -242,8 +242,11 @@ export function Timeline({
   // then takes: never word by word, never the bot's commentary beside its tool calls. It sits where the answer will
   // land (answerSlot): above a message the person sent while it was being written, which is answered next.
   const slotId = chat?.turn ? chat.items[answerSlot(chat)]?.id : undefined;
+  // The live rows (the answer being written, the typing dots) are siblings of the timeline rows in ONE keyed list, so
+  // when their anchor changes (the first status line shows, a message is steered in) React moves them instead of
+  // making them again: a remade typing row restarted its dots and ring and redrew the face (a blink).
   const writingRow = writing ? (
-    <div className="row row-assistant" data-kind="streaming">
+    <div key="live-writing" className="row row-assistant" data-kind="streaming">
       <Bubble
         item={{ kind: "assistant", text: writing }}
         streaming
@@ -262,7 +265,7 @@ export function Timeline({
   const liveId = chat?.turn && turnHasActivity(chat.turn) ? chat.turn.id : undefined;
   const aboveLine = !!liveId && items.some((i) => i.kind === "activity" && i.id === liveId);
   const typingRow = typing ? (
-    <div className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
+    <div key="live-typing" className={`row row-assistant row-typing${aboveLine ? " above-line" : ""}`} data-kind="typing">
       <TypingRow bot={bot.name} name={bot.display_name} face={face} />
     </div>
   ) : null;
@@ -330,29 +333,32 @@ export function Timeline({
             <span>{t("tl.sayHi", { bot: bot.display_name })}</span>
           </div>
         ))}
-      {items.map((it, i) => {
+      {items.flatMap((it, i) => {
         // the live activity line with nothing to say yet: the typing bubble below stands in for it
-        if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return null;
+        if (it.kind === "activity" && chat?.turn?.id === it.turn.id && !turnHasActivity(it.turn)) return [];
         const label = divider(items[i - 1], it);
         // the live activity line holds the face between the typing bubble and the answer, and keeps the typing
         // bubble's height until the turn ends, so neither hand-over moves it
         const liveLine = it.kind === "activity" && chat?.turn?.id === it.turn.id && (faceRow === "activity" || faceRow === "streaming");
         const liveFace = liveLine && faceRow === "activity";
-        return (
-          <Fragment key={it.id}>
-            {it.id === slotId && writingRow}
-            {it.id === slotId && !aboveLine && typingRow}
-            {label && <div className="day">{label}</div>}
-            {aboveLine && it.id === liveId && typingRow}
-            <div className={`row row-${it.kind === "progress" ? "assistant" : it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
-              {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
-              {render(it, label ? undefined : items[i - 1], i)}
-            </div>
-          </Fragment>
+        const out: ReactNode[] = [];
+        if (it.id === slotId && writingRow) out.push(writingRow);
+        if (it.id === slotId && !aboveLine && typingRow) out.push(typingRow);
+        if (label)
+          out.push(
+            <div key={`day-${it.id}`} className="day">
+              {label}
+            </div>,
+          );
+        if (aboveLine && it.id === liveId && typingRow) out.push(typingRow);
+        out.push(
+          <div key={it.id} className={`row row-${it.kind === "progress" ? "assistant" : it.kind}${liveLine ? " live-line" : ""}`} data-kind={it.kind} {...(it.kind === "user" ? { "data-item": it.id } : {})}>
+            {liveFace && <LiveFace bot={bot.name} face={face} on={!asking} />}
+            {render(it, label ? undefined : items[i - 1], i)}
+          </div>,
         );
-      })}
-      {!slotId && writingRow}
-      {!slotId && !aboveLine && typingRow}
+        return out;
+      }).concat(slotId ? [] : [writingRow, aboveLine ? null : typingRow].filter((r) => !!r))}
       <JumpPill nav={nav} />
     </div>
   );
