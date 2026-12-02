@@ -70,9 +70,9 @@ export interface SavedSession {
   messages?: SavedMsg[];
   /** A Shell row's shell id (`shells_available`). */
   shell?: string;
-  /** A Shell row that was running: the CLI in its foreground then (Claude Code, Codex or oh-my-hermes only), and for
-   *  Claude Code and Codex that CLI's conversation id once known (a UUID). A restart types the line that puts it back
-   *  (fgResume.ts). */
+  /** A Shell row that was running: the CLI in its foreground then (Claude Code, Codex, Antigravity or oh-my-hermes
+   *  only), and for Claude Code, Codex and Antigravity that CLI's conversation id once known (a UUID). A restart types
+   *  the line that puts it back (fgResume.ts). */
   fgCli?: FgCli;
   fgSession?: string;
   /** A TERMINALS row on another computer (rule 68): where it runs and that computer's name. */

@@ -40,7 +40,7 @@ import { termTheme } from "./term/themes";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
-import { GIVES_ID, learns, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, type Learner } from "./termConv";
+import { GIVES_ID, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, tracksId, type Tracked } from "./termConv";
 import { flowing, nextBusySince, termActs, type TermAct } from "./termActivity";
 import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
@@ -1585,47 +1585,61 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** What stops following each session's foreground CLI (its pty's `session-fg` events). */
   const fgOff = new Map<string, () => void>();
 
-  /** TERMINALS Codex and Antigravity sessions that do not know their conversation id yet: the next ask. A running
-   *  Codex holds its own rollout open once its first prompt is answered, and Antigravity its own conversation file while
-   *  a turn runs and for about half a minute after, so while the row's CLI runs the shell is asked which conversation
-   *  the CLI in that terminal's foreground holds open (rule 11: only the pty id goes out, only a UUID comes back), 5 s
-   *  after it started and every 15 s after, until it names one; that is kept as the row's `agentSession` so a restart
-   *  continues it (`codex resume <id>`, `agy --conversation <id>`) and the asking stops. A row only ever hears of the
-   *  file its own process holds, so another row's conversation can never come to it, even in the same folder. A CLI that ends
-   *  stops the asking and hands its id to no row (its row goes on as its shell and is not resumed); one that never
-   *  learned it comes back paused. */
+  /** TERMINALS Claude Code, Codex and Antigravity sessions: the next ask for the live conversation id. A running
+   *  Claude Code writes its own running-session record, Codex holds its own rollout open once its first prompt is
+   *  answered, and Antigravity holds its presence lock (or conversation file) open, so while the row's CLI runs the
+   *  shell is asked which conversation the CLI in that terminal's foreground holds (rule 11, rule 50: only the pty id
+   *  goes out, only a UUID comes back), 5 s after it started and every 15 s after for as long as it runs. The latest
+   *  UUID is kept as the row's `agentSession` so a restart continues it (`claude --resume <id>`, `codex resume <id>`,
+   *  `agy --conversation <id>`) even after `/resume`, `/clear`, or `/new`, while a `null` answer never clears an id
+   *  already kept. A row only ever hears of its own process, so another row's conversation can never come to it, even
+   *  in the same folder. A CLI that ends stops the asking and hands its id to no row (its row goes on as its shell and
+   *  is not resumed); one that never learned an id comes back paused. */
   const termIdTimer = new Map<string, ReturnType<typeof setTimeout>>();
   /** Agents whose CLI here refused the `--session-id` omher gave it (startTerm): their new terminals get none. */
   const noIdAgents = new Set<AgentId>();
-  const askOf = (agent: Learner) => (agent === "codex" ? host.codexConversation : host.agyConversation);
+  const askOf = (agent: Tracked) => (agent === "claude" ? host.claudeConversation : agent === "codex" ? host.codexConversation : host.agyConversation);
   const findTermId = (id: string, t: Term, run: number, pty: number, wait: number) => {
     const agent = rec(id)?.agent;
-    if (!agent || !learns(agent) || !askOf(agent)) return;
+    if (!agent || !tracksId(agent) || !askOf(agent)) return;
     clearTimeout(termIdTimer.get(id));
     termIdTimer.set(
       id,
       setTimeout(async () => {
         termIdTimer.delete(id);
-        const live = () => terms.get(id) === t && t.run === run && !t.closed && t.hostId === pty && rec(id)?.agent === agent && !rec(id)?.agentSession;
+        const live = () => terms.get(id) === t && t.run === run && !t.closed && t.hostId === pty && rec(id)?.agent === agent;
         if (!live()) return;
         const got = await askOf(agent)!.call(host, pty).catch(() => null);
-        if (!live()) return;
-        if (isUuid(got)) patchRec(id, { agentSession: got.toLowerCase() });
-        else findTermId(id, t, run, pty, ID_ASK_EVERY_MS);
+        if (!live() || termIdTimer.has(id)) return;
+        if (isUuid(got)) {
+          const next = got.toLowerCase();
+          const prev = rec(id)?.agentSession;
+          if (next !== prev) {
+            if (prev) {
+              patchRec(id, { agentSession: next, title: undefined, agentTitle: undefined, promptTitle: undefined, used: undefined });
+            } else {
+              patchRec(id, { agentSession: next });
+            }
+            onAgentSession(id);
+          }
+        }
+        findTermId(id, t, run, pty, ID_ASK_EVERY_MS);
       }, wait),
     );
   };
 
-  /** TERMINALS Shell rows with Claude Code or Codex in front: the next ask. As for a Codex row (findTermId), the shell
-   *  is asked 5 s after that CLI came to the front and every 15 s after, for as long as it stays there, which
-   *  conversation it runs (rule 11: only the pty id goes out, only a UUID comes back): Claude Code's from its own record
-   *  of its running process (`claudeConversation`), Codex's from the rollout it holds open (`codexConversation`). The
-   *  latest answer is kept as the row's `fgSession`, so a restart types the line that continues it (fgResume.ts); the
-   *  asking goes on after the first answer because a CLI can change its conversation without leaving the front
-   *  (`/resume`, `/clear`, `/new`). A CLI that leaves the front stops it and takes the id with it. */
+  /** TERMINALS Shell rows with Claude Code, Codex or Antigravity in front: the next ask. As for a dedicated row
+   *  (findTermId), the shell is asked 5 s after that CLI came to the front and every 15 s after, for as long as it
+   *  stays there, which conversation it runs (rule 11, rule 50: only the pty id goes out, only a UUID comes back):
+   *  Claude Code's from its own record of its running process (`claudeConversation`), Codex's from the rollout it holds
+   *  open (`codexConversation`), Antigravity's from the presence lock or conversation file it holds open
+   *  (`agyConversation`). The latest answer is kept as the row's `fgSession`, so a restart types the line that
+   *  continues it (fgResume.ts); the asking goes on after the first answer because a CLI can change its conversation
+   *  without leaving the front (`/resume`, `/clear`, `/new`). A CLI that leaves the front stops it and takes the id with
+   *  it. */
   const fgIdTimer = new Map<string, ReturnType<typeof setTimeout>>();
-  const findFgId = (id: string, t: Term, run: number, pty: number, cli: "claude" | "codex", wait: number) => {
-    if (!(cli === "claude" ? host.claudeConversation : host.codexConversation)) return;
+  const findFgId = (id: string, t: Term, run: number, pty: number, cli: Tracked, wait: number) => {
+    if (!askOf(cli)) return;
     clearTimeout(fgIdTimer.get(id));
     fgIdTimer.set(
       id,
@@ -1636,8 +1650,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           return terms.get(id) === t && t.run === run && !t.closed && t.hostId === pty && !!r && isShell(r.agent) && r.fgAgent === cli;
         };
         if (!live()) return;
-        const asked = cli === "claude" ? host.claudeConversation?.(pty) : host.codexConversation?.(pty);
-        const got = asked ? await asked.catch(() => null) : null;
+        const got = await askOf(cli)!.call(host, pty).catch(() => null);
         // gone, or another CLI came to the front meanwhile (its own ask runs)
         if (!live() || fgIdTimer.has(id)) return;
         if (isUuid(got) && got.toLowerCase() !== rec(id)?.fgSession) patchRec(id, { fgSession: got.toLowerCase() });
@@ -1937,6 +1950,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (askTimer !== null) clearTimeout(askTimer);
         askTimer = null;
         clearTermAsk(id);
+        clearTimeout(termIdTimer.get(id));
+        termIdTimer.delete(id);
+        clearTimeout(fgIdTimer.get(id));
+        fgIdTimer.delete(id);
         fgOff.get(id)?.();
         fgOff.delete(id);
         if (rec(id)?.fgAgent) setSessionFg(id, null);
@@ -2094,7 +2111,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         tellSize(t);
       }
       if (!ofChat) patchRec(id, { status: "running", ...(remote && rec(id)?.remote?.state !== "connected" ? { remote: { state: "connecting" as const } } : {}) });
-      if (!ofChat && learns(r.agent) && !rec(id)?.agentSession) findTermId(id, t, run, hostId, ID_ASK_FIRST_MS);
+      if (!ofChat && tracksId(r.agent)) findTermId(id, t, run, hostId, ID_ASK_FIRST_MS);
     } catch (e) {
       if (t.run !== run) return;
       t.closed = true;
@@ -2119,12 +2136,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
 
   /** The person pressed a key or pasted in session `id`'s running program `t`. Once that is after its first output, a
-   *  Claude Code or Codex row's conversation counts as used (kept with the row). */
+   *  continuing row's current conversation counts as used (kept with the row). */
   const pressed = (id: string, t: Term) => {
     t.keyed = true;
     // the person typed first: the restore line is not typed over them (typeRestore)
     if (t.restore !== undefined) dropRestore(id, t);
-    if (!t.heard || t.keyedHeard) return;
+    if (!t.heard) return;
     t.keyedHeard = true;
     const r = rec(id);
     if (r && !r.used && TERM_CONTINUES.includes(r.agent)) patchRec(id, { used: true });
@@ -2490,8 +2507,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   /** A fresh look at the program in front of session `id`'s terminal, right before a bot's prompt is pasted or
    *  submitted there (termDeliver.ts `FreshFront`): for the shell, whether it is itself in front now
    *  (`session_shell_in_front`, as typeRestore asks: only the pty id goes out, only that answer comes back); for Claude
-   *  Code or Codex, the conversation it holds now, asked as findFgId asks (only the pty id goes out, only a UUID comes
-   *  back). Any other program: nothing to ask. Null when the terminal takes no input. Reads only. */
+   *  Code, Codex or Antigravity, the conversation it holds now, asked as findFgId asks (only the pty id goes out, only
+   *  a UUID comes back). Any other program: nothing to ask. Null when the terminal takes no input. Reads only. */
   const deliverFront = async (id: string): Promise<FreshFront | null> => {
     const r = rec(id);
     const t = terms.get(id);
@@ -2506,7 +2523,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       );
       return alone === null ? {} : { other: !alone };
     }
-    const ask = agent === "claude" ? host.claudeConversation : agent === "codex" ? host.codexConversation : undefined;
+    const ask = tracksId(agent) ? askOf(agent) : undefined;
     if (!ask) return {};
     const got = await ask.call(host, pty).catch(() => null);
     return { conv: isUuid(got) ? got.toLowerCase() : null };
@@ -2655,9 +2672,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     if (rec(id)?.fgBack) patchRec(id, { fgBack: undefined });
   };
 
-  /** After omher restarted, a Shell row that had Claude Code, Codex or oh-my-hermes in front types the one line that
+  /** After omher restarted, a Shell row that had Claude Code, Codex, Antigravity or oh-my-hermes in front types the one line that
    *  puts it back and Enter, once, when its fresh shell is ready (startTerm): `claude --resume <id>`, `codex resume
-   *  <id>` or `omh`, built only from a fixed program name and a checked UUID (fgResume.ts `restoreLine`). Right before
+   *  <id>`, `agy --conversation <id>` or `omh`, built only from a fixed program name and a checked UUID (fgResume.ts `restoreLine`). Right before
    *  typing, the shell takes a fresh look at that terminal's foreground (`shellInFront`, not the last `session-fg`), so
    *  a CLI the person's rc started there (OMH's own auto-resume at the first prompt) never gets the line. It is dropped,
    *  never typed late, when the person typed, pasted or dropped a file first (`pressed`), a bot's prompt was typed

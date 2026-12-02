@@ -1225,9 +1225,10 @@ impl Sessions {
         crate::fg::claude_conversation(fg, &root)
     }
 
-    /// The conversation the Antigravity CLI in the foreground of session `id` (a TERMINALS `agy` row) holds open
-    /// ([`crate::fg::agy_conversation`]): its own `<home>/.gemini/antigravity-cli/conversations/<uuid>.db`; `None` while
-    /// it holds none, or once the session ended. Only the id comes back.
+    /// The conversation the Antigravity CLI in the foreground of session `id` (a TERMINALS `agy` row, or a Shell row
+    /// with `agy` in front) holds open ([`crate::fg::agy_conversation`]): its own
+    /// `<home>/.gemini/antigravity-cli/presence/<uuid>.lock` (or `<home>/.gemini/antigravity-cli/conversations/<uuid>.db`);
+    /// `None` while it holds none, or once the session ended. Only the id comes back.
     pub fn agy_conversation(&self, id: u32, user_home: &Path) -> Option<String> {
         let fg = {
             let g = self.live.lock().unwrap();

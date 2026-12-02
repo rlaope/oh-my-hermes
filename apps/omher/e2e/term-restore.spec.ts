@@ -121,6 +121,7 @@ async function closeRow(page: Page, id: string) {
 }
 
 test("a Codex terminal learns its conversation from its own Codex and continues it after a restart", async ({ page }) => {
+  test.setTimeout(60_000);
   await open(page);
   const id = await newTerm(page, "codex");
   const first = await starts(page);
@@ -130,17 +131,24 @@ test("a Codex terminal learns its conversation from its own Codex and continues 
   // its Codex answers the first prompt and holds its rollout open; 5 s after the start the page asks the shell
   await holds(page, id, A);
   await expect.poll(() => conv(page, id), { timeout: 15_000 }).toBe(A);
-  // the ask named only this terminal's pty, and asking stopped once it was answered
+  // the ask named only this terminal's pty
   const pty = await ptyOf(page, id);
   await page.waitForTimeout(300);
   expect(await asks(page)).toEqual([{ op: "own", agent: "codex", pty }]);
 
   await page.reload();
   await expect(page.getByTestId(`session-${id}`)).toBeVisible();
-  // it starts by itself as `codex resume <id>` in the same folder, and asks for nothing again
+  // it starts by itself as `codex resume <id>` in the same folder, and keeps tracking its conversation for /resume or /new
   await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "codex", cwd: FOLDER, resume: A })]);
-  await page.waitForTimeout(6_000);
-  expect(await asks(page)).toEqual([]);
+  const resumedPty = await ptyOf(page, id);
+  expect(resumedPty).not.toBeNull();
+  // switching to another conversation in the resumed Codex updates the kept id; a null answer never clears it
+  await expect.poll(async () => (await asks(page)).filter((r) => r.pty === resumedPty).length, { timeout: 15_000 }).toBeGreaterThanOrEqual(1);
+  expect(await conv(page, id)).toBe(A);
+  await holds(page, id, B);
+  await expect.poll(() => conv(page, id), { timeout: 20_000 }).toBe(B);
+  await page.reload();
+  await expect.poll(() => starts(page)).toEqual([expect.objectContaining({ agent: "codex", cwd: FOLDER, resume: B })]);
 });
 
 test("two Codex terminals in one folder each learn only their own conversation, whichever Codex writes first", async ({ page }) => {
@@ -687,6 +695,66 @@ test("a Shell row with oh-my-hermes in front types `omh` after a restart, once",
   await expect.poll(() => shellWrites(page, pty), { timeout: 10_000 }).toEqual(["omh\r"]);
   await page.waitForTimeout(1_500);
   expect(await shellWrites(page, pty)).toEqual(["omh\r"]);
+});
+
+test("a Shell row with Antigravity in front types `agy --conversation <id>` after a restart, once", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page);
+  const id = await shellWith(page, "agy", C);
+  expect(await row(page, id)).toMatchObject({ agent: "shell", running: true, fgCli: "agy", fgSession: C });
+  await page.reload();
+  await expect.poll(async () => (await shellStarts(page)).length).toBe(1);
+  const pty = (await shellStarts(page))[0].id;
+  await expect.poll(() => shellWrites(page, pty), { timeout: 10_000 }).toEqual([`agy --conversation ${C}\r`]);
+  await page.waitForTimeout(1_500);
+  expect(await shellWrites(page, pty)).toEqual([`agy --conversation ${C}\r`]);
+});
+
+test("dedicated Claude Code and Antigravity terminals track conversation switches and keep their id while idle", async ({ page }) => {
+  test.setTimeout(60_000);
+  await open(page);
+  // Claude Code starts with a generated id, gets used, then switches via /clear to a fresh conversation B
+  const claude = await newTerm(page, "claude");
+  const claudePty = (await ptyOf(page, claude))!;
+  await page.locator("[data-testid=terminal] .xterm-helper-textarea").last().focus();
+  await page.keyboard.type("hello");
+  await page.keyboard.press("Enter");
+  await expect(page.locator(".xterm-rows").last()).toContainText("you said");
+  await expect.poll(async () => (await row(page, claude))?.used).toBe(true);
+  // Claude Code switches to conversation B (which has no file yet: convState "absent")
+  await page.evaluate(
+    ([p, c]) => {
+      const w = window as unknown as { __omherMockFgOwn?: Record<number, string>; __omherMockConvStates?: Record<string, string> };
+      (w.__omherMockFgOwn ??= {})[p as number] = c as string;
+      (w.__omherMockConvStates ??= {})[c as string] = "absent";
+    },
+    [claudePty, B] as const,
+  );
+  await expect.poll(() => conv(page, claude), { timeout: 20_000 }).toBe(B);
+  expect((await row(page, claude))?.used).toBeUndefined();
+
+  // Antigravity learns A, goes idle (null answer never clears A), then switches to C
+  const agy = await newTerm(page, "agy");
+  await agyOn(page, agy, A);
+  await expect.poll(() => conv(page, agy), { timeout: 15_000 }).toBe(A);
+  const agyPty = (await ptyOf(page, agy))!;
+  await page.evaluate((p) => delete (window as unknown as { __omherMockAgyOwn?: Record<number, string> }).__omherMockAgyOwn?.[p], agyPty);
+  const asksBefore = (await asks(page)).filter((r) => r.pty === agyPty).length;
+  await expect.poll(async () => (await asks(page)).filter((r) => r.pty === agyPty).length, { timeout: 20_000 }).toBeGreaterThan(asksBefore);
+  expect(await conv(page, agy)).toBe(A);
+  await agyOn(page, agy, C);
+  await expect.poll(() => conv(page, agy), { timeout: 20_000 }).toBe(C);
+
+  // After reload: unused cleared Claude Code B starts fresh with `--session-id B` (not "gone"); Antigravity resumes C
+  await page.addInitScript((b) => void (((window as unknown as { __omherMockConvStates?: Record<string, string> }).__omherMockConvStates ??= {})[b] = "absent"), B);
+  await page.reload();
+  await expect.poll(async () => (await starts(page)).length).toBe(2);
+  expect(await starts(page)).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ agent: "claude", cwd: FOLDER, sessionId: B }),
+      expect.objectContaining({ agent: "agy", cwd: FOLDER, resume: C }),
+    ]),
+  );
 });
 
 test("a CLI in the fresh shell's foreground before the line goes (the rc's own auto-resume) gets nothing typed", async ({ page }) => {
