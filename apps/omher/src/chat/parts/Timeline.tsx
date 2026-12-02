@@ -5,15 +5,7 @@ import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useS
 import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
-import type { QueueChoice, QueueOffReasons } from "./QueueMark";
 import type { MessageItem } from "../../state/store";
-
-/** steer queue sessions: a SESSIONS chat's own ↵ ↓ × buttons. `off` says which items are off and why for a user row, or
- *  null for a row with no menu; `pick` runs the choice. */
-export interface SessionQueue {
-  off(it: MessageItem): QueueOffReasons | null;
-  pick(id: string, c: QueueChoice): void;
-}
 import { quoteFor } from "./answers";
 import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
 import { liveFaceRow } from "./liveFace";
@@ -47,7 +39,6 @@ export function Timeline({
   face,
   onEditLast,
   connectionNotice = true,
-  queue,
   emptyHint,
   afterAnswer,
   speak,
@@ -56,7 +47,6 @@ export function Timeline({
   face?: ReactNode;
   onEditLast?: () => void;
   connectionNotice?: boolean;
-  queue?: SessionQueue;
   /** what an empty chat says instead of "Say hi to <bot>" (a new thread asks what it is about): one line, not two */
   emptyHint?: ReactNode;
   /** what goes under a bot answer (a thread's pull request cards) */
@@ -111,15 +101,6 @@ export function Timeline({
     return () => ro.disconnect();
   }, [bot.name, items]);
 
-  // steer queue: the ↵ ↓ × buttons of a held message (↓ = Edit puts it back in this chat's box)
-  const queuePick = (id: string) => (c: QueueChoice) => {
-    if (c === "now") void s.queueSendNow(id, bot.name);
-    else if (c === "steer") void s.queueSteer(id, bot.name);
-    else if (c === "edit") s.queueEdit(id, bot.name);
-    else if (c === "send") s.queueResend(id, bot.name);
-    else s.queueDelete(id, bot.name);
-  };
-
   // a quote's click: the message it answers, brought into view and lit for a moment
   const showMessage = (id: string) => {
     const el = ref.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`);
@@ -133,24 +114,12 @@ export function Timeline({
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
     switch (it.kind) {
       case "user": {
-        // a held slash command is no text for the running answer: its ↵ is Send now (stop it, send this first), as
-        // Claude Code's ctrl+x ctrl+s runs a queued command; never a steer
-        const off = queue
-          ? queue.off(it)
-          : (it.held && !it.autoSteer) || it.steerUnknown
-            ? it.held && it.text.trimStart().startsWith("/")
-              ? { steer: t("sq.commandNoSteer") }
-              : {}
-            : null;
         return (
           <Bubble
             item={it}
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
-            onQueue={off ? (queue ? (c: QueueChoice) => queue.pick(it.id, c) : queuePick(it.id)) : undefined}
-            queueBusy={it.held && chat?.steering === it.id}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
-            queueOff={off ?? undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
           />

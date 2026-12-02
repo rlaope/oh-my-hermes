@@ -71,6 +71,8 @@ describe("the rows the question lists", () => {
     // a Claude Code row that never learned its conversation comes back paused, as restore brings it back
     expect(rowKind(row({ id: "s1", agent: "claude" }), null)).toBe("paused");
     expect(rowKind(row({ id: "s1", agent: "shell", fgCli: "claude" }), null)).toBe("paused");
+    expect(rowKind(row({ id: "s1", agent: "shell", fgCli: "agy" }), null)).toBe("paused");
+    expect(rowKind(row({ id: "s1", agent: "shell", fgCli: "agy", fgSession: C1 }), null)).toBe("resume");
     expect(rowKind(row({ id: "s1", agent: "shell", fgCli: "omh" }), null)).toBe("again");
     expect(rowKind(row({ id: "s1", agent: "grok" }), null)).toBe("paused");
     expect(rowKind(row({ id: "s1", agent: "codex", agentSession: C1, running: false }), null)).toBe("ended");

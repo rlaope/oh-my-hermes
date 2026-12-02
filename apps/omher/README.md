@@ -135,9 +135,9 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   never does, and a failed send stays in it to try again. An open picker (`$` skill, `/` command, `./thread`) keeps its
   arrows, and inside a multi-line draft the arrows move between lines (`src/chat/parts/promptHistory.ts`,
   `e2e/prompt-history.spec.ts`).
-- **While it answers** (Settings › General): a message sent while a bot is answering waits in the steer queue until
-  the turn ends (the default), or, set to Steer, is steered into the running answer at once, as its Steer button
-  would; a message behind another held one still waits its turn (`e2e/steer-queue.spec.ts`).
+- **While it answers**: a message sent while a bot is answering is steered into the running answer at once, and the
+  bot keeps working; a `/` command, attached files, a Reply there target or a refused steer wait as a plain muted
+  bubble, with no buttons, and go out after the turn in order (`e2e/steer-queue.spec.ts`).
 - **Voice** (`src/chat/voice/`, `e2e/voice.spec.ts`): in a bot's main chat and its threads the composer has a
   microphone. Press it to record in omher's own window (a dot and the time show while it records), press it again or
   Enter to stop, Cancel or Escape to throw the recording away; it stops by itself after 3 minutes or 20 MB. The bot's

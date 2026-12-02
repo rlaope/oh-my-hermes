@@ -23,6 +23,7 @@ import { t, type Key } from "../i18n";
 import { folderName, isShell, termCli, type AgentMode, type SessionRec } from "../sessions/agents";
 import { flowing, type TermAct } from "../sessions/termActivity";
 import { continuesItself } from "../app/resume";
+import { isFgCli, restoreLine } from "../sessions/fgResume";
 import { termComesBack } from "../sessions/termConv";
 
 /** Why a session is named: it works, it runs a command (a Shell row), it waits on the person, it works in the
@@ -103,6 +104,14 @@ const HEAD: Record<RiskWhy, [Key, Key]> = {
   background: ["update.risk.background", "update.risk.backgroundN"],
 };
 
+/** Whether a running Shell row comes back automatically after a restart (fgResume.ts `restoreLine`). */
+const shellComesBack = (r: SessionRec): boolean => {
+  if (!isShell(r.agent)) return false;
+  if (isFgCli(r.fgAgent)) return restoreLine({ agent: r.agent, running: true, fgCli: r.fgAgent, fgSession: r.fgSession }) !== null;
+  if (r.fgBack) return restoreLine({ agent: r.agent, running: true, fgCli: r.fgBack.cli, fgSession: r.fgBack.session }) !== null;
+  return false;
+};
+
 /** The prompt's one line: what the first named session does and who it is, how many more, and how they come back
  *  after the restart. "" when nothing is named. */
 export function riskLine(risks: readonly Risk[], modeOf: (r: SessionRec) => AgentMode): string {
@@ -110,8 +119,10 @@ export function riskLine(risks: readonly Risk[], modeOf: (r: SessionRec) => Agen
   const first = risks[0]!;
   const name = riskName(first);
   const head = risks.length === 1 ? t(HEAD[first.why][0], { what: name }) : t(HEAD[first.why][1], { what: name, n: risks.length - 1 });
-  // a chat that continues its conversation, or a terminal that does (termConv.ts), comes back by itself
-  const auto = risks.filter(({ rec: r }) => (modeOf(r) === "chat" && continuesItself(r)) || (modeOf(r) === "terminal" && termComesBack(r))).length;
+  // a chat that continues its conversation, or a terminal / Shell row that does (termConv.ts, fgResume.ts), comes back by itself
+  const auto = risks.filter(
+    ({ rec: r }) => (modeOf(r) === "chat" && continuesItself(r)) || (modeOf(r) === "terminal" && (termComesBack(r) || shellComesBack(r))),
+  ).length;
   const one = risks.length === 1;
   const then =
     auto === risks.length

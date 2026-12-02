@@ -133,7 +133,6 @@ export const ko: Record<Key, string> = {
   "sounds.play": "재생",
   "sounds.on": "켬",
   "sounds.off": "끔",
-  // while it answers (Settings › General)
   // update (the sidebar's Update button and its confirm) and resume after a restart
   "update.title": "{version} 업데이트를 설치할까요?",
   "update.body": "omher가 다시 시작돼요. 채팅, 패널, 세션은 하던 곳에서 이어져요.",
@@ -2207,15 +2206,6 @@ export const ko: Record<Key, string> = {
   "ab.ssh": "SSH로 연결",
   "ab.sshSub": "다른 컴퓨터의 Hermes",
   // steer queue
-  "sq.sendNow": "지금 보내기",
-  "sq.sendNowTip": "진행 중인 답을 멈추고 이 메시지를 다음으로 보내요",
-  "sq.steer": "Steer",
-  "sq.steerTip": "멈추지 않고 진행 중인 답에 전달해요",
-  "sq.commandNoSteer": "명령은 진행 중인 답에 넣지 않고 따로 실행해요",
-  "sq.edit": "수정",
-  "sq.editTip": "입력창으로 되돌려요",
-  "sq.delete": "삭제",
-  "sq.deleteTip": "보내지 않아요",
   "bub.read": "읽음",
   "bub.readAt": "읽음 · {time}",
   "lost.paused": "{bot}의 턴이 도중에 끊겨서(Hermes 재시작 또는 비정상 종료) 이 채팅이 잠시 멈췄어요. 그 턴이 일부 작업을 이미 했을 수 있어서 Hermes는 그 턴을 다시 실행하지 않아요.",
@@ -2228,12 +2218,7 @@ export const ko: Record<Key, string> = {
   "bub.queued": "대기 중 · 지금 턴이 끝나면 실행돼요",
   "sq.unknown": "이미 답에 들어갔을 수 있어요",
   "sq.unused": "쓰이지 않음 · 답이 먼저 멈췄어요",
-  "sq.send": "보내기",
-  "sq.sendTip": "새 메시지로 보내요",
   "sq.heldReread": "대기 중 · 연결이 돌아와 대화를 다시 읽는 중이에요",
-  // steer queue sessions
-  "sqs.handed": "이미 {agent}에게 넘어갔어요 · 곧 읽어요",
-  "sqs.noSteer": "{agent}는 답하는 중에 메시지를 받을 수 없어요",
   // threads under a bot (src/threads)
   "thread.new": "새 스레드 · {name}",
   "thread.untitled": "새 스레드",

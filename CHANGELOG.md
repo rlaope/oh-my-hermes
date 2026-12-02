@@ -4,6 +4,17 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: Antigravity, Claude Code and Codex terminals keep auto-resuming across idle periods, subagents, Shell rows
+  and conversation switches.** Antigravity (`agy`) closes its conversation `.db` after ~30 seconds of idle time and
+  opens subagent `.db` files that could sort ahead of the main conversation; `agy_conversation` now prefers
+  `<home>/.gemini/antigravity-cli/presence/<uuid>.lock` (held open for the main conversation while idle and never for
+  subagents) and falls back to `conversations/<uuid>.db`. Shell rows now also restore a foreground `agy` with
+  `agy --conversation <id>`, and dedicated Claude Code, Codex and Antigravity rows continuously track their live
+  conversation id every 15 seconds so `/resume`, `/clear` and `/new` update the saved id (resetting `used` and
+  `agentTitle` on switch so a fresh `/clear` is not marked gone on restart, and never clearing a kept id on `null`).
+  (`apps/omher/src-tauri/src/fg.rs`, `apps/omher/src/sessions/termConv.ts`, `apps/omher/src/sessions/fgResume.ts`,
+  `apps/omher/src/sessions/sessions.ts`, `apps/omher/src/sidebar/restartRisk.ts`)
+
 - **omher: a picture or video the bot sends has Open and Show in Finder, and it plays in a thread too.** In the
   desktop app a picture or video from a `MEDIA:` line now has one quiet row under it, as Codex shows a file it made:
   name, size, Open (its own app), Show in Finder / Explorer and Copy path, through the same `open_media` that only
@@ -92,6 +103,10 @@ All notable changes will be documented here.
   a message is steered in), a re-read mid-turn keeps the live block under the steered message instead of jumping it
   up, and a picture you sent stays in its bubble through every re-read.
   (#3349) (`apps/omher/src/sessions/workSignal.ts`, `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/state/store.ts`)
+
+- **omher: the × ↵ ↓ buttons before a waiting message are gone.** A message held while the bot answers, in a bot
+  chat, a thread or a SESSIONS chat, is now a plain muted bubble and still goes out on its own after the current
+  turn, in order. (#3348) (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)
 
 ## 5.0.2 - 2026-12-01
 

@@ -1,7 +1,7 @@
 // Slash commands typed while a bot chat's turn runs, as Claude Code does them mid-turn (measured on 2.1.332): /usage
 // and /status run at once beside the turn (chat.command) and their answer shows above the running answer; /model
 // opens the header's model picker (a thread's own in a thread); every other command (and /model with Hermes' own flags) waits in the steer queue
-// for the turn's end, where its ↵ sends it now (one interrupt), as Claude Code's ctrl+x ctrl+s does.
+// for the turn's end and goes out then, never steered into the answer.
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createStore, type BridgeLike } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
@@ -123,14 +123,14 @@ describe("a slash command typed during a turn", () => {
     expect(f.ops("chat.send").map((p) => p.text)).toEqual(["/usage"]);
   });
 
-  it("the queued command's ↵ stops the turn once and sends it first when the turn ends", async () => {
-    const { f, a, chat } = await busy();
+  it("a queued command is never steered into the answer: it goes out first when the turn ends", async () => {
+    const { f, a } = await busy();
     await a.send("/context");
     await a.send("after it");
-    const [first] = chat().queue ?? [];
-    await a.queueSendNow(first);
-    expect(f.ops("chat.interrupt")).toEqual([{ bot: "kami" }]);
-    f.emit({ event: "turn.end", bot: "kami", outcome: "interrupted" });
+    await tick();
+    expect(f.ops("chat.steer")).toEqual([]);
+    expect(f.ops("chat.interrupt")).toEqual([]);
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
     await tick();
     await tick();
     expect(f.ops("chat.send").map((p) => p.text)[0]).toBe("/context");
@@ -199,21 +199,6 @@ describe("a slash command typed during a turn", () => {
     await tick();
     expect(store.getState().lastError).toMatch(/cannot run a command during a turn/);
     expect(store.getState().chats.kami?.queue ?? []).toEqual([]);
-  });
-});
-
-describe("the ↵ of a queued command", () => {
-  it("never steers it into the answer: it stops the turn once and the command goes first", async () => {
-    const { f, a, chat } = await busy();
-    await a.send("/context");
-    const [id] = chat().queue ?? [];
-    await a.queueSteer(id);
-    expect(f.ops("chat.steer")).toEqual([]);
-    expect(f.ops("chat.interrupt")).toEqual([{ bot: "kami" }]);
-    f.emit({ event: "turn.end", bot: "kami", outcome: "interrupted" });
-    await tick();
-    await tick();
-    expect(f.ops("chat.send").map((p) => p.text)).toEqual(["/context"]);
   });
 });
 
