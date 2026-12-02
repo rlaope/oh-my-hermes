@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: each thread has its own model.** A thread's header now holds the same model and reasoning control as the
+  bot's main chat. A thread still starts on its bot's model; a pick there changes that thread only, through
+  `chat.set_model` with the thread as `session` (Hermes' own `session.mutate` on that session), and leaves the main
+  chat, the bot's other threads and the model a new thread starts on as they were. The levels offered are those of
+  the route the thread runs on, and a bare `/model` typed during a thread's turn opens that thread's control.
+  (#3341) (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/model/ModelPicker.slot.tsx`,
+  `apps/omher/bridge/omher_bridge.py`)
+
 - **GPT-5.6 Sol costs out at its list price again.** OpenAI's model page, re-read 2026-12-02, lists $5 / $30 per
   million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
