@@ -66,6 +66,20 @@ describe("what a restart would break", () => {
     expect(riskLine(r.slice(0, 1), i.modeOf)).toBe("Working: claude in api/. It resumes after the restart.");
   });
 
+  it("a Shell row whose foreground CLI has a restore line is reported as resuming after the restart", () => {
+    const id = "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70";
+    const list = [
+      rec("a", "shell", "/w/api", { fgAgent: "agy", fgSession: id }),
+      rec("c", "shell", "/w/web", { fgAgent: "claude" }),
+      rec("o", "shell", "/w/ops", { fgAgent: "omh" }),
+    ];
+    const i = input(list, { act: () => working });
+    const r = restartRisks(i);
+    expect(riskLine([r[0]!], i.modeOf)).toBe("Working: agy in api/. It resumes after the restart.");
+    expect(riskLine([r[1]!], i.modeOf)).toBe("Working: claude in web/. It comes back with a Resume button.");
+    expect(riskLine([r[2]!], i.modeOf)).toBe("Working: omh in ops/. It resumes after the restart.");
+  });
+
   it("rows the restart keeps running (rule 69) are named apart, as going on, never as at risk", () => {
     const list = [rec("build", "shell", "/w/api"), rec("c", "claude", "/w/web"), rec("chat", "pi", "/w/p", { view: "chat" })];
     const acts: Record<string, TermAct> = { build: { fgOther: true }, c: working };
