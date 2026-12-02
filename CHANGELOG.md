@@ -85,7 +85,7 @@ All notable changes will be documented here.
 
 - **omher: the × ↵ ↓ buttons before a waiting message are gone.** A message held while the bot answers, in a bot
   chat, a thread or a SESSIONS chat, is now a plain muted bubble and still goes out on its own after the current
-  turn, in order. (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)
+  turn, in order. (#3348) (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)
 
 ## 5.0.2 - 2026-12-01
 
