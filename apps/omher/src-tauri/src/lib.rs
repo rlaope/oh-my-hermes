@@ -1185,9 +1185,10 @@ async fn codex_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<S
         .map_err(|e| e.to_string())?
 }
 
-/// The conversation the Antigravity CLI in the foreground of TERMINALS session `id` holds open, for the session to
-/// continue it after a restart (rule 11): only the id, checked as a UUID, from the conversation file path its own
-/// Antigravity process holds open in the user's home (`fg::agy_conversation`). The page sends only the session id.
+/// The conversation the Antigravity CLI in the foreground of TERMINALS session `id` holds open (a TERMINALS `agy` row
+/// or a Shell row with `agy` in front), for the session to continue it after a restart (rule 11, rule 50): only the
+/// id, checked as a UUID, from the presence lock or conversation file path its own Antigravity process holds open in
+/// the user's home (`fg::agy_conversation`). The page sends only the session id.
 #[tauri::command]
 async fn agy_conversation(shell: State<'_, Shell>, id: u32) -> Result<Option<String>, String> {
     let sessions = shell.sessions.clone();

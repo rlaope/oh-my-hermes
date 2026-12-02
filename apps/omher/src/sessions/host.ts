@@ -1274,12 +1274,14 @@ export class MockHost implements SessionHost {
     told.splice(i, 1);
     return "stopped";
   }
-  /** As the shell: the conversation the Antigravity running in pty `id` holds open (`__omherMockAgyOwn[id]`, set by the
-   *  test as that process opens it), and nothing once that program ended or is not Antigravity. */
+  /** As the shell: the conversation the Antigravity running in pty `id` holds open (`__omherMockAgyOwn[id]`, or
+   *  `__omherMockFgOwn[id]` for a Shell row's pty), and nothing once that program ended or is not Antigravity. */
   async agyConversation(id: number) {
     (this.g.__omherPastReads ??= []).push({ op: "own", agent: "agy", pty: id });
     const s = this.live.get(id);
-    if (!s || s.agent !== "agy") return null;
+    // not one of these: a Shell row's pty (the mock shell host's), whose foreground CLI the test names
+    if (!s) return this.g.__omherMockFgOwn?.[id] ?? null;
+    if (s.agent !== "agy") return null;
     return this.g.__omherMockAgyOwn?.[id] ?? null;
   }
   async badge(count: number) {

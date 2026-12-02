@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { GIVES_ID, learns, TERM_CONTINUES, termStart } from "./termConv";
+import { GIVES_ID, learns, TERM_CONTINUES, termStart, TRACKS_ID, tracksId } from "./termConv";
 
 const ID = "0e2c5a8e-6c1b-4f7e-9a3d-2b1c4d5e6f70";
 const NEW = "11111111-2222-4333-8444-555555555555";
@@ -33,5 +33,8 @@ describe("termStart", () => {
     expect([...TERM_CONTINUES].sort()).toEqual([...GIVES_ID, "codex", "agy"].sort());
     expect(["codex", "agy"].every(learns)).toBe(true);
     expect(["claude", "gemini", "opencode"].some(learns)).toBe(false);
+    expect([...TRACKS_ID].sort()).toEqual(["agy", "claude", "codex"]);
+    expect(["claude", "codex", "agy"].every(tracksId)).toBe(true);
+    expect(["gemini", "opencode", "omh", "shell"].some(tracksId)).toBe(false);
   });
 });

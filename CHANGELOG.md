@@ -11,6 +11,16 @@ All notable changes will be documented here.
   A bare shell's row, its details and its split-pane name read "Terminal" (ja "ターミナル") instead of "Shell"; ids
   and the `Shell ▸` picker are unchanged. (`apps/omher/src/sessions/SessionsSection.tsx`,
   `apps/omher/src-tauri/src/past_chats.rs`, `apps/omher/src/sessions/agents.ts`, `docs/OMHER-BOUNDARY.md` rule 30)
+- **omher: Antigravity, Claude Code and Codex terminals keep auto-resuming across idle periods, subagents, Shell rows
+  and conversation switches.** Antigravity (`agy`) closes its conversation `.db` after ~30 seconds of idle time and
+  opens subagent `.db` files that could sort ahead of the main conversation; `agy_conversation` now prefers
+  `<home>/.gemini/antigravity-cli/presence/<uuid>.lock` (held open for the main conversation while idle and never for
+  subagents) and falls back to `conversations/<uuid>.db`. Shell rows now also restore a foreground `agy` with
+  `agy --conversation <id>`, and dedicated Claude Code, Codex and Antigravity rows continuously track their live
+  conversation id every 15 seconds so `/resume`, `/clear` and `/new` update the saved id (resetting `used` and
+  `agentTitle` on switch so a fresh `/clear` is not marked gone on restart, and never clearing a kept id on `null`).
+  (`apps/omher/src-tauri/src/fg.rs`, `apps/omher/src/sessions/termConv.ts`, `apps/omher/src/sessions/fgResume.ts`,
+  `apps/omher/src/sessions/sessions.ts`, `apps/omher/src/sidebar/restartRisk.ts`)
 
 - **omher: a picture or video the bot sends has Open and Show in Finder, and it plays in a thread too.** In the
   desktop app a picture or video from a `MEDIA:` line now has one quiet row under it, as Codex shows a file it made:
