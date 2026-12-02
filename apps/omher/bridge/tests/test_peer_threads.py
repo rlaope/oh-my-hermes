@@ -86,6 +86,31 @@ class PeerThreads(BridgeCase):
             ok(await s.req("chat.send", bot="mac:mini", session=tid, text="after list"))
             self.assertEqual(remote.clients["mini"].find("prompt.submit")[-1]["text"], "after list")
 
+    async def test_a_thread_over_there_takes_its_own_model(self):
+        """`chat.set_model` with a thread of a bot on another computer crosses as the chat ops do, only for an id that
+        computer's bridge answered as a thread, and is its Hermes' `session.mutate` on that thread alone; the model
+        fields of `thread.create` and `thread.open` come back whole."""
+        async with AsyncExitStack() as stack:
+            local, remote, s = await self._two(stack)
+            made = ok(await s.req("thread.create", bot="mac:mini"))
+            tid = made["thread"]
+            self.assertEqual((made["model"], made["provider"], made["reasoning_wire"]), ("claude-opus-5-5", "claude-proxy", ""))
+            self.assertTrue(made["reasoning_levels"])
+            c = remote.clients["mini"]
+            r = ok(await s.req("chat.set_model", bot="mac:mini", session=tid, model="claude-sonnet-5-5", provider="claude-proxy"))
+            self.assertEqual((r["model"], r["provider"]), ("claude-sonnet-5-5", "claude-proxy"))
+            muts = [m for m in c.find("session.mutate") if m["operation"] == "model"]
+            self.assertEqual([(m["session_id"], m["payload"]) for m in muts],
+                             [("rt-" + tid, {"model": "claude-sonnet-5-5", "provider": "claude-proxy"})])
+            opened = ok(await s.req("thread.open", bot="mac:mini", thread=tid))
+            self.assertEqual((opened["model"], opened["reasoning_levels"]), ("claude-sonnet-5-5", made["reasoning_levels"]))
+            self.assertEqual(ok(await s.req("chat.open", bot="mac:mini"))["model"], "claude-opus-5-5")
+            self.assertEqual(local.connects, [])  # nothing of this computer's Hermes was asked
+            # an id that computer never answered as a thread does not cross
+            bad = await s.req("chat.set_model", bot="mac:mini", session="stored-th-99", model="claude-sonnet-5-5")
+            self.assertEqual(bad["error"]["code"], "remote_bot")
+            self.assertEqual(len([m for m in c.find("session.mutate") if m["operation"] == "model"]), 1)
+
     async def test_ids_the_peer_did_not_answer_and_this_computers_ops_stay_refused(self):
         async with AsyncExitStack() as stack:
             local, remote, s = await self._two(stack)

@@ -1616,6 +1616,8 @@ export const en = {
   "mp.inHermes": "Change it in Hermes for now",
   "mp.appliesChat": "Applies to this chat · {link}",
   "mp.appliesNext": "Applies from this chat's next turn; the running one keeps its model · {link}",
+  "mp.appliesThread": "Applies to this thread only · {link}",
+  "mp.appliesThreadNext": "Applies from this thread's next turn; the running one keeps its model · {link}",
   "mp.botSettings": "Bot settings",
   "mp.setUp": "Add one in {link}",
   "head.details": "Details ({key})",

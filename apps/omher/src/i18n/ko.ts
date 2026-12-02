@@ -1613,6 +1613,8 @@ export const ko: Record<Key, string> = {
   "mp.inHermes": "지금은 Hermes에서 바꿔 주세요",
   "mp.appliesChat": "이 채팅에 적용 · {link}",
   "mp.appliesNext": "이 채팅의 다음 턴부터 적용, 지금 턴은 그대로 · {link}",
+  "mp.appliesThread": "이 스레드에만 적용 · {link}",
+  "mp.appliesThreadNext": "이 스레드의 다음 턴부터 적용, 지금 턴은 그대로 · {link}",
   "mp.botSettings": "봇 설정",
   "mp.setUp": "{link}에서 추가할 수 있어요",
   "head.details": "상세 ({key})",

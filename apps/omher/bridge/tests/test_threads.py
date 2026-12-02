@@ -14,6 +14,7 @@ sys.path.insert(0, str(HERE))
 sys.path.insert(0, str(HERE.parent))
 
 import omher_bridge as ob  # noqa: E402
+import test_bridge  # noqa: E402
 from test_bridge import BridgeCase, Env, FakeClient, GatewayRPCError, LEGACY_ONLY, MAIN_STORED  # noqa: E402
 
 
@@ -34,6 +35,7 @@ class ThreadClient(FakeClient):
         self.store = store
         self.running: set[str] = set()   # runtime ids whose turn runs
         self.pending_prompts: dict[str, list] = {}
+        self.thread_info: dict[str, dict] = {}   # stored id -> the model a session-level pick left that thread on
 
     def _rename(self, sid: str, title: str) -> dict:
         if any(r["title"] == title and r["id"] != sid for r in self.store.rows.values()):
@@ -89,6 +91,13 @@ class ThreadClient(FakeClient):
             elif op == "archive" and set(payload) == {"archived"}:
                 row["archived"] = payload["archived"]
                 out = {"archived": payload["archived"]}
+            elif op == "model" and "model" in payload and set(payload) <= {"model", "provider"}:
+                # a session-level pick: that session's own route, the profile's default and the main chat untouched
+                self.thread_info[sid] = {**self.thread_info.get(sid, self.model_info), **payload}
+                out = {}
+            elif op == "reasoning" and set(payload) == {"effort"}:
+                self.thread_info[sid] = {**self.thread_info.get(sid, self.model_info), "reasoning_effort": payload["effort"]}
+                out = {}
             else:
                 raise GatewayRPCError("invalid_params")
             row["revision"] = row.get("revision", 0) + 1
@@ -106,8 +115,16 @@ class ThreadClient(FakeClient):
             return {"session_id": f"rt-{sid}", "stored_session_id": sid, "running": f"rt-{sid}" in self.running,
                     "messages": [{"role": "user", "text": "first", "timestamp": 1.0, "row_id": 1},
                                  {"role": "assistant", "text": "answer", "timestamp": 2.0, "row_id": 2}],
-                    "info": dict(self.model_info), "execution_generation": 5,
+                    "info": dict(self.thread_info.get(sid, self.model_info)), "execution_generation": 5,
                     "prompts": self.pending_prompts.get(sid, [])}
+        if method == "session.resume" and str(params.get("session_id", "")).startswith("rt-stored-th-"):
+            # by its runtime id, as chat.set_model reads a thread before and after it mutates it
+            self.calls.append((method, params))
+            sid = params["session_id"][3:]
+            return {"session_id": params["session_id"], "stored_session_id": sid,
+                    "running": params["session_id"] in self.running, "messages": [],
+                    "info": dict(self.thread_info.get(sid, self.model_info)),
+                    "revision": st.rows[sid].get("revision", 0), "execution_generation": 5, "prompts": []}
         if method == "session.archive":
             self.calls.append((method, params))
             self.refuse(method, params)
@@ -134,6 +151,11 @@ def ok(r: dict) -> dict:
 
 
 class Threads(BridgeCase):
+    # the main chat's route fake (test_bridge.BotsAndChat), by reference: importing the class would run its tests here
+    COMPAT = test_bridge.BotsAndChat.COMPAT
+    LADDER = test_bridge.BotsAndChat.LADDER
+    hermes_route = test_bridge.BotsAndChat.hermes_route
+
     async def open(self, env):
         """A client as the app is one: the bot's main chat is open before its threads are listed."""
         s = await super().open(env)
@@ -377,6 +399,47 @@ class Threads(BridgeCase):
                 self.assertEqual(r["error"]["code"], "not_found", sid)
             self.assertEqual(len(c.find("session.steer")), 1)
             self.assertEqual([x["session_id"] for x in c.find("prompt.submit")], ["rt-" + tid])
+
+    async def test_a_thread_takes_its_own_model_and_the_main_chat_keeps_its_own(self):
+        """A thread starts on the bot's model (`thread.create`, `thread.open` say it with the level its route sends
+        and that route's levels). `chat.set_model {session: thread}` is Hermes' own `session.mutate` on that thread's
+        session alone: the main chat and another thread stay on theirs, and an id the bridge did not create or list
+        is refused before any call."""
+        with self.hermes_route():
+            async with ThreadEnv() as env:
+                s = await self.open(env)
+                c = env.clients["kami"]
+                made = ok(await s.req("thread.create", bot="kami"))
+                tid, other = made["thread"], ok(await s.req("thread.create", bot="kami"))["thread"]
+                self.assertEqual((made["model"], made["provider"], made["reasoning"], made["reasoning_wire"]),
+                                 ("claude-opus-5-5", "claude-proxy", "high", ""))
+                self.assertEqual(made["reasoning_levels"], list(self.COMPAT))
+
+                r = ok(await s.req("chat.set_model", bot="kami", session=tid, model="gpt-6-sol", provider="openai-codex",
+                                   reasoning="max"))
+                self.assertEqual((r["model"], r["provider"], r["reasoning"]), ("gpt-6-sol", "openai-codex", "max"))
+                self.assertEqual(r["reasoning_levels"], ["none", "low", "medium", "high", "xhigh", "max"])
+                muts = [m for m in c.find("session.mutate") if m["operation"] in ("model", "reasoning")]
+                self.assertEqual([(m["session_id"], m["operation"], m["payload"]) for m in muts],
+                                 [("rt-" + tid, "model", {"model": "gpt-6-sol", "provider": "openai-codex"}),
+                                  ("rt-" + tid, "reasoning", {"effort": "max"})])
+
+                # the thread reads back on its own model; the other thread and the main chat on the bot's
+                opened = ok(await s.req("thread.open", bot="kami", thread=tid))
+                self.assertEqual((opened["model"], opened["provider"], opened["reasoning"]),
+                                 ("gpt-6-sol", "openai-codex", "max"))
+                self.assertEqual(opened["reasoning_levels"], ["none", "low", "medium", "high", "xhigh", "max"])
+                kept = ok(await s.req("thread.open", bot="kami", thread=other))
+                self.assertEqual((kept["model"], kept["provider"], kept["reasoning_levels"]),
+                                 ("claude-opus-5-5", "claude-proxy", list(self.COMPAT)))
+                main = ok(await s.req("chat.open", bot="kami"))
+                self.assertEqual((main["model"], main["provider"]), ("claude-opus-5-5", "claude-proxy"))
+
+                before = len(c.find("session.mutate"))
+                for sid in ("someone-elses-session", MAIN_STORED, "rt-" + tid):
+                    bad = await s.req("chat.set_model", bot="kami", session=sid, model="gpt-6-sol")
+                    self.assertEqual(bad["error"]["code"], "not_found", sid)
+                self.assertEqual(len(c.find("session.mutate")), before)
 
     async def test_remove_interrupts_then_archives_in_order(self):
         async with ThreadEnv() as env:

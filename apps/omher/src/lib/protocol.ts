@@ -679,6 +679,9 @@ export interface ChatOpenResult {
   reasoning: string;
   /** As ModelCurrent's: what the route sends for `reasoning`. */
   reasoning_wire?: string;
+  /** A thread's open only (`thread.open`, `thread.create`): the levels that thread's own route sends. The main
+   *  chat's are `models.options`'. */
+  reasoning_levels?: string[];
 }
 
 /** A Hermes chat the bridge created in a picked folder (SESSIONS > oh-my-hermes). */

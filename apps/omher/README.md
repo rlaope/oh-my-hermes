@@ -269,6 +269,14 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   the window is hidden; a thread is also read when opened, after its turn ends and on Refresh, two at most at a time.
   Without `gh`, a login or the network the mark shows the number only (`BOUNDARY.md` rules 21 and 40,
   `e2e/thread-prs.spec.ts`).
+- **A thread's model** (`src/threads/ThreadChat.tsx`, `src/chat/model/ModelPicker.slot.tsx`): a thread starts on its
+  bot's model, and the right end of its header holds the same model and reasoning control as the main chat's. A pick
+  there changes that thread only (`chat.set_model` with the thread as `session`, Hermes' own `session.mutate` on
+  that session): the bot's main chat, its other threads and the model a new thread starts on stay as they were. The
+  list is the bot's (`models.options`); the current pick, the level its route sends and that route's levels are the
+  thread's own (`thread.open`, `thread.create`); until the thread is read the control names no model and stays shut.
+  A bare `/model` typed while the thread's turn runs opens that control, and a pick then applies from the thread's
+  next turn (`e2e/thread-model.spec.ts`, `bridge/tests/test_threads.py`).
 - **Split card** (`src/sessions/SplitLayoutCard.tsx`, `splitCard.ts`): while the search box is empty, each TERMINALS split
   (2 to 4 panes) is one card at the top of the list, drawn like the split itself: one cell per pane in its real place and
   proportions, each with the CLI's mark, the session's name and its last line. Its members are not listed again as rows.
