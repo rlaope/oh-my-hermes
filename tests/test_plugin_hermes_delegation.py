@@ -583,6 +583,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Catalog sync, 2026-12-02: Hy4 flash's list card, not the 50%
         # promotion (cloud.tencent.com/tokenhub/hy4-flash-en).
         "hy4-flash": (0.07, 0.281, 0.003),
+        # Catalog sync, 2026-12-02: Muse Ember's up-to-200K card
+        # (dev.meta.ai/docs/pricing-rate-limits).
+        "muse-ember-1.0": (0.10, 0.50, 0.004),
     }
 
     def test_catalog_sync_rows_cost_out_at_the_vendor_list_price(self):

@@ -1990,6 +1990,17 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # Hy ids stay an unrecognized family and a portfolio qualification hold.
     # Recognition-only, in no shipped chain.
     "hy4-flash": (0.07, 0.281),
+    # Meta Model API list price for Muse Ember (dev.meta.ai/docs/
+    # pricing-rate-limits, read 2026-12-02), Standard mode (it has no
+    # Contributor variant): 0.10/0.50 with cached input 0.004
+    # (APPROX_CACHE_READ_RATIO) for a request of up to 200K input tokens;
+    # a larger request bills 0.30/1.50 (cached 0.012) in full. Like the
+    # Gemini 3.1 Pro row, this table carries the lower card. The model page
+    # (dev.meta.ai/docs/muse-ember) lists `muse-ember-1.0`: 1,048,576-token
+    # context, 524,288 output, text/image/video/audio/PDF in, text out,
+    # reasoning effort `minimal` to `max` (default `max`), tool calling.
+    # Recognition-only, in no shipped chain.
+    "muse-ember-1.0": (0.10, 0.50),
     # xAI list price (docs.x.ai/developers/models/grok-build-0.1, read
     # 2026-10-01): 1/2 below 200K prompt tokens, 2/4 at or above; cached input
     # 0.20, a fifth of input (APPROX_CACHE_READ_RATIO below). The page's
@@ -2132,6 +2143,9 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # Hy4 flash cache hit 0.003 against 0.07 input (TokenHub list card, read
     # 2026-12-02).
     "hy4-flash": 0.0429,
+    # Muse Ember cached input 0.004 against 0.10 up to 200K input tokens,
+    # and 0.012 against 0.30 above (dev.meta.ai pricing, read 2026-12-02).
+    "muse-ember-1.0": 0.04,
 }
 _DEFAULT_CACHE_READ_RATIO = 0.1
 
