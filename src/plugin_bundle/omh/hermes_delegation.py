@@ -1979,6 +1979,17 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # unrecognized family in the portfolio qualification. Recognition-only,
     # in no shipped chain.
     "step-5": (1.0, 2.7),
+    # Tencent list price for Hy4 flash (cloud.tencent.com/tokenhub/
+    # hy4-flash-en and hy.tencent.ai/research/hy4-flash, read 2026-12-02):
+    # 0.07 input, 0.281 output, cache hit 0.003 (APPROX_CACHE_READ_RATIO).
+    # TokenHub shows a limited-time 50% discount (0.035/0.1405/0.0015) that
+    # the launch post says runs through November 30; this table carries the
+    # list card, never a promotion. TokenHub lists `hy4-flash` with a 1024K
+    # context (960K max input), 64K output, image and text in, text out,
+    # reasoning, function calling, structured output, and prompt caching.
+    # Hy ids stay an unrecognized family and a portfolio qualification hold.
+    # Recognition-only, in no shipped chain.
+    "hy4-flash": (0.07, 0.281),
     # xAI list price (docs.x.ai/developers/models/grok-build-0.1, read
     # 2026-10-01): 1/2 below 200K prompt tokens, 2/4 at or above; cached input
     # 0.20, a fifth of input (APPROX_CACHE_READ_RATIO below). The page's
@@ -2118,6 +2129,9 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     "ergo-1.0": 0.03,
     "global.amazon.ergo-1.0": 0.03,
     "us.amazon.ergo-1.0": 0.03,
+    # Hy4 flash cache hit 0.003 against 0.07 input (TokenHub list card, read
+    # 2026-12-02).
+    "hy4-flash": 0.0429,
 }
 _DEFAULT_CACHE_READ_RATIO = 0.1
 

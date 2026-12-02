@@ -580,6 +580,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         # Catalog sync, 2026-12-02: StepFun Step 5's own card, cache hit the
         # default tenth (platform.stepfun.ai pricing details).
         "step-5": (1.0, 2.7, 0.10),
+        # Catalog sync, 2026-12-02: Hy4 flash's list card, not the 50%
+        # promotion (cloud.tencent.com/tokenhub/hy4-flash-en).
+        "hy4-flash": (0.07, 0.281, 0.003),
     }
 
     def test_catalog_sync_rows_cost_out_at_the_vendor_list_price(self):
