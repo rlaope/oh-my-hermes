@@ -1,0 +1,81 @@
+/* the task a bot handed over to its thread (SplitTask.tsx): the bot's card on the left, not the person's bubble */
+.st-card {
+  gap: 5px;
+  font-size: 13px;
+}
+.st-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.st-head .ui-av {
+  flex: none;
+}
+.st-time {
+  font-variant-numeric: tabular-nums;
+}
+.st-asked {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.st-asked-l {
+  flex: none;
+}
+.st-asked-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--body);
+}
+.st-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+.st-link:hover,
+.st-link:focus-visible {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+.st-title {
+  margin: 0;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.st-body {
+  /* inside the card: no bubble padding of its own (a global `.b` rule gives 18px 28px 32px) */
+  padding: 2px 0 0;
+  max-height: 420px;
+  overflow: auto;
+  color: var(--body);
+}
+.st-more {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.st-more:hover,
+.st-more:focus-visible {
+  color: var(--ink);
+}
