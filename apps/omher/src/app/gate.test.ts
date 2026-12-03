@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { appendLine, gateMode, lineTone, pollMs, type GateMode } from "./BridgeGate";
+import { appendLine, classifyInstallFailure, gateMode, latestStep, lineTone, pollMs, type GateMode } from "./BridgeGate";
+
+describe("the step line under the progress bar, before Details", () => {
+  it("shows the installer's newest step line", () => {
+    expect(latestStep(["[hermes] installing", "Collecting pyyaml", "[ok] hermes 0.23.5"])).toBe("[ok] hermes 0.23.5");
+  });
+  it("never shows curl or other shell text (closing-gate finding)", () => {
+    const lines = [
+      "[omh] downloading",
+      "curl -fsSL https://raw.githubusercontent.com/rlaope/oh-my-hermes/main/install.sh | sh",
+      "curl: (6) Could not resolve host: raw.githubusercontent.com",
+      "[failed] curl exited 6",
+      "[hint] run: curl -fsSL … | sh",
+    ];
+    expect(latestStep(lines)).toBe("[omh] downloading");
+    expect(latestStep(["[x] ssh host omh doctor", "[x] cat install.sh"])).toBeUndefined();
+  });
+  it("is empty when no step line has come yet", () => {
+    expect(latestStep([])).toBeUndefined();
+    expect(latestStep(["Collecting pyyaml", "   "])).toBeUndefined();
+  });
+});
 
 describe("installer output on the setup screen", () => {
   it("keeps every line until the cap, then only the newest", () => {
@@ -47,5 +68,49 @@ describe("the gate after the app was up", () => {
   it("keeps asking the shell after ready, less often", () => {
     expect(pollMs(false)).toBe(500);
     expect(pollMs(true)).toBe(2000);
+  });
+});
+
+describe("why a first-run install failed", () => {
+  const run = ["OMH installer", "[hermes] Install Hermes Agent with its official installer (non-interactive)"];
+  it.each([
+    ["curl: (6) Could not resolve host: raw.githubusercontent.com", 1, "network"],
+    ["curl: (7) Failed to connect to github.com port 443 after 3 ms: Couldn't connect to server", 1, "network"],
+    ["fatal: unable to access 'https://github.com/x/': Failed to connect to github.com", 128, "network"],
+    ["curl: (28) Connection timed out after 30001 milliseconds", 1, "network"],
+    ["mkdir: /usr/local/bin: Permission denied", 1, "permission"],
+    ["npm ERR! code EACCES", 1, "permission"],
+    ["cp: /Applications/omher.app: Operation not permitted", 1, "permission"],
+    ["sudo: a terminal is required to read the password", 1, "permission"],
+    ["[failed] Install OMH package", 1, "unknown"],
+  ] as const)("%s (exit %i) is %s", (line, code, kind) => {
+    expect(classifyInstallFailure([...run, line, "[failed] Hermes' installer failed (its output is above)."], code)).toBe(kind);
+  });
+
+  it("calls a signal or Ctrl-C / SIGTERM exit an interruption, whatever the lines say", () => {
+    const lines = [...run, "curl: (6) Could not resolve host: x"];
+    expect(classifyInstallFailure(lines, null)).toBe("interrupted");
+    expect(classifyInstallFailure(lines, 130)).toBe("interrupted");
+    expect(classifyInstallFailure(lines, 143)).toBe("interrupted");
+  });
+
+  it("takes the newest cause when the lines hold both", () => {
+    expect(classifyInstallFailure(["curl: (6) Could not resolve host: a", "mkdir: x: Permission denied"], 1)).toBe("permission");
+    expect(classifyInstallFailure(["mkdir: x: Permission denied", "curl: (7) Failed to connect to b"], 1)).toBe("network");
+  });
+
+  it("reads only the newest lines: a cause long scrolled away does not decide", () => {
+    const old = ["curl: (6) Could not resolve host: a", ...Array.from({ length: 40 }, (_, i) => `[ok] step ${i}`)];
+    expect(classifyInstallFailure(old, 1)).toBe("unknown");
+  });
+
+  it("is unknown with an empty log, and for exit 0 refused by the shell (Hermes not found after install)", () => {
+    expect(classifyInstallFailure([], 1)).toBe("unknown");
+    expect(classifyInstallFailure(["[ok] done"], 0)).toBe("unknown");
+    expect(classifyInstallFailure([], undefined)).toBe("unknown");
+  });
+
+  it("does not take a word that only contains sudo or a tool named for timing", () => {
+    expect(classifyInstallFailure(["pseudocode generated"], 1)).toBe("unknown");
   });
 });

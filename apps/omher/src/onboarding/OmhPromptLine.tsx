@@ -20,10 +20,8 @@ export function OmhPromptLine({ bot }: { bot: Bot }) {
   const notReady = useBotReady(bot.name).status === "not";
   const ref = useRef<HTMLDivElement | null>(null);
   useEffect(() => {
-    // after the first-run install the check runs in the default bot's chat (the app lands there; another bot's chat
-    // may show for a moment while the bots load)
-    if (p.phase === "pending" && (p.want !== "default" || bot.is_default)) void getOmhPrompt().check(bot.name);
-  }, [p.phase, p.want, bot.name, bot.is_default]);
+    if (p.phase === "pending") void getOmhPrompt().check(bot.name);
+  }, [p.phase, bot.name]);
   const shown = (p.phase === "ready" || p.phase === "restart") && p.bot === bot.name && !notReady;
   // The line takes its own row above the composer: a thread that sat at its end stays at its end, so the line never
   // hides the last message.

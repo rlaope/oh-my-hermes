@@ -34,8 +34,13 @@ type Call = { op: string; params: Record<string, any> };
 const calls = async (op: string): Promise<Call[]> => ((await mock("mock.calls")).calls as Call[]).filter((c) => c.op === op);
 type Submit = { bot: string; session_id: string; session?: string; text: string; hint?: boolean };
 const submits = async (): Promise<Submit[]> => (await mock("mock.submits")).submits;
-/** What went to the bot's threads (session set), in order: the bridge's own task sends and the person's. */
-const threadSubmits = async () => (await submits()).filter((x) => x.session).map((x) => ({ session: x.session!, text: x.text }));
+/** What went to the bot's threads (session set), in order: the bridge's own task sends and the person's. A task the
+ *  bridge sent is marked as the bot's (`[omher split]` head, the person's words as a tail): `text` is the task alone,
+ *  `raw` what Hermes got. */
+const SPLIT_HEAD = "[omher split]\n";
+const SPLIT_ASKED = "\n\n[omher] Handed over from the main chat. The user's own words there: ";
+const unwrap = (t: string) => (t.startsWith(SPLIT_HEAD) ? t.slice(SPLIT_HEAD.length).split(SPLIT_ASKED)[0] : t);
+const threadSubmits = async () => (await submits()).filter((x) => x.session).map((x) => ({ session: x.session!, text: unwrap(x.text), raw: x.text }));
 
 async function shot(page: Page, name: string) {
   if (!SHOTS) return;
@@ -205,4 +210,60 @@ test("Keep here moves nothing; a simple answer opens nothing; a route to an unkn
   expect((await calls("chat.send")).slice(before).map((c) => c.params.session)).toEqual([undefined]);
   expect(((await mock("thread.list", { bot: "kami" })).threads as unknown[]).length).toBe(1);
   expect(await rawSeen(page)).toBe(false);
+});
+
+test("the bot's task is its card, not my bubble; the row says Kami; a link line is live; a 4th block says so", async ({ page }) => {
+  await setup(page);
+  const blocks = [0, 1, 2, 3].map((n) => fence("omher-thread", { title: `일 ${n + 1}`, task: `요청자가 원하는 것: 일 ${n + 1}을 한다.` }));
+  await mock("mock.answer", { bot: "kami", text: ["네 갈래예요.", "", ...blocks].join("\n") });
+  await send(page, MAIN_ASK);
+  const tree = page.getByTestId("threads-kami");
+  await expect(tree.getByRole("treeitem")).toHaveCount(3);
+  // the fourth block opened nothing, and the main chat says which
+  await expect(page.getByTestId("system-line")).toContainText(/일 4/);
+  // each task went with the person's words, marked as the bot's
+  const raw = (await threadSubmits()).map((x) => x.raw);
+  expect(raw[0]).toBe(`[omher split]\n요청자가 원하는 것: 일 1을 한다.\n\n[omher] Handed over from the main chat. The user's own words there: "${MAIN_ASK}"`);
+  // the link line carries the thread's state mark, and once the thread answered, its last line
+  const link = page.getByTestId("thread-link").first();
+  await expect(link.getByTestId("thread-glyph")).toHaveCount(1);
+  await expect.poll(async () => tree.getByRole("treeitem").evaluateAll((els) => els.map((e) => e.getAttribute("data-state")))).toEqual(["done", "done", "done"]);
+  await expect(link.getByTestId("thread-glyph")).toHaveAttribute("data-state", "done");
+  await expect(link.getByTestId("thread-link-sub")).toContainText("Kami:");
+  // every row is marked as opened by the bot
+  await expect(tree.getByTestId("thread-by-bot")).toHaveCount(3);
+  // the thread opens on the bot's card: the task, the person's words, no Read, no right bubble
+  await link.click();
+  const chat = page.getByTestId("thread-chat");
+  const card = chat.getByTestId("split-task");
+  await expect(card).toBeVisible();
+  await expect(card.getByTestId("split-task-from")).toContainText("Kami");
+  await expect(card.getByTestId("split-task-asked")).toContainText(MAIN_ASK);
+  await expect(chat.locator(".row-user")).toHaveCount(0);
+  await expect(card.getByTestId("split-task-body")).toHaveCount(0);
+  await card.getByTestId("split-task-more").click();
+  await expect(card.getByTestId("split-task-body")).toContainText("일 1을 한다");
+  // the person's words lead back to that message in the main chat
+  await card.getByTestId("split-task-asked-open").click();
+  await expect(page.getByTestId("thread-chat")).toHaveCount(0);
+  await expect(page.locator(".row-user.lit")).toHaveCount(1);
+  expect(await rawSeen(page)).toBe(false);
+});
+
+test("typed into a thread the bot just opened: steered into the task's turn, never sent ahead of it", async ({ page }) => {
+  await setup(page);
+  // the thread's own turn (the task's) runs until the test ends; the recorded main answer still plays
+  await mock("mock.manual", { bot: "kami" });
+  await mock("mock.answer", { bot: "kami", text: ["하나로 할게요.", "", fence("omher-thread", { title: "로그 원인", task: "로그에서 원인을 찾아라" })].join("\n") });
+  await send(page, "로그 원인 찾아줘");
+  const tree = page.getByTestId("threads-kami");
+  await expect(tree.getByRole("treeitem")).toHaveCount(1);
+  await page.getByTestId("thread-link").first().click();
+  await expect(page.getByTestId("thread-chat").getByTestId("split-task")).toBeVisible();
+  const id = (await threadSubmits())[0].session;
+  // the task went first; what I type now never goes as a new message ahead of or beside it
+  await send(page, "로그는 /var/log/og 에 있어");
+  await expect.poll(async () => (await calls("chat.steer")).map((c) => c.params)).toEqual([{ bot: "kami", session: id, text: "로그는 /var/log/og 에 있어" }]);
+  expect((await calls("chat.send")).filter((c) => c.params.session === id)).toEqual([]);
+  expect((await threadSubmits()).map((x) => x.session)).toEqual([id]);
 });
