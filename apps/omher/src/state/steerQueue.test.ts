@@ -238,6 +238,29 @@ describe("CLI receipt: steers left after the last tool batch", () => {
     expect(f.sends()).toEqual(["not lost"]);
     expect(userTexts(chat())).toEqual(["not lost"]);
   });
+  it("a receipt that beats the steer reply keeps the row in the FIFO; the late reply never marks it unknown", async () => {
+    const { f, a, chat } = await busy();
+    let reply!: (v: unknown) => void;
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "chat.steer") {
+        f.calls.push({ op, params });
+        return new Promise<never>((res) => (reply = res as (v: unknown) => void));
+      }
+      return plain(op as never, params as never);
+    }) as typeof plain;
+    const sending = a.send("late reply");
+    await tick();
+    f.emit({ event: "steer.leftover", bot: "kami", text: "late reply" });
+    f.emit({ event: "turn.end", bot: "kami", outcome: "done" });
+    reply({ status: "queued" });
+    await sending;
+    for (let i = 0; i < 4; i++) await tick();
+    f.bridge.request = plain;
+    const row = chat().items.find((i) => i.kind === "user" && i.text === "late reply")!;
+    expect(row).not.toHaveProperty("steerUnknown");
+    expect(f.sends()).toEqual(["late reply"]);
+  });
   it("accepted but unsettled steers survive an app reload as drafts", async () => {
     const { f, a, store } = await busy();
     f.setSteer("queued");

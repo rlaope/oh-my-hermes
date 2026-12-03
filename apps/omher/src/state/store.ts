@@ -2384,11 +2384,13 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
     case "queue.steered": {
       if (!queue.includes(a.id)) return { ...c, steering: null };
       const row = c.items.find((i) => i.id === a.id && i.kind === "user");
-      if (!a.ok || (row?.kind === "user" && row.steerLeftover)) {
+      // A receipt already returned this row unread: its held fallback stands, whatever the late reply says.
+      const leftover = row?.kind === "user" && !!row.steerLeftover;
+      if (!a.ok || leftover) {
         // refused or unanswered: this row and every one behind it stop steering on their own and wait, so
         // none goes ahead of it; the running answer stays above them, as for any held message
         const waiting = withItems(c, c.items.map((i) => (i.kind === "user" && queue.includes(i.id) && i.autoSteer ? (({ autoSteer: _a, ...m }) => m)(i) : i)));
-        if (a.unknown) {
+        if (a.unknown && !leftover) {
           const marked = withItems(waiting, waiting.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, steerUnknown: true } : i)));
           return { ...marked, queue: without, steering: null };
         }
