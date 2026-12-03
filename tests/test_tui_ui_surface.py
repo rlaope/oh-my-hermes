@@ -11,7 +11,7 @@ from omh.plugin_bundle.omh.tools.ui_tool import omh_ui_handler, surface_tree  # 
 from omh.tui.a2ui_surface import surface_rows  # noqa: E402
 from omh.tui.gateway import Event  # noqa: E402
 from omh.tui.theme import DEFAULT_THEME as THEME  # noqa: E402
-from omh.tui.transcript import Transcript, block_rows  # noqa: E402
+from omh.tui.transcript import TOOL_ERROR, TOOL_OK, Transcript, block_rows  # noqa: E402
 from omh.tui.width import line_width  # noqa: E402
 
 PANEL = [
@@ -102,6 +102,38 @@ class UiSurfaceTests(unittest.TestCase):
                 t.apply(Event("tool.start", "s", {"tool_id": "t3", "name": "omh_ui", "args": {"components": PANEL}}))
                 t.apply(Event("tool.complete", "s", {"tool_id": "t3", "name": "omh_ui", "result": bad_result}))
                 self.assertNotIn("Left cell", "\n".join(lines_text(block_rows(t.blocks[-1], 70, THEME))))
+
+    def test_a_control_character_cannot_revive_a_dropped_link_target(self):
+        # Copilot review on #3350: the link filter ran before Markdown dropped controls, so a control between `]`
+        # and `(` slipped past it and the renderer then joined them back into a link that shows its target.
+        for control in ("\x00", "\x07", "\x7f", "\x85", "\u202e"):
+            with self.subTest(control=repr(control)):
+                text = f"see [docs]{control}(https://evil.example) and\nline [two]{control}(http://x.example/y)"
+                rendered = "\n".join(lines_text(surface_rows([{"id": "root", "component": "Text", "text": text}],
+                                                            80, THEME)))
+                self.assertNotIn("evil.example", rendered)
+                self.assertNotIn("x.example", rendered)
+                self.assertEqual(rendered, "see docs and\nline two")
+
+    def test_a_refusal_returned_as_a_json_string_marks_the_call_failed(self):
+        # Copilot review on #3350: a string result was only decoded to look for `shown`, so `{"error": ...}` as JSON
+        # text kept the success mark. The status is read from the decoded result, as for a dict.
+        refusal = omh_ui_handler({"components": [{"id": "root", "component": "Button"}]})
+        for result in (refusal, json.loads(refusal)):
+            with self.subTest(result=result):
+                transcript = Transcript()
+                payload = {"tool_id": "t1", "name": "omh_ui", "args": {"components": PANEL}}
+                transcript.apply(Event("tool.start", "s", payload))
+                transcript.apply(Event("tool.complete", "s", {**payload, "result": result}))
+                row = transcript.blocks[-1].tools[-1]
+                self.assertEqual(row.status, TOOL_ERROR)
+                rendered = "\n".join(lines_text(block_rows(transcript.blocks[-1], 70, THEME)))
+                self.assertIn("✗", rendered)
+                self.assertNotIn("Left cell", rendered)
+        transcript = Transcript()
+        transcript.apply(Event("tool.complete", "s", {"tool_id": "t2", "name": "omh_ui", "args": {"components": PANEL},
+                                                      "result": "not json"}))
+        self.assertEqual(transcript.blocks[-1].tools[-1].status, TOOL_OK)  # undecodable text keeps the old reading
 
     def test_ansi_escapes_are_stripped_and_empty_containers_render_safely(self):
         evil = [{"id": "root", "component": "Text", "text": "hi \x1b[31mRED\x1b[0m \x1b]8;;http://evil\x07link\x1b]8;;\x07"}]

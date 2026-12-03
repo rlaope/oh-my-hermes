@@ -350,7 +350,7 @@ The model's `omh_ui` tool shows a read-only panel under a successful call row,
 drawn from the call's own arguments: `Card`, `Column`, `Row`, `List`,
 `Divider` and `Text` from the same Basic Catalog. The panel has no buttons,
 inputs, actions or data binding; asking the person stays with `clarify`. `Text`
-is Markdown with link targets dropped. A tree the handler refuses (unknown
+is Markdown with control characters, then link targets, dropped. A tree the handler refuses (unknown
 component, missing child, a cycle, over 64 records or 8 levels) draws nothing
 beyond the call's `✗` row, and the model gets the reason back. Because
 `omh_ui` is a plugin tool outside Hermes's `_TOOL_LIFECYCLE_UI_TOOLS`, Hermes

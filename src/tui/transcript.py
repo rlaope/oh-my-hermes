@@ -2437,18 +2437,18 @@ class Transcript:
                           script=_heredoc_summary(payload))
             group.tools.append(row)
         result = payload.get("result")
+        if row.name == UI_TOOL and isinstance(result, str):
+            # The handler's JSON may arrive undecoded: its status (an `error` refusal) is read from the decoded form.
+            try:
+                result = json.loads(result)
+            except ValueError:
+                pass
         row.status = tool_result_status(result)
         if row.name == UI_TOOL:
             # A valid input may still fail to run. Draw only a panel the handler accepted.
             args = payload.get("args")
             row.args_summary = ""
             shown = isinstance(result, dict) and result.get("shown") is True
-            if not shown and isinstance(result, str):
-                try:
-                    parsed = json.loads(result)
-                    shown = isinstance(parsed, dict) and parsed.get("shown") is True
-                except ValueError:
-                    shown = False
             if row.status == TOOL_OK and shown:
                 row.surface = args.get("components") if isinstance(args, dict) else row.pending_surface
             else:

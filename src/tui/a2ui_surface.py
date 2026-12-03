@@ -1,7 +1,9 @@
 """Draw an `omh_ui` panel: the A2UI Basic Catalog v1.0 layout subset as terminal rows.
 
 Read-only (`plugin_bundle.omh.tools.ui_tool`): the tree is validated there and walked here. Text is Markdown,
-its link targets dropped as `/dag` evidence drops them, since the model's text is untrusted.
+its link targets dropped as `/dag` evidence drops them, since the model's text is untrusted. Each source line is
+cleaned first, as the evidence reader does: a control character between `]` and `(` would otherwise slip past the
+link filter and be dropped by the Markdown renderer, reviving the link and showing its target.
 """
 from __future__ import annotations
 
@@ -9,7 +11,7 @@ from typing import Any
 
 from ..plugin_bundle.omh.tools.ui_tool import children, surface_tree
 from .dag_evidence import _inert_links
-from .markdown import render_markdown
+from .markdown import clean_text, render_markdown
 from .style import Line, Span
 from .theme import Theme
 from .width import line_width, truncate_line
@@ -26,7 +28,8 @@ def _rows(tree: dict[str, dict[str, Any]], key: str, width: int, theme: Theme) -
     record = tree[key]
     kind, kids = record["component"], children(record)
     if kind == "Text":
-        return render_markdown(_inert_links(record["text"]), width, theme)
+        text = "\n".join(clean_text(line) for line in record["text"].split("\n"))
+        return render_markdown(_inert_links(text), width, theme)
     if kind == "Divider":
         return [(Span("─" * width, theme.rule),)]
     if kind == "Column":

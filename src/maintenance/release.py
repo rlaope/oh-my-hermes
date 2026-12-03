@@ -499,7 +499,6 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # properties and their names in the description's field list), what the child must not do and when it stops and
 # reports. Measured by per_turn_context.plugin_tool_schema_chars_by_tool() against the schema before this change.
 # No headroom.
-
 # 64877 -> 65408: omh_ui (+531, the whole new schema) lets the model show a read-only A2UI Basic Catalog panel in the
 # OMH terminal instead of a Markdown table or a list in prose. Rejected: `<a2ui-json>` tags in the reply, which cost
 # nothing here but need a second parse of streamed text and give the model no schema to stay inside. The component

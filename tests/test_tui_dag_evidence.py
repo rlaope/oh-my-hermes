@@ -370,6 +370,58 @@ class DagLiveEvidenceRefreshTests(unittest.TestCase):
             app._render_when_due()
             self.assertEqual(calls, 4)
 
+    def test_the_loop_waits_for_and_renders_on_the_evidence_deadline_alone(self) -> None:
+        # Review on #3351: with the cadence equal to IDLE_READ_SECONDS and the tree's clock ticking, the app's
+        # wiring (`_read_timeout`, `_render_when_due`) went untested. A shorter cadence and a settled graph leave the
+        # evidence deadline as the only thing due.
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"}], "Settled v1")
+            now = [20.0]
+            app, client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
+            app.stored_id = "selected"
+            settled_graph = owned_graph()
+            settled_graph["status"] = "settled"
+            with_hud(app, settled_graph, received_at=5.0)
+            self.assertTrue(app._open_dag_evidence("d:r1:api"))
+            assert isinstance(app.pager, DagPager)
+            app.pager.evidence_refresh_seconds = 0.25
+            screen(app)
+            app.dirty, app.last_render, app.tree_state = False, now[0], None
+            self.assertAlmostEqual(app._read_timeout(), 0.25, places=3)
+            self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"},
+                                                  {"n": 2, "outcome": "accepted", "token": "tok2"}], "Settled v2")
+            now[0] = 20.25
+            app._render_when_due()
+            self.assertEqual(app.last_render, 20.25)  # rendered for the evidence deadline, nothing else was due
+            self.assertIn("Settled v2", "\n".join(app.terminal.screen.lines()))
+            self.assertEqual(client.calls, [])
+
+    def test_a_node_that_leaves_the_graph_stops_the_timer_instead_of_spinning(self) -> None:
+        # Review on #3351: the unavailable-node draw clears the read stamp, so without the node check in
+        # `evidence_due_at` the deadline would be "now" forever and the read loop would wait 0 s.
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"}], "v1")
+            now = [10.0]
+            app, _client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
+            app.stored_id = "selected"
+            with_hud(app, owned_graph(), received_at=1.0)
+            send(app, "/dag")
+            assert isinstance(app.pager, DagPager)
+            screen(app)
+            press(app, Key(TAB, shift=True), Key(CHAR, "e"))
+            self.assertEqual(app.pager.evidence_due_at(), 10.0 + EVIDENCE_REFRESH_SECONDS)
+            graph = owned_graph()
+            graph["nodes"] = [node for node in graph["nodes"] if not str(node.get("id")).endswith(":api")]
+            with_hud(app, graph, received_at=2.0)
+            now[0] = 12.0
+            self.assertIn("Evidence unavailable", "\n".join(screen(app)))
+            self.assertIsNone(app.pager.evidence_due_at())
+            self.assertFalse(app.pager.evidence_due())
+            app.tree_state, app.last_render = None, now[0]
+            self.assertGreater(app._read_timeout(), 0.0)
+
     def test_non_positive_refresh_interval_never_creates_poll_loop(self) -> None:
         pager = DagPager(
             "delegation graph",

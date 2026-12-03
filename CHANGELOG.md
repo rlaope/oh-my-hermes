@@ -105,6 +105,29 @@ All notable changes will be documented here.
   chat, a thread or a SESSIONS chat, is now a plain muted bubble and still goes out on its own after the current
   turn, in order. (#3348) (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)
 
+- **TUI: the model can show a read-only panel.** A new `omh_ui` tool takes an A2UI Basic Catalog v1.0 tree
+  (`Card`, `Column`, `Row`, `List`, `Divider`, `Text`) and the OMH terminal draws it under the call row, so a
+  comparison or a status board reads as a laid-out panel instead of a Markdown table. Display only: no buttons,
+  inputs or actions, and asking the person stays with `clarify`. The handler refuses an unknown component, a missing
+  child, a cycle, or a tree over 64 records or 8 levels and names why; other Hermes clients show the call only, and
+  rendering requires `display.tool_progress` enabled (not `"off"`), since Hermes suppresses plugin tool lifecycle
+  events when progress is off. Text has its control characters dropped before link targets are, so a control
+  between `]` and `(` cannot revive a link and show its target, and a refusal that arrives as JSON text marks the
+  call `✗` like one that arrives decoded. Reported and first fixed by @DanRioDev in #3350.
+  (`src/plugin_bundle/omh/tools/ui_tool.py`, `src/tui/a2ui_surface.py`, `src/tui/transcript.py`)
+
+- **TUI: open `/dag` evidence refreshes on its own.** While a node's evidence view stays open on a valid node of
+  this session (runs picker closed), it rereads the local run record and handoff once a second, so a new attempt,
+  criterion verdicts and handoff text appear without a HUD update or pressing `r`; the scroll position stays, `r`
+  still rereads at once, and nothing is sent to the gateway. Closing the view, leaving the session or the node
+  leaving the graph stops the timer. Reported and first fixed by @DanRioDev in #3351.
+  (`src/tui/dag_pager.py`, `src/tui/app.py`)
+
+- **TUI: the selected `/sessions` row is highlighted across every column.** The Source and Last active cells and
+  the gaps between columns now take the selection highlight with the title, instead of keeping their muted or
+  running-blue colours on the selected row; unselected rows are unchanged. Reported and first fixed by @DanRioDev
+  in #3347. (`src/tui/session_picker.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
@@ -147,15 +170,6 @@ All notable changes will be documented here.
   pack budget. `recent_work: off` under `plugins.entries.omh.settings` turns it off.
   (`src/plugin_bundle/omh/memory_recent_work.py`, `src/plugin_bundle/omh/memory_provider.py`,
   `src/plugin_bundle/omh/memory_recall_settings.py`)
-
-- **TUI: the model can show a read-only panel.** A new `omh_ui` tool takes an A2UI Basic Catalog v1.0 tree
-  (`Card`, `Column`, `Row`, `List`, `Divider`, `Text`) and the OMH terminal draws it under the call row, so a
-  comparison or a status board reads as a laid-out panel instead of a Markdown table. Display only: no buttons,
-  inputs or actions, and asking the person stays with `clarify`. The handler refuses an unknown component, a missing
-  child, a cycle, or a tree over 64 records or 8 levels and names why; other Hermes clients show the call only, and
-  rendering requires `display.tool_progress` enabled (not `"off"`), since Hermes suppresses plugin tool lifecycle
-  events when progress is off.
-  (`src/plugin_bundle/omh/tools/ui_tool.py`, `src/tui/a2ui_surface.py`, `src/tui/transcript.py`)
 
 - **TUI: `/dag` reopens saved DAG runs.** Once a run's live graph left the HUD, `/dag` could not show it again. `h`
   now opens Runs, the saved runs of this conversation (segments before a compaction included), read off the input
