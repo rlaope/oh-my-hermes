@@ -42,33 +42,8 @@ export type ChatInput =
  *  `exit`. */
 export type ChatEvent = { event: string; [k: string]: unknown };
 
-/** A conversation Claude Code or Codex keeps for a folder (src-tauri/src/past_chats.rs), listed read-only so it can be
- *  continued here. `at`: last change, seconds since the epoch. `named`: the title is a name, not the first words.
- *  `fork`: a Codex fork, the title of the listed conversation it came from (empty when that one is not listed); none
- *  when it is not a fork. `last`: the last thing the person or the agent said in it, one line; none when the end of
- *  its file holds no such line. `running`: Claude Code's own list of its running sessions held it at the shell's last
- *  read of that list (rule 58's answer; none when there was no answer or it was not there). */
-export interface PastChat {
-  agent: "claude" | "codex";
-  id: string;
-  cwd: string;
-  title: string;
-  named: boolean;
-  at: number;
-  fork?: string | null;
-  last?: PastMsg | null;
-  running?: boolean;
-}
-
 /** Whether a conversation's file is where its CLI looks for it (`conversation_state`). */
 export type ConvState = "exists" | "absent" | "unknown";
-
-/** One thing said in such a conversation (what the person typed, or the agent's answer text): a row's last line. */
-export interface PastMsg {
-  role: "user" | "assistant";
-  text: string;
-  ts: number;
-}
 
 export interface SessionHost extends HistoryHost {
   readonly kind: "tauri" | "mock";
@@ -147,8 +122,6 @@ export interface SessionHost extends HistoryHost {
   reveal(cwd: string): Promise<void>;
   /** Open the person's own system terminal in folder `cwd` (their shell; nothing typed into it). */
   openTerminal(cwd: string): Promise<void>;
-  /** The recent conversations `agent` keeps for `cwds` (for every folder when `all`), newest first (read-only). */
-  pastChats(agent: "claude" | "codex", cwds: string[], all?: boolean): Promise<PastChat[]>;
   /** Whether the file of `agent`'s conversation `id` is where the CLI looks for it, in the home of `account` (none =
    *  the account new sessions use): `unknown` when that could not be told (a folder that cannot be read, an account
    *  whose folder is gone). Only names are looked at (rule 30). */
@@ -357,10 +330,6 @@ export class TauriHost implements SessionHost {
   async openTerminal(cwd: string) {
     const { invoke } = await this.core();
     await invoke("session_open_terminal", { cwd });
-  }
-  async pastChats(agent: "claude" | "codex", cwds: string[], all = false) {
-    const { invoke } = await this.core();
-    return invoke<PastChat[]>("past_chats_list", { agent, cwds, all });
   }
   async conversationState(agent: "claude" | "codex", id: string, account?: string) {
     const { invoke } = await this.core();
@@ -634,10 +603,8 @@ type MockGlobals = {
   /** e2e: Codex's own config runs without approvals and with full disk access (its thread reports
    *  `approvalPolicy: never`, `sandbox: dangerFullAccess`, as codex-12-late-step-init.jsonl) */
   __omherMockCodexUnguarded?: boolean;
-  /** e2e: the conversations Claude Code and Codex keep (none = the built-in ones) */
-  __omherPastChats?: PastChat[];
-  /** e2e: reads of those conversations, apart from the session calls (opening the + menu lists them) */
-  __omherPastReads?: { op: "list" | "own"; agent: string; cwds?: string[]; all?: boolean; id?: string; cwd?: string; pty?: number }[];
+  /** e2e: the shell's reads of the conversation a terminal's foreground CLI holds, apart from the session calls */
+  __omherPastReads?: { op: "own"; agent: string; id?: string; cwd?: string; pty?: number }[];
   /** e2e: the conversation each mock pty's Codex holds open (pty id -> UUID), as a real Codex once its rollout exists */
   __omherMockCodexOwn?: Record<number, string>;
   /** e2e: agents whose mock CLI is from before `--session-id` (it refuses the option and ends at once) */
@@ -719,14 +686,6 @@ type MockGlobals = {
 
 /** The programs the mock host finds unless a test says otherwise. */
 const MOCK_PROGRAMS: Record<string, string> = { "cursor-agent": "/opt/homebrew/bin/cursor-agent", "stub-acp": "/usr/local/bin/stub-acp" };
-
-/** The mock's past conversations: two Claude Code conversations and a Codex one with a fork of it in the e2e folders. */
-const MOCK_PAST: PastChat[] = [
-  { agent: "claude", id: "aaaaaaaa-1111-4222-8333-444444444444", cwd: "/home/you/code/web-app", title: "Fix the login redirect", named: true, at: Date.now() / 1000 - 3_600, last: { role: "assistant", text: "The redirect now keeps the page you were on.", ts: 0 } },
-  { agent: "claude", id: "bbbbbbbb-1111-4222-8333-444444444444", cwd: "/home/you/code/omher", title: "Remember the word MARIGOLD for later", named: false, at: Date.now() / 1000 - 3 * 86_400, last: { role: "user", text: "Remember the word MARIGOLD for later", ts: 0 } },
-  { agent: "codex", id: "01a1d060-4ab7-72b2-b02b-1dbee1d5f52c", cwd: "/home/you/code/web-app", title: "Add a dark theme", named: true, at: Date.now() / 1000 - 600 },
-  { agent: "codex", id: "01a1d060-4ab7-72b2-b02b-1dbee1d5f52d", cwd: "/home/you/code/web-app", title: "Add a dark theme", named: false, at: Date.now() / 1000 - 300, fork: "Add a dark theme" },
-];
 
 /** Echoes typing, answers each line, ends on `exit` or Ctrl+D. Installed: claude, codex, omh. */
 export class MockHost implements SessionHost {
@@ -1252,11 +1211,6 @@ export class MockHost implements SessionHost {
   }
   async openTerminal(cwd: string) {
     this.log({ op: "terminal", cwd });
-  }
-  async pastChats(agent: "claude" | "codex", cwds: string[], all = false) {
-    (this.g.__omherPastReads ??= []).push({ op: "list", agent, cwds, ...(all ? { all } : {}) });
-    const kept = this.g.__omherPastChats ?? MOCK_PAST;
-    return kept.filter((c) => c.agent === agent && (all || cwds.includes(c.cwd))).sort((a, b) => b.at - a.at);
   }
   /** As the shell (`conversation_state`): a told answer first; an account whose folder is gone is `unknown`; a Claude
    *  Code conversation the mock's terminals named is there once something was said in it; anything else `unknown`. */

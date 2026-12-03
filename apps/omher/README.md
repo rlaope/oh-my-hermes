@@ -6,7 +6,7 @@ read-only. Work happens in threads under a bot: right-click a bot for "New threa
 threads itself when a request splits into separate tasks. Each thread row shows its live state (running, needs you,
 done, failed) and the marks of whoever works in it (Hermes, or a harness it handed work to such as Claude Code or
 Codex); its x archives the thread in Hermes, never deletes it. Under the bots, TERMINALS lists the terminal sessions
-you start yourself (a Shell, or a coding CLI such as Claude Code or Codex), grouped by folder; each row carries the
+you start yourself (a plain Terminal running your shell, or a coding CLI such as Claude Code or Codex), grouped by folder; each row carries the
 official logo of the CLI running in it. Above the bots, Tasks lists open issues and pull or merge requests read-only
 through your own `gh` or `glab`, and starts a thread from one; Linear shows a connect screen. Ctrl+` opens a bottom
 terminal panel running your own login shell in the open thread's folder. It is part of this repository but is not
@@ -210,7 +210,7 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   with `src/tasks/`): work you hand a bot goes into threads under that bot's row (see the top of this file). Below the
   bots, TERMINALS holds terminal sessions only; chat-mode CLI sessions are replaced by bot threads, so there is no
   Chat | Terminal choice, and a chat-mode session saved by an earlier version is not listed. Its `+` (⌘N or ⌘T)
-  offers the Shell first, then the agents found on `PATH` and in the usual install folders (`~/.local/bin`, Homebrew,
+  offers Terminal (your login shell) first, then the agents found on `PATH` and in the usual install folders (`~/.local/bin`, Homebrew,
   npm/pnpm/bun globals, `%APPDATA%\npm`) with their official marks, the missing ones dimmed with their install line;
   the folder chip picks the folder (the last one used, else home; recent folders, Choose folder… or home), and picking
   an agent starts it at once. Rows are grouped by folder under its git branch; each card shows its status (a spinner
@@ -330,8 +330,8 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   are read only from the bot's replies in its main chat and Hermes folder chats, never from tool output, Slack or
   Discord sessions, or a SESSIONS agent's chat.
 - **The + menu stays short.** It lists the agents installed on this computer, Claude Code, Codex and OmO (the main
-  agents) first, then the other built-ins, then the list's ACP agents; the rest fold under one More agents row, each with its whole install line (a click copies it). Continue a conversation stays under that row, there as
-  the menu first opens.
+  agents) first, then the other built-ins, then the list's ACP agents; the rest fold under one More agents row, each with its whole install line (a click copies it).
+  The menu does not offer past Claude Code or Codex conversations to continue.
 
 Rules the code keeps:
 

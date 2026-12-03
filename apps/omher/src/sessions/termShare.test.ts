@@ -309,7 +309,7 @@ describe("the status file", () => {
     const w = world([rec(), rec({ id: "s9", linkId: "eeeeeeeeee", status: "draft" })]);
     await w.share.publish(1_700_000_005_000);
     expect(Object.keys(w.g.__omherShareFiles)).toEqual(["abcdefgh23"]);
-    expect(w.g.__omherShareFiles.abcdefgh23).toMatchObject({ title: "Shell", agent: "shell", cwd: "/home/you/code/web-app", started: 1_700_000_000_000, lastLine: "" });
+    expect(w.g.__omherShareFiles.abcdefgh23).toMatchObject({ title: "Terminal", agent: "shell", cwd: "/home/you/code/web-app", started: 1_700_000_000_000, lastLine: "" });
     w.st.list = [];
     await w.share.publish();
     expect(w.g.__omherShareFiles).toEqual({});

@@ -1,10 +1,9 @@
-// Finding, opening and switching sessions: the row menu's items, the sidebar search over sessions, continuing a
-// conversation Claude Code or Codex keeps for a folder, the ⌘N / ⌘⇧] / ⌘⇧[ shortcuts and the asks count.
+// Finding, opening and switching sessions: the row menu's items, the sidebar search over sessions, ages, the
+// ⌘N / ⌘⇧] / ⌘⇧[ shortcuts and the asks count.
 import { describe, expect, it } from "vitest";
-import { MockHost, type MockCall, type PastChat } from "./host";
+import { MockHost, type MockCall } from "./host";
 import { createSessions } from "./sessions";
-import { ageOf, pastFork, pastMatches, pastSaid, readPastScope, rowMenuItems, savePastScope, sessionMatches } from "./SessionsSection";
-import { termStart } from "./termConv";
+import { ageOf, rowMenuItems, sessionMatches } from "./SessionsSection";
 import { createStore, type BridgeLike } from "../state/store";
 import { shortcutFor, stepSession } from "../app/shortcuts";
 import { badgeCount } from "../app/badge";
@@ -19,8 +18,8 @@ function bridgeStub(): BridgeLike {
   };
 }
 
-function setup(past?: PastChat[]) {
-  const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omh"], ...(past ? { __omherPastChats: past } : {}) };
+function setup() {
+  const g: Record<string, unknown> = { __omherMockAgents: ["claude", "codex", "omh"] };
   const host = new MockHost(g);
   const store = createStore(bridgeStub());
   const storage = new Map<string, string>();
@@ -80,89 +79,7 @@ describe("the sidebar search", () => {
   });
 });
 
-describe("continuing a past conversation", () => {
-  const past: PastChat = { agent: "claude", id: "bbbbbbbb-1111-4222-8333-444444444444", cwd: "/home/you/code/omher", title: "Remember the word MARIGOLD for later", named: false, at: 1 };
-
-  it("opens a TERMINALS row in its folder that continues the agent's own conversation", async () => {
-    const { ss, store } = setup([past]);
-    const id = ss.continuePast(past)!;
-    const r = ss.getState().list.find((x) => x.id === id)!;
-    // a terminal row holding the conversation, as one that continues it after a restart (termStart: --resume)
-    expect(r).toMatchObject({ agent: "claude", cwd: "/home/you/code/omher", agentSession: past.id, used: true, promptTitle: past.title, view: "terminal" });
-    expect(termStart(r, () => "new")).toEqual({ again: true, resume: past.id });
-    expect(store.getState().ui).toMatchObject({ view: "session", session: id });
-    // the folder becomes a recent one
-    expect(ss.getState().recent[0]).toMatchObject({ agent: "claude", cwd: "/home/you/code/omher" });
-    // picking it again opens the same row; no second row
-    expect(ss.continuePast(past)).toBe(id);
-    expect(ss.getState().list.filter((x) => x.agentSession === past.id)).toHaveLength(1);
-  });
-
-  it("a named conversation keeps its name as the agent's title; Codex continues by its resume flag", () => {
-    const named: PastChat = { agent: "codex", id: "01a1d060-4ab7-72b2-b02b-1dbee1d5f52c", cwd: "/home/you/code/web-app", title: "Add a dark theme", named: true, at: 1 };
-    const { ss } = setup([named]);
-    const id = ss.continuePast(named);
-    const r = ss.getState().list.find((x) => x.id === id)!;
-    expect(r).toMatchObject({ agentTitle: "Add a dark theme", view: "terminal" });
-    expect(termStart(r, () => "new")).toEqual({ again: true, resume: named.id });
-  });
-
-  it("the list asks only for the agent's conversations in the folders given, or in every folder", async () => {
-    const { host, g } = setup();
-    const rows = await host.pastChats("claude", ["/home/you/code/omher", "/home/you"]);
-    expect(rows.map((r) => r.title)).toEqual(["Remember the word MARIGOLD for later"]);
-    const every = await host.pastChats("claude", ["/home/you/code/omher"], true);
-    expect(every.map((r) => r.cwd)).toEqual(["/home/you/code/web-app", "/home/you/code/omher"]);
-    expect(g.__omherPastReads).toEqual([
-      { op: "list", agent: "claude", cwds: ["/home/you/code/omher", "/home/you"] },
-      { op: "list", agent: "claude", cwds: ["/home/you/code/omher"], all: true },
-    ]);
-  });
-
-  it("the folder switch starts on This folder and keeps what the person picked", () => {
-    setup();
-    expect(readPastScope()).toBe("here");
-    savePastScope("all");
-    expect(readPastScope()).toBe("all");
-    savePastScope("here");
-    expect(readPastScope()).toBe("here");
-    // storage that throws: This folder, and nothing breaks
-    (globalThis as { localStorage?: unknown }).localStorage = {
-      getItem: () => {
-        throw new Error("blocked");
-      },
-      setItem: () => {
-        throw new Error("blocked");
-      },
-    };
-    expect(readPastScope()).toBe("here");
-    expect(() => savePastScope("all")).not.toThrow();
-  });
-
-  it("a row's last line, a fork's mark and the filter over title, last line and folder", () => {
-    const c: PastChat = { ...past, last: { role: "assistant", text: "Noted: MARIGOLD.", ts: 0 } };
-    expect(pastSaid(c)).toBe("Agent: Noted: MARIGOLD.");
-    expect(pastSaid({ last: { role: "user", text: "and then?", ts: 0 } })).toBe("You: and then?");
-    expect(pastSaid({ last: null })).toBe("");
-    expect(pastSaid({})).toBe("");
-    expect(pastFork({ fork: "Add a dark theme" })).toBe("fork of Add a dark theme");
-    expect(pastFork({ fork: "" })).toBe("fork");
-    expect(pastFork({ fork: null })).toBe("");
-    expect(pastFork({})).toBe("");
-    for (const n of ["", "marigold", "NOTED", "code/omher", "~/code", "/home/you/code/omher"]) expect(pastMatches(c, n, "/home/you"), n).toBe(true);
-    for (const n of ["web-app", "dark", "fork"]) expect(pastMatches(c, n, "/home/you"), n).toBe(false);
-    expect(pastMatches({ ...c, fork: "" }, "fork", "/home/you")).toBe(true);
-  });
-
-  it("the filter finds a decomposed Korean folder name (as the CLI wrote it) by the composed name typed", () => {
-    const c: PastChat = { ...past, cwd: "/home/you/code/프로젝트".normalize("NFD") };
-    for (const n of ["프로젝트", "~/code/프로젝트", "/home/you/code/프로젝트"]) expect(pastMatches(c, n, "/home/you"), n).toBe(true);
-    // the title and the last line too
-    expect(pastMatches({ ...c, title: "한글 제목".normalize("NFD") }, "한글", "/home/you")).toBe(true);
-    expect(pastMatches({ ...c, last: { role: "user", text: "다크 테마".normalize("NFD"), ts: 0 } }, "다크", "/home/you")).toBe(true);
-    expect(pastMatches(c, "다른", "/home/you")).toBe(false);
-  });
-
+describe("ages", () => {
   it("ages read as now, minutes, hours, days", () => {
     const now = 1_000_000_000_000;
     expect(ageOf(now / 1000 - 10, now)).toBe("now");

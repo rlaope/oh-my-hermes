@@ -74,12 +74,12 @@ for (const height of [600, 720, 820]) {
         .map((r) => [r.top, r.bottom]);
     }, pop);
     expect(cut).toEqual([]);
-    // every agent is listed, the installed ones first (then the "Continue a conversation" rows)
+    // every agent is listed, the installed ones first, and nothing else
     const all = await page.getByTestId("session-menu").locator("[role=menuitem]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!));
     const ids = all.filter((t) => t.startsWith("session-agent-")).map((t) => t.replace("session-agent-", ""));
     expect([...ids].sort()).toEqual([...ALL].sort());
     expect(ids.slice(0, 4)).toEqual(["claude", "codex", "omh", "opencode"]);
-    expect(all.filter((id) => !id.startsWith("session-agent-") && id !== "session-more")).toEqual(["session-past-claude", "session-past-codex"]);
+    expect(all.filter((id) => !id.startsWith("session-agent-") && id !== "session-more")).toEqual([]);
     // each row can be reached: scrolled into the menu's own box it is wholly inside the window
     const list = await box(page, "[data-testid=session-menu]");
     for (const id of all) {
@@ -100,7 +100,7 @@ test("arrow keys scroll the focused row into view, End reaches the last agent, H
     return r!.y >= list.top - 0.5 && r!.y + r!.height <= list.bottom + 0.5;
   };
   await expect(page.getByTestId("session-agent-claude")).toBeFocused();
-  // every row of the menu: the agents, then "Continue a conversation"
+  // every row of the menu: the agents
   const ids = await page.getByTestId("session-menu").locator("[role=menuitem]").evaluateAll((els) => els.map((e) => e.getAttribute("data-testid")!));
   for (const id of ids.slice(1)) {
     await page.keyboard.press("ArrowDown");

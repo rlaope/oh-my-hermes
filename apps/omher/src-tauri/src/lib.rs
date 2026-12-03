@@ -1174,16 +1174,6 @@ fn past_home_in(home: &std::path::Path, agent: &str, account: Option<&str>, var:
     past_chats::cli_home(home, agent, &env, var).ok_or_else(|| "no home".to_string())
 }
 
-/// The recent conversations Claude Code or Codex keeps for `cwds` (the + menu's folders), or for every folder when
-/// `all`, read-only (rule 30).
-#[tauri::command]
-async fn past_chats_list(agent: String, cwds: Vec<String>, all: bool) -> Result<Vec<past_chats::PastChat>, String> {
-    let mut rows = tauri::async_runtime::spawn_blocking(move || past_chats::list(&past_home(&agent, None)?, &agent, &cwds, all)).await.map_err(|e| e.to_string())??;
-    // what is open now, from rule 58's last answer of Claude Code's own list: nothing is run for it
-    past_chats::mark_running(&mut rows, agent_state::listed_now().as_ref());
-    Ok(rows)
-}
-
 /// The conversation the Codex in the foreground of TERMINALS session `id` holds open, for the session to continue
 /// after a restart (rule 11): only the id, checked as a UUID, from a rollout path inside the session's Codex home
 /// (rule 30's checks). The page sends only the session id.
@@ -1658,7 +1648,6 @@ pub fn run() {
             open_hermes_gateway_setup,
             session_reveal,
             session_open_terminal,
-            past_chats_list,
             conversation_state,
             agent_state,
             term_ports,

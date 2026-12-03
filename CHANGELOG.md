@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
+  Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
+  of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it
+  used. The read-only conversation checks that terminal restarts, rule 58 and the move to another computer use stay.
+  A bare shell's row, its details and its split-pane name read "Terminal" (ja "ターミナル") instead of "Shell"; ids
+  and the `Shell ▸` picker are unchanged. (`apps/omher/src/sessions/SessionsSection.tsx`,
+  `apps/omher/src-tauri/src/past_chats.rs`, `apps/omher/src/sessions/agents.ts`, `docs/OMHER-BOUNDARY.md` rule 30)
 - **omher: Antigravity, Claude Code and Codex terminals keep auto-resuming across idle periods, subagents, Shell rows
   and conversation switches.** Antigravity (`agy`) closes its conversation `.db` after ~30 seconds of idle time and
   opens subagent `.db` files that could sort ahead of the main conversation; `agy_conversation` now prefers
