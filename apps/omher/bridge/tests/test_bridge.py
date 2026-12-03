@@ -47,7 +47,8 @@ class FakeClient:
     """The slice of ``GatewayClient`` the bridge uses: ``rpc`` and ``events``."""
 
     def __init__(self, name: str, *, bot_chat: bool = True, sessions=None, history=None, caps=None, lacks=(), ready=None,
-                 model_replies=None, resume_bumps=False, legacy=False, slow=(), keeps_created=False, answers=None):
+                 model_replies=None, resume_bumps=False, legacy=False, slow=(), keeps_created=False, answers=None,
+                 source=None):
         self.name = name
         # method -> its answer (a dict, a callable of the params, or an exception to raise), before the defaults below
         self.answers = dict(answers or {})
@@ -68,6 +69,8 @@ class FakeClient:
         self.active: list[dict] = []
         self.history = history or {}
         self.model_info = {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"}
+        if source is not None:  # the session's creating surface, as Hermes' snapshot `info.source` names it
+            self.model_info["source"] = source
         self.revision = 7
 
     def find(self, method: str) -> list[dict]:

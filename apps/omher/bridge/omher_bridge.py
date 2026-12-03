@@ -8517,6 +8517,13 @@ STEER_ROW = re.compile(r"^\s*\[OUT-OF-BAND USER MESSAGE\b[^\]\n]*\]\s*\n?(.*?)\s
 STEER_MARK_ANY = re.compile(r"\[/?OUT-OF-BAND USER MESSAGE\b[^\]\n]*\]")
 
 
+def _cli_viewer(snap: dict) -> bool:
+    """Classic CLI turns return unread steers in their receipt for the viewer to send next. Other surfaces'
+    gateways run that follow-up themselves; never replay theirs here (gateway/session_cli_turn.py)."""
+    info = snap.get("info") or {}
+    return info.get("source") in ("cli", "oneshot", "tool")
+
+
 def unwrap_steer(text: str) -> tuple[str, bool]:
     """(what the person typed, whether the row was a steer). A row that is exactly one wrapped steer gives its inner
     text. A row carrying stray marker lines (a steer pasted back, as happened in kami's chat) loses the marker lines
@@ -9987,6 +9994,8 @@ class FolderChat:
         self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
         self.last = ""  # a thread's latest answer, its last line (the threads note on main-chat turns quotes it)
         self.last_at = 0.0
+        self.cli_turns = False  # Hermes runs this chat's turns for a classic CLI viewer (`_cli_viewer`)
+        self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
 
     @property
     def ids(self) -> set[str]:
@@ -10038,6 +10047,8 @@ class Conn:
         self.split_n = 0
         self.lost_turns: dict[str, int] = {}  # main-chat turns Hermes lost in a restart (pending_turns): id -> generation
         self.queued_seen: dict[str, float] = {}  # queued main-chat admission id -> when this bridge first saw it
+        self.cli_turns = False  # Hermes runs the main chat's turns for a classic CLI viewer (`_cli_viewer`)
+        self.steered = False  # a `chat.steer` Hermes queued into the main chat's running turn (`_leftover_steer`)
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
@@ -10655,6 +10666,41 @@ class Bridge:
         if chat is None:
             await self.emit("bot.status", conn.name, status="online", running=False)
 
+    async def _leftover_steer(self, conn: Conn, chat: FolderChat | None, payload: dict) -> None:
+        """A CLI viewer owns the next turn for an unread steer. The completion frame omits it; read only this
+        attached chat's committed receipt. Tell the app before the answer (which otherwise looks like a steer ack)
+        and turn.end, so its usual held FIFO sends only the text Hermes confirmed it never read. A failed read is
+        uncertain, never an automatic resend. No prompt is sent from here."""
+        t = chat or conn
+        if not t.steered:
+            return
+        t.steered = False
+        if payload.get("status") in ("interrupted", "error"):
+            await self._chat_emit(conn, chat, "steer.leftover", unknown=True)
+            return
+        if not t.cli_turns:
+            # Other surfaces' owners run the follow-up; clear the app's receipt-pending flag, never replay it here.
+            await self._chat_emit(conn, chat, "steer.leftover", text="")
+            return
+        sid = chat.runtime_id if chat else conn.main_id
+        aid = payload.get("admission_id")
+        try:
+            if not sid or not isinstance(aid, str) or not aid:
+                raise BridgeError("missing_receipt", "steered turn completed without an admission id")
+            receipt = await self._read_call(conn, "prompt.receipt", session_id=sid, admission_id=aid,
+                                            include_result=True)
+            result = receipt.get("result")
+            if receipt.get("status") != "terminal" or not isinstance(result, dict):
+                raise BridgeError("missing_receipt", "steered turn has no committed result")
+            text = result.get("pending_steer")
+            if text is not None and not isinstance(text, str):
+                raise BridgeError("bad_receipt", "pending_steer is not text")
+        except Exception as e:
+            log.warning("steer receipt unreadable bot=%s session=%s admission=%s: %s", conn.name, sid, aid, e)
+            await self._chat_emit(conn, chat, "steer.leftover", unknown=True)
+            return
+        await self._chat_emit(conn, chat, "steer.leftover", text=text or "")
+
     async def _main_event(self, conn: Conn, typ: str, params: dict, p: dict, chat: FolderChat | None = None) -> None:
         t = chat or conn
 
@@ -10800,6 +10846,7 @@ class Bridge:
                     self._split_take(conn, p, text)
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
+            await self._leftover_steer(conn, chat, p)
             # Hermes' canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream
             # was the delivery): the final answer is then the one streamed since the last boundary
             raw = p.get("text")
@@ -11122,6 +11169,7 @@ class Bridge:
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen)[0]
         if snap.get("execution_generation") is not None:
             conn.generation = snap["execution_generation"]
+        conn.cli_turns = _cli_viewer(snap)
         return snap
 
     async def _main(self, conn: Conn) -> str:
@@ -11435,6 +11483,8 @@ class Bridge:
             raise BridgeError("bad_request", "missing text")
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
+        # Mark before the RPC awaits: message.complete can beat its reply, but its receipt still settles the steer.
+        (chat or conn).steered = True
         try:
             res = await self._call(conn, "session.steer", session_id=main, text=text,
                                    execution_generation=await self._generation(conn, main, chat))
@@ -11517,6 +11567,7 @@ class Bridge:
                               str(snap.get("subscription_id") or ""))
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
+            chat.cli_turns = _cli_viewer(snap)
             # every folder chat held in this bridge keeps its record, whatever its age; asked when the write publishes
             loop = asyncio.get_running_loop()
 
@@ -11628,6 +11679,7 @@ class Bridge:
             chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
         if snap.get("execution_generation") is not None:
             chat.generation = snap["execution_generation"]
+        chat.cli_turns = _cli_viewer(snap)
         if type(snap.get("revision")) is int:
             chat.revision = snap["revision"]
         chat.in_turn = running
@@ -11795,6 +11847,7 @@ class Bridge:
                               str(snap.get("subscription_id") or ""), kind="thread", title=known)
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
+            chat.cli_turns = _cli_viewer(snap)
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
             if name and not known:
@@ -11889,6 +11942,7 @@ class Bridge:
                 chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
+            chat.cli_turns = _cli_viewer(snap)
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
             chat.in_turn = running
