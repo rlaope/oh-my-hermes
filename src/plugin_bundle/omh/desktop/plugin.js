@@ -6123,8 +6123,10 @@ export function onDagChanged() {
   pushSeen = true
   const client = sdk.queryClient
   if (client && typeof client.invalidateQueries === 'function') {
-    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'hud'] })
-    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'run'] })
+    // A hidden window marks what it holds as old and reads nothing: its timers are stopped, and it reads when shown.
+    const refetchType = windowHidden() ? 'none' : 'active'
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'hud'], refetchType })
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'run'], refetchType })
   }
   // Nobody reads the list, or the window is hidden: the next reader's first read, or the window's return, is fresh.
   if (!runsListeners.size || windowHidden()) return

@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import sys
 import time
 from types import ModuleType
 import unittest
@@ -44,7 +45,11 @@ def host_events(broadcast: object | None) -> patch_modules:
     if broadcast is not None:
         events.broadcast_plugin_event = broadcast
     package.plugin_events = events
-    return patch_modules({"hermes_cli": package, "hermes_cli.plugin_events": events})
+    return patch_modules({"hermes_cli": package, "hermes_cli.plugin_events": events, **GATEWAY})
+
+
+# A process that runs Hermes' gateway server, as the Desktop backend and its turn-isolation child do.
+GATEWAY = {"tui_gateway": ModuleType("tui_gateway"), "tui_gateway.server": ModuleType("tui_gateway.server")}
 
 
 @contextmanager
@@ -225,6 +230,51 @@ def _restore(saved: Path, live: Path) -> None:
     shutil.copytree(saved, live)
 
 
+class _Broken(ModuleType):
+    """A Hermes package that fails while it loads with something other than ImportError."""
+
+    def __getattr__(self, name: str) -> object:
+        raise RuntimeError(f"{self.__name__}.{name} failed to load")
+
+
+class NoGatewayInThisProcessTests(unittest.TestCase):
+    """`hermes chat`, cron or a messaging gateway: Hermes has the API, and no gateway server is loaded."""
+
+    def test_a_process_without_the_gateway_server_is_not_asked_and_loads_none(self) -> None:
+        """Mutation: call the API wherever it imports: Hermes imports its gateway server to deliver, and that import
+        points stdout at stderr and starts the server's threads in a process that has no window."""
+        sent: list[tuple[str, str, dict]] = []
+        package = ModuleType("hermes_cli")
+        package.__path__ = []
+        events = ModuleType("hermes_cli.plugin_events")
+        events.broadcast_plugin_event = lambda plugin_id, event, payload=None: sent.append((plugin_id, event, payload))
+        package.plugin_events = events
+        absent = {"tui_gateway": None, "tui_gateway.server": None}
+        with homes() as home, patch_modules({"hermes_cli": package, "hermes_cli.plugin_events": events}):
+            for name in absent:
+                sys.modules.pop(name, None)
+            slots_table(home)
+            answer = dag_tool.omh_dag_handler({"action": "define", "run": "feat", "nodes": FEATURE}, session_id=PARENT)
+            loaded = [name for name in absent if name in sys.modules]
+        self.assertEqual(json.loads(answer)["status"], "ok", answer)
+        self.assertEqual((sent, loaded), ([], []))
+
+
+class ARaiseAfterTheWriteTests(unittest.TestCase):
+    def test_a_call_that_raises_after_its_write_still_sends(self) -> None:
+        """Mutation: send only on the way out of a clean return: a record that changed is not announced."""
+        def raising(args: object, kwargs: object, watched: list) -> str:
+            real(args, kwargs, watched)
+            raise RuntimeError("after the write")
+
+        real = dag_tool._answer
+        with homes() as home, recorded() as sent, patch.object(dag_tool, "_answer", raising):
+            slots_table(home)
+            with self.assertRaises(RuntimeError):
+                dag_tool.omh_dag_handler({"action": "define", "run": "feat", "nodes": FEATURE}, session_id=PARENT)
+        self.assertEqual(sent, [expected()])
+
+
 class HostWithoutTheEventTests(unittest.TestCase):
     """A Hermes without the API, or whose call raises: the answer is the same bytes, and nothing is raised."""
 
@@ -232,6 +282,7 @@ class HostWithoutTheEventTests(unittest.TestCase):
         "absent": None,  # Hermes not on the path at all, as in this environment
         "older_package": "package_only",
         "older_module": "module_without_function",
+        "broken_package": "module_fails_to_load",
         "raises_value_error": ValueError("bad event name"),
         "raises_runtime_error": RuntimeError("desktop client wedged"),
     }
@@ -244,7 +295,10 @@ class HostWithoutTheEventTests(unittest.TestCase):
         elif kind == "package_only":
             package = ModuleType("hermes_cli")
             package.__path__ = []
-            with patch_modules({"hermes_cli": package, "hermes_cli.plugin_events": None}):
+            with patch_modules({"hermes_cli": package, "hermes_cli.plugin_events": None, **GATEWAY}):
+                yield
+        elif kind == "module_fails_to_load":
+            with patch_modules({"hermes_cli": _Broken("hermes_cli"), **GATEWAY}):
                 yield
         elif kind == "module_without_function":
             with host_events(None):

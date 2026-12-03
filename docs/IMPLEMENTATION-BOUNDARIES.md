@@ -216,13 +216,23 @@ check-then-use window remains under the per-user temp root.
   payload)`. The payload is identifiers only: `session_key` (the run's
   session directory name), `run` and `session_id` as the record stores them;
   never a goal, label, prompt, path or handoff text. Hermes delivers it to the
-  Desktop windows connected to the process the tool runs in, and drops it
-  where none is. OMH opens no connection, starts no thread or timer, and
-  never retries or queues it. A call that wrote nothing (`status`, a `ready`
+  Desktop windows connected to the process the tool runs in. The call is
+  made only where Hermes' gateway server is already loaded
+  (`tui_gateway.server` in `sys.modules`: the Desktop backend and its
+  turn-isolation child). Elsewhere (`hermes chat`, cron, a messaging
+  gateway) Hermes' API would import that server to deliver, and the import
+  redirects stdout, installs exception hooks and starts the server's own
+  threads, so OMH does not call it there. OMH opens no connection, starts no
+  thread or timer, and never retries or queues it. Hermes writes the frame
+  to each window in turn and, off its event loop's thread, waits up to its
+  own write timeout for each: with that loop stalled the tool's answer is
+  late by that much, and OMH adds no thread to avoid it. A call that raises
+  after its write still sends. A call that wrote nothing (`status`, a `ready`
   with nothing to hand out, a reused define, a repeated cancel, a refusal
   before any write) sends nothing. A Hermes without the module is told
-  nothing, a raise inside Hermes' call is logged by class name at debug, and
-  the tool's answer is the same bytes either way. Only
+  nothing, a raise inside Hermes' call or while its module loads is logged
+  by class name at debug, and the tool's answer is the same bytes either
+  way. Only
   `src/plugin_bundle/omh/desktop_events.py` imports the API and only
   `tools/dag_tool.py` imports it, pinned by
   `NoNetworkClientInSource.test_desktop_dag_event_import_surface_and_owner`
@@ -359,7 +369,8 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
 - Desktop pane run events: after an `omh_dag` call that wrote a run's record,
   one in-process `broadcast_plugin_event("omh", "dag.changed", ...)` into
   Hermes' own plugin API, identifiers only (`session_key`, `run`,
-  `session_id`). Hermes delivers it to its attached Desktop windows; OMH
+  `session_id`). Hermes delivers it to its attached Desktop windows; the call
+  is made only where Hermes' gateway server is already loaded, and OMH
   opens no connection, and no thread, timer, retry or queue. A Hermes
   without the API is told nothing; the answer is the same bytes either way.
 - The OMH TUI's gateway child, `src/tui/attach/gateway_attach.py`: not core.
