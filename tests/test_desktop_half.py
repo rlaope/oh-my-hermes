@@ -2992,8 +2992,12 @@ host.openSession = id => {
   return globalThis.__omh.refuseOpen ? Promise.reject(new Error('Session open was superseded')) : Promise.resolve()
 }
 """
+# The host's shared query client, the door a plugin tells "these reads are stale" through from outside a component.
+PAGE_SDK_CLIENT = r"""
+export const queryClient = { invalidateQueries: filter => { globalThis.__omh.invalidated.push(filter.queryKey) } }
+"""
 PAGE_HOSTS = {
-    "full": PAGE_SDK_AREAS + PAGE_SDK_ROWS + PAGE_SDK_NAVIGATE,
+    "full": PAGE_SDK_AREAS + PAGE_SDK_ROWS + PAGE_SDK_NAVIGATE + PAGE_SDK_CLIENT,
     "no_rows": PAGE_SDK_AREAS + PAGE_SDK_NAVIGATE,
     "no_navigate": PAGE_SDK_AREAS + PAGE_SDK_ROWS,
 }
@@ -3056,17 +3060,18 @@ for (const pluginPath of pluginPaths) {
   const restCalls = []
   const external = []
   const answers = { runs: cases.runs }
+  const events = []
   mod.default.register({
     source: 'plugin:omh',
     rest: path => { restCalls.push(path); return Promise.resolve(path === '/runs' ? answers.runs : {}) },
     register: c => { contributions.push(c); return () => {} },
     registerMany: cs => { cs.forEach(c => contributions.push(c)); return () => {} },
     onDispose: fn => { disposers.push(fn) },
-    onEvent: () => () => {},
+    onEvent: (type, fn) => { events.push([type, fn]); return () => {} },
     socket: () => () => {},
     os: { openExternal: url => { external.push(url); return Promise.resolve(true) } }
   })
-  hosts[name] = { mod, contributions, disposers, restCalls, external, answers }
+  hosts[name] = { mod, contributions, disposers, restCalls, external, answers, events }
 }
 const byId = (host, id) => host.contributions.find(c => c.id === id)
 const report = {
@@ -3298,6 +3303,51 @@ poll.gatewayClosed = { reads: restCalls.length, timers: timers.map(timer => time
 globalThis.__omh.gateway = 'open'
 leaves.forEach(leave => leave())
 poll.left = { listening: windowListeners.length }
+
+// The push: `omh_dag`'s event, as the host hands it to the listener the plugin registered.
+const push = {}
+const dagEvents = host => host.events.filter(entry => entry[0] === 'plugin.omh.dag.changed')
+const fire = host => dagEvents(host).forEach(entry => entry[1]({ type: entry[0], session_id: '', payload: { session_key: 'k', run: 'feat', session_id: 's' } }))
+push.listeners = Object.fromEntries(Object.entries(hosts).map(([name, host]) => [name, dagEvents(host).length]))
+push.name = mod.DAG_CHANGED_EVENT
+push.before = [mod.pagePollInterval(true), mod.pagePollInterval(false)]
+restCalls.length = 0
+timers.length = 0
+cleared.length = 0
+globalThis.__omh.invalidated = []
+answers.runs = cases.runs
+// Nobody reads the list: the host's queries are told, and the feed reads nothing.
+fire(hosts.full)
+await flush()
+push.noReader = { reads: [...restCalls], invalidated: [...globalThis.__omh.invalidated], timers: timers.length }
+push.after = [mod.pagePollInterval(true), mod.pagePollInterval(false)]
+// A reader waiting on its timer: the timer is dropped and the list is read now.
+const leavePush = mod.subscribeRuns(() => {})
+await flush()
+push.waiting = { reads: restCalls.length, timers: timers.map(timer => timer.ms) }
+fire(hosts.full)
+// the read is asked for on the next microtask, not at the tick
+await Promise.resolve()
+push.fired = { reads: restCalls.length, cleared: cleared.length }
+// A second event while that read is out: one more read follows it, then the timer.
+fire(hosts.full)
+await Promise.resolve()
+push.inFlight = restCalls.length
+await flush()
+push.settled = { reads: restCalls.length, timers: timers.map(timer => timer.ms), cleared: cleared.length }
+// A hidden window reads nothing for an event; it reads when it is shown again.
+document.visibilityState = 'hidden'
+windowListeners.forEach(entry => entry[1]())
+fire(hosts.full)
+await flush()
+push.hidden = restCalls.length
+document.visibilityState = 'visible'
+leavePush()
+// A host whose SDK has no shared client: the event is taken without one.
+globalThis.__omh.invalidated = []
+try { fire(hosts.no_navigate); push.withoutClient = { invalidated: globalThis.__omh.invalidated.length, after: hosts.no_navigate.mod.pagePollInterval(true) } }
+catch (error) { push.withoutClient = String(error) }
+report.push = push
 globalThis.setTimeout = realSetTimeout
 globalThis.clearTimeout = realClearTimeout
 report.poll = poll
@@ -3740,6 +3790,24 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(poll["gatewayClosed"], {"reads": 2, "timers": [2000, 5000, 5000]})
         self.assertEqual(poll["left"], {"listening": 0})
         self.assertEqual(self._drive()["afterDispose"], ["reading…"])
+
+    def test_an_omh_dag_event_reads_everything_again_now_and_slows_the_page_s_timer(self) -> None:
+        """Mutation: wait for the next tick on an event, or drop one that lands while a read is out: the page shows
+        the run as it was before the write until the timer comes round."""
+        push = self._drive()["push"]
+        self.assertEqual(push["name"], "plugin.omh.dag.changed", "the wire name Hermes gives omh's `dag.changed`")
+        self.assertEqual(push["listeners"], {"full": 1, "no_rows": 1, "no_navigate": 1})
+        # before any event the page polls as the pane does; once one arrived its timer is the slow floor
+        self.assertEqual(push["before"], [2000, 5000])
+        self.assertEqual(push["after"], [15000, 15000])
+        # the pane's and the picked run's reads are the host's queries: told stale by key prefix, never by payload
+        self.assertEqual(push["noReader"], {"reads": [], "invalidated": [["omh", "hud"], ["omh", "run"]], "timers": 0})
+        self.assertEqual(push["waiting"], {"reads": 1, "timers": [15000]})
+        self.assertEqual(push["fired"], {"reads": 2, "cleared": 1}, "the list is read at the event, not at the tick")
+        self.assertEqual(push["inFlight"], 2, "an event during a read starts no second read beside it")
+        self.assertEqual(push["settled"], {"reads": 3, "timers": [15000, 15000], "cleared": 1})
+        self.assertEqual(push["hidden"], 3)
+        self.assertEqual(push["withoutClient"], {"invalidated": 0, "after": 15000})
 
     def test_the_pane_links_to_the_page_only_where_the_page_can_be_opened(self) -> None:
         report = self._drive()
