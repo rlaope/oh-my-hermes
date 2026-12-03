@@ -94,6 +94,9 @@ test("the pill sits on a band of the page's colour: no line of a long open log s
   await expect(tl(page).getByText("Paragraph 40:")).toBeVisible();
   const act = tl(page).getByTestId("activity").last();
   await act.getByTestId("activity-toggle").click();
+  // Activity folds consecutive commands into groups. Open their raw rows so the long-log overlap scene still
+  // places a real command row behind the jump control rather than testing the short grouped view.
+  await act.getByTestId("activity-raw-toggle").click();
   await expect(act.getByTestId("activity-step")).toHaveCount(30);
   // scroll up until the open log's rows sit where the pill shows (just above the view's bottom edge)
   await tl(page).evaluate((el) => {
