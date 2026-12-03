@@ -1675,17 +1675,29 @@ def _trails_off(folded: str) -> bool:
     if re.search(r"[가-힣]", folded):
         return False  # a Korean message is read whole instead (`_korean_clauses`)
     cuts = sorted([*_CLAUSE_BREAK.finditer(folded), *_LIST_COLON.finditer(folded)], key=lambda cut: cut.start())
-    for cut in cuts:
-        head = folded[: cut.start()]
-        if not _reads_as_an_english_request(head):
-            continue
-        trailing = [clause for clause in _CLAUSE_BREAK.split(folded[cut.end() :]) if clause]
-        if ":" in cut.group() or _EN_LIST_HEAD.search(head):
-            # the rest of a colon list: items that open on a verb of work, with no hedge or hold in them
-            while trailing and _is_a_work_item(trailing[0]):
-                trailing = trailing[1:]
-        return not _remarks_keep_the_request(trailing)
-    return False
+    # A head that reads as a request still reads as one with more clauses after it: every cue regex here has no end
+    # anchor, and a cut starts on a space or a punctuation mark, so a word boundary at the head's end stays one. So
+    # text that does not read as a request has no head that does, and the shortest head that does is found by
+    # bisecting the cuts. Read head by head, an unfenced 40,000-character log took seconds (one regex pass per cut).
+    if not cuts or not _reads_as_an_english_request(folded):
+        return False
+    low, high = 0, len(cuts)
+    while low < high:
+        middle = (low + high) // 2
+        if _reads_as_an_english_request(folded[: cuts[middle].start()]):
+            high = middle
+        else:
+            low = middle + 1
+    if low == len(cuts):
+        return False
+    cut = cuts[low]
+    head = folded[: cut.start()]
+    trailing = [clause for clause in _CLAUSE_BREAK.split(folded[cut.end() :]) if clause]
+    if ":" in cut.group() or _EN_LIST_HEAD.search(head):
+        # the rest of a colon list: items that open on a verb of work, with no hedge or hold in them
+        while trailing and _is_a_work_item(trailing[0]):
+            trailing = trailing[1:]
+    return not _remarks_keep_the_request(trailing)
 
 
 def _is_a_work_item(item: str) -> bool:

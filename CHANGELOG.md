@@ -329,6 +329,18 @@ All notable changes will be documented here.
   `apps/omher/src/chat/cards/SplitTask.tsx`, `apps/omher/src/chat/cards/ThreadNotes.tsx`,
   `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/e2e/mock-bridge.mjs`)
 
+- **A long log pasted without a fence no longer holds the gateway for seconds while OMH reads it for a trailing
+  remark.** `dag_ulw_cues._trails_off` looks for the shortest run of clauses that reads as an English request, then
+  reads what follows it. It tried every clause break in turn and ran the request regexes over the text up to each
+  one, so the work grew with the square of the number of breaks: about 2.7 s for a 40,000-character log, in the
+  `pre_llm_call` hook that holds the GIL. A head that reads as a request still reads as one with more clauses after
+  it (no cue regex there is anchored at the end), so text that is no request is now read once, and the shortest head
+  is found by bisecting the breaks. Measured over 7,825 inputs (the routing corpus, one profile's real user messages,
+  long synthetic logs, and each short message cut at its first breaks): every answer equal to the clause-by-clause
+  reading, and none where a head reads as a request but the whole does not; the three 40,000-character logs that
+  read as requests went from 2,727 / 2,713 / 2,706 ms to 6.5 ms each, all inputs together from 8,313 ms to 106 ms.
+  (`src/plugin_bundle/omh/dag_ulw_cues.py`, `tests/test_trails_off_long_log.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
