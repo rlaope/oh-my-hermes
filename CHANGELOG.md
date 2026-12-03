@@ -239,6 +239,19 @@ All notable changes will be documented here.
   while parking 482 / 502 ms to 76 / 77 ms; parking all 19 takes 1,529 / 1,539 ms to 1,589 / 1,599 ms (about 4%
   longer); memory after parking unchanged (10.6 MB buffers, 11 MB snapshots). (`apps/omher/src/sessions/term/engine.ts`)
 
+- **omher: a Hermes colour set, after the Hermes Agent desktop app.** Settings › Appearance › Colour has a seventh
+  set. The other six change the accent only; Hermes also changes the surfaces, the text, the lines and the corners:
+  a navy stage and sidebar with the brand blue `#0000f2` in dark, neutral grays with the blue as the ink of links in
+  light, and titles in Oswald (bundled, 72 kB; titles only, so Korean, Japanese and Chinese text keeps omher's own
+  fonts). The line under "Colour" says so while the set is picked. omher's own terminal theme follows the set (the
+  stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog, an
+  import and an edit are drawn as they are. The values are the redesign's own tokens (NousResearch/hermes-agent,
+  MIT), its translucent veils flattened to the colour each lands on; its launch artwork is not carried over. Every
+  contrast the base tokens promise is held again on the new surfaces (4.5:1 for text, the faintest gray and the 16
+  terminal colours), checked from `tokens.css` itself. Looked at in Chromium on macOS (the chat, Settings and a
+  terminal, dark and light); the Windows and Linux webviews were not. (`apps/omher/src/theme/tokens.css`,
+  `apps/omher/src/theme/hermes.css`, `apps/omher/src/sessions/term/themes.ts`, `apps/omher/THIRD_PARTY_NOTICES.md`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
