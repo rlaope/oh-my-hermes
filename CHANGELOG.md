@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: contributors now have a documented way in.** CONTRIBUTING.md gains a "Working on the omher desktop app"
+  section: what lives in `apps/omher/src`, `src-tauri/src` and `bridge`, the shortest run without Hermes (mock bridge
+  plus `pnpm dev`), `pnpm tauri dev` for the real app, and the gates an omher PR must pass. The bug and feature issue
+  forms ask for a required Component, the pull request template lists the omher desktop app as an affected surface,
+  and `apps/omher/package.json` and `src-tauri/Cargo.toml` now declare `license = MIT`. (`CONTRIBUTING.md`,
+  `.github/ISSUE_TEMPLATE/`, `tests/test_contributing_omher.py`)
 - **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
   Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
   of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it
