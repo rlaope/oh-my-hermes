@@ -896,3 +896,54 @@ describe("the hold's drain stops once the terminal may no longer be typed into (
     expect(g.w).toEqual(["\r", "abc"]);
   });
 });
+
+
+describe("delivery without Enter (the Diff tab's review comments)", () => {
+  it("pastes once into a ready terminal and never presses Enter: the held keys go back, the outcome is placed", async () => {
+    const x = world();
+    x.d.allow("dc", "s1", "Review comments on main (1):\n- `a.ts:1` > x\n  fix", CLAUDE, { enter: false });
+    await x.c.run(ECHO_WAIT_MS * 2);
+    expect(x.w).toEqual(["paste:Review comments on main (1):\n- `a.ts:1` > x\n  fix", "release:text"]);
+    expect(x.w).not.toContain("enter");
+    expect(x.last("dc")).toEqual({ phase: "placed" });
+    expect(x.d.busy()).toEqual({ jobs: 0, active: [], taking: [] });
+  });
+
+  it("runs the same ready check and fresh look first: a draft, a dialog or another conversation types nothing", async () => {
+    const draft = world({}, { box: { found: true, empty: false } });
+    draft.d.allow("dc", "s1", "x", CLAUDE, { enter: false });
+    await draft.c.run(LOOK_MS);
+    expect(draft.w).toEqual([]);
+    expect(draft.last("dc")).toEqual({ phase: "waiting", hold: "draft" });
+    const dialog = world({}, { dialog: true });
+    dialog.d.allow("dc", "s1", "x", CLAUDE, { enter: false });
+    await dialog.c.run(LOOK_MS);
+    expect(dialog.w).toEqual([]);
+    expect(dialog.last("dc")).toEqual({ phase: "waiting", hold: "dialog" });
+    const other = world();
+    other.st.front = { conv: "c-2" };
+    other.d.allow("dc", "s1", "x", CLAUDE, { enter: false });
+    await other.c.run(LOOK_MS);
+    expect(other.w).toEqual([]);
+    expect(other.last("dc")).toEqual({ phase: "done", outcome: "refused", why: "changed" });
+  });
+
+  it("never writes \\r through the key hold: it ends with the held keys' safe part only, an Enter held is cut", async () => {
+    const c = clock();
+    const w: string[] = [];
+    const h = createKeyHold(async (d) => void w.push(d), c.later, c.cancel);
+    h.take("ok");
+    h.take("\r");
+    h.take("more");
+    expect(await h.end("text")).toEqual({ ok: true, dropped: true });
+    expect(w).toEqual(["ok"]);
+    expect(w.join("")).not.toContain("\r");
+  });
+
+  it("a bot's request still gets its Enter: only the Diff tab's delivery leaves it out", async () => {
+    const x = world();
+    x.d.allow("a", "s1", "run it", CLAUDE);
+    await x.c.run(0);
+    expect(x.w).toEqual(["paste:run it", "enter"]);
+  });
+});

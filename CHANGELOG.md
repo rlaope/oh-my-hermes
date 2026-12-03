@@ -127,6 +127,16 @@ All notable changes will be documented here.
   vendor's own pricing page. All stay in no shipped chain, with no contract and no calibration; Ergo keeps the
   generic block. (#3343) (`src/coding/model_routing.py`, `src/plugin_bundle/omh/hermes_delegation.py`, `MODEL_OPTI.md`)
 
+- **omher: comment on lines in the Diff tab and hand them to an agent.** Hover a diff line and press `+` (or focus
+  it and press `c`) to write a comment under it; several comments across files collect in a bar above the diff
+  (`N comments` · `Send to…` · `Clear`). Send to the bot puts one `Review comments on <branch> (n):` text, each
+  comment with its `path:line` (`(old)` for a removed line) and the line quoted, into its composer as a draft: you
+  press Enter. Send to a terminal row in that worktree with a coding agent in front pastes the text into the agent's
+  input once, after the same ready checks a bot's allowed prompt gets, and never presses Enter; a terminal that is
+  not ready says why and keeps the comments. Comments live only in the page and go when sent, cleared or the diff
+  changes; every name is escaped and the text stays under 8,192 characters (BOUNDARY rule 79).
+  (`apps/omher/src/elsewhere/`, `apps/omher/src/sessions/termDeliver.ts`, `docs/OMHER-BOUNDARY.md`)
+
 - **omher: running sessions show in omher's violet, not yellow.** The thin lane on a running terminal row, its
   spinner, the running dots, a working thread's spinner and the folder's changed-file count now take the brand
   violet (the wordmark lavender `--w1` on dark, the logo violet `--l1` on light, 4.5:1 on the light sidebar) instead
