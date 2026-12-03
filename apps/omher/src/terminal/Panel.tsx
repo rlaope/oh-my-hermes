@@ -256,7 +256,9 @@ export function TerminalPanel() {
     window.addEventListener("resize", on);
     return () => window.removeEventListener("resize", on);
   }, []);
-  useEffect(() => relookTerms(mode), [mode]);
+  // the colour set too: omher's own terminal theme follows it (themes.ts termThemeAsDrawn)
+  const palette = s.ui.look.palette;
+  useEffect(() => relookTerms(mode), [mode, palette]);
 
   // a closed pane's shell is stopped (the tab list is the truth; the terminal goes with its pane or its tab)
   const known = useRef(new Set<number>());

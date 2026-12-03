@@ -358,6 +358,22 @@ All notable changes will be documented here.
   read as requests went from 2,727 / 2,713 / 2,706 ms to 6.5 ms each, all inputs together from 8,313 ms to 106 ms.
   (`src/plugin_bundle/omh/dag_ulw_cues.py`, `tests/test_trails_off_long_log.py`)
 
+- **omher: a Hermes colour set, after the Hermes Agent desktop app.** Settings › Appearance › Colour has a seventh
+  set. The other six change the accent only; Hermes also changes the surfaces, the text, the lines and the corners:
+  a navy stage and sidebar with the brand blue `#0000f2` in dark, neutral grays with the blue as the ink of links in
+  light, and titles in Oswald (bundled, 72 kB; titles only, so Korean, Japanese and Chinese text keeps omher's own
+  fonts). The top of the sidebar reads "Oh-My-Hermes" in that face. The set stops there: it draws no gradient, glow
+  or shadow beyond the app's own, labels stay in omher's text face, the composer is omher's own card, and nothing
+  animates because the set is picked. The line
+  under "Colour" says what the set changes while it is picked. omher's own terminal theme follows the set (the
+  stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog and
+  an import are drawn as they are, and colours edited by hand stay as edited on top of the pair. The values are the redesign's own tokens (NousResearch/hermes-agent,
+  MIT), its translucent veils flattened to the colour each lands on; its launch artwork is not carried over. Every
+  contrast the base tokens promise is held again on the new surfaces (4.5:1 for text, the faintest gray and the 16
+  terminal colours), checked from `tokens.css` itself. Looked at in Chromium on macOS (the chat, Settings and a
+  terminal, dark and light); the Windows and Linux webviews were not. (`apps/omher/src/theme/tokens.css`,
+  `apps/omher/src/theme/hermes.css`, `apps/omher/src/sessions/term/themes.ts`, `apps/omher/THIRD_PARTY_NOTICES.md`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
