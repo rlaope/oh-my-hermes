@@ -2465,7 +2465,11 @@ start off until the View menu turns them on. There the pane is text on the
 panel's own surface, with sentence-case labels in the app's face, no filled
 card, pill or emoji tile, and three inks (the app's text, its brand for what
 runs now, its error ink for what failed). A chat row's chip leads with the
-failed count when the run has failed nodes. The sections: USAGE (the focused chat's
+failed count when the run has failed nodes. Each shell keeps its own View
+choices. In both shells a model's name is led by the mark of the company
+behind it where one is known (Lobe Icons' static SVG paths, MIT License,
+https://github.com/lobehub/lobe-icons), drawn in the text's colour. The
+sections: USAGE (the focused chat's
 figures: what Hermes recorded for the chat, or the gateway's live
 `session.stats` counters where they count more, or the status bar's stream
 where neither has any), CATCHES (what OMH caught earlier in the session), PLAN

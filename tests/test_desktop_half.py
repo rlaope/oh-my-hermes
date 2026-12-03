@@ -321,6 +321,19 @@ for (const [name, scenario] of Object.entries(scenarios)) {
 const formatterCases = JSON.parse(readFileSync(formatterCasesPath, 'utf8'))
 const formatters = {}
 const local = {
+  // A model's mark as it is drawn: the element, which mark, its name for assistive tech and how many paths it has.
+  markOf: (model, provider) => {
+    const drawn = mod.ModelMark({ model, provider })
+    if (!drawn) return null
+    const paths = [].concat(drawn.props.children)
+    return { type: drawn.type, mark: drawn.props['data-mark'], label: drawn.props['aria-label'], role: drawn.props.role,
+      fill: drawn.props.fill, paths: paths.length, d: paths.map(path => path.props.d) }
+  },
+  // A formatter called as the redesigned shell reads: the root carries that shell's mark for the length of the call.
+  underRedesign: (name, ...args) => {
+    document.documentElement = { getAttribute: key => (key === 'data-shell' ? 'portal' : null) }
+    try { return mod[name](...args) } finally { delete document.documentElement }
+  },
   // The events of one window, in order, folded into a fresh clock: which of them ended a wait, and the waits kept.
   ttftWaits: events => {
     const clock = mod.newTurnClock()
@@ -1071,6 +1084,29 @@ IMPLIED_EDGES_GRAPH = {
 
 # The TUI examples from the widget's own grammar, one call each; the report
 # carries the answers in this order.
+# omher's cases (`apps/omher/src/ui/modelIcon.test.ts`), plus the route texts the pane's rows carry.
+MODEL_MARK_CASES = [
+    ("Opus 5.5", "claude-proxy", "claude"),
+    ("claude-sonnet-5-5", "", "claude"),
+    ("anthropic/claude-opus-5-5", "og", "claude"),
+    ("gpt-6.1-sol", "openai", "openai"),
+    ("x-ai/grok-4.7", "openrouter", "grok"),
+    ("z-ai/glm-5.3-ultrafast", "og", "zhipu"),
+    ("deepseek/deepseek-v4.1-flash-ultrafast", "og", "deepseek"),
+    ("moonshotai/kimi-k3-ultrafast", "og", "kimi"),
+    ("gemini-3-pro", "", "gemini"),
+    ("qwen3-coder", "", "qwen"),
+    ("llama-4-maverick", "ollama", "meta"),
+    ("mistral-large", "", "mistral"),
+    ("category:unspecified-high(claude-sonnet-5-5:high)", "", "claude"),
+    ("(claude/maestro opus)", "", "claude"),
+    ("some-local-model", "ollama", "ollama"),
+    ("mystery-7b", "openrouter OpenRouter", "openrouter"),
+    ("mystery-7b", "og", ""),
+    ("mock-model", "", ""),
+    ("", "", ""),
+]
+
 FORMATTER_CASES = {
     "pollInterval": [[True], [False]],
     "hudPath": [[None, ""], ["s 1"], [None, None], ["s", "r 1"], ["s", "", "1,4"]],
@@ -1113,6 +1149,15 @@ FORMATTER_CASES = {
     "dagViewOptions": [[None], [{"fold": "closed", "figures": False, "implied": True}], [{"fold": "sideways", "compact": "yes"}],
                        [None, True], [{"figures": True, "stats": True, "compact": False}, True]],
     "sectionOrder": [[False], [True]],
+    "modelMarkId": [[model, provider] for model, provider, _mark in MODEL_MARK_CASES],
+    "markOf": [["claude-sonnet-5-5", ""], ["category:quick(gpt-6.1-sol:low)", ""], ["mock-model", ""], ["", ""]],
+    "underRedesign": [["redesignedShell"], ["subagentSummary", {"active": True, "subagents": {"rows": [RUNNING_ROW, {**RUNNING_ROW, "task_id": "other"}], "hidden_rows": 0}}],
+                      ["delegationView", {"delegation_graph": SETTLED_GRAPH}]],
+    "redesignedShell": [[]],
+    "subagentSummary": [[{"active": True, "subagents": {"rows": [RUNNING_ROW, {**RUNNING_ROW, "task_id": "other"}], "hidden_rows": 0}}]],
+    "dagViewStore": [[False], [True]],
+    "runChipLabel": [[{"title": "CSV export", "word": "running", "counts": {"done": 2, "total": 8, "failed": 2}}],
+                     [{"title": "Billing", "word": "running", "counts": {"done": 1, "total": 4, "failed": 0}}]],
     "startsOpen": [["usage", False], ["usage", True], ["dag", True], ["plan", True]],
     "joinParts": [[["a", "", "b"], False], [["a", "", "b"], True], [[], True]],
     "runChipParts": [[{"done": 2, "total": 8, "failed": 2}], [{"done": 1, "total": 4, "failed": 0}]],
@@ -1662,6 +1707,24 @@ class DesktopPluginFileTests(unittest.TestCase):
             with self.subTest(selector=selector):
                 # the gate reaches only the plugin's own classes, never the app's
                 self.assertTrue(re.search(r"\.omh-(pane|bar|agent)", selector), selector)
+                # Mutation: write a gated rule as `gate .a,.a[x]{...}`: the member after the comma has no gate, so
+                # it restyles the classic shell with roles that shell does not define.
+                for member in self._members(selector):
+                    self.assertTrue(member.startswith(gate), f"ungated member {member!r} of {selector!r}")
+
+    @staticmethod
+    def _members(selector: str) -> list[str]:
+        """A selector list's members: split at the commas outside any parentheses."""
+        members, depth, start = [], 0, 0
+        for at, char in enumerate(selector):
+            depth += (char == "(") - (char == ")")
+            if char == "," and depth == 0:
+                members.append(selector[start:at].strip())
+                start = at + 1
+        return [*members, selector[start:].strip()]
+
+    def test_a_selector_list_is_split_at_its_top_level_commas_only(self) -> None:
+        self.assertEqual(self._members("g :is(.a,.b) .c,.d[x=y]"), ["g :is(.a,.b) .c", ".d[x=y]"])
 
     def test_in_the_redesigned_shell_the_pane_takes_that_shell_s_fonts_edges_and_radii(self) -> None:
         gate = ":root[data-shell='portal']"
@@ -2098,7 +2161,8 @@ class DesktopPluginNodeTests(unittest.TestCase):
         # every English string that names a session is reworded: the layer cannot fall behind the table. The layer
         # also holds that shell's section names (sentence case, as its own pages write theirs).
         named = {key for key, text in self._drive()["englishTable"].items() if isinstance(text, str) and "session" in text.lower()}
-        self.assertLessEqual(named, set(report["redesign"]["english"]))
+        own = {"sectionUsage", "sectionCatches", "sectionPlan", "sectionAgents", "planNoteWaiting", "pgSummary"}
+        self.assertEqual(set(report["redesign"]["english"]), named | own)
 
     def test_real_reader_payload_keeps_historical_runs_idle_but_fresh_runs_active(self) -> None:
         renders = self._drive()["renders"]
@@ -2647,6 +2711,69 @@ class DesktopPluginNodeTests(unittest.TestCase):
         # under node there is no document, so the module reads the classic shell
         self.assertIn("root.getAttribute('data-shell') === 'portal'", PLUGIN_JS.read_text(encoding="utf-8"))
 
+    def test_the_shell_is_read_off_the_root_and_changes_the_words_of_a_line(self) -> None:
+        """Mutation: read the shell once at import, or keep the glyph tally there: the redesigned pane says `● 1`."""
+        formatters = self._drive()["formatters"]
+        shell, subagents, view = formatters["underRedesign"]
+        self.assertTrue(shell)
+        self.assertEqual(formatters["redesignedShell"], [False], "no root mark, no redesigned shell")
+        classic = formatters["subagentSummary"][0]
+        self.assertIn(" · ", classic)
+        self.assertIn("●", classic)
+        self.assertNotIn("·", subagents)
+        self.assertNotIn("●", subagents)
+        self.assertIn(", 2 running", subagents)
+        # the run's line: its name, a colon, the counts in words; the classic line keeps the TUI's marks
+        plain = formatters["delegationView"][2]["summary"]
+        self.assertNotEqual(view["summary"], plain)
+        self.assertNotIn("·", view["summary"])
+        self.assertTrue(view["summary"].startswith(plain.split(" · ")[0]))
+
+    def test_each_shell_keeps_its_own_view_choices(self) -> None:
+        """Mutation: one store for both: a switch flipped in one shell writes that shell's defaults for the rest, and
+        the other shell reads them as chosen."""
+        self.assertEqual(self._drive()["formatters"]["dagViewStore"], ["omh-pane-dag-view", "omh-pane-dag-view-portal"])
+
+    def test_the_chip_s_name_says_the_failed_count_in_words(self) -> None:
+        failed, clean = self._drive()["formatters"]["runChipLabel"]
+        self.assertEqual(failed, "DAG CSV export · running: open in the DAG page, 2 failed, 2/8")
+        self.assertEqual(clean, "DAG Billing · running: open in the DAG page, 1/4")
+
+    def test_a_model_gets_the_mark_of_the_company_behind_it(self) -> None:
+        """Mutation: match the provider before the model: a Claude model served through OpenRouter shows the
+        router's mark. Or draw a dot for an unknown model: every unknown row gains a mark that says nothing."""
+        got = self._drive()["formatters"]["modelMarkId"]
+        for (model, provider, want), mark in zip(MODEL_MARK_CASES, got, strict=True):
+            with self.subTest(model=model, provider=provider):
+                self.assertEqual(mark, want)
+        claude, routed, unknown, empty = self._drive()["formatters"]["markOf"]
+        self.assertEqual((claude["type"], claude["mark"], claude["label"], claude["role"], claude["fill"]),
+                         ("svg", "claude", "Claude", "img", "currentColor"))
+        self.assertEqual((routed["mark"], routed["label"]), ("openai", "OpenAI"), "a route's text names its model")
+        self.assertEqual((unknown, empty), (None, None))
+
+    def test_the_marks_are_omher_s_paths_whole_and_carry_no_colour_of_their_own(self) -> None:
+        """Mutation: retype or trim a path: the mark is a shape nobody knows. Both tables come from the same Lobe
+        Icons files, and this holds the plugin's copy to omher's, path by path."""
+        omher = (Path(__file__).resolve().parents[1] / "apps" / "omher" / "src" / "ui" / "modelMarks.ts").read_text(encoding="utf-8")
+        entries = re.findall(r'^  "([a-z0-9-]+)": \{\n    "title": "([^"]+)",\n    "viewBox": "0 0 24 24",\n    "body": "(.*)"\n  \}',
+                             omher, flags=re.M)
+        self.assertEqual(len(entries), 12)
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        table = source[source.index("export const MODEL_MARKS = {"):source.index("const MODEL_MARK_RULES")]
+        for name, title, body in entries:
+            with self.subTest(mark=name):
+                paths = re.findall(r'<path[^>]*\sd=\\"([^"\\]+)\\"', body)
+                self.assertTrue(paths)
+                block = re.search(rf"^  {name}: \{{ title: '{re.escape(title)}', d: \[\n(.*?)\n  \] \}}", table, flags=re.M | re.S)
+                self.assertIsNotNone(block, name)
+                self.assertEqual(re.findall(r"^    '([^']+)',?$", block.group(1), flags=re.M), paths)
+        self.assertNotRegex(table, r"#[0-9a-fA-F]{3,8}\b|gradient|fill")
+        # every mark a rule can name is in the table
+        rules = source[source.index("const MODEL_MARK_RULES"):source.index("export function modelMarkId")]
+        self.assertLessEqual(set(re.findall(r", '([a-z]+)'\]", rules)), {name for name, _title, _body in entries})
+        self.assertIn(".omh-pane-mark{display:inline-block;flex:none;width:12px;height:12px;", source)
+
     def test_a_line_s_parts_are_joined_by_a_comma_in_the_redesigned_shell(self) -> None:
         dotted, comma, empty = self._drive()["formatters"]["joinParts"]
         self.assertEqual((dotted, comma, empty), ("a · b", "a, b", ""))
@@ -2668,10 +2795,10 @@ class DesktopPluginNodeTests(unittest.TestCase):
             ".omh-pane-brand{display:none}",
             ".omh-pane-catch-icon{display:none}",
             ".omh-pane-notice{padding:0;border-radius:0;background:none}",
-            ".omh-agent[data-lane] .omh-agent-id{display:none}",
+            ".omh-agent .omh-agent-key{display:none}",
             ".omh-pane-dv-card .omh-pane-dv-stack{display:none}",
             ".omh-pane-dv-fact-l{font-size:11.5px;text-transform:none;letter-spacing:0;color:var(--portal-text-tertiary)}",
-            ":is(.omh-pane,.omh-bar) .omh-pane-mono{font-family:inherit;font-variant-numeric:tabular-nums}",
+            ":is(.omh-pane,.omh-bar,.omh-pane-tip) .omh-pane-mono{font-family:inherit;font-variant-numeric:tabular-nums}",
         ):
             with self.subTest(rule=rule):
                 self.assertIn(gate + rule, css)
