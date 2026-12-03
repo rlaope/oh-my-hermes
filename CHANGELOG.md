@@ -171,6 +171,16 @@ All notable changes will be documented here.
   Codex row reads the title the CLI wrote in its own files each time its turn settles. A name the person gave stays
   first. (`apps/omher/src/sessions/titles.ts`, `apps/omher/src/sessions/sessions.ts`,
   `apps/omher/e2e/term-auto-title.spec.ts`)
+- **omher: the activity log says what the bot did, and a turn with failed steps no longer folds as done.** Runs of one
+  tool fold into one row ("Checking the environment — 3 commands", "Read 3 files") with the raw commands one click or
+  "Show N raw commands" away; a terminal command's leading `# comment` is its title, sent by the bridge as `label` with
+  the browser label's masking, and the live header and sidebar row use it ("Running a command · #3" without one). The
+  finished line reads "2 of 3 steps failed" with an amber "!", a failed row shows its reason's first line and a soft
+  "carried on" / "ended without recovering" note instead of the error chip, the skill chip is a quiet outlined tag kept
+  after the turn, one verb table serves both lines, and step times use Hermes' own duration so a parallel batch keeps
+  its own times. (`apps/omher/src/chat/activity/Activity.slot.tsx`, `apps/omher/src/chat/activity/groups.ts`,
+  `apps/omher/src/chat/activity/verbs.ts`, `apps/omher/src/chat/activity/activity.css`, `apps/omher/src/state/store.ts`,
+  `apps/omher/bridge/omher_bridge.py`, `apps/omher/e2e/activity-groups.spec.ts`)
 
 - **TUI: the model can show a read-only panel.** A new `omh_ui` tool takes an A2UI Basic Catalog v1.0 tree
   (`Card`, `Column`, `Row`, `List`, `Divider`, `Text`) and the OMH terminal draws it under the call row, so a

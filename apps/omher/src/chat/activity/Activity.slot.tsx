@@ -1,7 +1,8 @@
 // The one activity line per turn (design rule 6). Tool/skill calls never get their own timeline rows:
 // while the turn runs, this line's text slides up in place; when it ends it collapses to
-// "Worked for 2m 41s · 6 steps" and a click opens one detail row per step.
-import { useState, type KeyboardEvent } from "react";
+// "Worked for 2m 41s · 6 steps" ("· 2 of 6 steps failed" when some failed) and a click opens the steps: runs of one
+// tool as one row each (groups.ts), a failed step with its reason's first line and whether the turn carried on.
+import { useState, type KeyboardEvent, type ReactNode } from "react";
 import type { SlotProps } from "../../features";
 import { activityText, askOpen, ERRORS_KEPT, getStore, liveLabel, subagentEnded, THINKING, useStore, WORKING, type Step, type Turn } from "../../state/store";
 import { ChevronRight, Spinner } from "../../ui";
@@ -14,6 +15,8 @@ import { COMPUTER_TOOL, computerLine } from "./computerSteps";
 import { browserLine, isBrowserSentence } from "./browserSteps";
 import { Lightbox } from "../parts/Media";
 import { ERROR_OPEN_CAP, ERROR_SHOWN, StepText } from "./StepText";
+import { stepVerb } from "./verbs";
+import { failedSteps, groupSteps, groupTitle, hiddenRaw, recovery, whyLine } from "./groups";
 import "./activity.css";
 
 /** A fan-out still counts as running this long after its last event, though its turn ended (background). */
@@ -21,32 +24,16 @@ const FANOUT_QUIET_MS = 10 * 60_000;
 
 export const slot = "activity";
 
-/** Plain verbs for the detail rows. Unknown tools read as their own name, with underscores spaced. A computer_use step
- *  reads as one sentence of its action and app (computerSteps.ts), never what the bot typed; a browser step as its
- *  label or action (browserSteps.ts), and `browser_cdp` as this verb and its method, never its params. */
-const VERBS: Record<string, Key> = {
-  terminal: "act.ran",
-  read_file: "act.read",
-  search_files: "act.searched",
-  web_search: "act.searchedWeb",
-  web_extract: "act.read",
-  write_file: "act.edited",
-  patch: "act.edited",
-  delegate_task: "act.asked",
-  skill_view: "act.usedSkill",
-  skill_use: "act.usedSkill",
-  browser_navigate: "act.opened",
-  browser_cdp: "act.br.cdp",
-  message_agent: "act.messaged",
-};
-const stepVerb = (name: string) => (VERBS[name] ? tr(VERBS[name]) : name.replace(/_/g, " "));
+/** A computer_use step reads as one sentence of its action and app (computerSteps.ts), never what the bot typed; a
+ *  browser step as its label or action (browserSteps.ts), and `browser_cdp` as its verb and its method, never its
+ *  params. Every other tool's verb comes from verbs.ts, the one table the running line uses too. */
 const DAG_STATUS: Record<string, Key> = { failed: "act.dag.failed", working: "act.dag.working", stopped: "act.dag.stopped", returned: "act.dag.returned" };
 /** Code-like details (commands, paths, URLs) render in mono; prose (a subagent's goal) stays text. */
 const isCode = (name: string) => !["delegate_task", "web_search"].includes(name);
 
-/** Step duration: "0.4s" under a second, else "38s" / "2m 41s". */
+/** Step duration in the current language: "0.4s" / "0.4초" under a second (never "0.0"), else "38s" / "2m 41s". */
 function stepTime(ms: number): string {
-  return ms < 1000 ? `${(Math.max(0, ms) / 1000).toFixed(1)}s` : elapsed(ms);
+  return ms < 1000 ? tr("unit.s", { n: Math.max(0.1, ms / 1000).toFixed(1) }) : elapsed(ms);
 }
 
 interface Label {
@@ -164,20 +151,26 @@ function StepShot({ url, line }: { url?: string; line: string }) {
 
 /** One step row. `io` (a read-only session view, `src/harness/AgentChat`): the call's full input and result, shown
  *  under the row when it is opened, the way a file edit opens to its diff. `shot`: the step's screenshot (rule 53).
- *  A failed step has a red edge and an "error" chip, and when its end said why (rule 57) it opens to that text: its
- *  first ERROR_SHOWN lines, "+N lines" for the rest. Each opened block copies, renders colour codes, and shows Raw. */
+ *  A terminal step with a `# comment` label reads as that label, and opens to its command (`raw` shows it at once).
+ *  A failed step has a red edge and, under it, the first line of why it failed ("no output" without a reason) and
+ *  `recover`'s soft note; when its end said why (rule 57) it opens to that text: its first ERROR_SHOWN lines, "+N
+ *  lines" for the rest. Each opened block copies, renders colour codes, and shows Raw. */
 export function StepRow({
   step,
   live,
   now,
   io,
   shot,
+  recover,
+  raw,
 }: {
   step: Step;
   live: boolean;
   now: number;
   io?: { input: string; result: string };
   shot?: string;
+  recover?: "carried" | "unrecovered" | null;
+  raw?: boolean;
 }) {
   // a file edit that carries its change opens to it (closed by default: a long change never moves the chat)
   const [diffOpen, setDiffOpen] = useState(false);
@@ -190,14 +183,18 @@ export function StepRow({
   const error = failed && step.error ? step.error : null;
   // its text was dropped for newer failures (ERRORS_KEPT): it still opens, to say so
   const dropped = failed && !error && !!step.errorDropped;
-  const opens = !!diff || !!io || !!error || dropped;
+  // a labelled command: the label is the title, the command itself is what the row opens to
+  const labelled = !!step.label && step.name === "terminal";
+  const command = labelled && step.detail ? step.detail : null;
+  const why = failed && !dropped ? (error ? whyLine(error) : "") || tr("act.noOutput") : null;
+  const opens = !!diff || !!io || !!error || dropped || (!!command && !raw);
   const cu =
     step.name === COMPUTER_TOOL
       ? computerLine(step.action, step.detail, false)
       : isBrowserSentence(step.name)
         ? browserLine(step.name, step.action, step.detail, false)
         : null;
-  const pic = <StepShot url={shot} line={cu ?? (step.detail ? `${stepVerb(step.name)} ${step.detail}` : stepVerb(step.name))} />;
+  const pic = <StepShot url={shot} line={cu ?? (labelled ? step.label! : step.detail ? `${stepVerb(step.name)} ${step.detail}` : stepVerb(step.name))} />;
   const row = (
     <div
       className={`act-step${failed ? " fail" : ""}${stopped ? " stopped" : ""}${opens ? " has-diff" : ""}${diffOpen ? " open" : ""}`}
@@ -220,10 +217,13 @@ export function StepRow({
         : {})}
     >
       {stopped && <span className="act-ic interrupted" aria-hidden>■</span>}
-      <span className="k">{stopped ? tr("act.stoppedVerb") : (cu ?? stepVerb(step.name))}</span>
+      {running && live && !stopped && <span className="act-pulse" data-testid="activity-step-now" aria-hidden />}
+      <span className="k">{stopped ? tr("act.stoppedVerb") : labelled ? step.label : (cu ?? stepVerb(step.name))}</span>
       {cu !== null
         ? stopped && <span className="v prose">{cu}</span>
-        : step.detail &&
+        : labelled
+          ? stopped && <span className="v prose">{step.label}</span>
+          : step.detail &&
         (isCode(step.name) ? (
           <code className="v" title={step.detail}>
             {step.detail}
@@ -234,13 +234,8 @@ export function StepRow({
           </span>
         ))}
       {!opens && pic}
-      {failed && (
-        <span className="act-err-chip" data-testid="activity-step-error-chip">
-          {tr("act.errorChip")}
-        </span>
-      )}
       <span className="s" data-testid="activity-step-time">
-        {step.untimed ? "" : running && live ? "…" : stopped ? stoppedTime(step, ms) : failed ? tr("act.stepFailed", { t: stepTime(ms) }) : stepTime(ms)}
+        {step.untimed ? "" : running && live ? "…" : stopped ? stoppedTime(step, ms) : stepTime(ms)}
       </span>
       {opens && (
         <span className="act-chev" aria-hidden>
@@ -249,10 +244,38 @@ export function StepRow({
       )}
     </div>
   );
-  if (!opens) return row;
+  // what shows under the row without opening it: the command when raw commands are shown, why it failed, and what
+  // came after it
+  const under = (
+    <>
+      {command && (raw || diffOpen) && (
+        <code className="act-raw" data-testid="activity-step-raw" title={command}>
+          {command}
+        </code>
+      )}
+      {why !== null && (
+        <span className="act-why" data-testid="activity-step-why" title={why}>
+          {why}
+        </span>
+      )}
+      {failed && recover && (
+        <span className={`act-rec ${recover}`} data-testid="activity-step-recovery">
+          {tr(recover === "carried" ? "act.carried" : "act.unrecovered")}
+        </span>
+      )}
+    </>
+  );
+  if (!opens)
+    return (
+      <>
+        {row}
+        {under}
+      </>
+    );
   return (
     <>
       {row}
+      {under}
       {pic}
       {diffOpen && diff && <DiffView files={diff} />}
       {diffOpen && error && (
@@ -289,9 +312,54 @@ export function StepRow({
   );
 }
 
+/** A run of one tool's steps as one row ("Checking the environment — 6 commands", "Ran 6 commands") with their time
+ *  together; a click (or `raw`) opens the steps themselves, each with its command. */
+function GroupRow({ steps, label, live, now, raw, shotOf }: { steps: Step[]; label?: string; live: boolean; now: number; raw: boolean; shotOf: (id: string) => string | undefined }) {
+  const [open, setOpen] = useState(false);
+  const shown = open || raw;
+  const ms = steps.reduce((k, s) => k + ((s.endedAt ?? now) - s.startedAt), 0);
+  const toggle = () => setOpen((o) => !o);
+  return (
+    <>
+      <div
+        className={`act-step act-grp${shown ? " open" : ""}`}
+        data-testid="activity-group"
+        data-n={steps.length}
+        role="button"
+        tabIndex={0}
+        aria-expanded={shown}
+        onClick={toggle}
+        onKeyDown={(e: KeyboardEvent) => {
+          if (e.key === "Enter" || e.key === " ") {
+            e.preventDefault();
+            toggle();
+          }
+        }}
+      >
+        <span className="k">{groupTitle(steps[0].name, steps.length, label)}</span>
+        <span className="s" data-testid="activity-group-time">
+          {stepTime(ms)}
+        </span>
+        <span className="act-chev" aria-hidden>
+          <ChevronRight size={9} />
+        </span>
+      </div>
+      {shown && (
+        <div className="act-grp-in" data-testid="activity-group-steps">
+          {steps.map((s) => (
+            <StepRow key={s.id} step={s} live={live} now={now} shot={shotOf(s.id)} raw />
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   const t = item.turn;
   const [open, setOpen] = useState(false);
+  // "Show N raw commands": every group opened and every labelled command shown
+  const [raw, setRaw] = useState(false);
   // the app's one clock: the elapsed time here and a subagent row's time below read the same instant
   const now = useClock(live);
   const total = elapsed((t.endedAt ?? now) - t.startedAt, t.endedAt === undefined);
@@ -309,16 +377,22 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
   // sidebar row shows, never the working spinner (a blocked turn is not busy)
   const chat = useStore().chats[bot];
   const items = chat?.items;
+  const entries = open ? groupSteps(t.steps) : [];
+  const hidden = hiddenRaw(entries);
+  const shotOf = (id: string) => chat?.shots?.find((x) => x.id === id)?.url;
   const waits = live && !!items?.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(items, i));
 
-  let summary = "";
-  if (state === "done") summary = n === 0 ? tr("act.worked0", { t: total }) : n === 1 ? tr("act.worked1", { t: total }) : tr("act.worked", { t: total, n });
+  const failed = failedSteps(t.steps);
+  const warn = state === "done" && failed > 0;
+  let summary: ReactNode = "";
+  if (warn) summary = tx("act.workedFailed", { t: total, fail: <span className="act-fail-n">{tr("act.nFailed", { k: failed, n })}</span> });
+  else if (state === "done") summary = n === 0 ? tr("act.worked0", { t: total }) : n === 1 ? tr("act.worked1", { t: total }) : tr("act.worked", { t: total, n });
   else if (state === "interrupted") summary = tr("act.stopped", { t: total });
   else if (state === "ended") summary = tr("act.ended", { t: total });
   else if (state === "error") summary = `${tr("act.failedAfter", { t: total })}${t.error ? ` · ${t.error}` : ""}`;
 
   return (
-    <div className={`act${open ? " open" : ""}`} data-testid="activity" data-state={state}>
+    <div className={`act${open ? " open" : ""}`} data-testid="activity" data-state={state} data-failed={failed || undefined}>
       <button
         type="button"
         className="act-h"
@@ -332,16 +406,10 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
         ) : state === "live" ? (
           <Spinner size={11} label={tr("ui.working")} />
         ) : (
-          <span className={`act-ic ${state}`} aria-hidden>
-            {state === "done" ? "✓" : state === "error" ? "!" : "■"}
+          <span className={`act-ic ${warn ? "warn" : state}`} data-testid="activity-icon" aria-hidden>
+            {warn || state === "error" ? "!" : state === "done" ? "✓" : "■"}
           </span>
         )}
-        {live &&
-          t.skills.map((s) => (
-            <span key={s} className="act-skill" data-testid="activity-skill">
-              /{s}
-            </span>
-          ))}
         {live ? (
           <span className="act-live" title={labelText(shownLabel(liveLabel(t)))}>
             <Ticker label={clipCode(shownLabel(liveLabel(t)))} />
@@ -356,6 +424,13 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
             {shownTime}
           </span>
         )}
+        {/* the skills the turn used: quiet outlined chips, kept on the finished line too; the colour and motion are the
+            spinner's and the running step's */}
+        {t.skills.map((s) => (
+          <span key={s} className="act-skill" data-testid="activity-skill">
+            /{s}
+          </span>
+        ))}
         {canOpen && (
           <span className="act-chev" aria-hidden>
             <ChevronRight size={10} />
@@ -368,9 +443,26 @@ export default function Activity({ bot, item, live }: SlotProps["activity"]) {
       ))}
       {open && canOpen && (
         <div className="act-det" data-testid="activity-details">
-          {t.steps.map((s) => (
-            <StepRow key={s.id} step={s} live={live} now={now} shot={chat?.shots?.find((x) => x.id === s.id)?.url} />
-          ))}
+          {entries.map((e) =>
+            e.kind === "group" ? (
+              <GroupRow key={e.steps[0].id} steps={e.steps} label={e.label} live={live} now={now} raw={raw} shotOf={shotOf} />
+            ) : (
+              <StepRow
+                key={e.step.id}
+                step={e.step}
+                live={live}
+                now={now}
+                shot={shotOf(e.step.id)}
+                recover={recovery(t.steps, t.steps.indexOf(e.step), live)}
+                raw={raw}
+              />
+            ),
+          )}
+          {hidden > 0 && (
+            <button type="button" className="act-raw-tog" data-testid="activity-raw-toggle" aria-pressed={raw} onClick={() => setRaw((r) => !r)}>
+              {raw ? tr("act.rawHide") : tr("act.rawShow", { n: hidden })}
+            </button>
+          )}
         </div>
       )}
       {/* the agent's todo list: under the step rows, so a click on the line opens the steps right below it */}
