@@ -35,9 +35,11 @@ export function check(docs) {
   for (const { summary: s } of bg) {
     const updates = med(s, "updates");
     const selHidden = med(s, "selHidden");
-    lines.push(`bg n=${s.n} mb=${s.mb}: updates ${updates}, selHidden ${selHidden}`);
+    const rendersHidden = med(s, "rendersHidden");
+    lines.push(`bg n=${s.n} mb=${s.mb}: updates ${updates}, selHidden ${selHidden}, rendersHidden ${rendersHidden}`);
     if (!(updates === 0)) fails.push(`bg: store updates ${updates} > 0 (hidden output re-renders the sessions list)`);
     if (!(selHidden === 0)) fails.push(`bg: selHidden ${selHidden} > 0 (hidden terminals redraw on selection refresh)`);
+    if (!(rendersHidden === 0)) fails.push(`bg: rendersHidden ${rendersHidden} > 0 (hidden terminals render their rows)`);
   }
   for (const { summary: s } of park) {
     const parked = med(s, "parked");
