@@ -2453,7 +2453,9 @@ name and time; hovering any part opens a card with its nodes, clocks, waits,
 idle time and layers; a
 subagent the run did not orchestrate is a row under Outside DAG, below the
 cards and out of their edges) and AGENTS (a row for each subagent the DAG does not draw, up to six and then
-a count of the rest, beside the routes OMH dispatched). Each section folds, and the folds are kept in the app's local
+a count of the rest, beside the routes OMH dispatched; a subagent Hermes started itself has its route written in
+full and, while it runs, its tokens where a dispatched route has its clock, since the app's composer already
+ticks one for it). Each section folds, and the folds are kept in the app's local
 storage. The DAG section follows the focused chat: a pane that names its chat
 does not draw a fanout whose record names another chat as its origin, draws
 one that names this chat as this chat's, and draws one with no recorded origin
