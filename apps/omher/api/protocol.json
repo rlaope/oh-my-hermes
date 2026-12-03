@@ -927,6 +927,10 @@
           "optional": false,
           "type": "string"
         },
+        "label": {
+          "optional": true,
+          "type": "string"
+        },
         "name": {
           "optional": false,
           "type": "string"

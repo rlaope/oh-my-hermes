@@ -241,7 +241,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `tool.diff` | `tool_id`, `files` |
 | `tool.end` | `tool_id`, `name`, `ok`, `ms`, `error?`, `error_cut?` |
 | `tool.shot` | `tool_id`, `mime`, `data_base64` |
-| `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `bot_ask?` |
+| `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
 | `turn.end` | `outcome`, `error?` |
 | `turn.start` | none |
 <!-- ops:end -->

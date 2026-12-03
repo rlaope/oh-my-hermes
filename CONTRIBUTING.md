@@ -105,6 +105,7 @@ A behaviour change moves code, the `docs/OMHER-BOUNDARY.md` rule and its pin tes
 together, in one pull request. Add or change a rule only when the app's
 behaviour at that boundary changes. The full command list, including e2e shards
 and release builds, is in [apps/omher/README.md](apps/omher/README.md#develop).
+See the [UI–bridge protocol reference](docs/omher/api.md); after editing `src/lib/protocol.ts`, run `pnpm protocol:schema` from `apps/omher`.
 
 ## Private Identifier Guard
 
