@@ -61,7 +61,8 @@ export const Bubble = memo(function Bubble({
   /** A user bubble someone else sent (a parent agent, in a read-only agent-to-agent chat): their small mark and name
    *  above it. */
   from?: ReactNode;
-  /** Why a held message waits, when the turn is not the reason (the chat is being read again after a reconnect). */
+  /** Why a held message waits, when the turn is not the reason (the chat is being read again after a reconnect): its
+   *  clock's tooltip. */
   heldWhy?: string;
   /** The person's last message in the chat: it carries the "Read" mark. */
   last?: boolean;
@@ -89,6 +90,18 @@ export const Bubble = memo(function Bubble({
         {item.readAt ? t("bub.readAt", { time: hhmm(new Date(item.readAt)) }) : t("bub.read")}
       </span>
     );
+    // a message that waits (held for after the turn, or in Hermes' queue behind it) says so with one small grey clock
+    // beside its bubble, the reason in its tooltip; no line under it (owner: no waiting lines). Behind a lost turn the
+    // line stays: the person has to press Discard for it to run
+    const clockWhy = held && heldWhy ? heldWhy : t("bub.queued");
+    const clock = !item.error && item.wait !== "dropped" && !item.steerUnknown && (held || (!!item.waiting && !paused)) && (
+      <span className="msg-clock" data-testid="bubble-clock" role="img" aria-label={clockWhy} title={clockWhy}>
+        <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="12" cy="12" r="9" />
+          <path d="M12 7v5l3 2" />
+        </svg>
+      </span>
+    );
     return (
       <div
         className={`msg u${item.wait ? ` ${item.wait}` : ""}${held ? " held" : ""}`}
@@ -103,11 +116,13 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         {(item.text || !item.files?.length) &&
-          (read ? (
-            // the read mark beside the bubble's bottom edge; the copy button before it, so the two never overlap
+          (read || clock ? (
+            // the read mark (or the waiting clock) beside the bubble's bottom edge; the copy button before it, so the
+            // two never overlap
             <div className="msg-line msg-line-read">
               <span className="msg-side">
                 {copy}
+                {clock}
                 {read}
               </span>
               <div className="b" lang={koText(item.text)}>
@@ -126,7 +141,8 @@ export const Bubble = memo(function Bubble({
             {t("bub.replyTarget")} <SourceIcon source={item.reply.source} size={11} /> {item.reply.label}
           </div>
         )}
-        {/* files only: the read mark goes under them */}
+        {/* files only: the read mark (or the clock) goes under them */}
+        {!(item.text || !item.files?.length) && clock}
         {!(item.text || !item.files?.length) && read}
         {item.steered && item.steerReply && (
           <div className="msg-wait msg-steer-reply" data-testid="bubble-steer-reply">
@@ -141,14 +157,9 @@ export const Bubble = memo(function Bubble({
             {item.steerUnused ? t("sq.unused") : t("sq.unknown")}
           </div>
         )}
-        {held && heldWhy && (
-          <div className="msg-wait" data-testid="bubble-held-why">
-            {heldWhy}
-          </div>
-        )}
-        {item.waiting && (
+        {item.waiting && paused && (
           <div className="msg-wait" data-testid="bubble-waiting">
-            {paused ? t("bub.waiting") : t("bub.queued")}
+            {t("bub.waiting")}
           </div>
         )}
         {item.wait === "dropped" && (

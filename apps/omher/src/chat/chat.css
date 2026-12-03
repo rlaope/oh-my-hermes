@@ -401,6 +401,13 @@
 .msg-side > .msg-prompt {
   bottom: -3px;
 }
+/* a waiting message's clock: small, grey, beside the bubble's bottom-left corner as the read mark is */
+.msg-clock {
+  display: inline-flex;
+  margin-bottom: 3px;
+  color: var(--quiet);
+  cursor: default;
+}
 .msg-read {
   font-size: 11px;
   line-height: 1;
