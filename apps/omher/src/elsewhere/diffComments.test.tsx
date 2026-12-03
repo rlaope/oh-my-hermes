@@ -142,7 +142,7 @@ describe("the bar and its Send to… list", () => {
       rec({ id: "sibling", cwd: "/w/tree-2" }),
       rec({ id: "shell", agent: "shell" }),
       rec({ id: "shell-claude", agent: "shell", fgAgent: "codex" }),
-      rec({ id: "ended", status: "ended" }),
+      rec({ id: "ended", status: "exited" }),
       rec({ id: "moved", cwd: "/elsewhere" }),
     ];
     const live: Record<string, string> = { moved: "/w/tree/lib" };
