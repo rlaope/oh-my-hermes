@@ -117,3 +117,31 @@ test("Settings bot page: Read again keeps the persona and memory on screen (no s
   expect(await page.evaluate(() => (window as any).__spin), "persona/memory blanked to a spinner").toEqual([]);
   expect(await soul!.evaluate((el) => el.isConnected), "the persona was drawn again from nothing").toBe(true);
 });
+
+test("Where to reply: Reload keeps the routes list on screen while it reads (no spinner flash)", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-friren")).toBeVisible();
+  await page.getByTestId("bot-friren").click({ button: "right" });
+  await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
+  await expect(page.getByTestId("wr-routes")).toBeVisible();
+  const list = await page.getByTestId("wr-routes").elementHandle();
+  // a write refused because the routes changed meanwhile: the error offers Reload
+  await page.getByTestId("wr-assign").click();
+  await page.getByTestId("wr-channel").selectOption("link");
+  await page.getByTestId("wr-link").fill("https://discord.com/channels/1100000000000000001/1100000000000000077");
+  await mock("mock.routesTouch");
+  await page.getByTestId("wr-confirm").click();
+  await expect(page.getByTestId("wr-changed")).toBeVisible();
+  await page.evaluate(() => {
+    const seen: number[] = ((window as any).__spin = []);
+    const root = document.querySelector("[data-testid=bp-where]")!;
+    new MutationObserver(() => {
+      if (!root.querySelector("[data-testid=wr-routes]")) seen.push(1);
+    }).observe(root, { childList: true, subtree: true });
+  });
+  await page.getByTestId("wr-reload").click();
+  await expect(page.getByTestId("wr-changed")).toHaveCount(0);
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => (window as any).__spin), "the routes list blanked to a spinner").toEqual([]);
+  expect(await list!.evaluate((el) => el.isConnected), "the routes list was drawn again from nothing").toBe(true);
+});
