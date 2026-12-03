@@ -42,8 +42,9 @@ class Parser(unittest.TestCase):
             ("inside a > quote ignored", "예시:\n> ```omher-thread\n> " + json.dumps(A) + "\n> ```", [], None),
             ("inside a ```md fence ignored", f"형식은 이래요:\n````md\n{block(A)}\n````", [], None),
             ("inside a ~~~ fence ignored", f"~~~\n{block(A)}\n~~~", [], None),
-            ("4 blocks -> 3", "\n".join(block({"title": f"t{n}", "task": "x"}) for n in range(4)),
-             [{"title": f"t{n}", "task": "x"} for n in range(3)], None),
+            # every valid block comes back; _split_answer opens SPLIT_MAX per turn and reports the rest (stage limit)
+            ("4 blocks -> 4", "\n".join(block({"title": f"t{n}", "task": "x"}) for n in range(4)),
+             [{"title": f"t{n}", "task": "x"} for n in range(4)], None),
             ("bad JSON dropped", "```omher-thread\n{\"title\": \"a\", \"task\": }\n```", [], None),
             ("extra key dropped", block({**A, "cwd": "/tmp"}), [], None),
             ("missing key dropped", block({"title": "a"}), [], None),
@@ -190,7 +191,7 @@ class Effects(BridgeCase):
             self.assertEqual({e["message"] for e in splits}, {"77"})
             subs = c.find("prompt.submit")
             self.assertEqual([x["session_id"] for x in subs], [f"rt-{e['thread']}" for e in splits])
-            self.assertEqual([x["text"] for x in subs], [A["task"], B["task"]])  # the task, without any note
+            self.assertEqual([x["text"] for x in subs], [ob.split_task_text(A["task"]), ob.split_task_text(B["task"])])  # the task, without any note
             creates = [x for x in c.find("session.create") if x["title"].startswith(ob.THREAD_PREFIX)]
             self.assertEqual([env.store.rows[e["thread"]]["title"] for e in splits], ["omher · OG 502 원인", "omher · 릴리스 노트"])
             self.assertEqual(len(creates), 2)
@@ -211,7 +212,7 @@ class Effects(BridgeCase):
                           and len(c.find("prompt.submit")) == 2)
             msg = next(e for e in s.events if e["event"] == "message")
             self.assertEqual(msg["text"], "두 작업이라 나눴어요.")
-            self.assertEqual([x["text"] for x in c.find("prompt.submit")], [A["task"], B["task"]])
+            self.assertEqual([x["text"] for x in c.find("prompt.submit")], [ob.split_task_text(A["task"]), ob.split_task_text(B["task"])])
 
     async def test_four_blocks_make_three_and_a_thread_answer_makes_none(self):
         async with ThreadEnv(HermesStore()) as env:
@@ -289,7 +290,7 @@ class Effects(BridgeCase):
             splits = [e for e in s.events if e["event"] == "thread.split"]
             self.assertEqual([e["title"] for e in splits], [A["title"], B["title"]])
             self.assertEqual({e["message"] for e in splits}, {"230080"})
-            self.assertEqual([x["text"] for x in c.find("prompt.submit")], [A["task"], B["task"]])
+            self.assertEqual([x["text"] for x in c.find("prompt.submit")], [ob.split_task_text(A["task"]), ob.split_task_text(B["task"])])
             listed = ok(await s.req("thread.list", bot="kami"))["threads"]
             self.assertEqual(len(listed), 2)
 
@@ -315,7 +316,7 @@ class Effects(BridgeCase):
                                   and any(e["event"] == "turn.end" for e in ev) and len(c.find("prompt.submit")) == 1)
                     await asyncio.sleep(0.05)
                     self.assertEqual(sum(e["event"] == "thread.split" for e in s.events), 1)
-                    self.assertEqual([x["text"] for x in c.find("prompt.submit")], [A["task"]])
+                    self.assertEqual([x["text"] for x in c.find("prompt.submit")], [ob.split_task_text(A["task"])])
 
     async def test_a_replayed_answer_and_a_repeated_final_open_nothing_twice(self):
         """Hermes re-sends a turn's frames on a reconnect (same turn_id/segment/offset) and may repeat the streamed
@@ -404,6 +405,86 @@ class Effects(BridgeCase):
             self.assertNotIn("thread.route", s.kinds())
             self.assertEqual(len(c.find("session.create")), n)
             self.assertEqual(c.find("prompt.submit"), [])
+
+
+class HandedOver(BridgeCase):
+    """A thread the bot opens is the bot's work: its task reaches the thread marked as the bot's (with the person's own
+    words in the main chat), reads back as a `split_task` row (never the person's bubble, after a restart too), and the
+    app hears `thread.split` only once that task is Hermes'. A block past SPLIT_MAX is reported, never dropped quietly."""
+
+    async def opened(self, env):
+        s = await self.open(env)
+        ok(await s.req("chat.open", bot="kami"))
+        return s
+
+    async def test_the_task_is_sent_before_the_thread_is_announced(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            seen = []
+            emit = env.bridge.emit
+
+            async def spy(event, bot, **kw):
+                if event in ("thread.split", "thread.added"):
+                    seen.append((event, kw.get("thread"), [x["session_id"] for x in c.find("prompt.submit")]))
+                return await emit(event, bot, **kw)
+
+            env.bridge.emit = spy
+            ok(await s.req("chat.send", bot="kami", text="둘 다 해줘"))
+            c.push("message.start")
+            c.push("message.complete", {"text": f"나눌게요.\n\n{block(A)}\n\n{block(B)}", "status": "complete",
+                                        "persisted_turn": {"final_assistant_row_id": 90}})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 2)
+            self.assertEqual([x[0] for x in seen], ["thread.split", "thread.split"])  # no early thread.added
+            for _, tid, sent in seen:
+                self.assertIn(f"rt-{tid}", sent)  # its task already went to Hermes when the app hears of it
+            splits = [e for e in s.events if e["event"] == "thread.split"]
+            self.assertEqual([(e["task"], e["asked"]) for e in splits], [(A["task"], "둘 다 해줘"), (B["task"], "둘 다 해줘")])
+            subs = [x["text"] for x in c.find("prompt.submit") if x["session_id"].startswith("rt-stored-th-")]
+            self.assertEqual(subs, [ob.split_task_text(A["task"], "둘 다 해줘"), ob.split_task_text(B["task"], "둘 다 해줘")])
+            listed = ok(await s.req("thread.list", bot="kami"))["threads"]
+            self.assertEqual({t["split"] for t in listed}, {True})
+            # a thread the person makes is not the bot's
+            mine = ok(await s.req("thread.create", bot="kami", title="내 스레드"))
+            self.assertFalse(mine["split"])
+
+    async def test_a_fourth_block_is_reported_with_stage_limit(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            text = "\n".join(block({"title": f"part {n}", "task": "do it"}) for n in range(5))
+            c.push("message.start")
+            c.push("message.complete", {"text": text, "status": "complete"})
+            await s.until(lambda ev: sum(e["event"] == "thread.split" for e in ev) == 3
+                          and sum(e["event"] == "thread.split_failed" for e in ev) == 2)
+            failed = [e for e in s.events if e["event"] == "thread.split_failed"]
+            self.assertEqual([(e["title"], e["stage"]) for e in failed], [("part 3", "limit"), ("part 4", "limit")])
+            self.assertEqual(len([x for x in c.find("session.create") if x["title"].startswith(ob.THREAD_PREFIX)]), 3)
+
+    def test_a_task_row_reads_back_as_the_bots_after_a_restart(self):
+        sent = ob.split_task_text("gateway 로그에서 502 원인을 찾는다. " * 3, "502 원인 찾아줘")
+        rows = [{"role": "user", "text": sent, "row_id": 1, "timestamp": 5.0},
+                {"role": "assistant", "text": "로그부터 볼게요.", "row_id": 2, "timestamp": 6.0},
+                {"role": "user", "text": "로그 위치는 /var/log야", "row_id": 3, "timestamp": 7.0}]
+        out = ob.chat_messages(rows)
+        self.assertEqual(out[0], {"id": "1", "role": "user", "text": "", "ts": 5.0, "kind": "split_task",
+                                  "split_task": {"task": ("gateway 로그에서 502 원인을 찾는다. " * 3).strip(),
+                                                 "asked": "502 원인 찾아줘"}})
+        self.assertEqual([m.get("kind") for m in out], ["split_task", None, None])
+        self.assertEqual(out[2]["text"], "로그 위치는 /var/log야")
+        # no asked words known: the task alone; a person typing the head text keeps their words
+        self.assertEqual(ob.split_task_shown(ob.split_task_text("t")), {"task": "t"})
+        self.assertIsNone(ob.split_task_shown("[omher split] is what I typed"))
+        # the main chat never has one
+        self.assertNotIn("kind", ob.chat_messages(rows, main=True)[0])
+        # Hermes' queue before its first save (pending_turns), in a thread
+        snap = {"messages": [], "pending": [{"admission_id": "a1", "status": "started", "text": sent, "sequence": 1}]}
+        _, _, queued = ob.pending_turns(snap, split_rows=True)
+        self.assertEqual(queued[0]["kind"], "split_task")
+        self.assertEqual(ob.pending_turns(snap)[2][0]["text"], sent.strip())  # the main chat reads it as typed
+        # Hermes' list preview (the first user row, clipped): the head comes off and marks the thread as the bot's
+        self.assertEqual(ob.split_preview(sent[:60] + "..."), (sent[len(ob.SPLIT_TASK_HEAD):60].strip() + "...", True))
+        self.assertEqual(ob.split_preview("내가 친 말"), ("내가 친 말", False))
 
 
 def ob_main() -> str:
