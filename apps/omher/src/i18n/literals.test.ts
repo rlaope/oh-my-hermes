@@ -13,6 +13,9 @@ const SRC = join(__dirname, "..");
 const ALLOWED = new Set([
   // brand and product names
   "omher",
+  // the Hermes colour set's lockup at the top of the sidebar (sidebar/Sidebar.tsx)
+  "Oh-My-Hermes",
+  "// omher",
   "OMH",
   "Hermes",
   "oh-my-hermes",

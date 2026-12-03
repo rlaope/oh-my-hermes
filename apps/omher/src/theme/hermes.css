@@ -35,3 +35,305 @@
 :root[data-palette="hermes"] .be-name b {
   font-size: 21px;
 }
+
+/* A Settings page's own title joins them. */
+:root[data-palette="hermes"] .st-title b {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+
+/* ---- The lockup at the top of the sidebar (sidebar/Sidebar.tsx): "Oh-My-Hermes" in the display face over a mono
+   caption with the app's name, as Hermes Agent's own header sets "Hermes" over "// NOUS RESEARCH". The wordmark is
+   plain ink here: the OMH gradient stays in the logo beside it. ---- */
+.brand-hm {
+  display: grid;
+  gap: 1px;
+  min-width: 0;
+}
+.brand .brand-hm b {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 400;
+  line-height: 20px;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  color: var(--ink);
+}
+.brand-hm i {
+  font-family: var(--mono);
+  font-style: normal;
+  font-size: 8.5px;
+  line-height: 10px;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--quiet);
+}
+
+/* ---- Depth. Hermes Agent lays translucent veils over a launch artwork; omher's surfaces are opaque and carry no
+   artwork, so the set gets its depth from what a stylesheet can draw: a wash of the brand blue behind the top of
+   each column, a hairline of light on the top edge of what is raised, and the composer's spectrum edge. Every wash
+   is weak enough that the contrasts held in tokens.test.ts move by less than 0.2 (the strongest, at the very top of
+   the stage, lifts the navy's luminance from 0.005 to 0.007). ---- */
+:root[data-palette="hermes"] {
+  --hm-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --hm-fast: 120ms;
+  --hm-base: 180ms;
+  --hm-slow: 240ms;
+  --hm-reveal: 650ms;
+  /* the composer's edge: the brand blue into a red and a yellow, the redesign's own stops */
+  --hm-spectrum: linear-gradient(to right, #0000f2, #aa1515 84.135%, #ddd61c);
+  --hm-wash: rgba(0, 0, 242, 0.13);
+  --hm-wash-side: rgba(0, 0, 242, 0.09);
+  --hm-lit: rgba(242, 242, 242, 0.055);
+  --hm-rim: rgba(133, 133, 255, 0.16);
+  --hm-row: linear-gradient(to right, rgba(0, 0, 242, 0.2), rgba(0, 0, 242, 0.03));
+  --hm-card-shadow: 0 14px 40px -12px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.3);
+  --hm-card-glow: 0 0 36px -8px rgba(0, 0, 242, 0.6);
+  --hm-send-glow: 0 6px 18px -6px rgba(26, 26, 255, 0.95), 0 0 0 1px rgba(133, 133, 255, 0.35);
+}
+:root[data-theme="light"][data-palette="hermes"] {
+  --hm-wash: rgba(0, 0, 242, 0.045);
+  --hm-wash-side: rgba(0, 0, 242, 0.035);
+  --hm-lit: rgba(255, 255, 255, 0.9);
+  --hm-rim: rgba(0, 0, 242, 0.12);
+  --hm-row: linear-gradient(to right, rgba(0, 0, 242, 0.1), rgba(0, 0, 242, 0.02));
+  /* Hermes' own light shadow ink: a navy at .1 */
+  --hm-card-shadow: 0 12px 32px -12px rgba(18, 20, 38, 0.22), 0 1px 3px rgba(18, 20, 38, 0.08);
+  --hm-card-glow: 0 0 30px -10px rgba(0, 0, 242, 0.35);
+  --hm-send-glow: 0 6px 16px -6px rgba(0, 0, 242, 0.55), 0 0 0 1px rgba(0, 0, 242, 0.2);
+}
+
+:root[data-palette="hermes"] .main {
+  background:
+    radial-gradient(110% 420px at 50% -120px, var(--hm-wash), transparent 70%),
+    var(--bg);
+}
+:root[data-palette="hermes"] .side {
+  background:
+    linear-gradient(to bottom, var(--hm-wash-side), transparent 260px),
+    var(--side);
+  box-shadow: inset -1px 0 0 var(--line-soft);
+}
+/* the header's rule fades out toward both ends */
+:root[data-palette="hermes"] .head {
+  border-bottom-color: transparent;
+  background: linear-gradient(to right, transparent, var(--line) 14%, var(--line) 86%, transparent) bottom / 100% 1px no-repeat;
+}
+:root[data-palette="hermes"] ::selection {
+  background: color-mix(in srgb, var(--a1) 45%, transparent);
+}
+
+/* labels and times in the mono face, as the redesign sets its metadata; a section's label opens with "//" */
+:root[data-palette="hermes"] :is(.side-sh, .ss-h, .st-sh, .st-gh, .bot-t, .thread > .day:not(.note)) {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
+:root[data-palette="hermes"] :is(.side-sh, .ss-h, .st-sh, .st-gh) {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+}
+:root[data-palette="hermes"] :is(.side-sh:not(.side-sh-row), .st-sh, .st-gh)::before,
+:root[data-palette="hermes"] .side-sh-row > :first-child::before {
+  content: "// ";
+  color: var(--quiet);
+}
+:root[data-palette="hermes"] .bot-t {
+  font-size: 10px;
+}
+:root[data-palette="hermes"] .thread > .day:not(.note) {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+
+/* the open row: a wash of the blue from its leading edge and a bar on that edge */
+:root[data-palette="hermes"] :is(.bot.active, .nav.on, .st-nav button.on) {
+  background: var(--hm-row), var(--active-row);
+}
+:root[data-palette="hermes"] .bot.active::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 9px;
+  bottom: 9px;
+  width: 2px;
+  border-radius: 2px;
+  background: var(--spin);
+}
+:root[data-palette="hermes"] .search:focus-within {
+  box-shadow:
+    inset 0 0 0 1px var(--spin),
+    0 0 0 3px color-mix(in srgb, var(--a1) 28%, transparent);
+}
+
+/* bubbles: a rim on yours, a lit top edge on the bot's (the "open" style has no bubble to light) */
+:root[data-palette="hermes"]:not([data-bubbles="solid"]) .msg.u .b {
+  box-shadow: inset 0 0 0 1px var(--hm-rim);
+}
+:root[data-palette="hermes"][data-bubbles="solid"] .msg.u .b {
+  box-shadow: 0 8px 22px -10px rgba(0, 0, 242, 0.8);
+}
+:root[data-palette="hermes"]:not([data-bubbles="open"]) .msg.a .b {
+  box-shadow: inset 0 1px 0 var(--hm-lit);
+}
+:root[data-palette="hermes"] :is(.ui-pop, .row-menu, .st-grp) {
+  box-shadow:
+    inset 0 1px 0 var(--hm-lit),
+    var(--pop-shadow);
+}
+:root[data-palette="hermes"] .st-grp {
+  box-shadow: inset 0 1px 0 var(--hm-lit);
+}
+
+/* The composer, as the redesign draws it: a card with only its top corners rounded and a 2px spectrum edge flush
+   under it. The edge is the focus signal (weak at rest, strong while the composer holds focus), and while the bot
+   answers a light runs along it. */
+:root[data-palette="hermes"] .composer {
+  position: relative;
+  border-bottom: 0;
+  padding-bottom: 8px;
+  border-radius: var(--r-bubble) var(--r-bubble) 0 0;
+  box-shadow: var(--hm-card-shadow);
+}
+:root[data-palette="hermes"] .composer:focus-within {
+  box-shadow: var(--hm-card-shadow), var(--hm-card-glow);
+}
+:root[data-palette="hermes"] .composer::after {
+  content: "";
+  position: absolute;
+  left: -1px;
+  right: -1px;
+  bottom: -2px;
+  height: 2px;
+  pointer-events: none;
+  opacity: 0.45;
+  background:
+    linear-gradient(to right, transparent, rgba(255, 255, 255, 0.9), transparent) -45% 0 / 30% 100% no-repeat,
+    var(--hm-spectrum);
+}
+:root[data-palette="hermes"] .composer:focus-within::after,
+:root[data-palette="hermes"] .composer:has(.send.stop)::after {
+  opacity: 0.9;
+}
+:root[data-palette="hermes"] .composer.has .send:not(.stop) {
+  box-shadow: var(--hm-send-glow);
+}
+
+/* ---- Motion. The base app changes state in one step almost everywhere; under this set a state eases into the
+   next, with the redesign's own durations and curve. Nothing here runs at rest: every loop is tied to something
+   happening (the bot answering), so an idle window draws no frames for it. All of it is off under reduced motion,
+   where the states still change, at once. ---- */
+@media (prefers-reduced-motion: no-preference) {
+  :root[data-palette="hermes"] :is(.bot, .nav, .ui-ib, .ui-pill, .st-btn, .st-nav button, .ap-swb, .row-mi, .send) {
+    transition:
+      background-color var(--hm-base) var(--hm-ease),
+      color var(--hm-base) var(--hm-ease),
+      border-color var(--hm-base) var(--hm-ease),
+      box-shadow var(--hm-base) var(--hm-ease),
+      transform var(--hm-fast) var(--hm-ease),
+      filter var(--hm-base) var(--hm-ease);
+  }
+  /* a press gives a little */
+  :root[data-palette="hermes"] :is(.ui-ib, .ui-pill, .st-btn, .send):not(:disabled):active {
+    transform: scale(0.95);
+  }
+  :root[data-palette="hermes"] :is(.bot, .nav):not(:disabled):active {
+    transform: scale(0.985);
+  }
+  /* a row under the pointer: its face comes forward, a nav row's glyph steps aside */
+  :root[data-palette="hermes"] .bot .ui-av,
+  :root[data-palette="hermes"] .nav svg {
+    transition: transform var(--hm-slow) var(--hm-ease);
+  }
+  :root[data-palette="hermes"] .bot:hover .ui-av {
+    transform: scale(1.07);
+  }
+  :root[data-palette="hermes"] .nav:not(:disabled):hover svg {
+    transform: translateX(2px);
+  }
+  :root[data-palette="hermes"] .ap-swb:hover .ap-swc {
+    transform: scale(1.1);
+  }
+  :root[data-palette="hermes"] .ap-swc {
+    transition: transform var(--hm-slow) var(--hm-ease);
+  }
+  :root[data-palette="hermes"] .composer.has .send:not(.stop):hover {
+    transform: translateY(-1px);
+  }
+  :root[data-palette="hermes"] .composer {
+    transition:
+      border-color var(--hm-base) var(--hm-ease),
+      box-shadow var(--hm-slow) var(--hm-ease);
+  }
+  :root[data-palette="hermes"] .composer::after {
+    transition: opacity var(--hm-base) var(--hm-ease);
+  }
+  :root[data-palette="hermes"] .search {
+    transition: box-shadow var(--hm-base) var(--hm-ease);
+  }
+  /* while the bot answers, a light runs along the composer's edge */
+  :root[data-palette="hermes"] .composer:has(.send.stop)::after {
+    animation: hm-run 1.8s var(--hm-ease) infinite;
+  }
+  /* what arrives, arrives: the open row's bar grows from its middle, a menu and a sheet come up a few pixels, a
+     page and the typing dots rise into place, the wordmark and a title settle */
+  :root[data-palette="hermes"] .bot.active::before {
+    animation: hm-bar var(--hm-slow) var(--hm-ease) both;
+  }
+  :root[data-palette="hermes"] :is(.ui-pop, .row-menu) {
+    animation: hm-pop var(--hm-base) var(--hm-ease) both;
+  }
+  :root[data-palette="hermes"] :is(.st-page, .row-typing, .thread > .chat-empty) {
+    animation: hm-rise var(--hm-slow) var(--hm-ease) both;
+  }
+  :root[data-palette="hermes"] :is(.brand-hm b, .head-title, .st-title b) {
+    animation: hm-settle var(--hm-reveal) cubic-bezier(0.25, 0.8, 0.25, 1) both;
+  }
+  :root[data-palette="hermes"] .brand-hm i {
+    animation: hm-fade var(--hm-reveal) ease 180ms both;
+  }
+}
+@keyframes hm-run {
+  from {
+    background-position:
+      -45% 0,
+      0 0;
+  }
+  to {
+    background-position:
+      145% 0,
+      0 0;
+  }
+}
+@keyframes hm-bar {
+  from {
+    transform: scaleY(0);
+    opacity: 0;
+  }
+}
+@keyframes hm-pop {
+  from {
+    opacity: 0;
+    transform: translateY(4px) scale(0.98);
+  }
+}
+@keyframes hm-rise {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+}
+@keyframes hm-settle {
+  from {
+    opacity: 0;
+    letter-spacing: 0.12em;
+  }
+}
+@keyframes hm-fade {
+  from {
+    opacity: 0;
+  }
+}

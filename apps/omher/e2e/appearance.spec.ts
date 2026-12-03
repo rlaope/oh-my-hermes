@@ -136,6 +136,11 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   expect(await face(".st-row b")).not.toBe("Oswald");
   await page.evaluate(() => document.fonts.ready);
   await expect.poll(() => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Oswald" && f.status === "loaded"))).toBe(true);
+  // the top of the sidebar reads Oh-My-Hermes in that face, over the app's name; the logo beside it is untouched
+  await expect(page.getByTestId("brand-hermes").locator("b")).toHaveText("Oh-My-Hermes");
+  await expect(page.getByTestId("brand-hermes").locator("i")).toHaveText("// omher");
+  expect(await face('[data-testid="brand-hermes"] b')).toBe("Oswald");
+  expect(await page.locator(".brand img").count()).toBe(1);
 
   // light: its own surfaces, not dark's navy and not the default light's
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
@@ -150,6 +155,56 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   expect({ bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") }).toEqual(omh);
   expect(await face(".head-title")).not.toBe("Oswald");
   await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
+  await expect(page.getByTestId("brand-hermes")).toHaveCount(0);
+  await expect(page.locator(".brand b")).toHaveText("omher");
+});
+
+test("Hermes: the composer's edge is its focus signal, states ease, nothing loops at rest, and reduced motion turns it all off", async ({ page }) => {
+  await open(page);
+  await page.evaluate(async () => {
+    const m = await import(/* @vite-ignore */ "/src/state/store.ts");
+    m.getStore().actions.setLook({ palette: "hermes" });
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "hermes");
+  const composer = page.locator(".composer").first();
+  const edge = (prop: string) => composer.evaluate((e, p) => getComputedStyle(e, "::after").getPropertyValue(p), prop);
+  // a 2px edge flush under the card, which has no bottom border or bottom corners of its own
+  expect(await edge("height")).toBe("2px");
+  expect(await composer.evaluate((e) => [getComputedStyle(e).borderBottomWidth, getComputedStyle(e).borderBottomLeftRadius])).toEqual(["0px", "0px"]);
+  // weak at rest, strong while the composer holds focus
+  await page.locator(".head-title").click();
+  await expect.poll(() => edge("opacity")).toBe("0.45");
+  await composer.locator("textarea").focus();
+  await expect.poll(() => edge("opacity")).toBe("0.9");
+
+  // a state eases into the next, and what arrives animates in
+  const row = page.getByTestId("bot-kami");
+  expect(await row.evaluate((e) => getComputedStyle(e).transitionDuration)).toContain("0.18s");
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("appearance")).toBeVisible();
+  expect(await page.locator(".st-page").first().evaluate((e) => getComputedStyle(e).animationName)).toBe("hm-rise");
+  await page.getByRole("button", { name: "Close settings" }).click();
+  // at rest none of the set's animations is a loop: an idle window draws no frames for it
+  await page.locator(".head-title").click();
+  await page.waitForTimeout(900);
+  const loops = () =>
+    page.evaluate(() =>
+      document
+        .getAnimations()
+        .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations === Infinity)
+        .map((a) => (a as CSSAnimation).animationName ?? "")
+        .filter((n) => n.startsWith("hm-")),
+    );
+  expect(await loops()).toEqual([]);
+
+  // reduced motion: the same states, at once
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await row.evaluate((e) => getComputedStyle(e).transitionDuration)).not.toContain("0.18s");
+  expect(await page.locator(".head-title").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  await composer.locator("textarea").focus();
+  expect(await edge("opacity")).toBe("0.9");
+  // (the base stylesheet's own reduced-motion rule leaves a millionth of a second)
+  expect(parseFloat(await edge("transition-duration"))).toBeLessThan(0.001);
 });
 
 test("text size changes messages and the composer; every choice survives a reload", async ({ page }) => {
