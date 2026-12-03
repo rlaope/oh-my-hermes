@@ -5,7 +5,7 @@
 // so showing or hiding it never moves the messages. Exported only: the Timeline mounts it (node `wire`).
 import { useEffect, useState, type RefObject } from "react";
 import { liveLabel, THINKING, useStore, WORKING, type Chat } from "../../state/store";
-import { doneNow, isStalled, quietMinutes, runningStep } from "../../state/workStatus";
+import { asksOpen, doneNow, isStalled, quietMinutes, runningStep } from "../../state/workStatus";
 import { useClock } from "../../app/clock";
 import { elapsed } from "../../app/time";
 import { LiveRing } from "../../ui";
@@ -19,7 +19,7 @@ export const LIVE_SELECTOR = '[data-live-activity], [data-testid="activity"][dat
 export const NOW_LINE_H = 28;
 
 export type NowView =
-  | { kind: "live"; verb: string; code?: string; ms: number }
+  | { kind: "live"; verb: string; code?: string; ms: number; waiting?: boolean }
   | { kind: "quiet"; text: string; ms: number }
   | { kind: "done"; outcome: "done" | "interrupted" | "ended" | "error"; text: string };
 
@@ -33,7 +33,9 @@ export function nowView(chat: Chat | undefined, now: number, liveInView: boolean
     const verb = l.verb === WORKING ? t("act.working") : l.verb === THINKING ? t("row.thinking") : l.verb;
     // a tool step running: its own time, as its row in the details counts it
     const step = runningStep(chat);
-    return { kind: "live", verb, ...(l.code ? { code: l.code } : {}), ms: now - (step?.startedAt ?? turn.startedAt) };
+    // an approval or question open: the turn waits on the person (the activity line's static dot, no spinner)
+    const waiting = asksOpen(chat!);
+    return { kind: "live", verb, ...(l.code ? { code: l.code } : {}), ms: now - (step?.startedAt ?? turn.startedAt), ...(waiting ? { waiting } : {}) };
   }
   const d = doneNow(chat, now);
   if (!d) return null;
@@ -84,8 +86,10 @@ export function NowLine({ chatKey, scroller, onJump }: { chatKey: string; scroll
   if (!view) return <div className="now-anchor" aria-hidden />;
   return (
     <div className="now-anchor">
-      <button type="button" className={`now-line ${view.kind}`} data-testid="now-line" data-state={view.kind} onClick={onJump} title={t("work.jump")}>
-        {view.kind === "live" ? (
+      <button type="button" className={`now-line ${view.kind}`} data-testid="now-line" data-state={view.kind} data-waiting={(view.kind === "live" && view.waiting) || undefined} onClick={onJump} title={t("work.jump")}>
+        {view.kind === "live" && view.waiting ? (
+          <span className="now-ic waiting" data-testid="now-line-waiting" aria-hidden />
+        ) : view.kind === "live" ? (
           // the sidebar's own ring (1.2 s a turn, still under reduced motion), not the generic 0.8 s spinner
           <LiveRing on size={7} gap={2} label={t("ui.working")} testId="now-line-ring" seed={chatKey}>
             <span className="now-ring-c" />

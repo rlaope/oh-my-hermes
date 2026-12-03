@@ -313,3 +313,18 @@ test("NowLine's live mark is the sidebar's ring: 0.9-1.2 s a turn, still under r
   await expect.poll(motion).toEqual([]);
   await expect(line.getByTestId("now-line-ring")).toBeVisible();
 });
+
+test("NowLine during an open approval: the static waiting dot, never the working ring", async ({ page }) => {
+  await open(page);
+  await mock("mock.manual", { bot: "kami" });
+  await emit(...filler("kami"));
+  await expect(tl(page).getByText("Note 30:")).toBeVisible();
+  await emit(ev("kami", "turn.start"), ev("kami", "approval.request", { request_id: "ap-n", title: "Run shell command", command: "ls", choices: ["once", "deny"] }));
+  await expect(tl(page).getByTestId("activity-waiting")).toHaveCount(1);
+  await tl(page).evaluate((el) => (el.scrollTop = 0));
+  const line = tl(page).getByTestId("now-line");
+  await expect(line).toBeVisible();
+  await expect(line).toHaveAttribute("data-waiting", "true");
+  await expect(line.getByTestId("now-line-waiting")).toBeVisible();
+  await expect(line.locator(".ui-ring, .ui-spin, [role=status]")).toHaveCount(0);
+});

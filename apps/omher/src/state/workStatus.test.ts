@@ -242,6 +242,15 @@ describe("NowLine nowView", () => {
     expect(nowView(tool.chats.kami, T0 + 2 * STALL_MS, false)?.kind).toBe("live");
   });
 
+  it("an open approval: the waiting state (the activity line's static dot), never the working spinner", () => {
+    const s = k(start(), { event: "approval.request", request_id: "r1", title: "Allow?", command: "rm x", choices: ["once", "deny"] }, T0 + 1_000);
+    expect(nowView(s.chats.kami, T0 + 5_000, false)).toMatchObject({ kind: "live", waiting: true });
+    // answered: working again
+    const after = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" } as never);
+    expect(nowView(after.chats.kami, T0 + 6_000, false)?.kind).toBe("live");
+    expect(nowView(after.chats.kami, T0 + 6_000, false)).not.toHaveProperty("waiting");
+  });
+
   it("Done · length for 6 s after the end, then hidden", () => {
     const s = k(k(start(), { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, T0 + 1_000), { event: "turn.end", outcome: "done" }, T0 + 252_000);
     expect(nowView(s.chats.kami, T0 + 253_000, true)).toMatchObject({ kind: "done", text: "Done · 4m 12s" });
