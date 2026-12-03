@@ -6,7 +6,7 @@
 // `SubagentLine` is the row alone, for any chat that shows subagents (SESSIONS too).
 import { useState } from "react";
 import type { ChatItem, Fanout, SubagentRow } from "../../state/store";
-import { askOpen, getStore, subagentEnded, useStore } from "../../state/store";
+import { askOpen, botNames, chatTarget, getStore, subagentEnded, useStore } from "../../state/store";
 import { ChevronRight, ModelIcon, Spinner } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
@@ -148,6 +148,28 @@ function EditStep({ text, diff }: { text: string; diff: NonNullable<NonNullable<
   );
 }
 
+/** One subagent's own session as a chat, under its card. `chat` is the key of the chat the card is in: a thread's or
+ *  a folder chat's is `fold:<bot>:<session>`, and the session is read from the bot that key is of (the bridge knows
+ *  bots, not chat keys, and finds the subagent in that bot's sessions by its goal or its `[dag:run/node]` mark). */
+export function SubagentChat({ chat, sub }: { chat: string; sub: SubagentRow }) {
+  const s = useStore();
+  const bot = chatTarget(chat, botNames(s)).bot;
+  return (
+    <div className="sa-chatw" data-testid="subagent-chat-view">
+      <AgentChat
+        bot={bot}
+        botName={s.bots.find((b) => b.name === bot)?.display_name}
+        target={sub.dag ? { goal: `[dag:${sub.dag.run}/${sub.dag.node}]` } : { goal: sub.goal, since: Math.floor(sub.startedAt / 1000) - (sub.seconds ?? 0) - 120 }}
+        title={sub.goal}
+        facts={{ executor: sub.agent, model: sub.model }}
+        running={!subagentEnded(sub)}
+      />
+    </div>
+  );
+}
+
+/** `bot`: the key of the chat the card is in (the bot's name in its main chat, `fold:<bot>:<session>` in a thread or
+ *  a folder chat). */
 export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot: string }) {
   const subs = fan.subs;
   const total = Math.max(fan.count, subs.length);
@@ -156,7 +178,8 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
   // the app's one clock (a quarter second): this card, the activity line above it and Plans read the same instant
   const now = useClock(running);
   // a row reads "waiting" while its own ask is open in this chat
-  const waiting = waitingSubs(useStore().chats[bot]?.items);
+  const store = useStore();
+  const waiting = waitingSubs(store.chats[bot]?.items);
   // the fan-out's elapsed time: from its first subagent's start (one that ended with its own time began that long
   // before it ended, which can be before omher heard of it) to now, or to its last end; never less than its longest row
   const begun = Math.min(fan.startedAt, ...subs.map((s) => (s.seconds !== undefined && s.endedAt !== undefined ? s.endedAt - s.seconds * 1000 : s.startedAt)));
@@ -170,11 +193,10 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
   const open = () => getStore().actions.openRun(run ?? (fan.delegation ? `delegate:${fan.delegation}` : null));
   // the plan's own title, as its header in Plans says it ("Codex coexistence (live)"); the run's short name until
   // the runs are read
-  const runs = useBotRuns(bot).runs;
+  const runs = useBotRuns(chatTarget(bot, botNames(store)).bot).runs;
   const plan = run ? runs?.find((r) => runName(r.id) === run)?.title || run : null;
   // one subagent's own session, opened in place under the card as a chat (Kami › that subagent › …)
   const [chat, setChat] = useState<SubagentRow | null>(null);
-  const botRow = useStore().bots.find((b) => b.name === bot);
   return (
     <div className="sa-card" data-testid="fanout-card" data-state={running ? "running" : "done"} data-waiting={waits || undefined} data-delegation={fan.delegation}>
       <div className="sa-head">
@@ -203,18 +225,7 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
           <SubagentLine key={s.id} sub={s} now={now} live={live} waiting={waiting.has(s.id)} onChat={() => setChat(chat?.id === s.id ? null : s)} />
         ))}
       </div>
-      {chat && (
-        <div className="sa-chatw" data-testid="subagent-chat-view">
-          <AgentChat
-            bot={bot}
-            botName={botRow?.display_name}
-            target={chat.dag ? { goal: `[dag:${chat.dag.run}/${chat.dag.node}]` } : { goal: chat.goal, since: Math.floor(chat.startedAt / 1000) - (chat.seconds ?? 0) - 120 }}
-            title={chat.goal}
-            facts={{ executor: chat.agent, model: chat.model }}
-            running={!subagentEnded(chat)}
-          />
-        </div>
-      )}
+      {chat && <SubagentChat chat={bot} sub={chat} />}
     </div>
   );
 }

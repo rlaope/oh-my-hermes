@@ -213,6 +213,28 @@ test("the chat's own subagent rows open the same chat view", async ({ page }) =>
   await expect(chat.getByTestId("agent-chat-answer")).toBeVisible();
 });
 
+test("a thread's subagent rows open that chat too: the session is read from the thread's bot, not its chat key", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.goto("/");
+  const made = await mock("mock.threads", { bot: "kami", threads: [{ title: "Sprites", ago: 60, messages: [["user", "start"]] }] });
+  expect(made.ok, JSON.stringify(made)).toBe(true);
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const [id] = made.result.threads as string[];
+  await page.getByTestId(`thread-row-${id}`).getByTestId("thread-open").click();
+  const thread = page.getByTestId("thread-chat");
+  await thread.getByTestId("composer").fill("/delegate two lookups");
+  await page.keyboard.press("Enter");
+  const card = thread.getByTestId("fanout-card");
+  await expect(card.getByTestId("subagent-row")).toHaveCount(2);
+  await card.getByTestId("subagent-chat").first().click();
+  const chat = card.getByTestId("subagent-chat-view").getByTestId("agent-chat");
+  // the trail starts at the bot (its name), and the read is not refused as "no bot named fold:kami:…"
+  await expect(chat.getByTestId("agent-chat-trail").locator(".ac-crumb.root")).toHaveText("Kami");
+  await expect(chat.getByTestId("agent-chat-error")).toHaveCount(0);
+  await expect(chat.getByTestId("agent-chat-timeline").or(chat.getByTestId("agent-chat-none"))).toBeVisible();
+});
+
 test("the op validates and stays read-only", async () => {
   const bad = await mock("runs.node_session", { bot: "kami", ref: "hermes:../../etc/passwd" });
   expect(bad.ok).toBe(false);
