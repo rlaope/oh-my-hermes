@@ -104,6 +104,18 @@ All notable changes will be documented here.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
   shipped chain; a chain you set yourself can still name it.
 
+- **omher: a bot that needed this computer's screen offers to turn computer use on, right in the chat.** When the
+  bot's latest answer names `computer_use` or says it would have to work the screen (a short phrase list in en, ko,
+  ja and zh; fenced code ignored) and its switch reads off, one quiet line shows under that answer in the main chat
+  or a thread: "Kami can't use this Mac's screen yet · Turn on" ("this PC" on Windows). Turn on is the existing
+  `computer.toggle` with only the bot and `on: true`; a missing macOS grant then offers "Allow access…" and a
+  missing driver "Set up…", both opening Settings › Computer. Nothing is sent to the bot, and the line never shows
+  for pinned toolsets, an offline, unread or unknown switch, a bot on another computer, or server mode; an x hides
+  it per bot until the next start. Settings › Computer reads the driver's `unknown` (no CuaDriver daemon) as
+  "Checking…" instead of "Not known", names the rows in English plus the localized macOS name, and says under them
+  that macOS dialogs will name CuaDriver and that Tahoe may add a "direct capture" prompt.
+  (`apps/omher/src/chat/computer/`, `apps/omher/src/settings/computer/`)
+
 - **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
   owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
   `session.resume`), each gateway RPC is bounded on its own, and the overall bound follows the phases the read
