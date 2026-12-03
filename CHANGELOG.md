@@ -198,6 +198,19 @@ All notable changes will be documented here.
   no waiting mode, arrow controls or composer explanation is added. (`apps/omher/bridge/omher_bridge.py`,
   `apps/omher/src/state/store.ts`, `e2e/leftover-steer.spec.ts`, `docs/OMHER-BOUNDARY.md` rule 3)
 
+- **A long message no longer stalls the gateway for up to a second while OMH picks its route hint.** The
+  `pre_llm_call` hook holds the GIL, so a slow hint stops every chat on the gateway. Two readers redid per-message
+  work once per rule or cue: `_rule_suppressed_by_context` re-ran its message-level checks (office material, long
+  document, media extraction) for each of about 130 rules, and `domain_signals` folded and split the whole message
+  again for each of about 190 cues. Both are now read once per message and shared; no phrase or decision changed.
+  Measured on 2,070 messages (the routing corpus, one profile's real user messages, five long synthetic ones), base
+  `a5ee635a7` against this change, two alternating runs: every route-hint payload, per-rule suppression and domain
+  signal identical; p90 17.1 to 11.0 ms, p99 81.7 to 29.3 ms; the real relayed messages over 15,000 characters went
+  from 1,025 / 951 / 665 / 640 / 632 ms to 678 / 564 / 190 / 174 / 167 ms. Still slow and not changed here: an
+  unfenced 40,000-character log takes about 2.8 s in `dag_ulw_cues._trails_off`, which re-reads the message from each
+  clause break. (`src/plugin_bundle/omh/awareness.py`, `src/plugin_bundle/omh/domain_signals.py`,
+  `tests/test_route_hint_long_message.py`)
+
 - **omher: hiding many terminals at once no longer freezes the window for half a second when they park.** A
   terminal off the page and quiet for a while is parked (its scrollback serialized, its xterm disposed). The sweep
   parked every due terminal in one task, about 18 ms each for 2 MiB of scrollback, and WebKit (the macOS app's
