@@ -283,15 +283,15 @@ test("Diff comments go into a Claude Code row of that worktree as one paste, nev
   expect(sent.join("")).not.toContain("\r");
 });
 
-test("Diff comments: the bar and two comments, dark and light (OMHER_SHOTS only)", async ({ page }) => {
-  test.skip(!process.env.OMHER_SHOTS, "screenshots only");
-  for (const theme of ["dark", "light"] as const) {
+// a fresh page per theme: the panel's open state is kept in the page, so a second open() would close it
+for (const theme of ["dark", "light"] as const) {
+  test(`Diff comments: the bar and two comments, ${theme} (OMHER_SHOTS only)`, async ({ page }) => {
+    test.skip(!process.env.OMHER_SHOTS, "screenshots only");
     await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
     await open(page);
     await twoComments(page);
     await page.getByTestId("diff-comments-send").click();
     await expect(page.getByTestId("diff-send-menu")).toBeVisible();
     await page.getByTestId("details-panel").screenshot({ path: `${process.env.OMHER_SHOTS}/diffsend-${theme}.png` });
-    await mock("mock.reset");
-  }
-});
+  });
+}
