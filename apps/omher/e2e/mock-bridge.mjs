@@ -786,6 +786,7 @@ let linearMcp;
 // holds that bot's next apps.list answer until mock.appsRelease {bot}, so a test decides when a reload lands.
 let appState, appsNext, appsDelay, appsHold;
 let pluginsListMode; // mock.pluginsList: { ms, code, line }
+let catalogFail; // mock.catalogFail: how many plugins.catalog reads fail next (unavailable)
 const APPS_RUN_MS = 300;
 const APP_CATALOG = [
   { name: "asana", description: "Asana tasks, projects and goals.", auth: "oauth", asks: ["ASANA_CLIENT_ID", "ASANA_CLIENT_SECRET"], terminal: true, device: false },
@@ -1197,6 +1198,7 @@ function reset() {
   appsNext = {};
   appsDelay = {};
   pluginsListMode = { ms: 0, code: "", line: "" };
+  catalogFail = 0;
   appsHold = new Map(); // bot -> { arrived, release }: its next apps.list waits for mock.appsRelease
   computerState = COMPUTER_READY();
   computerBots = new Map(); // bot -> "on" | "off" | "unknown" (absent: off)
@@ -2397,6 +2399,10 @@ const OPS = {
   },
   "plugins.catalog": (p) => {
     needBot(p);
+    if (catalogFail > 0) {
+      catalogFail -= 1;
+      throw new OpError("unavailable", "the catalog cache could not be read");
+    }
     const q = typeof p.query === "string" ? p.query.trim().toLowerCase() : "";
     const category = p.category || "";
     if ((p.query !== undefined && typeof p.query !== "string") || (category && !CATALOG_CATEGORIES.includes(category)))
@@ -2919,6 +2925,10 @@ const OPS = {
     appsHold.delete(b.name);
     hold?.release();
     return { arrived: !!hold?.arrived };
+  },
+  "mock.catalogFail": (p) => {
+    catalogFail = Number(p.n) || 0;
+    return {};
   },
   "mock.pluginsList": (p) => {
     pluginsListMode = { ms: Number(p.ms) || 0, code: typeof p.code === "string" ? p.code : "", line: typeof p.line === "string" ? p.line : "" };
