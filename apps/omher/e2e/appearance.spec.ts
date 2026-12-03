@@ -109,6 +109,40 @@ test("bubble styles: solid puts your bubble in the accent; open drops the bot's 
   expect(await css(page, "bubble-user", "background-image")).toBe("none");
 });
 
+test("Hermes changes the surfaces, the text and the corners too, in both themes, and says so", async ({ page }) => {
+  await open(page);
+  const token = (name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+  const omh = { bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") };
+  await appearance(page);
+  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
+  // seven sets on one row
+  const tops = await page.getByTestId("palette").getByRole("radio").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+  expect(tops).toHaveLength(7);
+  expect(new Set(tops).size).toBe(1);
+
+  await page.getByTestId("palette-hermes").click();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "hermes");
+  await expect(page.getByTestId("palette-hermes")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("palette-hermes")).toHaveText("Hermes");
+  await expect(page.getByTestId("palette-hint")).toContainText("also changes the backgrounds");
+  // dark: the navy stage and sidebar, the brand blue, the tighter corners
+  expect([await token("--bg"), await token("--side"), await token("--a1"), await token("--r-sm")]).toEqual(["#0e0e23", "#06061f", "#0000f2", "3px"]);
+  expect(await page.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe("rgb(11, 9, 13)");
+  // the logo keeps its colours
+  expect(await token("--l1")).toBe("#a646c4");
+
+  // light: its own surfaces, not dark's navy and not the default light's
+  await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect([await token("--bg"), await token("--side"), await token("--link"), await token("--ink")]).toEqual(["#ffffff", "#f2f2f2", "#0000f2", "#171719"]);
+
+  // another set gives every surface back
+  await page.getByTestId("theme-seg").getByRole("radio", { name: "Dark" }).click();
+  await page.getByTestId("palette-ocean").click();
+  expect({ bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") }).toEqual(omh);
+  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
+});
+
 test("text size changes messages and the composer; every choice survives a reload", async ({ page }) => {
   await open(page);
   await appearance(page);
@@ -163,6 +197,10 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
     ["look-sunset-soft-light", { palette: "sunset", bubbles: "soft", text: "small" }, "light"],
     ["look-forest-solid-light", { palette: "forest", bubbles: "solid", text: "small" }, "light"],
     ["look-rose-open-light", { palette: "rose", bubbles: "open", text: "medium" }, "light"],
+    ["look-hermes-soft-dark", { palette: "hermes", bubbles: "soft", text: "small" }, "dark"],
+    ["look-hermes-open-dark", { palette: "hermes", bubbles: "open", text: "small" }, "dark"],
+    ["look-hermes-soft-light", { palette: "hermes", bubbles: "soft", text: "small" }, "light"],
+    ["look-hermes-solid-light", { palette: "hermes", bubbles: "solid", text: "small" }, "light"],
   ];
   for (const [name, look, theme] of looks) {
     await set(look, theme);
@@ -173,4 +211,10 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
   await appearance(page);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "appearance-dark.png") });
+  await page.getByTestId("palette-hermes").click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SHOTS, "appearance-hermes-dark.png") });
+  await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SHOTS, "appearance-hermes-light.png") });
 });

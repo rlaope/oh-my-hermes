@@ -766,7 +766,7 @@
 }
 .ap-sw {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 6px;
 }
 .ap-swb {
@@ -794,6 +794,10 @@
   height: 26px;
   border-radius: 50%;
   background: linear-gradient(120deg, var(--a1), var(--a2) 55%, var(--a3));
+}
+/* Hermes changes the surfaces too: its swatch is half its navy, half its blue (and is told from Ocean's) */
+.ap-swc[data-palette="hermes"] {
+  background: linear-gradient(135deg, #0e0e23 50%, var(--a1) 50%);
 }
 .ap-swb.on .ap-swc {
   box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--muted);

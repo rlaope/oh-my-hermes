@@ -37,6 +37,7 @@ import { forgetHistory, pruneHistory, restoredText, trackHistory, watchHistorySe
 import { markRestored } from "./term/engine-restored";
 import { savedPanelKeys } from "../terminal/state";
 import { termTheme } from "./term/themes";
+import { pagePalette } from "../theme/pagePalette";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
@@ -3375,13 +3376,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
     }
   };
-  // Every session view calls this when it mounts and when the app theme changes: only a mode the terminals have not
-  // been given yet relooks them all (each mount used to re-apply the look and refit every open terminal)
-  let looked: "dark" | "light" | null = null;
+  // Every session view calls this when it mounts and when the app theme or the colour set changes: only a look the
+  // terminals have not been given yet relooks them all (each mount used to re-apply the look and refit every open
+  // terminal). The colour set is part of it: omher's own terminal theme follows the set (themes.ts termThemeAsDrawn).
+  let looked: string | null = null;
   const setLook = (mode: "dark" | "light") => {
     look = mode;
-    if (mode === looked) return;
-    looked = mode;
+    const key = `${mode}:${pagePalette()}`;
+    if (key === looked) return;
+    looked = key;
     relook();
   };
   onTermSettings(relook);

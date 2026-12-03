@@ -675,6 +675,7 @@ export const ja: Record<Key, string> = {
   "look.colour": "カラー",
   "look.colourAlias": "colour color accent palette 色 カラー アクセント パレット",
   "look.colourHint": "自分の吹き出し、リンク、送信ボタン、動作中のドットの色です。ロゴの色は変わりません。",
+  "look.colourHintHermes": "Hermes は背景、文字、角の丸みも Hermes Agent デスクトップアプリに合わせて変えます。ロゴの色は変わりません。",
   "look.bubbles": "吹き出し",
   "look.bubblesAlias": "bubbles messages chat style 吹き出し メッセージ チャット",
   "look.soft": "ソフト",

@@ -675,6 +675,7 @@ export const zh: Record<Key, string> = {
   "look.colour": "颜色",
   "look.colourAlias": "colour color accent palette 颜色 强调色 调色板",
   "look.colourHint": "影响你的气泡、链接、发送按钮和状态圆点，Logo 颜色保持不变。",
+  "look.colourHintHermes": "Hermes 还会按 Hermes Agent 桌面应用的样子更改背景、文字和圆角，Logo 颜色保持不变。",
   "look.bubbles": "气泡",
   "look.bubblesAlias": "bubbles messages chat style 气泡 消息 聊天",
   "look.soft": "柔和",

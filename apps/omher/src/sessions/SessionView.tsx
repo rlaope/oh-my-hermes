@@ -119,9 +119,11 @@ function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
     // re-attach only when the session changes; theme changes go through setLook below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rec.id]);
+  // the colour set too: omher's own terminal theme follows it
+  const palette = s.ui.look.palette;
   useEffect(() => {
     getSessions().setLook(mode);
-  }, [mode]);
+  }, [mode, palette]);
   return (
     <div className="term-wrap" ref={wrap} data-testid="terminal" data-session={rec.id}>
       <div className="term-box" ref={box} />

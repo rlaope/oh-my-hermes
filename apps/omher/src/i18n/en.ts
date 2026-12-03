@@ -677,6 +677,7 @@ export const en = {
   "look.colour": "Colour",
   "look.colourAlias": "colour color accent palette",
   "look.colourHint": "Your bubble, links, the send button and live dots. The logo keeps its colours.",
+  "look.colourHintHermes": "Hermes also changes the backgrounds, the text and the corners, after the Hermes Agent desktop app. The logo keeps its colours.",
   "look.bubbles": "Bubbles",
   "look.bubblesAlias": "bubbles messages chat style",
   "look.soft": "Soft",

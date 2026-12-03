@@ -214,3 +214,68 @@ for (const theme of ["dark", "light"] as const) {
     });
   });
 }
+
+test("under the Hermes colour set omher's own terminal theme is that set's pair, and goes back with the set", async ({ page }) => {
+  await page.addInitScript(() => {
+    if (!sessionStorage.getItem("look-set")) localStorage.setItem("omher.look", JSON.stringify({ palette: "hermes" }));
+    sessionStorage.setItem("look-set", "1");
+  });
+  await open(page, "dark");
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "hermes");
+  await terminalClaude(page);
+  // the colours the session's own terminal was given
+  const drawn = () =>
+    page.evaluate(() => {
+      type T = { element?: HTMLElement; options: { theme?: { background?: string; foreground?: string } } };
+      const set = (window as unknown as { __omherTerms?: Set<T> }).__omherTerms;
+      const th = [...(set ?? [])].find((x) => x.element?.closest(".term-host"))!.options.theme;
+      return `${th?.background} ${th?.foreground}`;
+    });
+  const look = (palette: string, theme: string) =>
+    page.evaluate(
+      async ([p, t]) => {
+        const m = await import(/* @vite-ignore */ "/src/state/store.ts");
+        m.getStore().actions.setLook({ palette: p });
+        m.getStore().actions.setTheme(t);
+      },
+      [palette, theme] as const,
+    );
+  // made under the set: the stage's navy from its first frame, the same colour as the page around it
+  expect(await drawn()).toBe("#0e0e23 #dcdce0");
+  expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--bg").trim())).toBe("#0e0e23");
+
+  await page.evaluate((bytes) => {
+    type T = { element?: HTMLElement; write(data: string): void };
+    const set = (window as unknown as { __omherTerms?: Set<T> }).__omherTerms;
+    [...(set ?? [])].find((x) => x.element?.closest(".term-host"))!.write(bytes);
+  }, `\r\x1b[2K${termSample()}`);
+  await expect(page.locator(".xterm-rows")).toContainText("42 passed");
+  const shot = async (name: string) => {
+    if (!SHOTS) return;
+    mkdirSync(SHOTS, { recursive: true });
+    await page.mouse.move(640, 40);
+    await page.waitForTimeout(350);
+    await page.screenshot({ path: join(SHOTS, `${name}.png`), animations: "disabled" });
+  };
+  await shot("term-look-hermes-dark");
+
+  // an open terminal follows the set: another set gives omher's own back, and Hermes' light is its own
+  await look("ocean", "dark");
+  await expect.poll(drawn).toBe("#0b090d #dcd6de");
+  await look("hermes", "light");
+  await expect.poll(drawn).toBe("#ffffff #303037");
+  await shot("term-look-hermes-light");
+
+  // Settings > Terminal: the pick is still omher's own, by its id and name, drawn in the set's colours
+  await look("hermes", "dark");
+  await settings(page);
+  await expect(page.getByTestId("term-preview")).toHaveAttribute("data-theme-id", "omher-dark");
+  const row = page.getByTestId("term-theme-omher-dark");
+  await expect(row).toHaveAttribute("aria-checked", "true");
+  await expect(row).toContainText("omher Dark");
+  expect(await row.locator(".tm-sw").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(14, 14, 35)");
+  // a theme picked from the catalog is drawn as it is
+  expect(await page.getByTestId("term-theme-dracula").locator(".tm-sw").evaluate((e) => getComputedStyle(e).backgroundColor)).toBe("rgb(40, 42, 54)");
+  await fits(page, "hermes dark");
+  await shot("term-look-settings-hermes-dark");
+});

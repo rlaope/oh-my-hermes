@@ -4,6 +4,7 @@
 import type { ITheme } from "@xterm/xterm";
 import type { TermCustomTheme, TermSettings } from "./settings";
 import { ORCA_TERM_THEMES } from "./themes-orca";
+import { pagePalette } from "../../theme/pagePalette";
 
 export interface TermTheme {
   id: string;
@@ -65,6 +66,57 @@ const OMHER_LIGHT: ITheme = {
   brightWhite: "#ffffff",
 };
 
+// omher's own two under the Hermes colour set (theme/tokens.css "hermes"), matched to its tokens the same way: the
+// stage's navy and the page's white, its ink, its status colours and the inks Hermes gives its accents.
+const HERMES_DARK: ITheme = {
+  background: "#0e0e23",
+  foreground: "#dcdce0",
+  cursor: "#f2f2f2",
+  cursorAccent: "#0e0e23",
+  selectionBackground: "#4d4dff66",
+  selectionInactiveBackground: "#4d4dff3a",
+  black: "#171635",
+  red: "#ff7373",
+  green: "#3fd68a",
+  yellow: "#f2c230",
+  blue: "#8585ff",
+  magenta: "#ff80b0",
+  cyan: "#4fd8e0",
+  white: "#dcdce0",
+  brightBlack: "#7c7c8c",
+  brightRed: "#ff9a9a",
+  brightGreen: "#6fe6a8",
+  brightYellow: "#f7d766",
+  brightBlue: "#a8a8ff",
+  brightMagenta: "#ffa6c8",
+  brightCyan: "#7fe9ee",
+  brightWhite: "#f2f2f2",
+};
+const HERMES_LIGHT: ITheme = {
+  background: "#ffffff",
+  foreground: "#303037",
+  cursor: "#171719",
+  cursorAccent: "#ffffff",
+  selectionBackground: "#0000f233",
+  selectionInactiveBackground: "#0000f21f",
+  black: "#171719",
+  red: "#b3293d",
+  green: "#0f6d4a",
+  yellow: "#8a4b00",
+  blue: "#0000f2",
+  magenta: "#b0124f",
+  cyan: "#00696b",
+  white: "#e5e5e5",
+  brightBlack: "#6a6a74",
+  brightRed: "#d0384d",
+  brightGreen: "#16855b",
+  brightYellow: "#a86a00",
+  brightBlue: "#2b2bff",
+  brightMagenta: "#c9306a",
+  brightCyan: "#0b858a",
+  brightWhite: "#ffffff",
+};
+
 /** Every theme a person can pick. omher's own two come first and are the defaults. */
 export const TERM_THEMES: readonly TermTheme[] = [
   { id: "omher-dark", name: "omher Dark", kind: "dark", theme: OMHER_DARK },
@@ -78,6 +130,16 @@ export const ANSI_NORMAL = ["black", "red", "green", "yellow", "blue", "magenta"
 export const ANSI_BRIGHT = ["brightBlack", "brightRed", "brightGreen", "brightYellow", "brightBlue", "brightMagenta", "brightCyan", "brightWhite"] as const;
 
 export const termThemeById = (id: string): TermTheme | undefined => TERM_THEMES.find((t) => t.id === id);
+
+/** A catalog theme as it is drawn now. omher's own two are "the page's own colours", so under the Hermes colour
+ *  set, whose page is navy, they are that set's pair; they keep their id and name, and every other theme (a pick
+ *  from the catalog, an import, an edit) is drawn as it is. */
+export function termThemeAsDrawn(t: TermTheme): TermTheme {
+  if (pagePalette() !== "hermes") return t;
+  if (t.id === "omher-dark") return { ...t, theme: HERMES_DARK };
+  if (t.id === "omher-light") return { ...t, theme: HERMES_LIGHT };
+  return t;
+}
 
 /** The id the person's own theme (Settings › Terminal › Import from…) is picked by. */
 export const CUSTOM_THEME_ID = "custom";
@@ -123,8 +185,8 @@ export function editedTermTheme(mode: "dark" | "light", s: TermSettings): TermTh
 /** The catalog entry a terminal uses under app theme `mode`: the pick for that mode, else omher's own for it. */
 export function termThemePick(mode: "dark" | "light", s: TermSettings): TermTheme {
   const id = mode === "light" ? s.themeLight : s.themeDark;
-  if (id === EDITED_THEME_ID) return editedTermTheme(mode, s) ?? basePick(mode, "", s);
-  return basePick(mode, id, s);
+  if (id === EDITED_THEME_ID) return editedTermTheme(mode, s) ?? termThemeAsDrawn(basePick(mode, "", s));
+  return termThemeAsDrawn(basePick(mode, id, s));
 }
 
 /** The theme a terminal uses under app theme `mode`. */
