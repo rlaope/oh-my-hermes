@@ -343,6 +343,7 @@
   --danger: #b3293d;
   --accent: #0000f2;
   --link: #0000f2;
+  --spin: #0000f2; /* the accent block's lightened blue is 3:1 on white: a spinner that thin needs more */
 
   --bub-bot: #f2f2f2;
   --bub-me: #e0e0fd; /* the blue at 12% on white */

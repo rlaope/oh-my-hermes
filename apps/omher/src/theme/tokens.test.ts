@@ -61,9 +61,9 @@ describe("the hermes colour set", () => {
       expect(DARK[name], `dark ${name}`).toBeTruthy();
       expect(LIGHT[name], `light ${name}`).toBeTruthy();
     }
-    // light's link and bubble are its own: the accent block's are the dark ones
-    expect(LIGHT["--link"]).toBeTruthy();
-    expect(LIGHT["--bub-me"]).toBeTruthy();
+    // light's link, bubble and spinner are its own: the accent block's are the dark ones, and that block comes
+    // after the base light rule in the file, so what light does not restate it gets from dark
+    for (const name of Object.keys(ACCENT).filter((n) => !/^--a\d$/.test(n))) expect(LIGHT[name], `light ${name}`).toBeTruthy();
   });
 
   it("keeps the accent in the block the Settings swatch reads, and the surfaces out of it", () => {
@@ -87,6 +87,10 @@ describe("the hermes colour set", () => {
     for (const fg of ["--link", "--accent", "--ok", "--danger"]) expect(contrast(rgb(mode, fg), rgb(mode, "--bg")), fg).toBeGreaterThanOrEqual(4.5);
     // a link inside either bubble
     for (const bg of ["--bub-bot", "--bub-me"]) expect(contrast(rgb(mode, "--link"), rgb(mode, bg)), `--link on ${bg}`).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(MODES)("%s: a spinner, a mark a pixel or two thick, reads at 4.5:1 on the chat and the sidebar", (mode) => {
+    for (const bg of ["--bg", "--side"]) expect(contrast(rgb(mode, "--spin"), rgb(mode, bg)), `--spin on ${bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
   it.each(MODES)("%s: the ink on the accent reads on every stop of its gradient", (mode) => {

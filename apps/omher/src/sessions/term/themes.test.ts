@@ -162,6 +162,25 @@ describe("omher's own themes under the Hermes colour set", () => {
     expect(termThemeAsDrawn(termThemeById("omher-light")!).theme.blue).toBe("#0000f2");
   });
 
+  it("stay the set's pair when one colour is edited, and an edit made under another set joins the pair", () => {
+    // what Customize colours stores for one changed colour of the theme in force (settings/terminal/TermColors.tsx)
+    const edited = { ...TERM_DEFAULTS, themeDark: "edited", edits: { dark: { base: "omher-dark", colors: { cursor: "#ff0000" } }, light: null } };
+    expect(termTheme("dark", edited)).toMatchObject({ background: "#0b090d", foreground: "#dcd6de", cursor: "#ff0000" });
+    setPagePalette("hermes");
+    expect(termTheme("dark", edited)).toMatchObject({ background: "#0e0e23", foreground: "#dcdce0", blue: "#8585ff", cursor: "#ff0000" });
+    expect(termThemePick("dark", edited)).toMatchObject({ id: "edited", name: "omher Dark", kind: "dark" });
+    // an edit that started from a catalog theme is that theme's, whatever the set
+    const dracula = { ...edited, edits: { dark: { base: "dracula", colors: { cursor: "#ff0000" } }, light: null } };
+    expect(termTheme("dark", dracula)).toMatchObject({ background: "#282a36", cursor: "#ff0000" });
+  });
+
+  it("are the same object on every call, as a catalog theme is, so a preview holding one is not redrawn", () => {
+    setPagePalette("hermes");
+    expect(termThemePick("dark", TERM_DEFAULTS)).toBe(termThemePick("dark", TERM_DEFAULTS));
+    expect(termTheme("light", TERM_DEFAULTS)).toBe(termTheme("light", TERM_DEFAULTS));
+    expect(termThemeAsDrawn(termThemeById("omher-dark")!)).toBe(termThemePick("dark", TERM_DEFAULTS));
+  });
+
   it("give every slot a hex colour, bright colours that are the normal ones brighter, and text that reads", () => {
     setPagePalette("hermes");
     for (const mode of ["dark", "light"] as const) {

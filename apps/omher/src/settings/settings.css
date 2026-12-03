@@ -288,7 +288,7 @@
 }
 .st-dot.working {
   background: var(--g-accent);
-  box-shadow: 0 0 0 2px rgba(211, 60, 141, 0.18);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--a2) 18%, transparent);
 }
 .st-count {
   margin-left: auto;

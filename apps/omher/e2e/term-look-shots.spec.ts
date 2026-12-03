@@ -259,11 +259,25 @@ test("under the Hermes colour set omher's own terminal theme is that set's pair,
   };
   await shot("term-look-hermes-dark");
 
-  // an open terminal follows the set: another set gives omher's own back, and Hermes' light is its own
+  // the bottom panel's terminal is another one (terminal/terms.ts), relooked on its own path
+  await page.keyboard.press("Control+Backquote");
+  const backgrounds = () =>
+    page.evaluate(() => {
+      type T = { element?: HTMLElement; options: { theme?: { background?: string } } };
+      const set = (window as unknown as { __omherTerms?: Set<T> }).__omherTerms;
+      return [...(set ?? [])].filter((x) => x.element?.isConnected).map((x) => x.options.theme?.background);
+    });
+  await expect.poll(async () => (await backgrounds()).length).toBeGreaterThanOrEqual(2);
+  expect(new Set(await backgrounds())).toEqual(new Set(["#0e0e23"]));
+
+  // every open terminal follows the set: another set gives omher's own back, and Hermes' light is its own
   await look("ocean", "dark");
   await expect.poll(drawn).toBe("#0b090d #dcd6de");
+  await expect.poll(async () => [...new Set(await backgrounds())]).toEqual(["#0b090d"]);
   await look("hermes", "light");
   await expect.poll(drawn).toBe("#ffffff #303037");
+  await expect.poll(async () => [...new Set(await backgrounds())]).toEqual(["#ffffff"]);
+  await page.keyboard.press("Control+Backquote");
   await shot("term-look-hermes-light");
 
   // Settings > Terminal: the pick is still omher's own, by its id and name, drawn in the set's colours

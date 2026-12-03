@@ -3887,8 +3887,9 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.theme", theme });
     },
     setLook(look) {
+      // before the listeners hear of it: one that draws a terminal in the same tick reads the new set
+      if (look.palette) setPagePalette(look.palette);
       dispatch({ type: "ui.look", look });
-      setPagePalette(state.ui.look.palette);
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem("omher.look", JSON.stringify(state.ui.look));
       } catch {

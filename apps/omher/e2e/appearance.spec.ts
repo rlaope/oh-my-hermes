@@ -141,6 +141,8 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
   await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
   expect([await token("--bg"), await token("--side"), await token("--link"), await token("--ink")]).toEqual(["#ffffff", "#f2f2f2", "#0000f2", "#171719"]);
+  // the spinner too: dark's lightened blue is 3:1 on white, and the accent block that sets it also matches here
+  expect(await token("--spin")).toBe("#0000f2");
 
   // another set gives every surface back
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Dark" }).click();

@@ -136,10 +136,14 @@ export const termThemeById = (id: string): TermTheme | undefined => TERM_THEMES.
  *  from the catalog, an import, an edit) is drawn as it is. */
 export function termThemeAsDrawn(t: TermTheme): TermTheme {
   if (pagePalette() !== "hermes") return t;
-  if (t.id === "omher-dark") return { ...t, theme: HERMES_DARK };
-  if (t.id === "omher-light") return { ...t, theme: HERMES_LIGHT };
-  return t;
+  return HERMES_OWN[t.id] ?? t;
 }
+// made once: a caller that holds the entry (Settings > Terminal's preview redraws when its theme object changes)
+// gets the same object on every call, as it does from the catalog
+const HERMES_OWN: Record<string, TermTheme> = {
+  "omher-dark": { ...TERM_THEMES[0], theme: HERMES_DARK },
+  "omher-light": { ...TERM_THEMES[1], theme: HERMES_LIGHT },
+};
 
 /** The id the person's own theme (Settings › Terminal › Import from…) is picked by. */
 export const CUSTOM_THEME_ID = "custom";
@@ -173,7 +177,9 @@ function basePick(mode: "dark" | "light", id: string, s: TermSettings): TermThem
 export function editedTermTheme(mode: "dark" | "light", s: TermSettings): TermTheme | null {
   const e = s.edits[mode];
   if (!e) return null;
-  const base = basePick(mode, e.base, s);
+  // an edit that started from omher's own theme started from it as drawn: changing one colour under the Hermes
+  // colour set keeps the rest of that set's pair
+  const base = termThemeAsDrawn(basePick(mode, e.base, s));
   const { border, ...colors } = e.colors;
   const theme: ITheme = { ...base.theme, ...colors };
   // a picked selection is opaque; the inactive one is it, fainter

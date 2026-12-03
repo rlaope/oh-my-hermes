@@ -244,8 +244,8 @@ All notable changes will be documented here.
   a navy stage and sidebar with the brand blue `#0000f2` in dark, neutral grays with the blue as the ink of links in
   light, and titles in Oswald (bundled, 72 kB; titles only, so Korean, Japanese and Chinese text keeps omher's own
   fonts). The line under "Colour" says so while the set is picked. omher's own terminal theme follows the set (the
-  stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog, an
-  import and an edit are drawn as they are. The values are the redesign's own tokens (NousResearch/hermes-agent,
+  stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog and
+  an import are drawn as they are, and colours edited by hand stay as edited on top of the pair. The values are the redesign's own tokens (NousResearch/hermes-agent,
   MIT), its translucent veils flattened to the colour each lands on; its launch artwork is not carried over. Every
   contrast the base tokens promise is held again on the new surfaces (4.5:1 for text, the faintest gray and the 16
   terminal colours), checked from `tokens.css` itself. Looked at in Chromium on macOS (the chat, Settings and a
