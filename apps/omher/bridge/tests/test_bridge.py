@@ -963,6 +963,28 @@ class EventMapping(BridgeCase):
             details = [e["detail"] for e in s.events if e["event"] == "tool.start"]
             self.assertEqual(len(details[1]), 160)
 
+    async def test_terminal_comment_is_the_steps_label_and_the_command_stays_its_detail(self):
+        import omher_bridge
+        key = "password=hunter2"
+        async with Env() as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            c = env.clients["kami"]
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "x",
+                                  "args": {"command": f"# Checking the environment with {key}\nuname -a && node -v"}})
+            c.push("tool.start", {"tool_id": "t2", "name": "terminal", "context": "x", "args": {"command": "ls -la"}})
+            c.push("tool.start", {"tool_id": "t3", "name": "terminal", "context": "x", "args": {"command": "#!/bin/sh\nls"}})
+            c.push("tool.start", {"tool_id": "t4", "name": "read_file", "context": "x", "args": {"path": "# a.txt"}})
+            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 4)
+            starts = [e for e in s.events if e["event"] == "tool.start"]
+            self.assertEqual(starts[0]["label"], "Checking the environment with password=••••")
+            self.assertNotIn("hunter2", starts[0]["label"])
+            # the command itself stays the step's detail, as tool_detail makes it
+            self.assertEqual(starts[0]["detail"], omher_bridge.tool_detail(
+                "terminal", {"command": f"# Checking the environment with {key}\nuname -a && node -v"}, "x"))
+            for e in starts[1:]:
+                self.assertNotIn("label", e)
+
     async def test_interrupted_and_error_outcomes(self):
         async with Env() as env:
             s = await self.open(env)

@@ -8,6 +8,8 @@ import { appSounds, soundFor, type SoundBoard } from "../lib/sounds";
 import { promptText } from "../chat/parts/attachFiles";
 import { COMPUTER_TOOL, computerLine } from "../chat/activity/computerSteps";
 import { browserLine, isBrowserSentence } from "../chat/activity/browserSteps";
+import { liveVerb } from "../chat/activity/verbs";
+import { liveStepLabel } from "../chat/activity/groups";
 import { findTokens, toWire } from "../chat/parts/skillTokens";
 import { forBots, parseResume, RESUME_KEY, type ResumeSnap } from "../app/resume";
 import { getDraft } from "../app/drafts";
@@ -93,6 +95,8 @@ export interface Step {
   dag?: { run: string; node: string }[];
   /** computer_use: Hermes' action (click, capture, type…); `detail` is then the app (rule 52). */
   action?: string;
+  /** terminal: the `# comment` its command starts with, as the bridge read it (masked, one line): the step's title. */
+  label?: string;
   /** A file edit's change, per file (SESSIONS agents), for the step's diff view. */
   diff?: DiffFile[];
   /** Read back from a record with no later timestamp (a child's session): its length is unknown, none is shown. */
@@ -663,30 +667,24 @@ export interface AppState {
 
 // ---- activity text --------------------------------------------------------------------------
 
-const VERBS: Record<string, Key> = {
-  terminal: "live.running",
-  read_file: "live.reading",
-  search_files: "live.searching",
-  web_search: "live.searchingWeb",
-  web_extract: "live.reading",
-  write_file: "live.editing",
-  patch: "live.editing",
-  delegate_task: "live.asking",
-  skill_view: "live.usingSkill",
-  skill_use: "live.usingSkill",
-  browser_cdp: "live.br.cdp",
-  message_agent: "live.messaging",
-};
 
-/** "<Verb> <detail>" for a tool call, the verb in the current language; unknown tools keep their own name. A
+/** "<Verb> <detail>" for a tool call, the verb in the current language (verbs.ts, the step list's own table); an
+ *  unknown tool reads as its name with underscores spaced. A
  *  computer_use call reads as its action in the app (`action`, rule 52): "Clicking in Safari"; a browser call as its
  *  label or action (rule 53). */
 export function activityText(name: string, detail: string, action?: string): string {
   if (name === COMPUTER_TOOL) return computerLine(action, detail, true);
   if (isBrowserSentence(name)) return browserLine(name, action, detail, true);
-  const verb = VERBS[name] ? tr(VERBS[name]) : name;
+  const verb = liveVerb(name);
   const d = (detail ?? "").trim();
   return d ? `${verb} ${d}` : verb;
+}
+
+/** The running line for a turn whose latest step is the last of `steps`: its human label (a `# comment` label, or
+ *  the run it belongs to, groups.ts) or "<verb> <detail>". */
+function stepStatus(steps: Step[]): string {
+  const last = steps[steps.length - 1];
+  return liveStepLabel(steps) ?? activityText(last.name, last.detail, last.action);
 }
 
 /** The status of a turn found running on open, before any event: shown as "Working…" in the current language. */
@@ -729,7 +727,12 @@ export function parsePlan(items: unknown): PlanItem[] {
   });
 }
 
-/** The live text split for display: when it is the latest tool's text, `code` holds its command or path. */
+/** When a step ended: its start plus Hermes' duration when the end carries one (never after `now`), else `now`. */
+export const stepEnd = (s: Step, ms: unknown, now: number) =>
+  typeof ms === "number" && Number.isFinite(ms) && ms > 0 ? Math.min(now, s.startedAt + ms) : now;
+
+/** The live text split for display: when it is the latest tool's text, `code` holds its command or path; a step's
+ *  human label (stepStatus) stays whole. */
 export function liveLabel(t: Turn): { verb: string; code?: string } {
   const status = t.status || WORKING;
   const last = t.steps[t.steps.length - 1];
@@ -946,7 +949,7 @@ function doneWaiting(c: Chat): Chat {
   if (!t || (t.status !== tr("live.waitApproval") && t.status !== tr("live.waitAnswer"))) return c;
   if (c.items.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(c.items, i))) return c;
   const last = t.steps[t.steps.length - 1];
-  return patchTurn(c, (x) => ({ ...x, status: last && last.endedAt === undefined ? activityText(last.name, last.detail, last.action) : "" }));
+  return patchTurn(c, (x) => ({ ...x, status: last && last.endedAt === undefined ? stepStatus(t.steps) : "" }));
 }
 
 /** The agent took back the person's last message: it and everything after it leave the chat. */
@@ -1574,14 +1577,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const preface = c.turn && ask && hideSplitBlocks(c.turn.streaming.slice(c.turn.cut ?? 0)).trim();
         const context = ask && !preface && c.turn?.lastProgress;
         const base = context ? withItems(c, c.items.map((i) => i.kind === "progress" && i.id === context ? { ...i, clarifyContext: true } : i)) : c;
-        const stepped = patchTurn(base, (t) => ({
-          ...t,
-          status: activityText(ev.name, ev.detail, ev.action),
-          ...(ask ? { askNote: preface || undefined } : {}),
-          lastProgress: undefined,
-          // what was written before this call was commentary on it, not the answer
-          cut: t.streaming.length,
-          steps: [
+        const stepped = patchTurn(base, (t) => {
+          const steps: Step[] = [
             ...t.steps,
             {
               id: ev.tool_id,
@@ -1590,9 +1587,19 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
               startedAt: now,
               ...(ev.dag?.length ? { dag: ev.dag } : {}),
               ...(ev.action ? { action: ev.action } : {}),
+              ...(typeof ev.label === "string" && ev.label.trim() ? { label: ev.label.trim() } : {}),
             },
-          ],
-        }));
+          ];
+          return {
+            ...t,
+            status: stepStatus(steps),
+            ...(ask ? { askNote: preface || undefined } : {}),
+            lastProgress: undefined,
+            // what was written before this call was commentary on it, not the answer
+            cut: t.streaming.length,
+            steps,
+          };
+        });
         return card && stepped.turn ? withItemAtSlot(stepped, card) : stepped;
       });
     case "tool.end":
@@ -1608,7 +1615,9 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         const next = marked(
           patchTurn(c, (t) => ({
             ...t,
-            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: now, ok: ev.ok, ...err } : s)),
+            // Hermes' own duration of the step (`ms`, from its duration_s) before when its end arrived: a parallel batch's
+            // ends arrive together, and each would get the batch's longest time
+            steps: t.steps.map((s) => (s.id === ev.tool_id ? { ...s, endedAt: stepEnd(s, ev.ms, now), ok: ev.ok, ...err } : s)),
           })),
         );
         return err.error ? keptErrors(next) : next;

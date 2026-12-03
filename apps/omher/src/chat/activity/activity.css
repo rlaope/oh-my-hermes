@@ -48,6 +48,14 @@
   color: var(--danger);
   font-weight: 700;
 }
+/* a finished turn with failed steps: the needs amber "!", never the green check */
+.act-ic.warn {
+  color: var(--needs-text);
+  font-weight: 700;
+}
+.act-fail-n {
+  color: var(--needs-text);
+}
 /* the turn waits on the person: the sidebar row's amber dot in the spinner's place, still */
 .act-ic.waiting {
   width: 7px;
@@ -57,20 +65,29 @@
   background: var(--needs);
 }
 
-/* skill chip: the one brand-gradient element in the line */
+/* skill chip: a quiet outlined tag, on the running and the finished line alike; the line's colour and motion belong to
+   the spinner and the running step's pulse, not to the skill's name */
 .act-skill {
   display: inline-flex;
   align-items: center;
-  height: 18px;
-  padding: 0 6px;
+  height: 16px;
+  padding: 0 5px;
+  border: 1px solid var(--line);
   border-radius: var(--r-sm);
   font-family: var(--mono);
   font-size: 11px;
-  color: #fff;
-  background: var(--g-accent);
-  flex: none;
+  color: var(--muted);
+  background: none;
+  /* on the capped live line the chips give way first: the running step's words stay whole */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   animation: pop 0.22s ease both;
+}
+.act[data-state="live"] .act-tick {
+  color: var(--body);
 }
 
 /* the live line stays short: a capped width with one line and an ellipsis; the full text is the hover title */
@@ -79,7 +96,8 @@
 }
 .act-live {
   display: block;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  max-width: 72%;
   min-width: 0;
   overflow: hidden;
 }
@@ -216,28 +234,95 @@
 .act-step.fail .s {
   color: var(--danger);
 }
-/* a failed step: a red edge over the details' line and an "error" chip before its time (rule 57 opens it to why) */
+/* a failed step: a red edge over the details' line (rule 57 opens it to why); the first line of why sits right under
+   it, and under that whether the turn carried on */
 .act-step.fail {
   margin-left: -15px;
   padding-left: 13px;
   border-left: 2px solid var(--danger);
 }
-.act-err-chip {
+.act-why,
+.act-raw {
+  display: block;
+  min-width: 0;
+  padding-left: 12px;
+  font-family: var(--mono);
+  font-size: 11px;
+  line-height: 16px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.act-why {
+  color: var(--danger);
+}
+.act-raw {
+  color: var(--quiet);
+}
+.act-rec {
+  display: block;
+  padding-left: 12px;
+  font-size: 11px;
+  line-height: 16px;
+  color: var(--quiet);
+}
+/* the sidebar's readable needs amber (sidebar.css sets it on .act-h only) */
+.act-det {
+  --needs-text: #e9a23b;
+}
+[data-theme="light"] .act-det {
+  --needs-text: #94570a;
+}
+.act-rec.unrecovered {
+  color: var(--needs-text);
+}
+/* a run of one tool's steps as one row; opened, its steps sit indented under it */
+.act-grp {
+  cursor: pointer;
+}
+.act-grp .act-chev {
+  align-self: center;
+}
+.act-grp.open .act-chev {
+  transform: rotate(90deg);
+}
+.act-grp-in {
+  display: grid;
+  gap: 2px;
+  margin-left: 2px;
+  padding-left: 10px;
+  border-left: 1px dashed var(--line);
+}
+.act-raw-tog {
+  justify-self: start;
+  padding: 0;
+  font-size: 11px;
+  color: var(--quiet);
+}
+.act-raw-tog:hover {
+  color: var(--body);
+}
+/* the step running now: the brand's breathing dot in front of it */
+.act-pulse {
   flex: none;
   align-self: center;
-  padding: 0 5px;
-  border-radius: 3px;
-  font-size: 10px;
-  line-height: 15px;
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 13%, transparent);
+  width: 6px;
+  height: 6px;
+  margin-right: -2px;
+  border-radius: 50%;
+  background: var(--spin);
+  animation: act-pulse 1.4s ease-in-out infinite;
 }
-.act-err-chip + .s {
-  margin-left: 0;
-  padding-left: 6px;
-}
-.act-step.fail .act-err-chip {
-  margin-left: auto;
+@keyframes act-pulse {
+  0%,
+  100% {
+    opacity: 0.45;
+    box-shadow: 0 0 0 0 color-mix(in srgb, var(--spin) 45%, transparent);
+  }
+  50% {
+    opacity: 1;
+    box-shadow: 0 0 0 4px color-mix(in srgb, var(--spin) 0%, transparent);
+  }
 }
 /* stopped by the person: not a failure; its own mark and verb, the time in words */
 .act-step.stopped .k,
@@ -276,13 +361,15 @@
 
 @media (prefers-reduced-motion: reduce) {
   .act-tick-t.in,
-  .act-skill {
+  .act-skill,
+  .act-pulse {
     animation: none !important;
   }
   .act-tick-t.out {
     display: none;
   }
   .act-chev,
+  .act-grp .act-chev,
   .sa-chev {
     transition: none;
   }
