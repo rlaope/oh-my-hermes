@@ -13,6 +13,7 @@ import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
 import { BotAskCard, BotInBubble, BotReplyLine, ProcessDoneLine } from "../cards/BotMessages";
+import { SplitTaskCard } from "../cards/SplitTask";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { Avatar } from "../../ui";
@@ -205,6 +206,8 @@ export function Timeline({
         return <BotInBubble bot={bot} item={it} />;
       case "processDone":
         return <ProcessDoneLine item={it} />;
+      case "splitTask":
+        return <SplitTaskCard bot={bot} item={it} />;
     }
   };
 
