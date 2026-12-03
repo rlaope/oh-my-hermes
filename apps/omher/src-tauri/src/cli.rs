@@ -268,7 +268,11 @@ fn open_url(url: &str) -> std::io::Result<()> {
     let (program, pre): (&str, &[&str]) = ("cmd", &["/c", "start", ""]);
     #[cfg(not(any(target_os = "macos", windows)))]
     let (program, pre): (&str, &[&str]) = ("xdg-open", &[]);
-    let st = std::process::Command::new(program).args(pre).arg(url).stdin(std::process::Stdio::null()).status()?;
+    let mut cmd = std::process::Command::new(program);
+    cmd.args(pre).arg(url).stdin(std::process::Stdio::null());
+    // inside a Linux AppImage the opener gets the host's environment, not AppRun's library paths
+    crate::appimage::host_env(&mut cmd);
+    let st = cmd.status()?;
     if st.success() {
         Ok(())
     } else {

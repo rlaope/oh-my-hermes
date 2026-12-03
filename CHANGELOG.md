@@ -39,6 +39,13 @@ All notable changes will be documented here.
   `PanelButton` as the main chat, right of the model control, with the live dot while the bot's subagents work.
   (`apps/omher/src/threads/ThreadChat.tsx`)
 
+- **omher: agents and scripts can ask omher what runs from a shell.** `omher ls [--json]` lists the TERMINALS
+  sessions (link id, state, CLI, title, folder), `omher status [--json]` counts them by state with the SSH peers,
+  custom agents and whether the app runs, `omher open <link>` opens one `omher://terminal/<id>` through the OS, and
+  `omher --skill` prints a compact manual for agents. All of it is read-only: it reads omher's own owner-only files,
+  writes nothing, uses no network and never starts the app; launching omher with no argument or with a link is
+  unchanged. Boundary rule 79. (`apps/omher/src-tauri/src/cli.rs`)
+
 - **omher: each thread has its own model.** A thread's header now holds the same model and reasoning control as the
   bot's main chat. A thread still starts on its bot's model; a pick there changes that thread only, through
   `chat.set_model` with the thread as `session` (Hermes' own `session.mutate` on that session), and leaves the main

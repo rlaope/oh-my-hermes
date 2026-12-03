@@ -109,6 +109,32 @@ Python, and keeps one `ssh` link (the same one Remote machines uses) to that ser
 when it drops. Settings › General › Server has Change server and Use this computer, which deletes the file.
 Terminals stay this computer's own, apart from a terminal opened on that server itself (rule 68); handing a bot a folder here and remote machines are off. `BOUNDARY.md` rule 47.
 
+## Command line
+
+The omher binary answers a few read-only commands, so an agent or a script can ask what runs without opening the
+window. They never start the app, the bridge or anything on the network, and write nothing
+([boundary rule 79](../../docs/OMHER-BOUNDARY.md)).
+
+```sh
+omher ls [--json]        # TERMINALS sessions: link id, state, CLI, title, folder (--json adds wait_kind, written_at, stale)
+omher status [--json]    # counts by state, SSH peers, custom agents, whether the app runs
+omher open <link id>     # or omher://terminal/<id>: asks the OS to open that terminal in omher
+omher --skill            # the full manual for agents: every command, its JSON fields and exit codes
+omher help               # short usage
+```
+
+Exit codes: 0 ok, 1 read error, 2 usage error. `ls` and `status` read only omher's own owner-only files under
+`~/.omher` (the TERMINALS status files, `peers.json`, `custom-agents.json`), and of a terminal only what its status
+file already holds for bots; never its output, a command or a dialog's text. Status files are kept on macOS and Linux
+only, so `ls` is empty on Windows. Typing into a terminal is not a command here: a bot asks through its
+`omh_omher_terminal` tool and only your Allow types it.
+
+Where the binary is: `/Applications/omher.app/Contents/MacOS/omher` (or under `~/Applications`) on macOS,
+`~/.local/bin/omher` (the AppImage) on Linux, and `omher.exe` in the folder the Windows installer chose for your
+user (under `%LOCALAPPDATA%`). The Windows build is a windowed program, so its output shows when redirected
+(`omher ls --json > out.json`, or read by a script) rather than in an interactive console. omher puts nothing on
+your `PATH`; adding an alias or a link to it is your choice.
+
 ## Architecture
 
 ```

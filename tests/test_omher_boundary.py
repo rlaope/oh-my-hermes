@@ -3287,7 +3287,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -8663,7 +8663,8 @@ class ReadOnlyCommandLine(unittest.TestCase):
 
     def test_open_is_one_checked_url_and_no_shell(self) -> None:
         self.assertEqual(self.code.count("Command::new("), 1)
-        self.assertIn('Command::new(program).args(pre).arg(url).stdin(std::process::Stdio::null()).status()', self.code)
+        self.assertIn("let mut cmd = std::process::Command::new(program);\n    cmd.args(pre).arg(url).stdin(std::process::Stdio::null());", self.code)
+        self.assertIn("crate::appimage::host_env(&mut cmd);", self.code)
         self.assertIn('("cmd", &["/c", "start", ""])', self.code)
         self.assertIn('opener(&format!("omher://terminal/{id}"))', self.code)
         self.assertIn("crate::term_link::link_id(link)", self.code)
