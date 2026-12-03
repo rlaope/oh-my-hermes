@@ -23,6 +23,8 @@ import { NowLine } from "./NowLine";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
+// how long a click inside the timeline pauses the stick-to-bottom pull while what it opened is drawn
+const HOLD_MS = 1000;
 
 function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | null {
   if (!prev || !sameDay(prev.ts, cur.ts)) return dayLabel(cur.ts);
@@ -85,7 +87,8 @@ export function Timeline({
   // moment the stick-to-bottom pull leaves the view alone while rows change size, and when rows ABOVE the clicked
   // control grow or shrink the view follows by that much, so the control stays under the pointer. A scroll that moves
   // nothing above it (a diff bringing itself into view: DiffView) is left as it is.
-  const held = useRef<{ el: HTMLElement; off: number; top: number; until: number } | null>(null);
+  // `missed`: new content arrived below while the hold paused the pull; the hold's end catches up with it
+  const held = useRef<{ el: HTMLElement; off: number; top: number; until: number; missed: boolean } | null>(null);
   const keepHeld = () => {
     const h = held.current;
     const box = ref.current;
@@ -112,7 +115,8 @@ export function Timeline({
     if (lastBot.current !== bot.name) {
       held.current = null;
       el.scrollTop = el.scrollHeight;
-    } else if (!keepHeld() && pinned.current) el.scrollTop = el.scrollHeight;
+    } else if (keepHeld()) held.current!.missed = true;
+    else if (pinned.current) el.scrollTop = el.scrollHeight;
     lastBot.current = bot.name;
     nav.measure();
   }, [bot.name, items, writing, typing, nav.measure]);
@@ -121,8 +125,12 @@ export function Timeline({
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      if (!keepHeld() && pinned.current) el.scrollTop = el.scrollHeight;
+    const ro = new ResizeObserver((rows) => {
+      const h = held.current;
+      if (keepHeld()) {
+        // a row other than the clicked one grew (the answer, a file loading): the pull it missed comes at the hold's end
+        if (rows.some((r) => !r.target.contains(h!.el))) h!.missed = true;
+      } else if (pinned.current) el.scrollTop = el.scrollHeight;
     });
     // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
     for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
@@ -281,13 +289,24 @@ export function Timeline({
         const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded], [aria-pressed]");
         if (!el || !x || !el.contains(x)) return;
         const top = x.getBoundingClientRect().top - el.getBoundingClientRect().top;
-        held.current = { el: x, top, off: top + el.scrollTop, until: performance.now() + 1000 };
+        const hold = { el: x, top, off: top + el.scrollTop, until: performance.now() + HOLD_MS, missed: false };
+        held.current = hold;
+        const row = x.closest<HTMLElement>(".row") ?? x;
+        // the hold ends: a person still at the bottom catches up with what streamed in meanwhile
+        setTimeout(() => {
+          if (held.current !== hold) return;
+          held.current = null;
+          if (hold.missed && pinned.current) el.scrollTop = el.scrollHeight;
+          nav.measure();
+        }, HOLD_MS);
         // once the rows are drawn: opened details that reach below the view let go of the bottom (the pill shows);
-        // a small change at the bottom keeps sticking there
+        // a small change at the bottom, or rows below the clicked one growing (a streaming answer), keep sticking there.
+        // Only the person scrolling up (onScroll) lets go otherwise.
         requestAnimationFrame(() =>
           requestAnimationFrame(() => {
             const was = pinned.current;
-            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40;
+            const ownBelow = row.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom >= 40;
+            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 || (was && !ownBelow);
             lastTop.current = el.scrollTop;
             if (was !== pinned.current) nav.letGo(!pinned.current);
             nav.measure();

@@ -317,3 +317,37 @@ test("a node's chat never draws the previous node's transcript under the new nod
   await expect(box.getByText("Reply from A", { exact: true })).toBeVisible();
   await expect(box.getByText("Reply from B", { exact: true })).toHaveCount(0);
 });
+
+const gapBelow = (page: Page) => tl(page).evaluate((el) => el.scrollHeight - el.clientHeight - el.scrollTop);
+const streamText = (word: string, n: number) => Array.from({ length: n }, (_, i) => `${word} paragraph ${i} is long enough to make the answer grow.`).join("\n\n");
+
+test("a click at the bottom while the answer streams keeps following the stream once the click's hold ends", async ({ page }) => {
+  await finishedTurn(page, 1, "First turn complete.");
+  // a second turn starts; the person stays at the bottom and opens the last turn's one-step activity
+  await mock("mock.emit", { events: [{ event: "turn.start", bot: "kami" }] });
+  await expect(tl(page).getByTestId("typing")).toBeVisible();
+  await expect.poll(() => gapBelow(page)).toBeLessThan(3);
+  const toggle = tl(page).getByTestId("activity-toggle").last();
+  const before = (await toggle.boundingBox())!;
+  await toggle.click();
+  const after = (await toggle.boundingBox())!;
+  expect(Math.abs(after.y - before.y), "the clicked line moved away from the pointer").toBeLessThanOrEqual(2);
+  // the answer streams in while the click holds the view
+  await mock("mock.emit", { events: [{ event: "delta", bot: "kami", text: streamText("Streaming", 40) }] });
+  await expect(tl(page).getByText("Streaming paragraph 38", { exact: false })).toBeAttached();
+  // the hold ends: the view is back at the bottom by itself, and stays there as more streams in
+  await expect.poll(() => gapBelow(page), { timeout: 4000 }).toBeLessThan(3);
+  await mock("mock.emit", { events: [{ event: "delta", bot: "kami", text: "\n\nOne more paragraph after the hold ended.\n\n" }] });
+  await expect(tl(page).getByText("One more paragraph after the hold ended.", { exact: false })).toBeAttached();
+  await expect.poll(() => gapBelow(page)).toBeLessThan(3);
+  // a click and a jump to the bottom in one go, then a delta inside the new hold: the view ends at the bottom
+  await tl(page).evaluate((el) => {
+    const t = [...el.querySelectorAll<HTMLElement>("[data-testid=activity-toggle]")].at(-1)!;
+    t.click();
+    el.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+  });
+  await mock("mock.emit", { events: [{ event: "delta", bot: "kami", text: "\n\nAfter the jump the answer still streams.\n\n" }] });
+  await expect(tl(page).getByText("After the jump the answer still streams.", { exact: false })).toBeAttached();
+  await page.waitForTimeout(1300);
+  expect(await gapBelow(page), "the stream was left below the view after the hold").toBeLessThan(3);
+});
