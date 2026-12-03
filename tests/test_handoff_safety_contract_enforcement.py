@@ -1607,6 +1607,23 @@ class NoNetworkClientInSource(unittest.TestCase):
         self.assertEqual({p for p, tree in modules.items()
                           if p != path and _imports_module_named(tree, _module_stem(path))}, {"src/tui/app.py"})
 
+    def test_desktop_dag_event_import_surface_and_owner(self) -> None:
+        """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.
+
+        `docs/IMPLEMENTATION-BOUNDARIES.md` (Desktop pane run events) states it. Hermes, not OMH, delivers the
+        event to the Desktop windows attached to its own process; OMH opens no connection for it.
+        """
+        modules = dict(_source_modules())
+        path = "src/plugin_bundle/omh/desktop_events.py"
+        callers = {(p, names) for p, tree in modules.items()
+                   for module, names, _lineno in _imported_modules(tree) if module == "hermes_cli.plugin_events"}
+        self.assertEqual(callers, {(path, ("broadcast_plugin_event",))})
+        self.assertEqual({module for module, _names, _lineno in _imported_modules(modules[path])},
+                         {"__future__", "logging", "hermes_cli.plugin_events"})
+        self.assertEqual({p for p, tree in modules.items()
+                          if p != path and _imports_module_named(tree, _module_stem(path))},
+                         {"src/plugin_bundle/omh/tools/dag_tool.py"})
+
     def test_urllib_request_is_imported_only_for_path_parsing(self) -> None:
         for relative_path, tree in _source_modules():
             for module, names, lineno in _imported_modules(tree):

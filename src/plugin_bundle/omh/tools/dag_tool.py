@@ -47,6 +47,11 @@ node (`dag_run.offerable`), `export` is refused, and every reply says the
 run is paused and how the person resumes it (`dag_run.paused_say`). A node
 whose child the person stopped is refused by `settle`. The tool has no
 action that lifts the pause: that is the person's key.
+
+A call that wrote a run's record ends with one `dag.changed` event to the
+Hermes Desktop pane through Hermes' own plugin event API (`desktop_events`):
+the run's session key, run id and session id, nothing else. A call that wrote
+nothing sends none, and the answer is the same bytes with or without it.
 """
 from __future__ import annotations
 
@@ -69,6 +74,7 @@ from .. import dag_run, omh_identities as _omh_identities, runtime_paths
 from ..delegation_graph import closing_usage, run_usage_text
 from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
+from ..desktop_events import send_dag_changed
 from ..delegation_backend_mode import (
     DEFAULT_BACKEND,
     Quoted,
@@ -279,6 +285,33 @@ OMH_DAG_SCHEMA = {
 
 
 def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
+    """The tool's answer; when the call wrote the run's record, one `dag.changed` event to the Desktop pane after it.
+
+    Whether the call wrote is read off the record file itself (`_stamp` before and after: every write replaces it),
+    so each action that writes is covered by the same rule and a call that wrote nothing sends nothing. The answer
+    is built first and returned as it is: the event never changes it.
+    """
+    watched: list[tuple[Path, str, str, tuple[int, int, int] | None]] = []
+    answer = _answer(args, kwargs, watched)
+    for path, run, session_id, before in watched:
+        if _stamp(path) != before:
+            send_dag_changed(path.parent.name, run, session_id)
+    return answer
+
+
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    """The record file's identity: `dag_run.write_run` replaces the file, so a write changes it. None: no file."""
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_ino, status.st_mtime_ns, status.st_size
+
+
+def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
+            watched: list[tuple[Path, str, str, tuple[int, int, int] | None]]) -> str:
+    """``watched`` gets the record file this call may write, its run and session ids, and its stamp before the call
+    (`omh_dag_handler`)."""
     action = str(args.get("action", ""))
     if action not in _ACTIONS:
         return _refused(action, "invalid_action", f"Use one of: {', '.join(_ACTIONS)}.")
@@ -310,6 +343,13 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
         task = str(kwargs.get("task_id") or "default")
         live = configured_owner_ids(omh_home) if action != "cancel" else frozenset()
         if action == "define":
+            try:
+                defined = dag_run.valid_id(args.get("run"), "invalid_run_id", "")
+            except dag_run.DagRefusal:
+                defined = ""  # `_define` refuses it by name and writes nothing
+            if defined:
+                path = dag_run.record_path(omh_home, durable, defined)
+                watched.append((path, defined, durable, _stamp(path)))
             return _define(args, omh_home, hermes_home, durable, segments, now, shown, task, limits=limits,
                            ignored=ignored, chosen=turn_owners(session), live=live)
         found = _find(omh_home, segments, args.get("run"))
@@ -318,6 +358,7 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
         if found is None:
             return _refused(action, "run_not_found", "No dag run by that id in this conversation; define it first.")
         record, path = found
+        watched.append((path, str(record.get("run") or ""), str(record.get("session_id") or ""), _stamp(path)))
         # Read before anything changes: a detector that cannot answer refuses the call with the record untouched.
         budget = oneshot_budget(hermes_home, segments) if action in ("ready", "settle", "repair", "extend") else None
         with dag_run.locked(path):

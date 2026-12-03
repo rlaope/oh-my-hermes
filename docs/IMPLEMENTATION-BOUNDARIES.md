@@ -208,6 +208,27 @@ check-then-use window remains under the per-user temp root.
   create` printed, never the model's word. The matrix and its residuals are in
   [`docs/PR-DELIVERY-GRANT.md`](PR-DELIVERY-GRANT.md);
   `tests/test_pr_delivery_grant.py` holds it.
+- **Desktop pane run events**: after an `omh_dag` call that wrote a dag-ulw
+  run's stored record (a new define, a node handed out, a settle of any
+  outcome, a woken park, a repair, an extend, the first cancel, an export),
+  the tool makes one in-process call into Hermes' own plugin API,
+  `hermes_cli.plugin_events.broadcast_plugin_event("omh", "dag.changed",
+  payload)`. The payload is identifiers only: `session_key` (the run's
+  session directory name), `run` and `session_id` as the record stores them;
+  never a goal, label, prompt, path or handoff text. Hermes delivers it to the
+  Desktop windows connected to the process the tool runs in, and drops it
+  where none is. OMH opens no connection, starts no thread or timer, and
+  never retries or queues it. A call that wrote nothing (`status`, a `ready`
+  with nothing to hand out, a reused define, a repeated cancel, a refusal
+  before any write) sends nothing. A Hermes without the module is told
+  nothing, a raise inside Hermes' call is logged by class name at debug, and
+  the tool's answer is the same bytes either way. Only
+  `src/plugin_bundle/omh/desktop_events.py` imports the API and only
+  `tools/dag_tool.py` imports it, pinned by
+  `NoNetworkClientInSource.test_desktop_dag_event_import_surface_and_owner`
+  in `tests/test_handoff_safety_contract_enforcement.py`;
+  `tests/test_desktop_dag_events.py` holds the behaviour. A pause or resume
+  from the OMH TUI (`dag_pause`) sends no event.
 - **The OMH TUI** (bare `omh`) is a foreground frontend over Hermes' own
   gateway, not an execution surface: it relays only what the person types,
   answers no request on their behalf, and makes no model call; the one switch
@@ -335,6 +356,12 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
   own `google_token.json`). OMH never imports or runs them. `api_watch.py`
   is in INVARIANT 2's `NETWORK_CLIENT_BRIDGES` and `google_watch.py` in
   INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST`.
+- Desktop pane run events: after an `omh_dag` call that wrote a run's record,
+  one in-process `broadcast_plugin_event("omh", "dag.changed", ...)` into
+  Hermes' own plugin API, identifiers only (`session_key`, `run`,
+  `session_id`). Hermes delivers it to its attached Desktop windows; OMH
+  opens no connection, and no thread, timer, retry or queue. A Hermes
+  without the API is told nothing; the answer is the same bytes either way.
 - The OMH TUI's gateway child, `src/tui/attach/gateway_attach.py`: not core.
   It runs only on Hermes' interpreter, spawned by path, imported by nothing in
   `src/`, and reaches the person's own gateway over loopback as Hermes' Ink TUI
