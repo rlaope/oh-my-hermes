@@ -101,6 +101,16 @@ All notable changes will be documented here.
   of the warning yellow. Waiting-on-you amber, errors and the accent stay as they were. (#3345)
   (`apps/omher/src/sessions/sessions.css`, `apps/omher/src/threads/threads.css`)
 
+- **omher: a working terminal row's spinner no longer flickers off during a quiet pause.** A TERMINALS row read its
+  program as working only while output had come in the last 2.2 s, so a CLI that went quiet mid-run (a tool call that
+  prints nothing, a model waiting on its first token) dropped its spinner and came back a few seconds later. Output
+  that read as work now holds for 6 s after its last working beat; a key from the person still ends it at once. The
+  collapsed folder's spinner, the split card's working edge and keep-awake follow the same rule. In the chat, the
+  typing bubble stays one element while it moves (the bot's face no longer blinks when the first status line shows or
+  a message is steered in), a re-read mid-turn keeps the live block under the steered message instead of jumping it
+  up, and a picture you sent stays in its bubble through every re-read.
+  (#3349) (`apps/omher/src/sessions/workSignal.ts`, `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/state/store.ts`)
+
 - **omher: the × ↵ ↓ buttons before a waiting message are gone.** A message held while the bot answers, in a bot
   chat, a thread or a SESSIONS chat, is now a plain muted bubble and still goes out on its own after the current
   turn, in order. (#3348) (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)

@@ -1223,6 +1223,11 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     if (ids.has(i.id)) {
       const twin = server.find((s) => s.id === i.id);
       if (twin && i.kind === "user" && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
+      // a row the last read already matched to the person's send keeps what only this app has: its pictures, and the
+      // text as typed with its skill tokens. History carries neither, so every later read used to drop them and the
+      // picture the person sent vanished from the chat on the next re-read (a background notice, a reconnect)
+      if (twin && i.kind === "user" && (i.files || i.sent || i.skills))
+        Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       return false;
     }
     // the words before a question, kept live above its card: the history now carries that row too (bridge
@@ -1264,6 +1269,18 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     next = newTurn(next, bot, now, WORKING)[0];
   } else if (!res.running && next.turn && next.turn.startedAt < since) {
     next = endTurn(next, now, "done");
+  }
+  // the running turn's live line sits under the last message steered into it (owner rule: a steered row moves the live
+  // block under it). mergeByTs put it back at the turn's start time, above those messages, so every re-read mid-turn
+  // (a background notice, a reconnect) made the dots and the activity line jump up and then down again
+  if (next.turn) {
+    const live = next.items.findIndex((i) => i.kind === "activity" && i.id === next.turn!.id);
+    let steer: string | undefined;
+    for (let k = live + 1; live >= 0 && k < next.items.length; k++) {
+      const i = next.items[k];
+      if (i.kind === "user" && (i.steered || i.autoSteer)) steer = i.id;
+    }
+    if (steer) next = liveBeside(next, steer, 1);
   }
   // the turn the bridge's outage cut off here finished meanwhile: Hermes runs nothing, lost no turn, and the last row
   // is the bot's answer to THIS turn (written after it started, or right after the person's row that started it; an

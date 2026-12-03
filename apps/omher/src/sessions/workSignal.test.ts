@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest";
-import { addBeat, BEAT_GAP_MS, drawsText, outputWorking, printsLines, workChangeAt, type Beat } from "./workSignal";
+import { addBeat, BEAT_GAP_MS, drawsText, HOLD_MS, outputWorking, outputWorkingHeld, printsLines, workChangeAt, type Beat } from "./workSignal";
 
 const enc = new TextEncoder();
 const b = (s: string) => enc.encode(s);
 
 /** A terminal fed `chunks` (time, text) and the person's `keys` (times): what outputWorking says every 50 ms from
  *  `from` to `to`, as [time, working] pairs where it changes. */
-function run(chunks: [number, string][], keys: number[], to: number) {
+function run(chunks: [number, string][], keys: number[], to: number, working = outputWorking) {
   let beats: readonly Beat[] = [];
   let keyAt: number | undefined;
   const ev = [...chunks.map(([at, s]) => ({ at, s })), ...keys.map((at) => ({ at, s: null as string | null }))].sort((x, y) => x.at - y.at);
@@ -19,7 +19,7 @@ function run(chunks: [number, string][], keys: number[], to: number) {
       if (e.s === null) keyAt = e.at;
       else if (drawsText(b(e.s))) beats = addBeat(beats, e.at, printsLines(b(e.s)));
     }
-    const w = outputWorking(beats, keyAt, now);
+    const w = working(beats, keyAt, now);
     if (w !== last) flips.push([now, w]);
     last = w;
   }
@@ -133,20 +133,45 @@ describe("whether the output means work", () => {
     expect(flips[2]![0]).toBeGreaterThanOrEqual(5_400 + 1_500 + 800);
   });
 
+  it("held as shown: steady build output stays working until HOLD_MS after its last line", () => {
+    const flips = run(every(0, 30_000, 300, (n) => `step ${n}\r\n`), [], 40_000, outputWorkingHeld);
+    expect(flips.map(([, w]) => w)).toEqual([true, false]);
+    // the last line is at 30_000: the raw signal stops within NEWEST_MS, the shown one HOLD_MS after it
+    expect(flips[1]![0]).toBeGreaterThanOrEqual(30_000 + HOLD_MS);
+    expect(flips[1]![0]).toBeLessThanOrEqual(30_000 + HOLD_MS + 50);
+  });
+
+  it("held as shown: an agent quiet for a few seconds mid-run (a tool call that prints nothing) stays working, without a flap", () => {
+    // work, 5 s of silence, work again: the raw signal flaps, the shown one flips on once and off HOLD_MS after the end
+    const out = [...every(0, 4_000, 300, (n) => `step ${n}\r\n`), ...every(9_000, 12_000, 300, (n) => `step ${n}\r\n`)];
+    expect(run(out, [], 20_000).map(([, w]) => w)).toEqual([true, false, true, false]);
+    const flips = run(out, [], 20_000, outputWorkingHeld);
+    expect(flips.map(([, w]) => w)).toEqual([true, false]);
+    expect(flips[1]![0]).toBeGreaterThanOrEqual(12_000 + HOLD_MS - 300);
+  });
+
+  it("held as shown: a key after the last work ends the hold at once (the program waits on the person)", () => {
+    const flips = run(every(0, 4_000, 300, (n) => `step ${n}\r\n`), [5_000], 12_000, outputWorkingHeld);
+    expect(flips.map(([, w]) => w)).toEqual([true, false]);
+    expect(flips[1]![0]).toBe(5_000);
+  });
+
   it("workChangeAt names the next time the answer can change by the clock alone", () => {
     let beats: readonly Beat[] = [];
     for (let t = 0; t <= 3_000; t += 300) beats = addBeat(beats, t, true);
     const keyAt = 1_000;
     for (let now = 0; now <= 9_000; now += 37) {
       const at = workChangeAt(beats, keyAt, now);
-      const w = outputWorking(beats, keyAt, now);
-      if (at === Infinity) {
-        expect(outputWorking(beats, keyAt, now + 60_000)).toBe(w);
-        continue;
+      for (const f of [outputWorking, outputWorkingHeld]) {
+        const w = f(beats, keyAt, now);
+        if (at === Infinity) {
+          expect(f(beats, keyAt, now + 60_000)).toBe(w);
+          continue;
+        }
+        expect(at).toBeGreaterThan(now);
+        // nothing changes before it, raw or held
+        for (let t = now; t < at; t += 25) expect(f(beats, keyAt, t)).toBe(w);
       }
-      expect(at).toBeGreaterThan(now);
-      // nothing changes before it
-      for (let t = now; t < at; t += 25) expect(outputWorking(beats, keyAt, t)).toBe(w);
     }
     expect(workChangeAt([], undefined, 0)).toBe(Infinity);
   });
