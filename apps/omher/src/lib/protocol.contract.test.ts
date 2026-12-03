@@ -1,6 +1,7 @@
 // The UI <-> bridge protocol only grows: api/protocol.json and docs/omher/api.md's op table are what
 // scripts/protocol-schema.mjs makes of protocol.ts today, and nothing a client of api/released.json relies on is gone.
 import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import {
   BLESS_HINT,
@@ -19,6 +20,13 @@ const read = (p: string) => readFileSync(p, "utf8");
 const schema = buildSchema(read(PATHS.source));
 const released = JSON.parse(read(PATHS.released)) as Surface;
 const REGEN = "out of date with src/lib/protocol.ts: run `pnpm protocol:schema` in apps/omher and commit the result";
+
+// This test imports the generator, so vitest transforms it. On a Windows checkout (CRLF) a `#!` first line made that
+// transform fail with "SyntaxError: Invalid or unexpected token" before any test ran; the script runs through
+// `node scripts/protocol-schema.mjs` (package.json), so it needs no shebang.
+it("the generator this test imports has no shebang line", () => {
+  expect(read(fileURLToPath(new URL("../../scripts/protocol-schema.mjs", import.meta.url))).startsWith("#!")).toBe(false);
+});
 
 describe("generated files are current", () => {
   it("api/protocol.json", () => {
