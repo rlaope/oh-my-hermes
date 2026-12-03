@@ -1731,20 +1731,31 @@ body.row-dragging .bot-w .bot-new {
 }
 
 /* the overview line above Needs you: "● 2 working · 1 quiet", the same weight as that strip, in the live violet */
-.work-sum {
-  width: 100%;
-  height: 24px;
-  flex: none;
+.side-sh-bots {
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 8px;
-  margin: -6px 0 8px;
-  padding: 0 var(--side-x);
+}
+/* on the BOTS header's right: as tall as the header's own text, so it never moves the rows below */
+.work-sum {
+  min-width: 0;
+  max-width: 70%;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin: -2px 0;
+  padding: 2px 4px;
   border-radius: var(--r);
   color: var(--body);
-  font-size: 12px;
-  text-align: left;
-  font-variant-numeric: tabular-nums;
+  font: inherit;
+  font-size: 11px;
+  font-weight: 400;
+  line-height: 1;
+  letter-spacing: normal;
+  text-transform: none;
+  text-align: right;
+  cursor: pointer;
 }
 .work-sum:hover {
   background: var(--hover);
@@ -1754,9 +1765,8 @@ body.row-dragging .bot-w .bot-new {
   outline-offset: -2px;
 }
 .work-sum-dot {
-  width: 8px;
-  height: 8px;
-  margin: 0 5px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--spin);
   flex: none;

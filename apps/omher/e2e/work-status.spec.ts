@@ -115,10 +115,11 @@ test("the overview line counts working bots and opens the next one; hidden when 
   await page.clock.fastForward(181_000);
   await emit(ev("default", "turn.start"));
   await expect(sum).toHaveText("1 working · 1 quiet");
-  // above the Needs-you strip, in the BOTS column
+  // on the BOTS header (it adds no height to the sidebar)
   const box = await sum.boundingBox();
   const bots = await page.getByTestId("side-bots").boundingBox();
-  expect(box!.y).toBeLessThan(bots!.y);
+  expect(box!.y).toBeGreaterThanOrEqual(bots!.y - 1);
+  expect(box!.y + box!.height).toBeLessThan(bots!.y + 30);
   await sum.click();
   await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
   await sum.click();

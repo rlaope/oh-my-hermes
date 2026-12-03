@@ -246,16 +246,11 @@ async function agentChatByHand(page: Page) {
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await page.evaluate(async () => {
-    const imp = (p: string) => import(/* @vite-ignore */ p);
-    const [agent, react, client, dom] = await Promise.all([
-      imp("/src/harness/AgentChat.tsx"),
-      imp("/node_modules/.vite/deps/react.js"),
-      imp("/node_modules/.vite/deps/react-dom_client.js"),
-      imp("/node_modules/.vite/deps/react-dom.js"),
-    ]);
-    const h = react.createElement ?? react.default.createElement;
-    const createRoot = client.createRoot ?? client.default.createRoot;
-    const flushSync = dom.flushSync ?? dom.default.flushSync;
+    // through Vite's module graph (e2e/agent-chat-harness.ts), never node_modules/.vite/deps: those exist only once
+    // Vite has optimized, and a cold CI runner fetched them before they were written
+    const harness = "/e2e/agent-chat-harness.ts";
+    const { AgentChat, createElement: h, createRoot, flushSync } = await import(/* @vite-ignore */ harness);
+    const agent = { AgentChat };
     const box = document.createElement("div");
     box.id = "qa-agent";
     document.body.append(box);
