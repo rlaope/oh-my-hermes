@@ -122,6 +122,15 @@ All notable changes will be documented here.
   first. (`apps/omher/src/sessions/titles.ts`, `apps/omher/src/sessions/sessions.ts`,
   `apps/omher/e2e/term-auto-title.spec.ts`)
 
+- **omher: Plans says where each plan came from, quiet helpers are not failures, port chips drop agent ports.** The
+  Plans list opens on "This chat" and "All" shows every plan with an origin chip (main chat, thread title,
+  automation, other channel), read-only from the parent session Hermes keeps in `state.db`. A helper whose log has
+  not moved reads grey "Last log 23m ago" instead of a red failure. A large subagent fan-out folds its finished rows
+  into "+N done" and counts failures while it runs; the CLI agents' runs are re-read while one is live. Terminal port
+  chips no longer show an agent CLI's own ports or loopback ports at 49152 and above, and a closed listener leaves
+  within 20 seconds. (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`,
+  `apps/omher/src/chat/activity/Subagents.tsx`, `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
