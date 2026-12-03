@@ -78,7 +78,11 @@
   font-size: 11px;
   color: var(--muted);
   background: none;
-  flex: none;
+  /* on the capped live line the chips give way first: the running step's words stay whole */
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
   animation: pop 0.22s ease both;
 }
@@ -92,7 +96,8 @@
 }
 .act-live {
   display: block;
-  flex: 0 1 auto;
+  flex: 0 0 auto;
+  max-width: 72%;
   min-width: 0;
   overflow: hidden;
 }
