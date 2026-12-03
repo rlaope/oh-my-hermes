@@ -93,7 +93,7 @@ class RefusalRecordTests(_Home):
         commands = (
             f"GH_TOKEN={token} {PR_CREATE}",
             f"GITHUB_TOKEN='{token}' gh pr merge 42 --squash",
-            f"env MY_SECRET=hunter2 API_KEY=abc PASSWORD=pw git push origin HEAD:main",
+            "env MY_SECRET=hunter2 API_KEY=abc PASSWORD=pw git push origin HEAD:main",
             f"git push https://x:{token}@github.com/acme/widgets HEAD:main",
             "git push https://x:github_pat_11ABCDEF_xyz@github.com/acme/widgets HEAD:main",
         )

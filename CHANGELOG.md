@@ -47,6 +47,16 @@ All notable changes will be documented here.
   control. (#3341) (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/model/ModelPicker.slot.tsx`,
   `apps/omher/bridge/omher_bridge.py`)
 
+- **A PR delivery refusal is recorded, and `show --json` lists the recent opened PRs and refusals.** When the PR
+  delivery gate refuses a forge command in a session nobody can answer, the tool hook now writes one row to
+  `blocked-<digest>.jsonl` beside the opened-PR record: time, session, tool, the refused text with secret-named
+  assignments (`GH_TOKEN=...`) and GitHub tokens (`ghp_`, `github_pat_`) masked and cut to 200 characters, and the
+  refusal message cut to 300. The file keeps its newest 500 rows. A write that fails is counted by type and the
+  refusal stands unchanged; a model's file-tool write into the file is still refused by `evidence_store_guard`.
+  `omh capability-policy pr-delivery show --json` gains `recent_opened` and `recent_blocked` (newest first, at most
+  20 each), and the text output one count line each. (`src/plugin_bundle/omh/pr_delivery.py`,
+  `src/plugin_bundle/omh/hooks/tool_hooks.py`, `src/commands/pr_delivery.py`)
+
 - **dag-ulw: a node can say what its child must not do and when it stops, and settle no longer accepts a child
   that only ran out of budget.** A node takes `forbidden` and `stop` (up to 8 one-line entries each); the child gets
   them right after its prompt, and an exported Codex/Claude Code unit gets them in its goal section. A node with
