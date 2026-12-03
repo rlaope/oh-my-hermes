@@ -268,3 +268,101 @@ test("the bot page's computer row opens the Computer page", async ({ page }) => 
   await expect(page.getByTestId("settings-nav-computer")).toHaveAttribute("aria-current", "page");
   await expect(page.getByTestId("computer")).toBeVisible();
 });
+
+// The chat's computer-use line (rule 52): one quiet line under the bot's latest answer when it said it needed the
+// screen and its switch reads off. Turn on is the page's own computer.toggle; nothing is ever sent to the bot.
+const NEEDS = "I can't control your screen from here, so I can't click that button for you.";
+async function askKami(page: Page, answer: string) {
+  await mock("mock.answer", { bot: "kami", text: answer });
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("composer").fill("Click the Export button in Numbers");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("bubble-bot").last()).toContainText(answer.slice(0, 20));
+}
+
+test("chat line: an off bot whose answer needed the screen gets Turn on, which flips it once and sends nothing", async ({ page }) => {
+  await askKami(page, NEEDS);
+  const line = page.getByTestId("computer-line");
+  await expect(page.getByTestId("computer-line-text")).toHaveText("Kami can’t use this Mac’s screen yet");
+  await expect(line).toHaveCount(1);
+  await page.getByTestId("computer-line-on").click();
+  // Settings' own sentence: an open main chat keeps its tools until the bot restarts, so it never says "ask again"
+  await expect(page.getByTestId("computer-line-text")).toHaveText(
+    "On for Kami’s new threads. Restart Kami to give its main chat the tool too.",
+  );
+  expect((await calls("computer.toggle")).map((c) => c.params)).toEqual([{ bot: "kami", on: true }]);
+  // the confirmation goes on its own
+  await expect(line).toHaveCount(0, { timeout: 12000 });
+  // the person's one message is all that went to the bot: the line sent nothing
+  expect((await calls("chat.send")).length).toBe(1);
+  for (const op of ["chat.steer", "chat.command"]) expect(await calls(op)).toEqual([]);
+});
+
+test("chat line: a macOS grant still missing after Turn on offers Allow access, which opens Settings › Computer", async ({ page }) => {
+  await mock("mock.computer", { status: { ready: false, screen_recording: false } });
+  await askKami(page, NEEDS);
+  await page.getByTestId("computer-line-on").click();
+  await expect(page.getByTestId("computer-line-text")).toHaveText("On. macOS still has to allow access.");
+  await page.getByTestId("computer-line-allow").click();
+  await expect(page.getByTestId("settings-nav-computer")).toHaveAttribute("aria-current", "page");
+  await expect(page.getByTestId("computer-screen")).toHaveText("Not granted");
+  // Allow access only opens the page: no grant ran
+  expect(await calls("computer.grant")).toEqual([]);
+});
+
+test("chat line: toolsets pinned, no line, and the bot's switch is never asked", async ({ page }) => {
+  await mock("mock.computer", { status: { pinned: true } });
+  await askKami(page, NEEDS);
+  await expect.poll(async () => (await calls("computer.status")).length).toBe(1);
+  await expect(page.getByTestId("computer-line")).toHaveCount(0);
+  expect(await calls("computer.bot")).toEqual([]);
+  expect(await calls("computer.toggle")).toEqual([]);
+});
+
+test("chat line: on Windows it says this PC, and Turn on ends without Allow access", async ({ page }) => {
+  await mock("mock.computer", { status: { platform: "win32", can_grant: false, accessibility: null, screen_recording: null } });
+  await askKami(page, NEEDS);
+  await expect(page.getByTestId("computer-line-text")).toHaveText("Kami can’t use this PC’s screen yet");
+  await page.getByTestId("computer-line-on").click();
+  await expect(page.getByTestId("computer-line-text")).toHaveText(
+    "On for Kami’s new threads. Restart Kami to give its main chat the tool too.",
+  );
+  await expect(page.getByTestId("computer-line-allow")).toHaveCount(0);
+});
+
+test("chat line: an answer without the signal shows nothing and reads nothing", async ({ page }) => {
+  await askKami(page, "Your screen time was 4 hours yesterday. Close the screen and rest.");
+  await expect(page.getByTestId("computer-line")).toHaveCount(0);
+  for (const op of ["computer.status", "computer.bot", "computer.toggle"]) expect(await calls(op)).toEqual([]);
+});
+
+test("chat line: the x hides it for that bot until omher starts again", async ({ page }) => {
+  await askKami(page, NEEDS);
+  await page.getByTestId("computer-line-close").click();
+  await expect(page.getByTestId("computer-line")).toHaveCount(0);
+  // the next answer with the signal stays quiet too
+  await mock("mock.answer", { bot: "kami", text: "Computer use is off for me, so I can't open it." });
+  await page.getByTestId("composer").fill("Then open Numbers");
+  await page.keyboard.press("Enter");
+  await expect(page.getByTestId("bubble-bot").last()).toContainText("Computer use is off");
+  await expect(page.getByTestId("computer-line")).toHaveCount(0);
+  expect(await calls("computer.toggle")).toEqual([]);
+  // a new start of omher shows it again
+  await page.reload();
+  await expect(page.getByTestId("computer-line")).toHaveCount(1);
+});
+
+test("Settings › Computer: a grant the driver cannot tell reads Checking…, Grant access stays, and the CuaDriver note shows on macOS only", async ({ page }) => {
+  await mock("mock.computer", { status: { ready: null, accessibility: null, screen_recording: null } });
+  await openComputer(page);
+  await expect(page.getByTestId("computer-accessibility")).toHaveText("Checking…");
+  await expect(page.getByTestId("computer-screen")).toHaveText("Checking…");
+  await expect(page.getByTestId("computer-grant")).toBeVisible();
+  await expect(page.getByTestId("computer-helper-note")).toContainText("CuaDriver");
+  await expect(page.getByTestId("computer-helper-note")).toContainText("direct capture");
+  await mock("mock.computer", { status: { platform: "win32", can_grant: false } });
+  await page.getByTestId("computer-check-again").click();
+  await expect(page.getByTestId("computer-platform")).toHaveText("Windows");
+  await expect(page.getByTestId("computer-helper-note")).toHaveCount(0);
+});

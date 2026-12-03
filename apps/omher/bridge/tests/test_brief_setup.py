@@ -92,7 +92,7 @@ class BriefSetup(unittest.TestCase):
     def test_an_existing_or_other_briefing_skips(self) -> None:
         for job, reason in (({"id": "a", "name": "omher-brief"}, "exists"),
                             ({"id": "a", "name": "x", "script": ob.BRIEF_SCRIPT}, "exists"),
-                            ({"id": "a", "name": "superagent-brief"}, "has_brief")):
+                            ({"id": "a", "name": "morning-brief"}, "has_brief")):
             with self.subTest(job=job):
                 self.jobs(job)
                 self.assertEqual(self.plan()["reason"], reason)

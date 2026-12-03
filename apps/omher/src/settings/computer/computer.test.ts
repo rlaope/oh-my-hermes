@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Bot, ComputerStatus } from "../../lib/protocol";
-import { checkLook, driverActions, flipFailure, grantKey, overall, platformName, readOnReturn, switchOff, type ComputerRead } from "./computer";
+import { checkLook, driverActions, flipFailure, grantKey, grantTone, overall, platformName, readOnReturn, switchOff, type ComputerRead } from "./computer";
 
 const bot = (over: Partial<Bot> = {}): Bot => ({
   name: "kami",
@@ -53,7 +53,15 @@ describe("Settings › Computer", () => {
     expect(overall(read({ ready: null }))).toBe("unknown");
     expect(overall({ read: false, pinned: false, line: "" })).toBe("unknown");
     expect(overall(null)).toBe("unknown");
-    expect([true, false, null].map(grantKey)).toEqual(["cu.granted", "cu.notGranted", "cu.notKnown"]);
+    expect([true, false, null].map(grantKey)).toEqual(["cu.granted", "cu.notGranted", "cu.checking"]);
+  });
+
+  it("reads the driver's unknown (no CuaDriver daemon) as still checking, muted, with Grant access still offered", () => {
+    expect(grantKey(null)).toBe("cu.checking");
+    expect([true, false, null].map(grantTone)).toEqual(["ok", "warn", "skip"]);
+    const unknown = read({ accessibility: null, screen_recording: null, ready: null });
+    expect(driverActions(unknown)).toEqual(["grant"]);
+    expect(overall(unknown)).toBe("unknown");
   });
 
   it("words and colours a driver check from one map; an unknown state keeps Hermes' word", () => {

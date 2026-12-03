@@ -322,11 +322,11 @@ class OnlyThePersonTurnsItOnTests(unittest.TestCase):
             with self.subTest(path=path.name):
                 self.assertNotIn("commands.pr_delivery", text)
                 self.assertNotIn(self.WRITER, text)
-        # The bundle's own store module only reads the grant; its one writer is the opened-PR record.
+        # The bundle's own store module only reads the grant; its writers are the opened-PR and refusal records.
         tree = ast.parse((ROOT / "src/plugin_bundle/omh/pr_delivery.py").read_text(encoding="utf-8"))
         writers = [node.name for node in ast.walk(tree) if isinstance(node, ast.FunctionDef)
                    and "os.open" in ast.unparse(node)]
-        self.assertEqual(writers, ["append_opened_pr"])
+        self.assertEqual(writers, ["append_opened_pr", "append_blocked"])
 
     def test_no_skill_tells_the_bot_to_run_the_on_command(self):
         for path in sorted((ROOT / "skills").rglob("*.md")):

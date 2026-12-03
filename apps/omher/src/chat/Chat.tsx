@@ -7,6 +7,8 @@ import { promptsOf } from "./parts/promptHistory";
 import { OmhPromptLine } from "../onboarding/OmhPromptLine";
 import { ConnectBlock } from "./connect/ConnectBlock";
 import { LostTurnBlock } from "./parts/LostTurnBlock";
+import { ComputerLine } from "./computer/ComputerLine";
+import { latestAnswer } from "./computer/needsScreen";
 import { t } from "../i18n";
 import { ThreadChat } from "../threads/ThreadChat";
 import { useServerMode } from "../app/remote";
@@ -42,7 +44,12 @@ export function Chat() {
     <>
       <Header bot={bot} chat={chat} />
       <div className="pane" data-pane={bot.name}>
-        <Timeline bot={bot} speak={bot} />
+        <Timeline
+          bot={bot}
+          speak={bot}
+          // the bot's latest answer said it needed this computer's screen: one quiet line under it (rule 52)
+          afterAnswer={(it) => latestAnswer(chat?.items)?.id === it.id && <ComputerLine bot={bot} answer={it} running={!!chat?.turn} />}
+        />
         {/* Hermes says the bot cannot answer (no AI account): one quiet block above the composer, so a long chat
             that loses its account still shows it without scrolling */}
         <ConnectBlock bot={bot} />
