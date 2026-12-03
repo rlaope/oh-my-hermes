@@ -576,6 +576,9 @@ export interface Chat {
   lastDone?: LastDone;
   /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
   lastEventAt?: number;
+  /** The running turn was found on a read (a reconnect), so which step runs is not known: not quiet until its first
+   *  event. */
+  stepsUnknown?: boolean;
 }
 
 /** The composer's "Reply there" chip: a thread elsewhere the next message points the bot at. */
@@ -1077,7 +1080,7 @@ function endTurn(chat: Chat, now: number, outcome: NonNullable<Turn["outcome"]>,
     ...(error ? { error } : {}),
     steps: t.steps.map((s) => (s.endedAt ? s : { ...s, endedAt: now, ...(stop ? { ok: false, stopped: true } : {}) })),
   }));
-  return { ...patched, lastTurn: patched.turn, turn: null, lastDone, lastEventAt: undefined };
+  return { ...patched, lastTurn: patched.turn, turn: null, lastDone, lastEventAt: undefined, stepsUnknown: undefined };
 }
 
 /** The end of a step the person stopped, reported after its turn was over (Codex's command ran on): the stopped
@@ -1282,7 +1285,9 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     lost: res.lost ?? [],
   };
   if (res.running && !next.turn && !((next.lastTurn?.endedAt ?? -Infinity) >= since)) {
-    next = newTurn(next, bot, now, WORKING)[0];
+    // a turn found running on a read (a reconnect, a reopen): which step runs is not known, so it is not quiet until
+    // its first event (a long tool still running reads as quiet otherwise)
+    next = { ...newTurn(next, bot, now, WORKING)[0], stepsUnknown: true };
   } else if (!res.running && next.turn && next.turn.startedAt < since) {
     next = endTurn(next, now, "done");
   }
@@ -1962,7 +1967,7 @@ export function reduce(state: AppState, a: Action): AppState {
     if (said || next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
   } else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
   const c = key ? next.chats[key] : undefined;
-  const heard = key && c?.turn ? { ...next, chats: { ...next.chats, [key]: { ...c, lastEventAt: at } } } : next;
+  const heard = key && c?.turn ? { ...next, chats: { ...next.chats, [key]: { ...c, lastEventAt: at, stepsUnknown: undefined } } } : next;
   return seeOpen(heard);
 }
 

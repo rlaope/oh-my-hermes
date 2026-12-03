@@ -14,6 +14,8 @@ const bots = (s: AppState): AppState => reduce(s, {
 });
 /** kami open on screen; friren and lin in the background. */
 const base = () => reduce(bots(initialState()), { type: "select", bot: "kami" });
+/** base() with the bridge connected (a later close is an outage). */
+const online = () => reduce(base(), { type: "conn", status: "open", now: T0 });
 const tool = (s: AppState, id: string, now: number, bot = "friren") => ev(s, { event: "tool.start", tool_id: id, name: "terminal", detail: "ls" }, now, bot);
 const toolEnd = (s: AppState, id: string, now: number, bot = "friren") => ev(s, { event: "tool.end", tool_id: id, name: "terminal", ok: true, ms: 10 }, now, bot);
 
@@ -111,6 +113,24 @@ describe("isStalled", () => {
     // a new delta is news
     s = ev(s, { event: "delta", text: "new words" }, quiet + 1000, "friren");
     expect(isStalled(s.chats.friren, quiet + 1000)).toBe(false);
+  });
+
+  it("a reconnect during a long tool: the turn found running is not quiet until its first event", () => {
+    let s = tool(ev(online(), { event: "turn.start" }, T0, "friren"), "t1", T0 + 1000);
+    s = reduce(s, { type: "conn", status: "closed", now: T0 + 2000 });
+    s = reduce(s, { type: "conn", status: "open", now: T0 + 3000 });
+    const open = (running: boolean, now: number) => ({
+      type: "chat.opened" as const,
+      bot: "friren",
+      res: { session_id: "s", messages: [], running, model: "m", provider: "p", reasoning: "" } as never,
+      now,
+    });
+    s = reduce(s, open(true, T0 + 3000));
+    expect(s.chats.friren.turn).toBeTruthy();
+    expect(isStalled(s.chats.friren, T0 + 10 * STALL_MS)).toBe(false);
+    // its first event says what runs: from then on the quiet clock counts as usual
+    s = ev(s, { event: "status", text: "thinking" }, T0 + 20_000, "friren");
+    expect(isStalled(s.chats.friren, T0 + 20_000 + STALL_MS)).toBe(true);
   });
 
   it("a running tool step is not stalled", () => {

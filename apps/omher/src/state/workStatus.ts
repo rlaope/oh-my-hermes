@@ -46,10 +46,11 @@ export function lastHeard(chat: Chat): number {
 /** An approval or question of this chat still waits on the person. */
 export const asksOpen = (chat: Chat) => chat.items.some((i) => (i.kind === "approval" || i.kind === "clarify") && askOpen(chat.items, i));
 
-/** Quiet: a turn runs, nothing waits on the person, no tool step runs, and no event came for STALL_MS. */
+/** Quiet: a turn runs, nothing waits on the person, no tool step runs (or may run: a turn found running on a reconnect,
+ *  until its first event), and no event came for STALL_MS. */
 export function isStalled(chat: Chat | undefined, now: number): boolean {
   if (!chat?.turn) return false;
-  if (runningStep(chat)) return false;
+  if (runningStep(chat) || chat.stepsUnknown) return false;
   if (now - lastHeard(chat) < STALL_MS) return false;
   return !asksOpen(chat);
 }
