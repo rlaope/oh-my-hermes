@@ -7,7 +7,7 @@ import logo from "../../assets/omher-mark.png";
 import { t, type Key } from "../../i18n";
 import { getStore } from "../../state/store";
 import { isNews, termFallbackName, termMarkAgent, type SessionRec, type Unseen } from "../../sessions/agents";
-import { flowing, useTermFace, type TermAct } from "../../sessions/termActivity";
+import { flowing, flowingShown, useTermFace, type TermAct } from "../../sessions/termActivity";
 import { useSessions } from "../../sessions/sessions";
 import { TermRowMark } from "../../sessions/TermRowMark";
 import { pickTitle } from "../../sessions/titles";
@@ -19,8 +19,10 @@ export type ShareState = "working" | "news" | "waiting" | "done" | "ended";
 /** The chip's dot: the same states as the status file. */
 export type TermLinkState = ShareState;
 
-/** What a session's status file says of it at `now` (whether it works, from its terminal's activity: `flowing`). Pure. */
-export function termLinkState(rec: Pick<SessionRec, "status" | "exitCode" | "paused">, act: Pick<TermAct, "progress" | "beats" | "keyAt">, unseen: Unseen | undefined, now: number): ShareState {
+/** What a session's status file says of it at `now` (whether it works, from its terminal's activity: `flowing`, with
+ *  no hold, since a bot reads it to decide when the program is done). With `shown`, the chip's dot reads the held
+ *  `flowingShown` instead, as the row's spinner does. Pure. */
+export function termLinkState(rec: Pick<SessionRec, "status" | "exitCode" | "paused">, act: Pick<TermAct, "progress" | "beats" | "keyAt">, unseen: Unseen | undefined, now: number, shown = false): ShareState {
   if (rec.paused) return "ended";
   if (rec.status === "exited") return rec.exitCode === 0 ? "done" : "ended";
   if (rec.status === "failed" || rec.status === "draft") return "ended";
@@ -28,11 +30,12 @@ export function termLinkState(rec: Pick<SessionRec, "status" | "exitCode" | "pau
   // reported done nobody saw is news, even just after output (an agent rings when it stops, for the person or done)
   if (act.progress) return "working";
   if (isNews(unseen)) return "news";
-  return flowing(act, now) ? "working" : "waiting";
+  return (shown ? flowingShown : flowing)(act, now) ? "working" : "waiting";
 }
 
-/** What the chip's dot says: the status file's state. Pure. */
-export const termChipState = termLinkState;
+/** What the chip's dot says: the status file's states, its working held as the row's spinner is. Pure. */
+export const termChipState = (rec: Parameters<typeof termLinkState>[0], act: Parameters<typeof termLinkState>[1], unseen: Unseen | undefined, now: number): ShareState =>
+  termLinkState(rec, act, unseen, now, true);
 
 const STATE_KEY: Record<TermLinkState, Key> = { working: "tlink.st.working", news: "tlink.st.news", waiting: "tlink.st.waiting", done: "tlink.st.done", ended: "tlink.st.ended" };
 

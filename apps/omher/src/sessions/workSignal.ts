@@ -13,7 +13,12 @@
 //   (`printsLines`: a line feed with no move back up or to a fixed place, as a build's log does), or the beats come
 //   faster than a clock (FAST_BEATS in the window, as every agent's spinner does while it works). kasaterm pairs its
 //   heartbeat with a spinner it finds on the screen; omher does not read the screen for this, so it tells a status
-//   line's 1 Hz clock from work by this instead.
+//   line's 1 Hz clock from work by this instead;
+// - for what the person sees (a row's spinner, the split card's edge, keep-awake) output that read as work keeps
+//   reading so for HOLD_MS after its newest beat, unless the person pressed a key since: a CLI goes quiet for seconds
+//   mid-run, and the spinner must not go off and on with it (`outputWorkingHeld`). Decisions that wait for the
+//   program to be done (a bot's prompt typed in, the restart warning, an agent's own state) read the signal without
+//   the hold (`outputWorking`), so they do not wait 6 s longer.
 //
 // This signal can only say "working". It never lowers what a stronger source says: a program's own OSC 9;4 progress
 // report keeps its meaning (termActivity.ts `flowing`).
@@ -36,8 +41,14 @@ export const NEWEST_MS = 2_200;
 export const KEY_MS = 1_500;
 /** Beats in the window that come faster than a clock's once a second: a spinner animating, not a status line. */
 export const FAST_BEATS = 6;
-/** Beats kept per terminal: more than the window can hold at BEAT_GAP_MS. */
-export const BEATS_MAX = 16;
+/** Output that read as work keeps reading so this long after its newest beat (`outputWorkingHeld`): a CLI's quiet
+ *  stretch mid-run (the same 6 s agentState.ts gives an open turn with no growth, QUIET_CLOSE_MS). */
+export const HOLD_MS = 6_000;
+/** How long a beat is kept: the window, again for every moment of the hold (the hold looks back at the window that
+ *  read as work). */
+const KEEP_MS = WINDOW_MS + HOLD_MS;
+/** Beats kept per terminal: more than KEEP_MS can hold at BEAT_GAP_MS. */
+export const BEATS_MAX = 40;
 
 const ESC = 0x1b;
 
@@ -119,7 +130,7 @@ export function printsLines(buf: Uint8Array): boolean {
 }
 
 /** `beats` with a beat at `at` added: merged into the last one when within BEAT_GAP_MS (a line printed then makes it
- *  a line beat), beats older than the window dropped, at most BEATS_MAX kept. The same array when nothing changed. */
+ *  a line beat), beats older than KEEP_MS dropped, at most BEATS_MAX kept. The same array when nothing changed. */
 export function addBeat(beats: readonly Beat[] | undefined, at: number, line: boolean): readonly Beat[] {
   const list = beats ?? [];
   const last = list[list.length - 1];
@@ -127,7 +138,7 @@ export function addBeat(beats: readonly Beat[] | undefined, at: number, line: bo
     if (!line || last.line) return list;
     return [...list.slice(0, -1), { at: last.at, line: true }];
   }
-  const kept = list.filter((b) => at - b.at < WINDOW_MS);
+  const kept = list.filter((b) => at - b.at < KEEP_MS);
   kept.push({ at, line });
   return kept.length > BEATS_MAX ? kept.slice(kept.length - BEATS_MAX) : kept;
 }
@@ -137,8 +148,32 @@ function counted(beats: readonly Beat[], keyAt: number | undefined, now: number)
   return beats.filter((b) => b.at <= now && now - b.at < WINDOW_MS && (keyAt === undefined || b.at >= keyAt + KEY_MS));
 }
 
-/** Whether a terminal's output means work at `now`, from its beats and the person's last key there. Pure. */
+/** Whether a terminal's output means work at `now`, from its beats and the person's last key there, with no hold:
+ *  what a decision that waits for the program to be done reads. Pure. */
 export function outputWorking(beats: readonly Beat[] | undefined, keyAt: number | undefined, now: number): boolean {
+  return beatsWork(beats, keyAt, now);
+}
+
+/** `outputWorking` as the person sees it: once the newest beat read as work, it keeps reading so for HOLD_MS after
+ *  that beat, through a quiet stretch of the program's own (a tool call that prints nothing, a model waiting on its
+ *  first token): the row's spinner and lane went off and on with every such pause (owner, 2026-12-02). A key from
+ *  the person after that beat ends the hold at once: the program waits on them. Pure. */
+export function outputWorkingHeld(beats: readonly Beat[] | undefined, keyAt: number | undefined, now: number): boolean {
+  if (beatsWork(beats, keyAt, now)) return true;
+  if (!beats) return false;
+  // the newest beat at which the output read as work, within HOLD_MS and with no key since: a lone beat that starts
+  // the next stretch of work is no work yet by itself, and must not end the hold of the stretch before it
+  for (let i = beats.length - 1; i >= 0; i--) {
+    const b = beats[i]!;
+    if (b.at > now) continue;
+    if (now - b.at >= HOLD_MS || (keyAt !== undefined && keyAt >= b.at)) return false;
+    if (beatsWork(beats, keyAt, b.at)) return true;
+  }
+  return false;
+}
+
+/** The rule above at `now` itself, with no hold. */
+function beatsWork(beats: readonly Beat[] | undefined, keyAt: number | undefined, now: number): boolean {
   if (!beats?.length) return false;
   if (keyAt !== undefined && now - keyAt < KEY_MS) return false;
   const c = counted(beats, keyAt, now);
@@ -149,8 +184,9 @@ export function outputWorking(beats: readonly Beat[] | undefined, keyAt: number 
   return c.length >= FAST_BEATS || c.some((b) => b.line);
 }
 
-/** When `outputWorking` can next give a different answer with no new beat or key (the newest beat ages out, a beat
- *  leaves the window, a key's echo time passes): ms since epoch, Infinity when it cannot. */
+/** When `outputWorking` or `outputWorkingHeld` can next give a different answer with no new beat or key (the newest
+ *  beat ages out, a beat leaves the window or its hold, a key's echo time passes): ms since epoch, Infinity when
+ *  neither can. */
 export function workChangeAt(beats: readonly Beat[] | undefined, keyAt: number | undefined, now: number): number {
   if (!beats?.length) return Infinity;
   let next = Infinity;
@@ -159,6 +195,9 @@ export function workChangeAt(beats: readonly Beat[] | undefined, keyAt: number |
   };
   if (keyAt !== undefined) at(keyAt + KEY_MS);
   at(beats[beats.length - 1]!.at + NEWEST_MS);
-  for (const b of beats) at(b.at + WINDOW_MS);
+  for (const b of beats) {
+    at(b.at + WINDOW_MS);
+    at(b.at + HOLD_MS);
+  }
   return next;
 }

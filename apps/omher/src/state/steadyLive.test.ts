@@ -1,0 +1,75 @@
+// A running turn read again mid-turn (chat.open after a background notice, a reconnect) keeps what the person sees
+// still: the live block stays under the message steered into it, and a picture the person sent stays in its bubble.
+import { describe, expect, it } from "vitest";
+import { initialState, reduce, reduceQueue, type AppState, type SentFile } from "./store";
+import type { BridgeEvent } from "../lib/protocol";
+
+const T0 = 1_800_000_000_000;
+type Row = { id: string; role: "user" | "assistant"; text: string; ts: number; steered?: boolean };
+const opened = (running: boolean, extra: Row[] = []) => ({
+  session_id: "s1",
+  messages: [{ id: "h1", role: "user" as const, text: "hi", ts: T0 / 1000 - 100 }, ...extra],
+  running,
+  model: "m",
+  provider: "p",
+  reasoning: "high",
+});
+const ev = (s: AppState, e: Record<string, unknown>, now: number) => reduce(s, { type: "event", ev: { bot: "kami", ...e } as BridgeEvent, now });
+const order = (s: AppState) => s.chats.kami.items.map((i) => `${i.kind}:${i.id}`);
+
+/** A turn with a tool step, and a message steered into it (Hermes took the steer). */
+function steeredTurn(): AppState {
+  let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });
+  s = reduce(s, { type: "local.user", bot: "kami", id: "local-1", text: "run it", now: T0 - 500 });
+  s = ev(s, { event: "turn.start" }, T0);
+  s = ev(s, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, T0 + 100);
+  s = reduce(s, { type: "local.user", bot: "kami", id: "local-2", text: "also this", now: T0 + 2000, held: true, steer: true });
+  return { ...s, chats: { ...s.chats, kami: reduceQueue(s.chats.kami, { type: "queue.steered", bot: "kami", id: "local-2", ok: true, now: T0 + 2100 }) } };
+}
+
+describe("a re-read mid-turn keeps the live block where it was", () => {
+  it("under the steered message, whether Hermes has saved that message yet or not", () => {
+    const s = steeredTurn();
+    expect(order(s).slice(-2)).toEqual(["user:local-2", "activity:kami-t1"]);
+    // Hermes saved both messages: the history's steer row replaces the local one
+    const saved = reduce(s, {
+      type: "chat.opened",
+      bot: "kami",
+      res: opened(true, [
+        { id: "h2", role: "user", text: "run it", ts: T0 / 1000 - 0.5 },
+        { id: "h3", role: "user", text: "also this", ts: T0 / 1000 + 2.1, steered: true },
+      ]),
+      now: T0 + 3000,
+      since: T0 + 2900,
+    });
+    expect(order(saved).slice(-2)).toEqual(["user:h3", "activity:kami-t1"]);
+    // the steer is not in the transcript yet: the local row stays, and the live block stays under it
+    const unsaved = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true, [{ id: "h2", role: "user", text: "run it", ts: T0 / 1000 - 0.5 }]), now: T0 + 3000, since: T0 + 2900 });
+    expect(order(unsaved).slice(-2)).toEqual(["user:local-2", "activity:kami-t1"]);
+  });
+
+  it("a turn with no steer keeps its live block after the message that started it", () => {
+    let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });
+    s = reduce(s, { type: "local.user", bot: "kami", id: "local-1", text: "run it", now: T0 - 500 });
+    s = ev(s, { event: "turn.start" }, T0);
+    s = ev(s, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, T0 + 100);
+    s = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true, [{ id: "h2", role: "user", text: "run it", ts: T0 / 1000 - 0.5 }]), now: T0 + 3000, since: T0 + 2900 });
+    expect(order(s).slice(-2)).toEqual(["user:h2", "activity:kami-t1"]);
+  });
+});
+
+describe("a picture the person sent stays through every re-read", () => {
+  it("the second read keeps it as the first did", () => {
+    const pic: SentFile = { name: "a.png", size: 10, kind: "image", url: "blob:pic" };
+    let s = reduce(initialState(), { type: "chat.opened", bot: "kami", res: opened(false), now: T0 - 1000 });
+    s = reduce(s, { type: "local.user", bot: "kami", id: "local-1", text: "look", now: T0, files: [pic] });
+    const saved: Row[] = [{ id: "r7", role: "user", text: "look", ts: T0 / 1000 + 1 }];
+    const files = (st: AppState) => st.chats.kami.items.find((i) => i.id === "r7" && i.kind === "user");
+    s = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true, saved), now: T0 + 3000, since: T0 + 2900 });
+    expect(files(s)).toMatchObject({ files: [pic] });
+    s = reduce(s, { type: "chat.opened", bot: "kami", res: opened(true, saved), now: T0 + 6000, since: T0 + 5900 });
+    expect(files(s)).toMatchObject({ files: [pic] });
+    // and the same object: the tile is not handed a new picture
+    expect((files(s) as { files?: SentFile[] }).files?.[0]).toBe(pic);
+  });
+});

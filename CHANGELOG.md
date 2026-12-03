@@ -101,9 +101,26 @@ All notable changes will be documented here.
   of the warning yellow. Waiting-on-you amber, errors and the accent stay as they were. (#3345)
   (`apps/omher/src/sessions/sessions.css`, `apps/omher/src/threads/threads.css`)
 
+- **omher: a working terminal row's spinner no longer flickers off during a quiet pause.** A TERMINALS row read its
+  program as working only while output had come in the last 2.2 s, so a CLI that went quiet mid-run (a tool call that
+  prints nothing, a model waiting on its first token) dropped its spinner and came back a few seconds later. Output
+  that read as work now holds for 6 s after its last working beat; a key from the person still ends it at once. The
+  collapsed folder's spinner, the split card's working edge and keep-awake follow the same rule. In the chat, the
+  typing bubble stays one element while it moves (the bot's face no longer blinks when the first status line shows or
+  a message is steered in), a re-read mid-turn keeps the live block under the steered message instead of jumping it
+  up, and a picture you sent stays in its bubble through every re-read.
+  (#3349) (`apps/omher/src/sessions/workSignal.ts`, `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/state/store.ts`)
+
 - **omher: the × ↵ ↓ buttons before a waiting message are gone.** A message held while the bot answers, in a bot
   chat, a thread or a SESSIONS chat, is now a plain muted bubble and still goes out on its own after the current
   turn, in order. (#3348) (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)
+- **omher: terminal rows are named by their conversation, not by the agent.** A TERMINALS row used only as a terminal
+  kept the agent's name ("oh-my-hermes", "Claude Code") for its whole life, because the automatic name only came from
+  chat events. An oh-my-hermes row now takes Hermes' session title from the title its TUI writes into the terminal
+  (OSC 2, `<title> · <state>`; the untitled "Hermes" and other programs' titles name nothing), and a Claude Code or
+  Codex row reads the title the CLI wrote in its own files each time its turn settles. A name the person gave stays
+  first. (`apps/omher/src/sessions/titles.ts`, `apps/omher/src/sessions/sessions.ts`,
+  `apps/omher/e2e/term-auto-title.spec.ts`)
 
 - **TUI: the model can show a read-only panel.** A new `omh_ui` tool takes an A2UI Basic Catalog v1.0 tree
   (`Card`, `Column`, `Row`, `List`, `Divider`, `Text`) and the OMH terminal draws it under the call row, so a

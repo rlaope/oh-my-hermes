@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { clipTitle, parseTitles, pickTitle, promptTitle, putTitle, TITLE_MAX, TITLES_MAX } from "./titles";
+import { clipTitle, omhTermTitle, parseTitles, pickTitle, promptTitle, putTitle, sameCutTitle, TITLE_MAX, TITLES_MAX } from "./titles";
 
 const len = (s: string) => Array.from(new Intl.Segmenter(undefined, { granularity: "grapheme" }).segment(s)).length;
 
@@ -105,5 +105,32 @@ describe("session titles: which name shows", () => {
     expect(m.k0).toBeUndefined();
     expect(m[`k${TITLES_MAX + 4}`]).toBe(`t${TITLES_MAX + 4}`);
     expect(putTitle({ a: "1" }, "a", null)).toEqual({});
+  });
+});
+
+describe("session titles: an oh-my-hermes terminal's own title (OSC 2)", () => {
+  it("takes Hermes' session title out of `<title> · <state>`", () => {
+    expect(omhTermTitle("수상어쩌고 vl모델 공모전 · running")).toBe("수상어쩌고 vl모델 공모전");
+    expect(omhTermTitle("Fix the login redirect · idle")).toBe("Fix the login redirect");
+    expect(omhTermTitle("Fix the login redirect · waiting on you")).toBe("Fix the login redirect");
+    expect(omhTermTitle("  spaced   out   title  ·  running ".replace(/  ·  /, " · "))).toBe("spaced out title");
+  });
+
+  it("names nothing while the session is still untitled or the title is not omh's shape", () => {
+    expect(omhTermTitle("Hermes · idle")).toBe("");
+    expect(omhTermTitle("Hermes · running")).toBe("");
+    expect(omhTermTitle(" · running")).toBe("");
+    expect(omhTermTitle("✻ claude · repo")).toBe("");
+    expect(omhTermTitle("vim notes.md")).toBe("");
+    expect(omhTermTitle("")).toBe("");
+    expect(omhTermTitle("··· · idle")).toBe("");
+  });
+
+  it("a left-cut long title stays the same name when only the state's length changed", () => {
+    const held = "a very long session title that Hermes gave this conversation about the release";
+    expect(sameCutTitle(held, "…title that Hermes gave this conversation about the release")).toBe(true);
+    expect(sameCutTitle(held, "…a different conversation")).toBe(false);
+    expect(sameCutTitle(undefined, "…the release")).toBe(false);
+    expect(sameCutTitle(held, "a new name")).toBe(false);
   });
 });
