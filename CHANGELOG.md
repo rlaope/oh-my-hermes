@@ -116,6 +116,18 @@ All notable changes will be documented here.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
   shipped chain; a chain you set yourself can still name it.
 
+- **omher: a bot that needed this computer's screen offers to turn computer use on, right in the chat.** When the
+  bot's latest answer names `computer_use` or says it would have to work the screen (a short phrase list in en, ko,
+  ja and zh; fenced code ignored) and its switch reads off, one quiet line shows under that answer in the main chat
+  or a thread: "Kami can't use this Mac's screen yet · Turn on" ("this PC" on Windows). Turn on is the existing
+  `computer.toggle` with only the bot and `on: true`; a missing macOS grant then offers "Allow access…" and a
+  missing driver "Set up…", both opening Settings › Computer. Nothing is sent to the bot, and the line never shows
+  for pinned toolsets, an offline, unread or unknown switch, a bot on another computer, or server mode; an x hides
+  it per bot until the next start. Settings › Computer reads the driver's `unknown` (no CuaDriver daemon) as
+  "Checking…" instead of "Not known", names the rows in English plus the localized macOS name, and says under them
+  that macOS dialogs will name CuaDriver and that Tahoe may add a "direct capture" prompt.
+  (`apps/omher/src/chat/computer/`, `apps/omher/src/settings/computer/`)
+
 - **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
   owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
   `session.resume`), each gateway RPC is bounded on its own, and the overall bound follows the phases the read
@@ -138,6 +150,16 @@ All notable changes will be documented here.
   the bottom tree) shows the evidence of that step's own attempt, reads rotated run segments, and says when the
   ledger was pruned or a check never emitted, instead of substituting handoff prose or a live working-tree diff as
   proof. (#3334 by @DanRioDev) (`src/tui/dag_evidence.py`, `src/tui/dag_pager.py`)
+
+- **omher: a person with no Hermes reaches the bot's chat by pressing buttons, with no shell command in view.** The
+  first-run screen shows the default bot's face breathing slowly (still under reduced motion), one greeting and two
+  plain steps: Get ready with Install (a thin progress line and the installer's newest line while it runs), then
+  Connect an AI account, which happens next in the chat. The command with Copy, the full output and Use Hermes on a
+  server (SSH) sit under Details, closed at first. A failed install is classified from the output's newest lines and
+  the exit code (`classifyInstallFailure`: network, permission, interrupted, unknown) and said in one sentence with
+  Try again. After this install the chat no longer shows the "Set up your models?" line: the connect block and the
+  first-model pick lead to a working model; the sidebar popover's oh-my-hermes install keeps it.
+  (`apps/omher/src/app/BridgeGate.tsx`, `apps/omher/src/onboarding/omhPrompt.ts`)
 
 - **Amazon Ergo is recognized, and five recent models now show a cost.** `ergo-1.0` and its Bedrock spellings
   (`amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`) classify as the new `ergo` family instead of
@@ -250,6 +272,18 @@ All notable changes will be documented here.
   each, 19 parked, base `a5ee635a7` against this change, two alternating rounds of three runs: the longest frame gap
   while parking 482 / 502 ms to 76 / 77 ms; parking all 19 takes 1,529 / 1,539 ms to 1,589 / 1,599 ms (about 4%
   longer); memory after parking unchanged (10.6 MB buffers, 11 MB snapshots). (`apps/omher/src/sessions/term/engine.ts`)
+
+- **omher: a thread the bot opens starts with the bot's task card, not your bubble.** The task of an
+  `omher-thread` block now reaches its thread marked as the bot's (`[omher split]`, with your own main-chat words),
+  so it reads back, after a restart too, as a left-hand card: who handed it over and when, "You asked: …" (a click
+  shows that message in the main chat), the title and "Full task · N characters ›"; no "Read". The sidebar preview
+  names the bot and bot-opened rows carry its small face. `thread.split` now comes after the task was sent and a
+  message typed in the fresh thread is steered into the task's turn, never sent ahead of it. The main chat's
+  "→ thread" lines show the thread's live state and last line, a 4th block in one turn says it was not opened
+  (3-thread limit), and the full "[omher] Open threads" note rides a main-chat message only when the open threads
+  changed (otherwise one 199-character line keeps the block rules). (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/chat/cards/SplitTask.tsx`, `apps/omher/src/chat/cards/ThreadNotes.tsx`,
+  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/e2e/mock-bridge.mjs`)
 
 ## 5.0.2 - 2026-12-01
 
