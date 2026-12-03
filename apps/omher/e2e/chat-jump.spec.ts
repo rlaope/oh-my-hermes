@@ -74,6 +74,62 @@ test("scrolled up: the pill shows, counts new messages, and a click goes back to
   await expect(page.getByTestId("jump-bottom")).toHaveCount(0);
 });
 
+test("the pill sits on a band of the page's colour: no line of a long open log shows behind or beside it", async ({ page }) => {
+  await mock("mock.manual", { bot: "kami" });
+  await usePlatform(page);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("bubble-user").first()).toBeVisible();
+  await page.getByTestId("composer").fill("run every check");
+  await page.getByTestId("composer").press("Enter");
+  await expect(page.getByTestId("stop")).toBeVisible();
+  // a long turn: 30 steps, some failed, then a long answer, so the log is more than a screen above the bottom
+  const events: Record<string, unknown>[] = [];
+  for (let i = 0; i < 30; i++) {
+    events.push({ event: "tool.start", bot: "kami", tool_id: `lg${i}`, name: "terminal", detail: `node checks/check-${i}.mjs --all --verbose` });
+    events.push({ event: "tool.end", bot: "kami", tool_id: `lg${i}`, name: "terminal", ...(i % 7 === 3 ? { ok: false, error: "exit 1: check failed" } : { ok: true }) });
+  }
+  events.push({ event: "message", bot: "kami", id: "lg-answer", text: LONG }, { event: "turn.end", bot: "kami", outcome: "done" });
+  await mock("mock.emit", { events });
+  await expect(tl(page).getByText("Paragraph 40:")).toBeVisible();
+  const act = tl(page).getByTestId("activity").last();
+  await act.getByTestId("activity-toggle").click();
+  await expect(act.getByTestId("activity-step")).toHaveCount(30);
+  // scroll up until the open log's rows sit where the pill shows (just above the view's bottom edge)
+  await tl(page).evaluate((el) => {
+    const rows = [...el.querySelectorAll<HTMLElement>("[data-testid=activity-step]")];
+    const row = rows[15].getBoundingClientRect();
+    el.scrollTop += row.top + row.height / 2 - (el.getBoundingClientRect().bottom - 25);
+  });
+  const pill = page.getByTestId("jump-bottom");
+  await expect(pill).toBeVisible();
+  await page.waitForTimeout(250); // the pop
+  const probe = await tl(page).evaluate((el) => {
+    const p = el.querySelector<HTMLElement>("[data-testid=jump-bottom]")!.getBoundingClientRect();
+    const col = el.querySelector<HTMLElement>("[data-testid=activity]")!.getBoundingClientRect();
+    const ys = [p.top - 6, p.top + p.height / 2, p.bottom + 4];
+    // log rows really are under the pill's line
+    const under = [...el.querySelectorAll<HTMLElement>("[data-testid=activity-step]")].filter((r) => {
+      const b = r.getBoundingClientRect();
+      return b.bottom > p.top - 6 && b.top < p.bottom + 4;
+    }).length;
+    const shown: string[] = [];
+    for (const y of ys)
+      for (let x = col.left + 2; x < col.right - 2; x += 12) {
+        const hit = document.elementFromPoint(x, y);
+        if (hit && !hit.closest(".tl-anchor") && hit.closest(".row")) shown.push(`${Math.round(x)},${Math.round(y)}: ${(hit.textContent ?? "").trim().slice(0, 40)}`);
+      }
+    return { under, shown };
+  });
+  expect(probe.under, "no log row under the pill: the scene did not reproduce").toBeGreaterThan(0);
+  expect(probe.shown, "text of the timeline shows on the pill's line").toEqual([]);
+  // the pill itself still takes the click
+  await pill.click();
+  await expect.poll(() => gap(page)).toBeLessThan(40);
+  await expect(pill).toHaveCount(0);
+  await expect(page.getByTestId("jump-band")).toHaveCount(0);
+});
+
 test("End and ⌘↓ / Ctrl+End in the timeline go to the bottom; in the composer they stay the composer's", async ({ page }) => {
   await longAnswer(page);
   const mac = await page.evaluate(() => /Mac|iPhone|iPad/.test(navigator.platform));
