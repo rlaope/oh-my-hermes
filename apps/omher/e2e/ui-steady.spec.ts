@@ -52,6 +52,23 @@ test("opening a finished turn's \"Worked for …\" line at the bottom keeps the 
   await expect(tl(page).getByTestId("activity").last()).not.toHaveClass(/open/);
 });
 
+test("the open details' \"raw commands\" switch at the bottom keeps itself under the pointer", async ({ page }) => {
+  await finishedTurn(page, 12);
+  const act = tl(page).getByTestId("activity").last();
+  await act.getByTestId("activity-toggle").click();
+  await expect(act).toHaveClass(/open/);
+  // back to the bottom, as a person reading the end of the details is
+  await tl(page).evaluate((el) => (el.scrollTop = el.scrollHeight));
+  await page.waitForTimeout(300);
+  const raw = act.getByTestId("activity-raw-toggle");
+  const before = (await raw.boundingBox())!;
+  await raw.click();
+  await expect(act.getByTestId("activity-step")).toHaveCount(12);
+  await page.waitForTimeout(400);
+  const after = (await raw.boundingBox())!;
+  expect(Math.abs(after.y - before.y), "the clicked switch moved away from the pointer").toBeLessThanOrEqual(2);
+});
+
 test("Items: the bot's status changing keeps the open item and the list (no spinner, no reset)", async ({ page }) => {
   await page.addInitScript(() => localStorage.removeItem("omher.tasks"));
   await page.goto("/");

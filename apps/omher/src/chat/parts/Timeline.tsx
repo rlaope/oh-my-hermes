@@ -80,17 +80,27 @@ export function Timeline({
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
-  // What the person just clicked open or shut ("Worked for …", a step, a card's details): for a moment the
-  // stick-to-bottom pull leaves the view alone while its row changes size, so the row grows down under the pointer
-  // instead of the view scrolling it up and away (a diff that opens below the view still brings itself in: DiffView).
-  const held = useRef<{ el: HTMLElement; until: number } | null>(null);
+  // What the person just clicked open or shut ("Worked for …", a step, a card's details, a raw/plain switch): for a
+  // moment the stick-to-bottom pull leaves the view alone while rows change size, and when rows ABOVE the clicked
+  // control grow or shrink the view follows by that much, so the control stays under the pointer. A scroll that moves
+  // nothing above it (a diff bringing itself into view: DiffView) is left as it is.
+  const held = useRef<{ el: HTMLElement; off: number; top: number; until: number } | null>(null);
   const keepHeld = () => {
     const h = held.current;
-    if (!h) return false;
+    const box = ref.current;
+    if (!h || !box) return false;
     if (!h.el.isConnected || performance.now() > h.until) {
       held.current = null;
       return false;
     }
+    const top = h.el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    const off = top + box.scrollTop;
+    const grew = off - h.off;
+    const drift = top - h.top;
+    // only the part of the drift the rows above caused
+    if (Math.abs(grew) >= 1 && Math.abs(drift) >= 1 && Math.sign(grew) === Math.sign(drift)) box.scrollTop += Math.sign(drift) * Math.min(Math.abs(drift), Math.abs(grew));
+    h.top = h.el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    h.off = h.top + box.scrollTop;
     return true;
   };
 
@@ -267,9 +277,10 @@ export function Timeline({
       tabIndex={-1}
       onClickCapture={(e) => {
         const el = ref.current;
-        const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded]");
+        const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded], [aria-pressed]");
         if (!el || !x || !el.contains(x)) return;
-        held.current = { el: x, until: performance.now() + 1000 };
+        const top = x.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        held.current = { el: x, top, off: top + el.scrollTop, until: performance.now() + 1000 };
         // once the rows are drawn: opened details that reach below the view let go of the bottom (the pill shows);
         // a small change at the bottom keeps sticking there
         requestAnimationFrame(() =>
@@ -298,6 +309,13 @@ export function Timeline({
       }}
       onScroll={(e) => {
         const el = e.currentTarget;
+        // the person (or a scroll of the page's own) moved the view while a click holds: that move is theirs, so the
+        // hold measures from here on
+        const h = held.current;
+        if (h?.el.isConnected) {
+          h.top = h.el.getBoundingClientRect().top - el.getBoundingClientRect().top;
+          h.off = h.top + el.scrollTop;
+        }
         const was = pinned.current;
         // only the person scrolling up lets go of the bottom: a reflow (the side panel opening narrows the column)
         // also fires scroll, with the bottom moved away but the position not moved up
