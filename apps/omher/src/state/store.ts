@@ -397,7 +397,10 @@ export type BotInItem = {
 };
 /** Background processes of the bot finished (rule 59): one quiet line, never a command or an output. */
 export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number } & ProcessDone;
-const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone"]);
+/** A thread's first row when the bot opened it from its main chat: the task it handed over (the bot's, drawn as its
+ *  card on the left, never the person's bubble) and the person's own words there (`asked`). */
+export type SplitTaskItem = { kind: "splitTask"; id: string; ts: number; task: string; asked?: string };
+const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone", "splitTask"]);
 
 export type ChatItem =
   | MessageItem
@@ -415,7 +418,8 @@ export type ChatItem =
   | BotAskItem
   | BotReplyItem
   | BotInItem
-  | ProcessDoneItem;
+  | ProcessDoneItem
+  | SplitTaskItem;
 export type TimelineItem = ChatItem;
 
 /** The chat key of the bot a teammate message names (`ref`, a profile as the bridge that read it knows it), when that
@@ -491,6 +495,8 @@ function teammateItem(m: Msg): ChatItem | null {
   }
   if (m.kind === "bot_in" && m.bot_in) return botInItem(m.id, m.ts, m.bot_in);
   if (m.kind === "process_done" && m.process_done) return processDoneItem(m.id, m.ts, m.process_done);
+  if (m.kind === "split_task" && m.split_task?.task)
+    return { kind: "splitTask", id: m.id, ts: m.ts, task: m.split_task.task, ...(m.split_task.asked ? { asked: m.split_task.asked } : {}) };
   return null;
 }
 
@@ -702,6 +708,8 @@ export const THINKING = "Thinking…";
 /** A held message sent whose turn has not started after this long (a command Hermes answered with no turn) no
  *  longer holds the steer queue. */
 export const PENDING_TURN_MS = 15_000;
+/** `pendingTurn` of a thread the bot just opened (`split:<thread>`): its task's turn is on its way. */
+const SPLIT_WAIT = "split:";
 /** Steer errors that are a clear refusal (the gateway answered no): the row is sent normally after the turn. Any
  *  other error (disconnected, bot_offline, timeout, internal) leaves it unknown: Hermes may have taken it. */
 const STEER_REFUSED = new Set(["gateway_error", "bad_request"]);
@@ -1422,6 +1430,8 @@ export type Action =
   | { type: "ui.thread"; bot: string; thread: string | null }
   /** A link line or a route card under the main-chat answer `message` of `bot` (once per id). */
   | { type: "thread.note"; bot: string; message: string; item: ThreadLinkItem | ThreadRouteItem }
+  /** A thread the bot opened: its task's turn is on its way (`pendingTurn` = `id`), so a message typed there waits. */
+  | { type: "thread.splitWait"; bot: string; id: string }
   /** The person answered a route card. */
   | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string; openError?: string };
 
@@ -2027,7 +2037,9 @@ function reduceAction(state: AppState, a: Action): AppState {
       const rows = a.threads.map((r) => {
         const old = had.get(r.thread);
         // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
-        return old ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined } : r;
+        return old
+          ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined, split: r.split || old.split }
+          : r;
       });
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
@@ -2037,6 +2049,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
+    case "thread.splitWait":
+      return touchChat(state, a.bot, (c) => (c.turn || c.pendingTurn ? c : { ...c, pendingTurn: a.id }));
     case "thread.note":
       return touchChat(state, a.bot, (c) => {
         if (c.items.some((i) => i.id === a.item.id)) return c;
@@ -3096,7 +3110,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
     const ahead = (c?.queue ?? []).every((q) => c?.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
-    const steer = !!c?.turn && !c.stale && !p.files?.length && !p.reply_to && !p.wire.trimStart().startsWith("/") && ahead;
+    // a thread the bot just opened: its task's turn is on its way (SPLIT_WAIT), so this is steered into that turn too
+    const steer = !!(c?.turn || c?.pendingTurn?.startsWith(SPLIT_WAIT)) && !c?.stale && !p.files?.length && !p.reply_to && !p.wire.trimStart().startsWith("/") && ahead;
     dispatch({ ...row, held: true, ...(steer ? { steer } : {}) });
     steerNext(key);
     rereadStale(key);
@@ -3588,6 +3603,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               held.set(row.id, { bot: key, text: row.text, wire: row.sent ?? row.text });
           }
         }
+        // a thread's turn started: a message held for it while it was on its way (a split thread) is steered in now
+        if (ev.event === "turn.start" && ev.session) steerNext(folderKey(ev.bot, ev.session));
         // a removed thread's late events (its turn's end) leave no blank chat behind
         if (ev.session && goneThreads.has(folderKey(ev.bot, ev.session))) dispatch({ type: "chat.forget", bot: folderKey(ev.bot, ev.session) });
         for (const l of [...bridgeListeners]) l(ev);
@@ -3618,14 +3635,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             // the bot opened a thread from its answer: the row at once (the list re-read confirms it), a link line
             const known = (state.threads[tev.bot] ?? []).find((r) => r.thread === tev.thread);
             const row: ThreadRow = known
-              ? { ...known, title: known.title || tev.title, last: now() / 1000 }
-              : { thread: tev.thread, title: tev.title, cwd: "", started_at: now() / 1000, running: false, needs: false, message_count: 0, last: now() / 1000 };
+              ? { ...known, title: known.title || tev.title, last: now() / 1000, split: true }
+              : { thread: tev.thread, title: tev.title, cwd: "", started_at: now() / 1000, running: false, needs: false, message_count: 0, last: now() / 1000, split: true };
             dispatch({ type: "thread.upsert", bot: tev.bot, row });
-            threadRoute(tev.bot, tev.thread);
+            const key = threadRoute(tev.bot, tev.thread);
+            // its task already went to Hermes (the bridge says so only after that send): until that turn starts here,
+            // what the person types in the thread is held and then steered into it, never sent ahead of the task
+            const c = state.chats[key];
+            if (!c?.turn && !c?.lastTurn && !c?.pendingTurn) {
+              dispatch({ type: "thread.splitWait", bot: key, id: `${SPLIT_WAIT}${tev.thread}` });
+              idleLater(key, `${SPLIT_WAIT}${tev.thread}`);
+            }
             dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadLink", id: `split-${tev.thread}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title } });
           } else if (tev.event === "thread.split_failed") {
             // a block the bot wrote opened no thread (or its task never reached it): the main chat says so
-            const key = tev.stage === "send" ? "thread.splitSendFailed" : "thread.splitFailed";
+            // past the turn's three threads (`limit`): the block opened nothing, and the line names it
+            const key = tev.stage === "send" ? "thread.splitSendFailed" : tev.stage === "limit" ? "thread.splitLimit" : "thread.splitFailed";
             dispatch({ type: "system.note", bot: tev.bot, text: tr(key, { title: tev.title, error: tev.error }), now: now() });
           } else if (tev.event === "thread.route") {
             // the bot thinks the person's last message belongs in an open thread: ask, move nothing

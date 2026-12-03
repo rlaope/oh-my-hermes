@@ -20,6 +20,13 @@ All notable changes will be documented here.
   `apps/omher/src/sidebar/WorkSummary.tsx`, `apps/omher/src/chat/parts/NowLine.tsx`,
   `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/items/ItemsView.tsx`, `apps/omher/src/harness/AgentChat.tsx`,
   `apps/omher/src-tauri/src/tray.rs`)
+- **omher: "Open as chat" on a subagent row works in a thread and in a folder chat.** There it showed "Could not
+  read the session: no bot named fold:<bot>:<session>": the subagent card is told the key of the chat it is in, and
+  passed that key to the bridge where the bot's name goes. A bot's main chat has its name as its key, so only threads
+  and folder chats failed. The card now reads the session from the bot the chat is of (an SSH bot's too), and its
+  trail and the plan name on the card use that bot as well. A Claude Code or Codex session's subagent rows no
+  longer show the button: no bot is behind that chat, so it could only answer that the bot is unknown.
+  (`apps/omher/src/chat/activity/Subagents.tsx`)
 - **Brand assets and internal names are marked: the Kami mascot and the oh-my-hermes and omher logos are outside the MIT grant, and omher fixtures use neutral names.** `apps/omher/THIRD_PARTY_NOTICES.md` gains a Trademarks section for the vendor marks and the project's brand assets, every README links it from its License line, `package.json` and `Cargo.toml` declare `MIT`, the stray `apps/omher/1/` screenshots are removed, and test fixtures no longer carry internal channel, bot and host names.
 - **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
   sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,
@@ -276,6 +283,18 @@ All notable changes will be documented here.
   each, 19 parked, base `a5ee635a7` against this change, two alternating rounds of three runs: the longest frame gap
   while parking 482 / 502 ms to 76 / 77 ms; parking all 19 takes 1,529 / 1,539 ms to 1,589 / 1,599 ms (about 4%
   longer); memory after parking unchanged (10.6 MB buffers, 11 MB snapshots). (`apps/omher/src/sessions/term/engine.ts`)
+
+- **omher: a thread the bot opens starts with the bot's task card, not your bubble.** The task of an
+  `omher-thread` block now reaches its thread marked as the bot's (`[omher split]`, with your own main-chat words),
+  so it reads back, after a restart too, as a left-hand card: who handed it over and when, "You asked: …" (a click
+  shows that message in the main chat), the title and "Full task · N characters ›"; no "Read". The sidebar preview
+  names the bot and bot-opened rows carry its small face. `thread.split` now comes after the task was sent and a
+  message typed in the fresh thread is steered into the task's turn, never sent ahead of it. The main chat's
+  "→ thread" lines show the thread's live state and last line, a 4th block in one turn says it was not opened
+  (3-thread limit), and the full "[omher] Open threads" note rides a main-chat message only when the open threads
+  changed (otherwise one 199-character line keeps the block rules). (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/chat/cards/SplitTask.tsx`, `apps/omher/src/chat/cards/ThreadNotes.tsx`,
+  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/e2e/mock-bridge.mjs`)
 
 ## 5.0.2 - 2026-12-01
 

@@ -22,6 +22,7 @@ import { HarnessStack } from "../harness/HarnessMark";
 import type { HarnessFacts } from "../harness/registry";
 import { subagentEnded, type Chat } from "../state/store";
 import { PrMark, prMarkText, shownPrs, useRowsInView, useThreadPrs } from "./ThreadPrs";
+import { Avatar } from "../ui";
 import "./threads.css";
 
 /** A thread's state from what the store holds: its chat (turn, last turn, open asks) and the bridge's list row. */
@@ -56,18 +57,20 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   const name = state.bots.find((b) => b.name === bot)?.display_name ?? bot;
   const items = chat?.items ?? [];
   let said: (typeof items)[number] | undefined;
-  for (let i = items.length - 1; i >= 0 && !said; i -= 1) if (items[i]!.kind === "assistant" || items[i]!.kind === "user") said = items[i];
+  // the task the bot handed over (splitTask) is the bot's words, never the person's
+  for (let i = items.length - 1; i >= 0 && !said; i -= 1) if (["assistant", "user", "splitTask"].includes(items[i]!.kind)) said = items[i];
   const ts = Math.max(row.last ?? 0, row.started_at ?? 0, said?.ts ?? 0);
   const asks = selectAsks(state).filter((a) => a.bot === key);
   // plain text on every kind: an ask names its command in backticks ("Allow `pnpm build:docs`?")
   if (asks.length) return { text: plain(askText(asks[asks.length - 1]!.item)), kind: "ask", ts };
   if (chat?.turn) return { text: t("thread.working", { name, time: liveSpan((nowMs - chat.turn.startedAt) / 1000) }), kind: "live", ts };
-  if (said && (said.kind === "assistant" || said.kind === "user")) {
-    const text = plain(said.text);
+  if (said && (said.kind === "assistant" || said.kind === "user" || said.kind === "splitTask")) {
+    const text = plain(said.kind === "splitTask" ? said.task : said.text);
     if (text) return { text: t("thread.said", { name: said.kind === "user" ? t("thread.you") : name, text }), kind: "said", ts };
   }
+  // Hermes' preview is the thread's first user row: the bot's task in a thread the bot opened
   const preview = row.preview ? plain(row.preview) : "";
-  if (preview) return { text: t("thread.said", { name: t("thread.you"), text: preview }), kind: "said", ts };
+  if (preview) return { text: t("thread.said", { name: row.split ? name : t("thread.you"), text: preview }), kind: "said", ts };
   return { text: t("thread.empty"), kind: "none", ts };
 }
 
@@ -161,6 +164,12 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
               <span className="th-ic" data-testid="thread-icon">
                 <Bubble />
                 <StatusGlyph status={st} />
+                {/* opened by the bot from its main chat (P2-9): its face, small, on the bubble's top corner */}
+                {r.split && (
+                  <span className="th-by" role="img" aria-label={t("thread.byBot", { name })} title={t("thread.byBot", { name })} data-testid="thread-by-bot">
+                    <Avatar bot={bot} size={10} />
+                  </span>
+                )}
               </span>
               <span className="th-title">{title}</span>
               {/* who works in it: ONE mark, in the time's place while it shows (the first harness out; the tooltip names

@@ -116,6 +116,22 @@
 .th-ic > .th-g-idle {
   display: none;
 }
+/* a thread the bot opened: its face on the bubble's top-left corner, the state badge keeps the bottom-right */
+.th-ic > .th-by {
+  position: absolute;
+  left: -3px;
+  top: -3px;
+  width: 10px;
+  height: 10px;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--side);
+  box-shadow: 0 0 0 1px var(--side);
+}
+.th-ic > .th-by .ui-av {
+  display: block;
+}
 .th-title {
   grid-column: 2;
   grid-row: 1;
