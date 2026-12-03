@@ -9,9 +9,9 @@
 import { useRef, useState } from "react";
 import { askText, selectAsks, useStore, type AppState } from "../state/store";
 import { busyFor, shortTime } from "../app/time";
-import { useNow } from "../elsewhere/useNow";
+import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { DoneMark, plain } from "../sidebar/BotRow";
-import { doneMark } from "../state/workStatus";
+import { doneMark, markEnd } from "../state/workStatus";
 import { t } from "../i18n";
 import { StatusGlyph } from "./StatusGlyph";
 import { threadStatus, type ThreadStatus } from "./status";
@@ -105,8 +105,10 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
   // a working thread's "· 2m" moves on (read before any return: the tree stays mounted from 0 threads to 1)
   // a finished thread's done mark lapses after DONE_MARK_MS: a slow tick while one shows
   const busy = rows.some((r) => !!s.chats[threadKey(bot, r.thread)]?.turn);
-  const marked = rows.some((r) => { const d = s.chats[threadKey(bot, r.thread)]?.lastDone; return !!d && !d.seen; });
-  const nowMs = useNow(busy || marked, busy ? 10_000 : 60_000);
+  const nowMs = useNow(busy, 10_000);
+  // one wake-up when the next unseen mark lapses, no tick
+  const ends = rows.map((r) => { const c = s.chats[threadKey(bot, r.thread)]; return c?.turn ? null : markEnd(c?.lastDone, nowMs); });
+  useWakeAt(ends.reduce<number | null>((a, e) => (e !== null && (a === null || e < a) ? e : a), null));
   const name = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
   const remote = !!s.bots.find((b) => b.name === bot)?.host;
   const openThread = openThreadOf(s, bot);

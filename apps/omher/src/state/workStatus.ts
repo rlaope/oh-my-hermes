@@ -76,6 +76,13 @@ export function doneMark(chat: Chat | undefined, now: number): LastDone | null {
   return now - d.at < DONE_MARK_MS ? d : null;
 }
 
+/** When the sidebar's done mark of `d` lapses (ms), or null when it shows no more (seen, none, or past). */
+export function markEnd(d: LastDone | undefined, now: number): number | null {
+  if (!d || d.seen) return null;
+  const end = d.at + DONE_MARK_MS;
+  return end > now ? end : null;
+}
+
 /** The open chat's "Done" moment: its last end within DONE_NOW_MS (seen or not). */
 export function doneNow(chat: Chat | undefined, now: number): LastDone | null {
   const d = chat?.lastDone;

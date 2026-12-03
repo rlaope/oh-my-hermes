@@ -27,8 +27,8 @@ async function mock(op: string, params: Record<string, unknown> = {}): Promise<a
 const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
 const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
 
-async function open(page: Page) {
-  await page.clock.install();
+async function open(page: Page, clock = true) {
+  if (clock) await page.clock.install();
   await page.goto("/");
   await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
   await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
@@ -222,4 +222,40 @@ test("NowLine and the pinned own message both show: stacked, never on top of eac
   // and the own-message arrows sit below the bar too
   const nb = (await page.getByTestId("own-prev").boundingBox())!;
   expect(nb.y).toBeGreaterThanOrEqual(lb.y + lb.height);
+});
+
+test("an unseen done mark runs no ticking timer and lapses by itself after 30 minutes", async ({ page }) => {
+  // count the intervals the page keeps running (the row's old slow tick was a 60 s interval); the counter wraps the
+  // held clock's timers, so the clock goes in first
+  await page.clock.install();
+  await page.addInitScript(() => {
+    const ids = new Map<number, number>();
+    (window as any).__intervals = ids;
+    const start = window.setInterval.bind(window);
+    const clear = window.clearInterval.bind(window);
+    window.setInterval = ((f: TimerHandler, ms?: number, ...args: unknown[]) => {
+      const id = start(f, ms, ...args);
+      ids.set(id, ms ?? 0);
+      return id;
+    }) as typeof window.setInterval;
+    window.clearInterval = ((id?: number) => {
+      if (id !== undefined) ids.delete(id);
+      clear(id);
+    }) as typeof window.clearInterval;
+  });
+  await open(page, false);
+  const slow = () => page.evaluate(() => [...(window as any).__intervals.values()].filter((ms: number) => ms === 60_000).length);
+  const row = page.getByTestId("bot-friren");
+  const before = await slow();
+  await emit(ev("friren", "turn.start"), ev("friren", "tool.start", { tool_id: "t1", name: "read_file", detail: "notes.md" }));
+  await expect(row.getByTestId("live-ring")).toBeVisible();
+  await page.clock.fastForward(5_000);
+  await emit(ev("friren", "turn.end", { outcome: "done" }));
+  await expect(row.getByTestId("bot-done")).toHaveCount(1);
+  expect(await slow()).toBe(before);
+  // 30 minutes later the mark is gone without opening the chat, and no timer was left behind
+  await page.clock.fastForward(30 * 60_000 + 1_000);
+  await expect(row.getByTestId("bot-done")).toHaveCount(0);
+  await expect(row.getByTestId("bot-time")).toBeVisible();
+  expect(await slow()).toBe(before);
 });

@@ -5,8 +5,8 @@ import { askText, liveLabel, type Ask, type Chat } from "../state/store";
 import { Avatar, LiveRing, Ticker, TypingDots } from "../ui";
 import { AskLine } from "./Needs";
 import { busyFor, elapsed, shortTime } from "../app/time";
-import { doneMark, isStalled, quietMinutes, type LastDone } from "../state/workStatus";
-import { useNow } from "../elsewhere/useNow";
+import { doneMark, isStalled, markEnd, quietMinutes, type LastDone } from "../state/workStatus";
+import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { fileName, splitMedia } from "../chat/parts/mediaLines";
 import { listText, t } from "../i18n";
 import { WORKING } from "../state/store";
@@ -278,9 +278,9 @@ export function BotRow({
   const live = p.live && !needs;
   // the time slot: how long a busy bot has been at it ("12s", "1m"), "waiting" while an ask is open, else the time
   const busySince = running && !needs ? chat?.turn?.startedAt ?? null : null;
-  // a finished turn's mark stays until the chat is opened (at most DONE_MARK_MS): a slow tick lets it lapse
-  const marked = !running && !!chat?.lastDone && !chat.lastDone.seen;
-  const now = useNow(busySince !== null || marked, busySince !== null ? 1_000 : 60_000);
+  // a finished turn's mark stays until the chat is opened, at most DONE_MARK_MS: one wake-up when it lapses, no tick
+  const now = useNow(busySince !== null, 1_000);
+  useWakeAt(running ? null : markEnd(chat?.lastDone, now));
   const done = !running && !needs ? doneMark(chat, now) : null;
   // no news for a while (no tool step running, nothing asked): the ring stops and the slot says how long
   const stalled = busySince !== null && isStalled(chat, now);
