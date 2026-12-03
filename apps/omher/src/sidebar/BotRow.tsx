@@ -78,17 +78,16 @@ function LiveStep({ chat, text }: { chat: Chat | undefined; text: string }) {
 
 /** Markdown-ish text to one plain line; a file the bot sent shows as its name, and an omher terminal link as that
  *  terminal's title (as its chip reads), never the raw `omher://terminal/…` address. */
-/** The sidebar's done mark (workStatus.ts): ✓ and the turn's length in green, or a red ! and "stopped" / "failed". */
-export function DoneMark({ done, testId, className }: { done: LastDone; testId: string; className: string }) {
+/** The sidebar's done mark (workStatus.ts): ✓ and the turn's length in green, or a red ! and "stopped" / "failed".
+ *  It fills the row's time slot, which keeps its own test id (`slotId`); the mark inside has `testId`. */
+export function DoneMark({ done, testId, slotId, className }: { done: LastDone; testId: string; slotId: string; className: string }) {
   const ok = done.outcome === "done" || done.outcome === "ended";
   const len = elapsed(done.ms);
-  return ok ? (
-    <span className={`${className} done ok`} data-testid={testId} data-outcome={done.outcome} title={t("work.doneTitle", { t: len })}>
-      {t("work.done", { t: len })}
-    </span>
-  ) : (
-    <span className={`${className} done bad`} data-testid={testId} data-outcome={done.outcome} title={len}>
-      <b aria-hidden>!</b> {done.outcome === "interrupted" ? t("work.stopped") : t("work.failed")}
+  return (
+    <span className={`${className} done ${ok ? "ok" : "bad"}`} data-testid={slotId} title={ok ? t("work.doneTitle", { t: len }) : len}>
+      <span data-testid={testId} data-outcome={done.outcome}>
+        {ok ? t("work.done", { t: len }) : <><b aria-hidden>!</b> {done.outcome === "interrupted" ? t("work.stopped") : t("work.failed")}</>}
+      </span>
     </span>
   );
 }
@@ -335,15 +334,15 @@ export function BotRow({
                 {t("row.waiting")}
               </span>
             ) : stalled && chat ? (
-              <span className="bot-t quiet" data-testid="bot-stalled">
-                {t("work.quiet", { m: quietMinutes(chat, now) })}
+              <span className="bot-t quiet" data-testid="bot-time">
+                <span data-testid="bot-stalled">{t("work.quiet", { m: quietMinutes(chat, now) })}</span>
               </span>
             ) : busySince !== null ? (
               <span className="bot-t busy" data-testid="bot-time">
                 {busyFor(now - busySince)}
               </span>
             ) : done ? (
-              <DoneMark done={done} testId="bot-done" className="bot-t" />
+              <DoneMark done={done} testId="bot-done" slotId="bot-time" className="bot-t" />
             ) : (
               p.ts !== null && (
                 <span className="bot-t" data-testid="bot-time">

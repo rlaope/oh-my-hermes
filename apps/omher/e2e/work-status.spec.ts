@@ -1,0 +1,149 @@
+// Work status at a glance: a finished turn leaves "✓ 4m 12s" on its sidebar row until that chat is opened (a red
+// "! failed" when it failed; a thread row the same), a running turn with no news for 3 minutes reads "quiet 3m" with
+// a still ring, and the "● N working · M quiet" line above Needs you opens the next working bot. The page's clock is
+// held by the test, so minutes pass without waiting.
+import { expect, test, type Page } from "@playwright/test";
+
+const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+
+async function mock(op: string, params: Record<string, unknown> = {}): Promise<any> {
+  const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
+  await new Promise<void>((res, rej) => {
+    ws.onopen = () => res();
+    ws.onerror = () => rej(new Error("mock websocket error"));
+  });
+  const reply = await new Promise<any>((res) => {
+    ws.onmessage = (m) => {
+      const msg = JSON.parse(String(m.data));
+      if (msg.id === "l1") res(msg);
+    };
+    ws.send(JSON.stringify({ id: "l1", op, ...params }));
+  });
+  ws.close();
+  expect(reply.ok, JSON.stringify(reply)).toBe(true);
+  return reply.result;
+}
+
+const ev = (bot: string, event: string, extra: Record<string, unknown> = {}) => ({ event, bot, ...extra });
+const emit = (...events: Record<string, unknown>[]) => mock("mock.emit", { events });
+
+async function open(page: Page) {
+  await page.clock.install();
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("bot-friren").getByTestId("bot-sub")).toContainText("updater");
+  // kami's mock profile reports a running turn at start: settle it, so the counts below are friren's and default's
+  await emit(ev("kami", "bot.status", { status: "online", running: false }));
+}
+
+test.beforeEach(async () => {
+  await mock("mock.reset");
+  await mock("mock.manual", { bot: "friren" });
+  await mock("mock.manual", { bot: "default" });
+});
+
+test("a background turn's end leaves ✓ and its length on the row until that chat is opened", async ({ page }) => {
+  await open(page);
+  const row = page.getByTestId("bot-friren");
+  await emit(ev("friren", "turn.start"), ev("friren", "tool.start", { tool_id: "t1", name: "read_file", detail: "notes.md" }));
+  await expect(row.getByTestId("live-ring")).toBeVisible();
+  await page.clock.fastForward(60_000);
+  await emit(ev("friren", "tool.end", { tool_id: "t1", name: "read_file", ok: true, ms: 50 }));
+  await page.clock.fastForward(192_000);
+  await emit(ev("friren", "message", { id: "m1", text: "Read it." }), ev("friren", "turn.end", { outcome: "done" }));
+  const done = row.getByTestId("bot-done");
+  await expect(done).toHaveText("✓ 4m 12s");
+  await expect(done).toHaveAttribute("data-outcome", "done");
+  await expect(row.getByTestId("live-ring")).toHaveCount(0);
+  // the preview stays the answer
+  await expect(row.getByTestId("bot-sub")).toHaveText("Read it.");
+  await row.click();
+  await expect(row).toHaveAttribute("aria-current", "true");
+  await expect(row.getByTestId("bot-done")).toHaveCount(0);
+  // the time slot shows a time again
+  await expect(row.getByTestId("bot-time")).not.toContainText("✓");
+});
+
+test("a failed turn reads as a red ! and failed; a quick reply leaves no mark", async ({ page }) => {
+  await open(page);
+  const row = page.getByTestId("bot-friren");
+  await emit(ev("friren", "turn.start"));
+  await page.clock.fastForward(20_000);
+  await emit(ev("friren", "turn.end", { outcome: "error", error: "model unavailable" }));
+  await expect(row.getByTestId("bot-done")).toContainText("failed");
+  await expect(row.getByTestId("bot-done")).toHaveAttribute("data-outcome", "error");
+  // a turn under 3 s with no steps clears the old mark and leaves none
+  await emit(ev("friren", "turn.start"));
+  await page.clock.fastForward(1_000);
+  await emit(ev("friren", "message", { id: "m2", text: "ok" }), ev("friren", "turn.end", { outcome: "done" }));
+  await expect(row.getByTestId("live-ring")).toHaveCount(0);
+  await expect(row.getByTestId("bot-done")).toHaveCount(0);
+});
+
+test("no news for 3 minutes: quiet 3m, the ring stands still; a new event makes it busy again", async ({ page }) => {
+  await open(page);
+  const row = page.getByTestId("bot-friren");
+  await emit(ev("friren", "turn.start"), ev("friren", "delta", { text: "Let me think" }));
+  await expect(row.getByTestId("live-ring")).toBeVisible();
+  await expect(row.getByTestId("bot-stalled")).toHaveCount(0);
+  await page.clock.fastForward(181_000);
+  await expect(row.getByTestId("bot-stalled")).toHaveText("quiet 3m");
+  await expect(row.getByTestId("live-ring")).toHaveAttribute("data-still", "true");
+  expect(await row.getByTestId("live-ring").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  await expect(page.getByTestId("work-summary")).toHaveText("1 quiet");
+  await emit(ev("friren", "delta", { text: " more" }));
+  await expect(row.getByTestId("bot-stalled")).toHaveCount(0);
+  await expect(row.getByTestId("live-ring")).not.toHaveAttribute("data-still", "true");
+  await expect(page.getByTestId("work-summary")).toHaveText("1 working");
+});
+
+test("a running tool step is never quiet", async ({ page }) => {
+  await open(page);
+  const row = page.getByTestId("bot-friren");
+  await emit(ev("friren", "turn.start"), ev("friren", "tool.start", { tool_id: "t1", name: "terminal", detail: "sleep 900" }));
+  await page.clock.fastForward(400_000);
+  await expect(row.getByTestId("bot-time")).toHaveText("6m");
+  await expect(row.getByTestId("bot-stalled")).toHaveCount(0);
+});
+
+test("the overview line counts working bots and opens the next one; hidden when none works", async ({ page }) => {
+  await open(page);
+  const sum = page.getByTestId("work-summary");
+  await expect(sum).toHaveCount(0);
+  await emit(ev("friren", "turn.start"));
+  await expect(sum).toHaveText("1 working");
+  await page.clock.fastForward(181_000);
+  await emit(ev("default", "turn.start"));
+  await expect(sum).toHaveText("1 working · 1 quiet");
+  // above the Needs-you strip, in the BOTS column
+  const box = await sum.boundingBox();
+  const bots = await page.getByTestId("side-bots").boundingBox();
+  expect(box!.y).toBeLessThan(bots!.y);
+  await sum.click();
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+  await sum.click();
+  await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
+  await sum.click();
+  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
+  await emit(ev("friren", "turn.end", { outcome: "done" }), ev("default", "turn.end", { outcome: "done" }));
+  await expect(sum).toHaveCount(0);
+  // the tray line follows (the mock host keeps what the shell would show)
+  expect(await page.evaluate(() => (window as unknown as { __omherTray?: unknown }).__omherTray)).toEqual({ working: 0, needs: 0 });
+});
+
+test("a thread's turn that ends while another chat is open marks the thread row", async ({ page }) => {
+  await open(page);
+  await mock("mock.manual", { bot: "kami" });
+  const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Release notes", ago: 60 }] });
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const id = (threads as string[])[0];
+  const th = page.getByTestId(`thread-row-${id}`);
+  await emit(ev("kami", "turn.start", { session: id }), ev("kami", "tool.start", { session: id, tool_id: "t1", name: "read_file", detail: "CHANGELOG.md" }));
+  await page.clock.fastForward(5_000);
+  await emit(ev("kami", "turn.end", { session: id, outcome: "done" }));
+  await expect(th.getByTestId("thread-done")).toHaveText("✓ 5s");
+  // the bot's main chat is open, not the thread: the mark stays; opening the thread clears it
+  await th.getByTestId("thread-open").click();
+  await expect(th.getByTestId("thread-done")).toHaveCount(0);
+});

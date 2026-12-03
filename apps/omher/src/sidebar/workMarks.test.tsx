@@ -19,7 +19,8 @@ describe("bot row work marks", () => {
     const html = row(s.chats.friren);
     expect(html).toContain('data-testid="bot-done"');
     expect(html).toContain("✓ 4m 12s");
-    expect(html).not.toContain('data-testid="bot-time"');
+    // the time slot keeps its id; the mark sits in it
+    expect(html).toMatch(/data-testid="bot-time"[^>]*><span data-testid="bot-done"/);
   });
 
   it("stopped and failed read as a red ! and the word; seen or older than 30 minutes shows the time again", () => {
@@ -46,7 +47,7 @@ describe("bot row work marks", () => {
   });
 
   it("DoneMark on a thread row carries its own test id", () => {
-    const html = renderToStaticMarkup(<DoneMark done={{ at: 0, ms: 5_000, outcome: "done" }} testId="thread-done" className="th-time" />);
+    const html = renderToStaticMarkup(<DoneMark done={{ at: 0, ms: 5_000, outcome: "done" }} testId="thread-done" slotId="thread-time" className="th-time" />);
     expect(html).toContain('data-testid="thread-done"');
     expect(html).toContain("th-time done ok");
   });

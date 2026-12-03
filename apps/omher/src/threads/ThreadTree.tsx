@@ -166,7 +166,7 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
                 <HarnessStack items={threadHarness(s.chats[threadKey(bot, r.thread)])} size={12} max={1} more={false} />
               </span>
               {done ? (
-                <DoneMark done={done} testId="thread-done" className="th-time" />
+                <DoneMark done={done} testId="thread-done" slotId="thread-time" className="th-time" />
               ) : ts > 0 && (
                 <span className="th-time" data-testid="thread-time">
                   {shortTime(ts, nowMs)}
