@@ -227,16 +227,6 @@
 .gate-quiet:hover:not(:disabled) {
   background: var(--hover, rgba(255, 255, 255, 0.03));
 }
-.gate-note {
-  margin: 0;
-  font-size: 12px;
-  color: var(--body, #c9c2cc);
-  opacity: 0.85;
-}
-.gate-note code {
-  font: 12px var(--mono, ui-monospace, monospace);
-  color: var(--body, #dcd6de);
-}
 .gate-spin {
   width: 10px;
   height: 10px;
@@ -251,39 +241,6 @@
   }
 }
 
-/* The first screen's two ways in (install here, or a server over SSH): the app's segmented control, full width. */
-.gate-choice {
-  display: flex;
-  width: 100%;
-  padding: 2px;
-  gap: 2px;
-  box-sizing: border-box;
-  border-radius: var(--r-sm, 4px);
-  background: var(--raise, #1b181e);
-  border: 1px solid var(--line, #29252c);
-}
-.gate-choice-b {
-  flex: 1;
-  height: 28px;
-  border: 0;
-  border-radius: var(--r-sm, 4px);
-  background: transparent;
-  color: var(--muted, #9a929d);
-  font: inherit;
-  font-weight: 500;
-  cursor: pointer;
-}
-.gate-choice-b:hover:not(:disabled):not([aria-pressed="true"]) {
-  color: var(--body, #dcd6de);
-}
-.gate-choice-b[aria-pressed="true"] {
-  background: var(--seg-on, #3d3843);
-  color: var(--ink, #f3eff4);
-}
-.gate-choice-b:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
 /* the Connect form: the peer card's fields and results, left-aligned under the centred head */
 .gate-remote {
   display: flex;
@@ -336,4 +293,162 @@
 .gate.gate-over {
   z-index: 300;
   overflow: auto;
+}
+
+/* First run without Hermes: the default bot's face breathing, one greeting, two plain steps, Details closed. No cards:
+   plain text rows and thin lines, left-aligned under the centred face and greeting. */
+.gate-first {
+  width: min(460px, calc(100vw - 48px));
+}
+.gate-face {
+  display: block;
+  width: 56px;
+  height: 56px;
+  animation: gate-breathe 3s ease-in-out infinite;
+  transform-origin: 50% 60%;
+}
+@keyframes gate-breathe {
+  0%,
+  100% {
+    transform: scale(1);
+  }
+  50% {
+    transform: scale(1.03);
+  }
+}
+.gate-steps {
+  list-style: none;
+  width: 100%;
+  margin: 6px 0 0;
+  padding: 0;
+  text-align: left;
+}
+.gate-step {
+  display: flex;
+  gap: 12px;
+  padding: 12px 0;
+  border-top: 1px solid var(--line, #29252c);
+}
+.gate-step:last-child {
+  border-bottom: 1px solid var(--line, #29252c);
+}
+.gate-step-n {
+  flex: none;
+  width: 16px;
+  color: var(--muted, #9a929d);
+  font-variant-numeric: tabular-nums;
+  line-height: 20px;
+}
+.gate-step-body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+}
+.gate-step-title {
+  color: var(--ink, #f3eff4);
+  font-weight: 600;
+  line-height: 20px;
+}
+.gate-step-text {
+  margin: 0;
+  color: var(--body, #c9c2cc);
+  font-size: 13px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.gate-step--next .gate-step-title,
+.gate-step--next .gate-step-text {
+  color: var(--muted, #9a929d);
+  font-weight: 500;
+}
+.gate-step .gate-actions {
+  margin-top: 2px;
+}
+/* while Install runs: a thin line that moves, then the installer's newest line, muted, one row */
+.gate-progress {
+  position: relative;
+  height: 2px;
+  overflow: hidden;
+  border-radius: 1px;
+  background: var(--line, #29252c);
+}
+.gate-progress::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 30%;
+  background: var(--muted, #9a929d);
+  animation: gate-slide 1.6s ease-in-out infinite;
+}
+@keyframes gate-slide {
+  from {
+    left: -30%;
+  }
+  to {
+    left: 100%;
+  }
+}
+.gate-latest {
+  color: var(--muted, #9a929d);
+  font: 12px/18px var(--mono, ui-monospace, monospace);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.gate-link {
+  padding: 2px 4px;
+  border: 0;
+  border-radius: var(--r-sm, 4px);
+  background: transparent;
+  color: var(--muted, #9a929d);
+  font: inherit;
+  cursor: pointer;
+}
+.gate-link:hover {
+  color: var(--body, #dcd6de);
+}
+.gate-chev {
+  display: inline-block;
+  transition: transform 0.15s ease;
+}
+.gate-details-toggle[aria-expanded="true"] .gate-chev {
+  transform: rotate(90deg);
+}
+.gate-details {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+}
+.gate-details-text {
+  margin: 0;
+  color: var(--muted, #9a929d);
+  font-size: 12px;
+}
+.gate-details-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.gate-details .gate-log {
+  height: 160px;
+}
+@media (prefers-reduced-motion: reduce) {
+  .gate-face,
+  .gate-progress::after,
+  .gate-spin {
+    animation: none;
+  }
+  .gate-progress::after {
+    left: 0;
+    width: 100%;
+    opacity: 0.5;
+  }
+  .gate-chev {
+    transition: none;
+  }
 }

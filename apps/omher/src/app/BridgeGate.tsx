@@ -2,14 +2,18 @@
 // Outside Tauri (browser dev, e2e against the mock) there is no shell to ask and the app renders directly,
 // unless the page sets `window.__OMHER_GATE__` (the e2e stand-in for the shell).
 //
-// When Hermes itself is missing, the screen offers to install Hermes and oh-my-hermes. The shell runs one
-// fixed command (OMH's one-line installer with `omher`, without the app); the page only presses the
-// button and shows the output.
+// When Hermes itself is missing, the first-run screen offers to install Hermes and oh-my-hermes: the default bot's
+// face, one greeting and two plain steps (Get ready with Install; Connect an AI account, which happens next in the
+// chat). The shell runs one fixed command (OMH's one-line installer with `omher`, without the app); the page only
+// presses the button and shows the output. The command, the full output and the way to a server over SSH sit under
+// Details, closed at first, so a person who never used a terminal sees no shell text. A failed install is named in
+// one sentence (classifyInstallFailure) with Try again.
 import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import mark from "../assets/omher-mark.png";
 import "./gate.css";
 import { t } from "../i18n";
-import { omhInstalled } from "../onboarding/omhPrompt";
+import { hermesInstalled } from "../onboarding/omhPrompt";
+import { faceSrc } from "../ui/Avatar";
 import type { CheckResult, FailKind } from "../peers/host";
 import { UpdateButton } from "../sidebar/UpdateButton";
 import "../sidebar/sidebar.css";
@@ -135,6 +139,28 @@ export function lineTone(text: string): "bad" | "ok" | "plain" {
   return "plain";
 }
 
+/** Why an install failed, as the first-run screen says it in one sentence. */
+export type InstallFailure = "network" | "permission" | "interrupted" | "unknown";
+
+const NETWORK = /Could not resolve host|curl: \((6|7)\)|Failed to connect|timed out/i;
+const PERMISSION = /Permission denied|EACCES|Operation not permitted|\bsudo\b/i;
+/** How many of the newest lines are read for the cause. */
+const FAILURE_TAIL = 30;
+
+/** The failure's class from the installer's newest lines and its exit code. `code` null (ended by a signal) or
+ *  130/143 (SIGINT/SIGTERM) is an interruption; otherwise the newest line naming a network or a permission cause
+ *  decides; anything else is unknown. `code` undefined: no exit came (the shell refused to run it). */
+export function classifyInstallFailure(lines: readonly string[], code: number | null | undefined): InstallFailure {
+  if (code === null || code === 130 || code === 143) return "interrupted";
+  for (let i = lines.length - 1; i >= Math.max(0, lines.length - FAILURE_TAIL); i--) {
+    if (NETWORK.test(lines[i])) return "network";
+    if (PERMISSION.test(lines[i])) return "permission";
+  }
+  return "unknown";
+}
+
+const FAILURE_TEXT = { network: "gate.fail.network", permission: "gate.fail.permission", interrupted: "gate.fail.interrupted" } as const;
+
 /** Append one installer line, keeping the newest MAX_LINES. */
 export function appendLine(lines: string[], text: string, max = MAX_LINES): string[] {
   const next = [...lines, text];
@@ -174,7 +200,9 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     const t = setTimeout(() => setCopied(false), 1500);
     return () => clearTimeout(t);
   }, [copied]);
-  const [exitCode, setExitCode] = useState<number | null>(null);
+  // undefined until the installer's exit arrives; null: it ended by a signal
+  const [exitCode, setExitCode] = useState<number | null | undefined>(undefined);
+  const [details, setDetails] = useState(false);
   const [installError, setInstallError] = useState<string | null>(null);
   const shellRef = useRef<GateShell | null>(null);
   const installRef = useRef<HTMLButtonElement | null>(null);
@@ -242,7 +270,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
     window.addEventListener(CHANGE_SERVER_EVENT, open);
     return () => window.removeEventListener(CHANGE_SERVER_EVENT, open);
   }, []);
-  // the first screen's two ways in: install Hermes here, or use one on a server
+  // the first screen's two ways in: install Hermes here, or (under Details) use one on a server
   const [choice, setChoice] = useState<"install" | "remote">("install");
   const [leaving, setLeaving] = useState(false);
   const [leaveError, setLeaveError] = useState("");
@@ -295,11 +323,12 @@ export function BridgeGate({ children }: { children: ReactNode }) {
   const runInstall = useCallback(async () => {
     setInstall("running");
     setLines([]);
-    setExitCode(null);
+    setExitCode(undefined);
     setInstallError(null);
     try {
       const code = await (await shell()).install((e) => {
         if (e.kind === "line") setLines((l) => appendLine(l, e.text));
+        else setExitCode(e.code);
       });
       setExitCode(code);
       if (code === 0) {
@@ -307,8 +336,8 @@ export function BridgeGate({ children }: { children: ReactNode }) {
         setInstall("idle");
         setStatus({ state: "starting" });
         // the installer's own default profile is the new person's bot: land in its chat (the connect block shows
-        // there when it has no AI account yet)
-        omhInstalled("default");
+        // there when it has no AI account yet); no model-setup line on this path (khope, 2026-12-03)
+        hermesInstalled();
       } else {
         setInstall("failed");
       }
@@ -405,112 +434,143 @@ export function BridgeGate({ children }: { children: ReactNode }) {
   }
 
   if (needsHermes || install !== "idle") {
+    const failure = failedInstall ? classifyInstallFailure(lines, exitCode) : null;
+    const failText =
+      failure && failure !== "unknown"
+        ? t(FAILURE_TEXT[failure])
+        : installError
+          ? installError
+          : exitCode == null
+            ? t("gate.couldNotRun")
+            : t("gate.fail.unknown", { code: exitCode });
+    const latest = lines[lines.length - 1];
     return (
       <div className="gate" data-testid="bridge-gate" data-state="setup">
-        <div className="gate-box gate-setup" data-testid="setup-screen">
-          <img className="gate-mark" src={mark} alt="" width={44} height={44} />
+        <div className="gate-box gate-setup gate-first" data-testid="setup-screen">
+          <img className="gate-face" data-testid="setup-face" src={faceSrc("blob")} alt="" width={56} height={56} draggable={false} />
           <div className="gate-head" data-testid="setup-head">
-            {install === "failed" ? t("gate.failedHead") : choice === "remote" ? t("remote.head") : t("gate.head")}
-          </div>
-          <div className="gate-choice" role="group" aria-label={t("remote.choiceLabel")} data-testid="gate-choices">
-            <button
-              type="button"
-              className="gate-choice-b"
-              aria-pressed={choice === "install"}
-              disabled={running}
-              onClick={() => setChoice("install")}
-              data-testid="gate-choice-install"
-            >
-              {t("remote.choiceInstall")}
-            </button>
-            <button
-              type="button"
-              className="gate-choice-b"
-              aria-pressed={choice === "remote"}
-              disabled={running}
-              onClick={() => setChoice("remote")}
-              data-testid="gate-choice-remote"
-            >
-              {t("remote.choiceRemote")}
-            </button>
+            {failedInstall ? t("gate.failedHead") : choice === "remote" ? t("remote.head") : t("gate.hello")}
           </div>
           {choice === "remote" ? (
-            <RemoteConnect shell={shell} onDone={() => setStatus({ state: "starting", mode: "remote" })} />
+            <>
+              <RemoteConnect shell={shell} onDone={() => setStatus({ state: "starting", mode: "remote" })} />
+              <button type="button" className="gate-link" data-testid="gate-choice-install" onClick={() => setChoice("install")}>
+                {t("remote.choiceInstall")}
+              </button>
+            </>
           ) : (
-          <>
-          <p className="gate-text">{t("gate.text")}</p>
-          {command && (
-            <div className="gate-cmdbox">
-              <code className="gate-cmd" data-testid="setup-command">
-                {/* one unbreakable token per word, and a line break before the pipe: the URL never wraps
-                    at its own hyphens and the pipe never dangles at a line end */}
-                {command.split(" ").map((word, i) => (
-                  <Fragment key={i}>
-                    {i > 0 &&
-                      (word === "|" ? (
-                        <>
-                          {" "}
-                          <br />
-                        </>
-                      ) : (
-                        " "
-                      ))}
-                    <span className="gate-tok">{word}</span>
-                  </Fragment>
-                ))}
-              </code>
+            <>
+              <ol className="gate-steps" data-testid="setup-steps">
+                <li className="gate-step" data-testid="setup-step-ready">
+                  <span className="gate-step-n">1</span>
+                  <div className="gate-step-body">
+                    <div className="gate-step-title">{t("gate.step1")}</div>
+                    {running ? (
+                      <>
+                        <div className="gate-progress" role="progressbar" aria-label={t("gate.installing")} data-testid="setup-progress" />
+                        <div className="gate-latest" data-testid="setup-latest" title={latest}>
+                          {latest ?? "\u00a0"}
+                        </div>
+                      </>
+                    ) : failedInstall ? (
+                      <p className="gate-step-text gate-error--bad" data-testid="setup-failed" data-kind={failure ?? undefined} role="alert">
+                        {failText}
+                      </p>
+                    ) : (
+                      <p className="gate-step-text" data-testid="setup-note">
+                        {t("gate.step1Text")}
+                      </p>
+                    )}
+                    <div className="gate-actions">
+                      <button
+                        type="button"
+                        className="gate-retry gate-primary"
+                        data-testid="setup-install"
+                        ref={installRef}
+                        autoFocus
+                        disabled={running}
+                        onClick={runInstall}
+                      >
+                        {running && <span className="gate-spin" aria-hidden="true" />}
+                        {running ? t("gate.installing") : failedInstall ? t("gate.tryAgain") : t("gate.install")}
+                      </button>
+                    </div>
+                  </div>
+                </li>
+                <li className="gate-step gate-step--next" data-testid="setup-step-connect">
+                  <span className="gate-step-n">2</span>
+                  <div className="gate-step-body">
+                    <div className="gate-step-title">{t("gate.step2")}</div>
+                    <p className="gate-step-text">{t("gate.step2Text")}</p>
+                  </div>
+                </li>
+              </ol>
               <button
                 type="button"
-                className="gate-copy"
-                data-testid="setup-copy"
-                aria-label={t("gate.copyCmd")}
-                onClick={() => {
-                  void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => {});
-                }}
+                className="gate-link gate-details-toggle"
+                aria-expanded={details}
+                aria-controls="gate-details"
+                data-testid="setup-details-toggle"
+                onClick={() => setDetails((v) => !v)}
               >
-                {copied ? t("gate.copied") : t("gate.copy")}
+                {t("gate.details")} <span className="gate-chev" aria-hidden="true">›</span>
               </button>
-            </div>
-          )}
-          <InstallLog lines={lines} />
-          {install === "failed" && (
-            <p className="gate-error gate-error--bad" data-testid="setup-failed">
-              {installError
-                ? installError
-                : exitCode === null
-                  ? t("gate.couldNotRun")
-                  : t("gate.stopped", { code: exitCode })}
-            </p>
-          )}
-          <div className="gate-actions">
-            <button
-              type="button"
-              className="gate-retry gate-primary"
-              data-testid="setup-install"
-              ref={installRef}
-              autoFocus
-              disabled={running}
-              onClick={runInstall}
-            >
-              {running && <span className="gate-spin" aria-hidden="true" />}
-              {running ? t("gate.installing") : install === "failed" ? t("gate.again") : t("gate.install")}
-            </button>
-            <button
-              type="button"
-              className="gate-retry gate-quiet"
-              data-testid="bridge-retry"
-              disabled={running || retrying}
-              onClick={retry}
-            >
-              {t("gate.check")}
-            </button>
-          </div>
-          {install !== "failed" && (
-            <p className="gate-note" data-testid="setup-note">
-              {t("gate.note")}
-            </p>
-          )}
-          </>
+              {details && (
+                <div className="gate-details" id="gate-details" data-testid="setup-details">
+                  {command && (
+                    <>
+                      <p className="gate-details-text">{t("gate.detailsCmd")}</p>
+                      <div className="gate-cmdbox">
+                        <code className="gate-cmd" data-testid="setup-command">
+                          {/* one unbreakable token per word, and a line break before the pipe: the URL never wraps
+                              at its own hyphens and the pipe never dangles at a line end */}
+                          {command.split(" ").map((word, i) => (
+                            <Fragment key={i}>
+                              {i > 0 &&
+                                (word === "|" ? (
+                                  <>
+                                    {" "}
+                                    <br />
+                                  </>
+                                ) : (
+                                  " "
+                                ))}
+                              <span className="gate-tok">{word}</span>
+                            </Fragment>
+                          ))}
+                        </code>
+                        <button
+                          type="button"
+                          className="gate-copy"
+                          data-testid="setup-copy"
+                          aria-label={t("gate.copyCmd")}
+                          onClick={() => {
+                            void navigator.clipboard?.writeText(command).then(() => setCopied(true), () => {});
+                          }}
+                        >
+                          {copied ? t("gate.copied") : t("gate.copy")}
+                        </button>
+                      </div>
+                    </>
+                  )}
+                  <InstallLog lines={lines} />
+                  <div className="gate-details-row" data-testid="gate-choices">
+                    <button
+                      type="button"
+                      className="gate-retry gate-quiet"
+                      data-testid="gate-choice-remote"
+                      disabled={running}
+                      onClick={() => setChoice("remote")}
+                    >
+                      {t("gate.useServer")}
+                    </button>
+                    <button type="button" className="gate-retry gate-quiet" data-testid="bridge-retry" disabled={running || retrying} onClick={retry}>
+                      {t("gate.check")}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </>
           )}
           <GateUpdate />
         </div>
