@@ -98,21 +98,24 @@ function BotItems() {
   // the page's own word (hello) first, so an old Hermes is never asked; the bridge's refusal as well
   const old = !kanbanVersionOk(version) || refused;
 
+  // keyed on the bot's name: the bot record changes on every status event of the bot (running, online), and a read
+  // keyed on the record blanked the list to a spinner and closed the open item each time
+  const botName = bot?.name;
   const load = useCallback(async () => {
-    if (!bot || old) return;
+    if (!botName || old) return;
     setErr(null);
     try {
-      const list = await kanbanList(bot.name);
+      const list = await kanbanList(botName);
       // a running item may wait on a spent subscription: read the bot's pool (rule 73) once, before the list shows
       if (list.some((r) => r.status === "running"))
-        await withBridge((b) => b.request("accounts.pool", { bot: bot.name })).then(notePool, () => undefined);
+        await withBridge((b) => b.request("accounts.pool", { bot: botName })).then(notePool, () => undefined);
       setTasks(list);
     } catch (e) {
       setTasks(null);
       if (isOld(e)) setRefused(true);
       else setErr(errText(e));
     }
-  }, [bot, old]);
+  }, [botName, old]);
   useEffect(() => {
     setTasks(null);
     setSel(null);

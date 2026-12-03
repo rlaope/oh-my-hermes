@@ -51,3 +51,31 @@ test("opening a finished turn's \"Worked for …\" line at the bottom keeps the 
   await toggle.click();
   await expect(tl(page).getByTestId("activity").last()).not.toHaveClass(/open/);
 });
+
+test("Items: the bot's status changing keeps the open item and the list (no spinner, no reset)", async ({ page }) => {
+  await page.addInitScript(() => localStorage.removeItem("omher.tasks"));
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("tasks-open").click();
+  await page.getByTestId("tasks-scope-items").click();
+  const row = page.getByTestId("items-row-t_f278fe85");
+  await expect(row).toBeVisible();
+  await row.click();
+  await expect(page.getByTestId("items-page")).toBeVisible();
+  const held = await row.elementHandle();
+  // any spinner or emptied list during what follows
+  await page.evaluate(() => {
+    const seen: string[] = ((window as any).__blank = []);
+    const list = document.querySelector("[data-testid=items-list]")!;
+    new MutationObserver(() => {
+      if (list.querySelector(".tk-empty")) seen.push(list.textContent ?? "");
+    }).observe(list, { childList: true, subtree: true });
+  });
+  // the bot starts and stops work elsewhere (any status event of the shown bot)
+  await mock("mock.emit", { events: [{ event: "bot.status", bot: "kami", status: "online", running: true }] });
+  await mock("mock.emit", { events: [{ event: "bot.status", bot: "kami", status: "online", running: false }] });
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => (window as any).__blank), "the list blanked to a spinner").toEqual([]);
+  expect(await held!.evaluate((el) => el.isConnected), "the list was drawn again from nothing").toBe(true);
+  await expect(page.getByTestId("items-page"), "the open item closed by itself").toBeVisible();
+});
