@@ -523,6 +523,10 @@
           "optional": true,
           "type": "string"
         },
+        "quiet": {
+          "optional": true,
+          "type": "boolean"
+        },
         "session": {
           "optional": true,
           "type": "string"
@@ -978,6 +982,10 @@
         "outcome": {
           "optional": false,
           "type": "\"done\" | \"interrupted\" | \"ended\" | \"error\""
+        },
+        "quiet": {
+          "optional": true,
+          "type": "boolean"
         },
         "session": {
           "optional": true,
