@@ -1133,6 +1133,7 @@ export const REDESIGN_WORDING = {
     scopeSession: "本对话",
     scopeAll: "全部对话",
     dagPickLabel: "查看本对话的其他 DAG",
+    dgNotStartedTip: "还没有子对话启动这个 node；Hermes 尚未记录 model",
     dgModelTip: "子对话记录的 model",
     dgSession: "chat {tail}",
     agentsEmpty: "本对话没有 subagent 或 route",
@@ -3311,6 +3312,8 @@ export const PANE_CSS = `
 .omh-agent-route{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .omh-agent-state{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .omh-agent-figure{white-space:nowrap;text-align:right}
+.omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}
+.omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}
 .omh-pane-dv-outside{margin-top:8px}
 .omh-pane-tip.tooltip-bubble{max-width:min(18rem,calc(100vw - 1.5rem));padding:8px 10px;border:1px solid var(--omh-edge);border-radius:8px;background:var(--ui-bg-elevated,var(--background));color:var(--ui-text-primary);font-size:11px;font-weight:400;line-height:1.45;box-shadow:0 8px 24px color-mix(in srgb,var(--background) 70%,transparent)}
 .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--ui-bg-elevated,var(--background))}
@@ -3535,7 +3538,6 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-dv-tallies{display:flex;flex-wrap:wrap;gap:2px 8px;margin-left:auto;font-family:${MONO};font-size:10.5px}
 .omh-pane-dv-tally{white-space:nowrap}
 @container (max-width:300px){.omh-pane-section{flex-wrap:wrap}.omh-pane-section-toggle{flex-basis:14em}.omh-pane-controls{max-width:100%;margin-left:auto}.omh-pane-dv-card{min-width:100px}.omh-pane-dv-canvas{padding-right:22px}.omh-pane-dv-row{gap:44px 10px}.omh-pane-dv-mrow{grid-template-columns:28px 54px minmax(60px,1fr) 56px;row-gap:1px}.omh-pane-dv-mrow .omh-pane-dv-cell:first-child{grid-column:1/-1}.omh-pane-tok-split{grid-template-columns:minmax(0,1fr) auto}}
-.omh-pane-tok-k{text-overflow:ellipsis}
 /* The DAG page: the pane's root with a page's layout. A list column of rows, then the picked run; the node detail sits
    beside the graph where the run's column is wide and under it where it is not. Its sizes are roles too. */
 .omh-pane-page{--omh-pg-pad:16px;--omh-pg-top:12px;--omh-pg-list:280px;--omh-pg-title-font:inherit;--omh-pg-title-size:15px;--omh-pg-title-weight:600}
@@ -3615,7 +3617,7 @@ button.omh-pane-page-link:hover{text-decoration:underline}
 :root[data-shell='portal'] .omh-pane-catch{border-color:transparent;background:var(--portal-surface-control)}
 :root[data-shell='portal'] .omh-pane-catch[data-tone=warn]{border-color:transparent;background:color-mix(in srgb,var(--portal-status-pending) 10%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-detail{padding:10px 0 0;border:0;border-top:1px solid var(--omh-edge);border-radius:0;background:none}
-:root[data-shell='portal'] :is(.omh-pane-dag-pick,.omh-pane-seg){border-radius:var(--portal-radius-control)}
+:root[data-shell='portal'] :is(.omh-pane-dag-pick,.omh-pane-seg,.omh-pane-pick-opt){border-radius:var(--portal-radius-control)}
 :root[data-shell='portal'] .omh-pane-pick-menu{border-radius:var(--portal-radius-floating);background:var(--portal-surface-elevated)}
 :root[data-shell='portal'] .omh-pane-tip.tooltip-bubble{border-radius:var(--portal-radius-floating);background:var(--portal-surface-elevated)}
 :root[data-shell='portal'] .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--portal-surface-elevated)}
@@ -3624,11 +3626,10 @@ button.omh-pane-page-link:hover{text-decoration:underline}
 :root[data-shell='portal'] :is(.omh-pane-dv-card,button.omh-pane-section-toggle):focus-visible{outline:var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);outline-offset:var(--portal-focus-ring-offset)}
 :root[data-shell='portal'] :is(.omh-pane-ub-c0,.omh-pane-dv-cr){--dv-k:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-cw{--dv-k:color-mix(in srgb,var(--portal-text-primary) 38%,transparent)}
-:root[data-shell='portal'] :is(.omh-pane-dv-in,.omh-pane-dv-out){--dv-k:color-mix(in srgb,var(--portal-text-primary) 22%,transparent)}
+:root[data-shell='portal'] .omh-pane-dv-in{--dv-k:color-mix(in srgb,var(--portal-text-primary) 22%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-out{--dv-k:color-mix(in srgb,var(--portal-text-primary) 85%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-bar i{background:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-card[data-tone=ok]{--dv-c:var(--portal-stroke-strong)}
-:root[data-shell='portal'] .omh-pane-dv-card{background:var(--portal-surface-card)}
 :root[data-shell='portal'] .omh-pane-page{--omh-pg-pad:var(--page-content-inset,1.5rem);--omh-pg-top:var(--portal-page-top);--omh-pg-title-font:var(--portal-font-display);--omh-pg-title-size:var(--portal-type-display-lg-size);--omh-pg-title-weight:var(--portal-weight-light)}
 :root[data-shell='portal'] .omh-pane-page-cap{font-family:var(--omh-mono);font-weight:400}
 :root[data-shell='portal'] :is(.omh-pane-page-run,.omh-pane-page-link,.omh-pane-page-act,.omh-pane-page-handoff,.omh-pane-dag-open):focus-visible{outline:var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);outline-offset:var(--portal-focus-ring-offset)}
@@ -5740,7 +5741,12 @@ function DagSection({ payload, state, session, picked, onPick, onOpen, receivedA
 
 const ROUTE_TONE = { route: 'tertiary', 'route-fallback': 'warn', maestro: 'tertiary', kanban: 'tertiary' }
 
-function RouteRow({ row, extraSeconds }) {
+// A subagent Hermes started itself (`native`) is also the host's to show: while it runs, the composer lists it with
+// its goal, a ticking clock, its transcript and its controls. Its row here leads with what the host does not say:
+// the route it went out on, in full (it wraps, where every other row cuts it), and its tokens where a second clock
+// would tick beside the host's (its time, where Hermes has counted no token for it yet). A finished one has left the
+// composer's list, so its row keeps its time. The hover card has every figure either way.
+function RouteRow({ row, extraSeconds, native }) {
   const id = (safeText(row.task_id) || safeText(row.role)).slice(0, 8)
   const title = longText(row.action) || id || t('untitled')
   const route = routeIdentity(row)
@@ -5766,14 +5772,14 @@ function RouteRow({ row, extraSeconds }) {
   }
   return withTip(
     card,
-    node('div', { className: 'omh-agent', 'data-lane': route.kind }, [
+    node('div', { className: 'omh-agent', 'data-lane': route.kind, 'data-native': native ? 'true' : undefined }, [
       span(`omh-agent-glyph ${toneClass(mark.tone)}`, mark.spinning ? jsx(GlyphSpinner, { spinner: 'braille', ariaLabel: t('spinnerLabel') }) : mark.glyph),
       span('omh-agent-title', collapsePaths(title)),
       span('omh-agent-id omh-pane-mono', id),
       node('div', { className: 'omh-agent-sub' }, [
         span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, route.text),
         span(`omh-agent-state ${toneClass(figures.stateTone)}`, figures.state),
-        span('omh-agent-figure omh-pane-mono', figures.elapsed)
+        span('omh-agent-figure omh-pane-mono', (native && isRunningRow(row) && figures.tokens) || figures.elapsed)
       ])
     ])
   )
@@ -5803,7 +5809,7 @@ function AgentsSection({ payload, state, receivedAt }) {
     empty: subagents.length || routes.length ? null : { title: summary || t('agentsEmpty') },
     children: [
       ...subagents.map(function (row, index) {
-        return jsx(RouteRow, { row, extraSeconds }, `sub-${safeText(row.task_id)}-${index}`)
+        return jsx(RouteRow, { row, extraSeconds, native: true }, `sub-${safeText(row.task_id)}-${index}`)
       }),
       exceeds(past, 0) ? div('omh-pane-more', t('subagentsMore', { count: past }), 'subs-past') : null,
       ...routes.map(function (row, index) {
