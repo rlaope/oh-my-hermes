@@ -203,17 +203,18 @@
   cursor: pointer;
   animation: pop 0.16s ease both;
 }
-/* the band under the pill: the page's colour across the column from the view's bottom edge, solid up past the pill's
-   top (12px under it, about 26px of pill, 8px over it), then fading out, so no text shows behind or beside the pill.
-   It takes pointer events, so a hidden line under it is not clicked by mistake (the wheel still scrolls the thread) */
+/* the band under the pill: the page's colour across the column from the view's bottom edge (the anchor sits on it),
+   solid up past the pill's top (32px under it, about 28px of pill, 8px over it), then fading out, so no text shows
+   behind, beside or under the pill. It takes pointer events, so a hidden line under it is not clicked by mistake (the
+   wheel still scrolls the thread) */
 .tl-jump-band {
   pointer-events: auto;
   position: absolute;
   left: -12px;
   right: -12px;
-  bottom: 20px;
-  height: 66px;
-  background: linear-gradient(to top, var(--bg) 0, var(--bg) 46px, transparent 100%);
+  bottom: 0;
+  height: 90px;
+  background: linear-gradient(to top, var(--bg) 0, var(--bg) 68px, transparent 100%);
   animation: tl-band-in 0.16s ease both;
 }
 @keyframes tl-band-in {

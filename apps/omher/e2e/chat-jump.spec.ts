@@ -107,7 +107,9 @@ test("the pill sits on a band of the page's colour: no line of a long open log s
   const probe = await tl(page).evaluate((el) => {
     const p = el.querySelector<HTMLElement>("[data-testid=jump-bottom]")!.getBoundingClientRect();
     const col = el.querySelector<HTMLElement>("[data-testid=activity]")!.getBoundingClientRect();
+    // from just over the pill down to the view's bottom edge (nothing may peek out under the pill either)
     const ys = [p.top - 6, p.top + p.height / 2, p.bottom + 4];
+    for (let y = p.bottom + 8; y < el.getBoundingClientRect().bottom - 1; y += 6) ys.push(y);
     // log rows really are under the pill's line
     const under = [...el.querySelectorAll<HTMLElement>("[data-testid=activity-step]")].filter((r) => {
       const b = r.getBoundingClientRect();
