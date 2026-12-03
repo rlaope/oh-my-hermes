@@ -16,6 +16,13 @@ All notable changes will be documented here.
   app's plugin i18n, English and Chinese), and the pane's tab is titled OMH. Checked in the real app (Electron, built
   from Hermes `403e210`) in both shells, light and dark; only the plugin door is used, no host file is touched.
   (`src/plugin_bundle/omh/desktop/plugin.js`)
+- **omher: "Open as chat" on a subagent row works in a thread and in a folder chat.** There it showed "Could not
+  read the session: no bot named fold:<bot>:<session>": the subagent card is told the key of the chat it is in, and
+  passed that key to the bridge where the bot's name goes. A bot's main chat has its name as its key, so only threads
+  and folder chats failed. The card now reads the session from the bot the chat is of (an SSH bot's too), and its
+  trail and the plan name on the card use that bot as well. A Claude Code or Codex session's subagent rows no
+  longer show the button: no bot is behind that chat, so it could only answer that the bot is unknown.
+  (`apps/omher/src/chat/activity/Subagents.tsx`)
 - **Brand assets and internal names are marked: the Kami mascot and the oh-my-hermes and omher logos are outside the MIT grant, and omher fixtures use neutral names.** `apps/omher/THIRD_PARTY_NOTICES.md` gains a Trademarks section for the vendor marks and the project's brand assets, every README links it from its License line, `package.json` and `Cargo.toml` declare `MIT`, the stray `apps/omher/1/` screenshots are removed, and test fixtures no longer carry internal channel, bot and host names.
 - **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
   sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,

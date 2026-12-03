@@ -3382,6 +3382,7 @@ function startTurn(bot, text, folder) {
     ev(bot, "turn.start");
     if (manual.has(bot.split("\u0000")[0])) return;
     if (text.startsWith("/approve")) return scriptApproval(bot);
+    if (text.startsWith("/delegate")) return scriptDelegate(bot); // a fan-out in a thread or a folder chat
     return schedule(bot, [
       ...tool(bot, "f-tool-1", "terminal", `ls ${folder.cwd}`, 80, 300),
       [360, () => say(bot, `(mock oh-my-hermes) Working in ${folder.cwd}: ${text}`)],
