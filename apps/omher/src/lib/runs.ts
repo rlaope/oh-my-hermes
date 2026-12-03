@@ -54,6 +54,8 @@ export interface RunNode {
   /** The pull request the node opened, as its reasons, summary or handoff name it (`runs.get`); its GitHub state
    *  comes later, apart, from `runs.prs`. */
   pr?: NodePr;
+  /** A running helper whose log has not moved for 10 minutes: when it last wrote (epoch seconds). Not a failure. */
+  quiet?: number;
 }
 
 /** A pull request's state as GitHub says it (`unknown`: no `gh`, no login, no network, or no repository). */
@@ -84,6 +86,16 @@ export interface AgentRun {
   stale?: boolean;
   /** A dag run's goal criteria (OMH `criteria`): what "done" means for it, each an id and one line. */
   criteria?: RunCriterion[];
+  /** Where the run was started (bridge `origin_of`, from its parent session in state.db). */
+  origin?: RunOrigin;
+}
+
+/** The conversation a run came from: the bot's main chat, one of its threads, an automation, or another channel. */
+export interface RunOrigin {
+  session: string;
+  kind: "main" | "thread" | "auto" | "other";
+  title?: string;
+  source?: string;
 }
 
 export interface RunCriterion {
@@ -359,6 +371,7 @@ export interface Delegation {
   provider?: string;
   /** The `omh_delegate_route` record that prepared this dispatch, when one pairs. */
   route?: { category: string; origin: string; provider?: string; effort?: string; from?: string };
+  origin?: RunOrigin;
   tasks: {
     index: number;
     goal: string;
@@ -370,8 +383,13 @@ export interface Delegation {
     summary?: string;
     error?: string;
     dag?: { run: string; node: string };
+    /** Its log's last change, once that is over 10 minutes old while it runs (bridge QUIET_AFTER). */
+    quiet?: number;
   }[];
 }
+
+/** A fan-out whose every running helper has been quiet this long is not live (bridge STALE_AFTER). */
+export const STALE_AFTER = 3600;
 
 /** A delegate task's status (its one attempt's outcome) -> the node's state (the bridge's `_TASK_STATE`). */
 export const TASK_STATE: Record<string, NodeState> = {
@@ -403,7 +421,7 @@ function taskFields(t: Delegation["tasks"][number], d: Delegation): Partial<RunN
 }
 
 /** A fan-out with no dag marker: one layer, one node per task. */
-export function fromDelegation(d: Delegation, bot: string): AgentRun {
+export function fromDelegation(d: Delegation, bot: string, now = Date.now() / 1000): AgentRun {
   const nodes: RunNode[] = d.tasks.map((t) => {
     const state = TASK_STATE[t.status] ?? "running";
     const att: RunAttempt = { n: 1, outcome: t.status };
@@ -412,6 +430,7 @@ export function fromDelegation(d: Delegation, bot: string): AgentRun {
     if (state !== "running" && end !== undefined) att.ended = end;
     if ((state === "failed" || state === "cancelled") && (t.error || t.summary)) att.reason = t.error || t.summary;
     const node: RunNode = { id: `task-${t.index}`, label: t.goal || tr("rn.task", { n: t.index + 1 }), deps: [], layer: 0, state, attempts: [att] };
+    if (state === "running" && t.quiet !== undefined) node.quiet = t.quiet;
     Object.assign(node, taskFields(t, d));
     if (att.started !== undefined) node.started = att.started;
     if (att.ended !== undefined) node.ended = att.ended;
@@ -437,6 +456,12 @@ export function fromDelegation(d: Delegation, bot: string): AgentRun {
     updated: Math.max(d.started, d.ended ?? 0, ...nodes.map((n) => n.started ?? 0)),
   };
   if (state !== "running" && d.ended !== undefined) run.ended = d.ended;
+  const out = nodes.filter((n) => n.state === "running").map((n) => n.quiet);
+  if (state === "running" && out.length && out.every((q) => q !== undefined && now - q > STALE_AFTER)) {
+    run.stale = true;
+    run.updated = Math.max(run.updated, ...(out as number[]));
+  }
+  if (d.origin) run.origin = d.origin;
   return run;
 }
 

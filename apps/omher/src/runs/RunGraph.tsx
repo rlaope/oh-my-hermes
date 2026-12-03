@@ -605,7 +605,7 @@ export function RunGraph({
           <h4>{t("graph.details")}</h4>
           {detail}
           {live.map((n) => {
-            const st = statusOf(n, run);
+            const st = statusOf(n, run, nowS);
             const facts = factsOf(n, run, bot);
             const time = st.timed ? durationOf(n, nowS) : "";
             const where = [t("graph.layer", { n: (lay.shape.layer.get(n.id) ?? 0) + 1 }), n.attempts.length > 1 ? t("graph.attempt", { n: n.attempts.length }) : "", n.lane ?? ""].filter(Boolean);

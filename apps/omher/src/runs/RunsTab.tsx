@@ -5,7 +5,7 @@
 // words on screen say "plan". Nothing here retries, settles or cancels.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Bot } from "../lib/protocol";
-import { cliName, lengthOf, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail } from "../lib/runs";
+import { cliName, lengthOf, sortRuns, span, type AgentRunSummary, type NodePr, type RunDetail, type RunOrigin } from "../lib/runs";
 import { getStore, useStore } from "../state/store";
 import { ExpandIcon, ModelIcon, Spinner } from "../ui";
 import { isMac } from "../app/shortcuts";
@@ -19,6 +19,7 @@ import { PanelBlobs } from "./PanelBlobs";
 import { runName } from "./format";
 import { withPrs } from "./pr";
 import { isLive, refreshRuns, useBotRuns } from "./live";
+import { platformName } from "../platforms/platforms";
 import { hermesOnly } from "../sessions/agents";
 import { useSessions } from "../sessions/sessions";
 import "./runs.css";
@@ -59,6 +60,22 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
   return [ref, w];
 }
 
+/** Which of the bot's runs the list shows: the ones started from the conversation on screen (its main chat, or the
+ *  open thread), or all. A run whose origin is unknown shows under All only. */
+export type RunScope = "here" | "all";
+export function scopeRuns<T extends { origin?: RunOrigin }>(runs: T[], scope: RunScope, thread: string | null): T[] {
+  if (scope === "all") return runs;
+  return runs.filter((r) => (thread ? r.origin?.kind === "thread" && r.origin.session === thread : r.origin?.kind === "main"));
+}
+
+/** The origin chip's words: "Main chat", the thread's title, "Automation", or the other channel's name. */
+export function originLabel(o: RunOrigin): string {
+  if (o.kind === "main") return t("origin.main");
+  if (o.kind === "thread") return o.title || t("origin.thread");
+  if (o.kind === "auto") return t("origin.auto");
+  return platformName(o.source ?? "");
+}
+
 /** The bot's own runs come from the shared reader (live.ts), which re-reads them while one is live; the CLI
  *  agents' runs (`runs.cli`, seconds on a cold read) are read when the tab opens and on Refresh only. */
 function useRuns(bot: string, n = 0) {
@@ -83,7 +100,7 @@ function useRuns(bot: string, n = 0) {
 
 /** One plan in the list, as plain text: a small state dot, its goal (its title when it has none), then "3/7 · 12m".
  *  No pills. A CLI agent's row names the agent before the text. */
-function RunRow({ r, on, nowS, onPick, testId = "run-row" }: { r: AgentRunSummary; on: boolean; nowS: number; onPick: () => void; testId?: string }) {
+function RunRow({ r, on, nowS, onPick, testId = "run-row", origin = false }: { r: AgentRunSummary; on: boolean; nowS: number; onPick: () => void; testId?: string; origin?: boolean }) {
   const s = useStore();
   const live = isLive(r);
   return (
@@ -108,6 +125,12 @@ function RunRow({ r, on, nowS, onPick, testId = "run-row" }: { r: AgentRunSummar
           <span className="rn-agent" data-testid="run-agent">
             <ModelIcon model={r.agent} size={11} />
             {cliName(r.agent)}
+          </span>
+        )}
+        {/* where it was started, under All only (under This chat every row would say the same) */}
+        {origin && r.origin && (
+          <span className={`rn-origin k-${r.origin.kind}`} data-testid="run-origin" data-kind={r.origin.kind} title={t("origin.tip", { where: originLabel(r.origin) })}>
+            {originLabel(r.origin)}
           </span>
         )}
         {/* the plan's title, the name its header uses; two plans with one goal read apart (the goal is in the tooltip) */}
@@ -191,11 +214,20 @@ export function RunsTab({ bot }: { bot: Bot }) {
   const [allCli, setAllCli] = useState(false);
   // with a run selected the lists fold into the run's header ("All runs ▾"), so its graph starts high in the panel
   const [listOpen, setListOpen] = useState(false);
-  const { runs, cli, error } = useRuns(bot.name, n);
+  const { runs: every, cli: cliAll, error } = useRuns(bot.name, n);
+  const [scope, setScope] = useState<RunScope>("here");
   const omhMissing = hermesOnly(useSessions().agents);
-  const nowMs = useNow(!!runs?.some(isLive) || cli.some(isLive), 1_000);
-  if (!runs) return <div className={`pn-empty${error ? " bad" : ""}`}>{error ?? <Spinner size={12} label={t("pn.loading")} />}</div>;
-  const selected = pickRun(runs, cli, s.ui.runId);
+  const nowMs = useNow(!!every?.some(isLive) || cliAll.some(isLive), 1_000);
+  if (!every) return <div className={`pn-empty${error ? " bad" : ""}`}>{error ?? <Spinner size={12} label={t("pn.loading")} />}</div>;
+  // the This chat / All switch only where the bridge says where runs came from (an older bridge: everything, as before)
+  const scoped = every.some((r) => r.origin);
+  const here = scoped && scope === "here";
+  const runs = scoped ? scopeRuns(every, scope, s.ui.thread) : every;
+  // the CLI agents' runs are this computer's, not this conversation's: under All only
+  const cli = here ? [] : cliAll;
+  // a run named from the chat (a fan-out card, a dag line) opens whatever the switch shows; else the list's first
+  const named = s.ui.runId !== null ? pickRun([] as AgentRunSummary[], [...every, ...cliAll], s.ui.runId) : null;
+  const selected = named ?? pickRun(runs, cli, null);
   const nowS = nowMs / 1000;
   const lists = !selected || listOpen;
   const picked = () => setListOpen(false);
@@ -217,7 +249,22 @@ export function RunsTab({ bot }: { bot: Bot }) {
           </svg>
         </button>
       </div>
-      {runs.length === 0 && !selected && (
+      {scoped && lists && (
+        <div className="rn-scope" role="radiogroup" aria-label={t("plans.scope")} data-testid="run-scope">
+          {(["here", "all"] as const).map((k) => (
+            <button key={k} type="button" role="radio" aria-checked={scope === k} className={scope === k ? "on" : ""} data-testid={`run-scope-${k}`} onClick={() => setScope(k)}>
+              {k === "here" ? t("plans.here") : t("plans.everywhere")}
+              <span className="rn-scope-n">{k === "here" ? scopeRuns(every, "here", s.ui.thread).length : every.length}</span>
+            </button>
+          ))}
+        </div>
+      )}
+      {here && runs.length === 0 && every.length > 0 && !selected && (
+        <div className="pn-empty rn-empty" data-testid="plans-here-none">
+          {t("plans.hereNone")}
+        </div>
+      )}
+      {runs.length === 0 && every.length === 0 && !selected && (
         <div className="pn-empty rn-empty" data-testid="plans-empty">
           <div>{t("plans.none")}</div>
           <div>{t("plans.noneHint")}</div>
@@ -228,7 +275,7 @@ export function RunsTab({ bot }: { bot: Bot }) {
       {lists && runs.length > 0 && (
         <ul className={`rn-list${all ? " all" : ""}`} data-testid="run-list">
           {shownRuns(runs, all, selected?.id).map((r) => (
-            <RunRow key={r.id} r={r} on={r.id === selected?.id} nowS={nowS} onPick={picked} />
+            <RunRow key={r.id} r={r} on={r.id === selected?.id} nowS={nowS} onPick={picked} origin={scoped && !here} />
           ))}
         </ul>
       )}

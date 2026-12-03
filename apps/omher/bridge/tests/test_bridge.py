@@ -3737,6 +3737,91 @@ class RunsJoin(unittest.TestCase):
             self.assertNotIn("ended", b)
             self.assertNotIn("ended", run)
 
+    def test_a_helper_quiet_for_an_hour_is_quiet_not_failed(self):
+        # a helper whose log has not moved for an hour: still running as Hermes says, with its last log time; the
+        # fan-out is stale (not live) and nothing reads as a failure or carries an English reason
+        from datetime import timezone
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "cache" / "delegation" / "live" / "deleg_00aa11dd"
+            folder.mkdir(parents=True)
+            (folder / "manifest.json").write_text(json.dumps({
+                "started": "2026-11-10 06:00:00", "tasks": [{"index": 0, "goal": "A", "status": "running"}]}),
+                encoding="utf-8")
+            (folder / "task-0.log").write_text("goal: A\nstarted: 2026-11-10 06:00:00\n", encoding="utf-8")
+            now = ob._local_ts("2026-11-10 08:00:00", timezone.utc)
+            last = now - ob.STALE_AFTER - 600
+            for f in folder.iterdir():
+                os.utime(f, (last, last))
+            delegs = ob.Delegations(tz=timezone.utc).list(Path(d), now=now)
+            task = delegs[0]["tasks"][0]
+            self.assertEqual((task["status"], task["quiet"]), ("running", round(last, 3)))
+            self.assertNotIn("error", task)
+            run = ob.delegation_to_run(delegs[0], "kami", now)
+            node = run["nodes"][0]
+            self.assertEqual((node["state"], node["quiet"], run["state"], run["stale"]), ("running", round(last, 3), "running", True))
+            self.assertNotIn("reason", node["attempts"][0])
+            self.assertEqual(ob.run_summary(run)["counts"]["failed"], 0)
+            # 23 minutes quiet: the node says when it last wrote, and the fan-out is still live
+            last = now - 23 * 60
+            for f in folder.iterdir():
+                os.utime(f, (last, last))
+            run = ob.delegation_to_run(ob.Delegations(tz=timezone.utc).list(Path(d), now=now)[0], "kami", now)
+            self.assertEqual((run["nodes"][0]["quiet"], run.get("stale")), (round(last, 3), None))
+            # the log moved a minute ago: no quiet mark
+            for f in folder.iterdir():
+                os.utime(f, (now - 60, now - 60))
+            run = ob.delegation_to_run(ob.Delegations(tz=timezone.utc).list(Path(d), now=now)[0], "kami", now)
+            self.assertNotIn("quiet", run["nodes"][0])
+            self.assertNotIn("stale", run)
+
+    def test_each_run_names_where_it_came_from_read_only(self):
+        # Hermes keeps a delegation's parent session (async_delegations, else a child's parent through
+        # resumable_subagents); the parent's source and title say main chat, thread, automation or another channel
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            prof = Path(d) / "prof"
+            live = prof / "cache" / "delegation" / "live"
+            prof.mkdir()
+            db = prof / "state.db"
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, parent_session_id TEXT)")
+            con.execute("CREATE TABLE async_delegations (delegation_id TEXT PRIMARY KEY, parent_session_id TEXT)")
+            con.execute("CREATE TABLE resumable_subagents (subagent_id TEXT PRIMARY KEY, record_json TEXT)")
+            con.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?)", [
+                ("main", "local", "Bot Chat", None), ("th", "local", "omher · Fix the login page", None),
+                ("cr", "cron", "Morning brief", None), ("dc", "discord", "#general thread", None),
+                ("kid", "subagent", "child", "th"), ("kid2", "subagent", "grandchild", "kid")])
+            con.executemany("INSERT INTO async_delegations VALUES (?, ?)", [
+                ("deleg_000000a1", "main"), ("deleg_000000a2", "cr"), ("deleg_000000a3", "dc"), ("deleg_000000a5", "kid2")])
+            con.execute("INSERT INTO resumable_subagents VALUES ('s1', ?)",
+                        (json.dumps({"delegation_id": "deleg_000000a4", "session_id": "kid"}),))
+            con.commit()
+            con.close()
+            ids = ["deleg_000000a1", "deleg_000000a2", "deleg_000000a3", "deleg_000000a4", "deleg_000000a5", "deleg_000000a6"]
+            before = db.stat().st_mtime_ns
+            parents, facts = ob.read_run_origins(prof, ids, [])
+            self.assertEqual(db.stat().st_mtime_ns, before, "the origin read wrote state.db")
+            self.assertNotIn("deleg_000000a6", parents)
+            got = {i: ob.origin_of(parents[i], facts) for i in ids if i in parents}
+            self.assertEqual(got["deleg_000000a1"], {"session": "main", "kind": "main"})
+            self.assertEqual(got["deleg_000000a2"], {"session": "cr", "kind": "auto", "title": "Morning brief"})
+            self.assertEqual(got["deleg_000000a3"], {"session": "dc", "kind": "other", "source": "discord", "title": "#general thread"})
+            # through resumable_subagents (no async row): the child's parent, the thread, named without its prefix
+            self.assertEqual(got["deleg_000000a4"], {"session": "th", "kind": "thread", "title": "Fix the login page"})
+            # a subagent parent is followed up to the session that is no subagent
+            self.assertEqual(got["deleg_000000a5"], {"session": "th", "kind": "thread", "title": "Fix the login page"})
+            # no state.db: no origin, no error
+            self.assertEqual(ob.read_run_origins(Path(d) / "none", ids, []), ({}, {}))
+            # the whole read through runs.list: each fan-out carries its origin
+            live.mkdir(parents=True)
+            for i in ids[:4]:
+                (live / i).mkdir()
+                (live / i / "manifest.json").write_text(json.dumps({"started": "2026-11-10 06:00:00", "completed": "2026-11-10 06:01:00",
+                    "tasks": [{"index": 0, "goal": i, "status": "completed"}]}), encoding="utf-8")
+            runs = {r["id"]: r for r in ob.DagRuns().list("kami", prof)}
+            self.assertEqual(runs["delegate:deleg_000000a1"]["origin"]["kind"], "main")
+            self.assertEqual(runs["delegate:deleg_000000a4"]["origin"]["title"], "Fix the login page")
+
     def test_a_failure_its_repairs_fixed_counts_as_repaired(self):
         nodes = [{"id": "a", "state": "failed"}, {"id": "b", "state": "done", "repairOf": "a"},
                  {"id": "c", "state": "failed"}, {"id": "d", "state": "running", "repairOf": "c"}]
