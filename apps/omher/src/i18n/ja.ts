@@ -3018,6 +3018,7 @@ export const ja: Record<Key, string> = {
   "work.nowStopped": "停止 · {t}",
   "work.nowFailed": "失敗 · {t}",
   "work.nowQuiet": "{m}分間 応答なし — モデルを待っています",
+  "work.waitModel": "モデルを待っています",
   "work.jump": "進行中の作業へ移動",
   "work.tray": "omher — {working}件 作業中 · {needs}件 対応待ち",
 };

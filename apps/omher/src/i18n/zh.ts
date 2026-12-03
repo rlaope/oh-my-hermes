@@ -3018,6 +3018,7 @@ export const zh: Record<Key, string> = {
   "work.nowStopped": "已停止 · {t}",
   "work.nowFailed": "失败 · {t}",
   "work.nowQuiet": "{m} 分钟没有消息 — 仍在等待模型",
+  "work.waitModel": "正在等待模型",
   "work.jump": "跳到进行中的活动",
   "work.tray": "omher — {working} 个工作中 · {needs} 个需要你",
 };

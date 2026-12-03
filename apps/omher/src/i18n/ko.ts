@@ -3018,6 +3018,7 @@ export const ko: Record<Key, string> = {
   "work.nowStopped": "중단됨 · {t}",
   "work.nowFailed": "실패 · {t}",
   "work.nowQuiet": "{m}분째 소식 없음 — 모델 응답을 기다리는 중",
+  "work.waitModel": "모델 응답을 기다리는 중",
   "work.jump": "진행 중인 작업으로 이동",
   "work.tray": "omher — {working}개 작업 중 · {needs}개 응답 필요",
 };

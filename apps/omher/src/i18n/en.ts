@@ -3022,6 +3022,7 @@ export const en = {
   "work.nowStopped": "Stopped · {t}",
   "work.nowFailed": "Failed · {t}",
   "work.nowQuiet": "No news for {m}m — still waiting on the model",
+  "work.waitModel": "waiting on the model",
   "work.jump": "Jump to the live activity",
   "work.tray": "omher — {working} working · {needs} needs you",
 };

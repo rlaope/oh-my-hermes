@@ -10,7 +10,7 @@ import { doneMark, isStalled, markEnd, quietMinutes, type LastDone } from "../st
 import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { fileName, splitMedia } from "../chat/parts/mediaLines";
 import { listText, t } from "../i18n";
-import { WORKING } from "../state/store";
+import { THINKING, WORKING } from "../state/store";
 import { useRestart } from "./restart";
 import { RestartLine } from "./RestartLine";
 import { useMates } from "./restart";
@@ -275,8 +275,10 @@ export function BotRow({
   const restarting = rs.step === "restarting";
   const running = bot.running || !!chat?.turn;
   const needs = asks.length;
-  const text = needs ? askText(asks[asks.length - 1].item) : p.text;
-  const live = p.live && !needs;
+  const quietText = (): string => {
+    const st = chat?.turn?.status;
+    return st && st !== WORKING && st !== THINKING ? st : t("work.waitModel");
+  };
   // the time slot: how long a busy bot has been at it, to the second ("12s", "6m 05s"), "waiting" while an ask is open, else the time
   const busySince = running && !needs ? chat?.turn?.startedAt ?? null : null;
   // a finished turn's mark stays until the chat is opened, at most DONE_MARK_MS: one wake-up when it lapses, no tick
@@ -285,6 +287,9 @@ export function BotRow({
   const done = !running && !needs ? doneMark(chat, now) : null;
   // no news for a while (no tool step running, nothing asked): the ring stops and the slot says how long
   const stalled = busySince !== null && isStalled(chat, now);
+  // a quiet row reads one state: the last step (or "waiting on the model"), no typing dots
+  const text = needs ? askText(asks[asks.length - 1].item) : stalled && p.live ? quietText() : p.text;
+  const live = p.live && !needs && !stalled;
   const onContext = (e: MouseEvent) => {
     if (!menu) return;
     e.preventDefault();

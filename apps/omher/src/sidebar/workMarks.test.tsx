@@ -46,6 +46,23 @@ describe("bot row work marks", () => {
     expect(live).not.toContain("ui-ring still");
   });
 
+  it("a quiet row reads one state: no Thinking… and no typing dots, the last step or waiting on the model", () => {
+    const now = Date.now();
+    const s = ev(initialState(), { event: "turn.start" }, now - STALL_MS - 5_000);
+    const html = row(s.chats.friren);
+    expect(html).toContain("quiet 3m");
+    expect(html).not.toContain("Thinking");
+    expect(html).not.toContain('data-testid="bot-typing"');
+    expect(html).toMatch(/data-testid="bot-sub">waiting on the model</);
+    // a step said before the silence stays as the preview, still without dots
+    const step = ev(ev(initialState(), { event: "turn.start" }, now - STALL_MS - 9_000), { event: "status", text: "Planning the release" }, now - STALL_MS - 5_000);
+    const said = row(step.chats.friren);
+    expect(said).toMatch(/data-testid="bot-sub">Planning the release</);
+    expect(said).not.toContain('data-testid="bot-typing"');
+    // not quiet: the live step with its dots, as before
+    expect(row(ev(s, { event: "delta", text: "x" }, now).chats.friren)).toContain('data-testid="bot-typing"');
+  });
+
   it("DoneMark on a thread row carries its own test id", () => {
     const html = renderToStaticMarkup(<DoneMark done={{ at: 0, ms: 5_000, outcome: "done" }} testId="thread-done" slotId="thread-time" className="th-time" />);
     expect(html).toContain('data-testid="thread-done"');
