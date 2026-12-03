@@ -49,7 +49,12 @@
    Old exports and parent fallback without identity keep their existing behavior.
    Each call is one category (and route: a node retried after a provider error
    goes in a call of its own): run its `route` with `omh_delegate_route` (`set`, or `fallback`), then one
-   `delegate_task` with its `tasks` unchanged. The goal ends with `[dag:<run>/<node>]`; that marker is how
+   `delegate_task` with its `tasks` unchanged. Hermes answers a call once, when its slowest task ends, so the
+   nodes of one category go in calls of their own wherever they release different work (one lets a later node
+   start that the other does not): a short node is then settled, and what waits on it dispatched, without waiting
+   for a longer sibling. Nodes that release the same work share a call. A split takes a slot per call, so it is
+   made only while free slots allow, and not with `delegation.independent_completions` on (a completion per node
+   already) or in a one-shot session. The goal ends with `[dag:<run>/<node>]`; that marker is how
    OMH ties the child to its node. A node after a repaired one is told to read the repair's handoff files.
    When Hermes (0.22.5+) runs a delegation backend other than `default`, the route names that `backend`
    instead and no route tool runs. Under `model_map` each task carries the user's `option` for its category
@@ -91,12 +96,27 @@
    run with no node running whose next step is yours (a passed `wake_at`, ready nodes, a node out with no child, one
    back and unsettled, or a failure with a repair cycle left), with the one call to make.
 
-A child handing off a still-running background process or CI run is not a failure: settle with
-`outcome=parked`, its `handle` (at most 120 characters), and `wake_at` (UTC ISO-8601 or epoch, future,
-within 24 hours). The node stays live as `parked`, spends no repair cycle, and cannot be repaired.
-At the deadline call `ready`: the same node gets a fresh attempt naming the handle, not replacement
-work. OMH starts no timer or poll. After three parks per node, another park is refused with
-`park_limit_reached`; settle accepted, failed or blocked instead. Cancel turns parked nodes cancelled.
+A wait a child cannot finish soon is handed back, not slept through. Nothing wakes a child, so every task
+(outside a one-shot session, which has no later turn) tells it: when a wait would run past about ten minutes (a CI run, a remote job, a long background process),
+write a `PARKED:` line into the handoff (what is still running and the command that checks it, and under it
+what is left to do once it finishes) and stop, leaving that job running (its own background process it hands
+to you first, since Hermes ends a child's processes with the child). That is not a failure: settle the node with
+`outcome=parked`, its `handle` (that wait, at most 120 characters), and `wake_at` (UTC ISO-8601 or epoch, future,
+within 24 hours: the latest the node should go out again). The node stays live as `parked`, spends no repair
+cycle, and cannot be repaired.
+OMH starts no timer or poll, and a session resumes only on a person's message or a completion notice, so the
+`say` of that settle tells you to arm the wait: `terminal` with background=true, notify=true on a command that
+exits when the work ends (`gh pr checks <number> --watch`, `gh run watch <id>`, or `sleep <seconds>` to the
+deadline). When its notice opens a turn, or the notice of a process the child handed to you, whatever the exit
+code, call
+`omh_dag action=ready run=<run> node=<id> handle=<handle>` as the `say` wrote it: the node goes out at once,
+before `wake_at`. Plain `ready` offers it only from `wake_at` on. Either way the same node gets a fresh attempt
+naming the handle and its earlier handoff, not replacement work, and its child judges what the wait came to. A
+notice that comes late (the node already went out, or is parked on another wait by now) wakes nothing and the
+call goes on as a plain `ready`. `accepted` is refused as `handoff_parked` while the handoff still has its
+`PARKED:` line. After three parks per node, another park is refused with
+`park_limit_reached`, and the task then tells the child to finish or say it is blocked; settle accepted, failed
+or blocked instead. Cancel turns parked nodes cancelled.
 
 A child that stopped before editing and wrote an `ESCALATE: <question>` line into its handoff asked for a
 stronger model. Settle it `outcome=escalated reason=<that question>` and dispatch what settle returns: the node
@@ -151,6 +171,8 @@ refused as `invalid_criteria`; an empty list is the same as none. Leaving them o
 the same run id defined with other criteria is refused as `run_exists`. `extend` takes new `criteria` too
 (new ids only, 12 in all); nothing rewrites or removes one, and `repair` takes none.
 
+Every node's task lists the criteria in its run-wide block, so a builder knows what its part is judged by
+before the verify node finds out; they do not widen its SCOPE.
 Each verify node's task lists the criteria and asks for one handoff line per criterion, marked with its
 attempt's own random token, which the task prints (a re-run, a provider-error retry and a resumed park get a
 new one; the same attempt offered again keeps it):
@@ -238,8 +260,8 @@ how long open) under `still_running`, and they finish on their own unless you st
 On Discord, Slack, Telegram, Mattermost and Matrix every completion turn is a bot post.
 
 - Keep `delegation.independent_completions` off (Hermes' default): one completion per call, not per node.
-- Dispatch the calls as `ready` groups them (one per category and route), and call `ready` again only on a
-  completion, so each turn dispatches what one completion released.
+- Dispatch the calls as `ready` groups them (per category and route, and apart where nodes release different
+  work), and call `ready` again only on a completion, so each turn dispatches what one completion released.
 - On an intermediate completion turn, reply with the run's `status_line` only. After a repair or an
   extend it names the added nodes once (`+1 added (repair: Docs body)`); copy it as it is.
 - OMH appends the start block, a count line when counts change, and the end block itself; never paste
