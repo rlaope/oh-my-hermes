@@ -127,9 +127,10 @@ All notable changes will be documented here.
   automation, other channel), read-only from the parent session Hermes keeps in `state.db`. A helper whose log has
   not moved reads grey "Last log 23m ago" instead of a red failure. A large subagent fan-out folds its finished rows
   into "+N done" and counts failures while it runs; the CLI agents' runs are re-read while one is live. Terminal port
-  chips no longer show an agent CLI's own ports or loopback ports at 49152 and above, and a closed listener leaves
-  within 20 seconds. (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`,
-  `apps/omher/src/chat/activity/Subagents.tsx`, `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
+  chips no longer show an agent CLI's own ports (the agent, or a helper it started directly), while a server the
+  person started stays on any port, and a closed listener leaves within 20 seconds.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
 
 ## 5.0.2 - 2026-12-01
 
