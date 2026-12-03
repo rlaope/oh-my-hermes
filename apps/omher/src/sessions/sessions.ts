@@ -427,7 +427,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // the poll looks only at rows on this computer (watchAgentStates): a row on another one shows its report itself
     const deferred = !!agent && STATE_AGENTS.includes(agent) && !isRemote(r) && agentPollRuns();
     setReport(id, st, deferred);
-    if (deferred) return;
+    // the poll puts its wait in Needs you itself (as one of the CLI's waits); one this row's report put there before
+    // the CLI came to its front leaves
+    if (deferred) return clearTermAsk(id, "report");
     if (!needsYou(st)) return clearTermAsk(id, "report");
     const who = agent ?? r.agent;
     const kind = st!.wait === "permission" ? "approve" : "question";
