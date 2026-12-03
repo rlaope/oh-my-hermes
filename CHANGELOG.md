@@ -59,6 +59,13 @@ All notable changes will be documented here.
   status as before. Metadata only: no child summary is kept. (#3309)
   (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/plugin_bundle/omh/delegation_ledger.py`)
 
+- **`omh memory list --json` shows the whole memory store in one read-only call.** It lists reviewed records, pending
+  candidates and archived records with pin marks as `omh_memory_list/v1`, newest updated first, filtered by `--include`,
+  `--query` (NFKC, case-insensitive over summary, subject and tags) and `--limit` (default 500, max 2000). It reads the
+  store files and `pins.json` only: no recall path, no `usage.json` or `served.json` write. A file that will not parse is
+  counted in `skipped` and its content is never printed.
+  (`src/workflows/memory_list.py`, `src/commands/memory.py`, `src/commands/memory_parser.py`)
+
 - **GPT-5.6 Sol costs out at its list price again.** OpenAI's model page, re-read 2026-12-02, lists $5 / $30 per
   million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
