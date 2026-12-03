@@ -737,6 +737,26 @@
         }
       }
     },
+    "steer.leftover": {
+      "fields": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        },
+        "session": {
+          "optional": true,
+          "type": "string"
+        },
+        "text": {
+          "optional": true,
+          "type": "string"
+        },
+        "unknown": {
+          "optional": true,
+          "type": "boolean"
+        }
+      }
+    },
     "subagent": {
       "fields": {
         "agent": {
