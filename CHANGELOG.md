@@ -268,19 +268,6 @@ All notable changes will be documented here.
   while parking 482 / 502 ms to 76 / 77 ms; parking all 19 takes 1,529 / 1,539 ms to 1,589 / 1,599 ms (about 4%
   longer); memory after parking unchanged (10.6 MB buffers, 11 MB snapshots). (`apps/omher/src/sessions/term/engine.ts`)
 
-<<<<<<< HEAD
-- **A long log pasted without a fence no longer holds the gateway for seconds while OMH reads it for a trailing
-  remark.** `dag_ulw_cues._trails_off` looks for the shortest run of clauses that reads as an English request, then
-  reads what follows it. It tried every clause break in turn and ran the request regexes over the text up to each
-  one, so the work grew with the square of the number of breaks: about 2.7 s for a 40,000-character log, in the
-  `pre_llm_call` hook that holds the GIL. A head that reads as a request still reads as one with more clauses after
-  it (no cue regex there is anchored at the end), so text that is no request is now read once, and the shortest head
-  is found by bisecting the breaks. Measured over 7,825 inputs (the routing corpus, one profile's real user messages,
-  long synthetic logs, and each short message cut at its first breaks): every answer equal to the clause-by-clause
-  reading, and none where a head reads as a request but the whole does not; the three 40,000-character logs that
-  read as requests went from 2,727 / 2,713 / 2,706 ms to 6.5 ms each, all inputs together from 8,313 ms to 106 ms.
-  (`src/plugin_bundle/omh/dag_ulw_cues.py`, `tests/test_trails_off_long_log.py`)
-=======
 - **omher: a thread the bot opens starts with the bot's task card, not your bubble.** The task of an
   `omher-thread` block now reaches its thread marked as the bot's (`[omher split]`, with your own main-chat words),
   so it reads back, after a restart too, as a left-hand card: who handed it over and when, "You asked: …" (a click
@@ -292,7 +279,18 @@ All notable changes will be documented here.
   changed (otherwise one 199-character line keeps the block rules). (`apps/omher/bridge/omher_bridge.py`,
   `apps/omher/src/chat/cards/SplitTask.tsx`, `apps/omher/src/chat/cards/ThreadNotes.tsx`,
   `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/e2e/mock-bridge.mjs`)
->>>>>>> origin/main
+
+- **A long log pasted without a fence no longer holds the gateway for seconds while OMH reads it for a trailing
+  remark.** `dag_ulw_cues._trails_off` looks for the shortest run of clauses that reads as an English request, then
+  reads what follows it. It tried every clause break in turn and ran the request regexes over the text up to each
+  one, so the work grew with the square of the number of breaks: about 2.7 s for a 40,000-character log, in the
+  `pre_llm_call` hook that holds the GIL. A head that reads as a request still reads as one with more clauses after
+  it (no cue regex there is anchored at the end), so text that is no request is now read once, and the shortest head
+  is found by bisecting the breaks. Measured over 7,825 inputs (the routing corpus, one profile's real user messages,
+  long synthetic logs, and each short message cut at its first breaks): every answer equal to the clause-by-clause
+  reading, and none where a head reads as a request but the whole does not; the three 40,000-character logs that
+  read as requests went from 2,727 / 2,713 / 2,706 ms to 6.5 ms each, all inputs together from 8,313 ms to 106 ms.
+  (`src/plugin_bundle/omh/dag_ulw_cues.py`, `tests/test_trails_off_long_log.py`)
 
 ## 5.0.2 - 2026-12-01
 
