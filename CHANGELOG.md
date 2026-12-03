@@ -88,6 +88,14 @@ All notable changes will be documented here.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
   shipped chain; a chain you set yourself can still name it.
 
+- **omher: the UI-to-bridge protocol is documented, and its ops can only grow.** `docs/omher/api.md` explains how
+  to connect (loopback only, a per-launch `?token=` the app does not expose yet, so the API is local, same user,
+  preview), the frames, error codes and events, with an op table generated from `src/lib/protocol.ts` by
+  `pnpm protocol:schema` into `apps/omher/api/protocol.json`. `apps/omher/api/released.json` keeps the released
+  surface: a test fails when an op, event or param is removed or a param turns required, unless the break is
+  blessed with `pnpm protocol:bless`; a bridge test checks the bridge serves every published op.
+  (`apps/omher/scripts/protocol-schema.mjs`, `apps/omher/api/`, `docs/omher/api.md`)
+
 - **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
   owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
   `session.resume`), each gateway RPC is bounded on its own, and the overall bound follows the phases the read

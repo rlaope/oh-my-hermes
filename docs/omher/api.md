@@ -1,0 +1,247 @@
+# omher bridge API (local, same user, preview)
+
+omher's window never talks to Hermes directly. It talks to one process, the **bridge**
+(`apps/omher/bridge/omher_bridge.py`), over a single WebSocket, and the bridge talks to each Hermes profile's own
+gateway. This page documents that WebSocket protocol so a second client (an editor panel, a script, a test harness)
+can be written against it.
+
+**Status: preview.** The protocol is versioned and its surface is locked by a test (see
+[Versioning](#versioning)), but there is no supported way yet for a program other than omher to obtain the
+connection token. Treat it as a local, same-user interface that may still change in how you connect.
+
+## Connecting
+
+- The bridge listens on `127.0.0.1` only, on a port it picks at start (`--port 0`). It prints one line,
+  `OMHER_BRIDGE_READY {"port": N}`, on stdout when it is listening.
+- Every connection must carry the token in the query string: `ws://127.0.0.1:<port>/?token=<token>`. A missing or
+  different token is refused with HTTP 403 before the WebSocket opens (compared in constant time).
+- **Where the token comes from.** The desktop shell (`apps/omher/src-tauri/src/bridge.rs`) makes a new random
+  32-hex-character token on every launch, starts the bridge with `--token <token>`, and hands the window the
+  `ws://` URL. The token is not written to any file. A restarted bridge gets a new port and a new token.
+- **What that means for a third-party client.** There is no documented endpoint, file or command that gives the
+  running app's token to another program. The only ways to get it today read omher's own process state (its
+  memory, or the bridge's command line, which other processes of the same OS user can see). Do not build on that.
+  For development you can start your own bridge with a token you choose:
+
+  ```sh
+  python apps/omher/bridge/omher_bridge.py --port 0 --token "$(openssl rand -hex 16)"
+  ```
+
+  It needs Hermes' Python (the one that can import Hermes) and acts on the same Hermes home as omher would.
+  Running it beside an open omher app has not been tested; both bridges would act on the same bots.
+
+## Frames
+
+All frames are JSON text messages.
+
+**Request** (client to bridge): a string `id` the client picks, a string `op`, and the op's params beside them:
+
+```json
+{"id": "r1", "op": "chat.send", "bot": "default", "text": "hello"}
+```
+
+No op takes a param named `id`; it is always the request id.
+
+**Reply** (bridge to client), one per request, with the same `id`:
+
+```json
+{"id": "r1", "ok": true, "result": {"input_id": "..."}}
+{"id": "r1", "ok": false, "error": {"code": "bad_request", "message": "..."}}
+```
+
+Replies can arrive out of order: the bridge runs requests concurrently.
+
+**Event** (bridge to every connected client, unrequested): `event` names it, `bot` says which bot, and `session` is
+set for a folder chat (absent for the bot's main chat):
+
+```json
+{"event": "delta", "bot": "default", "text": "Hel"}
+```
+
+## Errors
+
+`error.code` is a short snake_case word; `error.message` is for people and may change. Codes a client should expect:
+
+| code | meaning |
+|---|---|
+| `bad_request` | the frame is not JSON, lacks a string `id`/`op`, or a param is missing or malformed |
+| `unknown_op` | the bridge has no such op (an older bridge, or a typo) |
+| `unknown_bot` | no Hermes profile by that name |
+| `not_found` | the session, job, file or other thing named does not exist (or is not one this op may touch) |
+| `bot_offline` | the bot's gateway (or a linked computer) is not reachable |
+| `timeout` | the gateway did not answer in time |
+| `busy` | the bot or the resource is in use (a turn runs, another install runs) |
+| `changed` | the thing changed since the client read it (compare-before-write ops) |
+| `internal` | an unexpected failure inside the bridge; the message names it |
+
+Other op-specific codes exist (for example `remote_bot`, `no_hermes`, `confirmation_required`, `voice_too_large`).
+A code the gateway itself returns is passed through when it is already snake_case; otherwise it reads
+`gateway_error`. Unknown codes should be shown with their message, not treated as a crash.
+
+## Boundary
+
+The bridge is where omher's rules are enforced, not the window. Which sessions it may attach to, which commands it
+may run, which files it reads and what it masks are all fixed in the bridge and listed in
+[`docs/OMHER-BOUNDARY.md`](../OMHER-BOUNDARY.md). A client of this API gets exactly the app's power and no more: the
+same ops, the same refusals.
+
+## Versioning
+
+- The protocol version is the `v<N>` in the header of `apps/omher/src/lib/protocol.ts`, which is the source of
+  truth. `apps/omher/api/protocol.json` and the tables below are generated from it with `pnpm protocol:schema`.
+- **Ops only grow.** `apps/omher/api/released.json` holds the released surface: op names, each param required or
+  optional, event names. A test (`apps/omher/src/lib/protocol.contract.test.ts`) fails when an op or event is
+  removed, a param is removed, an optional param becomes required, or a required param is added to an existing op.
+  Adding ops, events and optional params passes.
+- An intended break needs `pnpm protocol:bless` (rewrites `released.json`), a note in the PR, and a CHANGELOG line.
+- A bridge test (`apps/omher/bridge/tests/test_protocol_contract.py`) checks that the bridge serves every op listed
+  here. The bridge also serves ops the window types outside `protocol.ts` (`thread.*` in `src/threads/types.ts`,
+  `kanban.*` in `src/items/`, `runs.node_session` in `src/harness/`). They are not in this surface yet and the
+  versioning rule does not cover them: do not rely on them.
+
+## Ops and events
+
+<!-- ops:start -->
+<!-- Generated by `pnpm protocol:schema`; edit protocol.ts, not this block. -->
+
+Protocol version 1: 86 ops, 41 events. `?` marks an optional param. Types are TypeScript from `apps/omher/src/lib/protocol.ts`; full shapes are in `apps/omher/api/protocol.json`.
+
+### Ops
+
+| op | params | result |
+|---|---|---|
+| `accounts.add` | `cli`, `label` | `{ id: string; dir: string }` |
+| `accounts.discard` | `cli`, `account` | `Record<string, never>` |
+| `accounts.label` | `cli`, `account`, `label` | `Record<string, never>` |
+| `accounts.list` | none | `{ groups: AccountGroup[] }` |
+| `accounts.pool` | `bot` | `import("../settings/accounts/pool").PoolRead` |
+| `accounts.remove` | `cli`, `account` | `Record<string, never>` |
+| `accounts.set_active` | `cli`, `account` | `Record<string, never>` |
+| `approval.respond` | `bot`, `request_id`, `choice`, `session?` | `Record<string, never>` |
+| `apps.install` | `bot`, `name` | `AppRun` |
+| `apps.list` | `bot` | `{ catalog: boolean; apps: AppRow[]; skills: AppSkill[] }` |
+| `apps.login` | `bot`, `name` | `AppRun` |
+| `apps.remove` | `bot`, `name` | `AppRun` |
+| `automations.add` | `bot`, `name`, `schedule`, `prompt`, `deliver?` | `{ job: string; name: string }` |
+| `automations.list` | none | `{ automations: Automation[] }` |
+| `automations.pause` | `bot`, `job` | `{ job: string }` |
+| `automations.remove` | `bot`, `job` | `{ job: string }` |
+| `automations.resume` | `bot`, `job` | `{ job: string }` |
+| `bots.avatar` | `bot` | `{ rev: number \| null; data: string \| null }` |
+| `bots.create` | `name`, `description?`, `isolated_auth?` | `BotCreate` |
+| `bots.delete` | `bot`, `confirm` | `BotDelete` |
+| `bots.info` | `bot` | `BotInfo` |
+| `bots.kanban_board` | none | `KanbanBoardRead` |
+| `bots.list` | none | `{ bots: Bot[] }` |
+| `bots.page` | `bot` | `BotPage` |
+| `bots.platforms` | `fresh?` | `PlatformsRead` |
+| `bots.ready` | `bot`, `provider?` | `BotReady` |
+| `bots.rename` | `bot`, `name` | `{ display_name: string }` |
+| `bots.restart` | `bot`, `interrupt?` | `RestartResult` |
+| `bots.restart_scope` | `bot` | `RestartScope` |
+| `bots.routes` | `bot` | `BotRoutes` |
+| `bots.routes_set` | `bot`, `action`, `base`, `platform?`, `owner?`, `guild?`, `chat?`, `index?` | `BotRoutesSet` |
+| `bots.set_avatar` | `bot`, `data?`, `clear?` | `{ avatar_rev: number \| null }` |
+| `bots.templates` | none | `BotTemplates` |
+| `chat.attach` | `bot`, `kind`, `name`, `data_base64` | `AttachResult` |
+| `chat.command` | `bot`, `text`, `session?` | `Record<string, never>` |
+| `chat.discard` | `bot`, `session?` | `{ discarded: number }` |
+| `chat.interrupt` | `bot`, `session?` | `Record<string, never>` |
+| `chat.open` | `bot`, `existing_only?` | `ChatOpenResult` |
+| `chat.send` | `bot`, `text`, `session?`, `reply_to?`, `queued?`, `attachment_ids?` | `{ input_id: string; paused?: boolean }` |
+| `chat.set_model` | `bot`, `model?`, `provider?`, `reasoning?`, `session?` | `ModelCurrent & { reasoning_levels?: string[] }` |
+| `chat.steer` | `bot`, `text`, `session?` | `{ status: "queued" \| "rejected" \| "uncertain" }` |
+| `clarify.respond` | `bot`, `request_id`, `answer?`, `answers?`, `session?` | `Record<string, never>` |
+| `cli.title` | `agent`, `session`, `cwd?` | `{ title: string; model?: string; started?: number }` |
+| `commands.list` | `bot` | `{ commands: SlashCommand[] }` |
+| `computer.bot` | `bot` | `{ state: ComputerSwitch; why: "" \| "offline" \| "unread" \| "disabled"; code_focus: boolean }` |
+| `computer.grant` | none | `ComputerDriverRun` |
+| `computer.install` | none | `ComputerDriverRun` |
+| `computer.status` | none | `ComputerStatus` |
+| `computer.toggle` | `bot`, `on` | `ComputerToggle` |
+| `elsewhere.list` | `bot` | `{ sessions: Away[] }` |
+| `fallback.get` | `bot` | `BackupChain` |
+| `fallback.set` | `bot`, `chain`, `base` | `BackupSet` |
+| `folder.close` | `bot`, `session` | `Record<string, never>` |
+| `folder.open` | `bot`, `cwd` | `FolderOpenResult` |
+| `folder.resume` | `bot`, `cwd`, `stored` | `FolderResumeResult` |
+| `hello` | none | `HelloResult` |
+| `links.places` | `bot` | `{ places: LinkPlaces }` |
+| `media.read` | `bot`, `path`, `info?` | `MediaFile` |
+| `models.options` | `bot` | `ModelOptions` |
+| `panel.diff` | `bot`, `path` | `WorktreeDiff` |
+| `panel.terminal` | `bot` | `{ runs: TerminalRun[] }` |
+| `panel.worktrees` | `bot` | `{ worktrees: Worktree[] }` |
+| `peers.attach` | `peer`, `label`, `host`, `url` | `{ peer: string; bots: Bot[] }` |
+| `peers.detach` | `peer` | `Record<string, never>` |
+| `peers.probe` | `url`, `label?` | `PeerProbe` |
+| `plugins.catalog` | `bot`, `query?`, `category?`, `limit?` | `CatalogResult` |
+| `plugins.inspect` | `bot`, `catalog_name` | `InspectResult` |
+| `plugins.install` | `bot`, `catalog_name`, `inspected_sha` | `{ name: string; enabled: boolean; restart_required: boolean; warnings: string[]; missing_env: string[] } & PluginLoad` |
+| `plugins.list` | `bot` | `{ plugins: PluginRow[] }` |
+| `plugins.reload` | `bot`, `name?` | `{ load: "live" \| "restart" \| "failed"; line?: string; missing?: string[]; restart_bot?: string }` |
+| `plugins.remove` | `bot`, `name` | `{ name: string }` |
+| `plugins.toggle` | `bot`, `key`, `enable` | `{ name: string; restart_required: boolean } & PluginLoad` |
+| `plugins.update` | `bot`, `name` | `{ name: string; unchanged: boolean; restart_required: boolean } & PluginLoad` |
+| `routines.list` | `bot` | `{ routines: Routine[] }` |
+| `runs.cli` | `agent?`, `cwd?`, `since?` | `{ runs: AgentRunSummary[]; agents: Record<CliAgent, CliAgentStatus> }` |
+| `runs.get` | `bot`, `run` | `RunDetail` |
+| `runs.list` | `bot` | `{ runs: AgentRunSummary[] }` |
+| `runs.prs` | `bot`, `run` | `{ prs: Record<string, NodePr> }` |
+| `skills.list` | `bot` | `{ skills: Skill[] }` |
+| `tasks.linear` | `bot` | `{ configured: boolean; server: string }` |
+| `term.git_stamps` | `folders` | `{ stamps: Record<string, string \| null> }` |
+| `term.git_status` | `folder` | `{ state: FolderGitState \| null; later?: boolean }` |
+| `usage.read` | none | `{ providers: UsageProvider[] }` |
+| `voice.info` | `bot` | `VoiceInfo` |
+| `voice.speak` | `bot`, `text`, `part` | `VoiceSpeech` |
+| `voice.transcribe` | `bot`, `data_base64`, `mime` | `{ transcript: string; provider: string }` |
+
+### Events
+
+Every event also carries `bot` and, for a folder chat, `session`.
+
+| event | fields |
+|---|---|
+| `accounts.update` | none |
+| `approval.request` | `request_id`, `title`, `command`, `choices`, `subagent?`, `cwd?`, `timeout_s?`, `plan?` |
+| `bot.incoming` | `delivery_id`, `from_name`, `from_handle`, `from_bot?`, `text`, `expects_reply`, `expecting?`, `retry?` |
+| `bot.reply` | `delivery_id`, `status`, `reply?`, `reason?` |
+| `bot.restarted` | `ok` |
+| `bot.sent` | `tool_id`, `id?`, `status`, `reason?`, `wake?` |
+| `bot.status` | `status`, `running` |
+| `bots.update` | none |
+| `brief.ready` | `owner_name` |
+| `chat.lost` | `lost` |
+| `clarify.request` | `request_id`, `question`, `subagent?`, `choices?`, `multi_select?`, `questions?`, `timeout_s?` |
+| `command.output` | `id`, `text`, `command?` |
+| `delta` | `text`, `segment_id?` |
+| `elsewhere.update` | none |
+| `folder.closed` | `reason?` |
+| `message` | `id`, `text`, `watch?`, `settles_progress?` |
+| `message.dropped` | `id` |
+| `message.queued` | `id` |
+| `message.taken` | `id` |
+| `plan` | `items` |
+| `platforms.update` | none |
+| `plugin.added` | `name`, `title`, `tools`, `hooks`, `ts` |
+| `plugins.update` | none |
+| `process.done` | `id?`, `state`, `exit?`, `subagent?`, `count?`, `failed?` |
+| `progress` | `id`, `text`, `already_streamed` |
+| `prompt.expired` | `request_id`, `reason` |
+| `rewound` | `text?` |
+| `routine.added` | `routine_id`, `name`, `schedule`, `next_run_at`, `deliver`, `origin`, `ts` |
+| `routine.ran` | `routine_id`, `name`, `status`, `ts`, `delivered?` |
+| `routines.update` | none |
+| `session.title` | `title` |
+| `skill` | `name` |
+| `status` | `text`, `retry?`, `fallback?` |
+| `subagent` | `id`, `agent?`, `name?`, `delegation?`, `index`, `count`, `goal`, `dag?`, `model?`, `state`, `tool?`, `step?`, `diff?`, `summary?`, `seconds?` |
+| `thinking` | `text?` |
+| `tool.diff` | `tool_id`, `files` |
+| `tool.end` | `tool_id`, `name`, `ok`, `ms`, `error?`, `error_cut?` |
+| `tool.shot` | `tool_id`, `mime`, `data_base64` |
+| `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `bot_ask?` |
+| `turn.end` | `outcome`, `error?` |
+| `turn.start` | none |
+<!-- ops:end -->
