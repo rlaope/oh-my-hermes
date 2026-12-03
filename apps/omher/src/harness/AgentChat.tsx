@@ -34,16 +34,18 @@ function useNodeSession(bot: string, target: NodeSessionTarget, running: boolean
   const [res, setRes] = useState<NodeSessionResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const key = JSON.stringify(target);
-  // the session on screen: a re-read of the same one (its running flag flipped) keeps it shown; another blanks
-  const shown = useRef(`${bot}\n${key}`);
+  // the session on screen: a re-read of the same one (its running flag flipped) keeps it shown; another blanks in
+  // the same render (state adjusted while rendering), so no commit ever shows one session's rows for another
+  const scope = `${bot}\n${key}`;
+  const [shown, setShown] = useState(scope);
+  if (shown !== scope) {
+    setShown(scope);
+    setRes(null);
+    setError(null);
+  }
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    if (shown.current !== `${bot}\n${key}`) {
-      shown.current = `${bot}\n${key}`;
-      setRes(null);
-      setError(null);
-    }
     const load = () =>
       read(bot, target).then(
         (r) => {
@@ -92,8 +94,13 @@ export function AgentChat({
   read?: typeof nodeSession;
 }) {
   const [trail, setTrail] = useState<Crumb[]>([{ label: title, target, facts }]);
-  const rootKey = JSON.stringify(target);
-  useEffect(() => setTrail([{ label: title, target, facts }]), [rootKey, title]); // eslint-disable-line react-hooks/exhaustive-deps
+  // another node or subagent opened here: its own trail from the very first render (not after a commit of the old one)
+  const root = `${JSON.stringify(target)}\n${title}`;
+  const [trailFor, setTrailFor] = useState(root);
+  if (trailFor !== root) {
+    setTrailFor(root);
+    setTrail([{ label: title, target, facts }]);
+  }
   const cur = trail[trail.length - 1];
   const { res, error } = useNodeSession(bot, cur.target, trail.length === 1 && running, read);
   const s = res?.session ?? null;

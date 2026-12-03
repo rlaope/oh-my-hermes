@@ -295,3 +295,25 @@ test("a node's chat drops its error once the same session reads fine again", asy
   await expect(box.getByText("Reply from A", { exact: true })).toBeVisible();
   await expect(box.getByTestId("agent-chat-error"), "the old error stayed beside the fresh session").toHaveCount(0);
 });
+
+test("a node's chat never draws the previous node's transcript under the new node's name", async ({ page }) => {
+  const { q, box } = await agentChatByHand(page);
+  await expect.poll(() => q("qaAgent.pending.length")).toBe(1);
+  await q('qaAgent.pending[0].resolve(qaAgent.session("A"))');
+  await expect(box.getByText("Reply from A", { exact: true })).toBeVisible();
+  await q('qaAgent.mount("B")');
+  await expect.poll(() => q('qaAgent.pending.filter((p) => p.target.ref === "B").length')).toBe(1);
+  const atB = await q('qaAgent.atRead.find((r) => r.target === "B")');
+  expect(atB, "B's heading was committed with A's reply in the body").toEqual({ target: "B", crumb: "B", replyA: false });
+  await expect(box.getByTestId("agent-chat-crumb-current")).toHaveText("B");
+  await expect(box.getByText("Reply from A", { exact: true })).toHaveCount(0);
+  // back to A: B's late answer is dropped, A's own lands
+  await q('qaAgent.mount("A")');
+  await expect.poll(() => q('qaAgent.pending.filter((p) => p.target.ref === "A").length')).toBe(2);
+  const atA = await q('qaAgent.atRead.filter((r) => r.target === "A").at(-1)');
+  expect(atA, "A's heading was committed before its own read").toEqual({ target: "A", crumb: "A", replyA: false });
+  await q('qaAgent.pending.find((p) => p.target.ref === "B").resolve(qaAgent.session("B"))');
+  await q('qaAgent.pending.filter((p) => p.target.ref === "A").at(-1).resolve(qaAgent.session("A"))');
+  await expect(box.getByText("Reply from A", { exact: true })).toBeVisible();
+  await expect(box.getByText("Reply from B", { exact: true })).toHaveCount(0);
+});
