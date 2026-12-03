@@ -830,6 +830,7 @@ mod tests {
         ("appimage.rs", "open", Site::Gated),
         ("bridge.rs", "launch", Site::Gated),
         ("claude_usage.rs", "run_user", Site::Allowed("the status line relay: an omher process Claude Code starts, not the app, and it holds no state that ends")),
+        ("cli.rs", "open_url", Site::Allowed("`omher open`: a separate omher process a person or an agent runs from a shell, not the app; it hands one checked `omher://terminal/<id>` URL to the OS opener and holds no state that ends")),
         ("conv_move.rs", "run_ssh", Site::Gated),
         ("dsh_chat.rs", "command_with", Site::Gated),
         ("file_links.rs", "open_link", Site::Gated),
