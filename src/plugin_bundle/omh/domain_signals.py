@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 import re
 import unicodedata
 
@@ -556,8 +557,7 @@ def _contains_positive_cue_phrase(message: str, cue: str) -> bool:
     cue_tokens = _english_tokens(cue)
     if not cue_tokens:
         return True
-    for clause in _CLAUSE_SEPARATOR_PATTERN.split(_fold_for_match(message)):
-        tokens = _english_tokens(clause)
+    for tokens in _clause_tokens(message):
         for start in range(len(tokens) - len(cue_tokens) + 1):
             if tokens[start : start + len(cue_tokens)] != cue_tokens:
                 continue
@@ -570,11 +570,26 @@ def _english_tokens(value: str) -> tuple[str, ...]:
     return canonical_domain_tokens(_fold_for_match(value))
 
 
+@lru_cache(maxsize=64)
+def _clause_tokens(message: str) -> tuple[tuple[str, ...], ...]:
+    # One message is read against about 190 cues; its clauses are the same
+    # for every cue, so they are split and tokenized once per message.
+    # Clauses fold through the uncached body: each is read once here, and
+    # caching them would push the message and cue entries out.
+    fold = _fold_for_match.__wrapped__
+    return tuple(
+        canonical_domain_tokens(fold(clause)) for clause in _CLAUSE_SEPARATOR_PATTERN.split(_fold_for_match(message))
+    )
+
+
 def _locally_negated(tokens: tuple[str, ...], start: int) -> bool:
     return domain_tokens_are_locally_negated(tokens, start)
 
 
+@lru_cache(maxsize=1024)
 def _fold_for_match(value: str) -> str:
+    # Cached: every cue check folds the whole message again, and a long
+    # non-ASCII message (Korean, a relayed result) costs milliseconds per fold.
     if type(value) is str and value.isascii():
         return value.casefold()
     normalized = unicodedata.normalize("NFKC", value).casefold()
@@ -585,6 +600,7 @@ def _fold_for_match(value: str) -> str:
     return "".join([char for char in decomposed if not combining(char)])
 
 
+@lru_cache(maxsize=1024)
 def _compact(value: str) -> str:
     return "".join(character for character in value if character.isalnum())
 
