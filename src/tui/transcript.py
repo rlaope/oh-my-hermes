@@ -121,6 +121,7 @@ import time
 from typing import Any
 
 from ..plugin_bundle.omh.hud_text import compact_count, elapsed_text
+from .a2ui_surface import surface_rows
 from .dag_block import DagBlock, rows as dag_rows
 from .diff_view import DIFF_FILE, FILE_ARROW, DiffLine, diff_rows, parse_inline_diff
 from .escapes import strip_escapes
@@ -458,6 +459,9 @@ class ToolRow:
     script: str = ""
     # When a memory recall that found records completed (`_recall`), on the transcript's clock; else None.
     recalled_at: float | None = None
+    # `omh_ui` start arguments wait here until a successful tool.complete accepts them.
+    pending_surface: object = None
+    surface: object = None
 
     def diff_lines(self, hold: bool = False) -> tuple[DiffLine, ...]:
         """The diff colour-stripped and classified, its file names relative to `diff_root`.
@@ -1572,6 +1576,7 @@ def _answer_rows(text: str, level: str, width: int, theme: Theme, marked: bool =
 
 
 # The plumbing calls a run of which folds into one row: loading a skill (or a file in one), reading tool details.
+UI_TOOL = "omh_ui"  # its panel is drawn from its arguments (`ToolRow.surface`)
 PLUMBING_TOOLS = frozenset({"skill_view", "tool_describe"})
 SKILL_TOOL = "skill_view"
 FOLD_LABEL_SEPARATOR = " → "  # how Hermes labels a skill_view that read a file in a skill: `skill → references/x.md`
@@ -1594,7 +1599,7 @@ def _runs_with(tool: ToolRow, before: ToolRow) -> bool:
     call keeps its row and says why."""
     return (tool.name == before.name and not _folds(tool)
             and all(call.status in FOLDED_STATUSES and not call.answers and not call.inline_diff
-                    and call.recalled_at is None for call in (tool, before)))
+                    and call.recalled_at is None and call.surface is None for call in (tool, before)))
 
 
 def _units(tools: list[ToolRow], fold: bool = True) -> list[list[ToolRow]]:
@@ -1690,6 +1695,8 @@ def _tool_rows(
             if expanded and tool.summary and tool.summary not in tool.output[:1]:  # a failure's line is said once
                 summary_first, summary_rest = _output_leads(theme)
                 own.extend(wrap_prefixed((Span(tool.summary, theme.faint),), summary_first, summary_rest, inner))
+            if tool.surface is not None:  # a panel the tree check refuses draws nothing; its `✗` says why
+                own.extend(surface_rows(tool.surface, inner, theme) or ())
             lines = tool.diff_lines(hold=not group.done) if tool.inline_diff else ()
             if lines:  # a diff keeps its own bands
                 own.extend(diff_rows(lines, inner, theme, full=expanded, lead=_output_leads(theme)[0]))
@@ -2415,6 +2422,10 @@ class Transcript:
         row.started_at = self._clock()
         row.args_summary = self._display_args(_args_summary(payload))
         row.script = _heredoc_summary(payload)
+        if name == UI_TOOL:
+            args = payload.get("args")
+            row.args_summary, row.surface = "", None
+            row.pending_surface = args.get("components") if isinstance(args, dict) else None
 
     def _on_tool_complete(self, payload: dict[str, Any]) -> None:
         tool_id = as_text(payload.get("tool_id"))
@@ -2425,7 +2436,24 @@ class Transcript:
             row = ToolRow(tool_id=tool_id, name=name, args_summary=self._display_args(_args_summary(payload)),
                           script=_heredoc_summary(payload))
             group.tools.append(row)
-        row.status = tool_result_status(payload.get("result"))
+        result = payload.get("result")
+        row.status = tool_result_status(result)
+        if row.name == UI_TOOL:
+            # A valid input may still fail to run. Draw only a panel the handler accepted.
+            args = payload.get("args")
+            row.args_summary = ""
+            shown = isinstance(result, dict) and result.get("shown") is True
+            if not shown and isinstance(result, str):
+                try:
+                    parsed = json.loads(result)
+                    shown = isinstance(parsed, dict) and parsed.get("shown") is True
+                except ValueError:
+                    shown = False
+            if row.status == TOOL_OK and shown:
+                row.surface = args.get("components") if isinstance(args, dict) else row.pending_surface
+            else:
+                row.surface = None
+            row.pending_surface = None
         now = self._clock()
         waited = self.waited_within(row.started_at, now) if row.started_at is not None else 0.0
         row.duration_s = _duration(payload, row, now, waited)
