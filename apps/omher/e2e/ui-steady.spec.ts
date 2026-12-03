@@ -177,3 +177,66 @@ test("a run node's open chat keeps its rows when the node finishes (no Loadingâ€
   expect(await page.evaluate(() => (window as any).__spin), "the chat blanked to Loadingâ€¦").toEqual([]);
   await expect(chat.getByTestId("agent-chat-timeline")).toBeVisible();
 });
+
+/** Holds the replies of the given ops until the test releases them, one by one, in any order. */
+async function holdReplies(page: Page, ops: string[]) {
+  const held: { op: string; key: string; ready: boolean; release: () => void }[] = [];
+  await page.routeWebSocket(`ws://127.0.0.1:${process.env.OMHER_MOCK_PORT}/**`, (client) => {
+    const server = client.connectToServer();
+    const byId = new Map<string, (typeof held)[number]>();
+    client.onMessage((m) => {
+      const j = JSON.parse(String(m));
+      if (ops.includes(j.op)) {
+        const h = { op: j.op, key: j.node ?? j.bot, ready: false, release: () => undefined };
+        byId.set(j.id, h);
+        held.push(h);
+      }
+      server.send(m);
+    });
+    server.onMessage((m) => {
+      const j = JSON.parse(String(m));
+      const h = byId.get(j.id);
+      if (!h) return client.send(m);
+      byId.delete(j.id);
+      h.release = () => client.send(m);
+      h.ready = true;
+    });
+  });
+  return async (op: string, key: string, index = 0) => {
+    const find = () => held.filter((h) => h.op === op && h.key === key)[index];
+    await expect.poll(() => find()?.ready).toBe(true);
+    return find();
+  };
+}
+
+test("Items: a late reply for the bot no longer picked never replaces the picked bot's list", async ({ page }) => {
+  await page.addInitScript(() => localStorage.removeItem("omher.tasks"));
+  const reply = await holdReplies(page, ["kanban.list"]);
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.getByTestId("tasks-open").click();
+  await page.getByTestId("tasks-scope-items").click();
+  const chip = page.getByTestId("items-bot");
+  const pick = async (name: string) => {
+    await chip.click();
+    await page.getByTestId(`items-bot-${name}`).click();
+  };
+  const kami1 = await reply("kanban.list", "kami");
+  await pick("friren");
+  const friren1 = await reply("kanban.list", "friren");
+  // Kami's read lands while Friren is picked: dropped
+  kami1.release();
+  await page.waitForTimeout(300);
+  await expect(chip).toHaveText("Friren");
+  await expect(page.getByTestId("items-row-t_f278fe85"), "Kami's rows under Friren").toHaveCount(0);
+  // back on Kami, its new read lands, then Friren's old (empty) one: Kami's board stays
+  await pick("kami");
+  const kami2 = await reply("kanban.list", "kami", 1);
+  kami2.release();
+  await expect(page.getByTestId("items-row-t_f278fe85")).toBeVisible();
+  friren1.release();
+  await page.waitForTimeout(300);
+  await expect(chip).toHaveText("Kami");
+  await expect(page.getByTestId("items-none"), "Friren's empty list under Kami").toHaveCount(0);
+  await expect(page.getByTestId("items-row-t_f278fe85")).toBeVisible();
+});
