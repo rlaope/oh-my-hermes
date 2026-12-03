@@ -786,6 +786,8 @@ let linearMcp;
 // holds that bot's next apps.list answer until mock.appsRelease {bot}, so a test decides when a reload lands.
 let appState, appsNext, appsDelay, appsHold;
 let pluginsListMode; // mock.pluginsList: { ms, code, line }
+let catalogFail; // mock.catalogFail: how many plugins.catalog reads fail next (unavailable)
+let mediaFail; // mock.mediaFail: how many media.read reads fail next (unavailable)
 const APPS_RUN_MS = 300;
 const APP_CATALOG = [
   { name: "asana", description: "Asana tasks, projects and goals.", auth: "oauth", asks: ["ASANA_CLIENT_ID", "ASANA_CLIENT_SECRET"], terminal: true, device: false },
@@ -1197,6 +1199,8 @@ function reset() {
   appsNext = {};
   appsDelay = {};
   pluginsListMode = { ms: 0, code: "", line: "" };
+  catalogFail = 0;
+  mediaFail = 0;
   appsHold = new Map(); // bot -> { arrived, release }: its next apps.list waits for mock.appsRelease
   computerState = COMPUTER_READY();
   computerBots = new Map(); // bot -> "on" | "off" | "unknown" (absent: off)
@@ -2268,6 +2272,10 @@ const OPS = {
   "media.read": (p) => {
     const b = needBot(p);
     const path = needStr(p, "path");
+    if (mediaFail > 0) {
+      mediaFail -= 1;
+      throw new OpError("unavailable", "the bridge could not read the file just now");
+    }
     // the bot's main chat and its threads (as the bridge's media_named reads them)
     const said = (rows) => (rows ?? []).some((m) => m.role === "assistant" && mediaLines(m.text).includes(path));
     const named = said(history[b.name]) || [...folders.entries()].some(([id, f]) => f.thread && f.bot === b.name && said(threadHistory.get(id)));
@@ -2397,6 +2405,10 @@ const OPS = {
   },
   "plugins.catalog": (p) => {
     needBot(p);
+    if (catalogFail > 0) {
+      catalogFail -= 1;
+      throw new OpError("unavailable", "the catalog cache could not be read");
+    }
     const q = typeof p.query === "string" ? p.query.trim().toLowerCase() : "";
     const category = p.category || "";
     if ((p.query !== undefined && typeof p.query !== "string") || (category && !CATALOG_CATEGORIES.includes(category)))
@@ -2920,6 +2932,14 @@ const OPS = {
     hold?.release();
     return { arrived: !!hold?.arrived };
   },
+  "mock.mediaFail": (p) => {
+    mediaFail = Number(p.n) || 0;
+    return {};
+  },
+  "mock.catalogFail": (p) => {
+    catalogFail = Number(p.n) || 0;
+    return {};
+  },
   "mock.pluginsList": (p) => {
     pluginsListMode = { ms: Number(p.ms) || 0, code: typeof p.code === "string" ? p.code : "", line: typeof p.line === "string" ? p.line : "" };
     return {};
@@ -3352,6 +3372,7 @@ function startTurn(bot, text, folder) {
   if (text.startsWith("/diff")) return scriptDiff(bot);
   if (text.startsWith("/failmany")) return scriptFailMany(bot);
   if (text.startsWith("/fail")) return scriptFail(bot);
+  if (text.startsWith("/steps")) return scriptSteps(bot);
   if (peerAsk(text)) return scriptPeer(bot, text);
   scriptNormal(bot, text);
 }
@@ -3503,12 +3524,20 @@ const SHOT_ORANGE =
 // BROWSER_CDP_METHOD.
 const LABEL_MAX = 60;
 const CDP_METHOD = /^[A-Z][A-Za-z]{0,39}\.[a-z][A-Za-z]{0,59}$/;
+function commentLabel(code) {
+  const first = (String(code ?? "").trimStart().split(/\r?\n/)[0] ?? "").trim();
+  if (!first.startsWith("#") || first.startsWith("#!")) return "";
+  const text = first.replace(/^#+/, "").split(/\s+/).join(" ").replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").trim();
+  return text.length <= LABEL_MAX ? text : `${text.slice(0, LABEL_MAX - 1).trimEnd()}…`;
+}
 function bridgeStep(name, args) {
-  if (name === "browser_exec") {
-    const first = (String(args.code ?? "").trimStart().split(/\r?\n/)[0] ?? "").trim();
-    if (!first.startsWith("#") || first.startsWith("#!")) return { detail: "" };
-    const text = first.replace(/^#+/, "").split(/\s+/).join(" ").replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁦-⁩]/g, "").trim();
-    return { detail: text.length <= LABEL_MAX ? text : `${text.slice(0, LABEL_MAX - 1).trimEnd()}…` };
+  if (name === "browser_exec") return { detail: commentLabel(args.code) };
+  // a terminal call: the command on one line, clipped to 160 (omher_bridge.tool_detail), and its `# comment` as the
+  // step's `label` (the same rule as a browser_exec label) when it starts with one
+  if (name === "terminal") {
+    const line = String(args.command ?? "").split(/\s+/).join(" ").trim();
+    const label = commentLabel(args.command);
+    return { detail: line.length <= 160 ? line : `${line.slice(0, 159)}…`, ...(label ? { label } : {}) };
   }
   if (name === "browser_cdp") return { detail: typeof args.method === "string" && CDP_METHOD.test(args.method) ? args.method : "" };
   if (name === "browser_dialog" || name === "browser_vault") return { detail: "", action: args.action };
@@ -3576,6 +3605,53 @@ function scriptFail(bot) {
     [420, () => say(bot, "The build fails on a type error in src/calc.ts.")],
     [500, () => endTurn(bot, "done")],
   ]);
+}
+
+// `/steps`: a long working turn as Hermes sends it (P0-1/P0-2): terminal calls whose commands start with a `# comment`
+// (the bridge's `label`) and some without, a run of quick reads, a parallel batch whose ends arrive together (each end
+// carries Hermes' own duration, `ms`), a failed command the turn carries on after, and a skill. `/steps live` stops
+// before the end, with a command still running.
+function scriptSteps(bot) {
+  const live = /\blive\b/.test(turns[bot]?.text ?? "");
+  const calls = [
+    { id: "sp1", name: "skill_view", detail: "vg-code-reel", skill: "vg-code-reel", ms: 300 },
+    { id: "sp2", name: "terminal", args: { command: "# Checking the environment\nW=/Users/me/.hermes/environments/7f3a/workspace; cd $W && node -v" }, ms: 900 },
+    { id: "sp3", name: "terminal", args: { command: "ffmpeg -version | head -1" }, ms: 400 },
+    { id: "sp4", name: "terminal", args: { command: "ls ~/work/videos/grid/capture" }, ms: 300 },
+    { id: "sp5", name: "read_file", detail: "capture/director.mjs", ms: 200, batch: true },
+    { id: "sp6", name: "read_file", detail: "capture/scenes.json", ms: 300, batch: true },
+    { id: "sp7", name: "read_file", detail: "package.json", ms: 100, batch: true },
+    { id: "sp8", name: "terminal", args: { command: "# Making the new project folder\ncp ~/work/videos/grid/capture/*.mjs ./new/" }, ms: 500, ok: false, error: "cp: /Users/me/work/videos/grid/capture/*.mjs: No such file or directory\nexit 1" },
+    { id: "sp9", name: "terminal", args: { command: "cp ~/work/videos/grid/capture/director2.mjs ./new/" }, ms: 200 },
+    { id: "sp10", name: "vision_analyze", detail: "shot-01.png", ms: 1400 },
+    { id: "sp11", name: "terminal", args: { command: "# Trying the capture script\nnode capture/director2.mjs --dry" }, ms: 2000, running: live },
+  ];
+  const steps = [];
+  let at = 80;
+  let inBatch = false;
+  for (const c of calls) {
+    const step = c.args ? bridgeStep(c.name, c.args) : { detail: c.detail };
+    // a parallel batch: its calls start at the same moment and their ends arrive together 600 ms later, each carrying
+    // its own (shorter) duration
+    if (c.batch && !inBatch) inBatch = true;
+    if (!c.batch && inBatch) {
+      inBatch = false;
+      at += 650;
+    }
+    steps.push([at, () => { ev(bot, "tool.start", { tool_id: c.id, name: c.name, ...step }); if (c.skill) ev(bot, "skill", { name: c.skill }); }]);
+    if (c.running) break;
+    const end = () => ev(bot, "tool.end", { tool_id: c.id, name: c.name, ok: c.ok !== false, ms: c.ms, ...(c.error ? { error: c.error } : {}) });
+    if (c.batch) steps.push([at + 600, end]);
+    else {
+      steps.push([at + 50, end]);
+      at += 70;
+    }
+  }
+  if (!live) {
+    steps.push([at + 60, () => say(bot, "The dry run works; the capture script is ready.")]);
+    steps.push([at + 120, () => endTurn(bot, "done")]);
+  }
+  schedule(bot, steps);
 }
 
 // `/failmany`: 22 failed steps, each with its own error: the page keeps the text of the newest 20 only (ERRORS_KEPT)

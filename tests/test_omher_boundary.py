@@ -1251,7 +1251,8 @@ RULES = (
     "and never rule 57's error text (a send that may not have been delivered is still a failed step, since Hermes counts"
     " any result with an error as one, while its card reads that it may not have been delivered);",
     "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
-    "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
+    "The page draws colour codes as styled text, never as HTML, shows one line of the text (its first line that reads"
+    " as an error, without colour codes) under that step and the rest only when the person opens that step,"
     " and keeps it in memory with the step, on the newest 20 failed steps of a chat only (an older one says its text is"
     " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
@@ -2202,6 +2203,17 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("conn.folders.get(fid)", target)
         self.assertIn("raise BridgeError('not_found'", target)
         self.assertIn('"chat.steer"', self.source.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
+
+    def test_leftover_steer_reads_only_the_attached_chats_own_receipt(self) -> None:
+        fns = {f.name: ast.unparse(f) for f in ast.walk(self.tree) if isinstance(f, ast.AsyncFunctionDef)}
+        body = fns["_leftover_steer"]
+        self.assertIn("sid = chat.runtime_id if chat else conn.main_id", body)
+        self.assertIn("aid = payload.get('admission_id')", body)
+        self.assertIn("'prompt.receipt', session_id=sid, admission_id=aid, include_result=True", body)
+        self.assertNotIn("_submit(", body)
+        self.assertNotIn("prompt.submit", body)
+        event = fns["_main_event"]
+        self.assertLess(event.index("await self._leftover_steer"), event.index("raw = p.get('text')"))
 
     def test_watch_attach_never_makes_a_bot_chat_and_reads_only_history(self) -> None:
         """Rule 3: a bot an automation delivers to is attached with existing_only only; its answer is tagged from

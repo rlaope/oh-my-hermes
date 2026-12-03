@@ -1124,6 +1124,8 @@ export type BridgeEvent =
       dag?: { run: string; node: string }[];
       /** computer_use only: Hermes' action (click, capture, type…); `detail` is then the app, never what is typed. */
       action?: string;
+      /** terminal only: the `# comment` the command starts with (masked, one line, at most 60 characters). */
+      label?: string;
       /** message_agent only (rule 59): whom the bot messages and what it says. */
       bot_ask?: BotAsk;
     })
@@ -1214,6 +1216,7 @@ export type BridgeEvent =
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). */
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved" })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
+  | (EventBase & { event: "steer.leftover"; text?: string; unknown?: boolean })
   | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })

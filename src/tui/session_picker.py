@@ -713,7 +713,7 @@ class SessionPicker:
         """The all-profile table. Under All local profiles each bot is a block: a blank row before every block but the
         first, the bot's name in its own colour (`profile_style`, the bot board's face colour) with its session
         count, then its sessions, newest first. One bot's scope (Tab) is the plain list under the column header. A
-        turn running in another session says `running` in the Last active column, in the running blue."""
+        turn running in another session says `running` in the Last active column, in running blue when unselected."""
         shown = self.visible()
         self.index = min(self.index, max(len(shown) - 1, 0))
         scope = self.scoped_profile
@@ -731,14 +731,14 @@ class SessionPicker:
             columns.append(("Last active" if width >= 48 else "Active", 11 if width >= 48 else 8))
         title_width = width - inset - sum(size + 2 for _, size in columns)
 
-        def cells(label: str, facts: list[tuple[str, Style]], style: Style) -> Line:
+        def cells(label: str, facts: list[tuple[str, Style]], style: Style, highlighted: bool = False) -> Line:
             value = truncate(label, max(title_width, 1))
             parts = [Span(value, style)]
             for (fact, fact_style), (_, size) in zip(facts, columns):
                 value = truncate(fact, size)
                 padding = max(title_width - cell_width(parts[0].text), 0) if len(parts) == 1 else 0
-                parts.append(Span(" " * (padding + 2), theme.muted))
-                parts.append(Span(value + " " * (size - cell_width(value)), fact_style))
+                parts.append(Span(" " * (padding + 2), style if highlighted else theme.muted))
+                parts.append(Span(value + " " * (size - cell_width(value)), style if highlighted else fact_style))
             return tuple(parts)
 
         # the list: a session row, or a bot's heading (its name), or the blank row between two bots
@@ -777,7 +777,7 @@ class SessionPicker:
                 active = (age_text(row.activity_at or row.started_at, now) or "—", theme.muted)
             facts = {"Source": (row.source or "—", theme.muted)}
             return (pointer(on, theme), Span(f"{mark} ", style),
-                    *cells(row.label, [facts.get(name, active) for name, _ in columns], style))
+                    *cells(row.label, [facts.get(name, active) for name, _ in columns], style, on))
 
         headers = max_rows >= 5
         extra_status = bool(status and max_rows >= 6)

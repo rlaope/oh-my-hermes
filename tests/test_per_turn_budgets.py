@@ -872,6 +872,17 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
             target["description"] = target["description"].replace(sentence, "", 1)
             return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
 
+        # The early wake of a parked node (+39, its own PLUGIN_TOOL_SCHEMA_CHAR_LIMIT entry) is stripped first: one
+        # clause on the `node` parameter, no description sentence.
+        def without_wake(target: dict) -> int:
+            before = len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+            node = target["parameters"]["properties"]["node"]
+            clause = " ready: a parked node whose wait ended."
+            self.assertEqual(node["description"].count(clause), 1)
+            node["description"] = node["description"].replace(clause, "", 1)
+            return before - len(json.dumps(target, sort_keys=True, ensure_ascii=False))
+
+        self.assertEqual(without_wake(legacy), 39)
         self.assertEqual(without_contract(legacy), 134)
         self.assertEqual(without_fast(legacy), 215)
         self.assertEqual(without_settles(legacy), 379)
@@ -902,6 +913,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         # category values, so category growth cannot spend the parked cap.
         live = copy.deepcopy(schema)
         del live["parameters"]["properties"]["nodes"]["items"]["properties"]["category"]["enum"][-len(recipe):]
+        self.assertEqual(without_wake(live), 39)
         self.assertEqual(without_contract(live), 134)
         self.assertEqual(without_fast(live), 215)
         self.assertEqual(without_settles(live), 379)
@@ -920,7 +932,7 @@ class PluginToolSchemaProducerTests(unittest.TestCase):
         delta = len(json.dumps(live, sort_keys=True, ensure_ascii=False)) - len(encoded)
         self.assertEqual(
             per_turn_context.plugin_tool_schema_chars_by_tool()["omh_dag"] - len(encoded) - delta,
-            75 + 85 + 70 + 62 + 3 + 37 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134,
+            75 + 85 + 70 + 62 + 3 + 37 + 226 + 95 + 8 + 45 + 122 + 224 + 188 + 130 + 215 + 379 + 134 + 39,
         )
         self.assertGreater(delta, 0)
         self.assertLessEqual(delta, 429)  # Measured feature cap, not general headroom.

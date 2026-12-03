@@ -139,17 +139,22 @@ test("sidebar: turn.start rings the face, the live step slides into the preview,
   await emit(ev("friren", "tool.start", { tool_id: "f1", name: "read_file", detail: "gateway.log" }));
   await expect(sub.getByTestId("tick-text")).toHaveText("Reading gateway.log");
   await expect(sub.locator(".ui-tick-t.in")).toHaveCSS("animation-name", "ui-tick-in");
-  await emit(ev("friren", "tool.end", { tool_id: "f1", name: "read_file", ok: true }));
-  await emit(ev("friren", "tool.start", { tool_id: "f2", name: "terminal", detail: "pnpm test" }));
-  await expect(sub.getByTestId("tick-text")).toHaveText("Running pnpm test");
-  // the command in a mono code span, as the activity line shows it
+  // the path in a mono code span, as the activity line shows it
   const code = sub.getByTestId("tick-text").locator("code");
-  await expect(code).toHaveText("pnpm test");
+  await expect(code).toHaveText("gateway.log");
   const [fam, mono] = await Promise.all([
     code.evaluate((e) => getComputedStyle(e).fontFamily),
     page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--mono").trim()),
   ]);
   expect(fam.replace(/\s/g, "")).toBe(mono.replace(/\s/g, ""));
+  await emit(ev("friren", "tool.end", { tool_id: "f1", name: "read_file", ok: true }));
+  // a terminal step reads as the work, never its shell line; with a `# comment` label, as that label
+  await emit(ev("friren", "tool.start", { tool_id: "f2", name: "terminal", detail: "pnpm test" }));
+  await expect(sub.getByTestId("tick-text")).toHaveText("Running a command");
+  await expect(sub.getByTestId("tick-text").locator("code")).toHaveCount(0);
+  await emit(ev("friren", "tool.end", { tool_id: "f2", name: "terminal", ok: true }));
+  await emit(ev("friren", "tool.start", { tool_id: "f3", name: "terminal", detail: "# Running the tests pnpm test", label: "Running the tests" }));
+  await expect(sub.getByTestId("tick-text")).toHaveText("Running the tests");
 
   await emit(ev("friren", "turn.end", { outcome: "done" }));
   await expect(ring).toHaveCount(0);
@@ -286,26 +291,28 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   const last = await tl.locator(":scope > .row").last().getAttribute("data-kind");
   expect(last).toBe("typing");
 
-  // the first tool.start brings the activity line; the dots stay where they are with the ringed face, and the line
-  // comes under them in the text column, until the answer starts (owner 2026-11-19: the lines come under the dots)
+  // the first tool.start brings the activity line: it takes the dots' place (the dots go, so the two never say the
+  // same thing at once) and the one ringed face, in the same spot, the line in the bubble's text column
   await emit(ev("kami", "tool.start", { tool_id: "k1", name: "terminal", detail: "pnpm test" }));
   const line = tl.locator("[data-testid=activity][data-state=live]");
-  await expect(line.getByTestId("activity-text")).toContainText("pnpm test");
-  await expect(tl.getByTestId("typing")).toBeVisible();
-  await expect(tl.getByTestId("typing-ring")).toHaveCount(1);
-  await expect(tl.getByTestId("face-ring")).toHaveCount(0);
-  const under = async () => {
-    const [lb, tb] = await Promise.all([line.boundingBox(), tl.getByTestId("typing-bubble").boundingBox()]);
-    expect(lb!.y).toBeGreaterThanOrEqual(tb!.y + tb!.height - 1);
-    expect(Math.abs(tb!.x - lb!.x)).toBeLessThan(4); // the bubble's text column
+  await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
+  await expect(tl.getByTestId("typing")).toHaveCount(0);
+  await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
+  const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");
+  await expect(ring).toHaveCount(1);
+  const inPlace = async () => {
+    const [nf, lb] = await Promise.all([tl.locator(".row-activity.live-line .msg-face").boundingBox(), line.boundingBox()]);
+    expect(Math.abs(nf!.x - fb!.x)).toBeLessThan(1);
+    expect(Math.abs(nf!.y - fb!.y)).toBeLessThan(1);
+    expect(Math.abs(bb!.x - lb!.x)).toBeLessThan(4); // the bubble's text column
     expect(await tl.locator(":scope > .row").last().getAttribute("data-kind")).toBe("activity");
   };
-  await under();
-  // and stays under it through the tool's end and the next one
+  await inPlace();
+  // and keeps it through the tool's end and the next one
   await emit(ev("kami", "tool.end", { tool_id: "k1", name: "terminal", ok: true }), ev("kami", "thinking"));
   await expect(line).toHaveCount(1);
-  await expect(tl.getByTestId("typing")).toBeVisible();
-  await under();
+  await expect(tl.getByTestId("typing")).toHaveCount(0);
+  await inPlace();
 
   await emit(ev("kami", "delta", { text: "Found it: the" }));
   // a line still being typed does not show; a whole one does
@@ -411,16 +418,16 @@ for (const theme of ["dark", "light"] as const) {
     await page.clock.runFor(12_000);
     await mock("mock.ask", { bot: "default", kind: "approval" });
     await expect(page.getByTestId("bot-default").getByTestId("needs")).toBeVisible();
-    await expect(page.getByTestId("bot-kami").getByTestId("tick-text")).toHaveText("Running pnpm test");
+    await expect(page.getByTestId("bot-kami").getByTestId("tick-text")).toHaveText("Running a command");
     await expect(page.getByTestId("bot-friren").getByTestId("tick-text")).toHaveText("Reading gateway.log");
     // busy rows count their time, the row waiting on you says so
     await expect(page.getByTestId("bot-kami").getByTestId("bot-time")).toHaveText(/^1[23]s$/);
     await expect(page.getByTestId("bot-friren").getByTestId("bot-time")).toHaveText("1m");
     await expect(page.getByTestId("bot-default").getByTestId("bot-time")).toHaveText("waiting");
-    // the typing dots keep the ringed face; the activity line sits under them
+    // the activity line stands in for the typing dots and carries the ringed face
     await expect(page.locator("[data-testid=activity][data-state=live]")).toBeVisible();
-    await expect(page.getByTestId("typing")).toBeVisible();
-    await expect(page.getByTestId("typing-ring")).toHaveCount(1);
+    await expect(page.getByTestId("typing")).toHaveCount(0);
+    await expect(page.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
     await page.mouse.move(700, 400);
     await page.waitForTimeout(400);
     // hold every animation at a mid frame (ring part-way round, dots mid-hop) instead of turning them off

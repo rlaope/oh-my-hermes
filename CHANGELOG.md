@@ -4,6 +4,28 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
+  sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,
+  not a committed artifact) showed four places where a run lost wall time with no child working. A parked node went
+  out again only when a later turn happened to call `ready` after its `wake_at` (half of 35 resumed parks more than 18
+  minutes late): settling a node parked now says how to arm the wait with a Hermes background process that notifies,
+  and `omh_dag action=ready run=<run> node=<id> handle=<handle>` hands the node out when that notice comes, before
+  the deadline. A notice that comes late (the node already went out, or is parked on another wait by now) wakes
+  nothing and the call goes on as a plain `ready`. Children slept or polled through waits they could not shorten (a
+  CI run, a long background job), because nothing told them a wait can be handed back: every task now says to write
+  a `PARKED:` line into the handoff and stop when a wait would run past about ten minutes (handing a background
+  process of its own to the parent first, since Hermes ends a child's processes with the child), and the attempt
+  that resumes is pointed at that handoff. A one-shot session's tasks do not say it: no later turn would resume
+  the park. Since every park now leaves a handoff, `accepted` is refused as
+  `handoff_parked` while the file still has that line (a file on this host; one inside a Docker or SSH terminal is
+  not read for it). Hermes answers a `delegate_task` call once, when its slowest task ends, so the nodes of one
+  category now go in calls of their own wherever they release different work, as far as the session's free slots
+  allow (a slot taken this way is one another run of the same session does not find free); with
+  `delegation.independent_completions` on, or in a one-shot session, the calls are as before. And every node of a
+  run with criteria reads them in its task (an exported coding unit too), not the verify node alone: half of the
+  verify nodes had failed their first attempt. OMH still starts no timer and no process. On a messenger, a layer
+  whose nodes release different work is now more than one post.
+  (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/skills/dag_ulw_skill.py`)
 - **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
   Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
   of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it
@@ -121,6 +143,73 @@ All notable changes will be documented here.
   Codex row reads the title the CLI wrote in its own files each time its turn settles. A name the person gave stays
   first. (`apps/omher/src/sessions/titles.ts`, `apps/omher/src/sessions/sessions.ts`,
   `apps/omher/e2e/term-auto-title.spec.ts`)
+- **omher: the activity log says what the bot did, and a turn with failed steps no longer folds as done.** Runs of one
+  tool fold into one row ("Checking the environment — 3 commands", "Read 3 files") with the raw commands one click or
+  "Show N raw commands" away; a terminal command's leading `# comment` is its title, sent by the bridge as `label` with
+  the browser label's masking, and the live header and sidebar row use it ("Running a command · #3" without one). The
+  finished line reads "2 of 3 steps failed" with an amber "!", a failed row shows its reason's first line and a soft
+  "carried on" / "ended without recovering" note instead of the error chip, the skill chip is a quiet outlined tag kept
+  after the turn, one verb table serves both lines, and step times use Hermes' own duration so a parallel batch keeps
+  its own times. (`apps/omher/src/chat/activity/Activity.slot.tsx`, `apps/omher/src/chat/activity/groups.ts`,
+  `apps/omher/src/chat/activity/verbs.ts`, `apps/omher/src/chat/activity/activity.css`, `apps/omher/src/state/store.ts`,
+  `apps/omher/bridge/omher_bridge.py`, `apps/omher/e2e/activity-groups.spec.ts`)
+
+- **TUI: the model can show a read-only panel.** A new `omh_ui` tool takes an A2UI Basic Catalog v1.0 tree
+  (`Card`, `Column`, `Row`, `List`, `Divider`, `Text`) and the OMH terminal draws it under the call row, so a
+  comparison or a status board reads as a laid-out panel instead of a Markdown table. Display only: no buttons,
+  inputs or actions, and asking the person stays with `clarify`. The handler refuses an unknown component, a missing
+  child, a cycle, or a tree over 64 records or 8 levels and names why; other Hermes clients show the call only, and
+  rendering requires `display.tool_progress` enabled (not `"off"`), since Hermes suppresses plugin tool lifecycle
+  events when progress is off. Text has its control characters dropped before link targets are, so a control
+  between `]` and `(` cannot revive a link and show its target, and a refusal that arrives as JSON text marks the
+  call `✗` like one that arrives decoded. Reported and first fixed by @DanRioDev in #3350.
+  (`src/plugin_bundle/omh/tools/ui_tool.py`, `src/tui/a2ui_surface.py`, `src/tui/transcript.py`)
+
+- **TUI: open `/dag` evidence refreshes on its own.** While a node's evidence view stays open on a valid node of
+  this session (runs picker closed), it rereads the local run record and handoff once a second, so a new attempt,
+  criterion verdicts and handoff text appear without a HUD update or pressing `r`; the scroll position stays, `r`
+  still rereads at once, and nothing is sent to the gateway. Closing the view, leaving the session or the node
+  leaving the graph stops the timer. Reported and first fixed by @DanRioDev in #3351.
+  (`src/tui/dag_pager.py`, `src/tui/app.py`)
+
+- **TUI: the selected `/sessions` row is highlighted across every column.** The Source and Last active cells and
+  the gaps between columns now take the selection highlight with the title, instead of keeping their muted or
+  running-blue colours on the selected row; unselected rows are unchanged. Reported and first fixed by @DanRioDev
+  in #3347. (`src/tui/session_picker.py`)
+- **omher: chat polish: the jump pill no longer covers log lines, a waiting message shows a clock, one live sign.**
+  The "Jump to bottom · N new" pill sits on a band of the page colour, so it never covers a log row or a failed step.
+  A held or queued message shows one small grey clock (reason in its tooltip) instead of a "Waiting · …" line; the
+  line behind a lost turn stays, since it asks for Discard. Once the live activity line has something to say, the
+  typing dots go and the line keeps the bot's ringed face in the same spot. In other languages an approval card shows
+  Hermes' reason under the generic title. A reply quote leaves out messages more than 30 minutes before the latest one.
+  A file the bot sent that failed to load has Retry, a sound file the person sent plays in their bubble, and a failed
+  plugin catalog read shows an error with Retry instead of an empty catalog. (`apps/omher/src/chat/parts/Bubble.tsx`,
+  `apps/omher/src/chat/parts/TimelineJump.tsx`, `apps/omher/src/chat/parts/Typing.tsx`,
+  `apps/omher/src/chat/cards/Cards.slot.tsx`, `apps/omher/src/chat/parts/answers.ts`,
+  `apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/pages/Plugins.tsx`)
+
+- **omher: messages sent during the last answer no longer disappear as unread steers.** A classic CLI session
+  returns a steer it could not consume in its completed admission receipt, rather than running a follow-up itself.
+  The bridge now reads that attached chat's receipt before publishing the answer and turn end, and the main chat,
+  threads and folder chats restore only the confirmed unread suffix to their normal held FIFO. A receipt that cannot
+  be checked or matched, a failed turn or a lost connection leaves an explicit uncertain delivery with Send again,
+  never an automatic duplicate; failed plain-text sends have the same retry. Held, failed, uncertain and unsettled
+  steer text survives reload in that chat's draft. Default immediate steering and the quiet held fallback remain;
+  no waiting mode, arrow controls or composer explanation is added. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/state/store.ts`, `e2e/leftover-steer.spec.ts`, `docs/OMHER-BOUNDARY.md` rule 3)
+
+- **A long message no longer stalls the gateway for up to a second while OMH picks its route hint.** The
+  `pre_llm_call` hook holds the GIL, so a slow hint stops every chat on the gateway. Two readers redid per-message
+  work once per rule or cue: `_rule_suppressed_by_context` re-ran its message-level checks (office material, long
+  document, media extraction) for each of about 130 rules, and `domain_signals` folded and split the whole message
+  again for each of about 190 cues. Both are now read once per message and shared; no phrase or decision changed.
+  Measured on 2,070 messages (the routing corpus, one profile's real user messages, five long synthetic ones), base
+  `a5ee635a7` against this change, two alternating runs: every route-hint payload, per-rule suppression and domain
+  signal identical; p90 17.1 to 11.0 ms, p99 81.7 to 29.3 ms; the real relayed messages over 15,000 characters went
+  from 1,025 / 951 / 665 / 640 / 632 ms to 678 / 564 / 190 / 174 / 167 ms. Still slow and not changed here: an
+  unfenced 40,000-character log takes about 2.8 s in `dag_ulw_cues._trails_off`, which re-reads the message from each
+  clause break. (`src/plugin_bundle/omh/awareness.py`, `src/plugin_bundle/omh/domain_signals.py`,
+  `tests/test_route_hint_long_message.py`)
 
 - **omher: Plans says where each plan came from, quiet helpers are not failures, port chips drop agent ports.** The
   Plans list opens on "This chat" and "All" shows every plan with an origin chip (main chat, thread title,
