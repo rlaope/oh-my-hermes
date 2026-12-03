@@ -52,6 +52,8 @@
   /* 4.5:1 or more on --side and --bg: it carries 11px text (row times, date dividers) */
   --quiet: #8a828d;
   --ok: #7fd6a4;
+  /* --ok as small text (the sidebar's and NowLine's "✓ 4m 12s"): 4.5:1 or more on --side and --bg */
+  --ok-text: var(--ok);
   --danger: #f08a8a;
   --accent: #f07cc4;
   --link: #b9b0ff;
@@ -151,6 +153,7 @@
   --muted: #605864;
   --quiet: #756d7a;
   --ok: #1f8a52;
+  --ok-text: #17743f;
   --danger: #c0392b;
   --accent: #c4367f;
   --link: #5b4fd1;

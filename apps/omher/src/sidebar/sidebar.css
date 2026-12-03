@@ -280,7 +280,7 @@
 }
 /* a finished turn the person has not looked at: "✓ 4m 12s" in green, or a red "!" and "stopped" / "failed" */
 .bot-t.done.ok {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 .bot-t.done.bad {
   color: var(--danger);

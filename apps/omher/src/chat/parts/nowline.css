@@ -57,7 +57,7 @@
   font-weight: 700;
 }
 .now-ic.ok {
-  color: var(--ok);
+  color: var(--ok-text);
 }
 /* waiting on the person (an approval or a question): the activity line's static amber dot */
 .now-ic.waiting {

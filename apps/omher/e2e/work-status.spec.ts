@@ -328,3 +328,35 @@ test("NowLine during an open approval: the static waiting dot, never the working
   await expect(line.getByTestId("now-line-waiting")).toBeVisible();
   await expect(line.locator(".ui-ring, .ui-spin, [role=status]")).toHaveCount(0);
 });
+
+for (const theme of ["dark", "light"] as const) {
+  test(`the done mark's ✓ reads at 4.5:1 or more on the sidebar (${theme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: theme });
+    await open(page);
+    await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+    const row = page.getByTestId("bot-friren");
+    await emit(ev("friren", "turn.start"), ev("friren", "tool.start", { tool_id: "t1", name: "read_file", detail: "notes.md" }));
+    await page.clock.fastForward(5_000);
+    await emit(ev("friren", "turn.end", { outcome: "done" }));
+    const done = row.getByTestId("bot-done");
+    await expect(done).toBeVisible();
+    // WCAG contrast of the label's colour on the first opaque background behind it
+    const ratio = await done.evaluate((el) => {
+      const lum = (c: string) => {
+        const [r, g, b] = c.match(/[\d.]+/g)!.slice(0, 3).map((v) => {
+          const x = Number(v) / 255;
+          return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4;
+        });
+        return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      };
+      let bg = "rgb(255, 255, 255)";
+      for (let e: Element | null = el; e; e = e.parentElement) {
+        const c = getComputedStyle(e).backgroundColor;
+        if (c && c !== "transparent" && !/rgba\(.*,\s*0\)$/.test(c)) { bg = c; break; }
+      }
+      const [a, b] = [lum(getComputedStyle(el).color), lum(bg)];
+      return (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    });
+    expect(ratio).toBeGreaterThanOrEqual(4.5);
+  });
+}
