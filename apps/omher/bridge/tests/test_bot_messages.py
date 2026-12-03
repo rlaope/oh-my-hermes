@@ -879,5 +879,75 @@ class Live(unittest.TestCase):
                          {"p3": ob.BOT_RECEIPT_TRIES + 1, "p4": ob.BOT_RECEIPT_TRIES + 1})
 
 
+class QuietWake(unittest.TestCase):
+    """A turn a background completion opened that answered only Hermes' silence token (`[SILENT]`, stored by Hermes
+    for a notification turn that added nothing, delivered as "" in Bot Chat) said nothing new: its line reads already
+    reported, the token is never a message, and the live turn ends `quiet`. Decided by the row kind and the token,
+    never by the words of an answer."""
+
+    BUILD = shlex.join(["/opt/hermes/bin/npm", "run", "build"])
+
+    def rows(self, answer: str, kind: str = "process_complete") -> list[dict]:
+        return [{"role": "user", "content": "run the build", "timestamp": 1.0, "row_id": 1},
+                {"role": "assistant", "content": "The build passed.", "timestamp": 2.0, "row_id": 2},
+                {"role": "user", "content": wake_text(self.BUILD, "built"), "display_kind": kind, "timestamp": 3.0,
+                 "row_id": 3, "message_id": json.dumps(["completion", OTHER, 2.5], separators=(",", ":"))},
+                {"role": "assistant", "content": answer, "timestamp": 4.0, "row_id": 4}]
+
+    def test_a_silent_completion_turn_is_one_quiet_line_read_back(self):
+        for token in ("[SILENT]", " [SILENT] ", "NO_REPLY", "`[SILENT]`"):
+            got = ob.chat_messages(self.rows(token))
+            self.assertEqual([m.get("kind") or m["role"] for m in got], ["user", "assistant", "process_done"], token)
+            self.assertEqual(got[-1]["process_done"], {"state": "ok", "exit": 0, "quiet": True})
+
+    def test_a_completion_turn_with_something_to_say_stays(self):
+        for answer in ("The build failed on lint; fixing it now.", "[SILENT] is the token I would use, but the deploy broke."):
+            got = ob.chat_messages(self.rows(answer))
+            self.assertEqual(got[-1]["text"], answer)
+            self.assertNotIn("quiet", got[-2]["process_done"])
+
+    def test_a_persons_turn_is_never_folded(self):
+        rows = [{"role": "user", "content": "say nothing", "timestamp": 1.0, "row_id": 1},
+                {"role": "assistant", "content": "[SILENT]", "timestamp": 2.0, "row_id": 2}]
+        self.assertEqual([m["text"] for m in ob.chat_messages(rows)], ["say nothing", "[SILENT]"])
+
+    def test_only_the_last_answer_of_the_turn_decides(self):
+        rows = self.rows("Checking the log first.") + [
+            {"role": "tool", "content": "{}", "timestamp": 4.5, "row_id": 5},
+            {"role": "assistant", "content": "[SILENT]", "timestamp": 5.0, "row_id": 6}]
+        got = ob.chat_messages(rows)
+        self.assertTrue(got[-1]["process_done"].get("quiet"))
+        self.assertNotIn("[SILENT]", json.dumps(got))
+
+    def frames(self, answer, kind="process_complete"):
+        tmp, bridge, conn, sent = live_bridge()
+        self.addCleanup(tmp.cleanup)
+        start = {"display_kind": kind, "text": wake_text(self.BUILD, "built")} if kind else {"text": "hi"}
+        for typ, p, params in [("message.start", start, {"admission_id": "w1"}),
+                               ("message.complete", {"text": answer, "status": "complete"}, None)]:
+            asyncio.run(bridge._main_event(conn, typ, params or {}, p))
+        return sent, conn
+
+    def test_live_a_silent_completion_turn_ends_quiet_and_draws_no_message(self):
+        for answer in ("", "[SILENT]"):
+            sent, conn = self.frames(answer)
+            self.assertNotIn("message", [e for e, _ in sent], answer)
+            self.assertEqual(sent[-1], ("turn.end", {"outcome": "done", "quiet": True}))
+            self.assertFalse(conn.waking)
+
+    def test_live_an_answer_or_a_persons_turn_ends_as_before(self):
+        sent, _ = self.frames("The build failed; fixing it.")
+        self.assertIn(("message", {"id": sent[-2][1]["id"], "text": "The build failed; fixing it."}), sent)
+        self.assertEqual(sent[-1], ("turn.end", {"outcome": "done"}))
+        sent, _ = self.frames("", kind=None)
+        self.assertEqual(sent[-1], ("turn.end", {"outcome": "done"}))
+
+    def test_the_marker_test_is_exact(self):
+        for yes in ("[SILENT]", "silent", " NO REPLY ", "`NO_REPLY`"):
+            self.assertTrue(ob.silence_marker(yes), yes)
+        for no in ("", "   ", "Silent retry succeeded", "[SILENT] but the deploy broke", None):
+            self.assertFalse(ob.silence_marker(no), no)
+
+
 if __name__ == "__main__":
     unittest.main()

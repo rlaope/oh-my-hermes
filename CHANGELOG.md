@@ -374,6 +374,20 @@ All notable changes will be documented here.
   terminal, dark and light); the Windows and Linux webviews were not. (`apps/omher/src/theme/tokens.css`,
   `apps/omher/src/theme/hermes.css`, `apps/omher/src/sessions/term/themes.ts`, `apps/omher/THIRD_PARTY_NOTICES.md`)
 
+- **omher: a background completion the bot had already reported folds into one quiet line.** Hermes still opens a turn
+  for a `notify_on_complete` process after the bot read its exit with `process_manage` (a plain poll is read-only, and
+  the watcher queues the notice while the reading turn runs, so even an acknowledged poll does not stop it), and the
+  bot answered "already reported, nothing to do" with a bubble and a "Worked for" row each time. When that turn
+  answers only Hermes' silence token, the bridge ends it `quiet` and reads it back the same way: no bubble, no
+  `[SILENT]`, no empty activity row, the completion line reads "Background task ended · already reported" (its end
+  state on a click), and a run of them is one line with a count. A completion turn with something to say is
+  unchanged. The OMH plugin now tells such a turn, when every process its notice names was already read as exited in
+  that session, to answer exactly `[SILENT]` (`[OMH reported wait]`, replacing the failed-wait directive for an exit
+  already in hand), and the failed-wait stop sentence is never appended to a silence token. Decided by the row kind,
+  the host's own `process_manage` result and the token, never by the words of a reply.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/BotMessages.tsx`,
+  `src/plugin_bundle/omh/remote_wait_nudge.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews

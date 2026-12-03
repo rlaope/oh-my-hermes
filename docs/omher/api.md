@@ -226,7 +226,7 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `platforms.update` | none |
 | `plugin.added` | `name`, `title`, `tools`, `hooks`, `ts` |
 | `plugins.update` | none |
-| `process.done` | `id?`, `state`, `exit?`, `subagent?`, `count?`, `failed?` |
+| `process.done` | `id?`, `state`, `quiet?`, `exit?`, `subagent?`, `count?`, `failed?` |
 | `progress` | `id`, `text`, `already_streamed` |
 | `prompt.expired` | `request_id`, `reason` |
 | `rewound` | `text?` |
@@ -243,6 +243,6 @@ Every event also carries `bot` and, for a folder chat, `session`.
 | `tool.end` | `tool_id`, `name`, `ok`, `ms`, `error?`, `error_cut?` |
 | `tool.shot` | `tool_id`, `mime`, `data_base64` |
 | `tool.start` | `tool_id`, `name`, `detail`, `dag?`, `action?`, `label?`, `bot_ask?` |
-| `turn.end` | `outcome`, `error?` |
+| `turn.end` | `outcome`, `error?`, `quiet?` |
 | `turn.start` | none |
 <!-- ops:end -->
