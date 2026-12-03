@@ -270,6 +270,24 @@ class LeftoverSteer(BridgeCase):
             [ev] = [e for e in s.events if e["event"] == "steer.leftover"]
             self.assertEqual(ev["text"], LEFT)
 
+    async def test_a_stopped_turns_leftover_is_never_queued_for_an_automatic_send(self):
+        # Stop: whatever the receipt holds, the person decides; the app gets `unknown`, never the text to auto-send
+        async with Env(source="cli") as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            receipt_with(env, LEFT)
+            c = env.clients["kami"]
+            c.push("message.start", {}, execution_generation=5)
+            await s.until(lambda ev: any(e["event"] == "turn.start" for e in ev))
+            steer_answers(env, {"status": "queued", "text": LEFT, "execution_generation": 5, "authority_epoch": 1})
+            await s.req("chat.steer", bot="kami", text=LEFT)
+            c.push("message.complete", {"text": "", "status": "interrupted", "admission_id": "adm-9"})
+            await s.until(lambda ev: any(e["event"] == "turn.end" for e in ev))
+            [ev] = [e for e in s.events if e["event"] == "steer.leftover"]
+            self.assertEqual((ev.get("text"), ev.get("unknown")), (None, True))
+            self.assertEqual(c.find("prompt.receipt"), [])
+            self.assertEqual(c.find("prompt.submit"), [])
+
     async def test_a_turn_with_no_steer_reads_no_receipt(self):
         async with Env(source="cli") as env:
             s = await self.open(env)
