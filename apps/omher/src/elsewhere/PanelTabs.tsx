@@ -12,6 +12,12 @@ import { loadTrees } from "./trees";
 import { HandoverCard, handBots, type HandoverFrom } from "../handover/HandoverCard";
 import { SessionMenu, MENU_W_PX, menuHeight } from "../sessions/SessionsSection";
 import { NEEDS_ICON } from "../needs/NeedsTab";
+import { useSessions } from "../sessions/sessions";
+import { termActs } from "../sessions/termActivity";
+import { getTermShare } from "../sessions/termShare";
+import { parseDiff } from "./diffHunks";
+import { addComment, clearComments, commentsKey, commentsOf, diffBundle, diffStamp, removeComment, syncComments, useCommentsVersion } from "./diffComments";
+import { CommentBox, CommentNote, DiffNoteBar, DiffSendMenu, placedLine, termTargets, type TermTarget } from "./DiffNotes";
 import "./panel.css";
 
 export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
@@ -513,10 +519,45 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
     target ? act().panelDiff(bot.name, target) : Promise.resolve(null as WorktreeDiff | null),
   );
   const lines = useMemo(() => (diff.data?.patch ?? "").split("\n"), [diff.data]);
+  const rows = useMemo(() => parseDiff(diff.data?.patch ?? ""), [diff.data]);
   const fresh = useMemo(() => (diff.data?.files ?? []).filter((f) => f.untracked), [diff.data]);
+  // review comments (diffComments.ts, BOUNDARY.md rule 79): this bot's, on this worktree, on this very diff
+  useCommentsVersion();
+  const ckey = commentsKey(bot.name, target ?? "");
+  const stamp = diffStamp(diff.data);
+  useEffect(() => {
+    if (diff.data) syncComments(ckey, stamp);
+  }, [ckey, stamp, diff.data]);
+  const comments = diff.data ? commentsOf(ckey, stamp) : [];
+  const [boxAt, setBoxAt] = useState<number | null>(null);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [note, setNote] = useState<{ text: string; placed: boolean } | null>(null);
+  const sess = useSessions();
+  useEffect(() => {
+    setBoxAt(null);
+    setMenuOpen(false);
+    setNote(null);
+  }, [ckey, stamp]);
   if (!trees.data) return <Loading error={trees.error} />;
   if (!target) return <div className="pn-empty">{t("pn.noTrees", { bot: bot.display_name })}</div>;
   const d = diff.data;
+  const tree = trees.data.worktrees.find((w) => w.path === target);
+  const ref = d?.branch || tree?.branch || (tree?.head ? tree.head.slice(0, 7) : "");
+  // a bot on another computer lists folders there: no terminal of this computer is in them
+  const terms = bot.host ? [] : termTargets(sess.list, sess.agents, target, (id) => termActs.get(id).cwd);
+  const lineEl = (i: number) => document.querySelector<HTMLElement>(`[data-testid="panel-diff-patch"] [data-row="${i}"]`);
+  const toBot = async () => {
+    setMenuOpen(false);
+    await act().draftTo(bot.name, diffBundle(ref, comments));
+    clearComments(ckey);
+  };
+  const toTerm = async (x: TermTarget) => {
+    setMenuOpen(false);
+    const st = await getTermShare().place(x.id, diffBundle(ref, comments));
+    const line = placedLine(x.title, st);
+    setNote(line);
+    if (line.placed) clearComments(ckey);
+  };
   return (
     <div className="pn-body" data-testid="panel-diff">
       <div className="pn-pick">
@@ -554,8 +595,82 @@ export function DiffTab({ bot, path, onPick }: { bot: Bot; path: string | null; 
               ))}
             </div>
           )}
+          {comments.length > 0 && (
+            <DiffNoteBar
+              n={comments.length}
+              open={menuOpen}
+              onToggle={() => setMenuOpen((o) => !o)}
+              onClear={() => {
+                setMenuOpen(false);
+                setNote(null);
+                clearComments(ckey);
+              }}
+              menu={<DiffSendMenu botName={bot.display_name} terms={terms} onBot={() => void toBot()} onTerm={(x) => void toTerm(x)} onClose={() => setMenuOpen(false)} />}
+            />
+          )}
+          {note && (
+            <div className={`dc-said${note.placed ? "" : " bad"}`} role="status" data-testid="diff-comments-note">
+              {note.text}
+            </div>
+          )}
           <div className="pn-diff" data-testid="panel-diff-patch">
             {lines.map((l, i) => {
+              const row = rows[i];
+              if (row?.kind === "line") {
+                const cls = row.sign === "+" ? "a" : row.sign === "-" ? "d" : "";
+                const where = `${row.path}:${row.line}`;
+                const mine = comments.filter((c) => c.path === row.path && c.side === row.side && c.line === row.line);
+                const open = () => setBoxAt(i);
+                return (
+                  <div key={i} className="dc-row">
+                    <div
+                      className={`df-l ${cls} dc-l`}
+                      tabIndex={0}
+                      data-row={i}
+                      data-testid="diff-line"
+                      aria-label={row.side === "old" ? t("dc.lineAriaOld", { where }) : t("dc.lineAria", { where })}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget || e.metaKey || e.ctrlKey || e.altKey) return;
+                        if (e.key === "c") {
+                          e.preventDefault();
+                          open();
+                        } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                          const all = [...document.querySelectorAll<HTMLElement>('[data-testid="panel-diff-patch"] [data-testid="diff-line"]')];
+                          const at = all.indexOf(e.currentTarget);
+                          const next = all[at + (e.key === "ArrowDown" ? 1 : -1)];
+                          if (next) {
+                            e.preventDefault();
+                            next.focus();
+                          }
+                        }
+                      }}
+                    >
+                      <button type="button" className="dc-add" tabIndex={-1} onClick={open} aria-label={t("dc.add")} title={t("dc.addTip")} data-testid="diff-line-add">
+                        +
+                      </button>
+                      {l || " "}
+                    </div>
+                    {mine.map((c) => (
+                      <CommentNote key={c.id} c={c} onRemove={() => removeComment(ckey, c.id)} />
+                    ))}
+                    {boxAt === i && (
+                      <CommentBox
+                        where={where}
+                        onCancel={() => {
+                          setBoxAt(null);
+                          lineEl(i)?.focus();
+                        }}
+                        onSave={(body) => {
+                          addComment(ckey, stamp, { path: row.path, side: row.side, line: row.line, text: row.text, body });
+                          setBoxAt(null);
+                          setNote(null);
+                          lineEl(i)?.focus();
+                        }}
+                      />
+                    )}
+                  </div>
+                );
+              }
               const file = /^diff --git (?:"a\/.*"|a\/.+?) (?:"b\/(.*)"|b\/(.+))$/.exec(l);
               if (file) {
                 const name = file[1] ?? file[2];
