@@ -218,7 +218,7 @@ export interface Msg {
   /** A row that is no message of the person's or answer of the bot (BOUNDARY rule 59): a bot's `message_agent` call
    *  (`bot_ask`), its delivery's wake (`bot_reply`), a teammate's message to this bot (`bot_in`) or another background
    *  process that finished (`process_done`). Its `text` is empty; the field of the same name holds what it shows. */
-  kind?: "bot_ask" | "bot_reply" | "bot_in" | "process_done";
+  kind?: "bot_ask" | "bot_reply" | "bot_in" | "process_done" | "split_task";
   /** `status`: Hermes' word on the call (`failed`, `ambiguous`, `partial`, `queued`…) until `final`, then the
    *  delivery's outcome ("" when it came back in a shape the bridge does not read); `reason` Hermes' short code for a
    *  refusal, or once `final` for a delivery that got no answer; `wake` false when no completion can wake the sender. */
@@ -226,6 +226,9 @@ export interface Msg {
   bot_reply?: { delivery_id: string; status: string; target?: string; target_bot?: string };
   bot_in?: BotIncoming;
   process_done?: ProcessDone;
+  /** A thread's first row when the bot opened it from its main chat (`split_task`): the task it handed over and the
+   *  person's own words there (`asked`, when the bridge knew them). Never the person's message. */
+  split_task?: { task: string; asked?: string };
 }
 
 /** A bot's `message_agent` call (rule 59): whom it is to as the bot wrote it, the bot of this computer that is when it

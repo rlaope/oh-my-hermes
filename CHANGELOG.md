@@ -261,6 +261,18 @@ All notable changes will be documented here.
   while parking 482 / 502 ms to 76 / 77 ms; parking all 19 takes 1,529 / 1,539 ms to 1,589 / 1,599 ms (about 4%
   longer); memory after parking unchanged (10.6 MB buffers, 11 MB snapshots). (`apps/omher/src/sessions/term/engine.ts`)
 
+- **omher: a thread the bot opens starts with the bot's task card, not your bubble.** The task of an
+  `omher-thread` block now reaches its thread marked as the bot's (`[omher split]`, with your own main-chat words),
+  so it reads back, after a restart too, as a left-hand card: who handed it over and when, "You asked: …" (a click
+  shows that message in the main chat), the title and "Full task · N characters ›"; no "Read". The sidebar preview
+  names the bot and bot-opened rows carry its small face. `thread.split` now comes after the task was sent and a
+  message typed in the fresh thread is steered into the task's turn, never sent ahead of it. The main chat's
+  "→ thread" lines show the thread's live state and last line, a 4th block in one turn says it was not opened
+  (3-thread limit), and the full "[omher] Open threads" note rides a main-chat message only when the open threads
+  changed (otherwise one 199-character line keeps the block rules). (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/chat/cards/SplitTask.tsx`, `apps/omher/src/chat/cards/ThreadNotes.tsx`,
+  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/e2e/mock-bridge.mjs`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
