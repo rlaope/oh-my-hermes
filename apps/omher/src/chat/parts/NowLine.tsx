@@ -8,7 +8,7 @@ import { liveLabel, THINKING, useStore, WORKING, type Chat } from "../../state/s
 import { doneNow, isStalled, quietMinutes, runningStep } from "../../state/workStatus";
 import { useClock } from "../../app/clock";
 import { elapsed } from "../../app/time";
-import { Spinner } from "../../ui";
+import { LiveRing } from "../../ui";
 import { t } from "../../i18n";
 import "./nowline.css";
 
@@ -86,7 +86,10 @@ export function NowLine({ chatKey, scroller, onJump }: { chatKey: string; scroll
     <div className="now-anchor">
       <button type="button" className={`now-line ${view.kind}`} data-testid="now-line" data-state={view.kind} onClick={onJump} title={t("work.jump")}>
         {view.kind === "live" ? (
-          <Spinner size={11} label={t("ui.working")} />
+          // the sidebar's own ring (1.2 s a turn, still under reduced motion), not the generic 0.8 s spinner
+          <LiveRing on size={7} gap={2} label={t("ui.working")} testId="now-line-ring" seed={chatKey}>
+            <span className="now-ring-c" />
+          </LiveRing>
         ) : view.kind === "quiet" ? (
           <span className="now-ic still" aria-hidden />
         ) : (

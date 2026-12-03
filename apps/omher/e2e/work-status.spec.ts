@@ -287,3 +287,29 @@ test("a running row counts to the second: 38s, 6m 05s, 1h 02m 09s (bot row and t
   await page.clock.fastForward(3_729_000 - 366_000);
   await expect(time).toHaveText(`1h 02m ${pad(s0 + 9)}s`);
 });
+
+test("NowLine's live mark is the sidebar's ring: 0.9-1.2 s a turn, still under reduced motion", async ({ page }) => {
+  await open(page);
+  await mock("mock.manual", { bot: "kami" });
+  await emit(...filler("kami"));
+  await expect(tl(page).getByText("Note 30:")).toBeVisible();
+  await emit(ev("kami", "turn.start"), ev("kami", "tool.start", { tool_id: "t1", name: "read_file", detail: "notes.md" }));
+  await expect(tl(page).getByTestId("activity").last()).toBeVisible();
+  await tl(page).evaluate((el) => (el.scrollTop = 200));
+  const line = tl(page).getByTestId("now-line");
+  await expect(line).toHaveAttribute("data-state", "live");
+  // the one rotating element inside the bar, by its computed animation (never measured by its box: it spins)
+  const motion = () =>
+    line.evaluate((bar) => {
+      const spinning = [...bar.querySelectorAll("*")].map((e) => getComputedStyle(e)).filter((cs) => cs.animationName !== "none");
+      return spinning.map((cs) => ({ name: cs.animationName, s: parseFloat(cs.animationDuration) }));
+    });
+  const turning = await motion();
+  expect(turning).toHaveLength(1);
+  expect(turning[0]!.s).toBeGreaterThanOrEqual(0.9);
+  expect(turning[0]!.s).toBeLessThanOrEqual(1.2);
+  await expect(line.getByTestId("now-line-ring")).toBeVisible();
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect.poll(motion).toEqual([]);
+  await expect(line.getByTestId("now-line-ring")).toBeVisible();
+});

@@ -82,3 +82,12 @@
 .thread:has(> .now-anchor > .now-line) > .tl-anchor-top {
   top: 10px;
 }
+/* the live ring's 7px centre (an empty box: the ring hangs 2px outside it, 11px in all, like the old spinner) */
+.now-ring-c {
+  display: block;
+  width: 7px;
+  height: 7px;
+}
+.now-line .ui-ring {
+  --ring-w: 2px;
+}
