@@ -3226,6 +3226,14 @@ for (const id of cases.nodeIds) {
     // Pressing the open card again closes the detail.
     press(classed(drawn.tree, 'omh-pane-dv-card').find(node => node.props['data-lane'] === id))
     report.afterClose = nodeOf((await mainOf()).tree)
+    // Esc with the focus inside the sheet closes it too; another key does not.
+    mod.setPagePick({ ...cases.pick, node: id })
+    const key = async name => {
+      classed((await mainOf()).tree, 'omh-pane-page-node')[0].props.onKeyDown({ key: name, stopPropagation() {} })
+      return nodeOf((await mainOf()).tree)
+    }
+    report.afterEnter = !!(await key('Enter'))
+    report.afterEscape = await key('Escape')
   }
 }
 // A picked run that is not moving is read at the floor.
@@ -3699,6 +3707,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual([card["lane"] for card in withNode["cards"] if card["picked"]], ["c"])
         self.assertNotIn("Pick a node to read its attempts, handoff and links.", withNode["notes"])
         self.assertIsNone(report["afterClose"], "pressing the open card again closes the detail")
+        # Mutation: leave Esc to the graph alone: the sheet's close tip names a key that does nothing inside it.
+        self.assertTrue(report["afterEnter"], "a key that is not Esc leaves the sheet open")
+        self.assertIsNone(report["afterEscape"], "Esc inside the sheet closes it")
 
     def test_only_an_https_address_is_a_link_and_it_opens_through_the_host_s_door(self) -> None:
         """Mutation: make every recorded address a link, or open one with `window.open`: text a child wrote would

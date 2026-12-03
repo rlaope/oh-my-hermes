@@ -220,6 +220,31 @@ class RunDetailTests(unittest.TestCase):
         self.assertEqual((len(long["text"]), long["truncated"], long["present"]), (HANDOFF_BYTES, True, True))
         self.assertEqual((len(exact["text"]), exact["truncated"]), (HANDOFF_BYTES, False))
 
+    @unittest.skipUnless(hasattr(os, "mkfifo"), "no named pipes here")
+    def test_a_named_pipe_where_a_handoff_goes_is_refused_without_waiting(self) -> None:
+        """Mutation: open the handoff without O_NONBLOCK: the read waits for a writer and holds its worker thread."""
+        import threading
+
+        answers: list[dict[str, object]] = []
+        with homes() as home:
+            slots_table(home)
+            call(action="define", run="feat", nodes=[node("a", scope=("src/a.py",))])
+            path = handoff(home, "feat", "a")
+            call(action="settle", run="feat", node="a", outcome="accepted")
+            path.unlink()
+            os.mkfifo(path)
+            reader = threading.Thread(
+                target=lambda: answers.append(plugin_api.run_payload(home.hermes, KEY, "feat", bundle_root=BUNDLE)),
+                daemon=True)
+            reader.start()
+            reader.join(10)
+            waiting = reader.is_alive()
+            if waiting:  # let the stuck read go, so the home can be removed
+                os.close(os.open(path, os.O_WRONLY | os.O_NONBLOCK))
+                reader.join(5)
+        self.assertFalse(waiting, "the read waited on the pipe")
+        self.assertEqual(answers[0]["nodes"][0]["handoff"], {"text": "", "truncated": False, "present": False})
+
     def test_criteria_come_with_their_verdicts(self) -> None:
         """Mutation: leave out the criteria or the verdict: the page cannot say whether the goal was checked."""
         criteria = [{"id": "api", "text": "The export API returns CSV"}, {"id": "docs", "text": "The docs name it"}]

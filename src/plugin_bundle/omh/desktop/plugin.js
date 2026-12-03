@@ -6417,7 +6417,14 @@ function RunLink({ item }) {
 function RunNode({ view, lane, onClose }) {
   const canOpen = !!view.childSession && typeof host.openSession === 'function'
   const status = lane.status && lane.status !== lane.state ? ` · ${stateWord(lane.status)}` : ''
-  return node('div', { className: 'omh-pane-page-node', 'data-node': view.id }, [
+  // The close button's tip names Esc, and the sheet is not inside the graph that listens for it: a press with the
+  // focus on the handoff, a link or the child's button closes it here.
+  const onKey = function (event) {
+    if (event.key !== 'Escape') return
+    event.stopPropagation()
+    onClose()
+  }
+  return node('div', { className: 'omh-pane-page-node', 'data-node': view.id, onKeyDown: onKey }, [
     node('div', { className: 'omh-pane-dv-head' }, [
       span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${lane.word}${status}`),
       span('omh-pane-dv-name', view.label),
