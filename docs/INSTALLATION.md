@@ -1917,6 +1917,16 @@ command prints opens a pager; a pager opens only when you ask for one
 (`/history`, `/keys`, `/logs`, `/dag`, `/bots`, an agent's log), and output that arrives while
 one is open is in the transcript when you leave it.
 
+If Hermes paused a session after losing a turn in a gateway restart, open it and
+run `/queue`. The section **Held by Hermes** shows which prompts are queued and
+which turn was lost. Use `/queue cancel N` for any queued input you don't want
+to run, then `/queue discard N` for the lost turn, using the numbers shown for
+those entries. Discarding does not replay the lost turn, but it can let the
+remaining queued inputs run. New prompts stay in your draft while the queue is
+paused. Retry a blocked `/model` switch after settling the lost turn. To delete
+the session, clear its pending inputs, switch away, then use Ctrl+D twice on
+its row in `/sessions`.
+
 Slash commands the OMH TUI runs itself: `/help` (which also lists, in Hermes'
 words, any skill whose name a built-in command takes, such as Hermes' own
 `plan`, and which runs as `/skill <name>`; that is no notice at the start),

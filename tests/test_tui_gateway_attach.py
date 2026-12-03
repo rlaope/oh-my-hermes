@@ -331,6 +331,16 @@ class SessionTranslationTests(AdapterCase):
         self.assertEqual(adapter.from_owner(delta), [(TO_CLIENT, delta)])  # only the lifecycle events are fenced
         self.assertEqual(adapter.sessions[SID].generation, 4)  # an older event never moves it back
 
+    def test_cancelling_a_queued_admission_does_not_end_the_running_turn(self) -> None:
+        adapter = self.adapter()
+        self.opened(adapter, generation=4, authority_epoch=2)
+        pending = _event("session.info", {"pending": [], "running": True}, execution_generation=4, authority_epoch=2)
+        self.assertEqual(adapter.from_owner(pending), [(TO_CLIENT, pending)])
+        cancelled = {"admission_id": "queued-2", "outcome": "cancelled", "text": "", "content": ""}
+        self.assertEqual(adapter.from_owner(_event("message.complete", cancelled, authority_epoch=2)), [])
+        actual_turn = _event("message.complete", cancelled, execution_generation=4, authority_epoch=2)
+        self.assertEqual(adapter.from_owner(actual_turn), [(TO_CLIENT, actual_turn)])
+
     def test_a_usage_frame_is_never_fenced(self) -> None:
         # The info line's context gauge reads `session.usage` (`gateway/session_usage.py::usage_frame`: the nested
         # status-bar view beside the session counters). It is no lifecycle event, so even one stamped with an older
