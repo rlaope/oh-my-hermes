@@ -1623,11 +1623,16 @@ class NoNetworkClientInSource(unittest.TestCase):
         callers = {(p, names) for p, tree in modules.items()
                    for module, names, _lineno in _imported_modules(tree) if module == "hermes_cli.plugin_events"}
         self.assertEqual(callers, {(path, ("broadcast_plugin_event",))})
+        # `sys` is read for `sys.modules` alone: the call is made only where Hermes' gateway server is loaded.
         self.assertEqual({module for module, _names, _lineno in _imported_modules(modules[path])},
-                         {"__future__", "logging", "hermes_cli.plugin_events"})
+                         {"__future__", "logging", "sys", "hermes_cli.plugin_events"})
+        owner = "src/plugin_bundle/omh/tools/dag_tool.py"
         self.assertEqual({p for p, tree in modules.items()
                           if p != path and _imports_module_named(tree, _module_stem(path))},
-                         {"src/plugin_bundle/omh/tools/dag_tool.py"})
+                         {owner})
+        sends = [call for call in ast.walk(modules[owner]) if isinstance(call, ast.Call)
+                 and isinstance(call.func, ast.Name) and call.func.id == "send_dag_changed"]
+        self.assertEqual(len(sends), 1, "the tool sends from one place: after the call that wrote the record")
 
     def test_urllib_request_is_imported_only_for_path_parsing(self) -> None:
         for relative_path, tree in _source_modules():

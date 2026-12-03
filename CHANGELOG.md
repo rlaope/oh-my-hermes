@@ -12,11 +12,16 @@ All notable changes will be documented here.
   the Desktop half does not read it: on the event it reads `/hud`, `/runs` and the picked run's `/run` again, as it
   would at a tick. Once one event has arrived in a window, the page's two reads fall back from every 2 or 5 seconds
   to every 15; the pane's `/hud` keeps its interval, since usage and agent rows change without an `omh_dag` call. An
-  event that lands while the list is being read is followed by one more read, and a hidden window reads nothing. OMH
-  opens no connection and starts no thread or timer for this. A Hermes without the event API, a chat driven from a
-  process with no Desktop window (another channel's gateway, `hermes chat`, cron) and a child that ends before the
-  head settles it send nothing, and the timers cover them. Checked under node (the listener, the stale read, the
-  hidden window, an SDK without the shared query client) and in the real app (Hermes `403e210`, a sandbox home):
+  event that lands while the list is being read is followed by one more read, and a hidden window reads nothing (its
+  queries are marked old and read when it is shown). OMH opens no connection and starts no thread or timer for this.
+  The call is made only in a process that already runs Hermes' gateway server: in `hermes chat`, cron or a
+  messaging gateway Hermes' API would import that server to deliver, with the side effects of that import, for an
+  event no window there could receive. A Hermes without the event API, a chat driven from such a process, a pause
+  or resume from the OMH TUI and a child that ends before the head settles it send nothing, and the timers cover
+  them. Hermes writes the event to each window in turn and can wait up to its own write timeout (10 seconds) for
+  each when its event loop is stalled, so an `omh_dag` answer can be late by that much there; OMH adds no thread to
+  avoid it. Checked under node (the listener, the stale read, the
+  hidden window's list and queries, an SDK without the shared query client) and in the real app (Hermes `403e210`, a sandbox home):
   with the event sent from inside the backend process by a harness-only route, an edit to a run file showed on the
   page in about 45 ms and in the pane in about 90 ms, and without the event the page had not shown it after 5
   seconds. Not checked: `omh_dag` itself sending the event in a live agent turn in Desktop (the sandbox runs no real
@@ -37,15 +42,17 @@ All notable changes will be documented here.
   page. The list and every row share one `/runs` read, every 5 seconds and every 2 while a run is moving, with no
   timer while the window is hidden or nothing reads it. A Desktop without those SDK exports keeps the pane and the
   status item as before. Checked under node against shimmed SDKs (all of the areas, no row area, no `host.navigate`):
-  what registers, the list's order, each empty, loading and error state, the node detail, a refused link, the chip
-  and the one poll. The page reads two new read-only routes of the plugin's backend, `/api/plugins/omh/runs` (the
+  what registers, the list's order, each empty, loading and error state, the node detail, a refused link, the chip,
+  the one poll and Esc inside the node's detail. The page reads two new read-only routes of the plugin's backend, `/api/plugins/omh/runs` (the
   runs across chats, newest change first, bounded) and `/api/plugins/omh/run` (one run with its criteria, verdict,
   nodes, attempts, parks, handoffs and links); a run or session name from the client is checked as one path
-  component, no link is followed, and a handoff is capped at 8 KB with its link targets made inert. Also looked at in
+  component, no link is followed, and a handoff is capped at 8 KB with its link targets made inert. A handoff is opened without
+  waiting, so a named pipe put where one goes is refused and does not hold the request. Also looked at in
   the real app (Hermes `403e210`, a sandbox home with a made-up store): the page, the rail entry, the chip and a
   picked node, in the redesigned shell light and dark at two window widths and in the classic shell dark. Not
   checked: a keyboard-only pass, and a Desktop that has the OMH agent half loaded (the sandbox has the dashboard half
-  only). A node's card on the page shows no time or tokens, since `/run` carries no usage. A chat whose id moved on
+  only). A node's card on the page shows no time or tokens, since `/run` carries no usage. The list is the 50 runs written
+  most recently: a paused run older than those is not listed and gets no chip, and the page says the list was cut. A chat whose id moved on
   by compression may get no chip, since `/runs` names the session that owns the run and the row names the chat's
   stored id. (`src/plugin_bundle/omh/desktop/plugin.js`, `src/plugin_bundle/omh/desktop_runs.py`,
   `src/plugin_bundle/omh/dashboard/plugin_api.py`, `src/plugin_bundle/omh/handoff_text.py`)

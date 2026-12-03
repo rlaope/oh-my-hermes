@@ -289,14 +289,16 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
 
     Whether the call wrote is read off the record file itself (`_stamp` before and after: every write replaces it),
     so each action that writes is covered by the same rule and a call that wrote nothing sends nothing. The answer
-    is built first and returned as it is: the event never changes it.
+    is built first and returned as it is: the event never changes it. A call that raises after its write still
+    sends: the record changed whatever became of the answer.
     """
     watched: list[tuple[Path, str, str, tuple[int, int, int] | None]] = []
-    answer = _answer(args, kwargs, watched)
-    for path, run, session_id, before in watched:
-        if _stamp(path) != before:
-            send_dag_changed(path.parent.name, run, session_id)
-    return answer
+    try:
+        return _answer(args, kwargs, watched)
+    finally:
+        for path, run, session_id, before in watched:
+            if _stamp(path) != before:
+                send_dag_changed(path.parent.name, run, session_id)
 
 
 def _stamp(path: Path) -> tuple[int, int, int] | None:

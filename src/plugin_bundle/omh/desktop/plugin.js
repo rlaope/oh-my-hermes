@@ -6198,8 +6198,10 @@ export function onDagChanged() {
   pushSeen = true
   const client = sdk.queryClient
   if (client && typeof client.invalidateQueries === 'function') {
-    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'hud'] })
-    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'run'] })
+    // A hidden window marks what it holds as old and reads nothing: its timers are stopped, and it reads when shown.
+    const refetchType = windowHidden() ? 'none' : 'active'
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'hud'], refetchType })
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'run'], refetchType })
   }
   // Nobody reads the list, or the window is hidden: the next reader's first read, or the window's return, is fresh.
   if (!runsListeners.size || windowHidden()) return
@@ -6492,7 +6494,14 @@ function RunLink({ item }) {
 function RunNode({ view, lane, onClose }) {
   const canOpen = !!view.childSession && typeof host.openSession === 'function'
   const status = lane.status && lane.status !== lane.state ? ` · ${stateWord(lane.status)}` : ''
-  return node('div', { className: 'omh-pane-page-node', 'data-node': view.id }, [
+  // The close button's tip names Esc, and the sheet is not inside the graph that listens for it: a press with the
+  // focus on the handoff, a link or the child's button closes it here.
+  const onKey = function (event) {
+    if (event.key !== 'Escape') return
+    event.stopPropagation()
+    onClose()
+  }
+  return node('div', { className: 'omh-pane-page-node', 'data-node': view.id, onKeyDown: onKey }, [
     node('div', { className: 'omh-pane-dv-head' }, [
       span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${lane.word}${status}`),
       span('omh-pane-dv-name', view.label),

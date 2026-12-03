@@ -2996,7 +2996,7 @@ host.openSession = id => {
 """
 # The host's shared query client, the door a plugin tells "these reads are stale" through from outside a component.
 PAGE_SDK_CLIENT = r"""
-export const queryClient = { invalidateQueries: filter => { globalThis.__omh.invalidated.push(filter.queryKey) } }
+export const queryClient = { invalidateQueries: filter => { globalThis.__omh.invalidated.push(filter.queryKey); (globalThis.__omh.refetched ||= []).push(filter.refetchType) } }
 """
 PAGE_HOSTS = {
     "full": PAGE_SDK_AREAS + PAGE_SDK_ROWS + PAGE_SDK_NAVIGATE + PAGE_SDK_CLIENT,
@@ -3227,6 +3227,14 @@ for (const id of cases.nodeIds) {
     // Pressing the open card again closes the detail.
     press(classed(drawn.tree, 'omh-pane-dv-card').find(node => node.props['data-lane'] === id))
     report.afterClose = nodeOf((await mainOf()).tree)
+    // Esc with the focus inside the sheet closes it too; another key does not.
+    mod.setPagePick({ ...cases.pick, node: id })
+    const key = async name => {
+      classed((await mainOf()).tree, 'omh-pane-page-node')[0].props.onKeyDown({ key: name, stopPropagation() {} })
+      return nodeOf((await mainOf()).tree)
+    }
+    report.afterEnter = !!(await key('Enter'))
+    report.afterEscape = await key('Escape')
   }
 }
 // A picked run that is not moving is read at the floor.
@@ -3317,11 +3325,12 @@ restCalls.length = 0
 timers.length = 0
 cleared.length = 0
 globalThis.__omh.invalidated = []
+globalThis.__omh.refetched = []
 answers.runs = cases.runs
 // Nobody reads the list: the host's queries are told, and the feed reads nothing.
 fire(hosts.full)
 await flush()
-push.noReader = { reads: [...restCalls], invalidated: [...globalThis.__omh.invalidated], timers: timers.length }
+push.noReader = { reads: [...restCalls], invalidated: [...globalThis.__omh.invalidated], timers: timers.length, refetch: [...globalThis.__omh.refetched] }
 push.after = [mod.pagePollInterval(true), mod.pagePollInterval(false)]
 // A reader waiting on its timer: the timer is dropped and the list is read now.
 const leavePush = mod.subscribeRuns(() => {})
@@ -3340,9 +3349,11 @@ push.settled = { reads: restCalls.length, timers: timers.map(timer => timer.ms),
 // A hidden window reads nothing for an event; it reads when it is shown again.
 document.visibilityState = 'hidden'
 windowListeners.forEach(entry => entry[1]())
+globalThis.__omh.refetched = []
 fire(hosts.full)
 await flush()
 push.hidden = restCalls.length
+push.hiddenRefetch = [...globalThis.__omh.refetched]
 document.visibilityState = 'visible'
 leavePush()
 // A host whose SDK has no shared client: the event is taken without one.
@@ -3700,6 +3711,9 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual([card["lane"] for card in withNode["cards"] if card["picked"]], ["c"])
         self.assertNotIn("Pick a node to read its attempts, handoff and links.", withNode["notes"])
         self.assertIsNone(report["afterClose"], "pressing the open card again closes the detail")
+        # Mutation: leave Esc to the graph alone: the sheet's close tip names a key that does nothing inside it.
+        self.assertTrue(report["afterEnter"], "a key that is not Esc leaves the sheet open")
+        self.assertIsNone(report["afterEscape"], "Esc inside the sheet closes it")
 
     def test_only_an_https_address_is_a_link_and_it_opens_through_the_host_s_door(self) -> None:
         """Mutation: make every recorded address a link, or open one with `window.open`: text a child wrote would
@@ -3805,12 +3819,15 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(push["before"], [2000, 5000])
         self.assertEqual(push["after"], [15000, 15000])
         # the pane's and the picked run's reads are the host's queries: told stale by key prefix, never by payload
-        self.assertEqual(push["noReader"], {"reads": [], "invalidated": [["omh", "hud"], ["omh", "run"]], "timers": 0})
+        self.assertEqual(push["noReader"], {"reads": [], "invalidated": [["omh", "hud"], ["omh", "run"]], "timers": 0,
+                                            "refetch": ["active", "active"]})
         self.assertEqual(push["waiting"], {"reads": 1, "timers": [15000]})
         self.assertEqual(push["fired"], {"reads": 2, "cleared": 1}, "the list is read at the event, not at the tick")
         self.assertEqual(push["inFlight"], 2, "an event during a read starts no second read beside it")
         self.assertEqual(push["settled"], {"reads": 3, "timers": [15000, 15000], "cleared": 1})
         self.assertEqual(push["hidden"], 3)
+        # Mutation: leave the refetch mode out: a hidden window reads the pane and the run again at every event.
+        self.assertEqual(push["hiddenRefetch"], ["none", "none"], "a hidden window marks its queries old and reads none")
         self.assertEqual(push["withoutClient"], {"invalidated": 0, "after": 15000})
 
     def test_the_pane_links_to_the_page_only_where_the_page_can_be_opened(self) -> None:
