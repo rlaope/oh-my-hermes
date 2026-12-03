@@ -1196,7 +1196,7 @@ export function t(key, vars, locale) {
 
 // The mark of the company behind a model, drawn beside a model's name: Claude for `claude-sonnet-5-5`, OpenAI for a
 // `gpt-` model. The path data is the Lobe Icons static SVGs' (MIT License, https://github.com/lobehub/lobe-icons), the
-// same marks omher draws (`apps/omher/src/ui/modelMarks.ts`), each path kept whole with its fill rule (`rule`, where
+// same marks the omher app draws, each path kept whole with its fill rule (`rule`, where
 // the source names one; even-odd otherwise, as omher draws them) and drawn in the text's own colour, so a mark has no
 // colour of its own in either shell. `tests/test_desktop_half.py` holds the two tables to one another.
 export const MODEL_MARKS = {
@@ -1262,7 +1262,7 @@ export const MODEL_MARKS = {
 
 // Which mark a model gets: from its own name first, then from its provider. A route's other words (an assignee, a
 // lane) are never read: a profile named after one company can run another's model. The rules
-// are omher's (`apps/omher/src/ui/ModelIcon.tsx`). Empty: no known mark, and nothing is drawn.
+// are the omher app's. Empty: no known mark, and nothing is drawn.
 const MODEL_MARK_RULES = [
   [/claude|opus|sonnet|haiku|fable|anthropic/i, 'claude'],
   [/\bgpt|(^|[/\s-])o[1-9]\b|openai|codex|chatgpt/i, 'openai'],
