@@ -2439,7 +2439,19 @@ Desktop (Capabilities -> Plugins -> Rescan, or restart the app), inspect the
 Plugins page, and verify the pane/backend in that runtime before reporting
 it ready. In Desktop's redesigned shell the pane is a tab of the right side panel
 and takes that shell's fonts, hairlines and colours; in the classic shell it keeps
-its own look. The pane always draws the same five sections in the same order, each
+its own look. On a Desktop whose plugin SDK has the routes, sidebar nav and
+session row areas, the half also adds a DAG page (a rail entry named DAG) and a
+chip on chat rows; an older Desktop gets the pane and the status item alone.
+The page lists the dag-ulw runs of every chat, live ones first, from
+`/api/plugins/omh/runs`, and shows the picked run from `/api/plugins/omh/run`:
+its goal, state, counts, verdict and criteria, its graph as the pane draws it,
+and for a picked node its role, model and provider, every attempt, what it is
+parked on, its handoff text, the pull requests it named (only an `https:`
+address is a link, opened through the app's external-link call) and a button
+into the child's chat. A chat with a live run shows that run's done/total on
+its row, and pressing the chip opens the page on that run; the pane's DAG head
+links to the page too. The list and the rows share one read, every 5 seconds
+and every 2 while a run is moving, and none while the window is hidden. The pane always draws the same five sections in the same order, each
 with an empty line when it has nothing to say: USAGE (the focused chat's
 figures: what Hermes recorded for the chat, or the gateway's live
 `session.stats` counters where they count more, or the status bar's stream

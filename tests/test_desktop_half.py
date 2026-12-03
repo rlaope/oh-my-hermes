@@ -30,7 +30,7 @@ from _standalone_bundle import bundle_dir
 from omh.install.plugin_pack import install_plugin_bundle
 from omh.maintenance.doctor import DESKTOP_HALF_FILES, doctor_ok, run_doctor
 from omh.paths import resolve_paths
-from omh.plugin_bundle.omh import runtime_paths, runtime_reader, subagent_graph
+from omh.plugin_bundle.omh import delegation_graph, runtime_paths, runtime_reader, subagent_graph
 from omh.plugin_bundle.omh.dashboard import plugin_api
 from _module_patch import patch_modules
 from _delegation_graphs import nested, owner_mock, parallel
@@ -2916,6 +2916,763 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(report["renders"]["open_with_payload"]["refetchInterval"], 5000)
         self.assertEqual(report["englishFallback"], "2 running")
         self.assertEqual(report["formatters"]["t"][2], "유휴")
+
+
+# What the newer hosts' SDK adds over `SDK_SHIM`: the routes and sidebar nav areas, the session row areas, and the two
+# host calls the page uses. The page harness builds its hosts from these, so a host that lacks one is a shim without it.
+PAGE_SDK_AREAS = r"""
+export const ROUTES_AREA = 'routes'
+export const SIDEBAR_NAV_AREA = 'sidebar.nav'
+"""
+PAGE_SDK_ROWS = r"""
+export const SESSION_ROW_AREAS = { leading: 'sessionRow.leading', trailing: 'sessionRow.trailing' }
+"""
+PAGE_SDK_NAVIGATE = r"""
+host.navigate = path => { globalThis.__omh.navigated.push(path) }
+host.openSession = id => {
+  globalThis.__omh.sessions.push(id)
+  return globalThis.__omh.refuseOpen ? Promise.reject(new Error('Session open was superseded')) : Promise.resolve()
+}
+"""
+PAGE_HOSTS = {
+    "full": PAGE_SDK_AREAS + PAGE_SDK_ROWS + PAGE_SDK_NAVIGATE,
+    "no_rows": PAGE_SDK_AREAS + PAGE_SDK_NAVIGATE,
+    "no_navigate": PAGE_SDK_AREAS + PAGE_SDK_ROWS,
+}
+
+# Drives the DAG page, the chat rows' chip and the pane's link the way `HARNESS` drives the pane: each host's plugin
+# copy registered against a recording context, the page rendered under each state of the runs feed and of the run
+# query, the node detail under each picked node, and the feed's one poll with the timers recorded.
+PAGE_HARNESS = r"""
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const [casesPath, ...pluginPaths] = process.argv.slice(2)
+const cases = JSON.parse(readFileSync(casesPath, 'utf8'))
+globalThis.__omh = {
+  gateway: 'open', stored: null, model: '', usage: null, focused: '', breakdown: undefined, requests: [],
+  query: { data: undefined, error: null }, lastQuery: null, context: { data: undefined, error: null }, contextQuery: null,
+  stats: { data: undefined, error: null }, statsQuery: null,
+  revealed: [], notified: [], tips: [], dots: [], badges: [], navigated: [], sessions: []
+}
+const windowListeners = []
+globalThis.document = {
+  visibilityState: 'visible',
+  head: { append: () => {} },
+  getElementById: () => null,
+  createElement: tag => ({ tagName: tag.toUpperCase(), id: '', textContent: '', remove() {} }),
+  addEventListener: (type, fn) => { windowListeners.push([type, fn]) },
+  removeEventListener: (type, fn) => {
+    const at = windowListeners.findIndex(entry => entry[0] === type && entry[1] === fn)
+    if (at !== -1) windowListeners.splice(at, 1)
+  }
+}
+const text = node =>
+  node === null || node === undefined || node === false
+    ? []
+    : Array.isArray(node)
+      ? node.flatMap(text)
+      : typeof node === 'string'
+        ? [node]
+        : typeof node === 'object'
+          ? text(node.props && node.props.children)
+          : [String(node)]
+const walk = (node, out = []) => {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) { node.forEach(child => walk(child, out)); return out }
+  out.push(node)
+  return walk(node.props && node.props.children, out)
+}
+const classed = (tree, name) => walk(tree).filter(node => node.props && typeof node.props.className === 'string' && node.props.className.split(' ').includes(name))
+const said = (tree, name) => classed(tree, name).map(node => text(node).join(' '))
+const flush = () => new Promise(resolve => setImmediate(resolve))
+
+// The list's last cell counts from now: the clock stands still at the moment the cases name.
+Date.now = () => cases.now * 1000
+
+const hosts = {}
+for (const pluginPath of pluginPaths) {
+  const name = pluginPath.replace(/^.*plugin-/, '').replace(/\.mjs$/, '')
+  const mod = await import(pathToFileURL(pluginPath).href)
+  const contributions = []
+  const disposers = []
+  const restCalls = []
+  const external = []
+  const answers = { runs: cases.runs }
+  mod.default.register({
+    source: 'plugin:omh',
+    rest: path => { restCalls.push(path); return Promise.resolve(path === '/runs' ? answers.runs : {}) },
+    register: c => { contributions.push(c); return () => {} },
+    registerMany: cs => { cs.forEach(c => contributions.push(c)); return () => {} },
+    onDispose: fn => { disposers.push(fn) },
+    onEvent: () => () => {},
+    socket: () => () => {},
+    os: { openExternal: url => { external.push(url); return Promise.resolve(true) } }
+  })
+  hosts[name] = { mod, contributions, disposers, restCalls, external, answers }
+}
+const byId = (host, id) => host.contributions.find(c => c.id === id)
+const report = {
+  hosts: Object.fromEntries(Object.entries(hosts).map(([name, host]) => [name, host.contributions.map(c => ({
+    id: c.id, area: c.area, render: typeof c.render,
+    data: c.data ? Object.fromEntries(Object.entries(c.data).map(([key, value]) => [key, typeof value === 'function' ? 'function' : value])) : undefined
+  }))]))
+}
+
+const { mod, restCalls, external, answers } = hosts.full
+const page = byId(hosts.full, 'dag')
+const row = byId(hosts.full, 'dag-row')
+const pane = byId(hosts.full, 'hud')
+
+// The list's order, and which run each kind of ask lands on.
+const model = mod.runsModel(cases.runs)
+const named = entry => (entry ? entry.run : null)
+report.model = {
+  live: model.live.map(named),
+  earlier: model.earlier.map(named),
+  truncated: model.truncated,
+  picks: Object.fromEntries(Object.entries(cases.picks).map(([name, want]) => [name, named(mod.pickedRun(model, want))])),
+  none: mod.pickedRun(mod.runsModel({ runs: [] }), {}),
+  busy: [mod.runsBusy(cases.runs), mod.runsBusy(cases.quietRuns), mod.runsBusy(null)],
+  when: cases.when.map(([raw, now]) => mod.runWhen(mod.runEntry(raw), now))
+}
+report.nodeView = mod.RUN_NODE_VIEW
+report.links = cases.links.map(value => mod.safeLink(value))
+report.handoffText = mod.handoffText(cases.handoffRaw)
+report.runPath = mod.runPath(cases.pick.key, cases.pick.run)
+
+// The list column under each state of the feed.
+const listOf = () => {
+  const tree = page.render()
+  return {
+    lines: said(tree, 'omh-pane-page-line'),
+    empty: said(tree, 'omh-pane-empty'),
+    captions: said(tree, 'omh-pane-page-cap'),
+    rows: classed(tree, 'omh-pane-page-run').map(node => ({ run: node.props['data-run'], current: node.props['aria-current'] === 'true', text: text(node) })),
+    sub: said(tree, 'omh-pane-page-sub'),
+    title: said(tree, 'omh-pane-page-title'),
+    root: tree.props.className,
+    query: globalThis.__omh.lastQuery ? { enabled: globalThis.__omh.lastQuery.enabled, queryKey: globalThis.__omh.lastQuery.queryKey } : null
+  }
+}
+report.list = {}
+globalThis.__omh.stored = cases.focused
+report.list.pending = listOf()
+globalThis.__omh.gateway = 'closed'
+report.list.gatewayClosed = listOf()
+globalThis.__omh.gateway = 'open'
+mod.noteRuns(null, new Error('fetch failed'))
+report.list.transportFailure = listOf()
+mod.noteRuns({ error: 'RuntimeError: store gone', schema_version: 'omh_desktop_runs/v1' }, null)
+report.list.backendError = listOf()
+mod.noteRuns({ runs: [], truncated: false, schema_version: 'omh_desktop_runs/v1' }, null)
+report.list.empty = listOf()
+mod.noteRuns(cases.runs, null)
+report.list.listed = listOf()
+// A read that fails after one that answered keeps the list and says so.
+mod.noteRuns(null, new Error('socket hang up'))
+report.list.staleNotice = listOf().lines
+mod.noteRuns(cases.runs, null)
+
+// The picked run and each node's detail.
+const mainOf = async () => {
+  restCalls.length = 0
+  globalThis.__omh.lastQuery = null
+  const tree = page.render()
+  const query = globalThis.__omh.lastQuery
+  await query.queryFn()
+  const sentinel = { previous: true }
+  return {
+    tree,
+    report: {
+      name: said(tree, 'omh-pane-page-name'),
+      state: said(tree, 'omh-pane-page-state'),
+      meta: classed(tree, 'omh-pane-page-meta').flatMap(node => text(node)),
+      goal: said(tree, 'omh-pane-page-goal'),
+      verdict: classed(tree, 'omh-pane-page-verdict').flatMap(node => text(node)),
+      criteria: classed(tree, 'omh-pane-page-crit').map(node => text(node)),
+      cards: classed(tree, 'omh-pane-dv-card').map(node => ({ lane: node.props['data-lane'], state: node.props['data-state'], picked: node.props['aria-pressed'] === true, text: text(node) })),
+      work: classed(tree, 'omh-pane-page-work').map(node => node.props['data-node']),
+      notes: said(tree, 'omh-pane-page-note'),
+      lines: said(tree, 'omh-pane-page-line'),
+      empty: said(tree, 'omh-pane-empty'),
+      paneDetail: classed(tree, 'omh-pane-dv-detail').length,
+      runHead: classed(tree, 'omh-pane-dv-runhead').length,
+      stats: classed(tree, 'omh-pane-dv-stats').length,
+      foldBar: classed(tree, 'omh-pane-dv-modes').length,
+      current: classed(tree, 'omh-pane-page-run').filter(node => node.props['aria-current'] === 'true').map(node => node.props['data-run']),
+      query: {
+        queryKey: query.queryKey,
+        refetchInterval: query.refetchInterval,
+        enabled: query.enabled,
+        restCalls: [...restCalls],
+        keepsSameRun: query.placeholderData(sentinel, { queryKey: query.queryKey }) === sentinel,
+        dropsOtherRun: query.placeholderData(sentinel, { queryKey: [...query.queryKey.slice(0, 3), 'another'] }) === undefined
+      }
+    }
+  }
+}
+const nodeOf = tree => {
+  const seat = classed(tree, 'omh-pane-page-node')[0]
+  if (!seat) return null
+  return {
+    id: seat.props['data-node'],
+    badge: said(seat, 'omh-pane-dv-badge'),
+    name: said(seat, 'omh-pane-dv-name'),
+    facts: classed(seat, 'omh-pane-dv-fact').map(node => text(node)),
+    captions: classed(seat, 'omh-pane-page-cap').map(node => text(node)),
+    attempts: classed(seat, 'omh-pane-page-att').map(node => text(node)),
+    handoff: classed(seat, 'omh-pane-page-handoff').map(node => ({ type: node.type, text: text(node).join('') })),
+    notes: said(seat, 'omh-pane-page-note'),
+    links: classed(seat, 'omh-pane-page-link').map(node => ({ type: node.type, text: text(node).join(''), press: typeof node.props.onClick })),
+    actions: said(seat, 'omh-pane-page-act')
+  }
+}
+const press = node => node.props.onClick({ stopPropagation() { globalThis.__omh.stopped = (globalThis.__omh.stopped || 0) + 1 }, preventDefault() {} })
+
+report.main = {}
+report.nodes = {}
+globalThis.__omh.query = { data: undefined, error: null }
+mod.setPagePick({})
+report.main.pending = (await mainOf()).report
+globalThis.__omh.query = { data: undefined, error: new Error('fetch failed') }
+report.main.transportFailure = (await mainOf()).report
+globalThis.__omh.query = { data: { error: 'unknown run', schema_version: 'omh_desktop_run/v1' }, error: null }
+report.main.backendError = (await mainOf()).report
+globalThis.__omh.query = { data: cases.detail, error: null, dataUpdatedAt: 1000 }
+report.main.noNode = (await mainOf()).report
+for (const id of cases.nodeIds) {
+  mod.setPagePick({ ...cases.pick, node: id })
+  const drawn = await mainOf()
+  report.nodes[id] = nodeOf(drawn.tree)
+  if (id === cases.linkNode) {
+    report.main.withNode = drawn.report
+    external.length = 0
+    classed(drawn.tree, 'omh-pane-page-link').filter(node => typeof node.props.onClick === 'function').forEach(press)
+    report.opened = [...external]
+    globalThis.__omh.sessions = []
+    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    await flush()
+    report.childOpened = { sessions: [...globalThis.__omh.sessions], notified: [...globalThis.__omh.notified] }
+    // An open the host refuses is said, not dropped.
+    globalThis.__omh.refuseOpen = true
+    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    await flush()
+    globalThis.__omh.refuseOpen = false
+    report.childRefused = [...globalThis.__omh.notified]
+    // Pressing the open card again closes the detail.
+    press(classed(drawn.tree, 'omh-pane-dv-card').find(node => node.props['data-lane'] === id))
+    report.afterClose = nodeOf((await mainOf()).tree)
+  }
+}
+// A picked run that is not moving is read at the floor.
+mod.setPagePick(cases.settledPick)
+report.main.settled = (await mainOf()).report.query
+// A row pressed in the list picks its run.
+press(classed(page.render(), 'omh-pane-page-run').find(node => node.props['data-run'] === cases.pick.run))
+report.main.afterRowPress = (await mainOf()).report.current
+
+// The chat rows' chip.
+const chipOf = sessionId => {
+  const tree = row.data.render({ sessionId })
+  const chips = classed(tree, 'omh-bar-run')
+  return chips.length ? { text: text(tree), className: chips[0].props.className, type: chips[0].type, role: chips[0].props.role, tab: chips[0].props.tabIndex } : tree
+}
+report.chips = Object.fromEntries(Object.entries(cases.chipSessions).map(([name, sessionId]) => [name, chipOf(sessionId)]))
+mod.setPagePick({})
+globalThis.__omh.navigated = []
+globalThis.__omh.stopped = 0
+press(classed(row.data.render({ sessionId: cases.chipSessions.paused }), 'omh-bar-run')[0])
+report.chipPress = { navigated: [...globalThis.__omh.navigated], stopped: globalThis.__omh.stopped, current: (await mainOf()).report.current }
+mod.noteRuns({ error: 'RuntimeError: store gone' }, null)
+report.chipOnError = chipOf(cases.chipSessions.running)
+mod.noteRuns(cases.runs, null)
+
+// The pane's link to the page, and the same pane on a host that cannot navigate.
+const linkOf = host => {
+  globalThis.__omh.query = { data: cases.pane, error: null }
+  return classed(byId(host, 'hud').render(), 'omh-pane-dag-open')
+}
+globalThis.__omh.stored = cases.chipSessions.paused
+mod.setPagePick({})
+globalThis.__omh.navigated = []
+const link = linkOf(hosts.full)
+report.paneLink = { count: link.length, label: link.map(node => node.props['aria-label']), text: link.map(node => text(node).join('')) }
+press(link[0])
+globalThis.__omh.query = { data: undefined, error: null }
+report.paneLink.navigated = [...globalThis.__omh.navigated]
+report.paneLink.current = (await mainOf()).report.current
+report.paneLinkWithoutNavigate = linkOf(hosts.no_navigate).length
+
+// The feed's one poll: the timers are recorded, never run.
+const timers = []
+const cleared = []
+const realSetTimeout = globalThis.setTimeout
+const realClearTimeout = globalThis.clearTimeout
+globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length }
+globalThis.clearTimeout = id => { cleared.push(id) }
+const heard = [0, 0, 0]
+const poll = {}
+restCalls.length = 0
+document.visibilityState = 'hidden'
+const leaves = heard.map((count, at) => mod.subscribeRuns(() => { heard[at] += 1 }))
+await flush()
+poll.hidden = { reads: [...restCalls], timers: timers.length, listening: windowListeners.map(entry => entry[0]) }
+document.visibilityState = 'visible'
+windowListeners.forEach(entry => entry[1]())
+await flush()
+poll.shown = { reads: [...restCalls], timers: timers.map(timer => timer.ms), heard: [...heard] }
+// A reader that joins between two reads starts none of its own.
+leaves.push(mod.subscribeRuns(() => {}))
+await flush()
+poll.joined = { reads: restCalls.length, timers: timers.length }
+answers.runs = cases.quietRuns
+timers[timers.length - 1].fn()
+await flush()
+poll.nextTick = { reads: [...restCalls], timers: timers.map(timer => timer.ms), heard: [...heard] }
+document.visibilityState = 'hidden'
+windowListeners.forEach(entry => entry[1]())
+poll.hiddenAgain = { cleared: cleared.length, timers: timers.length }
+globalThis.__omh.gateway = 'closed'
+document.visibilityState = 'visible'
+windowListeners.forEach(entry => entry[1]())
+await flush()
+poll.gatewayClosed = { reads: restCalls.length, timers: timers.map(timer => timer.ms) }
+globalThis.__omh.gateway = 'open'
+leaves.forEach(leave => leave())
+poll.left = { listening: windowListeners.length }
+globalThis.setTimeout = realSetTimeout
+globalThis.clearTimeout = realClearTimeout
+report.poll = poll
+
+for (const host of Object.values(hosts)) for (const dispose of host.disposers) dispose()
+// Disposed: the feed and the pick are gone with the registration.
+report.afterDispose = said(page.render(), 'omh-pane-page-line')
+process.stdout.write(`${JSON.stringify(report)}\n`, () => process.exit(0))
+"""
+
+PAGE_KEY_A = "chat-a-0123456789abcdef"
+PAGE_KEY_B = "chat-b-fedcba9876543210"
+PAGE_KEY_C = "chat-c-00112233445566ff"
+PAGE_SESSION_A = "20261201_090000_aaaa1111"
+PAGE_SESSION_B = "20261202_100000_bbbb2222"
+PAGE_SESSION_C = "20261203_110000_cccc3333"
+
+
+def _page_run(key: str, run: str, state: str, session: str, *, done: int = 0, total: int = 2, **extra: object) -> dict:
+    """One `/runs` entry in `desktop_runs._summary`'s shape."""
+    live = state in ("running", "paused", "needs_repair")
+    return {
+        "key": key,
+        "run": run,
+        "title": f"Run {run}",
+        "goal": "",
+        "state": state,
+        "counts": {"total": total, "done": done, "running": 0, "out": 0, "failed": 0, "parked": 0, "waiting": total - done},
+        "started": 1_000.0,
+        "updated": 2_000.0,
+        "ended": None if live or state == "unavailable" else 2_000.0,
+        "session": session,
+        **extra,
+    }
+
+
+# Newest change first, as the backend sends them: an earlier run leads, so the page's own order is what is tested.
+PAGE_RUNS = {
+    "schema_version": "omh_desktop_runs/v1",
+    "truncated": True,
+    "runs": [
+        _page_run(PAGE_KEY_A, "old-done", "done", PAGE_SESSION_A, done=2, verdict="verified"),
+        _page_run(
+            PAGE_KEY_B, "feat", "running", PAGE_SESSION_B, done=1, total=4, goal="Ship the feature",
+            counts={"total": 4, "done": 1, "running": 0, "out": 0, "failed": 0, "parked": 1, "waiting": 2},
+        ),
+        _page_run(PAGE_KEY_A, "paused-one", "paused", PAGE_SESSION_A),
+        _page_run(PAGE_KEY_C, "stopped-one", "stopped", PAGE_SESSION_C),
+        _page_run(PAGE_KEY_B, "gone", "unavailable", PAGE_SESSION_B),
+    ],
+}
+PAGE_QUIET_RUNS = {
+    "schema_version": "omh_desktop_runs/v1",
+    "truncated": False,
+    "runs": [run for run in PAGE_RUNS["runs"] if run["state"] != "running"],
+}
+_NO_HANDOFF = {"text": "", "truncated": False, "present": False}
+
+
+def _page_node(node: str, state: str, **fields: object) -> dict:
+    """One `/run` node in `desktop_runs._node`'s shape."""
+    return {
+        "id": node, "label": node, "deps": [], "layer": 0, "state": state, "role": "build", "origin": "define", "category": "",
+        "model": None, "provider": None, "child_session": None, "attempts": [], "handoff": _NO_HANDOFF, "links": [],
+        **fields,
+    }
+
+
+# The mixed run of tests/test_desktop_runs_api.py (`RunDetailTests._mixed_run`), with a judged criterion, a node an
+# older repair group left behind, and three addresses no page may open beside the two it may.
+PAGE_DETAIL = {
+    "schema_version": "omh_desktop_run/v1",
+    "run": {
+        **PAGE_RUNS["runs"][1],
+        "criteria": [
+            {"id": "api", "text": "The export API returns CSV", "verdict": "met"},
+            {"id": "docs", "text": "The docs name it", "verdict": "unmet"},
+            {"id": "perf", "text": "It answers in a second"},
+        ],
+        "verdict": "unverified",
+        "verdict_reasons": ["criteria_unmet:docs", "verification_open:v"],
+    },
+    "nodes": [
+        _page_node(
+            "a", "parked",
+            attempts=[
+                {"n": 1, "state": "parked", "started": 1_000.0, "ended": 1_000.0, "summary": "",
+                 "parked": {"handle": "ci:run-1", "wake_at": 1_010.0, "wake_asked": 1_060.0}},
+                {"n": 2, "state": "parked", "started": 1_010.0, "ended": 1_010.0, "summary": "",
+                 "parked": {"handle": "ci:run-2", "wake_at": 4_600.0, "wake_asked": None}},
+            ],
+            handoff={"text": "partial report", "truncated": True, "present": True},
+            parked={"handle": "ci:run-2", "wake_at": 4_600.0, "wake_asked": None, "parks_left": 1},
+        ),
+        _page_node(
+            "c", "accepted", label="Write C", category="quick", model="openai/gpt-x", provider="openrouter",
+            child_session="20261202_100500_child001", route="quick", route_why="head",
+            attempts=[{"n": 1, "state": "accepted", "started": 1_000.0, "ended": 1_500.0,
+                       "summary": "opened https://github.com/acme/app/pull/42"}],
+            handoff={"text": "Done.\n  the PR and docs\n", "truncated": False, "present": True},
+            links=[
+                {"url": "https://github.com/acme/app/pull/42", "kind": "pull_request"},
+                {"url": "https://gitlab.com/group/sub/app/-/merge_requests/7", "kind": "merge_request"},
+                {"url": "http://github.com/acme/app/pull/43", "kind": "pull_request"},
+                {"url": "javascript:alert(1)//github.com/acme/app/pull/44", "kind": "pull_request"},
+                {"url": "https://github.com@evil.example/acme/app/pull/45", "kind": "pull_request"},
+            ],
+        ),
+        _page_node("b", "waiting", deps=["a"], layer=1),
+        _page_node("v", "waiting", deps=["b", "c"], layer=2, role="verify"),
+        _page_node("old", "superseded", deps=["c"], layer=1, origin="repair:c"),
+    ],
+}
+PAGE_CASES = {
+    "runs": PAGE_RUNS,
+    "quietRuns": PAGE_QUIET_RUNS,
+    "detail": PAGE_DETAIL,
+    "focused": PAGE_SESSION_B,
+    # ten minutes after the earlier runs ended, twenty-six after the live ones started
+    "now": 2_600.0,
+    "pick": {"key": PAGE_KEY_B, "run": "feat"},
+    "settledPick": {"key": PAGE_KEY_A, "run": "old-done"},
+    "nodeIds": ["c", "a", "b"],
+    "linkNode": "c",
+    "picks": {
+        "default": {},
+        "by_key": {"key": PAGE_KEY_C, "run": "stopped-one"},
+        "by_session_and_run": {"session": PAGE_SESSION_A, "run": "old-done"},
+        "by_session": {"session": PAGE_SESSION_A},
+        "unlisted": {"key": PAGE_KEY_C, "run": "nope"},
+    },
+    "when": [
+        [PAGE_RUNS["runs"][1], 1_000.0 + 12 * 60 + 5],
+        [PAGE_RUNS["runs"][0], 2_000.0 + 3 * 3600],
+        [{**PAGE_RUNS["runs"][4], "updated": 2_000.0}, 2_000.0 + 2 * 86400],
+    ],
+    "links": [
+        "https://github.com/acme/app/pull/42",
+        "http://github.com/acme/app/pull/43",
+        "javascript:alert(1)",
+        "https://user:secret@github.com/acme/app/pull/46",
+        "file:///etc/passwd",
+        "not a url",
+        None,
+    ],
+    "handoffRaw": "line one\r\n\x1b[31mred\x1b[0m \u202eevil\x07\ttab\u2066!",
+    "chipSessions": {"running": PAGE_SESSION_B, "paused": PAGE_SESSION_A, "stopped": PAGE_SESSION_C, "unknown": "20261204_120000_dddd4444", "none": ""},
+    "pane": ESTABLISHED_PAYLOAD,
+}
+
+
+@unittest.skipUnless(NODE, "node is not installed; the page harness needs it")
+class DesktopDagPageNodeTests(unittest.TestCase):
+    """The DAG page, the chat rows' chip and the pane's link, driven under node against hosts whose SDK has the
+    newer areas, all of them or some."""
+
+    _report: dict | None = None
+
+    @classmethod
+    def _drive(cls) -> dict:
+        if cls._report is not None:
+            return cls._report
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "react.mjs").write_text(REACT_SHIM, encoding="utf-8")
+            (root / "jsx-runtime.mjs").write_text(JSX_SHIM, encoding="utf-8")
+            plugins = []
+            for name, additions in PAGE_HOSTS.items():
+                (root / f"sdk-{name}.mjs").write_text(SDK_SHIM + additions, encoding="utf-8")
+                shim_urls = {
+                    "@hermes/plugin-sdk": (root / f"sdk-{name}.mjs").as_uri(),
+                    "react": (root / "react.mjs").as_uri(),
+                    "react/jsx-runtime": (root / "jsx-runtime.mjs").as_uri(),
+                }
+                plugin = root / f"plugin-{name}.mjs"
+                plugin.write_text(_rewrite_specifiers(PLUGIN_JS.read_text(encoding="utf-8"), shim_urls), encoding="utf-8")
+                plugins.append(str(plugin))
+            harness = root / "page-harness.mjs"
+            harness.write_text(PAGE_HARNESS, encoding="utf-8")
+            cases = root / "cases.json"
+            cases.write_text(json.dumps(PAGE_CASES), encoding="utf-8")
+            completed = subprocess.run(
+                [NODE, str(harness), str(cases), *plugins],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=120,
+                cwd=str(root),
+                # the times a row and an attempt show are the local wall clock's
+                env={**os.environ, "TZ": "UTC"},
+            )
+        if completed.returncode != 0:
+            raise AssertionError(completed.stderr)
+        cls._report = json.loads(completed.stdout.strip().splitlines()[-1])
+        return cls._report
+
+    def test_the_page_its_rail_entry_and_the_chip_register_only_where_the_sdk_has_their_areas(self) -> None:
+        """Mutation: register the page unconditionally: `area: undefined` reaches a host that has no routes area.
+        The host with none of the areas is `DesktopPluginNodeTests`' own, which still gets the pane and the item."""
+        hosts = self._drive()["hosts"]
+        base = [("status", "statusBar.right"), ("hud", "panes")]
+        page = [("dag", "routes"), ("dag-nav", "sidebar.nav")]
+        self.assertEqual([(c["id"], c["area"]) for c in hosts["full"]], base + page + [("dag-row", "sessionRow.trailing")])
+        self.assertEqual([(c["id"], c["area"]) for c in hosts["no_rows"]], base + page)
+        # The chip opens the page, so a host that cannot navigate gets the page and its rail entry, and no chip.
+        self.assertEqual([(c["id"], c["area"]) for c in hosts["no_navigate"]], base + page)
+        by_id = {c["id"]: c for c in hosts["full"]}
+        self.assertEqual((by_id["dag"]["data"], by_id["dag"]["render"]), ({"path": "/omh-dag"}, "function"))
+        self.assertEqual(by_id["dag-nav"]["data"], {"path": "/omh-dag", "label": "DAG", "codicon": "git-merge"})
+        self.assertEqual(by_id["dag-row"]["data"], {"render": "function"})
+
+    def test_the_run_list_puts_live_runs_first_and_keeps_the_backend_s_order_within_each(self) -> None:
+        """Mutation: list the runs as sent: a finished run that changed last leads, above the one still running."""
+        model = self._drive()["model"]
+        self.assertEqual(model["live"], ["feat", "paused-one"])
+        self.assertEqual(model["earlier"], ["old-done", "stopped-one", "gone"], "a run whose ledger was pruned is not live")
+        self.assertTrue(model["truncated"])
+        listed = self._drive()["list"]["listed"]
+        self.assertEqual([row["run"] for row in listed["rows"]], ["feat", "paused-one", "old-done", "stopped-one", "gone"])
+        self.assertEqual(listed["captions"], ["Live 2", "Earlier 3"])
+        self.assertEqual(listed["sub"], ["2 live · 5 listed"])
+        self.assertEqual((listed["title"], listed["root"]), (["DAG"], "omh-pane omh-pane-page"))
+        # glyph, title, done/total, which chat, the state where the glyph does not say it, when
+        self.assertEqual(listed["rows"][0]["text"], ["●", "Run feat", "1/4", "this session", "26m"])
+        self.assertEqual(listed["rows"][1]["text"], ["○", "Run paused-one", "0/2", "session aaaa1111", "paused", "26m"])
+        self.assertEqual(listed["rows"][2]["text"], ["✓", "Run old-done", "2/2", "session aaaa1111", "10m ago"])
+        self.assertEqual(listed["rows"][3]["text"], ["▲", "Run stopped-one", "0/2", "session cccc3333", "stopped", "10m ago"])
+        # with nothing asked for, the first live run is the one shown
+        self.assertEqual([row["run"] for row in listed["rows"] if row["current"]], ["feat"])
+        self.assertEqual(model["when"], ["12m", "3h ago", "2d ago"])
+
+    def test_an_ask_lands_on_its_run_and_an_unlisted_one_on_the_first(self) -> None:
+        picks = self._drive()["model"]["picks"]
+        self.assertEqual(
+            picks,
+            {"default": "feat", "by_key": "stopped-one", "by_session_and_run": "old-done", "by_session": "paused-one",
+             "unlisted": "feat"},
+        )
+        self.assertIsNone(self._drive()["model"]["none"])
+
+    def test_the_list_says_one_plain_line_where_it_has_nothing_to_list(self) -> None:
+        """Mutation: draw the rows from a failed read, or nothing at all: the page reads as an empty store."""
+        states = self._drive()["list"]
+        self.assertEqual(states["pending"]["lines"], ["reading…"])
+        self.assertEqual(states["gatewayClosed"]["lines"], ["gateway closed"])
+        unavailable = "Not available: the OMH backend did not answer"
+        self.assertEqual(states["transportFailure"]["lines"], [unavailable, "OMH backend: fetch failed"])
+        self.assertEqual(states["backendError"]["lines"], [unavailable, "OMH backend: RuntimeError: store gone"])
+        self.assertEqual(states["empty"]["empty"], ["No DAG runs yet A dag-ulw run started in any session is listed here."])
+        for name in ("pending", "gatewayClosed", "transportFailure", "backendError", "empty"):
+            with self.subTest(name=name):
+                self.assertEqual((states[name]["rows"], states[name]["sub"]), ([], []))
+                # with no run to show, no run is asked for
+                self.assertFalse(states[name]["query"]["enabled"])
+        self.assertEqual(states["listed"]["lines"], ["The list is cut at its limit: older runs are not shown."])
+        self.assertEqual(states["staleNotice"], ["The list is cut at its limit: older runs are not shown.", "OMH backend: socket hang up"])
+
+    def test_the_picked_run_is_read_from_its_own_route_and_polled_as_the_pane_polls(self) -> None:
+        main = self._drive()["main"]
+        query = main["noNode"]["query"]
+        self.assertEqual(query["queryKey"], ["omh", "run", PAGE_KEY_B, "feat"])
+        self.assertEqual(query["restCalls"], [f"/run?key={PAGE_KEY_B}&run=feat"])
+        self.assertEqual(self._drive()["runPath"], f"/run?key={PAGE_KEY_B}&run=feat")
+        self.assertTrue(query["enabled"])
+        self.assertEqual(query["refetchInterval"], 2000, "a running run is read at the busy interval")
+        self.assertEqual(main["settled"]["refetchInterval"], 5000)
+        self.assertEqual(main["settled"]["queryKey"], ["omh", "run", PAGE_KEY_A, "old-done"])
+        self.assertTrue(query["keepsSameRun"])
+        self.assertTrue(query["dropsOtherRun"], "another run's answer is never shown under this one")
+        self.assertEqual(main["afterRowPress"], ["feat"])
+
+    def test_the_picked_run_shows_its_head_verdict_and_criteria_and_the_pane_s_own_graph(self) -> None:
+        """Mutation: draw a second graph for the page: the cards, layers and fold modes drift from the pane's."""
+        main = self._drive()["main"]["noNode"]
+        self.assertEqual((main["name"], main["state"], main["goal"]), (["Run feat"], ["● running"], ["Ship the feature"]))
+        self.assertEqual(main["meta"][:4], ["done 1/4", "1 parked", "2 waiting", "this session"])
+        self.assertEqual(main["meta"][4:], ["Started 1/1 00:16:40"])
+        self.assertEqual(main["verdict"], ["Verdict", "unverified", "criteria unmet: docs", "verification open: v"])
+        self.assertEqual(
+            main["criteria"],
+            [["✓", "api", "The export API returns CSV", "met"], ["✕", "docs", "The docs name it", "unmet"],
+             ["○", "perf", "It answers in a second", "not judged"]],
+        )
+        # The pane's cards, by the backend's states as `_DAG_VIEW` reads them; the superseded node is not one.
+        self.assertEqual([(card["lane"], card["state"]) for card in main["cards"]],
+                         [("a", "waiting"), ("c", "done"), ("b", "waiting"), ("v", "waiting")])
+        self.assertEqual(main["cards"][2]["text"], ["b", "○ Waits on 1 lane"])
+        self.assertEqual(main["foldBar"], 1, "the fold modes are the pane's")
+        # `/run` carries no usage, and the page has its own head and detail: the view draws none of its own.
+        self.assertEqual((main["runHead"], main["stats"], main["paneDetail"]), (0, 0, 0))
+        self.assertEqual(main["work"], ["false"])
+        self.assertEqual(main["notes"], ["1 superseded node not drawn", "Pick a node to read its attempts, handoff and links."])
+
+    def test_a_run_that_cannot_be_read_says_so_under_its_head(self) -> None:
+        main = self._drive()["main"]
+        # the head comes from the list, so it stands while the run's own read is out or failed
+        for name in ("pending", "transportFailure", "backendError"):
+            with self.subTest(name=name):
+                self.assertEqual((main[name]["name"], main[name]["cards"]), (["Run feat"], []))
+        self.assertEqual(main["pending"]["empty"], [])
+        self.assertEqual(main["transportFailure"]["empty"], ["Not available: the OMH backend did not answer"])
+        self.assertEqual(main["backendError"]["empty"], ["This run cannot be shown unknown run"])
+
+    def test_the_node_detail_shows_attempts_handoff_links_and_the_way_into_the_child(self) -> None:
+        """Mutation: drop a block of the detail: the page shows no more than the pane's card did."""
+        report = self._drive()
+        node = report["nodes"]["c"]
+        self.assertEqual((node["id"], node["name"], node["badge"]), ("c", ["Write C"], ["✓ done · accepted"]))
+        self.assertEqual(node["facts"], [["Role", "build"], ["Model", "openai/gpt-x"], ["Provider", "openrouter"], ["Route", "quick · head"]])
+        self.assertEqual(node["captions"], [["Attempts", "1"], ["Handoff"], ["Pull requests", "5"]])
+        self.assertEqual(node["attempts"], [["#1", "accepted", "1/1 00:16:40–1/1 00:25:00", "opened https://github.com/acme/app/pull/42"]])
+        # the handoff is preformatted text, its lines and indentation as written
+        self.assertEqual(node["handoff"], [{"type": "pre", "text": "Done.\n  the PR and docs\n"}])
+        self.assertEqual(node["notes"], [])
+        self.assertEqual(node["actions"], ["Open child session"])
+        self.assertEqual(report["childOpened"], {"sessions": ["20261202_100500_child001"], "notified": []})
+        self.assertEqual(
+            report["childRefused"],
+            [{"kind": "error", "message": "The child session did not open: Session open was superseded"}],
+        )
+        withNode = report["main"]["withNode"]
+        self.assertEqual(withNode["work"], ["true"])
+        self.assertEqual([card["lane"] for card in withNode["cards"] if card["picked"]], ["c"])
+        self.assertNotIn("Pick a node to read its attempts, handoff and links.", withNode["notes"])
+        self.assertIsNone(report["afterClose"], "pressing the open card again closes the detail")
+
+    def test_only_an_https_address_is_a_link_and_it_opens_through_the_host_s_door(self) -> None:
+        """Mutation: make every recorded address a link, or open one with `window.open`: text a child wrote would
+        run a script address or leave the app unchecked."""
+        report = self._drive()
+        links = report["nodes"]["c"]["links"]
+        self.assertEqual(
+            [(link["type"], link["text"], link["press"]) for link in links],
+            [
+                ("button", "github.com/acme/app/pull/42", "function"),
+                ("button", "gitlab.com/group/sub/app/-/merge_requests/7", "function"),
+                ("span", "http://github.com/acme/app/pull/43", "undefined"),
+                ("span", "javascript:alert(1)//github.com/acme/app/pull/44", "undefined"),
+                ("span", "https://github.com@evil.example/acme/app/pull/45", "undefined"),
+            ],
+        )
+        self.assertEqual(report["opened"], ["https://github.com/acme/app/pull/42", "https://gitlab.com/group/sub/app/-/merge_requests/7"])
+        self.assertEqual(
+            report["links"],
+            [{"href": "https://github.com/acme/app/pull/42", "label": "github.com/acme/app/pull/42"}, None, None, None, None, None, None],
+        )
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        self.assertNotIn("window.open", source)
+        self.assertNotIn("location.href", source)
+
+    def test_a_parked_node_shows_its_handle_its_wake_and_every_attempt(self) -> None:
+        node = self._drive()["nodes"]["a"]
+        self.assertEqual(node["badge"], ["○ waiting · parked"])
+        self.assertEqual(node["captions"], [["Attempts", "2"], ["Parked"], ["Handoff"]])
+        self.assertEqual(
+            node["attempts"],
+            [
+                ["#1", "parked", "1/1 00:16:40–1/1 00:16:40", "Waits on ci:run-1 · Wake 1/1 00:16:50 · Wake asked for 1/1 00:17:40"],
+                ["#2", "parked", "1/1 00:16:50–1/1 00:16:50", "Waits on ci:run-2 · Wake 1/1 01:16:40"],
+            ],
+        )
+        self.assertEqual(node["facts"][4:], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
+        self.assertEqual(node["handoff"], [{"type": "pre", "text": "partial report"}])
+        self.assertEqual(node["notes"], ["Cut: the handoff is longer than the part shown."])
+        self.assertEqual(node["actions"], [], "no child, so no way into one")
+
+    def test_a_node_not_handed_out_says_so_and_says_it_has_no_handoff(self) -> None:
+        node = self._drive()["nodes"]["b"]
+        self.assertEqual(node["attempts"], [])
+        self.assertEqual(node["handoff"], [])
+        self.assertEqual(
+            node["notes"],
+            ["Not handed out yet.", "No handoff to show: none was written yet, or the run keeps its handoffs on another machine."],
+        )
+        self.assertEqual(node["facts"], [["Role", "build"], ["Model", "—"], ["Provider", "—"], ["Route", "—"]])
+        self.assertEqual((node["links"], node["actions"]), ([], []))
+
+    def test_a_handoff_is_shown_as_text_without_escapes_or_reordering_controls(self) -> None:
+        self.assertEqual(self._drive()["handoffText"], "line one\nred evil\ttab!")
+
+    def test_a_node_state_is_drawn_as_every_other_view_draws_it(self) -> None:
+        """Mutation: map a derived state another way here: a parked node reads waiting in the pane and failed on
+        the page."""
+        self.assertEqual(
+            self._drive()["nodeView"],
+            {state: list(view) for state, view in delegation_graph._DAG_VIEW.items()},
+        )
+
+    def test_a_chat_row_draws_a_chip_only_for_a_live_run_and_the_chip_opens_the_page_on_it(self) -> None:
+        """Mutation: draw the chip for every listed run, or let its press reach the row: every chat that ever ran a
+        DAG carries a count, and a press opens the chat instead of the page."""
+        report = self._drive()
+        chips = report["chips"]
+        self.assertEqual(chips["running"]["text"], ["1/4"])
+        self.assertEqual(chips["paused"]["text"], ["0/2"])
+        self.assertEqual((chips["running"]["className"], chips["running"]["type"]), ("omh-bar omh-bar-run", "span"))
+        # the redesigned shell's row is one button: the chip is no button inside it and no tab stop of its own
+        self.assertEqual((chips["running"]["role"], chips["running"]["tab"]), ("button", -1))
+        for name in ("stopped", "unknown", "none"):
+            with self.subTest(name=name):
+                self.assertIsNone(chips[name], "a row with no live run draws nothing")
+        self.assertIsNone(report["chipOnError"], "a failed read vouches for no chip")
+        self.assertEqual(report["chipPress"], {"navigated": ["/omh-dag"], "stopped": 1, "current": ["paused-one"]})
+
+    def test_one_poll_feeds_every_reader_and_holds_no_timer_while_the_window_is_hidden(self) -> None:
+        """Mutation: poll per row, or keep the timer while hidden: a sidebar of rows is a read each on every tick,
+        and a minimized window keeps reading."""
+        poll = self._drive()["poll"]
+        self.assertEqual(poll["hidden"], {"reads": [], "timers": 0, "listening": ["visibilitychange"]})
+        # three readers, one read, one timer: at the busy interval while a run is moving
+        self.assertEqual(poll["shown"], {"reads": ["/runs"], "timers": [2000], "heard": [1, 1, 1]})
+        self.assertEqual(poll["joined"], {"reads": 1, "timers": 1}, "a reader that joins between reads starts none")
+        # the next tick is one read for all three, and the floor once nothing is moving
+        self.assertEqual(poll["nextTick"], {"reads": ["/runs", "/runs"], "timers": [2000, 5000], "heard": [2, 2, 2]})
+        self.assertEqual(poll["hiddenAgain"], {"cleared": 1, "timers": 2})
+        # a closed gateway is not asked; the feed looks again at the floor
+        self.assertEqual(poll["gatewayClosed"], {"reads": 2, "timers": [2000, 5000, 5000]})
+        self.assertEqual(poll["left"], {"listening": 0})
+        self.assertEqual(self._drive()["afterDispose"], ["reading…"])
+
+    def test_the_pane_links_to_the_page_only_where_the_page_can_be_opened(self) -> None:
+        report = self._drive()
+        link = report["paneLink"]
+        self.assertEqual((link["count"], link["label"]), (1, ["Open in DAG page"]))
+        # the pane knows its chat, so the page opens on that chat's run
+        self.assertEqual((link["navigated"], link["current"]), (["/omh-dag"], ["paused-one"]))
+        self.assertEqual(report["paneLinkWithoutNavigate"], 0)
+
+    def test_the_page_s_words_follow_the_redesigned_shell_s_wording(self) -> None:
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        wording = source[source.index("export const REDESIGN_WORDING") : source.index("const TABLES")]
+        self.assertIn("pgOpenChild: 'Open child chat'", wording)
+        self.assertIn("pgEmptyDescription: 'A dag-ulw run started in any chat is listed here.'", wording)
 
 
 class DoctorDesktopHalfTests(unittest.TestCase):

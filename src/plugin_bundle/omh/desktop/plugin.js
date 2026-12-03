@@ -75,6 +75,19 @@
 // upstream. A running lane's start is the pane's receive time less what the
 // reader counted, so it can sit a poll late. Where a figure would rest on a
 // lane with no clock or a cut graph, the pane says so or shows none.
+//
+// The DAG page (`/omh-dag`, a rail entry named DAG) is the same graph with the
+// room the pane lacks, on a host that has the routes and sidebar nav areas:
+// the dag-ulw runs of every chat from `/runs`, live ones first, and the picked
+// run from `/run` in full: its goal, counts, verdict and criteria, the graph
+// drawn by the pane's own view, and beside it the picked node's attempts,
+// park, handoff text and pull-request links. A chat row whose chat has a live
+// run carries a done/total chip that opens the page on that run, where the
+// host has the session row areas. One `/runs` poll for the window feeds the
+// page's list and every row's chip; it stops while the window is hidden or
+// nobody reads it. Each newer SDK export is read off the namespace import and
+// checked, so a host without one still registers the pane and the status item.
+import * as sdk from '@hermes/plugin-sdk'
 import {
   Badge,
   GlyphSpinner,
@@ -108,11 +121,19 @@ export const PLAN_WINDOW_ROWS = 8
 export const SECTION_ORDER = ['usage', 'catches', 'plan', 'dag', 'agents']
 const FOLD_STORE = 'omh-pane-folds'
 const DAG_VIEW_STORE = 'omh-pane-dag-view'
+// The DAG page's contribution id and its route: one segment, as the host's routes area takes it.
+export const PAGE_ID = 'dag'
+export const PAGE_PATH = '/omh-dag'
 
 // Bound in register(); ctx.rest is scoped to this plugin's namespace.
 let rest = null
 // Bound in register() when the host offers ctx.i18n; the local table otherwise.
 let pluginI18n = null
+// Bound in register() when the host offers ctx.os.openExternal: the one door a pull-request link leaves the app by.
+let openExternal = null
+// True while the DAG page's route is registered and the host can navigate to it: the pane's link to the page and the
+// chat rows' chip are drawn only then.
+let pageReachable = false
 
 // Every comparison in the file goes through these two, so neither angle
 // bracket appears in it. NaN answers false, as the operators would.
@@ -156,6 +177,18 @@ function fetchHud(sessionId, dagRun, dagOpen) {
     return Promise.reject(new Error('omh plugin context is not registered'))
   }
   return rest(hudPath(sessionId, dagRun, dagOpen))
+}
+
+// One run in full, named as `/runs` listed it: its session key directory and its run id.
+export function runPath(key, run) {
+  return `/run?key=${encodeURIComponent(key)}&run=${encodeURIComponent(run)}`
+}
+
+function fetchRun(key, run) {
+  if (!rest) {
+    return Promise.reject(new Error('omh plugin context is not registered'))
+  }
+  return rest(runPath(key, run))
 }
 
 // A small JSON record in the app's local storage; an empty one where storage
@@ -451,6 +484,52 @@ export const EN = {
   figNodes: function (vars) {
     return plural(vars.count, 'node')
   },
+  wordParked: 'parked',
+  pgTitle: 'DAG',
+  pgSummary: '{live} live · {total} listed',
+  pgLive: 'Live',
+  pgEarlier: 'Earlier',
+  pgEmptyTitle: 'No DAG runs yet',
+  pgEmptyDescription: 'A dag-ulw run started in any session is listed here.',
+  pgTruncated: 'The list is cut at its limit: older runs are not shown.',
+  pgAgo: '{time} ago',
+  pgRunUnreadable: 'This run cannot be shown',
+  pgNoNodes: 'This run has no node to draw.',
+  pgGoal: 'Goal',
+  pgVerdict: 'Verdict',
+  pgVerdictVerified: 'verified',
+  pgVerdictUnverified: 'unverified',
+  pgVerdictVerifyFailed: 'verify failed',
+  pgCriteria: 'Criteria',
+  pgCriterionMet: 'met',
+  pgCriterionUnmet: 'unmet',
+  pgCriterionUnobserved: 'unobserved',
+  pgCriterionOpen: 'not judged',
+  pgSuperseded: function (vars) {
+    return `${plural(vars.count, 'superseded node')} not drawn`
+  },
+  pgNodeHint: 'Pick a node to read its attempts, handoff and links.',
+  pgRole: 'Role',
+  pgModel: 'Model',
+  pgProvider: 'Provider',
+  pgRoute: 'Route',
+  pgAttempts: 'Attempts',
+  pgAttemptNone: 'Not handed out yet.',
+  pgAttemptOpen: 'open',
+  pgParked: 'Parked',
+  pgParkHandle: 'Waits on',
+  pgParkWake: 'Wake',
+  pgParkAsked: 'Wake asked for',
+  pgParksLeft: 'Parks left',
+  pgHandoff: 'Handoff',
+  pgHandoffAbsent: 'No handoff to show: none was written yet, or the run keeps its handoffs on another machine.',
+  pgHandoffCut: 'Cut: the handoff is longer than the part shown.',
+  pgHandoffEmpty: 'The handoff is empty.',
+  pgLinks: 'Pull requests',
+  pgOpenChild: 'Open child session',
+  pgOpenChildFailed: 'The child session did not open: {message}',
+  pgOpenPage: 'Open in DAG page',
+  pgBadgeTip: 'DAG {title} · {state}: open in the DAG page',
 }
 
 export const KO = {
@@ -697,6 +776,50 @@ export const KO = {
   figCache: '캐시',
   figNodeTime: '노드 시간',
   figNodes: '노드 {count}개',
+  wordParked: '보류',
+  pgTitle: 'DAG',
+  pgSummary: '진행 중 {live} · 목록 {total}',
+  pgLive: '진행 중',
+  pgEarlier: '이전',
+  pgEmptyTitle: '아직 DAG 실행 없음',
+  pgEmptyDescription: '어느 세션에서든 시작한 dag-ulw 실행이 여기에 나열됩니다.',
+  pgTruncated: '목록이 한도에서 잘렸습니다. 더 오래된 실행은 표시되지 않습니다.',
+  pgAgo: '{time} 전',
+  pgRunUnreadable: '이 실행을 표시할 수 없습니다',
+  pgNoNodes: '이 실행에는 그릴 노드가 없습니다.',
+  pgGoal: '목표',
+  pgVerdict: '판정',
+  pgVerdictVerified: '검증됨',
+  pgVerdictUnverified: '검증 안 됨',
+  pgVerdictVerifyFailed: '검증 실패',
+  pgCriteria: '기준',
+  pgCriterionMet: '충족',
+  pgCriterionUnmet: '미충족',
+  pgCriterionUnobserved: '관찰 안 됨',
+  pgCriterionOpen: '판정 전',
+  pgSuperseded: '대체된 노드 {count}개는 그리지 않습니다',
+  pgNodeHint: '노드를 고르면 시도, 핸드오프, 링크를 볼 수 있습니다.',
+  pgRole: '역할',
+  pgModel: '모델',
+  pgProvider: '제공자',
+  pgRoute: '경로',
+  pgAttempts: '시도',
+  pgAttemptNone: '아직 넘기지 않았습니다.',
+  pgAttemptOpen: '진행 중',
+  pgParked: '보류',
+  pgParkHandle: '대기 대상',
+  pgParkWake: '깨울 시각',
+  pgParkAsked: '요청한 깨울 시각',
+  pgParksLeft: '남은 보류 횟수',
+  pgHandoff: '핸드오프',
+  pgHandoffAbsent: '표시할 핸드오프가 없습니다. 아직 쓰지 않았거나, 이 실행의 핸드오프가 다른 머신에 있습니다.',
+  pgHandoffCut: '잘림: 핸드오프가 표시된 부분보다 깁니다.',
+  pgHandoffEmpty: '핸드오프가 비어 있습니다.',
+  pgLinks: '풀 리퀘스트',
+  pgOpenChild: '자식 세션 열기',
+  pgOpenChildFailed: '자식 세션을 열지 못했습니다: {message}',
+  pgOpenPage: 'DAG 페이지에서 열기',
+  pgBadgeTip: 'DAG {title} · {state}: DAG 페이지에서 열기',
 }
 
 export const ZH = {
@@ -943,6 +1066,50 @@ export const ZH = {
   figCache: "cache",
   figNodeTime: "node 耗时",
   figNodes: "{count} 个 node",
+  wordParked: "挂起",
+  pgTitle: "DAG",
+  pgSummary: "进行中 {live} · 共列出 {total}",
+  pgLive: "进行中",
+  pgEarlier: "更早",
+  pgEmptyTitle: "还没有 DAG 运行",
+  pgEmptyDescription: "任何会话里启动的 dag-ulw 运行都会列在这里。",
+  pgTruncated: "列表已到上限：更早的运行没有显示。",
+  pgAgo: "{time} 前",
+  pgRunUnreadable: "无法显示这次运行",
+  pgNoNodes: "这次运行没有可画的 node。",
+  pgGoal: "目标",
+  pgVerdict: "判定",
+  pgVerdictVerified: "已验证",
+  pgVerdictUnverified: "未验证",
+  pgVerdictVerifyFailed: "验证失败",
+  pgCriteria: "标准",
+  pgCriterionMet: "满足",
+  pgCriterionUnmet: "未满足",
+  pgCriterionUnobserved: "未观察到",
+  pgCriterionOpen: "未判定",
+  pgSuperseded: "{count} 个被取代的 node 不画出",
+  pgNodeHint: "选一个 node 查看它的尝试、handoff 和链接。",
+  pgRole: "角色",
+  pgModel: "model",
+  pgProvider: "provider",
+  pgRoute: "route",
+  pgAttempts: "尝试",
+  pgAttemptNone: "还没有派出。",
+  pgAttemptOpen: "进行中",
+  pgParked: "挂起",
+  pgParkHandle: "等待",
+  pgParkWake: "唤醒时间",
+  pgParkAsked: "请求的唤醒时间",
+  pgParksLeft: "剩余挂起次数",
+  pgHandoff: "handoff",
+  pgHandoffAbsent: "没有可显示的 handoff：还没有写出，或这次运行的 handoff 在另一台机器上。",
+  pgHandoffCut: "已截断：handoff 比显示的部分更长。",
+  pgHandoffEmpty: "handoff 是空的。",
+  pgLinks: "Pull request",
+  pgOpenChild: "打开子会话",
+  pgOpenChildFailed: "子会话未能打开：{message}",
+  pgOpenPage: "在 DAG 页面打开",
+  pgBadgeTip: "DAG {title} · {state}：在 DAG 页面打开",
 }
 
 // The redesigned shell's wording (Hermes Desktop's DESIGN.md terminology: the classic shell says Sessions, the
@@ -957,7 +1124,10 @@ export const REDESIGN_WORDING = {
     dgSession: 'chat {tail}',
     agentsEmpty: 'No subagents or routes in this chat',
     catchesEmpty: 'Nothing caught in this chat',
-    dagEmptyTitle: 'No DAG in this chat'
+    dagEmptyTitle: 'No DAG in this chat',
+    pgEmptyDescription: 'A dag-ulw run started in any chat is listed here.',
+    pgOpenChild: 'Open child chat',
+    pgOpenChildFailed: 'The child chat did not open: {message}'
   },
   zh: {
     scopeSession: "本对话",
@@ -967,7 +1137,10 @@ export const REDESIGN_WORDING = {
     dgSession: "chat {tail}",
     agentsEmpty: "本对话没有 subagent 或 route",
     catchesEmpty: "本对话没有拦截记录",
-    dagEmptyTitle: "本对话没有 DAG"
+    dagEmptyTitle: "本对话没有 DAG",
+    pgEmptyDescription: "任何对话里启动的 dag-ulw 运行都会列在这里。",
+    pgOpenChild: "打开子对话",
+    pgOpenChildFailed: "子对话未能打开：{message}"
   }
 }
 
@@ -2549,6 +2722,308 @@ export function markedLanes(dag, mark) {
 }
 
 // ---------------------------------------------------------------------------
+// The DAG page's model: the runs `/runs` lists (`omh_desktop_runs/v1`) and one
+// run in full from `/run` (`omh_desktop_run/v1`), as `desktop_runs.py` builds
+// them. Nothing is worked out here that the backend did not send, beyond
+// putting live runs first, counting, and laying a run's nodes out as the graph
+// the pane's own view draws.
+// ---------------------------------------------------------------------------
+
+// A run that is not over: still moving, held by the person, or waiting on a repair. `unavailable` (its ledger was
+// pruned) is not one: nothing vouches that it moves.
+const LIVE_RUN_STATES = new Set(['running', 'paused', 'needs_repair'])
+// A run's state (`dag_run.run_state`) as the lane state whose glyph and colour its row takes.
+const RUN_STATE_LANES = { running: 'running', paused: 'waiting', needs_repair: 'stuck', stopped: 'failed', cancelled: 'interrupted', done: 'done' }
+// The backend's own cuts (`desktop_runs.GOAL_CHARS`, `SUMMARY_CHARS`), longer than `safeText` keeps.
+const GOAL_CHARS = 240
+const SUMMARY_CHARS = 200
+
+function stamp(value) {
+  return Number.isFinite(value) && exceeds(value, 0) ? value : null
+}
+
+function wholeCount(value) {
+  return Number.isInteger(value) && reaches(value, 0) ? value : 0
+}
+
+// One run as its row and the page's head read it.
+export function runEntry(raw) {
+  const counts = raw.counts && typeof raw.counts === 'object' ? raw.counts : {}
+  const state = safeText(raw.state)
+  const lane = own(RUN_STATE_LANES, state) ? RUN_STATE_LANES[state] : 'unknown'
+  const run = safeText(raw.run)
+  return {
+    key: safeText(raw.key),
+    run,
+    title: safeText(raw.title) || run,
+    goal: sanitizeText(raw.goal).slice(0, GOAL_CHARS),
+    state,
+    live: LIVE_RUN_STATES.has(state),
+    glyph: laneMark(lane).glyph,
+    tone: segmentTone(`status:${lane}`),
+    word: stateWord(state) || '?',
+    session: safeText(raw.session),
+    counts: {
+      total: wholeCount(counts.total),
+      done: wholeCount(counts.done),
+      running: wholeCount(counts.running),
+      out: wholeCount(counts.out),
+      failed: wholeCount(counts.failed),
+      parked: wholeCount(counts.parked),
+      waiting: wholeCount(counts.waiting)
+    },
+    started: stamp(raw.started),
+    updated: stamp(raw.updated),
+    ended: stamp(raw.ended),
+    verdict: safeText(raw.verdict)
+  }
+}
+
+// The list: live runs first, then the earlier ones, each group in the order the backend sent (newest change first).
+export function runsModel(payload) {
+  const entries = rows(payload && payload.runs)
+    .map(runEntry)
+    .filter(function (entry) {
+      return entry.key && entry.run
+    })
+  return {
+    live: entries.filter(function (entry) {
+      return entry.live
+    }),
+    earlier: entries.filter(function (entry) {
+      return !entry.live
+    }),
+    truncated: !!payload && payload.truncated === true
+  }
+}
+
+// Whether any listed run is moving now: the list is read faster while one is.
+export function runsBusy(payload) {
+  return rows(payload && payload.runs).some(function (item) {
+    return item.state === 'running'
+  })
+}
+
+// The run the page shows: the one asked for by session key and run id; else that chat's run of that id, or the first
+// of that chat's runs (a live one where it has any); else the first listed.
+export function pickedRun(model, want) {
+  const all = model.live.concat(model.earlier)
+  const asked = want || {}
+  const first = function (test) {
+    return all.find(test) || null
+  }
+  return (
+    (asked.key
+      ? first(function (entry) {
+          return entry.key === asked.key && entry.run === asked.run
+        })
+      : null) ||
+    (asked.session && asked.run
+      ? first(function (entry) {
+          return entry.session === asked.session && entry.run === asked.run
+        })
+      : null) ||
+    (asked.session
+      ? first(function (entry) {
+          return entry.session === asked.session
+        })
+      : null) ||
+    all[0] ||
+    null
+  )
+}
+
+// The newest live run of one chat, for its row's chip; null where the chat has none.
+export function liveRunOf(payload, sessionId) {
+  if (!sessionId) return null
+  const raw = rows(payload && payload.runs).find(function (item) {
+    return item.session === sessionId && LIVE_RUN_STATES.has(item.state)
+  })
+  return raw ? runEntry(raw) : null
+}
+
+// `4m`, `2h`, `3d`: how long ago, at the grain a list row needs.
+export function agoText(seconds) {
+  if (!Number.isFinite(seconds)) return ''
+  const past = Math.max(0, Math.floor(seconds))
+  if (exceeds(60, past)) return `${past}s`
+  if (exceeds(3600, past)) return `${Math.floor(past / 60)}m`
+  if (exceeds(86400, past)) return `${Math.floor(past / 3600)}h`
+  return `${Math.floor(past / 86400)}d`
+}
+
+// A row's last cell: how long a live run has been going, how long ago an earlier one ended (or last changed).
+export function runWhen(entry, now) {
+  if (entry.live) return entry.started === null ? '' : agoText(now - entry.started)
+  const at = entry.ended === null ? entry.updated : entry.ended
+  return at === null ? '' : t('pgAgo', { time: agoText(now - at) })
+}
+
+// A dag node's derived state (`dag_run.derive`) as the lane state its card is drawn in and the word beside it:
+// `delegation_graph._DAG_VIEW`, held equal by tests/test_desktop_half.py. A superseded node is not drawn.
+export const RUN_NODE_VIEW = {
+  accepted: ['done', 'accepted'],
+  repaired: ['done', 'repaired'],
+  carried: ['done', 'carried'],
+  failed: ['failed', 'failed'],
+  blocked: ['failed', 'blocked'],
+  handed_out: ['dispatched', 'handed out'],
+  running: ['running', 'running'],
+  returned: ['dispatched', 'returned'],
+  ready: ['waiting', 'ready'],
+  waiting: ['waiting', 'waiting'],
+  held: ['waiting', 'held'],
+  cancelled: ['interrupted', 'cancelled'],
+  interrupted: ['interrupted', 'stopped'],
+  parked: ['waiting', 'parked']
+}
+const SATISFIED_NODE_STATES = new Set(['accepted', 'repaired', 'carried'])
+// The run states in which a held node may still run by itself (`delegation_graph.DAG_OPEN_STATES`).
+const MOVING_RUN_STATES = new Set(['running', 'paused'])
+
+function nodeDeps(record) {
+  return (Array.isArray(record.deps) ? record.deps : []).map(safeText).filter(Boolean)
+}
+
+// One run's nodes in the delegation graph's shape, so `dagModel` lays them out and the pane's view draws them: a
+// lane a node, an edge a dependency. `/run` sends no usage and no child clock, so the cards carry neither. Null
+// where the answer holds no run.
+export function runGraph(detail) {
+  const run = detail && detail.run && typeof detail.run === 'object' ? detail.run : null
+  if (!run) return null
+  const records = rows(detail.nodes).filter(function (record) {
+    return safeText(record.id) && record.state !== 'superseded'
+  })
+  const stateOf = {}
+  records.forEach(function (record) {
+    stateOf[safeText(record.id)] = safeText(record.state)
+  })
+  const moving = MOVING_RUN_STATES.has(safeText(run.state))
+  const nodes = []
+  const edges = []
+  records.forEach(function (record) {
+    const id = safeText(record.id)
+    const raw = stateOf[id]
+    const view = own(RUN_NODE_VIEW, raw) ? RUN_NODE_VIEW[raw] : ['unknown', raw]
+    const deps = nodeDeps(record).filter(function (dep) {
+      return own(stateOf, dep)
+    })
+    const attempts = rows(record.attempts)
+    nodes.push({
+      id,
+      kind: 'lane',
+      title: safeText(record.label) || id,
+      // A held node of a run that is not moving will not run by itself (`delegation_graph._add_dag_nodes`).
+      state: raw === 'held' && !moving ? 'interrupted' : view[0],
+      status: view[1],
+      category: safeText(record.category),
+      model: safeText(record.model),
+      role: safeText(record.role),
+      dag_origin: safeText(record.origin),
+      waits_on:
+        raw === 'waiting'
+          ? countOf(deps, function (dep) {
+              return !SATISFIED_NODE_STATES.has(stateOf[dep])
+            })
+          : 0,
+      summary: attempts.length ? attempts[attempts.length - 1].summary : ''
+    })
+    deps.forEach(function (from) {
+      edges.push({ from, to: id, kind: 'depends_on' })
+    })
+  })
+  return { status: 'active', source: 'dag_run', name: safeText(run.title) || safeText(run.run), nodes, edges }
+}
+
+// The nodes of a run an older repair group left behind: the backend sends them, the graph does not draw them.
+export function supersededCount(detail) {
+  return countOf(rows(detail && detail.nodes), function (record) {
+    return record.state === 'superseded'
+  })
+}
+
+// C0 and C1 controls except tab and newline, and the bidi controls that reorder what a reader sees: the backend drops
+// them from a handoff (`desktop_runs._DROPPED`), and so does the page, whatever answered.
+const HANDOFF_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
+
+// A handoff as written, lines kept: text a child wrote, shown as text and never as markup.
+export function handoffText(value) {
+  return String(value ?? '')
+    .replace(ESCAPE_SEQUENCE, '')
+    .replace(HANDOFF_CONTROLS, '')
+}
+
+// An address the page may hand to the host's external-link door: one the URL parser reads as `https:` with no
+// credentials in it. `label` is its host and path, what the link shows. Null for anything else.
+export function safeLink(value) {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password) return null
+    return { href: url.href, label: `${url.host}${url.pathname}` }
+  } catch (error) {
+    return null
+  }
+}
+
+function parkView(raw) {
+  const park = raw && typeof raw === 'object' ? raw : null
+  if (!park) return null
+  return {
+    handle: sanitizeText(park.handle).slice(0, 120),
+    wakeAt: stamp(park.wake_at),
+    wakeAsked: stamp(park.wake_asked),
+    parksLeft: Number.isInteger(park.parks_left) ? park.parks_left : null
+  }
+}
+
+// One node of a run as the page's detail reads it: every attempt, the park, the handoff and the links.
+export function runNodeView(record) {
+  const handoff = record.handoff && typeof record.handoff === 'object' ? record.handoff : {}
+  const id = safeText(record.id)
+  return {
+    id,
+    label: safeText(record.label) || id,
+    state: safeText(record.state),
+    role: safeText(record.role),
+    category: safeText(record.category),
+    model: safeText(record.model),
+    provider: safeText(record.provider),
+    route: safeText(record.route),
+    routeWhy: safeText(record.route_why),
+    childSession: safeText(record.child_session),
+    attempts: rows(record.attempts).map(function (attempt, index) {
+      return {
+        n: Number.isInteger(attempt.n) && exceeds(attempt.n, 0) ? attempt.n : index + 1,
+        state: safeText(attempt.state) || 'open',
+        started: stamp(attempt.started),
+        ended: stamp(attempt.ended),
+        summary: sanitizeText(attempt.summary).slice(0, SUMMARY_CHARS),
+        parked: parkView(attempt.parked)
+      }
+    }),
+    parked: parkView(record.parked),
+    handoff: { text: handoffText(handoff.text), truncated: handoff.truncated === true, present: handoff.present === true },
+    // A link is one only where it passes `safeLink`; anything else the backend sent is shown as plain text.
+    links: rows(record.links).map(function (link) {
+      return { text: sanitizeText(link.url).slice(0, SUMMARY_CHARS), kind: safeText(link.kind), link: safeLink(link.url) }
+    })
+  }
+}
+
+// The verdict's reason codes (`dag_run.goal_verdict`), each as words: `criteria_unmet:api,docs` reads
+// `criteria unmet: api,docs`.
+export function verdictReasons(raw) {
+  return (Array.isArray(raw) ? raw : [])
+    .map(function (code) {
+      const text = safeText(code)
+      const colon = text.indexOf(':')
+      return colon === -1 ? humanState(text) : `${humanState(text.slice(0, colon))}: ${text.slice(colon + 1)}`
+    })
+    .filter(Boolean)
+}
+
+// ---------------------------------------------------------------------------
 // What the pane and the status item render from one poll: the payload when
 // the reader answered, otherwise the one state the surface must say. A
 // transport failure keeps the last payload on screen under a quiet notice.
@@ -3061,6 +3536,61 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-dv-tally{white-space:nowrap}
 @container (max-width:300px){.omh-pane-section{flex-wrap:wrap}.omh-pane-section-toggle{flex-basis:14em}.omh-pane-controls{max-width:100%;margin-left:auto}.omh-pane-dv-card{min-width:100px}.omh-pane-dv-canvas{padding-right:22px}.omh-pane-dv-row{gap:44px 10px}.omh-pane-dv-mrow{grid-template-columns:28px 54px minmax(60px,1fr) 56px;row-gap:1px}.omh-pane-dv-mrow .omh-pane-dv-cell:first-child{grid-column:1/-1}.omh-pane-tok-split{grid-template-columns:minmax(0,1fr) auto}}
 .omh-pane-tok-k{text-overflow:ellipsis}
+/* The DAG page: the pane's root with a page's layout. A list column of rows, then the picked run; the node detail sits
+   beside the graph where the run's column is wide and under it where it is not. Its sizes are roles too. */
+.omh-pane-page{--omh-pg-pad:16px;--omh-pg-top:12px;--omh-pg-list:280px;--omh-pg-title-font:inherit;--omh-pg-title-size:15px;--omh-pg-title-weight:600}
+.omh-pane-page-head{flex:none;display:flex;align-items:baseline;gap:12px;min-width:0;padding:var(--omh-pg-top) var(--omh-pg-pad) 10px}
+.omh-pane-page-title{margin:0;font-family:var(--omh-pg-title-font);font-size:var(--omh-pg-title-size);font-weight:var(--omh-pg-title-weight);line-height:1.2;color:var(--ui-text-primary)}
+.omh-pane-page-sub{font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
+.omh-pane-page-body{flex:1;min-height:0;display:grid;grid-template-columns:var(--omh-pg-list) minmax(0,1fr);border-top:1px solid var(--omh-edge)}
+.omh-pane-page-list{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px;border-right:1px solid var(--omh-edge)}
+.omh-pane-page-main{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;container-type:inline-size;padding:14px var(--omh-pg-pad) 32px}
+.omh-pane-page-cap{display:flex;align-items:baseline;gap:8px;margin:12px 0 4px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--omh-label)}
+.omh-pane-page-cap-n{margin-left:auto;font-weight:400;letter-spacing:0;text-transform:none;color:var(--omh-text-readable)}
+.omh-pane-page-list .omh-pane-page-cap{padding:0 6px}
+.omh-pane-page-run{width:100%;margin:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.omh-pane-page-run[aria-current=true]{background:var(--omh-row-active)}
+.omh-pane-page-run:focus-visible{outline:2px solid var(--omh-pick);outline-offset:-2px}
+.omh-pane-page-line{margin:0;padding:6px;font-size:11.5px;color:var(--omh-text-readable);overflow-wrap:anywhere}
+.omh-pane-page-runhead{display:flex;flex-direction:column;gap:6px;min-width:0}
+.omh-pane-page-runline{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+.omh-pane-page-name{min-width:0;margin:0;font-size:16px;font-weight:600;line-height:1.3;color:var(--ui-text-primary);overflow-wrap:anywhere}
+.omh-pane-page-state{font-family:${MONO};font-size:11px;font-weight:600;white-space:nowrap;color:var(--omh-text-readable)}
+.omh-pane-page-meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-family:${MONO};font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-goal{margin:0;max-width:76ch;color:var(--ui-text-secondary);overflow-wrap:anywhere}
+.omh-pane-page-sec{min-width:0;margin-top:14px}
+.omh-pane-page-sec .omh-pane-page-cap{margin-top:0}
+.omh-pane-page-verdict{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:11.5px;color:var(--omh-text-readable)}
+.omh-pane-page-verdict .omh-pane-page-cap{margin:0}
+.omh-pane-page-verdict-w{font-family:${MONO};font-weight:600}
+.omh-pane-page-crit{display:grid;grid-template-columns:14px auto minmax(0,1fr) auto;gap:0 8px;align-items:baseline;padding:4px 0;border-top:1px solid var(--omh-edge);font-size:11.5px}
+.omh-pane-page-crit-id{font-family:${MONO};font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-crit-text{min-width:0;color:var(--ui-text-secondary);overflow-wrap:anywhere}
+.omh-pane-page-crit-w{font-family:${MONO};font-size:10.5px;color:var(--omh-text-readable);white-space:nowrap}
+.omh-pane-page-work{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 24px;align-items:start;margin-top:14px;padding-top:10px;border-top:1px solid var(--omh-edge)}
+.omh-pane-page-graph{min-width:0}
+.omh-pane-page-node{min-width:0}
+@container (min-width:880px){.omh-pane-page-work[data-node=true]{grid-template-columns:minmax(0,1fr) minmax(300px,380px)}.omh-pane-page-work[data-node=true] .omh-pane-page-node{position:sticky;top:0;padding-left:20px;border-left:1px solid var(--omh-edge)}}
+.omh-pane-page-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px}
+.omh-pane-page-att{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:1px 8px;align-items:baseline;padding:5px 0;border-top:1px solid var(--omh-edge);font-size:11px}
+.omh-pane-page-att-n{font-family:${MONO};color:var(--omh-text-readable)}
+.omh-pane-page-att-state{font-family:${MONO};font-weight:600;color:var(--omh-text-readable)}
+.omh-pane-page-att-when{font-family:${MONO};text-align:right;color:var(--omh-text-readable);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.omh-pane-page-att-text{grid-column:1/-1;color:var(--ui-text-secondary);overflow-wrap:anywhere}
+.omh-pane-page-handoff{box-sizing:border-box;max-height:320px;margin:0;padding:8px 10px;overflow:auto;border:1px solid var(--omh-box-edge);border-radius:var(--omh-r-card);background:var(--omh-box-fill);font-family:${MONO};font-size:11px;line-height:1.5;color:var(--ui-text-secondary);white-space:pre-wrap;overflow-wrap:anywhere}
+.omh-pane-page-note{margin:4px 0 0;font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-link{display:block;max-width:100%;margin:0;padding:3px 0;border:0;background:none;font-family:${MONO};font-size:11px;text-align:left;color:var(--omh-run);cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button.omh-pane-page-link:hover{text-decoration:underline}
+.omh-pane-page-link-off{color:var(--omh-text-readable);cursor:text;white-space:normal;overflow-wrap:anywhere}
+.omh-pane-page-act{margin:14px 0 0;padding:3px 10px;font:inherit;font-size:11.5px;color:var(--ui-text-primary);background:none;border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);cursor:pointer}
+.omh-pane-page-act:hover{background:var(--omh-row-hover)}
+.omh-pane-dag-open{flex:none;margin:0;padding:1px 5px;font:inherit;font-size:11px;line-height:1.3;color:var(--omh-text-readable);background:none;border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);cursor:pointer}
+.omh-pane-dag-open:hover,.omh-pane-dag-open:focus-visible{color:var(--ui-text-primary);background:var(--omh-row-hover);outline:none}
+@container (max-width:720px){.omh-pane-page-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(96px,34%) minmax(0,1fr)}.omh-pane-page-list{border-right:0;border-bottom:1px solid var(--omh-edge)}}
+/* A chat row's chip: OMH's item in the app's own chrome, as the status bar's is, so it takes that root's roles and
+   resets what a row does not want of a bar item. */
+.omh-bar-run{height:auto;gap:0;padding:0 5px;border-radius:var(--omh-r-pill);font-family:${MONO};font-size:10px;line-height:15px;color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 14%,transparent);cursor:pointer}
+.omh-bar-run:hover{color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 24%,transparent)}
 /* Tone classes last: a tone on a cell wins over the cell's own resting colour. */
 .omh-pane-accent{color:var(--omh-run)}\n.omh-pane-ok{color:var(--omh-ok)}
 .omh-pane-warn{color:var(--omh-warn)}
@@ -3099,6 +3629,9 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 :root[data-shell='portal'] .omh-pane-dv-bar i{background:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-card[data-tone=ok]{--dv-c:var(--portal-stroke-strong)}
 :root[data-shell='portal'] .omh-pane-dv-card{background:var(--portal-surface-card)}
+:root[data-shell='portal'] .omh-pane-page{--omh-pg-pad:var(--page-content-inset,1.5rem);--omh-pg-top:var(--portal-page-top);--omh-pg-title-font:var(--portal-font-display);--omh-pg-title-size:var(--portal-type-display-lg-size);--omh-pg-title-weight:var(--portal-weight-light)}
+:root[data-shell='portal'] .omh-pane-page-cap{font-family:var(--omh-mono);font-weight:400}
+:root[data-shell='portal'] :is(.omh-pane-page-run,.omh-pane-page-link,.omh-pane-page-act,.omh-pane-page-handoff,.omh-pane-dag-open):focus-visible{outline:var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);outline-offset:var(--portal-focus-ring-offset)}
 `
 
 // Appends the pane's stylesheet once and returns its remover. A host with no
@@ -4963,8 +5496,13 @@ function DagOptions({ options, onChange }) {
   )
 }
 
-function DagView({ dag, summary, options, onOptions, onOpen, receivedAt }) {
-  const [pick, setPick] = useState('')
+// `onPicked` hands the open lane to the caller: the DAG page holds it (`picked`) and draws its own detail beside the
+// graph, so the view draws none; the pane's view holds the lane itself and draws the detail under the cards.
+function DagView({ dag, summary, options, onOptions, onOpen, receivedAt, picked, onPicked }) {
+  const [ownPick, setOwnPick] = useState('')
+  const held = typeof onPicked === 'function'
+  const pick = held ? picked || '' : ownPick
+  const setPick = held ? onPicked : setOwnPick
   const [mark, setMark] = useState(null)
   const [statsOpen, setStatsOpen] = useState(true)
   const [timelineOpen, setTimelineOpen] = useState(false)
@@ -5030,7 +5568,7 @@ function DagView({ dag, summary, options, onOptions, onOpen, receivedAt }) {
       // Four levels, each drawn its own way (owner, 2026-11-22): the section; the run's head card, its name and
       // figures; its blocks (stats, timeline, graph, outside lanes) under one kind of heading, each body on a rail;
       // the layers and cards inside the graph.
-      div('omh-pane-dv-runhead', [div('omh-pane-run', summary, 'run'), options.figures ? jsx(DagFigures, { dag }, 'figures') : null], 'head'),
+      summary || options.figures ? div('omh-pane-dv-runhead', [div('omh-pane-run', summary, 'run'), options.figures ? jsx(DagFigures, { dag }, 'figures') : null], 'head') : null,
       options.stats ? jsx(DagStats, { dag, mark, onMark: toggle, onPick: setPick, open: statsOpen, onOpen: setStatsOpen }, 'stats') : null,
       jsx(DagTimeline, { dag, receivedAt, pick, onPick: setPick, open: timelineOpen, onOpen: setTimelineOpen }, 'timeline'),
       div('omh-pane-dv-graph', [
@@ -5051,7 +5589,7 @@ function DagView({ dag, summary, options, onOptions, onOpen, receivedAt }) {
             }), 'body')
           ], 'outside')
         : null,
-      lane ? jsx(LaneDetail, { dag, lane, onPick: setPick, seat: setSeat, receivedAt }, 'detail') : null
+      lane && !held ? jsx(LaneDetail, { dag, lane, onPick: setPick, seat: setSeat, receivedAt }, 'detail') : null
     ]
   )
 }
@@ -5132,19 +5670,29 @@ function DagRunPicker({ choices, onPick }) {
   )
 }
 
+// The DAG view's options as the pane and the page both hold them: read from the app's local storage once, written
+// back on every change.
+function useDagOptions() {
+  const [options, setOptionsState] = useState(function () {
+    return dagViewOptions(readStore(DAG_VIEW_STORE))
+  })
+  return [
+    options,
+    function (next) {
+      const merged = dagViewOptions({ ...options, ...next })
+      setOptionsState(merged)
+      writeStore(DAG_VIEW_STORE, merged)
+    }
+  ]
+}
+
 // The one DAG block. Whatever the graph -- a dag-ulw run, running or settled,
 // a fanout, the native delegation tree, the runtime graph -- it is the same
 // view: the run's line, then its cards, folded by layer as the view options
 // say. With no graph it says so, and still offers the session's earlier runs.
-function DagSection({ payload, state, named, picked, onPick, onOpen, receivedAt }) {
-  const [options, setOptionsState] = useState(function () {
-    return dagViewOptions(readStore(DAG_VIEW_STORE))
-  })
-  const setOptions = function (next) {
-    const merged = dagViewOptions({ ...options, ...next })
-    setOptionsState(merged)
-    writeStore(DAG_VIEW_STORE, merged)
-  }
+function DagSection({ payload, state, session, picked, onPick, onOpen, receivedAt }) {
+  const named = !!session
+  const [options, setOptions] = useDagOptions()
   const choices = payload ? dagRunChoices(payload, picked) : null
   const graph = payload ? sectionGraph(payload, named) : null
   // The run drawn: the one picked, else the newest the reader lists; a run that replaces it is a new view.
@@ -5153,7 +5701,26 @@ function DagSection({ payload, state, named, picked, onPick, onOpen, receivedAt 
   const dag = view ? dagModel(graph) : null
   const controls = [
     choices ? jsx(DagRunPicker, { choices, onPick }, 'pick') : null,
-    dag ? jsx(DagOptions, { options, onChange: setOptions }, 'options') : null
+    dag ? jsx(DagOptions, { options, onChange: setOptions }, 'options') : null,
+    // The same run with a page's room, where the host has one to open.
+    pageReachable
+      ? withTip(
+          t('pgOpenPage'),
+          node(
+            'button',
+            {
+              type: 'button',
+              className: 'omh-pane-dag-open',
+              'aria-label': t('pgOpenPage'),
+              onClick: function () {
+                openDagPage({ session: session || '', run })
+              }
+            },
+            '↗'
+          ),
+          'page'
+        )
+      : null
   ].filter(Boolean)
   return jsx(Section, {
     id: 'dag',
@@ -5408,7 +5975,7 @@ function HudPane() {
     jsx(UsageBoard, { saved: payload ? payload.session_usage : null, stored: hud.sessionId, graph: payload ? payload.delegation_graph : null }, 'usage'),
     jsx(CatchesSection, { payload, state }, 'catches'),
     jsx(PlanSection, { payload, state }, 'plan'),
-    jsx(DagSection, { payload, state, named: !!hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
+    jsx(DagSection, { payload, state, session: hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
     jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt }, 'agents')
   ]
   return div('omh-pane', [
@@ -5440,6 +6007,555 @@ function StatusItem() {
   )
 }
 
+// ---------------------------------------------------------------------------
+// The runs feed: `/runs`, read by one poll for the whole window. The DAG
+// page's list and every chat row's chip subscribe to it, so a sidebar of two
+// hundred rows is still one read. It polls as the pane does (the floor at
+// rest, faster while a run is moving), only while somebody reads it and the
+// window is visible: a hidden window holds no timer, and the read starts
+// again the moment it shows.
+// ---------------------------------------------------------------------------
+
+const runsFeed = { data: null, error: null }
+const runsListeners = new Set()
+let runsTimer = null
+let runsReading = false
+// Moves when the plugin is disposed, so an answer still in flight is dropped.
+let runsEpoch = 0
+
+// What one read answered: the list on success; on a transport failure the error beside the last list.
+export function noteRuns(data, error) {
+  if (error) {
+    runsFeed.error = error
+  } else {
+    runsFeed.data = data
+    runsFeed.error = null
+  }
+  runsListeners.forEach(function (listen) {
+    listen()
+  })
+}
+
+function windowHidden() {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
+// One read, then the timer for the next: neither while nobody reads the feed or the window is hidden.
+function readRuns() {
+  runsTimer = null
+  if (runsReading || !runsListeners.size || windowHidden()) return
+  const epoch = runsEpoch
+  const after = function () {
+    if (epoch !== runsEpoch) return
+    runsReading = false
+    if (runsListeners.size && !windowHidden() && runsTimer === null) {
+      runsTimer = setTimeout(readRuns, pollInterval(runsBusy(runsFeed.data)))
+    }
+  }
+  if (!rest || host.state.gateway.get() !== 'open') {
+    after()
+    return
+  }
+  runsReading = true
+  Promise.resolve()
+    .then(function () {
+      return rest('/runs')
+    })
+    .then(
+      function (data) {
+        if (epoch === runsEpoch) noteRuns(data, null)
+      },
+      function (error) {
+        if (epoch === runsEpoch) noteRuns(null, error)
+      }
+    )
+    .then(after)
+}
+
+function onWindowVisibility() {
+  if (!windowHidden()) {
+    if (runsTimer === null) readRuns()
+  } else if (runsTimer !== null) {
+    clearTimeout(runsTimer)
+    runsTimer = null
+  }
+}
+
+function stopRuns() {
+  if (runsTimer !== null) clearTimeout(runsTimer)
+  runsTimer = null
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onWindowVisibility)
+  }
+}
+
+// The first reader starts the poll and the last one to leave stops it. Returns the reader's own leave.
+export function subscribeRuns(listen) {
+  runsListeners.add(listen)
+  if (runsListeners.size === 1) {
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onWindowVisibility)
+    }
+    if (runsTimer === null) readRuns()
+  }
+  return function () {
+    runsListeners.delete(listen)
+    if (!runsListeners.size) stopRuns()
+  }
+}
+
+function useRuns() {
+  const [, setSeen] = useState(0)
+  useEffect(function () {
+    return subscribeRuns(function () {
+      setSeen(function (count) {
+        return count + 1
+      })
+    })
+  }, [])
+  return runsFeed
+}
+
+// The run the page shows and the node open in it. One record for the module, so a chip pressed in the sidebar or
+// the pane's link picks the run before the page mounts, and the page keeps its place when it is left and reopened.
+// `key` and `run` name a run as `/runs` listed it; `session` (with or without `run`) names a chat's run where the
+// caller knows only the chat.
+const pagePick = { key: '', run: '', session: '', node: '' }
+const pagePickListeners = new Set()
+
+export function setPagePick(next) {
+  const want = { key: '', run: '', session: '', node: '', ...next }
+  if (pagePick.key === want.key && pagePick.run === want.run && pagePick.session === want.session && pagePick.node === want.node) return
+  Object.assign(pagePick, want)
+  pagePickListeners.forEach(function (listen) {
+    listen()
+  })
+}
+
+function usePagePick() {
+  const [, setSeen] = useState(0)
+  useEffect(function () {
+    const sync = function () {
+      setSeen(function (count) {
+        return count + 1
+      })
+    }
+    pagePickListeners.add(sync)
+    return function () {
+      pagePickListeners.delete(sync)
+    }
+  }, [])
+  return pagePick
+}
+
+// Opens the DAG page on a run: the pick first, so the page mounts already showing it.
+export function openDagPage(want) {
+  setPagePick(want)
+  if (typeof host.navigate === 'function') host.navigate(PAGE_PATH)
+}
+
+// One run in full, polled as the pane polls its own route: the floor at rest, faster while the run is moving, and
+// not at all while the window is hidden (the app's query client holds interval reads then).
+function useRun(key, run, moving) {
+  const gateway = useValue(host.state.gateway)
+  const query = useQuery({
+    queryKey: [PLUGIN_ID, 'run', key, run],
+    queryFn: function () {
+      return fetchRun(key, run)
+    },
+    refetchInterval: pollInterval(moving),
+    enabled: gateway === 'open' && !!key && !!run,
+    // The last answer stays up across a refetch of the same run; another run's is never shown under this one.
+    placeholderData: function (previous, before) {
+      return before && before.queryKey[2] === key && before.queryKey[3] === run ? previous : undefined
+    }
+  })
+  return { data: query.data, error: query.error, receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0 }
+}
+
+// ---------------------------------------------------------------------------
+// The DAG page
+// ---------------------------------------------------------------------------
+
+function pageCaption(label, count, key) {
+  return div('omh-pane-page-cap', [span('', label, 'label'), count ? span('omh-pane-page-cap-n omh-pane-mono', count, 'count') : null], key)
+}
+
+// Which chat a run belongs to: the focused one by name, any other by the short id the pane's cards use.
+function chatLabel(session, focused) {
+  if (!session) return ''
+  return session === focused ? t('scopeSession') : t('dgSession', { tail: session.split('_').pop().slice(0, 8) })
+}
+
+// A run as a row, in the AGENTS rows' shape: glyph, title, done/total; its chat, its state, when.
+function RunRow({ entry, current, focused, now }) {
+  return node(
+    'button',
+    {
+      type: 'button',
+      className: 'omh-agent omh-pane-page-run',
+      'data-run': entry.run,
+      'data-state': entry.state,
+      'aria-current': current ? 'true' : undefined,
+      onClick: function () {
+        setPagePick({ key: entry.key, run: entry.run })
+      }
+    },
+    [
+      span(`omh-agent-glyph ${toneClass(entry.tone)}`, entry.glyph),
+      span('omh-agent-title', entry.title),
+      span('omh-agent-id omh-pane-mono', `${entry.counts.done}/${entry.counts.total}`),
+      node('div', { className: 'omh-agent-sub' }, [
+        span('omh-agent-route', chatLabel(entry.session, focused)),
+        span(`omh-agent-state ${toneClass(entry.tone)}`, quietWord(entry.state, entry.word)),
+        span('omh-agent-figure omh-pane-mono', runWhen(entry, now))
+      ])
+    ]
+  )
+}
+
+// The list column: one plain line where there is nothing to list (`line` says why, `pending` until the first read
+// lands), else the live runs, then the earlier ones, then whether the backend cut the list.
+function RunList({ model, pending, line, notice, current, focused }) {
+  const now = Date.now() / 1000
+  const group = function (label, entries) {
+    if (!entries.length) return []
+    return [pageCaption(label, `${entries.length}`, `cap-${label}`)].concat(
+      entries.map(function (entry) {
+        return jsx(RunRow, { entry, current: !!current && current.key === entry.key && current.run === entry.run, focused, now }, `${entry.key}|${entry.run}`)
+      })
+    )
+  }
+  let body
+  if (pending) body = [jsx(Skeleton, { className: 'omh-pane-skeleton', style: { width: '60%' } }, 'skeleton'), node('p', { className: 'omh-pane-page-line' }, t('sectionPending'), 'pending')]
+  else if (line) body = [node('p', { className: 'omh-pane-page-line' }, line, 'state')]
+  else if (!model.live.length && !model.earlier.length) body = [jsx(EmptyLine, { title: t('pgEmptyTitle'), description: t('pgEmptyDescription') }, 'empty')]
+  else body = group(t('pgLive'), model.live).concat(group(t('pgEarlier'), model.earlier))
+  return node('div', { className: 'omh-pane-page-list' }, [
+    ...body,
+    !pending && !line && model.truncated ? node('p', { className: 'omh-pane-page-line' }, t('pgTruncated'), 'truncated') : null,
+    notice ? node('p', { className: 'omh-pane-page-line' }, notice, 'notice') : null
+  ])
+}
+
+const VERDICT_TONES = { verified: 'ok', verify_failed: 'error' }
+const CRITERION_MARKS = { met: ['✓', 'ok', 'pgCriterionMet'], unmet: ['✕', 'error', 'pgCriterionUnmet'], unobserved: ['?', 'warn', 'pgCriterionUnobserved'] }
+
+// The run's verdict (`dag_run.goal_verdict`) with why it is not verified, and each criterion as a row.
+function RunVerdict({ run }) {
+  const verdict = safeText(run.verdict)
+  const criteria = rows(run.criteria)
+  if (!verdict && !criteria.length) return null
+  const reasons = verdictReasons(run.verdict_reasons)
+  return [
+    verdict
+      ? div('omh-pane-page-sec omh-pane-page-verdict', [
+          span('omh-pane-page-cap', t('pgVerdict'), 'label'),
+          span(`omh-pane-page-verdict-w ${toneClass(VERDICT_TONES[verdict] || 'warn')}`, enumWord('pgVerdict', verdict), 'word'),
+          ...reasons.map(function (reason, index) {
+            return span('omh-pane-mono', reason, `why-${index}`)
+          })
+        ], 'verdict')
+      : null,
+    criteria.length
+      ? div('omh-pane-page-sec', [
+          pageCaption(t('pgCriteria'), `${criteria.length}`, 'cap'),
+          ...criteria.map(function (item, index) {
+            const mark = own(CRITERION_MARKS, item.verdict) ? CRITERION_MARKS[item.verdict] : ['○', 'muted', 'pgCriterionOpen']
+            return div('omh-pane-page-crit', [
+              span(toneClass(mark[1]), mark[0], 'mark'),
+              span('omh-pane-page-crit-id', safeText(item.id), 'id'),
+              span('omh-pane-page-crit-text', sanitizeText(item.text).slice(0, GOAL_CHARS), 'text'),
+              span(`omh-pane-page-crit-w ${toneClass(mark[1])}`, t(mark[2]), 'word')
+            ], `crit-${index}`)
+          })
+        ], 'criteria')
+      : null
+  ].filter(Boolean)
+}
+
+// The picked run's head: its name and state, its counts, whose chat it is and when it ran, then its goal.
+function RunHead({ entry, focused }) {
+  const counts = entry.counts
+  const said = [
+    ['running', counts.running],
+    ['dispatched', counts.out - counts.running],
+    ['failed', counts.failed],
+    ['parked', counts.parked],
+    ['waiting', counts.waiting]
+  ]
+    .filter(function (item) {
+      return exceeds(item[1], 0)
+    })
+    .map(function (item) {
+      return t('dagStateCount', { count: item[1], state: stateWord(item[0]) })
+    })
+  return div('omh-pane-page-runhead', [
+    div('omh-pane-page-runline', [
+      node('h2', { className: 'omh-pane-page-name' }, entry.title, 'name'),
+      span(`omh-pane-page-state ${toneClass(entry.tone)}`, `${entry.glyph} ${entry.word}`, 'state')
+    ], 'line'),
+    div('omh-pane-page-meta', [
+      span('', t('dagDone', { done: counts.done, total: counts.total }), 'done'),
+      ...said.map(function (text, index) {
+        return span('', text, `count-${index}`)
+      }),
+      entry.session ? withTip(entry.session, span('', chatLabel(entry.session, focused)), 'chat') : null,
+      entry.started === null ? null : span('', `${t('dgStartedAt')} ${clockText(entry.started, true)}`, 'started'),
+      entry.ended === null ? null : span('', `${t('dgEndedAt')} ${clockText(entry.ended, true)}`, 'ended')
+    ], 'meta'),
+    entry.goal ? node('p', { className: 'omh-pane-page-goal' }, entry.goal, 'goal') : null
+  ])
+}
+
+const ATTEMPT_TONES = { open: 'accent', accepted: 'ok', carried: 'ok', failed: 'error', blocked: 'error', parked: 'warn' }
+
+// `12/3 14:02:11–12/3 14:10:42`; an attempt still out ends `now`.
+function attemptSpan(attempt) {
+  if (attempt.started === null) return ''
+  return `${clockText(attempt.started, true)}–${attempt.ended === null ? t('dgNow') : clockText(attempt.ended, true)}`
+}
+
+function parkLine(park) {
+  return [park.handle ? `${t('pgParkHandle')} ${park.handle}` : '', park.wakeAt === null ? '' : `${t('pgParkWake')} ${clockText(park.wakeAt, true)}`, park.wakeAsked === null ? '' : `${t('pgParkAsked')} ${clockText(park.wakeAsked, true)}`]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function pageFact(label, value) {
+  return node('div', { className: 'omh-pane-dv-fact' }, [span('omh-pane-dv-fact-l', label), span('omh-pane-dv-fact-v', value || '—')], label)
+}
+
+// A pull or merge request the node wrote down. It is a link only where its address passed `safeLink` and the host
+// has its external-link door; anything else is the address as plain text. The address is checked again at the press.
+function RunLink({ item }) {
+  if (!item.link || !openExternal) return span('omh-pane-page-link omh-pane-page-link-off', item.link ? item.link.href : item.text)
+  return withTip(
+    item.link.href,
+    node(
+      'button',
+      {
+        type: 'button',
+        className: 'omh-pane-page-link',
+        'data-kind': item.kind,
+        onClick: function () {
+          const checked = safeLink(item.link.href)
+          if (checked && openExternal) openExternal(checked.href)
+        }
+      },
+      item.link.label
+    )
+  )
+}
+
+// The open node, beside the graph or under it: what it is, each attempt, what it is parked on, what it handed back,
+// the pull requests it named, and the way into its child's chat.
+function RunNode({ view, lane, onClose }) {
+  const canOpen = !!view.childSession && typeof host.openSession === 'function'
+  const status = lane.status && lane.status !== lane.state ? ` · ${stateWord(lane.status)}` : ''
+  return node('div', { className: 'omh-pane-page-node', 'data-node': view.id }, [
+    node('div', { className: 'omh-pane-dv-head' }, [
+      span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${lane.word}${status}`),
+      span('omh-pane-dv-name', view.label),
+      withTip(
+        'Esc',
+        node(
+          'button',
+          {
+            type: 'button',
+            className: 'omh-pane-dv-x',
+            onClick: function () {
+              onClose()
+            }
+          },
+          t('dgClose')
+        ),
+        'close'
+      )
+    ]),
+    node('div', { className: 'omh-pane-page-facts' }, [
+      pageFact(t('pgRole'), view.role),
+      pageFact(t('pgModel'), view.model),
+      pageFact(t('pgProvider'), view.provider),
+      pageFact(t('pgRoute'), [view.route || view.category, view.routeWhy].filter(Boolean).join(' · '))
+    ]),
+    div('omh-pane-page-sec', [
+      pageCaption(t('pgAttempts'), view.attempts.length ? `${view.attempts.length}` : '', 'cap'),
+      view.attempts.length
+        ? view.attempts.map(function (attempt) {
+            return div('omh-pane-page-att', [
+              span('omh-pane-page-att-n', `#${attempt.n}`, 'n'),
+              span(`omh-pane-page-att-state ${toneClass(ATTEMPT_TONES[attempt.state] || '')}`, attempt.state === 'open' ? t('pgAttemptOpen') : stateWord(attempt.state), 'state'),
+              span('omh-pane-page-att-when', attemptSpan(attempt), 'when'),
+              attempt.summary ? div('omh-pane-page-att-text', attempt.summary, 'summary') : null,
+              attempt.parked && parkLine(attempt.parked) ? div('omh-pane-page-att-text omh-pane-mono', parkLine(attempt.parked), 'park') : null
+            ], `att-${attempt.n}`)
+          })
+        : node('p', { className: 'omh-pane-page-note' }, t('pgAttemptNone'), 'none')
+    ], 'attempts'),
+    view.parked
+      ? div('omh-pane-page-sec', [
+          pageCaption(t('pgParked'), '', 'cap'),
+          node('div', { className: 'omh-pane-page-facts' }, [
+            pageFact(t('pgParkHandle'), view.parked.handle),
+            pageFact(t('pgParkWake'), view.parked.wakeAt === null ? '' : clockText(view.parked.wakeAt, true)),
+            view.parked.wakeAsked === null ? null : pageFact(t('pgParkAsked'), clockText(view.parked.wakeAsked, true)),
+            view.parked.parksLeft === null ? null : pageFact(t('pgParksLeft'), `${view.parked.parksLeft}`)
+          ])
+        ], 'parked')
+      : null,
+    div('omh-pane-page-sec', [
+      pageCaption(t('pgHandoff'), '', 'cap'),
+      view.handoff.present && view.handoff.text ? node('pre', { className: 'omh-pane-page-handoff', tabIndex: 0 }, view.handoff.text, 'text') : null,
+      view.handoff.present
+        ? view.handoff.text
+          ? null
+          : node('p', { className: 'omh-pane-page-note' }, t('pgHandoffEmpty'), 'empty')
+        : node('p', { className: 'omh-pane-page-note' }, t('pgHandoffAbsent'), 'absent'),
+      view.handoff.truncated ? node('p', { className: 'omh-pane-page-note' }, t('pgHandoffCut'), 'cut') : null
+    ], 'handoff'),
+    view.links.length
+      ? div('omh-pane-page-sec', [
+          pageCaption(t('pgLinks'), `${view.links.length}`, 'cap'),
+          ...view.links.map(function (item, index) {
+            return jsx(RunLink, { item }, `link-${index}`)
+          })
+        ], 'links')
+      : null,
+    canOpen
+      ? node(
+          'button',
+          {
+            type: 'button',
+            className: 'omh-pane-page-act',
+            onClick: function () {
+              // The open is the host's and can fail (a child pruned since, a profile that is gone): say so.
+              Promise.resolve()
+                .then(function () {
+                  return host.openSession(view.childSession)
+                })
+                .catch(function (error) {
+                  if (typeof host.notify === 'function') host.notify({ kind: 'error', message: t('pgOpenChildFailed', { message: error ? errorText(error) : '' }) })
+                })
+            }
+          },
+          t('pgOpenChild'),
+          'child'
+        )
+      : null
+  ])
+}
+
+// The picked run: its head from the list at once, then what `/run` adds: the verdict and criteria, the graph drawn
+// by the pane's own view, and the open node's detail.
+function RunMain({ entry, focused, nodeId }) {
+  const run = useRun(entry ? entry.key : '', entry ? entry.run : '', !!entry && entry.state === 'running')
+  const [options, setOptions] = useDagOptions()
+  if (!entry) return node('div', { className: 'omh-pane-page-main' }, [])
+  const failed = run.data && run.data.error ? safeText(run.data.error) : ''
+  const detail = run.data && !run.data.error && run.data.run ? run.data : null
+  const head = detail ? runEntry(detail.run) : entry
+  const graph = detail ? runGraph(detail) : null
+  const dag = graph ? dagModel(graph) : null
+  const record = dag && nodeId && dag.index[nodeId]
+    ? rows(detail.nodes).find(function (item) {
+        return safeText(item.id) === nodeId
+      })
+    : null
+  const pickNode = function (id) {
+    setPagePick({ key: entry.key, run: entry.run, node: id })
+  }
+  const dropped = detail ? supersededCount(detail) : 0
+  let work
+  if (failed) work = jsx(EmptyLine, { title: t('pgRunUnreadable'), description: failed }, 'failed')
+  else if (!detail) work = run.error ? jsx(EmptyLine, { title: t('sectionUnavailable'), tone: 'quiet' }, 'unavailable') : jsx(Skeleton, { className: 'omh-pane-skeleton', style: { width: '60%' } }, 'pending')
+  else if (!dag) work = node('p', { className: 'omh-pane-page-line' }, t('pgNoNodes'), 'none')
+  else {
+    work = node('div', { className: 'omh-pane-page-work', 'data-node': record ? 'true' : 'false' }, [
+      div('omh-pane-page-graph', [
+        // The page's head already names the run and `/run` carries no usage, so the view draws no head, figures or stats.
+        jsx(DagView, { dag, summary: '', options: { ...options, figures: false, stats: false }, onOptions: setOptions, receivedAt: run.receivedAt, picked: record ? nodeId : '', onPicked: pickNode }, `dag-${entry.key}|${entry.run}`),
+        dropped ? node('p', { className: 'omh-pane-page-note' }, t('pgSuperseded', { count: dropped }), 'superseded') : null,
+        record ? null : node('p', { className: 'omh-pane-page-note' }, t('pgNodeHint'), 'hint')
+      ], 'graph'),
+      record
+        ? jsx(
+            RunNode,
+            {
+              view: runNodeView(record),
+              lane: dag.index[nodeId],
+              onClose: function () {
+                pickNode('')
+              }
+            },
+            `node-${nodeId}`
+          )
+        : null
+    ], 'work')
+  }
+  return node('div', { className: 'omh-pane-page-main', 'data-run': entry.run }, [
+    jsx(RunHead, { entry: head, focused }, 'head'),
+    detail ? jsx(RunVerdict, { run: detail.run }, 'verdict') : null,
+    work,
+    detail && run.error ? node('p', { className: 'omh-pane-page-line' }, t('noticeBackend', { message: errorText(run.error) }), 'notice') : null
+  ])
+}
+
+// The page: a title line, the runs of every chat on the left, the picked run beside them.
+function DagPage() {
+  const gateway = useValue(host.state.gateway)
+  const focused = useValue(host.state.focusedStoredSessionId) || ''
+  const feed = useRuns()
+  const want = usePagePick()
+  const answered = feed.data && !feed.data.error ? feed.data : null
+  const model = runsModel(answered)
+  // What stands in for the list: the gateway's state while it is not open, the pane's own words where the backend
+  // did not answer, and a pending line until the first read lands.
+  const failure = feed.data && feed.data.error ? safeText(feed.data.error) : feed.error ? errorText(feed.error) : ''
+  const line = gateway !== 'open' ? t('stateGateway', { state: gatewayWord(gateway) }) : answered ? '' : failure ? t('sectionUnavailable') : ''
+  const pending = gateway === 'open' && !answered && !failure
+  const entry = line || pending ? null : pickedRun(model, want)
+  const listed = model.live.length + model.earlier.length
+  return node('div', { className: 'omh-pane omh-pane-page' }, [
+    node('header', { className: 'omh-pane-page-head' }, [
+      node('h1', { className: 'omh-pane-page-title' }, t('pgTitle'), 'title'),
+      entry ? span('omh-pane-page-sub omh-pane-mono', t('pgSummary', { live: model.live.length, total: listed }), 'sub') : null
+    ], 'head'),
+    node('div', { className: 'omh-pane-page-body' }, [
+      jsx(RunList, { model, pending, line, notice: gateway === 'open' && failure ? t('noticeBackend', { message: failure }) : '', current: entry, focused }, 'list'),
+      jsx(RunMain, { entry, focused, nodeId: entry && want.key === entry.key && want.run === entry.run ? want.node : '' }, 'main')
+    ], 'body')
+  ])
+}
+
+// A chat row's chip: the done/total of the chat's newest live run, which opens the DAG page on it. Nothing for a
+// chat with no live run, so its row keeps its exact geometry.
+function RunBadge({ sessionId }) {
+  const feed = useRuns()
+  const entry = feed.data && !feed.data.error ? liveRunOf(feed.data, sessionId) : null
+  if (!entry) return null
+  return withTip(
+    t('pgBadgeTip', { title: entry.title, state: entry.word }),
+    node(
+      'span',
+      {
+        className: 'omh-bar omh-bar-run',
+        role: 'button',
+        // Not a tab stop of its own: the redesigned shell's row is one button, and the page has its rail entry.
+        tabIndex: -1,
+        'data-run': entry.run,
+        onClick: function (event) {
+          // The press is the chip's, not the row's: without this it would also open the chat.
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (event && typeof event.preventDefault === 'function') event.preventDefault()
+          openDagPage({ key: entry.key, run: entry.run })
+        }
+      },
+      `${entry.counts.done}/${entry.counts.total}`
+    )
+  )
+}
+
 export default {
   id: PLUGIN_ID,
   name: 'oh-my-hermes',
@@ -5455,6 +6571,13 @@ export default {
       ctx.i18n.register({ en: EN, ko: KO, zh: ZH }, { redesign: REDESIGN_WORDING })
       pluginI18n = ctx.i18n
     }
+    // The door a pull-request link opens through; a host without it shows the address as text.
+    openExternal =
+      ctx.os && typeof ctx.os.openExternal === 'function'
+        ? function (url) {
+            return ctx.os.openExternal(url)
+          }
+        : null
     const removeStyle = injectStyle()
     // The usage board's TTFT: a turn starts at `message.start`, its wait ends
     // at the first streamed text.
@@ -5479,8 +6602,17 @@ export default {
       turnListeners.clear()
       setDagOpen('', '')
       dagOpenListeners.clear()
+      openExternal = null
+      pageReachable = false
+      runsEpoch += 1
+      runsReading = false
+      runsListeners.clear()
+      stopRuns()
+      Object.assign(runsFeed, { data: null, error: null })
+      pagePickListeners.clear()
+      Object.assign(pagePick, { key: '', run: '', session: '', node: '' })
     })
-    ctx.registerMany([
+    const contributions = [
       {
         id: 'status',
         area: STATUSBAR_AREAS.right,
@@ -5498,6 +6630,35 @@ export default {
           return jsx(HudPane, {})
         }
       }
-    ])
+    ]
+    // The DAG page and its rail entry, on a host whose SDK has both areas; an older host keeps the pane alone.
+    if (typeof sdk.ROUTES_AREA === 'string' && typeof sdk.SIDEBAR_NAV_AREA === 'string') {
+      contributions.push(
+        {
+          id: PAGE_ID,
+          area: sdk.ROUTES_AREA,
+          data: { path: PAGE_PATH },
+          render: function () {
+            return jsx(DagPage, {})
+          }
+        },
+        { id: `${PAGE_ID}-nav`, area: sdk.SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: t('pgTitle'), codicon: 'git-merge' } }
+      )
+      pageReachable = typeof host.navigate === 'function'
+    }
+    // The chat rows' chip opens the page, so it is contributed only where the page can be opened.
+    const rowArea = sdk.SESSION_ROW_AREAS && typeof sdk.SESSION_ROW_AREAS.trailing === 'string' ? sdk.SESSION_ROW_AREAS.trailing : ''
+    if (pageReachable && rowArea) {
+      contributions.push({
+        id: `${PAGE_ID}-row`,
+        area: rowArea,
+        data: {
+          render: function (props) {
+            return jsx(RunBadge, { sessionId: props ? props.sessionId : '' })
+          }
+        }
+      })
+    }
+    ctx.registerMany(contributions)
   }
 }
