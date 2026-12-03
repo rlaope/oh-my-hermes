@@ -1,6 +1,7 @@
 // Under a bot's main-chat answer: what its ```omher-thread``` / ```omher-thread-route``` blocks became.
 // - ThreadLinkLine: "→ thread: <title>", one per thread the bot opened (or a message the person sent there); a click
-//   opens the thread.
+//   opens the thread. It is live: the sidebar row's state mark (rowStatus + StatusGlyph: spinner while it runs, amber
+//   dot when it waits on the person, check, x) and the same second line the row shows (rowPreview), in gray.
 // - ThreadRouteCard: "Send this to <title>?" [Send there] [Keep here]. Nothing moves until Send there; Keep here only
 //   closes the card. Once answered it collapses to one gray line. A thread not opened in this run is opened first;
 //   when that open fails the card says so and Send there stays for another try.
@@ -9,9 +10,16 @@ import { useState } from "react";
 import { useStore, type ThreadLinkItem, type ThreadRouteItem } from "../../state/store";
 import { t, tx } from "../../i18n";
 import { koText } from "../parts/textLang";
+import { StatusGlyph } from "../../threads/StatusGlyph";
+import { rowPreview, rowStatus } from "../../threads/ThreadTree";
+import { useNow } from "../../elsewhere/useNow";
+import { threadKey } from "../../threads/types";
 
 export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
   const s = useStore();
+  const row = (s.threads[item.bot] ?? []).find((r) => r.thread === item.thread);
+  const nowMs = useNow(!!s.chats[threadKey(item.bot, item.thread)]?.turn, 10_000);
+  const pv = row ? rowPreview(s, item.bot, row, nowMs) : null;
   return (
     <button
       type="button"
@@ -27,6 +35,12 @@ export function ThreadLinkLine({ item }: { item: ThreadLinkItem }) {
       <span className="line-t">
         {t("thread.link")} <span className="th-link-t">{item.title}</span>
       </span>
+      {row && <StatusGlyph status={rowStatus(s, item.bot, row)} />}
+      {pv && pv.kind !== "none" && (
+        <span className={`th-link-sub th-sub-${pv.kind}`} data-testid="thread-link-sub">
+          {pv.text}
+        </span>
+      )}
     </button>
   );
 }
