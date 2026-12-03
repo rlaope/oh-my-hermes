@@ -7,7 +7,7 @@ import logo from "../../assets/omher-mark.png";
 import { t, type Key } from "../../i18n";
 import { getStore } from "../../state/store";
 import { isNews, termFallbackName, termMarkAgent, type SessionRec, type Unseen } from "../../sessions/agents";
-import { flowing, useTermFace, type TermAct } from "../../sessions/termActivity";
+import { flowingShown, useTermFace, type TermAct } from "../../sessions/termActivity";
 import { useSessions } from "../../sessions/sessions";
 import { TermRowMark } from "../../sessions/TermRowMark";
 import { pickTitle } from "../../sessions/titles";
@@ -28,7 +28,7 @@ export function termLinkState(rec: Pick<SessionRec, "status" | "exitCode" | "pau
   // reported done nobody saw is news, even just after output (an agent rings when it stops, for the person or done)
   if (act.progress) return "working";
   if (isNews(unseen)) return "news";
-  return flowing(act, now) ? "working" : "waiting";
+  return flowingShown(act, now) ? "working" : "waiting";
 }
 
 /** What the chip's dot says: the status file's state. Pure. */

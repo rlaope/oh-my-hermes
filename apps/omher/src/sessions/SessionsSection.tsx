@@ -34,7 +34,7 @@ import { useTermAsked } from "./termAsks";
 import { agentStateOf, stateLine, useAgentState, useAgentStatesVersion } from "./agentState";
 import { PortChips, PortMenuLines, PortStopConfirm, portMenuRows, portsWidth, stopPort, useRowPorts } from "./PortChips";
 import type { TermPort } from "./termPorts";
-import { countRender, flowing, useAnyFlowing, useTermFace } from "./termActivity";
+import { countRender, flowingShown, useAnyFlowing, useTermFace } from "./termActivity";
 import { agentWorking, gitFace, useFolderGit } from "./folderGit";
 import { addFolder, addedFolders, allCollapsed, collapseOthers, folderGroups, isAddedFolder, pathKey, pathSpelling, folderSummary, isCollapsed, isTildePath, getFolderPrefs, moveFolder, orderFolders, removeFolder, revealFolder as openFolder, setAllFolders, setFolderGone, setFolderPrefs, toggleFolder, useFolderPrefs, useGoneFolders, withAdded } from "./folders";
 import { ChevronDown, ChevronRight } from "../ui/icons";
@@ -2076,7 +2076,7 @@ const TermRow = memo(function TermRow({ rec, agents, unseen, active, ticking, on
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id) || dialog;
   // what its Claude Code or Codex says it does (agentState.ts): needs you, done, limited, signed out, an error
   const agentSt = useAgentState(rec.id);
-  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowing(act, now) }, unseen, live ? agentSt : null);
+  const status = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowingShown(act, now) }, unseen, live ? agentSt : null);
   const why = live ? stateLine(agentSt) : "";
   // the folder its shell reports now (OSC 7), when that is not the folder it started in (its group's header)
   const movedTo = act.cwd && act.cwd !== rec.cwd ? act.cwd : null;

@@ -4,7 +4,7 @@
 // so they live here and not in the sessions list: a change notifies the one session's readers (its TERMINALS row,
 // its collapsed folder's spinner) and never re-renders the list or its other rows.
 import { useEffect, useState } from "react";
-import { outputWorking, workChangeAt, type Beat } from "./workSignal";
+import { outputWorking, outputWorkingHeld, workChangeAt, type Beat } from "./workSignal";
 
 export interface TermAct {
   /** ms since epoch of the terminal's last output (throttled): the row's age label and "it printed since" checks. Any
@@ -71,15 +71,20 @@ export type TermActivityStore = ReturnType<typeof createTermActivity>;
 export const termActs: TermActivityStore = createTermActivity();
 
 /** The program works at `now`: it reports progress (OSC 9;4, until it reports done), or its output means work
- *  (workSignal.ts: echo, idle animation and a 1 Hz status line do not). The row's spinner, the split card's working edge,
- *  keep awake and the status file's `working` all read this. */
+ *  (workSignal.ts: echo, idle animation and a 1 Hz status line do not). Decisions read this: a bot's prompt typed
+ *  in, the status file's `working`, the restart warning. */
 export const flowing = (a: TermAct, now: number): boolean => !!a.progress || outputWorking(a.beats, a.keyAt, now);
+
+/** `flowing` as the person sees it, held through a CLI's quiet seconds mid-run (workSignal.ts `outputWorkingHeld`):
+ *  the row's spinner and lane, a collapsed folder's spinner, the split card's working edge and elapsed time, the chat
+ *  chip's dot and keep-awake read this. */
+export const flowingShown = (a: TermAct, now: number): boolean => !!a.progress || outputWorkingHeld(a.beats, a.keyAt, now);
 
 /** When `flowing` can next change by the clock alone: Infinity while progress holds it (a report changes it). */
 const flowChangeAt = (a: TermAct, now: number): number => (a.progress ? Infinity : workChangeAt(a.beats, a.keyAt, now));
 
 /** The busy streak's start once work is seen at `now`: kept while `prev` was still working, else now. */
-export const nextBusySince = (prev: TermAct, now: number): number => (flowing(prev, now) && prev.busySince !== undefined ? prev.busySince : now);
+export const nextBusySince = (prev: TermAct, now: number): number => (flowingShown(prev, now) && prev.busySince !== undefined ? prev.busySince : now);
 
 /** Which label `ageOf(at, now)` shows ("now", "5m", "3h", "2d"), as a key: equal keys, equal labels. */
 export function ageBucket(at: number, now: number): string {
@@ -97,7 +102,7 @@ export function ageChangeAt(at: number, now: number): number {
 
 /** What a TERMINALS row shows from its activity at `now` (spinner, age label, second line), as a key. */
 export function faceKey(a: TermAct, startedAt: number, now: number): string {
-  return `${flowing(a, now) ? 1 : 0}|${ageBucket(a.lastOut ?? startedAt, now)}|${a.lastLine ?? ""}|${a.oscTitle ?? ""}|${a.cwd ?? ""}`;
+  return `${flowingShown(a, now) ? 1 : 0}|${ageBucket(a.lastOut ?? startedAt, now)}|${a.lastLine ?? ""}|${a.oscTitle ?? ""}|${a.cwd ?? ""}`;
 }
 
 /** When `faceKey` next changes by the clock alone (the spinner stops, the age label steps): ms since epoch. */
@@ -105,7 +110,7 @@ export function nextFaceAt(a: TermAct, startedAt: number, now: number): number {
   const age = ageChangeAt(a.lastOut ?? startedAt, now);
   // progress holds the spinner until the program says otherwise (a store change), not until a time; work that is
   // not working yet starts only with a new beat (a store change)
-  return flowing(a, now) ? Math.min(age, flowChangeAt(a, now)) : age;
+  return flowingShown(a, now) ? Math.min(age, flowChangeAt(a, now)) : age;
 }
 
 /** Session `id`'s activity, read at render time with the time it was read. The row re-renders only when what it shows
@@ -136,7 +141,7 @@ export function useTermFace(id: string, startedAt: number, ticking: boolean, sto
 /** Any of sessions `ids` works (a collapsed folder's spinner). Re-renders only when that flips. */
 export function useAnyFlowing(ids: readonly string[], store: TermActivityStore = termActs): boolean {
   const key = ids.join("\n");
-  const [on, setOn] = useState(() => ids.some((id) => flowing(store.get(id), Date.now())));
+  const [on, setOn] = useState(() => ids.some((id) => flowingShown(store.get(id), Date.now())));
   useEffect(() => {
     const list = key ? key.split("\n") : [];
     let timer: ReturnType<typeof setTimeout> | null = null;
@@ -147,7 +152,7 @@ export function useAnyFlowing(ids: readonly string[], store: TermActivityStore =
       let until = 0;
       for (const id of list) {
         const a = store.get(id);
-        if (flowing(a, now)) until = Math.min(until || Infinity, flowChangeAt(a, now));
+        if (flowingShown(a, now)) until = Math.min(until || Infinity, flowChangeAt(a, now));
       }
       setOn(until > 0);
       // looked at again when one of them can stop by the clock; a store change looks at once

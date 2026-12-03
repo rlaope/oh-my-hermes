@@ -88,7 +88,7 @@ export function createEdges(send: (busy: boolean) => void, quietMs = QUIET_MS) {
 }
 
 /** Whether anything works now: a TERMINALS agent (its own or one started in a Shell) that works (`busy`: it reports
- *  progress, or its output means work, termActivity.ts `flowing`; the echo of typing, an idle animation or a status
+ *  progress, or its output means work, termActivity.ts `flowingShown`; the echo of typing, an idle animation or a status
  *  line's clock does not), or a bot turn runs. */
 export function working(terms: { agent: boolean; running: boolean; busy: boolean }[], botTurn: boolean): boolean {
   return botTurn || terms.some((r) => r.agent && r.running && r.busy);
@@ -111,7 +111,7 @@ export function setAwakeEnabled(on: boolean): void {
 export async function startPower(): Promise<void> {
   if (started || typeof window === "undefined") return;
   started = true;
-  const [{ getSessions }, { flowing, termActs }, { isShell, isTerminalRec }, { getStore }, { getHost }] = await Promise.all([
+  const [{ getSessions }, { flowingShown, termActs }, { isShell, isTerminalRec }, { getStore }, { getHost }] = await Promise.all([
     import("../sessions/sessions"),
     import("../sessions/termActivity"),
     import("../sessions/agents"),
@@ -140,7 +140,7 @@ export async function startPower(): Promise<void> {
     const ss = getSessions().getState();
     const terms = ss.list
       .filter((r) => isTerminalRec(ss.agents, r))
-      .map((r) => ({ agent: !!r.fgAgent || !isShell(r.agent), running: r.status === "running", busy: flowing(termActs.get(r.id), now) }));
+      .map((r) => ({ agent: !!r.fgAgent || !isShell(r.agent), running: r.status === "running", busy: flowingShown(termActs.get(r.id), now) }));
     const botTurn = getStore().getState().bots.some((b) => b.running);
     edges?.update(working(terms, botTurn), now);
   }, poll);

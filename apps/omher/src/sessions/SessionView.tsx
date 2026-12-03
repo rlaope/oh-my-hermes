@@ -27,7 +27,7 @@ import { AgentMark } from "./AgentMark";
 import { fgName, TermRowMark } from "./TermRowMark";
 import { SessionFace } from "./SessionFace";
 import { agentDef, agentLabel, continues, GONE, isCustom, isGone, STOPS_BACKGROUND, draftOpen, folderChoices, folderName, hermesOnly, missingNote, opensAs, parentPath, sessionMode, termFallbackName, termMarkAgent, terminalNote, termStatus, tildePath, type AgentId, type OpenAs, type SessionRec, type Unseen } from "./agents";
-import { flowing, useTermFace } from "./termActivity";
+import { flowingShown, useTermFace } from "./termActivity";
 import { useAgentState } from "./agentState";
 import { usePendingRequests } from "./termShare";
 import { pickTitle } from "./titles";
@@ -847,7 +847,7 @@ function TermHeadState({ rec, unseen }: { rec: SessionRec; unseen: Unseen | unde
   const asked = usePendingRequests().some((r) => r.sessionId === rec.id);
   // what its Claude Code or Codex says it does (agentState.ts)
   const agentSt = useAgentState(rec.id);
-  const st = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowing(act, now) }, unseen, agentSt);
+  const st = asked ? "bell" : termStatus({ status: rec.status, exitCode: rec.exitCode, busy: flowingShown(act, now) }, unseen, agentSt);
   const [cls, key]: [string, Key] = st === "busy" ? ["running", "ss.working"] : st === "bell" ? ["running idle needs", "ss.needsYou"] : ["running idle", "ss.ready"];
   const text = tr(key);
   return (

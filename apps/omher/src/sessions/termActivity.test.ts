@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { ageOf } from "./SessionsSection";
 import { HOLD_MS, NEWEST_MS, type Beat } from "./workSignal";
-import { ageBucket, ageChangeAt, createTermActivity, faceKey, flowing, nextBusySince, nextFaceAt } from "./termActivity";
+import { ageBucket, ageChangeAt, createTermActivity, faceKey, flowing, flowingShown, nextBusySince, nextFaceAt } from "./termActivity";
 
 describe("termActivity store", () => {
   it("notifies only the session that changed", () => {
@@ -61,9 +61,12 @@ describe("row face timing", () => {
 
   it("the spinner runs while the output means work; the face changes when it stops", () => {
     const a = { lastOut: at, beats: log(at) };
-    expect(flowing(a, at + NEWEST_MS)).toBe(true);
-    expect(flowing(a, at + HOLD_MS - 1)).toBe(true);
-    expect(flowing(a, at + HOLD_MS)).toBe(false);
+    // decisions read the raw signal, off NEWEST_MS after the last line; the row shows it held until HOLD_MS
+    expect(flowing(a, at + NEWEST_MS - 1)).toBe(true);
+    expect(flowing(a, at + NEWEST_MS)).toBe(false);
+    expect(flowingShown(a, at + NEWEST_MS)).toBe(true);
+    expect(flowingShown(a, at + HOLD_MS - 1)).toBe(true);
+    expect(flowingShown(a, at + HOLD_MS)).toBe(false);
     expect(nextFaceAt(a, at - 10_000, at + 100)).toBe(at + NEWEST_MS);
     expect(faceKey(a, 0, at + HOLD_MS - 1)).not.toBe(faceKey(a, 0, at + HOLD_MS));
     // output that is not work (one line, the echo of a key) never lights it

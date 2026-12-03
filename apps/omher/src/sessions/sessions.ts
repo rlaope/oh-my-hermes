@@ -41,7 +41,7 @@ import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
 import { GIVES_ID, TERM_CONTINUES, TERM_REOPENS, termComesBack, termStart, tracksId, type Tracked } from "./termConv";
-import { flowing, nextBusySince, termActs, type TermAct } from "./termActivity";
+import { flowing, flowingShown, nextBusySince, termActs, type TermAct } from "./termActivity";
 import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
@@ -1924,9 +1924,10 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         if (bytes && drawsText(bytes)) {
           beat = now;
           p.beats = addBeat(prev.beats, now, printsLines(bytes));
-          const works = flowing({ ...prev, beats: p.beats }, now);
+          const next = { ...prev, beats: p.beats };
+          const works = flowingShown(next, now);
           if (works) p.busySince = nextBusySince(prev, now);
-          same = works === flowing(prev, now);
+          same = works === flowingShown(prev, now) && flowing(next, now) === flowing(prev, now);
         }
         if (p.lastOut !== undefined || p.beats) termActs.patch(id, p, p.lastOut === undefined && same);
       }
