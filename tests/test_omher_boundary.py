@@ -1401,6 +1401,15 @@ RULES = (
     "an event from before the current run of the row's program started (a Restart or a restore starts a new run)",
     "With the switch off, a Claude Code started after that gets no `hooks` key at all",
     "Codex gets nothing of this:",
+    # rule 79: the Diff tab's line comments, sent as one text to the bot's composer draft or a terminal agent's input
+    "79. The Diff tab (rule 10's `panel.diff` of one worktree) lets the person comment on a line of the diff",
+    "Comments are kept only in the page's memory, per bot and worktree, and go when they are sent, cleared, or the"
+    " worktree's diff changes; nothing is written to the repository or to disk for them.",
+    "every name and line goes through the Hand to message's `printable()`, and the whole text stays under 8,192"
+    " characters by construction",
+    "where it becomes the composer's draft (`draftTo`) and is never sent: the person reads it and presses Enter;",
+    "as one paste and never an Enter (`enter: false`); a terminal that is not ready gets nothing, the page says why,"
+    " and the comments stay.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -1659,7 +1668,9 @@ class DocPins(unittest.TestCase):
         # nothing on the board changed; never forwarded to a peer).
         # 78: rule 78 (Where to reply's one-route change through `bots.routes_set`: Hermes' own `config get` compared with
         # the page's read, one entry changed, `config set`, read back; Saved is not Active; Restart only on a press).
-        self.assertTrue(6 <= len(rules) <= 78, len(rules))
+        # 79: rule 79 (the Diff tab's line comments: page memory only, a printable() bundle under 8,192, the bot's composer
+        # draft never sent, a terminal agent's input as one paste through rule 34's delivery and never an Enter).
+        self.assertTrue(6 <= len(rules) <= 79, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -4116,7 +4127,9 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         ])
         # the delivery starts only from an answer on the request's own card
         share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
-        self.assertEqual(share.count("deliver.allow("), 2)
+        # (and rule 79's one paste without Enter: the person's own Diff tab comments, never a bot's prompt)
+        self.assertEqual(share.count("deliver.allow("), 3)
+        self.assertEqual(share.split("const place = (id: string, text: string)", 1)[1].split("\n  };\n", 1)[0].count("deliver.allow(key, id, prompt, bound, { enter: false });"), 1)
         answer = share.split("const answer = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertEqual(answer.count("deliver.allow("), 2)
         # files go to chat agents only: an oh-my-hermes session's composer has no onSendFiles
@@ -8622,3 +8635,35 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertEqual(callers, ["sessions/MoveConv.tsx"])
         opens = [p.relative_to(ui).as_posix() for p in ui.rglob("*.ts*") if ".test." not in p.name and "askMoveConv(" in p.read_text(encoding="utf-8")]
         self.assertEqual(sorted(opens), ["sessions/MoveConv.tsx", "sessions/SessionsSection.tsx"])
+
+
+class DiffCommentsNeverSubmit(unittest.TestCase):
+    """Rule 79: the Diff tab's comments go to the bot's composer as a draft (never chat.send) or into a terminal agent's
+    input as one paste through termDeliver's own checks, never an Enter; nothing is written to disk."""
+
+    SRC = ROOT / "apps" / "omher" / "src"
+
+    def _read(self, p: str) -> str:
+        return (self.SRC / p).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def test_the_bot_gets_a_draft_and_the_terminal_a_paste_without_enter(self) -> None:
+        tab = self._read("elsewhere/PanelTabs.tsx")
+        self.assertIn("await act().draftTo(bot.name, diffBundle(ref, comments));", tab)
+        self.assertIn("const st = await getTermShare().place(x.id, diffBundle(ref, comments));", tab)
+        for word in ("sendTo(", "startTaskThread(", "threadSend(", ".send(", "typeAllowed("):
+            self.assertNotIn(word, tab, word)
+        share = self._read("sessions/termShare.ts")
+        self.assertIn("deliver.allow(key, id, prompt, bound, { enter: false });", share)
+        deliver = self._read("sessions/termDeliver.ts")
+        self.assertIn("if (!j.enter) return place(j);", deliver)
+        place = deliver.split("const place = async (j: Job) => {", 1)[1].split("\n  };", 1)[0]
+        self.assertIn('io.release(j.session, "text")', place)
+        self.assertNotIn("enter", place.replace("place", ""))
+
+    def test_the_bundle_is_printable_and_capped_and_kept_in_memory_only(self) -> None:
+        src = self._read("elsewhere/diffComments.ts")
+        self.assertIn('import { codeSpan, MESSAGE_CHARS, NAME_CHARS, printable } from "../handover/message";', src)
+        self.assertIn("if (size(full) <= MESSAGE_CHARS) return full;", src)
+        self.assertIn("export const LINE_TEXT_CHARS = 160;", src)
+        for word in ("localStorage", "sessionStorage", "invoke(", "bridge.request", "writeFile"):
+            self.assertNotIn(word, src, word)
