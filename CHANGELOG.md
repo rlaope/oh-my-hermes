@@ -139,6 +139,16 @@ All notable changes will be documented here.
   ledger was pruned or a check never emitted, instead of substituting handoff prose or a live working-tree diff as
   proof. (#3334 by @DanRioDev) (`src/tui/dag_evidence.py`, `src/tui/dag_pager.py`)
 
+- **omher: a person with no Hermes reaches the bot's chat by pressing buttons, with no shell command in view.** The
+  first-run screen shows the default bot's face breathing slowly (still under reduced motion), one greeting and two
+  plain steps: Get ready with Install (a thin progress line and the installer's newest line while it runs), then
+  Connect an AI account, which happens next in the chat. The command with Copy, the full output and Use Hermes on a
+  server (SSH) sit under Details, closed at first. A failed install is classified from the output's newest lines and
+  the exit code (`classifyInstallFailure`: network, permission, interrupted, unknown) and said in one sentence with
+  Try again. After this install the chat no longer shows the "Set up your models?" line: the connect block and the
+  first-model pick lead to a working model; the sidebar popover's oh-my-hermes install keeps it.
+  (`apps/omher/src/app/BridgeGate.tsx`, `apps/omher/src/onboarding/omhPrompt.ts`)
+
 - **Amazon Ergo is recognized, and five recent models now show a cost.** `ergo-1.0` and its Bedrock spellings
   (`amazon.ergo-1.0`, `us.amazon.ergo-1.0`, `global.amazon.ergo-1.0`) classify as the new `ergo` family instead of
   `unknown`, and are priced from the Bedrock model card (Global 1.00/3.00, US 1.10/3.30, cache read 3%). GLM-5.4
