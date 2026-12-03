@@ -198,3 +198,100 @@ test("a bot with no other places opens Details from its name in the header", asy
   await expect(page.getByTestId("panel-terminal")).toBeVisible();
   await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
 });
+
+
+// Diff tab review comments (BOUNDARY.md rule 79): two comments, then Send to the bot (its composer holds the bundle, no
+// message is sent) or to a Claude Code row in that worktree (one bracketed paste, never an Enter).
+// Claude Code's empty input box, short enough to fit any width the parked terminal keeps: a rule, the `❯` row with the
+// cursor after the marker, a rule (term/inputBox.ts reads it as found and empty); bracketed paste on, as Claude Code
+// turns it on
+const IDLE_SCREEN = `\x1b[?2004h${"─".repeat(20)}\r\n❯ \r\n${"─".repeat(20)}\x1b[2;3H`;
+type TW = {
+  __omherSessions: { startTerminal(agent: string, cwd?: string): string | null; ptyOf(id: string): number | null; deliverLook(id: string): { working: boolean } | null };
+  __omherSessionCalls?: { op: string; id?: number; data?: string }[];
+  __omherMockOut(id: number, d: string): boolean;
+};
+
+async function twoComments(page: Page) {
+  await page.getByTestId("panel-tab-diff").click();
+  await expect(page.getByTestId("panel-diff")).toContainText("Uncommitted changes");
+  // the mouse: hover a line, its + opens the box
+  const added = page.getByTestId("diff-line").filter({ hasText: "idle_timeout = 55" });
+  await added.hover();
+  await added.getByTestId("diff-line-add").click();
+  await page.getByTestId("diff-comment-input").fill("keep it under 60 with a margin");
+  await page.getByTestId("diff-comment-save").click();
+  // the keyboard: focus the removed line, c opens the box
+  await page.getByTestId("diff-line").filter({ hasText: "idle_timeout = 75" }).focus();
+  await page.keyboard.press("c");
+  await page.getByTestId("diff-comment-input").fill("why was it 75?");
+  await page.getByTestId("diff-comment-input").press("ControlOrMeta+Enter");
+  await expect(page.getByTestId("diff-comment")).toHaveCount(2);
+  await expect(page.getByTestId("diff-comments-count")).toHaveText("2 comments");
+}
+
+const BUNDLE = [
+  "Review comments on fix/keepalive (2):",
+  "- `gateway/upstream.py:39` > idle_timeout = 55  # under upstream's 60s",
+  "  keep it under 60 with a margin",
+  "- `gateway/upstream.py:39` (old) > idle_timeout = 75",
+  "  why was it 75?",
+].join("\n");
+
+test("Diff comments go to the bot's composer as a draft; nothing is sent", async ({ page }) => {
+  await open(page);
+  await twoComments(page);
+  await page.getByTestId("diff-comments-send").click();
+  await page.getByTestId("diff-send-bot").click();
+  await expect(page.getByTestId("composer")).toHaveValue(BUNDLE);
+  await expect(page.getByTestId("diff-comments-bar")).toHaveCount(0);
+  await page.waitForTimeout(500);
+  const calls = (await mock("mock.calls")).calls.map((c: any) => c.op);
+  expect(calls.filter((op: string) => WRITES.includes(op))).toEqual([]);
+});
+
+test("Diff comments go into a Claude Code row of that worktree as one paste, never an Enter", async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.removeItem("omher.sessions.open");
+    (window as unknown as { __omherMockAgents: string[] }).__omherMockAgents = ["claude", "codex", "omh"];
+  });
+  await open(page);
+  const id = (await page.evaluate(() => (window as unknown as TW).__omherSessions.startTerminal("claude", "/w/gateway-keepalive")))!;
+  await expect(page.locator(`[data-testid="terminal"][data-session="${id}"] .xterm-rows`)).toContainText("(mock)");
+  await expect.poll(() => page.evaluate((i) => (window as unknown as TW).__omherSessions.ptyOf(i), id)).not.toBeNull();
+  const pty = (await page.evaluate((i) => (window as unknown as TW).__omherSessions.ptyOf(i), id))!;
+  const writes = () =>
+    page.evaluate((p) => ((window as unknown as TW).__omherSessionCalls ?? []).filter((c) => c.op === "write" && c.id === p).map((c) => c.data ?? ""), pty);
+  // back to the bot's chat and its panel; the terminal stays open behind it
+  await page.getByTestId("bot-kami").click();
+  if ((await page.getByTestId("details-panel").count()) === 0) await page.getByTestId("places").click();
+  await twoComments(page);
+  // its empty input box, drawn now that the terminal is parked behind the chat
+  await page.evaluate(([p, s]) => (window as unknown as TW).__omherMockOut(p as number, s as string), [pty, `\x1b[2J\x1b[H${IDLE_SCREEN}`] as const);
+  // the agent rests (its output stopped) before the paste: a working agent would be refused, never waited on
+  await expect.poll(() => page.evaluate((i) => (window as unknown as TW).__omherSessions.deliverLook(i)?.working, id), { timeout: 10_000 }).toBe(false);
+  const before = (await writes()).length;
+  await page.getByTestId("diff-comments-send").click();
+  const row = page.locator(`[data-testid="diff-send-term"][data-session="${id}"]`);
+  await expect(row).toHaveCount(1);
+  await row.click();
+  await expect(page.getByTestId("diff-comments-note")).toContainText("Nothing was sent");
+  await expect(page.getByTestId("diff-comments-bar")).toHaveCount(0);
+  await page.waitForTimeout(1500);
+  const sent = (await writes()).slice(before);
+  expect(sent).toEqual([`\x1b[200~${BUNDLE}\x1b[201~`]);
+  expect(sent.join("")).not.toContain("\r");
+});
+
+test("Diff comments: the bar and two comments, dark and light (OMHER_SHOTS only)", async ({ page }) => {
+  test.skip(!process.env.OMHER_SHOTS, "screenshots only");
+  for (const theme of ["dark", "light"] as const) {
+    await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
+    await open(page);
+    await twoComments(page);
+    await page.getByTestId("diff-comments-send").click();
+    await expect(page.getByTestId("diff-send-menu")).toBeVisible();
+    await page.getByTestId("details-panel").screenshot({ path: `${process.env.OMHER_SHOTS}/diffsend-${theme}.png` });
+    await mock("mock.reset");
+  }
+});
