@@ -10712,6 +10712,10 @@ class Bridge:
                 extra["action"] = computer_step(args)[0]
             elif tool in BROWSER_TOOLS and browser_step(tool, args)[0]:
                 extra["action"] = browser_step(tool, args)[0]
+            elif tool == "terminal" and browser_label(args.get("command")):
+                # the step's title: the `# comment` the command starts with, by browser_exec's own label rule (one line,
+                # masked, at most 60 characters); the command itself stays the step's detail
+                extra["label"] = browser_label(args.get("command"))
             elif tool == BOT_TOOL:  # rule 59: whom it is to and what it says, no other argument
                 ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
                 if ask:
