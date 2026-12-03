@@ -16,6 +16,7 @@ import { getDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
+import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
   PlatformsRead,
@@ -637,8 +638,9 @@ export interface ReplyChip {
 }
 
 export type Theme = "system" | "dark" | "light";
-/** Colour set for bubbles, links and the accent points (send, badges, live dots). The logo never changes. */
-export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose";
+/** Colour set for bubbles, links and the accent points (send, badges, live dots). The logo never changes.
+ *  "hermes" is the one set that also changes the surfaces, the text and the corners (theme/tokens.css). */
+export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose" | "hermes";
 /** soft = both sides in tinted bubbles (default); solid = your bubble in the accent colour; open = the bot
  *  writes on the page and only your messages are bubbles. */
 export type BubbleStyle = "soft" | "solid" | "open";
@@ -651,7 +653,7 @@ export interface Look {
   /** The Plans panel's blobs in the empty room under a short plan (runs/PanelBlobs.tsx). On unless turned off. */
   blobs: boolean;
 }
-export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose"];
+export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes"];
 export interface Ui {
   panelOpen: boolean;
   panelTab: PanelTabId;
@@ -867,7 +869,14 @@ const emptyChat = (): Chat => ({
 
 const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true };
 
+/** The stored look; the colour set it names is in force from here on (a terminal's theme reads it). */
 function readLook(): Look {
+  const look = storedLook();
+  setPagePalette(look.palette);
+  return look;
+}
+
+function storedLook(): Look {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem("omher.look") : null;
     const v = raw ? (JSON.parse(raw) as Partial<Look>) : {};
@@ -4022,6 +4031,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.theme", theme });
     },
     setLook(look) {
+      // before the listeners hear of it: one that draws a terminal in the same tick reads the new set
+      if (look.palette) setPagePalette(look.palette);
       dispatch({ type: "ui.look", look });
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem("omher.look", JSON.stringify(state.ui.look));

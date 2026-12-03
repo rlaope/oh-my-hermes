@@ -686,6 +686,7 @@ export const ko: Record<Key, string> = {
   "look.colour": "색",
   "look.colourAlias": "colour color accent palette 색 색상 강조색 팔레트",
   "look.colourHint": "내 말풍선, 링크, 보내기 버튼, 활동 점의 색이에요. 로고 색은 그대로예요.",
+  "look.colourHintHermes": "Hermes는 배경, 글자, 모서리까지 Hermes Agent 데스크톱 앱처럼 바꿔요. 로고 색은 그대로예요.",
   "look.bubbles": "말풍선",
   "look.bubblesAlias": "bubbles messages chat style 말풍선 메시지 채팅",
   "look.soft": "부드럽게",
