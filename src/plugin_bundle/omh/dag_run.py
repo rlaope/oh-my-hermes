@@ -69,6 +69,20 @@ a ``delegate_task`` call but comes back under ``for_parent``, for the parent's
 own turn, so the run costs one child fewer. `settle_many` closes several
 nodes' attempts in one call, all of them or none.
 
+Waits, and what a call makes a node wait for
+--------------------------------------------
+Nothing here starts a timer, and nothing wakes a delegated child, so two waits used to cost a run wall time with
+no child working. A node whose child handed a long wait back (`LONG_WAIT_LINE`: every task says to, while the node
+has a park left) is settled ``parked`` with a ``handle`` and a ``wake_at``; `ready` offers it again from that
+deadline on, and at once when the parent names it and its handle (`wake`), which is the turn the watcher the
+parent armed opens (`dag_tool._parked_say`). A handoff that still has its ``PARKED:`` line is not accepted
+(`HANDOFF_PARKED`, on this host). And Hermes answers a `delegate_task` call once, when its slowest task ends, so
+`calls_for` puts the nodes of one category in calls of their own wherever they release different work
+(`_releases`), while slots allow.
+
+Every node of a run with criteria reads them in the run-wide block of its task (`CRITERIA_HEAD_LINE`), not the
+verify node alone.
+
 The person can pause a run, and stop one child of it
 ----------------------------------------------------
 From the OMH TUI only, and never the parent agent (`dag_pause.py`). Before the
@@ -149,6 +163,11 @@ REPLAN_CYCLE: Final = MAX_REPAIR_CYCLES
 MAX_EXTEND_ROUNDS: Final = 2
 MAX_PROVIDER_RETRIES: Final = 1
 MAX_PARKS: Final = 3
+# A child cannot be woken (Hermes arms no completion notice for a delegated child), so a wait it sits through is a
+# foreground poll that holds its node open. A wait longer than this is handed back instead (`LONG_WAIT_LINE`).
+LONG_WAIT_MINUTES: Final = 10
+# The handoff line a child that hands a wait back starts with; the parent settles that node `parked`.
+PARKED_PREFIX: Final = "PARKED:"
 MAX_HANDLE_CHARS: Final = 120
 MAX_PARK_SECONDS: Final = 24 * 3600
 MAX_RECORD_BYTES: Final = 262_144
@@ -222,6 +241,22 @@ REVIEW_FOCUS_PREFIX: Final = "Review focus (what the parent will check when it r
 SHARED_MACHINE_LINE: Final = ("Other agents share this machine: run only the builds and tests you need at once, and before "
                               "you stop, stop the background jobs you started and remove the temporary files you "
                               "created.")
+# What a node with a park left is told about a long wait, after its handoff line (`task_for`).
+LONG_WAIT_LINE: Final = (
+    f"A wait of more than about {LONG_WAIT_MINUTES} minutes on work that runs without you (a CI run, a remote job, a "
+    "long background process) is not yours to sit through: nothing wakes a child, so sleeping or polling only holds "
+    f"this node open. Do what does not depend on it, then write a line starting `{PARKED_PREFIX}` into the handoff "
+    "naming what is still running and the command that checks it, write under it what is left to do once it "
+    "finishes, and stop, leaving that one job running whatever else you are told to stop. The parent waits for it, "
+    "and this node goes out again to finish from that line.")
+# What a node that has parked `MAX_PARKS` times is told instead: another park would be refused.
+NO_PARK_LEFT_LINE: Final = (
+    f"This node has handed a wait back {MAX_PARKS} times and cannot again: finish it in this attempt, or say plainly "
+    "that it is blocked and on what.")
+# What every node of a run with criteria reads in the run-wide block, before its own prompt (`task_for`).
+CRITERIA_HEAD_LINE: Final = (
+    "Goal criteria the run's verify node checks at the end. Where your part touches one, make it hold, and name in "
+    "your handoff any you could not check. They do not widen your SCOPE.")
 # What a call with sibling tasks says: `task_for` puts the run-wide block first, but OMH starts nothing itself, so it
 # does not stagger the start of tasks in one call (fanout does: `CACHE_WARM_SPAWN_STAGGER_SECONDS`).
 SAME_LAYER_NOTE: Final = ("These tasks start with the same run-wide block. OMH does not stagger their start, so "
@@ -278,6 +313,9 @@ CRITERION_LINE_BYTES: Final = 400
 CRITERION_LINES_KEPT: Final = 64
 # The unread reason for a handoff that is on this host but cannot be opened (`dag_tool.read_handoff_criteria`).
 HANDOFF_UNREADABLE: Final = "handoff_unreadable"
+# The unread reason for a handoff on this host that still has a `PARKED_PREFIX` line (`dag_tool.read_handoff`): the
+# file is there and read, and `settle` refuses ``accepted`` for it.
+HANDOFF_PARKED: Final = "handoff_parked"
 _MARKER_PATTERNS: Final = {
     marker: re.compile(r"(?<![A-Za-z])" + r"\s+".join(marker.split()) + r"\s*:", re.IGNORECASE)
     for marker in PROMPT_MARKERS
@@ -2213,6 +2251,11 @@ def task_for(
             "The run goal is acceptance context, not permission to widen your SCOPE.",
             "",
         ])
+    criteria = run_criteria(record)
+    if criteria:
+        # Every node reads what the verify node will judge the run by, not only the verify node: a builder that never
+        # saw them finds out from a failed check, a repair group and a second verify later.
+        head.extend([CRITERIA_HEAD_LINE, *(f"- {item['id']}: {item['text']}" for item in criteria), ""])
     # Only lines that are the same bytes for every node of the run, whatever its role, scope or attempts; a line
     # some nodes get and others do not belongs to the node block, or siblings part at that line.
     head.append("Stay inside your SCOPE: other parts of this run work at the same time. If you cannot finish, "
@@ -2226,7 +2269,10 @@ def task_for(
     attempts = node.get("attempts") or []
     if attempts and attempts[-1].get("resume_handle"):
         lines.extend([f"Resume the still-running wait: {attempts[-1]['resume_handle']}. "
-                      "Check its result before starting any replacement work.", ""])
+                      "Check its result before starting any replacement work. What the earlier attempt left to do "
+                      f"is in the handoff at {node_handoff(record, omh_home, str(node['id']))}: read it first, and "
+                      "when you finish, write the handoff again, keeping what that attempt reported and dropping "
+                      f"its `{PARKED_PREFIX}` line (a handoff that still has one is not accepted).", ""])
     if len(attempts) > 1 and attempts[-2].get("outcome") == STOPPED:
         lines.extend([_stopped_line(record, node, attempts[-2], omh_home), ""])
     # A provider-error retry replaces the attempt it follows, and so does the person's stop, so the brief looks past
@@ -2276,6 +2322,7 @@ def task_for(
         f"Handoff: before you stop, write your report to {node_handoff(record, omh_home, str(node['id']))}: "
         "what you did, the files you changed, what VERIFY showed, and anything still open. The parent reads that "
         "file and your final message.",
+        LONG_WAIT_LINE if parks_left(node) else NO_PARK_LEFT_LINE,
     ])
     if node["depends_on"]:
         reads = ", ".join(read_handoff_path(record, omh_home, parent) for parent in reads_for(record, derived, node))
@@ -2302,7 +2349,6 @@ def task_for(
         if carried:
             lines.append(f"Carried from run {record.get('carried_from')} without running again: {', '.join(carried)}. "
                          "Check their work as you check the rest; an earlier run's acceptance is no evidence here.")
-        criteria = run_criteria(record)
         if criteria:
             # The engine reads these lines from the handoff (`criterion_statuses`); a criterion without one is unobserved.
             token = attempt_token(node)
@@ -2422,12 +2468,39 @@ def _call_route(
     return route, ""
 
 
+def _releases(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], node_id: str) -> tuple[Any, ...]:
+    """What ``node_id`` finishing lets start, as a key two nodes share only when nothing starts until both are done.
+
+    The nodes still waiting that name it in ``depends_on``, and for a repair node its root and cycle: a root moves
+    again only once its whole latest group is accepted (`derive`), so the members of one group release the same thing.
+    """
+    waiting = sorted(str(node["id"]) for node in record["nodes"]
+                     if node_id in node["depends_on"] and derived[str(node["id"])]["state"] in ("waiting", "held"))
+    node = next(item for item in record["nodes"] if str(item["id"]) == node_id)
+    return (tuple(waiting), str(node.get("repairs") or ""), node.get("cycle") or 0)
+
+
+def _apart(record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]], chunk: Sequence[str]) -> list[list[str]]:
+    """``chunk`` split by what each node releases (`_releases`), in the order its nodes came."""
+    parts: dict[tuple[Any, ...], list[str]] = {}
+    for node_id in chunk:
+        parts.setdefault(_releases(record, derived, node_id), []).append(node_id)
+    return list(parts.values())
+
+
 def calls_for(
     record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], *, free_slots: int, per_call: int,
     omh_home: Path, now: float, skip: Iterable[str] = (), task_budget: int | None = None,
-    backend: Mapping[str, Any] | None = None, limits: Limits = DEFAULT_LIMITS,
+    backend: Mapping[str, Any] | None = None, limits: Limits = DEFAULT_LIMITS, separate: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Ready nodes as `delegate_task` calls, one per category (and route fallback), at most ``free_slots`` calls.
+
+    ``separate``: Hermes answers a call once, when its slowest task ends (``delegation.independent_completions``
+    off, its default), so a node that shares a call with a longer one is settled late and the nodes waiting on it
+    alone start late. With it, the nodes of one category go in calls of their own wherever they release different
+    work (`_releases`), while free slots allow: as many parts of a call as fit get calls of their own and the rest
+    stay together, so a split never holds a node this same call would have sent unsplit. Not in a one-shot session
+    (``task_budget``), whose calls are joined in the turn that makes them.
 
     Returns the calls, whose nodes are now handed out in ``record``, and the
     ready nodes left for a later call because no slot was free, or because
@@ -2466,12 +2539,28 @@ def calls_for(
     held: list[str] = []
     size = max(1, per_call)
     left = None if task_budget is None else max(0, task_budget)
-    for (category, fallback, retries, local, identity), members in groups.items():
+    planned = {key: [members[start:start + size] for start in range(0, len(members), size)]
+               for key, members in groups.items()}
+    if separate and task_budget is None:
+        # Each extra call takes a slot, so a chunk gives up only as many parts as still fit beside every call
+        # planned so far, and the parts left over stay in one call: nothing this `ready` would have sent is held.
+        # The slots are the session's (`dag_tool.free_slots`): a split can take one another run's `ready` would
+        # have found free, as a run with more categories always could.
+        spare = max(0, free_slots - sum(len(chunks) for chunks in planned.values()))
+        for key, chunks in planned.items():
+            split: list[list[str]] = []
+            for chunk in chunks:
+                parts = _apart(record, derived, chunk)
+                extra = min(len(parts) - 1, spare)
+                spare -= extra
+                split.extend(parts[:extra])
+                split.append([node_id for part in parts[extra:] for node_id in part])
+            planned[key] = split
+    for (category, fallback, retries, local, identity), chunks in planned.items():
         route, option = _call_route(category, fallback, retries, backend, local, identity)
         if identity and "backend" in route and route.get("status") != "option_selected":
             raise DagRefusal("identity_route_unavailable", "The backend cannot apply the selected identity's route.")
-        for start in range(0, len(members), size):
-            chunk = members[start:start + size]
+        for chunk in chunks:
             if left is not None:
                 held.extend(chunk[left:])
                 chunk = chunk[:left]
@@ -2501,6 +2590,60 @@ def calls_for(
 
 
 # ── settling and repairing ───────────────────────────────────────────────
+
+
+def parks_left(node: Mapping[str, Any]) -> int:
+    """How many more times the node may settle ``parked`` (`MAX_PARKS` per node)."""
+    return max(0, MAX_PARKS - sum(1 for item in node.get("attempts") or [] if item.get("outcome") == "parked"))
+
+
+def wake(record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], node_id: str, now: float,
+         handle: object = None) -> tuple[bool, str]:
+    """The parent says a parked node's wait is over: it is offered now instead of at its ``wake_at``.
+
+    The watcher the parent armed for the wait (a Hermes background process that notifies on exit) ends when the
+    work does, usually well before the deadline the park named, and that notice is the turn this is called in. The
+    attempt keeps the deadline it asked for (``wake_asked``) and takes ``now`` as its ``wake_at``, so every reader
+    of the record (`offerable`, the turn-start line, the TUI) sees the node due with no rule of its own.
+
+    Returns (whether the record changed, what to tell the parent when it did not). A notice can come late: the node
+    went out at its deadline in another turn, or it went out, parked again on another wait, and this is the first
+    wait's watcher. Neither is refused, since the same call still hands out whatever else is ready: a node that is
+    not parked is left as it is, and so is a park whose ``handle`` is not the one the call names. A park already
+    past its deadline is due as it is.
+    """
+    nodes = {str(node["id"]): node for node in record["nodes"]}
+    if node_id not in nodes:
+        raise DagRefusal("unknown_node", f"Node {node_id} is not in run {record['run']}.")
+    if record.get("cancelled_at") is not None:
+        raise DagRefusal("run_cancelled", "The run was cancelled; nothing in it is handed out now.")
+    if record.get("paused_at") is not None:
+        raise DagRefusal(
+            "run_paused", f"The person paused this run, so nothing is handed out: they resume it with {RESUME_HOW}.")
+    if derived[node_id]["state"] != "parked":
+        return False, (f"Node {node_id} is {derived[node_id]['state']}, not parked, so it had no wait left to end: "
+                       "ready went on as it does without a node.")
+    attempt = nodes[node_id]["attempts"][-1]
+    # The say prints the handle in quotes; a copy that kept them is the same handle.
+    waits_on = str(attempt.get("handle") or "").strip()
+    if handle is not None and str(handle).strip().strip("\"'`").strip() != waits_on.strip("\"'`").strip():
+        return False, (f"Node {node_id} is parked on {waits_on}, not on the wait this call names, so it stays "
+                       "parked until that one ends or its wake_at comes.")
+    deadline = _number(attempt.get("wake_at"))
+    if deadline is not None and now >= deadline:
+        return False, ""
+    attempt.update(wake_asked=deadline, wake_at=now)
+    return True, ""
+
+
+def hands_a_wait_back(head: bytes) -> bool:
+    """Whether a handoff's head has a line starting with `PARKED_PREFIX`: its child left the work waiting.
+
+    List, quote, emphasis and heading marks before it do not hide it (``- PARKED:``, ``**PARKED:**``); a sentence
+    that only mentions the word is no hand-back.
+    """
+    return any(line.lstrip(" \t-*>#`_").startswith(PARKED_PREFIX)
+               for line in head.decode("utf-8", errors="replace").split("\n"))
 
 
 def _park_deadline(value: object, now: float) -> float:
@@ -2626,6 +2769,9 @@ def settle(
             found, unread, lines = read_criteria()
         else:
             found, unread = read_handoff()
+        handed_back = unread == HANDOFF_PARKED
+        if handed_back:
+            unread = ""  # the file was read: only ``accepted`` minds the line
         if outcome == "accepted" and not found and not unread:
             attempts = nodes[node_id]["attempts"]
             after_stop = (" of this attempt (what the attempt the person stopped left does not count)"
@@ -2634,6 +2780,15 @@ def settle(
                 "handoff_missing",
                 f"Node {node_id} has no handoff file{after_stop}, and the nodes after it read one. Write it from "
                 "the child's result, or settle the node failed.",
+            )
+        if outcome == "accepted" and handed_back:
+            raise DagRefusal(
+                HANDOFF_PARKED,
+                f"Node {node_id}'s handoff has a line starting `{PARKED_PREFIX}`: its child handed a wait back, or the "
+                "attempt that resumed it never wrote its report, so the work is not shown finished. Settle it parked "
+                "with that wait as the handle and a wake_at when the wait is still running; when the work is done, "
+                "write the handoff from the child's result without that line and settle again; else settle it "
+                "failed or blocked.",
             )
         if outcome == "accepted" and unread == HANDOFF_UNREADABLE:
             raise DagRefusal(

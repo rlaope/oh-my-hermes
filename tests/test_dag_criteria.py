@@ -96,6 +96,8 @@ MAIN_VERIFY_CONTEXT = (
     "Handoff: before you stop, write your report to /backend-home/.omh/dag/parent-session-a1bdc27ac7582a74/feat/"
     "verify.md: what you did, the files you changed, what VERIFY showed, and anything still open. The parent reads "
     "that file and your final message.\n"
+    # Every node with a park left is told to hand a long wait back, right after its handoff line.
+    + dag_run.LONG_WAIT_LINE + "\n"
     "Read first: /backend-home/.omh/dag/parent-session-a1bdc27ac7582a74/feat/api.md, /backend-home/.omh/dag/"
     "parent-session-a1bdc27ac7582a74/feat/docs.md. A missing file means that part did not finish: stop and say so.\n"
     "Check the complete run goal, not only this node's local VERIFY. Name each unmet or unobserved goal criterion; "
@@ -116,7 +118,9 @@ MAIN_VERIFY_CONTEXT = (
 # Re-pinned after task_for put the run-wide block (run goal, scope rule) first (cache-dag-prefix): the same non-blank
 # lines in a new order; the base version of task_for reproduces the previous pin
 # fbc73882476a927a6ebc4f8e69ac91c556a107cc38ee9a14c3b6ce19667b4dc6.
-MAIN_API_CONTEXT_SHA = "ec98f8088e15274c93d7cbc7df10d1324557132826db584bd55811739daf3dad"
+# Re-pinned after every task gained the long-wait line after its handoff line (`dag_run.LONG_WAIT_LINE`); removing
+# that line alone reproduces the previous pin ec98f8088e15274c93d7cbc7df10d1324557132826db584bd55811739daf3dad.
+MAIN_API_CONTEXT_SHA = "9c2ee1726685d41b8fa101e0388adbc9944e4ef1dbe98ea5203db0ce037ae435"
 # The two tool-result pins hold the reply as the model reads it: non-ASCII kept as written (#2884), so the `·` of the
 # status line is one character, not `\u00b7`; the ASCII re-encoding of these bytes gives the pins main captured.
 MAIN_RESULT_RUNNING_SHA = "c53744ae5ca1a204693922fbc67dc5eb8b44cc9eb6ae714ac10955ba4fd03d50"

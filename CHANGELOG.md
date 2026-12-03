@@ -4,6 +4,26 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
+  sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,
+  not a committed artifact) showed four places where a run lost wall time with no child working. A parked node went
+  out again only when a later turn happened to call `ready` after its `wake_at` (half of 35 resumed parks more than 18
+  minutes late): settling a node parked now says how to arm the wait with a Hermes background process that notifies,
+  and `omh_dag action=ready run=<run> node=<id> handle=<handle>` hands the node out when that notice comes, before
+  the deadline. A notice that comes late (the node already went out, or is parked on another wait by now) wakes
+  nothing and the call goes on as a plain `ready`. Children slept or polled through waits they could not shorten (a
+  CI run, a long background job), because nothing told them a wait can be handed back: every task now says to write
+  a `PARKED:` line into the handoff and stop when a wait would run past about ten minutes, and the attempt that
+  resumes is pointed at that handoff. Since every park now leaves a handoff, `accepted` is refused as
+  `handoff_parked` while the file still has that line (a file on this host; one inside a Docker or SSH terminal is
+  not read for it). Hermes answers a `delegate_task` call once, when its slowest task ends, so the nodes of one
+  category now go in calls of their own wherever they release different work, as far as the session's free slots
+  allow (a slot taken this way is one another run of the same session does not find free); with
+  `delegation.independent_completions` on, or in a one-shot session, the calls are as before. And every node of a
+  run with criteria reads them in its task (an exported coding unit too), not the verify node alone: half of the
+  verify nodes had failed their first attempt. OMH still starts no timer and no process. On a messenger, a layer
+  whose nodes release different work is now more than one post.
+  (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/skills/dag_ulw_skill.py`)
 - **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
   Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
   of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it
