@@ -66,11 +66,31 @@
 .brand-hm i {
   font-family: var(--mono);
   font-style: normal;
-  font-size: 8.5px;
-  line-height: 10px;
-  letter-spacing: 0.14em;
+  /* the smallest text in the app is 9.5px; --muted, since the sidebar's wash sits behind it */
+  font-size: 9.5px;
+  line-height: 11px;
+  letter-spacing: 0.12em;
   text-transform: uppercase;
-  color: var(--quiet);
+  color: var(--muted);
+}
+/* the sidebar can be dragged down to about 200px, and the "!" notice can sit beside the +: the lockup gives way
+   before it pushes them out */
+.brand:has(> .brand-hm) {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.brand .brand-hm b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+@container side (max-width: 230px) {
+  .brand .brand-hm b {
+    font-size: 16px;
+  }
+  .brand-hm i {
+    font-size: 9.5px;
+    letter-spacing: 0.08em;
+  }
 }
 
 /* ---- Depth. Hermes Agent lays translucent veils over a launch artwork; omher's surfaces are opaque and carry no
@@ -107,14 +127,15 @@
   --hm-send-glow: 0 6px 16px -6px rgba(0, 0, 242, 0.55), 0 0 0 1px rgba(0, 0, 242, 0.2);
 }
 
-:root[data-palette="hermes"] .main {
+:root[data-palette="hermes"] .window > .main {
   background:
     radial-gradient(110% 420px at 50% -120px, var(--hm-wash), transparent 70%),
     var(--bg);
 }
 :root[data-palette="hermes"] .side {
   background:
-    linear-gradient(to bottom, var(--hm-wash-side), transparent 260px),
+    /* over before the lists start: their fade bands (sidebar.css, sessions.css) are drawn in the flat --side */
+    linear-gradient(to bottom, var(--hm-wash-side), transparent 140px),
     var(--side);
   box-shadow: inset -1px 0 0 var(--line-soft);
 }
@@ -163,6 +184,10 @@
   border-radius: 2px;
   background: var(--spin);
 }
+:root[data-palette="hermes"] .bot-w.lifted .bot {
+  background: var(--bg);
+  transform: none;
+}
 :root[data-palette="hermes"] .search:focus-within {
   box-shadow:
     inset 0 0 0 1px var(--spin),
@@ -179,7 +204,14 @@
 :root[data-palette="hermes"]:not([data-bubbles="open"]) .msg.a .b {
   box-shadow: inset 0 1px 0 var(--hm-lit);
 }
-:root[data-palette="hermes"] :is(.ui-pop, .row-menu, .st-grp) {
+/* an answer under the message it quotes keeps its ring in the page colour (chat.css) */
+:root[data-palette="hermes"]:not([data-bubbles="open"]) .msg-quotes + .msg.a .b {
+  box-shadow:
+    inset 0 1px 0 var(--hm-lit),
+    0 0 0 2px var(--bg);
+}
+/* not the usage card: its own shadow points up on purpose (sidebar.css) */
+:root[data-palette="hermes"] :is(.ui-pop, .row-menu):not(.usage-card) {
   box-shadow:
     inset 0 1px 0 var(--hm-lit),
     var(--pop-shadow);
@@ -199,6 +231,8 @@
   box-shadow: var(--hm-card-shadow);
 }
 :root[data-palette="hermes"] .composer:focus-within {
+  /* the border too: the edge's blue end alone is under 3:1 on the navy */
+  border-color: color-mix(in srgb, var(--spin) 50%, var(--line-strong));
   box-shadow: var(--hm-card-shadow), var(--hm-card-glow);
 }
 :root[data-palette="hermes"] .composer::after {
@@ -215,7 +249,7 @@
     var(--hm-spectrum);
 }
 :root[data-palette="hermes"] .composer:focus-within::after,
-:root[data-palette="hermes"] .composer:has(.send.stop)::after {
+:root[data-palette="hermes"] .composer[data-answering]::after {
   opacity: 0.9;
 }
 :root[data-palette="hermes"] .composer.has .send:not(.stop) {
@@ -223,9 +257,11 @@
 }
 
 /* ---- Motion. The base app changes state in one step almost everywhere; under this set a state eases into the
-   next, with the redesign's own durations and curve. Nothing here runs at rest: every loop is tied to something
-   happening (the bot answering), so an idle window draws no frames for it. All of it is off under reduced motion,
-   where the states still change, at once. ---- */
+   next, with the redesign's own durations and curve. Nothing here runs at rest: the one loop is tied to the bot
+   answering (Composer.tsx `data-answering`, which is off while the bot waits on the person), so an idle window
+   draws no frames for it. An arrival fills backwards only: a finished animation that still held a transform would
+   keep its element a containing block, and a fixed scrim inside a Settings page would be sized to the page. All
+   of it is off under reduced motion, where the states still change, at once. ---- */
 @media (prefers-reduced-motion: no-preference) {
   :root[data-palette="hermes"] :is(.bot, .nav, .ui-ib, .ui-pill, .st-btn, .st-nav button, .ap-swb, .row-mi, .send) {
     transition:
@@ -263,6 +299,9 @@
   :root[data-palette="hermes"] .composer.has .send:not(.stop):hover {
     transform: translateY(-1px);
   }
+  :root[data-palette="hermes"] .composer.has .send:not(.stop):hover:active {
+    transform: scale(0.95);
+  }
   :root[data-palette="hermes"] .composer {
     transition:
       border-color var(--hm-base) var(--hm-ease),
@@ -275,25 +314,25 @@
     transition: box-shadow var(--hm-base) var(--hm-ease);
   }
   /* while the bot answers, a light runs along the composer's edge */
-  :root[data-palette="hermes"] .composer:has(.send.stop)::after {
+  :root[data-palette="hermes"] .composer[data-answering]::after {
     animation: hm-run 1.8s var(--hm-ease) infinite;
   }
   /* what arrives, arrives: the open row's bar grows from its middle, a menu and a sheet come up a few pixels, a
      page and the typing dots rise into place, the wordmark and a title settle */
   :root[data-palette="hermes"] .bot.active::before {
-    animation: hm-bar var(--hm-slow) var(--hm-ease) both;
+    animation: hm-bar var(--hm-slow) var(--hm-ease) backwards;
   }
   :root[data-palette="hermes"] :is(.ui-pop, .row-menu) {
-    animation: hm-pop var(--hm-base) var(--hm-ease) both;
+    animation: hm-pop var(--hm-base) var(--hm-ease) backwards;
   }
   :root[data-palette="hermes"] :is(.st-page, .row-typing, .thread > .chat-empty) {
-    animation: hm-rise var(--hm-slow) var(--hm-ease) both;
+    animation: hm-rise var(--hm-slow) var(--hm-ease) backwards;
   }
   :root[data-palette="hermes"] :is(.brand-hm b, .head-title, .st-title b) {
-    animation: hm-settle var(--hm-reveal) cubic-bezier(0.25, 0.8, 0.25, 1) both;
+    animation: hm-settle var(--hm-reveal) cubic-bezier(0.25, 0.8, 0.25, 1) backwards;
   }
   :root[data-palette="hermes"] .brand-hm i {
-    animation: hm-fade var(--hm-reveal) ease 180ms both;
+    animation: hm-fade var(--hm-reveal) ease 180ms backwards;
   }
 }
 @keyframes hm-run {
@@ -326,10 +365,11 @@
     transform: translateY(6px);
   }
 }
+/* opacity and a transform only: a letter-spacing would lay the header out again on every frame */
 @keyframes hm-settle {
   from {
     opacity: 0;
-    letter-spacing: 0.12em;
+    transform: translateX(-6px);
   }
 }
 @keyframes hm-fade {

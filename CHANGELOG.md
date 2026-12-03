@@ -246,7 +246,7 @@ All notable changes will be documented here.
   fonts). The top of the sidebar reads "Oh-My-Hermes" in that face over a small "// omher"; section labels and
   times are in the mono face. The composer is the redesign's card: top corners only, with a 2px blue-to-yellow edge
   under it that is weak at rest, strong while the composer holds focus, and carries a moving light while the bot
-  answers. States ease instead of switching (rows, buttons, menus, a page coming in), with the redesign's own
+  answers (not while it waits on an approval or a question). States ease instead of switching (rows, buttons, menus, a page coming in), with the redesign's own
   durations and curve; nothing loops while the window is idle, and reduced motion turns all of it off. The line
   under "Colour" says what the set changes while it is picked. omher's own terminal theme follows the set (the
   stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog and

@@ -9,7 +9,7 @@ const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string): Promise<any> {
+async function mock(op: string, args: Record<string, unknown> = {}): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
   await new Promise<void>((res, rej) => {
     ws.onopen = () => res();
@@ -20,7 +20,7 @@ async function mock(op: string): Promise<any> {
       const msg = JSON.parse(String(m.data));
       if (msg.id === "x1") res(msg);
     };
-    ws.send(JSON.stringify({ id: "x1", op }));
+    ws.send(JSON.stringify({ id: "x1", op, ...args }));
   });
   ws.close();
   return reply.result;
@@ -179,14 +179,22 @@ test("Hermes: the composer's edge is its focus signal, states ease, nothing loop
 
   // a state eases into the next, and what arrives animates in
   const row = page.getByTestId("bot-kami");
+  expect(await row.evaluate((e) => getComputedStyle(e).transitionProperty)).toContain("transform");
   expect(await row.evaluate((e) => getComputedStyle(e).transitionDuration)).toContain("0.18s");
   await page.getByTestId("nav-settings").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
-  expect(await page.locator(".st-page").first().evaluate((e) => getComputedStyle(e).animationName)).toBe("hm-rise");
+  const stPage = page.locator(".st-page").first();
+  expect(await stPage.evaluate((e) => getComputedStyle(e).animationName)).toBe("hm-rise");
+  // and once it has arrived no animation holds the page: a finished one that still held a transform would keep the
+  // page a containing block, and a fixed scrim inside it (Settings > Agents' confirm card) would be sized to it
+  await expect.poll(() => stPage.evaluate((e) => e.getAnimations().length)).toBe(0);
+  expect(await stPage.evaluate((e) => getComputedStyle(e).transform)).toBe("none");
+  // Settings > Agents' "main" tier pill shares a class name with the app's main column: the wash is the column's only
+  expect(await page.locator(".window > .main").evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("radial-gradient");
+  expect(await page.locator(".st-page").first().evaluate((e) => getComputedStyle(e).backgroundImage)).toBe("none");
   await page.getByRole("button", { name: "Close settings" }).click();
-  // at rest none of the set's animations is a loop: an idle window draws no frames for it
-  await page.locator(".head-title").click();
-  await page.waitForTimeout(900);
+
+  // the one loop: a light along the composer's edge while the bot answers, and only then
   const loops = () =>
     page.evaluate(() =>
       document
@@ -195,16 +203,34 @@ test("Hermes: the composer's edge is its focus signal, states ease, nothing loop
         .map((a) => (a as CSSAnimation).animationName ?? "")
         .filter((n) => n.startsWith("hm-")),
     );
+  await page.locator(".head-title").click();
+  await page.waitForTimeout(900);
   expect(await loops()).toEqual([]);
+  await mock("mock.manual", { bot: "kami" });
+  await mock("mock.emit", { events: [{ event: "turn.start", bot: "kami" }] });
+  await expect(composer).toHaveAttribute("data-answering", "");
+  await expect.poll(loops).toEqual(["hm-run"]);
+  // waiting on the person is not answering: the light stops while an approval is open
+  await mock("mock.ask", { bot: "kami", kind: "approval" });
+  await expect(page.getByTestId("timeline").getByTestId("card-approval")).toBeVisible();
+  await expect(composer).not.toHaveAttribute("data-answering", "");
+  await expect.poll(loops).toEqual([]);
 
-  // reduced motion: the same states, at once
+  // the lockup gives way in the narrowest sidebar: nothing is pushed out of the top row
+  await page.locator(".window").evaluate((e) => (e as HTMLElement).style.setProperty("--side-w", "204px"));
+  await expect.poll(() => page.locator(".side").evaluate((e) => Math.round(e.getBoundingClientRect().width))).toBe(204);
+  expect(await page.locator(".side-top").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  expect(await page.locator('[data-testid="brand-hermes"] b').evaluate((e) => getComputedStyle(e).fontSize)).toBe("16px");
+  await page.locator(".window").evaluate((e) => (e as HTMLElement).style.removeProperty("--side-w"));
+
+  // reduced motion: the same states, with none of the set's transitions or arrivals (the base stylesheet shortens
+  // every duration by itself, so it is the properties that tell)
   await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await row.evaluate((e) => getComputedStyle(e).transitionDuration)).not.toContain("0.18s");
+  expect(await row.evaluate((e) => getComputedStyle(e).transitionProperty)).not.toContain("transform");
   expect(await page.locator(".head-title").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  expect(await edge("transition-property")).not.toBe("opacity");
   await composer.locator("textarea").focus();
   expect(await edge("opacity")).toBe("0.9");
-  // (the base stylesheet's own reduced-motion rule leaves a millionth of a second)
-  expect(parseFloat(await edge("transition-duration"))).toBeLessThan(0.001);
 });
 
 test("text size changes messages and the composer; every choice survives a reload", async ({ page }) => {
