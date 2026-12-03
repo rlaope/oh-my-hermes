@@ -132,6 +132,29 @@ All notable changes will be documented here.
   `apps/omher/src/chat/activity/verbs.ts`, `apps/omher/src/chat/activity/activity.css`, `apps/omher/src/state/store.ts`,
   `apps/omher/bridge/omher_bridge.py`, `apps/omher/e2e/activity-groups.spec.ts`)
 
+- **TUI: the model can show a read-only panel.** A new `omh_ui` tool takes an A2UI Basic Catalog v1.0 tree
+  (`Card`, `Column`, `Row`, `List`, `Divider`, `Text`) and the OMH terminal draws it under the call row, so a
+  comparison or a status board reads as a laid-out panel instead of a Markdown table. Display only: no buttons,
+  inputs or actions, and asking the person stays with `clarify`. The handler refuses an unknown component, a missing
+  child, a cycle, or a tree over 64 records or 8 levels and names why; other Hermes clients show the call only, and
+  rendering requires `display.tool_progress` enabled (not `"off"`), since Hermes suppresses plugin tool lifecycle
+  events when progress is off. Text has its control characters dropped before link targets are, so a control
+  between `]` and `(` cannot revive a link and show its target, and a refusal that arrives as JSON text marks the
+  call `✗` like one that arrives decoded. Reported and first fixed by @DanRioDev in #3350.
+  (`src/plugin_bundle/omh/tools/ui_tool.py`, `src/tui/a2ui_surface.py`, `src/tui/transcript.py`)
+
+- **TUI: open `/dag` evidence refreshes on its own.** While a node's evidence view stays open on a valid node of
+  this session (runs picker closed), it rereads the local run record and handoff once a second, so a new attempt,
+  criterion verdicts and handoff text appear without a HUD update or pressing `r`; the scroll position stays, `r`
+  still rereads at once, and nothing is sent to the gateway. Closing the view, leaving the session or the node
+  leaving the graph stops the timer. Reported and first fixed by @DanRioDev in #3351.
+  (`src/tui/dag_pager.py`, `src/tui/app.py`)
+
+- **TUI: the selected `/sessions` row is highlighted across every column.** The Source and Last active cells and
+  the gaps between columns now take the selection highlight with the title, instead of keeping their muted or
+  running-blue colours on the selected row; unselected rows are unchanged. Reported and first fixed by @DanRioDev
+  in #3347. (`src/tui/session_picker.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
