@@ -19,9 +19,17 @@ All notable changes will be documented here.
   timer while the window is hidden or nothing reads it. A Desktop without those SDK exports keeps the pane and the
   status item as before. Checked under node against shimmed SDKs (all of the areas, no row area, no `host.navigate`):
   what registers, the list's order, each empty, loading and error state, the node detail, a refused link, the chip
-  and the one poll. Not checked: the page in the real app, in either shell. A chat whose id moved on by compression
-  may get no chip, since `/runs` names the session that owns the run and the row names the chat's stored id.
-  (`src/plugin_bundle/omh/desktop/plugin.js`)
+  and the one poll. The page reads two new read-only routes of the plugin's backend, `/api/plugins/omh/runs` (the
+  runs across chats, newest change first, bounded) and `/api/plugins/omh/run` (one run with its criteria, verdict,
+  nodes, attempts, parks, handoffs and links); a run or session name from the client is checked as one path
+  component, no link is followed, and a handoff is capped at 8 KB with its link targets made inert. Also looked at in
+  the real app (Hermes `403e210`, a sandbox home with a made-up store): the page, the rail entry, the chip and a
+  picked node, in the redesigned shell light and dark at two window widths and in the classic shell dark. Not
+  checked: a keyboard-only pass, and a Desktop that has the OMH agent half loaded (the sandbox has the dashboard half
+  only). A node's card on the page shows no time or tokens, since `/run` carries no usage. A chat whose id moved on
+  by compression may get no chip, since `/runs` names the session that owns the run and the row names the chat's
+  stored id. (`src/plugin_bundle/omh/desktop/plugin.js`, `src/plugin_bundle/omh/desktop_runs.py`,
+  `src/plugin_bundle/omh/dashboard/plugin_api.py`, `src/plugin_bundle/omh/handoff_text.py`)
 - **Hermes Desktop: a running subagent's row in the OMH pane no longer repeats the app's own.** While a subagent
   Hermes started itself runs, the app's composer lists it with its goal, a ticking clock, its transcript and its
   controls. The pane's AGENTS row beside it showed the same goal and a second clock, and cut the one thing the app
