@@ -3020,8 +3020,17 @@ export function verdictReasons(raw, verdict) {
       const text = safeText(code)
       const colon = text.indexOf(':')
       if (colon === -1) return text === verdict ? '' : humanState(text)
+      // What follows the colon is a list of ids the backend joins with a bare comma: one space after each.
+      const named = text
+        .slice(colon + 1)
+        .split(',')
+        .map(function (part) {
+          return part.trim()
+        })
+        .filter(Boolean)
+        .join(', ')
       // Beside the verdict's own word, a reason that opens with the same word says only what follows it.
-      return text.slice(0, colon) === verdict ? text.slice(colon + 1).trim() : `${humanState(text.slice(0, colon))}: ${text.slice(colon + 1)}`
+      return text.slice(0, colon) === verdict ? named : `${humanState(text.slice(0, colon))}: ${named}`
     })
     .filter(Boolean)
 }

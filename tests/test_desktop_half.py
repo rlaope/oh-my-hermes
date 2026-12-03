@@ -1130,7 +1130,8 @@ FORMATTER_CASES = {
     "t": [["dgLayerFold", {"layer": 1, "count": 1}], ["dgLayerFold", {"layer": 1, "count": 2}], ["stateIdle", {}, "ko"]],
     "foldLabels": [[[{"state": "done"}] * 4, {"start": 3, "earlier": 3, "later": 1}]],
     "verdictReasons": [[["verify_failed:contract", "criteria_unmet:docs", "verify_failed"], "verify_failed"],
-                       [["verify_failed:contract"], "unverified"], [["verify_failed:contract"]], [None, "verify_failed"]],
+                       [["verify_failed:contract"], "unverified"], [["verify_failed:contract"]], [None, "verify_failed"],
+                       [["verification_misses:batch,index,profile", "criteria_unobserved:c1"], "unverified"]],
     "agentTally": [[{**SCENARIOS["graph_and_other"]["data"], "subagents": {"rows": [RUNNING_ROW], "hidden_rows": 1, "hidden_in_graph": 9}}]],
     "tokenCountText": [[77000], [184800], [999950], [999], [0], [-1]],
     "latencyText": [[None], [0], [12], [999], [1000], [1130], [2500], [-5]],
@@ -3599,6 +3600,8 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(reasons[1], ["verify failed: contract"])
         self.assertEqual(reasons[2], ["verify failed: contract"])
         self.assertEqual(reasons[3], [])
+        # the backend joins the ids with a bare comma ("batch,index,profile", seen in the app)
+        self.assertEqual(reasons[4], ["verification misses: batch, index, profile", "criteria unobserved: c1"])
 
     def test_a_picked_node_s_detail_stays_in_view_and_the_pane_s_controls_keep_their_words(self) -> None:
         # Seen in the app at the redesigned shell's page width: the detail opened under a graph taller than the
