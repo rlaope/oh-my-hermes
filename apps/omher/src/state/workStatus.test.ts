@@ -160,6 +160,29 @@ describe("isStalled", () => {
     expect(isStalled(s.chats.friren, T0 + 20_000 + STALL_MS)).toBe(true);
   });
 
+  it("a reconnect to a silent model turn (no tool was running at the drop) still goes quiet after STALL_MS", () => {
+    let s = ev(online(), { event: "turn.start" }, T0, "friren");
+    s = reduce(s, { type: "conn", status: "closed", now: T0 + 2000 });
+    s = reduce(s, { type: "conn", status: "open", now: T0 + 3000 });
+    s = reduce(s, {
+      type: "chat.opened",
+      bot: "friren",
+      res: { session_id: "s", messages: [], running: true, model: "m", provider: "p", reasoning: "" } as never,
+      now: T0 + 3000,
+    });
+    expect(s.chats.friren.turn).toBeTruthy();
+    expect(isStalled(s.chats.friren, T0 + 3000 + STALL_MS - 1)).toBe(false);
+    expect(isStalled(s.chats.friren, T0 + 3000 + STALL_MS)).toBe(true);
+    expect(isStalled(s.chats.friren, T0 + 3_600_000)).toBe(true);
+  });
+
+  it("bare thinking heartbeats (no text, label already Thinking) keep the turn out of quiet", () => {
+    let s = ev(running(), { event: "thinking" }, T0 + 1000, "friren");
+    s = ev(s, { event: "thinking" }, T0 + 100_000, "friren");
+    expect(isStalled(s.chats.friren, T0 + 182_000)).toBe(false);
+    expect(isStalled(s.chats.friren, T0 + 100_000 + STALL_MS)).toBe(true);
+  });
+
   it("a running tool step is not stalled", () => {
     let s = tool(running(), "t1", T0 + 1000);
     expect(isStalled(s.chats.friren, T0 + 10 * STALL_MS)).toBe(false);

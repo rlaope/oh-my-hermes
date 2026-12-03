@@ -1285,9 +1285,11 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     lost: res.lost ?? [],
   };
   if (res.running && !next.turn && !((next.lastTurn?.endedAt ?? -Infinity) >= since)) {
-    // a turn found running on a read (a reconnect, a reopen): which step runs is not known, so it is not quiet until
-    // its first event (a long tool still running reads as quiet otherwise)
-    next = { ...newTurn(next, bot, now, WORKING)[0], stepsUnknown: true };
+    // a turn found running on a read (a reconnect, a reopen). Only when the turn the outage cut off had a tool step
+    // still running (stopped by the drop) may that tool still run: then it is not quiet until its first event. A silent
+    // model turn keeps its quiet clock, from the reopen, so a stuck model still reads as quiet.
+    const toolCut = !!next.lastTurn?.connLost && next.lastTurn.steps.some((st) => st.stopped && !st.late);
+    next = { ...newTurn(next, bot, now, WORKING)[0], ...(toolCut ? { stepsUnknown: true } : {}) };
   } else if (!res.running && next.turn && next.turn.startedAt < since) {
     next = endTurn(next, now, "done");
   }
@@ -1964,9 +1966,9 @@ export function reduce(state: AppState, a: Action): AppState {
   let at = 0;
   if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) {
     const k = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
-    // only news counts: an event the chat ignored (a replayed delta of a sealed segment) says nothing new; thinking
-    // past its kept length still does
-    const said = a.ev.event === "thinking" && typeof a.ev.text === "string" && !!a.ev.text;
+    // only news counts: an event the chat ignored (a replayed delta of a sealed segment) says nothing new. Thinking is
+    // a live heartbeat (Hermes sends a bare one per thinking/reasoning delta) and always counts, text or not
+    const said = a.ev.event === "thinking";
     if (said || next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
   } else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
   const c = key ? next.chats[key] : undefined;
