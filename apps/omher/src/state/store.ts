@@ -75,6 +75,7 @@ import type {
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
+import { doneOf, type LastDone } from "./workStatus";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
 
@@ -571,6 +572,10 @@ export interface Chat {
    *  arrival order across all chats: at most SHOTS_KEPT here and SHOTS_TOTAL in all, in memory only, so a reopened
    *  chat's steps have none. */
   shots?: { id: string; url: string; n: number }[];
+  /** How the last turn ended, for the done mark (workStatus.ts): unset for a quick reply with no steps. */
+  lastDone?: LastDone;
+  /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
+  lastEventAt?: number;
 }
 
 /** The composer's "Reply there" chip: a thread elsewhere the next message points the bot at. */
@@ -1059,8 +1064,11 @@ function withSubagent(chat: Chat, ev: EventOf<"subagent">, now: number): Chat {
 
 /** Closes the running turn (if any) and moves it to lastTurn. A step still open when the person stopped the turn
  *  reads as stopped, not as finished. */
-function endTurn(chat: Chat, now: number, outcome: NonNullable<Turn["outcome"]>, error?: string): Chat {
+function endTurn(chat: Chat, now: number, outcome: NonNullable<Turn["outcome"]>, error?: string, mark = true): Chat {
   if (!chat.turn) return chat;
+  // the done mark (workStatus.ts): a quick reply with no steps leaves none, and clears an older one; a turn this app
+  // stopped seeing (the bridge dropped) leaves the old mark as it was
+  const lastDone = mark ? doneOf(chat.turn, now, outcome) : chat.lastDone;
   const stop = outcome === "interrupted";
   const patched = patchTurn(chat, (t) => ({
     ...t,
@@ -1069,7 +1077,7 @@ function endTurn(chat: Chat, now: number, outcome: NonNullable<Turn["outcome"]>,
     ...(error ? { error } : {}),
     steps: t.steps.map((s) => (s.endedAt ? s : { ...s, endedAt: now, ...(stop ? { ok: false, stopped: true } : {}) })),
   }));
-  return { ...patched, lastTurn: patched.turn, turn: null };
+  return { ...patched, lastTurn: patched.turn, turn: null, lastDone, lastEventAt: undefined };
 }
 
 /** The end of a step the person stopped, reported after its turn was over (Codex's command ran on): the stopped
@@ -1923,7 +1931,35 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   }
 }
 
+/** Bridge events that say a running turn is alive (stall detection): anything the turn itself does or asks. */
+const LIVE_EVENTS = new Set<string>([
+  "turn.start", "status", "thinking", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill", "delta",
+  "progress", "message", "approval.request", "clarify.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+]);
+
+/** The chat on screen has seen its last end: no done mark on its row (opening a chat clears its mark). */
+function seeOpen(state: AppState): AppState {
+  const key = state.ui.view === "chat" ? openChatKey(state) : sessionChatShown(state);
+  const c = key ? state.chats[key] : undefined;
+  if (!key || !c?.lastDone || c.lastDone.seen) return state;
+  return { ...state, chats: { ...state.chats, [key]: { ...c, lastDone: { ...c.lastDone, seen: true } } } };
+}
+
 export function reduce(state: AppState, a: Action): AppState {
+  const next = reduceAction(state, a);
+  if (next === state) return state;
+  // a running turn heard from (or the person answered its ask, so it waited on them until now): its quiet clock
+  // starts again
+  let key: string | null = null;
+  let at = 0;
+  if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) [key, at] = [a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot, a.now];
+  else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
+  const c = key ? next.chats[key] : undefined;
+  const heard = key && c?.turn ? { ...next, chats: { ...next.chats, [key]: { ...c, lastEventAt: at } } } : next;
+  return seeOpen(heard);
+}
+
+function reduceAction(state: AppState, a: Action): AppState {
   switch (a.type) {
     case "conn": {
       if (a.status === "open" || a.status === state.conn) return { ...state, conn: a.status };
@@ -1936,7 +1972,7 @@ export function reduce(state: AppState, a: Action): AppState {
       for (const [b, c] of Object.entries(state.chats)) {
         const observed = b.startsWith("agent:") ? c : settleSteers(c, { unknown: true });
         const ended =
-          observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost")) : observed;
+          observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost"), false) : observed;
         // what Hermes runs is not known until the chat is read again: the steer queue waits for that. A bot's thread
         // is read again too (rereadThreads), after thread.list: what it holds waits for that read like the main chat
         const { bot: owner, session } = chatTarget(b, botNames(state));

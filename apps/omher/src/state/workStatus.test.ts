@@ -1,0 +1,137 @@
+// Work status at a glance: the done mark a turn's end leaves (and what clears it), stall detection, and the
+// overview's working / quiet counts.
+import { describe, expect, it } from "vitest";
+import { initialState, reduce, type AppState } from "./store";
+import type { BridgeEvent } from "../lib/protocol";
+import { doneMark, doneNow, isStalled, nextWorking, quietMinutes, STALL_MS, workCounts, workingBots } from "./workStatus";
+
+const T0 = 1_800_000_000_000;
+const ev = (s: AppState, e: Record<string, unknown>, now: number, bot = "kami") => reduce(s, { type: "event", ev: { bot, ...e } as BridgeEvent, now });
+const bots = (s: AppState): AppState => reduce(s, {
+  type: "bots",
+  bots: ["kami", "friren", "lin"].map((name) => ({ name, display_name: name, status: "online", running: false })) as never,
+});
+/** kami open on screen; friren and lin in the background. */
+const base = () => reduce(bots(initialState()), { type: "select", bot: "kami" });
+const tool = (s: AppState, id: string, now: number, bot = "friren") => ev(s, { event: "tool.start", tool_id: id, name: "terminal", detail: "ls" }, now, bot);
+const toolEnd = (s: AppState, id: string, now: number, bot = "friren") => ev(s, { event: "tool.end", tool_id: id, name: "terminal", ok: true, ms: 10 }, now, bot);
+
+describe("done mark", () => {
+  it("a background chat's turn end leaves ✓ with its length until the chat is opened", () => {
+    let s = ev(base(), { event: "turn.start" }, T0, "friren");
+    s = tool(s, "t1", T0 + 1000);
+    s = toolEnd(s, "t1", T0 + 2000);
+    s = ev(s, { event: "turn.end", outcome: "done" }, T0 + 252_000, "friren");
+    const d = s.chats.friren.lastDone!;
+    expect(d).toMatchObject({ at: T0 + 252_000, ms: 252_000, outcome: "done" });
+    expect(doneMark(s.chats.friren, T0 + 260_000)).toMatchObject({ outcome: "done" });
+    // at most 30 minutes after the end
+    expect(doneMark(s.chats.friren, T0 + 252_000 + 30 * 60_000)).toBeNull();
+    s = reduce(s, { type: "select", bot: "friren" });
+    expect(doneMark(s.chats.friren, T0 + 260_000)).toBeNull();
+  });
+
+  it("an interrupted or failed end is marked with its outcome", () => {
+    let s = ev(base(), { event: "turn.start" }, T0, "friren");
+    s = ev(s, { event: "turn.end", outcome: "error", error: "boom" }, T0 + 9_000, "friren");
+    expect(doneMark(s.chats.friren, T0 + 10_000)?.outcome).toBe("error");
+    s = ev(s, { event: "turn.start" }, T0 + 20_000, "lin");
+    s = ev(s, { event: "turn.end", outcome: "interrupted" }, T0 + 30_000, "lin");
+    expect(doneMark(s.chats.lin, T0 + 31_000)?.outcome).toBe("interrupted");
+  });
+
+  it("a quick reply with no steps leaves none and clears an older mark", () => {
+    let s = ev(base(), { event: "turn.start" }, T0, "friren");
+    s = ev(s, { event: "turn.end", outcome: "done" }, T0 + 60_000, "friren");
+    expect(doneMark(s.chats.friren, T0 + 61_000)).not.toBeNull();
+    s = ev(s, { event: "turn.start" }, T0 + 70_000, "friren");
+    s = ev(s, { event: "turn.end", outcome: "done" }, T0 + 71_500, "friren");
+    expect(s.chats.friren.lastDone).toBeUndefined();
+    expect(doneMark(s.chats.friren, T0 + 72_000)).toBeNull();
+  });
+
+  it("the chat on screen gets no sidebar mark, only the 6 s Done moment", () => {
+    let s = ev(base(), { event: "turn.start" }, T0);
+    s = ev(s, { event: "turn.end", outcome: "done" }, T0 + 10_000);
+    expect(doneMark(s.chats.kami, T0 + 11_000)).toBeNull();
+    expect(doneNow(s.chats.kami, T0 + 11_000)?.ms).toBe(10_000);
+    expect(doneNow(s.chats.kami, T0 + 16_000)).toBeNull();
+  });
+
+  it("a thread keeps its own mark under its own key; opening the main chat does not clear it", () => {
+    const key = "fold:friren:th1";
+    let s = ev(base(), { event: "turn.start", session: "th1" }, T0, "friren");
+    s = ev(s, { event: "turn.end", outcome: "done", session: "th1" }, T0 + 5_000, "friren");
+    expect(doneMark(s.chats[key], T0 + 6_000)?.ms).toBe(5_000);
+    expect(s.chats.friren?.lastDone).toBeUndefined();
+    s = reduce(s, { type: "select", bot: "friren" });
+    expect(doneMark(s.chats[key], T0 + 6_000)).not.toBeNull();
+    s = reduce(s, { type: "ui.thread", bot: "friren", thread: "th1" });
+    expect(doneMark(s.chats[key], T0 + 6_000)).toBeNull();
+  });
+
+  it("a chat.open that finds the turn over records the end", () => {
+    let s = ev(base(), { event: "turn.start" }, T0, "friren");
+    s = reduce(s, {
+      type: "chat.opened",
+      bot: "friren",
+      res: { session_id: "s", messages: [], running: false, model: "m", provider: "p", reasoning: "" } as never,
+      now: T0 + 40_000,
+    });
+    expect(doneMark(s.chats.friren, T0 + 41_000)).toMatchObject({ outcome: "done", ms: 40_000 });
+  });
+});
+
+describe("isStalled", () => {
+  const running = () => ev(base(), { event: "turn.start" }, T0, "friren");
+
+  it("quiet only after STALL_MS with no event", () => {
+    const s = running();
+    expect(isStalled(s.chats.friren, T0 + STALL_MS - 1)).toBe(false);
+    expect(isStalled(s.chats.friren, T0 + STALL_MS)).toBe(true);
+    expect(quietMinutes(s.chats.friren, T0 + STALL_MS + 59_000)).toBe(3);
+  });
+
+  it("any new event clears it", () => {
+    let s = running();
+    s = ev(s, { event: "delta", text: "hi" }, T0 + 170_000, "friren");
+    expect(isStalled(s.chats.friren, T0 + STALL_MS + 1)).toBe(false);
+    expect(isStalled(s.chats.friren, T0 + 170_000 + STALL_MS)).toBe(true);
+  });
+
+  it("a running tool step is not stalled", () => {
+    let s = tool(running(), "t1", T0 + 1000);
+    expect(isStalled(s.chats.friren, T0 + 10 * STALL_MS)).toBe(false);
+    s = toolEnd(s, "t1", T0 + 2000);
+    expect(isStalled(s.chats.friren, T0 + 2000 + STALL_MS)).toBe(true);
+  });
+
+  it("an open ask is not stalled", () => {
+    const s = ev(running(), { event: "approval.request", request_id: "r1", title: "Allow?", command: "rm x", choices: ["once", "deny"] }, T0 + 1000, "friren");
+    expect(isStalled(s.chats.friren, T0 + 10 * STALL_MS)).toBe(false);
+  });
+
+  it("no turn: never stalled", () => {
+    const s = ev(running(), { event: "turn.end", outcome: "done" }, T0 + 1000, "friren");
+    expect(isStalled(s.chats.friren, T0 + 10 * STALL_MS)).toBe(false);
+  });
+});
+
+describe("overview", () => {
+  it("counts bots whose main chat or a thread runs; quiet when all their running chats stalled", () => {
+    let s = ev(base(), { event: "turn.start" }, T0, "friren");
+    s = reduce(s, { type: "threads", bot: "lin", threads: [{ thread: "th1", title: "x", started_at: 1 }] as never });
+    s = ev(s, { event: "turn.start", session: "th1" }, T0 + 200_000, "lin");
+    const order = ["kami", "friren", "lin"];
+    const list = workingBots(s, order, T0 + 200_000);
+    expect(list.map((w) => [w.bot, w.keys, w.quiet])).toEqual([
+      ["friren", ["friren"], true],
+      ["lin", ["fold:lin:th1"], false],
+    ]);
+    expect(workCounts(list)).toEqual({ working: 1, quiet: 1 });
+    expect(nextWorking(list, "kami")?.bot).toBe("friren");
+    expect(nextWorking(list, "friren")?.bot).toBe("lin");
+    expect(nextWorking(list, "fold:lin:th1")?.bot).toBe("friren");
+    expect(workingBots(base(), order, T0)).toEqual([]);
+  });
+});
