@@ -102,7 +102,7 @@ test("a running tool step is never quiet", async ({ page }) => {
   const row = page.getByTestId("bot-friren");
   await emit(ev("friren", "turn.start"), ev("friren", "tool.start", { tool_id: "t1", name: "terminal", detail: "sleep 900" }));
   await page.clock.fastForward(400_000);
-  await expect(row.getByTestId("bot-time")).toHaveText("6m");
+  await expect(row.getByTestId("bot-time")).toHaveText(/^6m \d\ds$/);
   await expect(row.getByTestId("bot-stalled")).toHaveCount(0);
 });
 
