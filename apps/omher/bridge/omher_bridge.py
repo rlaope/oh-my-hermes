@@ -2875,6 +2875,11 @@ def run_summary(run: dict) -> dict:
                      "failed": states.count("failed") + states.count("blocked") - fixed}
     if fixed:
         out["counts"]["repaired"] = fixed
+    # which running nodes are quiet, and since when: a helper going quiet or writing again moves no time and no count,
+    # so without this an open graph would not read the run again
+    quiet = {n["id"]: n["quiet"] for n in run["nodes"] if n["state"] == "running" and n.get("quiet") is not None}
+    if quiet:
+        out["quiet"] = quiet
     return out
 
 

@@ -128,6 +128,26 @@ test("a helper quiet for 23 minutes reads grey 'Last log 23m ago', not failed", 
   await expect(page.locator('[data-testid="run-node"][data-node="t3-doctor"]').getByTestId("node-status")).toHaveText(/마지막 로그 23분 전/);
 });
 
+test("an open graph follows a helper going quiet and writing again", async ({ page }) => {
+  // the bridge as it is: the run's time and counts stay put, only its summary's `quiet` and the node's mark move
+  let quietAt: number | null = null;
+  await rewrite(page, (op, result) => {
+    if (op === "runs.list" && quietAt !== null) for (const r of result.runs) if (r.id === LIVE) r.quiet = { "t3-doctor": quietAt };
+    if (op === "runs.get" && result.run?.id === LIVE && quietAt !== null) {
+      for (const n of result.run.nodes) if (n.id === "t3-doctor") n.quiet = quietAt;
+    }
+  });
+  await openRuns(page);
+  const box = page.getByTestId("run-graph-box");
+  await expect(box).toHaveAttribute("data-run", LIVE);
+  const status = box.locator('[data-testid="run-node"][data-node="t3-doctor"]').getByTestId("node-status");
+  await expect(status).not.toHaveText(/Last log/);
+  quietAt = Date.now() / 1000 - 23 * 60;
+  await expect(status).toHaveText(/Last log 23m ago/, { timeout: 12_000 });
+  quietAt = null;
+  await expect(status).not.toHaveText(/Last log/, { timeout: 12_000 });
+});
+
 const cliReads = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "runs.cli").length;
 
 test("the CLI agents' list is read again while one of its runs is live", async ({ page }) => {

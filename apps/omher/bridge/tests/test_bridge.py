@@ -3885,6 +3885,17 @@ class RunsJoin(unittest.TestCase):
             self.assertEqual(by["n1"].get("quiet"), round(last, 3), by["n1"])
             self.assertNotIn("quiet", by["n2"])
 
+    def test_a_helper_going_quiet_or_back_changes_the_runs_summary(self):
+        # nothing else of the summary moves when a helper goes quiet (no time, no count): the open graph re-reads on
+        # this mark
+        base = {"id": "delegate:deleg_00aa11ff", "state": "running", "updated": 100.0,
+                "nodes": [{"id": "task-0", "state": "running"}, {"id": "task-1", "state": "done", "quiet": 9.0}]}
+        quiet = json.loads(json.dumps(base))
+        quiet["nodes"][0]["quiet"] = 50.0
+        self.assertNotEqual(ob.run_summary(quiet), ob.run_summary(base))
+        self.assertEqual(ob.run_summary(quiet)["quiet"], {"task-0": 50.0})
+        self.assertNotIn("quiet", ob.run_summary(base))
+
     def test_a_failure_its_repairs_fixed_counts_as_repaired(self):
         nodes = [{"id": "a", "state": "failed"}, {"id": "b", "state": "done", "repairOf": "a"},
                  {"id": "c", "state": "failed"}, {"id": "d", "state": "running", "repairOf": "c"}]

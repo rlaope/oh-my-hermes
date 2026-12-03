@@ -183,9 +183,9 @@ function useDetail(bot: string, summary: AgentRunSummary | null) {
     return () => {
       live = false;
     };
-    // re-read when the list shows the run changed: its time, or its counts (a fan-out's task that finishes moves
-    // no time of the run)
-  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts)]);
+    // re-read when the list shows the run changed: its time, its counts (a fan-out's task that finishes moves no
+    // time of the run), or which helpers are quiet (going quiet or writing again moves neither)
+  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify(summary.quiet ?? null)]);
   // the PRs' GitHub states come apart from the run (the bridge asks `gh`, cached, 3 s at most): the graph is drawn
   // with the numbers first and takes their state marks when they come; a bridge that cannot say leaves them plain
   const [prs, setPrs] = useState<{ run: string; prs: Record<string, NodePr> } | null>(null);

@@ -117,7 +117,12 @@ export interface RunCounts {
 }
 
 /** A run without its nodes, for the run list. */
-export type AgentRunSummary = Omit<AgentRun, "nodes"> & { counts: RunCounts };
+export type AgentRunSummary = Omit<AgentRun, "nodes"> & {
+  counts: RunCounts;
+  /** Its running nodes that are quiet, each with its last log time (bridge `run_summary`): a helper going quiet or
+   *  writing again moves no time and no count, so an open graph re-reads on this. */
+  quiet?: Record<string, number>;
+};
 
 /** `runs.get`: the run plus each node's handoff text (at most 8000 chars). */
 export interface RunDetail {
