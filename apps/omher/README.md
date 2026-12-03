@@ -289,7 +289,9 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   for the default. The height is kept with that split across restarts and layout changes. With reduced motion
   nothing moves: a busy cell gets a thin steady edge and a waiting cell a steady amber one. A terminal's bell, OSC 9
   message or progress done is shown as news (an accent dot on its row, that soft edge on its cell), since it may mean
-  it finished as well as that it waits; the amber warning sign is kept for a request omher knows about. A terminal that reports no
+  it finished as well as that it waits; the amber warning sign is kept for a request omher knows about. Programs that
+  report OSC 7501 show their state (working, waiting for you in Needs you, done, failed); one line from a script:
+  `printf '\e]7501;state=blocked\e\\'`. A terminal that reports no
   background work never shows the dashed edge. The Plans panel keeps its own split map.
 - **ACP agents** (`src-tauri/src/acp_chat.rs`): one adapter for agents that speak the Agent Client Protocol
   (JSON-RPC on stdio), one table row per agent. OpenCode (`opencode acp`) is the first. omher turns off the

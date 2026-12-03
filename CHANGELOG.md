@@ -28,6 +28,17 @@ All notable changes will be documented here.
   (`apps/omher/src-tauri/src/fg.rs`, `apps/omher/src/sessions/termConv.ts`, `apps/omher/src/sessions/fgResume.ts`,
   `apps/omher/src/sessions/sessions.ts`, `apps/omher/src/sidebar/restartRisk.ts`)
 
+- **omher: any program can say it works, waits for you, finished or failed on its TERMINALS row (OSC 7501).** A
+  program that sends the open Program Status Protocol escape (`printf '\e]7501;state=blocked\e\\'` from a script is
+  enough) now sets its row's state: `working` spins, `blocked` turns the row amber and lists it in Needs you with the
+  report's message as its text (no answer buttons; a click opens the row), `done` shows the check and `error` the red
+  mark with its line. Claude Code and Codex rows keep reading their own sources and take a report only while those are
+  silent. omher reads the escape from the output it already draws, writes nothing back, keeps the state and one line of
+  at most 200 characters in memory only, and drops a report whose base64 or limits are wrong. An Enter, a new prompt or
+  the program's exit ends a report as the protocol says. BOUNDARY rule 79.
+  (`apps/omher/src/sessions/term/programStatus.ts`, `apps/omher/src/sessions/agentState.ts`,
+  `apps/omher/src/sessions/sessions.ts`, `apps/omher/src/sessions/termAsks.ts`, `apps/omher/src/sidebar/Needs.tsx`)
+
 - **omher: a picture or video the bot sends has Open and Show in Finder, and it plays in a thread too.** In the
   desktop app a picture or video from a `MEDIA:` line now has one quiet row under it, as Codex shows a file it made:
   name, size, Open (its own app), Show in Finder / Explorer and Copy path, through the same `open_media` that only

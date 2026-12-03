@@ -1659,7 +1659,11 @@ class DocPins(unittest.TestCase):
         # nothing on the board changed; never forwarded to a peer).
         # 78: rule 78 (Where to reply's one-route change through `bots.routes_set`: Hermes' own `config get` compared with
         # the page's read, one entry changed, `config set`, read back; Saved is not Active; Restart only on a press).
-        self.assertTrue(6 <= len(rules) <= 78, len(rules))
+        # 79: rule 79 (a program's own OSC 7501 report on its TERMINALS row: read from the drawn output, nothing written
+        # back or injected; state, wait kind and one 200-character line kept in memory only; Claude Code and Codex rows
+        # keep rule 58's sources, the report fills only their silence; a blocked report is a Needs-you ask with no
+        # answer buttons).
+        self.assertTrue(6 <= len(rules) <= 79, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -6640,6 +6644,68 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
         self.assertIn('d.status === "blocked" && (', view)  # Unblock only on a blocked task
         for bad in ("localStorage", "dangerouslySetInnerHTML", "console."):
             self.assertNotIn(bad, view, bad)
+
+
+class ProgramStatusReport(unittest.TestCase):
+    """Rule 79: a TERMINALS row reads its program's own OSC 7501 report from the output it draws; nothing is written back
+    to the program or injected into it, only the state, a wait's kind and one capped line are kept, in memory, and a
+    Claude Code or Codex row's own sources (rule 58) keep deciding."""
+
+    RULE_79 = (
+        "79. A program in a TERMINALS row may report its own state with the OSC 7501 escape (the Program Status Protocol,"
+        " revision 0.4), and omher reads it from the output it already draws,",
+        "writes nothing back to the program, not even the answer to the protocol's `?` query, and sends nothing off the"
+        " computer.",
+        "Only a report about the program's own record counts (one with an `id` changes nothing);",
+        "and one line of its `msg` (else its `title`) of at most 200 characters with invisible formatting characters removed;",
+        "Nothing of it is saved.",
+        "For a row whose program in front is Claude Code or Codex, rule 58's sources keep deciding and a report shows only"
+        " while every one of them is silent.",
+        "with no answer buttons (omher cannot know the choices),",
+        "Rule 34's status file then gives the row's state and a wait's kind, never the report's text.",
+    )
+    PARSER = UI_SRC / "sessions" / "term" / "programStatus.ts"
+    SESSIONS = UI_SRC / "sessions" / "sessions.ts"
+    STATE = UI_SRC / "sessions" / "agentState.ts"
+
+    def test_the_doc_states_rule_79(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_79:
+            self.assertIn(_flat(sentence), text)
+
+    def test_the_caps_in_the_rule_are_the_codes(self) -> None:
+        src = self.PARSER.read_text(encoding="utf-8")
+        self.assertIn("export const TEXT_MAX = 200;", src)
+        self.assertIn("export const APP_MAX = 32;", src)
+        self.assertIn('if (state === undefined || pairs.has("id")) return null;', src)
+        # the parser is wrapped so it never throws
+        self.assertIn("try {\n    return parse(data);\n  } catch {\n    return null;", src)
+
+    def test_nothing_is_written_back_and_one_handler_reads_it(self) -> None:
+        # the parser module only reads: no pty write, no host call, no storage
+        parser = self.PARSER.read_text(encoding="utf-8")
+        for banned in ("writePty", "localStorage", "invoke(", "getHost", "fetch(", ".write(", "onData"):
+            self.assertNotIn(banned, parser, banned)
+        sessions = self.SESSIONS.read_text(encoding="utf-8")
+        start = sessions.index("term.parser.registerOscHandler(7501,")
+        handler = sessions[start:sessions.index("});", start)]
+        self.assertIn("parseProgramStatus(d)", handler)
+        self.assertIn("applyReport(id,", handler)
+        for banned in ("writePty", "io.write", "paste", "sendKeys"):
+            self.assertNotIn(banned, handler, banned)
+        # only sessions.ts registers the escape (the bottom-panel and split terms show no row state)
+        users = [q.relative_to(UI_SRC).as_posix() for q in UI_SRC.rglob("*.ts*") if ".test." not in q.name
+                 and "registerOscHandler(7501" in q.read_text(encoding="utf-8")]
+        self.assertEqual(users, ["sessions/sessions.ts"])
+
+    def test_claude_and_codex_keep_their_own_sources(self) -> None:
+        src = self.STATE.read_text(encoding="utf-8")
+        self.assertIn("return fromCli(i) ?? i.report ?? null;", src)
+        sessions = self.SESSIONS.read_text(encoding="utf-8")
+        self.assertIn("const deferred = !!agent && STATE_AGENTS.includes(agent) && !isRemote(r) && agentPollRuns();", sessions)
+        # a report's ask carries no options and so no menu the card could answer
+        self.assertIn('setTermAsk(id, { from: "report", agent: who, kind, title:', sessions)
+        self.assertIn("options: [], name })", sessions[sessions.index('from: "report", agent: who'):][:260])
 
 
 class KanbanBoardThroughOmh(unittest.TestCase):
