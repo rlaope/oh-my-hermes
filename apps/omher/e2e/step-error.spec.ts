@@ -56,14 +56,17 @@ for (const theme of ["dark", "light"] as const)
     await expect(steps).toHaveCount(3);
     const [build, read, lint] = [steps.nth(0), steps.nth(1), steps.nth(2)];
 
-    // the failed row: red edge, chip, its time in words; the read that worked has neither
+    // the failed row: red edge, no chip, and right under it the line of why that reads as an error and that the turn
+    // went on; the read that worked has neither
     await expect(build).toHaveAttribute("data-ok", "false");
-    await expect(build.getByTestId("activity-step-error-chip")).toBeVisible();
+    await expect(act.getByTestId("activity-step-error-chip")).toHaveCount(0);
     const danger = await token(page, "--danger");
     expect(await build.evaluate((el) => getComputedStyle(el).borderLeftColor)).toBe(danger);
-    await expect(read.getByTestId("activity-step-error-chip")).toHaveCount(0);
-    // failed with no text: marked, but there is nothing to open
-    await expect(lint.getByTestId("activity-step-error-chip")).toBeVisible();
+    const why = act.getByTestId("activity-step-why");
+    await expect(why).toHaveText(["error TS2322: Type 'string' is not assignable to type 'number'.", "no output"]);
+    await expect(act.getByTestId("activity-step-recovery")).toHaveText(["↳ carried on in the next step", "↳ ended without recovering"]);
+    await expect(read.getByTestId("activity-step-time")).not.toHaveText(/failed/);
+    // failed with no text: "no output", and there is nothing to open
     await expect(lint).not.toHaveAttribute("role", "button");
 
     await build.click();

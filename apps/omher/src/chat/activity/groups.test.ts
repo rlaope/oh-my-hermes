@@ -1,0 +1,97 @@
+import { afterEach, describe, expect, it } from "vitest";
+import { setLang } from "../../i18n";
+import type { BridgeEvent } from "../../lib/protocol";
+import { initialState, liveLabel, reduce, type Action, type AppState, type Step } from "../../state/store";
+import { failedSteps, groupSteps, groupTitle, hiddenRaw, liveStepLabel, recovery, whyLine } from "./groups";
+import { liveVerb, stepVerb } from "./verbs";
+
+const T0 = 1_800_000_000_000;
+const st = (id: string, name: string, over: Partial<Step> = {}): Step => ({ id, name, detail: `${name} ${id}`, startedAt: T0, endedAt: T0 + 100, ok: true, ...over });
+const run = (state: AppState, evs: { ev: BridgeEvent; now: number }[]) => evs.reduce((s, x) => reduce(s, { type: "event", ev: x.ev, now: x.now } as Action), state);
+
+describe("the step rows", () => {
+  afterEach(() => setLang("en"));
+
+  it("fold consecutive quiet steps of one tool; a failed, running or other step stands alone", () => {
+    const steps = [st("a", "terminal"), st("b", "terminal"), st("c", "terminal"), st("d", "terminal", { ok: false }), st("e", "read_file"), st("f", "terminal", { endedAt: undefined })];
+    const rows = groupSteps(steps);
+    expect(rows.map((r) => (r.kind === "group" ? r.steps.map((s) => s.id).join("") : r.step.id))).toEqual(["abc", "d", "e", "f"]);
+    expect(hiddenRaw(rows)).toBe(3);
+    expect(failedSteps(steps)).toBe(1);
+    expect(failedSteps([st("s", "terminal", { ok: false, stopped: true })])).toBe(0);
+  });
+
+  it("a labelled command starts a run its label names; a browser or delegate step never folds", () => {
+    const rows = groupSteps([st("a", "terminal", { label: "Checking the environment" }), st("b", "terminal"), st("c", "terminal", { label: "Building" }), st("d", "browser_exec"), st("e", "browser_exec")]);
+    expect(rows.map((r) => (r.kind === "group" ? `${r.label}:${r.steps.length}` : r.step.id))).toEqual(["Checking the environment:2", "c", "d", "e"]);
+    expect(groupTitle("terminal", 6, "Checking the environment")).toBe("Checking the environment — 6 commands");
+    expect(groupTitle("terminal", 6)).toBe("Ran 6 commands");
+    setLang("ko");
+    expect(groupTitle("terminal", 6, "환경 확인")).toBe("환경 확인 — 명령 6개");
+    expect(groupTitle("read_file", 3)).toBe("파일 3개 읽음");
+  });
+
+  it("the running line names the work: the label, or which command of the run it is, never the shell line", () => {
+    expect(liveStepLabel([st("a", "terminal", { endedAt: undefined })])).toBe("Running a command");
+    expect(liveStepLabel([st("a", "terminal"), st("b", "terminal"), st("c", "terminal", { endedAt: undefined })])).toBe("Running a command · #3");
+    expect(liveStepLabel([st("a", "terminal", { label: "Checking the environment" }), st("b", "terminal", { endedAt: undefined })])).toBe("Checking the environment · #2");
+    expect(liveStepLabel([st("a", "read_file", { endedAt: undefined })])).toBeNull();
+    setLang("ko");
+    expect(liveStepLabel([st("a", "terminal"), st("b", "terminal"), st("c", "terminal", { endedAt: undefined })])).toBe("명령 실행 중 · 3번째");
+  });
+
+  it("the sidebar and the header read the same label from the store", () => {
+    const s = run(initialState(), [
+      { ev: { event: "turn.start", bot: "kami" }, now: T0 },
+      { ev: { event: "tool.start", bot: "kami", tool_id: "t1", name: "terminal", detail: "P=~/work/videos; node a.mjs", label: "Rendering the demo" }, now: T0 },
+    ]);
+    expect(s.chats.kami.turn!.steps[0].label).toBe("Rendering the demo");
+    expect(liveLabel(s.chats.kami.turn!)).toEqual({ verb: "Rendering the demo" });
+  });
+
+  it("a failed step's reason line, and whether the turn went on after it", () => {
+    expect(whyLine("vite building...\n\x1b[31merror\x1b[39m TS2322\n  src/a.ts")).toBe("error TS2322");
+    expect(whyLine("\n  just one line\nmore")).toBe("just one line");
+    expect(whyLine("")).toBe("");
+    const steps = [st("a", "terminal", { ok: false }), st("b", "terminal", { ok: false })];
+    expect(recovery(steps, 0, false)).toBe("carried");
+    expect(recovery(steps, 1, false)).toBe("unrecovered");
+    expect(recovery(steps, 1, true)).toBeNull();
+  });
+
+  it("one verb table for the step list and the running line, with an unknown tool's name spaced in both", () => {
+    expect([stepVerb("browser_navigate"), liveVerb("browser_navigate")]).toEqual(["Opened", "Opening"]);
+    expect([stepVerb("execute_code"), liveVerb("execute_code")]).toEqual(["Ran code", "Running code"]);
+    expect([stepVerb("my_tool"), liveVerb("my_tool")]).toEqual(["my tool", "my tool"]);
+    setLang("ko");
+    expect([stepVerb("vision_analyze"), stepVerb("omh_remember"), stepVerb("process_manage")]).toEqual(["사진 분석", "기억에 저장", "백그라운드 작업 확인"]);
+  });
+});
+
+describe("a step's length", () => {
+  it("is Hermes' own duration (`ms`), not when its end arrived: a parallel batch's ends arrive together", () => {
+    const s = run(initialState(), [
+      { ev: { event: "turn.start", bot: "kami" }, now: T0 },
+      { ev: { event: "tool.start", bot: "kami", tool_id: "p1", name: "read_file", detail: "a" }, now: T0 },
+      { ev: { event: "tool.start", bot: "kami", tool_id: "p2", name: "terminal", detail: "sleep 70" }, now: T0 },
+      { ev: { event: "tool.end", bot: "kami", tool_id: "p2", name: "terminal", ok: true, ms: 71_000 }, now: T0 + 71_000 },
+      { ev: { event: "tool.end", bot: "kami", tool_id: "p1", name: "read_file", ok: true, ms: 400 }, now: T0 + 71_000 },
+    ]);
+    const [a, b] = s.chats.kami.turn!.steps;
+    expect(a.endedAt! - a.startedAt).toBe(400);
+    expect(b.endedAt! - b.startedAt).toBe(71_000);
+  });
+
+  it("falls back to when its end arrived without a duration, and never ends after that", () => {
+    const s = run(initialState(), [
+      { ev: { event: "turn.start", bot: "kami" }, now: T0 },
+      { ev: { event: "tool.start", bot: "kami", tool_id: "q1", name: "read_file", detail: "a" }, now: T0 },
+      { ev: { event: "tool.start", bot: "kami", tool_id: "q2", name: "read_file", detail: "b" }, now: T0 },
+      { ev: { event: "tool.end", bot: "kami", tool_id: "q1", name: "read_file", ok: true, ms: 0 }, now: T0 + 900 },
+      { ev: { event: "tool.end", bot: "kami", tool_id: "q2", name: "read_file", ok: true, ms: 5_000 }, now: T0 + 1_000 },
+    ]);
+    const [a, b] = s.chats.kami.turn!.steps;
+    expect(a.endedAt).toBe(T0 + 900);
+    expect(b.endedAt).toBe(T0 + 1_000);
+  });
+});

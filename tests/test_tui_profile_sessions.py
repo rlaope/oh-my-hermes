@@ -196,6 +196,32 @@ class ProfileSessionsTests(unittest.TestCase):
         self.assertEqual([(row.label, row.source) for row in inventory.rows], [("Unknown source", "")])
         self.assertIn("rows", inventory.transcript(self.env, inventory.rows[0].local))
 
+    def test_table_highlight_follows_selection_across_columns(self) -> None:
+        rows = [
+            SessionRow("busy", "Working", "", 400, 2, source="web", profile="night", running=True),
+            SessionRow("idle", "Idle", "", 300, 1, source="cli", profile="night"),
+        ]
+        chooser = SessionPicker(rows, current="", profiles=("night",))
+        for scope in ("", "night"):
+            self.assertEqual(chooser.scoped_profile, scope)
+            for width in (32, 40, 80, 120):
+                with self.subTest(scope=scope, width=width):
+                    drawn = chooser.lines(width, DEFAULT_THEME, 12, 450)
+                    selected = next(line for line in drawn if "Working" in line_text(line))
+                    other = next(line for line in drawn if "Idle" in line_text(line))
+                    self.assertIn("running", line_text(selected))
+                    self.assertEqual("web" in line_text(selected), width >= 52 or (bool(scope) and width >= 39))
+                    self.assertEqual({span.style for span in selected}, {DEFAULT_THEME.menu_current})
+                    self.assertEqual(next(span.style for span in other if "ago" in span.text), DEFAULT_THEME.muted)
+                    self.assertTrue(all(line_width(line) <= width for line in drawn))
+            chooser.handle_key(Key(TAB))
+        chooser.handle_key(Key(DOWN))
+        drawn = chooser.lines(80, DEFAULT_THEME, 12, 450)
+        selected = next(line for line in drawn if "Idle" in line_text(line))
+        other = next(line for line in drawn if "Working" in line_text(line))
+        self.assertEqual({span.style for span in selected}, {DEFAULT_THEME.menu_current})
+        self.assertEqual(next(span.style for span in other if span.text.strip() == "running"), DEFAULT_THEME.running)
+
     def test_gateway_running_hint_does_not_claim_another_viewer(self) -> None:
         app, client = self.open_picker()
         reply(app, client, {"sessions": [
@@ -207,7 +233,7 @@ class ProfileSessionsTests(unittest.TestCase):
         drawn = app.picker.lines(100, DEFAULT_THEME, 12, 450)
         busy = next(line for line in drawn if "Working" in line_text(line))
         self.assertEqual(line_text(busy).split()[-1], "running")  # in Last active, not glued to the title
-        self.assertEqual(next(span.style for span in busy if span.text.strip() == "running"), DEFAULT_THEME.running)
+        self.assertEqual({span.style for span in busy}, {DEFAULT_THEME.menu_current})
         self.assertIn("Turn running", app.picker.keys()[0])
         app.picker.handle_key(Key(DOWN))
         self.assertNotIn("Turn running", app.picker.keys()[0])

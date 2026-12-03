@@ -16,7 +16,8 @@ load_local_package()
 
 from omh.plugin_bundle.omh import dag_run  # noqa: E402
 from omh.tui.dag_evidence import CATALOG, HANDOFF_BYTES, evidence, evidence_lines, read_handoff  # noqa: E402
-from omh.tui.keys import CHAR, TAB, Key  # noqa: E402
+from omh.tui.dag_pager import EVIDENCE_REFRESH_SECONDS, DagPager  # noqa: E402
+from omh.tui.keys import CHAR, DOWN, ESCAPE, TAB, Key  # noqa: E402
 from test_dag_panels import NODES, THEME  # noqa: E402
 from test_tui_delegation_block import press, screen, with_hud  # noqa: E402
 from test_tui_modes import make_app  # noqa: E402
@@ -215,3 +216,260 @@ class DagEvidenceTests(unittest.TestCase):
             self.assertIsNone(app.pager)
             self.assertEqual(client.calls, [])
             self.assertEqual(client.answers, [])
+
+
+class DagLiveEvidenceRefreshTests(unittest.TestCase):
+    def _seed_attempt(self, home: Path, session: str, attempts: list[dict], handoff_text: str) -> Path:
+        record = dag_run.new_record(
+            session,
+            "r1",
+            "Export",
+            "Show evidence",
+            NODES,
+            100.0,
+            criteria=[{"id": "c1", "text": "Contract passed"}],
+        )
+        for row in record["nodes"]:
+            if row["id"] == "api":
+                row["attempts"] = attempts
+        record_path = dag_run.record_path(home, session, "r1")
+        record_path.parent.mkdir(parents=True, exist_ok=True)
+        dag_run.write_run(record_path, record)
+        handoff = dag_run.handoff_path(home, session, "r1", "api")
+        handoff.parent.mkdir(parents=True, exist_ok=True)
+        handoff.write_text(handoff_text, encoding="utf-8")
+        return handoff
+
+    def test_published_attempt_updates_on_monotonic_cadence_without_hud_or_keystroke(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self._seed_attempt(
+                home,
+                "selected",
+                [{"n": 1, "outcome": "failed", "reason": "initial check", "token": "tok1", "criteria": {"c1": "unmet"}}],
+                "# Handoff v1\n\n" + "\n".join(f"- Detail line {i}" for i in range(40)),
+            )
+            now = [10.0]
+            app, client = make_app(rows=24, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
+            app.stored_id = "selected"
+            graph = owned_graph()
+            with_hud(app, graph, received_at=1.0)
+            send(app, "/dag")
+            assert isinstance(app.pager, DagPager)
+            screen(app)
+            rows = "\n".join(press(app, Key(TAB, shift=True), Key(CHAR, "e")))
+            self.assertIn("Attempt 1", rows)
+            self.assertIn("c1: unmet (#tok1)", rows)
+            self.assertIn("Handoff v1", rows)
+            # Scroll down and verify scroll position is preserved across live refresh.
+            press(app, Key(DOWN), Key(DOWN), Key(DOWN))
+            saved_top = app.pager.top
+            self.assertEqual(saved_top, 3)
+
+            # Publish attempt 2 on disk without any new HUD payload or keystroke.
+            self._seed_attempt(
+                home,
+                "selected",
+                [
+                    {"n": 1, "outcome": "failed", "reason": "initial check", "token": "tok1", "criteria": {"c1": "unmet"}},
+                    {"n": 2, "outcome": "accepted", "reason": "verified", "token": "tok2", "criteria": {"c1": "met"}},
+                ],
+                "# Handoff v2\n\n" + "\n".join(f"- Detail line {i}" for i in range(40)),
+            )
+            # Before cadence elapses, _read_timeout is bounded and _render_when_due does not reread.
+            app.last_render = now[0]
+            self.assertEqual(app.pager.evidence_due_at(), 10.0 + EVIDENCE_REFRESH_SECONDS)
+            self.assertLessEqual(app._read_timeout(), EVIDENCE_REFRESH_SECONDS)
+            now[0] = 10.5
+            app._render_when_due()
+            mid_rows = "\n".join(screen(app))
+            self.assertNotIn("Attempt 2", mid_rows)
+            self.assertNotIn("Handoff v2", mid_rows)
+
+            # Once cadence elapses, _render_when_due refreshes without HUD update or keystroke.
+            now[0] = 10.0 + EVIDENCE_REFRESH_SECONDS
+            app._render_when_due()
+            self.assertEqual(app.pager.top, saved_top)
+            updated_rows = "\n".join(screen(app))
+            self.assertIn("Attempt 2", updated_rows)
+            self.assertIn("accepted", updated_rows)
+            self.assertIn("c1: met (#tok2)", updated_rows)
+            self.assertIn("Handoff v2", updated_rows)
+            self.assertEqual(client.calls, [])
+            self.assertEqual(client.answers, [])
+
+    def test_no_unbounded_io_on_repaints_or_after_close_session_change_or_invalid_selection(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self._seed_attempt(
+                home,
+                "selected",
+                [{"n": 1, "outcome": "accepted", "token": "tok1"}],
+                "Initial handoff",
+            )
+            now = [10.0]
+            app, _client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
+            app.stored_id = "selected"
+            graph = owned_graph()
+            with_hud(app, graph, received_at=1.0)
+            send(app, "/dag")
+            assert isinstance(app.pager, DagPager)
+            screen(app)
+            press(app, Key(TAB, shift=True))
+            calls = 0
+            orig_reader = app.pager.read_step_evidence
+
+            def counting_reader(node: str):
+                nonlocal calls
+                calls += 1
+                assert orig_reader is not None
+                return orig_reader(node)
+
+            app.pager.read_step_evidence = counting_reader
+            press(app, Key(CHAR, "e"))
+            self.assertEqual(calls, 1)
+
+            # Repeated repaints and scroll keys within the interval do not reread.
+            for t in (10.1, 10.3, 10.7, 10.9):
+                now[0] = t
+                app._render_when_due()
+                press(app, Key(DOWN))
+            self.assertEqual(calls, 1)
+
+            # After the interval, exactly one reread occurs.
+            now[0] = 11.0
+            app._render_when_due()
+            self.assertEqual(calls, 2)
+
+            # Closing evidence stops timer and reads.
+            press(app, Key(CHAR, "e"))
+            self.assertIsNone(app.pager.evidence_due_at())
+            now[0] = 20.0
+            app._render_when_due()
+            self.assertEqual(calls, 2)
+
+            # Re-open evidence, then invalidate via session change -> no further reads.
+            press(app, Key(CHAR, "e"))
+            self.assertEqual(calls, 3)
+            app.stored_id = "foreign"
+            self.assertIsNone(app.pager.evidence_due_at())
+            now[0] = 30.0
+            rows = "\n".join(screen(app))
+            self.assertIn("Evidence unavailable", rows)
+            self.assertEqual(calls, 3)
+
+            # Restore session, re-render, then close pager -> no further reads.
+            app.stored_id = "selected"
+            now[0] = 35.0
+            app._render_when_due()
+            self.assertEqual(calls, 4)
+            press(app, Key(ESCAPE))  # closes evidence back to graph
+            press(app, Key(ESCAPE))  # closes pager
+            self.assertIsNone(app.pager)
+            now[0] = 40.0
+            app._render_when_due()
+            self.assertEqual(calls, 4)
+
+    def test_the_loop_waits_for_and_renders_on_the_evidence_deadline_alone(self) -> None:
+        # Review on #3351: with the cadence equal to IDLE_READ_SECONDS and the tree's clock ticking, the app's
+        # wiring (`_read_timeout`, `_render_when_due`) went untested. A shorter cadence and a settled graph leave the
+        # evidence deadline as the only thing due.
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"}], "Settled v1")
+            now = [20.0]
+            app, client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
+            app.stored_id = "selected"
+            settled_graph = owned_graph()
+            settled_graph["status"] = "settled"
+            with_hud(app, settled_graph, received_at=5.0)
+            self.assertTrue(app._open_dag_evidence("d:r1:api"))
+            assert isinstance(app.pager, DagPager)
+            app.pager.evidence_refresh_seconds = 0.25
+            screen(app)
+            app.dirty, app.last_render, app.tree_state = False, now[0], None
+            self.assertAlmostEqual(app._read_timeout(), 0.25, places=3)
+            self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"},
+                                                  {"n": 2, "outcome": "accepted", "token": "tok2"}], "Settled v2")
+            now[0] = 20.25
+            app._render_when_due()
+            self.assertEqual(app.last_render, 20.25)  # rendered for the evidence deadline, nothing else was due
+            self.assertIn("Settled v2", "\n".join(app.terminal.screen.lines()))
+            self.assertEqual(client.calls, [])
+
+    def test_a_node_that_leaves_the_graph_stops_the_timer_instead_of_spinning(self) -> None:
+        # Review on #3351: the unavailable-node draw clears the read stamp, so without the node check in
+        # `evidence_due_at` the deadline would be "now" forever and the read loop would wait 0 s.
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self._seed_attempt(home, "selected", [{"n": 1, "outcome": "accepted", "token": "tok1"}], "v1")
+            now = [10.0]
+            app, _client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
+            app.stored_id = "selected"
+            with_hud(app, owned_graph(), received_at=1.0)
+            send(app, "/dag")
+            assert isinstance(app.pager, DagPager)
+            screen(app)
+            press(app, Key(TAB, shift=True), Key(CHAR, "e"))
+            self.assertEqual(app.pager.evidence_due_at(), 10.0 + EVIDENCE_REFRESH_SECONDS)
+            graph = owned_graph()
+            graph["nodes"] = [node for node in graph["nodes"] if not str(node.get("id")).endswith(":api")]
+            with_hud(app, graph, received_at=2.0)
+            now[0] = 12.0
+            self.assertIn("Evidence unavailable", "\n".join(screen(app)))
+            self.assertIsNone(app.pager.evidence_due_at())
+            self.assertFalse(app.pager.evidence_due())
+            app.tree_state, app.last_render = None, now[0]
+            self.assertGreater(app._read_timeout(), 0.0)
+
+    def test_non_positive_refresh_interval_never_creates_poll_loop(self) -> None:
+        pager = DagPager(
+            "delegation graph",
+            payload=lambda: {"delegation_graph": owned_graph()},
+            node="d:r1:api",
+            initial_evidence=True,
+            evidence_refresh_seconds=0.0,
+        )
+        self.assertIsNone(pager.evidence_due_at())
+        self.assertFalse(pager.evidence_due())
+
+    def test_direct_evidence_and_settled_view_refresh_without_hud_or_keystroke(self) -> None:
+        with TemporaryDirectory() as tmp:
+            home = Path(tmp).resolve()
+            self._seed_attempt(
+                home,
+                "selected",
+                [{"n": 1, "outcome": "accepted", "token": "tok1"}],
+                "Settled v1",
+            )
+            now = [20.0]
+            app, client = make_app(rows=30, cols=100, clock=lambda: now[0], environ={"OMH_HOME": str(home)})
+            app.stored_id = "selected"
+            settled_graph = owned_graph()
+            settled_graph["status"] = "settled"
+            with_hud(app, settled_graph, received_at=5.0)
+            self.assertTrue(app._open_dag_evidence("d:r1:api"))
+            assert isinstance(app.pager, DagPager)
+            first_rows = "\n".join(screen(app))
+            self.assertIn("Settled v1", first_rows)
+            self.assertEqual(app.pager.evidence_due_at(), 20.0 + EVIDENCE_REFRESH_SECONDS)
+            app.last_render = now[0]
+            self.assertAlmostEqual(app._read_timeout(), EVIDENCE_REFRESH_SECONDS, places=3)
+
+            self._seed_attempt(
+                home,
+                "selected",
+                [
+                    {"n": 1, "outcome": "accepted", "token": "tok1"},
+                    {"n": 2, "outcome": "accepted", "token": "tok2"},
+                ],
+                "Settled v2",
+            )
+            now[0] = 20.0 + EVIDENCE_REFRESH_SECONDS
+            app._render_when_due()
+            second_rows = "\n".join(screen(app))
+            self.assertIn("Attempt 2", second_rows)
+            self.assertIn("Settled v2", second_rows)
+            press(app, Key(ESCAPE))
+            self.assertIsNone(app.pager)
+            self.assertEqual(client.calls, [])

@@ -139,17 +139,22 @@ test("sidebar: turn.start rings the face, the live step slides into the preview,
   await emit(ev("friren", "tool.start", { tool_id: "f1", name: "read_file", detail: "gateway.log" }));
   await expect(sub.getByTestId("tick-text")).toHaveText("Reading gateway.log");
   await expect(sub.locator(".ui-tick-t.in")).toHaveCSS("animation-name", "ui-tick-in");
-  await emit(ev("friren", "tool.end", { tool_id: "f1", name: "read_file", ok: true }));
-  await emit(ev("friren", "tool.start", { tool_id: "f2", name: "terminal", detail: "pnpm test" }));
-  await expect(sub.getByTestId("tick-text")).toHaveText("Running pnpm test");
-  // the command in a mono code span, as the activity line shows it
+  // the path in a mono code span, as the activity line shows it
   const code = sub.getByTestId("tick-text").locator("code");
-  await expect(code).toHaveText("pnpm test");
+  await expect(code).toHaveText("gateway.log");
   const [fam, mono] = await Promise.all([
     code.evaluate((e) => getComputedStyle(e).fontFamily),
     page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue("--mono").trim()),
   ]);
   expect(fam.replace(/\s/g, "")).toBe(mono.replace(/\s/g, ""));
+  await emit(ev("friren", "tool.end", { tool_id: "f1", name: "read_file", ok: true }));
+  // a terminal step reads as the work, never its shell line; with a `# comment` label, as that label
+  await emit(ev("friren", "tool.start", { tool_id: "f2", name: "terminal", detail: "pnpm test" }));
+  await expect(sub.getByTestId("tick-text")).toHaveText("Running a command");
+  await expect(sub.getByTestId("tick-text").locator("code")).toHaveCount(0);
+  await emit(ev("friren", "tool.end", { tool_id: "f2", name: "terminal", ok: true }));
+  await emit(ev("friren", "tool.start", { tool_id: "f3", name: "terminal", detail: "# Running the tests pnpm test", label: "Running the tests" }));
+  await expect(sub.getByTestId("tick-text")).toHaveText("Running the tests");
 
   await emit(ev("friren", "turn.end", { outcome: "done" }));
   await expect(ring).toHaveCount(0);
@@ -290,7 +295,7 @@ test("chat: a typing bubble with the ringed face waits for the first delta, whic
   // same thing at once) and the one ringed face, in the same spot, the line in the bubble's text column
   await emit(ev("kami", "tool.start", { tool_id: "k1", name: "terminal", detail: "pnpm test" }));
   const line = tl.locator("[data-testid=activity][data-state=live]");
-  await expect(line.getByTestId("activity-text")).toContainText("pnpm test");
+  await expect(line.getByTestId("activity-text")).toHaveText("Running a command");
   await expect(tl.getByTestId("typing")).toHaveCount(0);
   await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
   const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");
@@ -413,7 +418,7 @@ for (const theme of ["dark", "light"] as const) {
     await page.clock.runFor(12_000);
     await mock("mock.ask", { bot: "default", kind: "approval" });
     await expect(page.getByTestId("bot-default").getByTestId("needs")).toBeVisible();
-    await expect(page.getByTestId("bot-kami").getByTestId("tick-text")).toHaveText("Running pnpm test");
+    await expect(page.getByTestId("bot-kami").getByTestId("tick-text")).toHaveText("Running a command");
     await expect(page.getByTestId("bot-friren").getByTestId("tick-text")).toHaveText("Reading gateway.log");
     // busy rows count their time, the row waiting on you says so
     await expect(page.getByTestId("bot-kami").getByTestId("bot-time")).toHaveText(/^1[23]s$/);

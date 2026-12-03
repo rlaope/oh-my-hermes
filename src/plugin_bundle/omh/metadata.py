@@ -30,6 +30,7 @@ PROVIDED_TOOLS = (
     "omh_status",
     "omh_team",
     "omh_todo",
+    "omh_ui",
 )
 REQUIRED_HOOKS = ("on_session_end", "pre_llm_call", "pre_tool_call")
 # post_tool_call is optional for the plugin as a whole. Without it the HUD
@@ -84,6 +85,7 @@ TOOL_FILE_STEMS = {
     "omh_status": "status_tool",
     "omh_team": "team_tool",
     "omh_todo": "todo_tool",
+    "omh_ui": "ui_tool",
 }
 
 TOOLS_REQUIRING_ROLE_CATALOG = frozenset({"omh_role"})

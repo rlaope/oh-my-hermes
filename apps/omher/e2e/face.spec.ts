@@ -132,7 +132,7 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
   await settled(page);
 
   await emit({ event: "tool.start", bot: "kami", tool_id: "fb1", name: "terminal", detail: "grep 502 gateway.log" });
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toContainText("grep 502 gateway.log");
+  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText("Running a command");
   await emit({ event: "tool.end", bot: "kami", tool_id: "fb1", name: "terminal", ok: true }, { event: "thinking", bot: "kami" });
   await settled(page);
 

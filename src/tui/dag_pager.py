@@ -45,6 +45,7 @@ if TYPE_CHECKING:
 
 DAG_KEYS = "Tab/n next  Shift-Tab/p prev  Space/Enter fold  d Details  ↑↓ Scroll  q Close"
 RUNNING_STATES = ("running", "stuck")
+EVIDENCE_REFRESH_SECONDS = 1.0
 
 
 def _no_payload() -> Any:
@@ -89,9 +90,12 @@ class DagPager(Pager):
     read_step_evidence: Callable[[str], StepEvidence | None] | None = None
     read_step_evidence_for_pin: Callable[[str, str], StepEvidence | None] | None = None
     initial_evidence: bool = False
+    monotonic_clock: Callable[[], float] = time.monotonic
+    evidence_refresh_seconds: float = EVIDENCE_REFRESH_SECONDS
     _evidence: bool = field(default=False, init=False)
     _direct_evidence: bool = field(default=False, init=False, repr=False, compare=False)
     _evidence_key: tuple[str, str, float | None] | None = field(default=None, init=False)
+    _evidence_read_at: float | None = field(default=None, init=False, repr=False, compare=False)
     _handoff: str = field(default="", init=False)
     _step_evidence: StepEvidence | None = field(default=None, init=False, repr=False, compare=False)
     _evidence_frame: tuple[Any, ...] | None = field(default=None, init=False)
@@ -365,6 +369,7 @@ class DagPager(Pager):
             self.top = self._graph_top
             self._drawn = None
             self._handoff, self._step_evidence, self._evidence_key, self._evidence_frame = "", None, None, None
+            self._evidence_read_at = None
         else:
             active_payload, _owner, is_saved = self._active_payload_and_owner()
             allow_settled = self._allow_settled_payload(active_payload, is_saved)
@@ -402,17 +407,40 @@ class DagPager(Pager):
                     self.top = min(box[0], box[1] - body + 1)
         return super()._page(cols, rows, theme)
 
+    def evidence_due_at(self) -> float | None:
+        """Monotonic deadline for the next bounded evidence reread; None when evidence is closed or invalid."""
+        if not self._evidence or self._picker or self.evidence_refresh_seconds <= 0 or not self.same_session():
+            return None
+        active_payload, _owner, is_saved = self._active_payload_and_owner()
+        allow_settled = self._allow_settled_payload(active_payload, is_saved)
+        if selected_node(active_payload, self.node, allow_settled=allow_settled) is None:
+            return None
+        if self._evidence_read_at is None:
+            return self.monotonic_clock()
+        return self._evidence_read_at + self.evidence_refresh_seconds
+
+    def evidence_due(self) -> bool:
+        """True when an open, valid evidence view has reached its monotonic reread deadline."""
+        due_at = self.evidence_due_at()
+        return due_at is not None and self.monotonic_clock() >= due_at
+
     def _draw_evidence(self, cols: int, theme: Theme) -> None:
         active_payload, owner, is_saved = self._active_payload_and_owner()
         allow_settled = self._allow_settled_payload(active_payload, is_saved)
         node = selected_node(active_payload, self.node, allow_settled=allow_settled) if self.same_session() else None
         if node is None:
             self._handoff, self._step_evidence, self._evidence_key, self._evidence_frame = "", None, None, None
+            self._evidence_read_at = None
             self.lines = [(Span("Evidence unavailable · node is no longer in the current session graph", theme.muted),)]
             return
         stamp = self._saved_read_at if is_saved else self.read_at()
         key = (self.node, owner, stamp)
-        if self._evidence_key != key:
+        now = self.monotonic_clock()
+        timer_due = (
+            self.evidence_refresh_seconds > 0
+            and (self._evidence_read_at is None or now - self._evidence_read_at >= self.evidence_refresh_seconds)
+        )
+        if self._evidence_key != key or timer_due:
             step: StepEvidence | None = None
             if owner and self.read_step_evidence_for_pin is not None:
                 step = self.read_step_evidence_for_pin(self.node, owner)
@@ -425,6 +453,7 @@ class DagPager(Pager):
             else:
                 handoff = self.read_handoff(self.node)
             self._handoff, self._step_evidence, self._evidence_key = handoff, step, key
+            self._evidence_read_at = now
         frame = (node, self._handoff, self._step_evidence, cols, theme)
         if self._evidence_frame != frame:
             self.lines = evidence_lines(*evidence(node, self._handoff, step=self._step_evidence), cols, theme)
