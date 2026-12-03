@@ -17,7 +17,9 @@ All notable changes will be documented here.
   line says its counts in words (`name: 1 running, 2 failed`). An agent row drops its id (the hover card keeps it).
   In either shell: a model's name is led by the mark of the company behind it (Claude, OpenAI, Gemini, DeepSeek,
   Grok, Kimi, GLM, Qwen, Mistral, Llama, and Ollama or OpenRouter by provider) on agent rows, node cards, the stats
-  rows and the page's model fact, drawn in the text's colour, and nothing is drawn for a model with no known mark;
+  rows and the page's model fact, drawn in the text's colour. The mark is read from the model on record, never from an assignee's or a lane's
+  name, it is decoration beside a full model name and is named for assistive tech only where the name is cut
+  short, and nothing is drawn for a model with no known mark;
   on the DAG page a node's detail draws no row for a fact nobody recorded; and a chat row's chip leads with the
   failed count in the error ink when the run has failed nodes, and names it for assistive tech. The marks are Lobe
   Icons' static SVG paths (MIT), the ones omher already draws. Apart from those three, the classic shell's pane

@@ -1196,10 +1196,11 @@ export function t(key, vars, locale) {
 
 // The mark of the company behind a model, drawn beside a model's name: Claude for `claude-sonnet-5-5`, OpenAI for a
 // `gpt-` model. The path data is the Lobe Icons static SVGs' (MIT License, https://github.com/lobehub/lobe-icons), the
-// same marks omher draws (`apps/omher/src/ui/modelMarks.ts`), each path kept whole and drawn in the text's own colour,
-// so a mark has no colour of its own in either shell. `tests/test_desktop_half.py` holds the two tables to one another.
+// same marks omher draws (`apps/omher/src/ui/modelMarks.ts`), each path kept whole with its fill rule (`rule`, where
+// the source names one; even-odd otherwise, as omher draws them) and drawn in the text's own colour, so a mark has no
+// colour of its own in either shell. `tests/test_desktop_half.py` holds the two tables to one another.
 export const MODEL_MARKS = {
-  claude: { title: 'Claude', d: [
+  claude: { title: 'Claude', rule: 'nonzero', d: [
     'M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z'
   ] },
   openai: { title: 'OpenAI', d: [
@@ -1221,7 +1222,7 @@ export const MODEL_MARKS = {
     'M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z',
     'M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z'
   ] },
-  zhipu: { title: 'GLM', d: [
+  zhipu: { title: 'GLM', rule: 'nonzero', d: [
     'M11.991 23.503a.24.24 0 00-.244.248.24.24 0 00.244.249.24.24 0 00.245-.249.24.24 0 00-.22-.247l-.025-.001zM9.671 5.365a1.697 1.697 0 011.099 2.132l-.071.172-.016.04-.018.054c-.07.16-.104.32-.104.498-.035.71.47 1.279 1.186 1.314h.366c1.309.053 2.338 1.173 2.286 2.523-.052 1.332-1.152 2.38-2.478 2.327h-.174c-.715.018-1.274.64-1.239 1.368 0 .124.018.23.053.337.209.373.54.658.96.8.75.23 1.517-.125 1.9-.782l.018-.035c.402-.64 1.17-.96 1.92-.711.854.284 1.378 1.226 1.099 2.167a1.661 1.661 0 01-2.077 1.102 1.711 1.711 0 01-.907-.711l-.017-.035c-.2-.323-.463-.58-.851-.711l-.056-.018a1.646 1.646 0 00-1.954.746 1.66 1.66 0 01-1.065.764 1.677 1.677 0 01-1.989-1.279c-.209-.906.332-1.83 1.257-2.043a1.51 1.51 0 01.296-.035h.018c.68-.071 1.151-.622 1.116-1.333a1.307 1.307 0 00-.227-.693 2.515 2.515 0 01-.366-1.403 2.39 2.39 0 01.366-1.208c.14-.195.21-.444.227-.693.018-.71-.506-1.261-1.186-1.332l-.07-.018a1.43 1.43 0 01-.299-.07l-.05-.019a1.7 1.7 0 01-1.047-2.114 1.68 1.68 0 012.094-1.101zm-5.575 10.11c.26-.264.639-.367.994-.27.355.096.633.379.728.74.095.362-.007.748-.267 1.013-.402.41-1.053.41-1.455 0a1.062 1.062 0 010-1.482zm14.845-.294c.359-.09.738.024.992.297.254.274.344.665.237 1.025-.107.36-.396.634-.756.718-.551.128-1.1-.22-1.23-.781a1.05 1.05 0 01.757-1.26zm-.064-4.39c.314.32.49.753.49 1.206 0 .452-.176.886-.49 1.206-.315.32-.74.5-1.185.5-.444 0-.87-.18-1.184-.5a1.727 1.727 0 010-2.412 1.654 1.654 0 012.369 0zm-11.243.163c.364.484.447 1.128.218 1.691a1.665 1.665 0 01-2.188.923c-.855-.36-1.26-1.358-.907-2.228a1.68 1.68 0 011.33-1.038c.593-.08 1.183.169 1.547.652zm11.545-4.221c.368 0 .708.2.892.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.892.524c-.568 0-1.03-.47-1.03-1.048 0-.579.462-1.048 1.03-1.048zm-14.358 0c.368 0 .707.2.891.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.891.524c-.569 0-1.03-.47-1.03-1.048 0-.579.461-1.048 1.03-1.048zm10.031-1.475c.925 0 1.675.764 1.675 1.706s-.75 1.705-1.675 1.705-1.674-.763-1.674-1.705c0-.942.75-1.706 1.674-1.706zm-2.626-.684c.362-.082.653-.356.761-.718a1.062 1.062 0 00-.238-1.028 1.017 1.017 0 00-.996-.294c-.547.14-.881.7-.752 1.257.13.558.675.907 1.225.783zm0 16.876c.359-.087.644-.36.75-.72a1.062 1.062 0 00-.237-1.019 1.018 1.018 0 00-.985-.301 1.037 1.037 0 00-.762.717c-.108.361-.017.754.239 1.028.245.263.606.377.953.305l.043-.01zM17.19 3.5a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64a.631.631 0 00-.628.64c0 .355.28.64.628.64zm-10.38 0a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64a.631.631 0 00-.628.64c0 .355.279.64.628.64zm-5.182 7.852a.631.631 0 00-.628.64c0 .354.28.639.628.639a.63.63 0 00.627-.606l.001-.034a.62.62 0 00-.628-.64zm5.182 9.13a.631.631 0 00-.628.64c0 .355.279.64.628.64a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm10.38.018a.631.631 0 00-.628.64c0 .355.28.64.628.64a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64zm5.182-9.148a.631.631 0 00-.628.64c0 .354.279.639.628.639a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm-.384-4.992a.24.24 0 00.244-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249c0 .142.122.249.244.249zM11.991.497a.24.24 0 00.245-.248A.24.24 0 0011.99 0a.24.24 0 00-.244.249c0 .133.108.236.223.247l.021.001zM2.011 6.36a.24.24 0 00.245-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249.24.24 0 00.244.249zm0 11.263a.24.24 0 00-.243.248.24.24 0 00.244.249.24.24 0 00.244-.249.252.252 0 00-.244-.248zm19.995-.018a.24.24 0 00-.245.248.24.24 0 00.245.25.24.24 0 00.244-.25.252.252 0 00-.244-.248z'
   ] },
   qwen: { title: 'Qwen', d: [
@@ -1259,7 +1260,8 @@ export const MODEL_MARKS = {
   ] }
 }
 
-// Which mark a model gets: from its own name first (a route's text names it too), then from its provider. The rules
+// Which mark a model gets: from its own name first, then from its provider. A route's other words (an assignee, a
+// lane) are never read: a profile named after one company can run another's model. The rules
 // are omher's (`apps/omher/src/ui/ModelIcon.tsx`). Empty: no known mark, and nothing is drawn.
 const MODEL_MARK_RULES = [
   [/claude|opus|sonnet|haiku|fable|anthropic/i, 'claude'],
@@ -3466,7 +3468,7 @@ export const PANE_CSS = `
 .omh-pane-mark{display:inline-block;flex:none;width:12px;height:12px;margin-right:5px;vertical-align:-2px;color:var(--omh-text-readable)}
 .omh-pane-dv-card{position:relative}
 .omh-pane-dv-card .omh-pane-mark{position:absolute;top:9px;right:9px;margin:0}
-.omh-pane-dv-card .omh-pane-dv-title{padding-right:16px}
+.omh-pane-dv-card[data-marked=true] .omh-pane-dv-title{padding-right:16px}
 .omh-agent-id{font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
 .omh-agent-sub{grid-column:2/-1;display:grid;grid-template-columns:minmax(0,1fr) auto 52px;gap:0 6px;align-items:baseline;min-width:0;font-size:11px;color:var(--omh-text-readable)}
 .omh-agent-route{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -3888,13 +3890,16 @@ function toneClass(tone) {
 
 // A model's mark, before its name. Nothing for a model with no known mark: a placeholder dot would be one more
 // thing to read that says nothing.
-export function ModelMark({ model, provider }) {
+export function ModelMark({ model, provider, named }) {
   const id = modelMarkId(model, provider)
   if (!id) return null
   const mark = MODEL_MARKS[id]
+  // Beside a model's full name the mark is decoration: read aloud it would say the company twice. `named` is for
+  // the one place the name is cut to its last part.
+  const said = named ? { role: 'img', 'aria-label': mark.title } : { 'aria-hidden': 'true' }
   return node(
     'svg',
-    { className: 'omh-pane-mark', viewBox: '0 0 24 24', fill: 'currentColor', fillRule: 'evenodd', role: 'img', 'aria-label': mark.title, 'data-mark': id },
+    { className: 'omh-pane-mark', viewBox: '0 0 24 24', fill: 'currentColor', fillRule: mark.rule || 'evenodd', 'data-mark': id, ...said },
     mark.d.map(function (d, index) {
       return node('path', { d }, null, `p${index}`)
     })
@@ -4505,7 +4510,7 @@ function OutsideRow({ dag, lane, picked, onPick }) {
       span('omh-agent-title', lane.title),
       span('omh-agent-id omh-pane-mono', output),
       node('div', { className: 'omh-agent-sub' }, [
-        span('omh-agent-route omh-pane-mono', [jsx(ModelMark, { model: lane.model || routeText(lane) }, 'mark'), routeText(lane)]),
+        span('omh-agent-route omh-pane-mono', [jsx(ModelMark, { model: lane.model }, 'mark'), routeText(lane)]),
         span(`omh-agent-state ${toneClass(lane.tone)}`, quietWord(lane.state, lane.word)),
         span('omh-agent-figure omh-pane-mono', lane.elapsed === null ? '' : elapsedText(lane.elapsed))
       ])
@@ -4527,6 +4532,7 @@ function LaneCard({ dag, lane, picked, dim, compact, onPick }) {
         'data-lane': lane.id,
         'data-tone': lane.border,
         'data-state': lane.state,
+        'data-marked': modelMarkId(lane.model) ? 'true' : undefined,
         'aria-pressed': picked,
         onClick: function () {
           onPick(picked ? '' : lane.id)
@@ -6016,7 +6022,7 @@ function RouteRow({ row, extraSeconds, native }) {
       span('omh-agent-title', collapsePaths(title)),
       span('omh-agent-id omh-agent-key omh-pane-mono', id),
       node('div', { className: 'omh-agent-sub' }, [
-        span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, [jsx(ModelMark, { model: safeText(row.model) || route.text }, 'mark'), route.text]),
+        span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, [jsx(ModelMark, { model: row.model }, 'mark'), route.text]),
         span(`omh-agent-state ${toneClass(figures.stateTone)}`, figures.state),
         span('omh-agent-figure omh-pane-mono', (native && isRunningRow(row) && figures.tokens) || figures.elapsed)
       ])
@@ -6667,7 +6673,7 @@ function RunNode({ view, lane, onClose }) {
     node('div', { className: 'omh-pane-page-facts' }, [
       pageFact(t('pgRole'), view.role),
       // The model's own name, as every other row of the pane writes it: the provider has its cell.
-      pageFact(t('pgModel'), view.model.split('/').pop(), jsx(ModelMark, { model: view.model, provider: view.provider }, 'mark')),
+      pageFact(t('pgModel'), view.model.split('/').pop(), jsx(ModelMark, { model: view.model, provider: view.provider, named: true }, 'mark')),
       pageFact(t('pgProvider'), view.provider),
       pageFact(t('pgRoute'), [view.route || view.category, view.routeWhy].filter(Boolean).join(' · '))
     ]),

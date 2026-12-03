@@ -327,7 +327,11 @@ const local = {
     if (!drawn) return null
     const paths = [].concat(drawn.props.children)
     return { type: drawn.type, mark: drawn.props['data-mark'], label: drawn.props['aria-label'], role: drawn.props.role,
-      fill: drawn.props.fill, paths: paths.length, d: paths.map(path => path.props.d) }
+      hidden: drawn.props['aria-hidden'], rule: drawn.props.fillRule, fill: drawn.props.fill, paths: paths.length }
+  },
+  namedMarkOf: (model, provider) => {
+    const drawn = mod.ModelMark({ model, provider, named: true })
+    return drawn ? { label: drawn.props['aria-label'], role: drawn.props.role, hidden: drawn.props['aria-hidden'] } : null
   },
   // A formatter called as the redesigned shell reads: the root carries that shell's mark for the length of the call.
   underRedesign: (name, ...args) => {
@@ -1084,7 +1088,7 @@ IMPLIED_EDGES_GRAPH = {
 
 # The TUI examples from the widget's own grammar, one call each; the report
 # carries the answers in this order.
-# omher's cases (`apps/omher/src/ui/modelIcon.test.ts`), plus the route texts the pane's rows carry.
+# omher's cases (`apps/omher/src/ui/modelIcon.test.ts`), plus a bare alias as a Maestro row carries it.
 MODEL_MARK_CASES = [
     ("Opus 5.5", "claude-proxy", "claude"),
     ("claude-sonnet-5-5", "", "claude"),
@@ -1098,8 +1102,7 @@ MODEL_MARK_CASES = [
     ("qwen3-coder", "", "qwen"),
     ("llama-4-maverick", "ollama", "meta"),
     ("mistral-large", "", "mistral"),
-    ("category:unspecified-high(claude-sonnet-5-5:high)", "", "claude"),
-    ("(claude/maestro opus)", "", "claude"),
+    ("opus", "", "claude"),
     ("some-local-model", "ollama", "ollama"),
     ("mystery-7b", "openrouter OpenRouter", "openrouter"),
     ("mystery-7b", "og", ""),
@@ -1150,7 +1153,8 @@ FORMATTER_CASES = {
                        [None, True], [{"figures": True, "stats": True, "compact": False}, True]],
     "sectionOrder": [[False], [True]],
     "modelMarkId": [[model, provider] for model, provider, _mark in MODEL_MARK_CASES],
-    "markOf": [["claude-sonnet-5-5", ""], ["category:quick(gpt-6.1-sol:low)", ""], ["mock-model", ""], ["", ""]],
+    "markOf": [["claude-sonnet-5-5", ""], ["gpt-6.1-sol", ""], ["mock-model", ""], ["", ""]],
+    "namedMarkOf": [["anthropic/claude-haiku-5-5", ""]],
     "underRedesign": [["redesignedShell"], ["subagentSummary", {"active": True, "subagents": {"rows": [RUNNING_ROW, {**RUNNING_ROW, "task_id": "other"}], "hidden_rows": 0}}],
                       ["delegationView", {"delegation_graph": SETTLED_GRAPH}]],
     "redesignedShell": [[]],
@@ -2747,10 +2751,18 @@ class DesktopPluginNodeTests(unittest.TestCase):
             with self.subTest(model=model, provider=provider):
                 self.assertEqual(mark, want)
         claude, routed, unknown, empty = self._drive()["formatters"]["markOf"]
-        self.assertEqual((claude["type"], claude["mark"], claude["label"], claude["role"], claude["fill"]),
-                         ("svg", "claude", "Claude", "img", "currentColor"))
-        self.assertEqual((routed["mark"], routed["label"]), ("openai", "OpenAI"), "a route's text names its model")
+        self.assertEqual((claude["type"], claude["mark"], claude["fill"]), ("svg", "claude", "currentColor"))
+        # beside a full model name the mark is not read aloud; it is named where the name is cut to its last part
+        self.assertEqual((claude["hidden"], claude.get("role"), claude.get("label")), ("true", None, None))
+        self.assertEqual(self._drive()["formatters"]["namedMarkOf"], [{"label": "Claude", "role": "img"}])
+        # each mark keeps the fill rule its source names
+        self.assertEqual((claude["rule"], routed["mark"], routed["rule"]), ("nonzero", "openai", "evenodd"))
         self.assertEqual((unknown, empty), (None, None))
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        # Mutation: fall back to the route's text: an assignee named after one company gets its mark whatever it runs.
+        self.assertIn("jsx(ModelMark, { model: row.model }, 'mark')", source)
+        self.assertNotIn("|| route.text }", source)
+        self.assertIn(".omh-pane-dv-card[data-marked=true] .omh-pane-dv-title{padding-right:16px}", source)
 
     def test_the_marks_are_omher_s_paths_whole_and_carry_no_colour_of_their_own(self) -> None:
         """Mutation: retype or trim a path: the mark is a shape nobody knows. Both tables come from the same Lobe
@@ -2765,9 +2777,13 @@ class DesktopPluginNodeTests(unittest.TestCase):
             with self.subTest(mark=name):
                 paths = re.findall(r'<path[^>]*\sd=\\"([^"\\]+)\\"', body)
                 self.assertTrue(paths)
-                block = re.search(rf"^  {name}: \{{ title: '{re.escape(title)}', d: \[\n(.*?)\n  \] \}}", table, flags=re.M | re.S)
+                rules = set(re.findall(r'fill-rule=\\"(\w+)\\"', body))
+                self.assertLessEqual(len(rules), 1, "one fill rule a mark")
+                block = re.search(rf"^  {name}: \{{ title: '{re.escape(title)}', (?:rule: '(\w+)', )?d: \[\n(.*?)\n  \] \}}", table,
+                                  flags=re.M | re.S)
                 self.assertIsNotNone(block, name)
-                self.assertEqual(re.findall(r"^    '([^']+)',?$", block.group(1), flags=re.M), paths)
+                self.assertEqual(re.findall(r"^    '([^']+)',?$", block.group(2), flags=re.M), paths)
+                self.assertEqual({block.group(1)} - {None}, rules, "the source's fill rule, or none where it names none")
         self.assertNotRegex(table, r"#[0-9a-fA-F]{3,8}\b|gradient|fill")
         # every mark a rule can name is in the table
         rules = source[source.index("const MODEL_MARK_RULES"):source.index("export function modelMarkId")]
