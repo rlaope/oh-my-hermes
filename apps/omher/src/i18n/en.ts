@@ -1657,6 +1657,7 @@ export const en = {
   "lk.openFailed": "Could not open the link: {error}",
   "md.loading": "Loading file",
   "md.failed": "Couldn't load file",
+  "md.retry": "Retry",
   "md.openOf": "Open {name}",
   "md.openFailed": "Could not open the file: {error}",
   "md.open": "Open",

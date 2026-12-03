@@ -16,8 +16,9 @@ type Loaded =
   | { state: "ready"; file: MediaFile; url: string | null };
 
 /** Reads one file through `media.read`: bytes as a blob URL for images, video and audio; name and size
- * only for a file card. The blob URL is dropped when the tile goes away. */
-function useMedia(bot: string, path: string, kind: MediaKind): Loaded {
+ * only for a file card. The blob URL is dropped when the tile goes away. A new `nonce` (the error row's Retry)
+ * reads it again. */
+function useMedia(bot: string, path: string, kind: MediaKind, nonce = 0): Loaded {
   const { readMedia } = useStore();
   const [loaded, setLoaded] = useState<Loaded>({ state: "loading" });
   useEffect(() => {
@@ -38,7 +39,7 @@ function useMedia(bot: string, path: string, kind: MediaKind): Loaded {
       alive = false;
       if (url) URL.revokeObjectURL(url);
     };
-  }, [bot, path, kind, readMedia]);
+  }, [bot, path, kind, readMedia, nonce]);
   return loaded;
 }
 
@@ -59,12 +60,16 @@ export function MediaList({ bot, paths }: { bot: string; paths: string[] }) {
 
 function MediaItem({ bot, path }: { bot: string; path: string }) {
   const kind = mediaKind(path);
-  const m = useMedia(bot, path, kind);
+  const [nonce, setNonce] = useState(0);
+  const m = useMedia(bot, path, kind, nonce);
   if (m.state === "loading") return <div className={`media-skel media-skel-${kind}`} data-testid="media-loading" aria-label={t("md.loading")} />;
   if (m.state === "error")
     return (
       <div className="media-err" data-testid="media-error" title={path}>
         {t("md.failed")} <span>· {fileName(path)}</span>
+        <button type="button" className="media-retry" data-testid="media-retry" onClick={() => setNonce((n) => n + 1)}>
+          {t("md.retry")}
+        </button>
       </div>
     );
   const { file, url } = m;

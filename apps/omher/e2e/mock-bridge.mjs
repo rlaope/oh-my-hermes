@@ -787,6 +787,7 @@ let linearMcp;
 let appState, appsNext, appsDelay, appsHold;
 let pluginsListMode; // mock.pluginsList: { ms, code, line }
 let catalogFail; // mock.catalogFail: how many plugins.catalog reads fail next (unavailable)
+let mediaFail; // mock.mediaFail: how many media.read reads fail next (unavailable)
 const APPS_RUN_MS = 300;
 const APP_CATALOG = [
   { name: "asana", description: "Asana tasks, projects and goals.", auth: "oauth", asks: ["ASANA_CLIENT_ID", "ASANA_CLIENT_SECRET"], terminal: true, device: false },
@@ -1199,6 +1200,7 @@ function reset() {
   appsDelay = {};
   pluginsListMode = { ms: 0, code: "", line: "" };
   catalogFail = 0;
+  mediaFail = 0;
   appsHold = new Map(); // bot -> { arrived, release }: its next apps.list waits for mock.appsRelease
   computerState = COMPUTER_READY();
   computerBots = new Map(); // bot -> "on" | "off" | "unknown" (absent: off)
@@ -2270,6 +2272,10 @@ const OPS = {
   "media.read": (p) => {
     const b = needBot(p);
     const path = needStr(p, "path");
+    if (mediaFail > 0) {
+      mediaFail -= 1;
+      throw new OpError("unavailable", "the bridge could not read the file just now");
+    }
     // the bot's main chat and its threads (as the bridge's media_named reads them)
     const said = (rows) => (rows ?? []).some((m) => m.role === "assistant" && mediaLines(m.text).includes(path));
     const named = said(history[b.name]) || [...folders.entries()].some(([id, f]) => f.thread && f.bot === b.name && said(threadHistory.get(id)));
@@ -2925,6 +2931,10 @@ const OPS = {
     appsHold.delete(b.name);
     hold?.release();
     return { arrived: !!hold?.arrived };
+  },
+  "mock.mediaFail": (p) => {
+    mediaFail = Number(p.n) || 0;
+    return {};
   },
   "mock.catalogFail": (p) => {
     catalogFail = Number(p.n) || 0;
