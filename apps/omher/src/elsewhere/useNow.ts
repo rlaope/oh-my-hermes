@@ -11,3 +11,16 @@ export function useNow(on: boolean, ms = 10_000): number {
   }, [on, ms]);
   return Date.now();
 }
+
+/** Re-renders once at `at` (ms), e.g. when a mark lapses; nothing runs while `at` is null or past. One timeout, no
+ *  ticking interval. */
+export function useWakeAt(at: number | null): void {
+  const [, tick] = useState(0);
+  useEffect(() => {
+    if (at === null) return;
+    const left = at - Date.now();
+    if (left < 0) return;
+    const h = setTimeout(() => tick((n) => n + 1), left + 1);
+    return () => clearTimeout(h);
+  }, [at]);
+}

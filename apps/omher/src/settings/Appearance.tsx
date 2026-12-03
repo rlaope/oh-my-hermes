@@ -6,15 +6,18 @@ import { Seg } from "../chat/model/Seg";
 import { Toggle } from "../pages/kit";
 import { t, tx, type Key } from "../i18n";
 
-// OMH is the brand's own set and keeps its name in every language
-const PALETTE_NAME: Record<Exclude<Palette, "omh">, Key> = {
+// OMH is the brand's own set and Hermes is a product's name: both keep it in every language
+const BRAND_NAME = { omh: "OMH", hermes: "Hermes" } as const;
+const PALETTE_NAME: Record<Exclude<Palette, keyof typeof BRAND_NAME>, Key> = {
   graphite: "look.graphite",
   ocean: "look.ocean",
   forest: "look.forest",
   sunset: "look.sunset",
   rose: "look.rose",
 };
-const paletteName = (p: Palette) => (p === "omh" ? "OMH" : t(PALETTE_NAME[p]));
+const paletteName = (p: Palette) => (p === "omh" || p === "hermes" ? BRAND_NAME[p] : t(PALETTE_NAME[p]));
+// Hermes is the one set that changes more than the accent, and the line under "Colour" says so while it is picked
+const paletteHint = (p: Palette): Key => (p === "hermes" ? "look.colourHintHermes" : "look.colourHint");
 const BUBBLE_NAME: Record<BubbleStyle, Key> = { soft: "look.soft", solid: "look.solid", open: "look.open" };
 const BUBBLE_HINT: Record<BubbleStyle, Key> = { soft: "look.softHint", solid: "look.solidHint", open: "look.openHint" };
 const THEMES: { value: Theme; label: Key }[] = [
@@ -63,7 +66,7 @@ export function Appearance() {
         <div className="st-row ap-row-col">
           <div className="st-k">
             <b>{t("look.colour")}</b>
-            <span>{t("look.colourHint")}</span>
+            <span data-testid="palette-hint">{t(paletteHint(look.palette))}</span>
           </div>
           <div className="ap-sw" role="radiogroup" aria-label={t("look.colour")} data-testid="palette">
             {PALETTES.map((p) => {

@@ -160,6 +160,79 @@ describe("a background process", () => {
 const history = (rows: Msg[]): ChatOpenResult => ({ session_id: "s", messages: rows, running: false, model: "m", provider: "p", reasoning: "" });
 const open = (s: AppState, b: string, rows: Msg[], now = T0 + 20_000) => reduce(s, { type: "chat.opened", bot: b, res: history(rows), now } as Action);
 const TS = T0 / 1000;
+
+describe("a background completion whose turn says nothing new", () => {
+  const report: BridgeEvent[] = [
+    { event: "turn.start", bot: "default" },
+    { event: "tool.start", bot: "default", tool_id: "t1", name: "process_manage", detail: "poll proc_1" },
+    { event: "tool.end", bot: "default", tool_id: "t1", name: "process_manage", ok: true, ms: 5 },
+    { event: "message", bot: "default", id: "a1", text: "Done: exit 0, output done-42." },
+    { event: "turn.end", bot: "default", outcome: "done" },
+  ];
+  const silentWake = (id: string, extra: BridgeEvent[] = []): BridgeEvent[] => [
+    { event: "process.done", bot: "default", id, state: "ok", exit: 0 },
+    { event: "turn.start", bot: "default" },
+    ...extra,
+    { event: "delta", bot: "default", text: "[SILENT]" },
+    { event: "turn.end", bot: "default", outcome: "done", quiet: true },
+  ];
+
+  it("folds into one quiet line: no bubble, no worked-for row, no streamed token", () => {
+    const s = run(base(), [...report, ...silentWake("procdone-1")]);
+    const items = s.chats.default.items;
+    expect(items.map((i) => i.kind)).toEqual(["activity", "assistant", "processDone"]);
+    expect(items[2]).toMatchObject({ kind: "processDone", id: "procdone-1", quiet: true });
+    expect(JSON.stringify(items)).not.toContain("[SILENT]");
+    expect(s.chats.default.turn).toBeNull();
+  });
+
+  it("joins a run of them into one line that counts them", () => {
+    const s = run(base(), [...report, ...silentWake("procdone-1"), ...silentWake("procdone-2"), ...silentWake("procdone-3")]);
+    const quiet = s.chats.default.items.filter((i) => i.kind === "processDone");
+    expect(quiet).toHaveLength(1);
+    expect(quiet[0]).toMatchObject({ id: "procdone-1", quiet: true, times: 3 });
+  });
+
+  it("does not join across a message between them", () => {
+    const s = run(base(), [...silentWake("procdone-1"), ...report, ...silentWake("procdone-2")]);
+    expect(s.chats.default.items.filter((i) => i.kind === "processDone").map((i) => (i as { times?: number }).times ?? 1)).toEqual([1, 1]);
+  });
+
+  it("keeps a completion turn that had something to say exactly as before", () => {
+    const s = run(base(), [
+      ...report,
+      { event: "process.done", bot: "default", id: "procdone-9", state: "failed", exit: 2 },
+      { event: "turn.start", bot: "default" },
+      { event: "message", bot: "default", id: "a9", text: "The build failed on lint." },
+      { event: "turn.end", bot: "default", outcome: "done" },
+    ]);
+    const items = s.chats.default.items;
+    expect(items.map((i) => i.kind)).toEqual(["activity", "assistant", "processDone", "activity", "assistant"]);
+    expect(items[2]).not.toHaveProperty("quiet");
+  });
+
+  it("keeps the worked-for row of a quiet turn that ran a tool", () => {
+    const s = run(base(), silentWake("procdone-1", [
+      { event: "tool.start", bot: "default", tool_id: "t2", name: "terminal", detail: "gh pr checks" },
+      { event: "tool.end", bot: "default", tool_id: "t2", name: "terminal", ok: true, ms: 40 },
+    ]));
+    expect(s.chats.default.items.map((i) => i.kind)).toEqual(["processDone", "activity"]);
+    expect(s.chats.default.items[0]).toMatchObject({ quiet: true });
+  });
+
+  it("reads back the same: the bridge's quiet lines fold into one", () => {
+    const rows: Msg[] = [
+      { id: "1", role: "user", text: "run it", ts: TS },
+      { id: "2", role: "assistant", text: "Done.", ts: TS + 1 },
+      { id: "procdone-a", role: "assistant", text: "", ts: TS + 2, kind: "process_done", process_done: { state: "ok", exit: 0, quiet: true } },
+      { id: "procdone-b", role: "assistant", text: "", ts: TS + 3, kind: "process_done", process_done: { state: "failed", exit: 1, quiet: true } },
+    ];
+    const items = open(base(), "default", rows).chats.default.items;
+    expect(items.map((i) => i.kind)).toEqual(["user", "assistant", "processDone"]);
+    expect(items[2]).toMatchObject({ id: "procdone-a", times: 2, state: "failed", exit: 1 });
+  });
+});
+
 const SENDER_ROWS: Msg[] = [
   { id: "1", role: "user", text: "Ask Scout for a pong", ts: TS },
   { id: "botask-toolu_1", role: "assistant", text: "", ts: TS + 1, kind: "bot_ask", bot_ask: { ...ASK, delivery_id: DID, status: "settled", reply: "pong", final: true } },

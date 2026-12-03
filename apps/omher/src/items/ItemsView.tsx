@@ -8,7 +8,7 @@
 //
 // After Orca's item page (stablyai/orca, MIT License, Copyright (c) 2026 Lovecast Inc.: components/bots/items,
 // BotActivityPanel.tsx); the behaviour is borrowed, the code is omher's.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { CloseIcon, IconButton, PrIcon, Spinner } from "../ui";
@@ -98,21 +98,31 @@ function BotItems() {
   // the page's own word (hello) first, so an old Hermes is never asked; the bridge's refusal as well
   const old = !kanbanVersionOk(version) || refused;
 
+  // keyed on the bot's name: the bot record changes on every status event of the bot (running, online), and a read
+  // keyed on the record blanked the list to a spinner and closed the open item each time
+  const botName = bot?.name;
+  // one token per read: a reply that lands after another read started (another bot picked, or Refresh) is dropped,
+  // so a slow read of bot A never draws A's rows under bot B
+  const reads = useRef(0);
   const load = useCallback(async () => {
-    if (!bot || old) return;
+    const read = ++reads.current;
+    if (!botName || old) return;
     setErr(null);
     try {
-      const list = await kanbanList(bot.name);
+      const list = await kanbanList(botName);
+      if (read !== reads.current) return;
       // a running item may wait on a spent subscription: read the bot's pool (rule 73) once, before the list shows
       if (list.some((r) => r.status === "running"))
-        await withBridge((b) => b.request("accounts.pool", { bot: bot.name })).then(notePool, () => undefined);
+        await withBridge((b) => b.request("accounts.pool", { bot: botName })).then(notePool, () => undefined);
+      if (read !== reads.current) return;
       setTasks(list);
     } catch (e) {
+      if (read !== reads.current) return;
       setTasks(null);
       if (isOld(e)) setRefused(true);
       else setErr(errText(e));
     }
-  }, [bot, old]);
+  }, [botName, old]);
   useEffect(() => {
     setTasks(null);
     setSel(null);

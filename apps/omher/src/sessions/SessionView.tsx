@@ -119,9 +119,11 @@ function TerminalPane({ rec, splits }: { rec: SessionRec; splits?: boolean }) {
     // re-attach only when the session changes; theme changes go through setLook below
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [rec.id]);
+  // the colour set too: omher's own terminal theme follows it
+  const palette = s.ui.look.palette;
   useEffect(() => {
     getSessions().setLook(mode);
-  }, [mode]);
+  }, [mode, palette]);
   return (
     <div className="term-wrap" ref={wrap} data-testid="terminal" data-session={rec.id}>
       <div className="term-box" ref={box} />
@@ -615,10 +617,12 @@ function PausedHistory({ rec }: { rec: SessionRec }) {
   const mode = useResolvedTheme(s.ui.theme);
   const box = useRef<HTMLDivElement>(null);
   const [has, setHas] = useState(true);
+  // the colour set too: omher's own terminal theme follows it
+  const palette = s.ui.look.palette;
   useEffect(() => {
     if (!box.current) return;
     return getSessions().previewHistory(rec.id, box.current, mode, setHas);
-  }, [rec.id, mode]);
+  }, [rec.id, mode, palette]);
   // with nothing kept it is the same empty space the paused line always had above it
   return (
     <div className={has ? "term-wrap" : "chat-empty"} data-testid="session-paused-history">

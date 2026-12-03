@@ -10,6 +10,11 @@ install.ps1 text eol=lf
 # line endings must be identical on every checkout.
 skills/**/*.md text eol=lf
 agent-skills/**/*.md text eol=lf
+
+# omher's protocol contract: protocol.contract.test.ts compares these generated files byte-for-byte with what
+# scripts/protocol-schema.mjs makes (LF). A Windows autocrlf checkout turned them into CRLF and failed the test.
+apps/omher/api/*.json text eol=lf
+docs/omher/api.md text eol=lf
 # Canonical and projected UTF-8 companion bytes are digest-bound on every OS.
 src/skills/ai_job_search_toolkit/** text eol=lf
 skills/omh-ai-job-search/toolkit/** text eol=lf

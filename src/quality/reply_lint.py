@@ -315,6 +315,7 @@ _AWARENESS_TAGS: tuple[str, ...] = (
     "[OMH plan todo]",
     "[OMH PR delivery]",
     "[OMH Repeat Guard]",
+    "[OMH reported wait]",
     "[OMH Role Warning]",
     "[OMH Route Hint]",
     "[OMH Rule]",
