@@ -18,7 +18,7 @@ import { PlanHeader } from "./PlanHeader";
 import { PanelBlobs } from "./PanelBlobs";
 import { runName } from "./format";
 import { withPrs } from "./pr";
-import { isLive, refreshRuns, useBotRuns } from "./live";
+import { isLive, LIVE_POLL_MS, refreshRuns, useBotRuns } from "./live";
 import { platformName } from "../platforms/platforms";
 import { hermesOnly } from "../sessions/agents";
 import { useSessions } from "../sessions/sessions";
@@ -77,10 +77,12 @@ export function originLabel(o: RunOrigin): string {
 }
 
 /** The bot's own runs come from the shared reader (live.ts), which re-reads them while one is live; the CLI
- *  agents' runs (`runs.cli`, seconds on a cold read) are read when the tab opens and on Refresh only. */
+ *  agents' runs (`runs.cli`, seconds on a cold read) are read when the tab opens, on Refresh, and every LIVE_POLL_MS
+ *  while one of them is live (never while the window is hidden, one read at a time); with none live, no poll. */
 function useRuns(bot: string, n = 0) {
   const own = useBotRuns(bot);
   const [cli, setCli] = useState<{ bot: string; runs: AgentRunSummary[] } | null>(null);
+  const [tick, setTick] = useState(0);
   useEffect(() => {
     let live = true;
     if (n > 0) void refreshRuns(bot);
@@ -88,12 +90,21 @@ function useRuns(bot: string, n = 0) {
     act()
       .runsCli()
       .then((r) => sortRuns(r.runs))
-      .catch(() => [] as AgentRunSummary[])
-      .then((runs) => live && setCli({ bot, runs }));
+      .catch(() => null)
+      .then((runs) => live && setCli((prev) => ({ bot, runs: runs ?? (tick > 0 && prev?.bot === bot ? prev.runs : []) })));
     return () => {
       live = false;
     };
-  }, [bot, n]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [bot, n, tick]);
+  const cliLive = cli?.bot === bot && cli.runs.some(isLive);
+  useEffect(() => {
+    if (!cliLive) return;
+    const h = setInterval(() => {
+      if (document.visibilityState !== "hidden") setTick((x) => x + 1);
+    }, LIVE_POLL_MS);
+    return () => clearInterval(h);
+  }, [cliLive]);
   const ready = own.runs !== null && cli?.bot === bot;
   return { runs: ready ? own.runs : null, cli: ready ? cli!.runs : [], error: own.runs ? null : own.error };
 }

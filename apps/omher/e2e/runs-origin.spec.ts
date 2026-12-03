@@ -1,7 +1,7 @@
 // Plans: where each plan came from and whether it is still moving. The bridge names a run's origin (the bot's main
 // chat, one of its threads, an automation, another channel) from its parent session; the list opens on "This chat"
 // and "All" shows every plan with an origin chip. A helper whose log went quiet reads grey "Last log 23m ago", never
-// failed.
+// failed. The CLI agents' list is read again while one of its runs is live, and not while none is.
 import { expect, test, type Page } from "@playwright/test";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
@@ -126,4 +126,26 @@ test("a helper quiet for 23 minutes reads grey 'Last log 23m ago', not failed", 
   await expect(page.getByTestId("panel-tab-runs")).toBeVisible();
   await page.getByTestId("panel-tab-runs").click();
   await expect(page.locator('[data-testid="run-node"][data-node="t3-doctor"]').getByTestId("node-status")).toHaveText(/마지막 로그 23분 전/);
+});
+
+const cliReads = async () => ((await mock("mock.calls")).calls as { op: string }[]).filter((c) => c.op === "runs.cli").length;
+
+test("the CLI agents' list is read again while one of its runs is live", async ({ page }) => {
+  await openRuns(page);
+  await expect(page.getByTestId("cli-run-list").or(page.getByTestId("run-list-toggle"))).toBeVisible();
+  await expect.poll(cliReads).toBeGreaterThan(0);
+  const first = await cliReads();
+  await page.waitForTimeout(7_000);
+  expect(await cliReads()).toBeGreaterThanOrEqual(first + 2);
+});
+
+test("with no live CLI run the list is read on open only", async ({ page }) => {
+  await rewrite(page, (op, result) => {
+    if (op === "runs.cli") for (const r of result.runs) if (r.state === "running") r.state = "done";
+  });
+  await openRuns(page);
+  await expect.poll(cliReads).toBeGreaterThan(0);
+  const first = await cliReads();
+  await page.waitForTimeout(7_000);
+  expect(await cliReads()).toBe(first);
 });
