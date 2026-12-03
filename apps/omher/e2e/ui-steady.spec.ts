@@ -79,3 +79,24 @@ test("Items: the bot's status changing keeps the open item and the list (no spin
   expect(await held!.evaluate((el) => el.isConnected), "the list was drawn again from nothing").toBe(true);
   await expect(page.getByTestId("items-page"), "the open item closed by itself").toBeVisible();
 });
+
+test("Settings bot page: Read again keeps the persona and memory on screen (no spinner flash)", async ({ page }) => {
+  await openKami(page);
+  await page.getByTestId("bot-kami").click({ button: "right" });
+  await page.getByTestId("row-menu").getByRole("menuitem", { name: "Edit bot" }).click();
+  await expect(page.getByTestId("bp-soul-text")).toBeVisible();
+  const soul = await page.getByTestId("bp-soul-text").elementHandle();
+  await page.evaluate(() => {
+    const seen: number[] = ((window as any).__spin = []);
+    const root = document.querySelector("[data-testid=bot-sections]")!;
+    new MutationObserver(() => {
+      const n = root.querySelectorAll("[data-testid=bp-persona] .bp-empty, [data-testid=bp-memory] .bp-empty").length;
+      if (n) seen.push(n);
+    }).observe(root, { childList: true, subtree: true });
+  });
+  await page.getByTestId("bp-refresh").click();
+  await expect(page.getByTestId("bp-refresh")).toBeEnabled();
+  await page.waitForTimeout(400);
+  expect(await page.evaluate(() => (window as any).__spin), "persona/memory blanked to a spinner").toEqual([]);
+  expect(await soul!.evaluate((el) => el.isConnected), "the persona was drawn again from nothing").toBe(true);
+});
