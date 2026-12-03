@@ -9,6 +9,8 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
+    "protocol:schema": "node scripts/protocol-schema.mjs",
+    "protocol:bless": "node scripts/protocol-schema.mjs --bless",
     "tauri": "tauri"
   },
   "dependencies": {

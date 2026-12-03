@@ -116,6 +116,7 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
 ```
 
 - **UI** (`src/`): talks only to the bridge, through the protocol in `src/lib/protocol.ts`.
+  Published for other clients (preview): [`docs/omher/api.md`](../../docs/omher/api.md).
 - **Shell** (`src-tauri/`): starts the bridge with Hermes' own Python, reads its `OMHER_BRIDGE_READY` line,
   hands the UI a `ws://127.0.0.1:<port>/?token=<random>` URL, and stops the bridge when the app exits. If the
   bridge cannot start, the UI shows the error with a Retry button; if the reason is that Hermes is missing, it
