@@ -2,6 +2,7 @@
 name = "omher"
 version = "1.2.6"
 edition = "2021"
+license = "MIT"
 
 [lib]
 name = "omher_lib"

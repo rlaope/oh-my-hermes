@@ -4,6 +4,7 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Brand assets and internal names are marked: the Kami mascot and the oh-my-hermes and omher logos are outside the MIT grant, and omher fixtures use neutral names.** `apps/omher/THIRD_PARTY_NOTICES.md` gains a Trademarks section for the vendor marks and the project's brand assets, every README links it from its License line, `package.json` and `Cargo.toml` declare `MIT`, the stray `apps/omher/1/` screenshots are removed, and test fixtures no longer carry internal channel, bot and host names.
 - **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
   sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,
   not a committed artifact) showed four places where a run lost wall time with no child working. A parked node went
