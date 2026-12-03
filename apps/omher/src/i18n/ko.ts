@@ -1654,6 +1654,7 @@ export const ko: Record<Key, string> = {
   "lk.openFailed": "링크를 열지 못했어요: {error}",
   "md.loading": "파일 불러오는 중",
   "md.failed": "파일을 불러오지 못했어요",
+  "md.retry": "다시 시도",
   "md.openOf": "{name} 열기",
   "md.openFailed": "파일을 열지 못했어요: {error}",
   "md.open": "열기",

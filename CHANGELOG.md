@@ -176,6 +176,17 @@ All notable changes will be documented here.
   the gaps between columns now take the selection highlight with the title, instead of keeping their muted or
   running-blue colours on the selected row; unselected rows are unchanged. Reported and first fixed by @DanRioDev
   in #3347. (`src/tui/session_picker.py`)
+- **omher: chat polish: the jump pill no longer covers log lines, a waiting message shows a clock, one live sign.**
+  The "Jump to bottom · N new" pill sits on a band of the page colour, so it never covers a log row or a failed step.
+  A held or queued message shows one small grey clock (reason in its tooltip) instead of a "Waiting · …" line; the
+  line behind a lost turn stays, since it asks for Discard. Once the live activity line has something to say, the
+  typing dots go and the line keeps the bot's ringed face in the same spot. In other languages an approval card shows
+  Hermes' reason under the generic title. A reply quote leaves out messages more than 30 minutes before the latest one.
+  A file the bot sent that failed to load has Retry, a sound file the person sent plays in their bubble, and a failed
+  plugin catalog read shows an error with Retry instead of an empty catalog. (`apps/omher/src/chat/parts/Bubble.tsx`,
+  `apps/omher/src/chat/parts/TimelineJump.tsx`, `apps/omher/src/chat/parts/Typing.tsx`,
+  `apps/omher/src/chat/cards/Cards.slot.tsx`, `apps/omher/src/chat/parts/answers.ts`,
+  `apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/pages/Plugins.tsx`)
 
 ## 5.0.2 - 2026-12-01
 

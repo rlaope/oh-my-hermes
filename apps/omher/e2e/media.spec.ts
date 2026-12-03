@@ -197,6 +197,18 @@ test("media.read serves only files the bot named; anything else says it couldn't
   await expect(tl).not.toContainText("MEDIA:");
 });
 
+test("a file the bot sent that could not be read has Retry, which reads it again", async ({ page }) => {
+  const tl = await openHermes(page);
+  await expect(tl.getByTestId("media-file").first()).toBeVisible();
+  await mock("mock.mediaFail", { n: 1 });
+  await mock("mock.emit", { events: [{ event: "message", bot: "default", id: "m-retry", text: "The chart again:\nMEDIA:/w/media/chart-after.png" }] });
+  const answer = tl.getByTestId("bubble-bot").filter({ hasText: "The chart again:" });
+  await expect(answer.getByTestId("media-error")).toContainText("Couldn't load file");
+  await answer.getByTestId("media-retry").click();
+  await expect(answer.getByTestId("media-error")).toHaveCount(0);
+  await expect(answer.getByTestId("media-image")).toBeVisible();
+});
+
 test("a file the bot sends in a thread plays in that thread, read as the bot's own", async ({ page }) => {
   const { result } = await mock("mock.threads", { bot: "default", threads: [{ title: "Render the clip", ago: 60 }] });
   const thread = result.threads[0];

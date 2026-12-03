@@ -1654,6 +1654,7 @@ export const ja: Record<Key, string> = {
   "lk.openFailed": "リンクを開けませんでした: {error}",
   "md.loading": "ファイルを読み込み中",
   "md.failed": "ファイルを読み込めませんでした",
+  "md.retry": "再試行",
   "md.openOf": "{name} を開く",
   "md.openFailed": "ファイルを開けませんでした: {error}",
   "md.open": "開く",

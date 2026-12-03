@@ -8,7 +8,7 @@ import { PlugIcon } from "../../pages/icons";
 import { isMac } from "../../app/shortcuts";
 import { PlusIcon } from "../../ui";
 import { attachKind, badgeFor, limitReason, previewKind } from "./attachFiles";
-import { fileSize } from "./mediaLines";
+import { fileSize, mediaKind } from "./mediaLines";
 import { FileRow, gridOf, ImageTile } from "./Media";
 import { t } from "../../i18n";
 
@@ -55,7 +55,8 @@ export function chipsFor(files: File[], have: number, haveImages = 0): Chip[] {
       size: f.size,
       kind,
       attach,
-      url: !reason && kind !== "file" ? URL.createObjectURL(f) : null,
+      // a sound file keeps a local copy too, so the sent bubble plays it as a bot's audio plays
+      url: !reason && (kind !== "file" || mediaKind(f.name) === "audio") ? URL.createObjectURL(f) : null,
       read: () => readBase64(f),
       reason,
     };
@@ -413,6 +414,8 @@ export function SentFiles({ files }: { files: SentFile[] }) {
           <ImageTile key={i} url={f.url} name={f.name} />
         ) : f.url && f.kind === "video" ? (
           <video key={i} className="media-video" src={f.url} controls preload="metadata" />
+        ) : f.url && mediaKind(f.name) === "audio" ? (
+          <audio key={i} className="media-audio" data-testid="sent-audio" src={f.url} controls aria-label={f.name} />
         ) : (
           <FileRow key={i} name={f.name} size={f.size} title={f.name} testId="sent-file" />
         ),

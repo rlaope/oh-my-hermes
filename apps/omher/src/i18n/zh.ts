@@ -1654,6 +1654,7 @@ export const zh: Record<Key, string> = {
   "lk.openFailed": "无法打开链接：{error}",
   "md.loading": "正在加载文件",
   "md.failed": "无法加载文件",
+  "md.retry": "重试",
   "md.openOf": "打开 {name}",
   "md.openFailed": "无法打开文件：{error}",
   "md.open": "打开",

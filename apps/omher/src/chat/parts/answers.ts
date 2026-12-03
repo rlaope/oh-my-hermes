@@ -18,8 +18,14 @@ export function answered(items: TimelineItem[], at: number): MessageItem[] {
     // yet, so no answer replies to them
     if (it.kind === "user" && !it.error && it.wait !== "dropped" && it.wait !== "queued" && !it.held && !it.steerUnknown) out.unshift(it);
   }
-  return out;
+  // a message from an earlier, finished exchange ("Thanks. Ping me…" hours ago) is not what this answer replies to:
+  // only the ones within QUOTE_GAP of the person's latest message before the answer count
+  const latest = out[out.length - 1];
+  return latest ? out.filter((m) => latest.ts - m.ts <= QUOTE_GAP) : out;
 }
+
+/** Seconds: a message sent longer than this before the person's latest one belongs to an earlier exchange. */
+export const QUOTE_GAP = 30 * 60;
 
 export interface Quote {
   /** Each message answered (whitespace folded, at most QUOTE_CHARS), oldest first, at most QUOTE_LINES of them. */

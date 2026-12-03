@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { TimelineItem } from "../../state/store";
-import { answered, quoteFor } from "./answers";
+import { answered, QUOTE_GAP, quoteFor } from "./answers";
 
 const u = (id: string, text: string, extra: object = {}): TimelineItem => ({ kind: "user", id, ts: 0, text, ...extra }) as TimelineItem;
 const a = (id: string, text = "ok"): TimelineItem => ({ kind: "assistant", id, ts: 0, text });
@@ -71,5 +71,25 @@ describe("quoteFor: what a bot answer replies to", () => {
   it("never quotes a held message: it was not sent yet", () => {
     const held = { ...u("h", "held one"), held: true };
     expect(answered([u("u1", "a"), u("u2", "b"), held, a("a1")], 3).map((m) => m.id)).toEqual(["u1", "u2"]);
+  });
+
+  it("leaves out a message from an earlier exchange, more than QUOTE_GAP before the latest one", () => {
+    const T = 1_800_000_000;
+    const old = u("u0", "Thanks. Ping me when it is done", { ts: T - 3 * 3600 });
+    const items = [old, u("u1", "run the tests", { ts: T - 60 }), u("u2", "and the e2e too", { ts: T }), a("a1")];
+    expect(answered(items, 3).map((m) => m.id)).toEqual(["u1", "u2"]);
+    expect(quoteFor(items, 3)?.lines.map((l) => l.id)).toEqual(["u1", "u2"]);
+    expect(quoteFor(items, 3)?.more).toBe(0);
+    // exactly at the gap still counts; one second past it does not
+    expect(answered([u("x", "a", { ts: T - QUOTE_GAP }), u("y", "b", { ts: T }), a("a2")], 2).map((m) => m.id)).toEqual(["x", "y"]);
+    expect(answered([u("x", "a", { ts: T - QUOTE_GAP - 1 }), u("y", "b", { ts: T }), a("a2")], 2).map((m) => m.id)).toEqual(["y"]);
+  });
+
+  it("one message left after the old ones are dropped: no quote", () => {
+    const T = 1_800_000_000;
+    const items = [u("u0", "Thanks. Ping me…", { ts: T - 5 * 3600 }), u("u1", "what broke?", { ts: T }), a("a1")];
+    expect(quoteFor(items, 2)).toBeNull();
+    // the answer still being written (at = items.length) follows the same rule
+    expect(quoteFor(items.slice(0, 2), 2)).toBeNull();
   });
 });

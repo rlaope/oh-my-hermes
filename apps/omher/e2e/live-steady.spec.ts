@@ -53,20 +53,30 @@ test("the typing bubble stays one element through the first status line and a st
   await emit(ev("turn.start"));
   await expect(tl.locator("[data-kind=typing]")).toHaveCount(1);
   await watch(page);
-  // the first status line shows: the dots stay where they are, the line comes under them
-  await emit(ev("tool.start", { tool_id: "t1", name: "terminal", detail: "ls" }));
-  await expect(tl.locator(".row-typing.above-line")).toHaveCount(1);
-  expect(await typingMark(page)).toBe("first");
-  // a message steered in: the live block moves under it, as the same element
+  // a message steered in before any status: the dots move under it, as the same element
   await page.getByTestId("composer").fill("steered in");
   await page.keyboard.press("Enter");
-  const kinds = () => tl.locator(":scope > .row").evaluateAll((rs) => rs.slice(-3).map((r) => r.getAttribute("data-kind")));
-  await expect.poll(kinds).toEqual(["user", "typing", "activity"]);
+  const kinds = () => tl.locator(":scope > .row").evaluateAll((rs) => rs.slice(-2).map((r) => r.getAttribute("data-kind")));
+  await expect.poll(kinds).toEqual(["user", "typing"]);
   expect(await typingMark(page)).toBe("first");
+  expect(await removed(page)).toEqual([]);
+  // the first status line shows: it takes the dots' place and the one ringed face (the dots never show beside it)
+  const face = await tl.locator("[data-kind=typing] .msg-face").boundingBox();
+  await emit(ev("tool.start", { tool_id: "t1", name: "terminal", detail: "ls" }));
+  await expect(tl.locator("[data-kind=typing]")).toHaveCount(0);
+  await expect.poll(kinds).toEqual(["user", "activity"]);
+  const ring = tl.locator(".row-activity.live-line [data-testid=face-ring]");
+  await expect(ring).toHaveCount(1);
+  // in the same spot: the hand-over does not move the face
+  const moved = await tl.locator(".row-activity.live-line .msg-face").boundingBox();
+  expect(Math.abs(moved!.x - face!.x)).toBeLessThan(1);
+  expect(Math.abs(moved!.y - face!.y)).toBeLessThan(1);
+  // and the line keeps it, as the same element, through the next steps
+  await ring.evaluate((el) => (el.dataset.mark = "line"));
   await emit(ev("tool.end", { tool_id: "t1", name: "terminal", ok: true, ms: 5 }), ev("tool.start", { tool_id: "t2", name: "terminal", detail: "pwd" }));
   await page.waitForTimeout(200);
-  expect(await typingMark(page)).toBe("first");
-  // no face picture was taken off the page while the turn ran
-  expect(await removed(page)).toEqual([]);
+  await expect(ring).toHaveAttribute("data-mark", "line");
+  // the only face picture taken off the page was the dots' own, when the line took over
+  expect((await removed(page)).length).toBeLessThanOrEqual(1);
   await emit(ev("turn.end", { outcome: "done" }));
 });
