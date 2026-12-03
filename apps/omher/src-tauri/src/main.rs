@@ -17,5 +17,9 @@ fn main() {
     if let Some(code) = omher_lib::claude_hook_relay(&args) {
         std::process::exit(code);
     }
+    // the read-only command line for agents and scripts (rule 79): `omher ls`, `status`, `open`, `--skill`, `help`
+    if let Some(code) = omher_lib::cli_main(&args) {
+        std::process::exit(code);
+    }
     omher_lib::run()
 }

@@ -1663,7 +1663,9 @@ class DocPins(unittest.TestCase):
         # back or injected; state, wait kind and one 200-character line kept in memory only; Claude Code and Codex rows
         # keep rule 58's sources, the report fills only their silence; a blocked report is a Needs-you ask with no
         # answer buttons).
-        self.assertTrue(6 <= len(rules) <= 79, len(rules))
+        # 80: rule 80 (the read-only `omher` command line: ls, status, open, --skill, help; reads omher's own owner-only
+        # files, writes nothing, opens only `omher://terminal/<id>` with no shell, starts no app process).
+        self.assertTrue(6 <= len(rules) <= 80, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -1887,8 +1889,10 @@ class TheOneInstaller(unittest.TestCase):
         # TERMINALS row on another computer (rule 68; the row's own `ssh` starts through the PTY); keep.rs starts the
         # keeper, omher's own binary as `omher --terminal-keeper` with only `HOME`, for Restart to update (rule 69);
         # conv_move.rs runs the check's and the copy's fixed `ssh` when a conversation moves to another computer (rule 70).
+        # cli.rs asks the OS to open one checked `omher://terminal/<id>` for `omher open` (`open` / `xdg-open` /
+        # `cmd /c start "" <url>`, each argument separate, no shell string; rule 80).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2903,7 +2907,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
         # conversation's check and copy `ssh` (rule 70).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -3287,7 +3291,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -8688,3 +8692,47 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertEqual(callers, ["sessions/MoveConv.tsx"])
         opens = [p.relative_to(ui).as_posix() for p in ui.rglob("*.ts*") if ".test." not in p.name and "askMoveConv(" in p.read_text(encoding="utf-8")]
         self.assertEqual(sorted(opens), ["sessions/MoveConv.tsx", "sessions/SessionsSection.tsx"])
+
+
+class ReadOnlyCommandLine(unittest.TestCase):
+    """Rule 80: the `omher` command line takes only its own words, reads omher's own owner-only files, writes nothing,
+    opens only a checked `omher://terminal/<id>` with no shell and starts no app process."""
+
+    def setUp(self) -> None:
+        text = (SHELL / "cli.rs").read_text(encoding="utf-8")
+        self.prod = text.split("#[cfg(test)]\nmod tests", 1)[0]
+        self.code = "\n".join(l for l in self.prod.splitlines() if not l.lstrip().startswith("//"))
+
+    def test_the_rule_names_the_command_line(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        rule = doc.split("The omher binary has a read-only command line for agents and scripts (`cli.rs`, `cli_main`)", 1)[1].split("\n", 1)[0]
+        for part in ("`ls`, `status`, `open`, `help`, `--help` or `--skill`", "never its last printed line, `last_request`", "never a shell string",
+                     "writes nothing, uses no network, starts no app process, bridge, daemon or socket"):
+            self.assertIn(part, rule, part)
+
+    def test_only_its_own_words_and_only_before_the_app(self) -> None:
+        self.assertIn('pub const COMMANDS: [&str; 6] = ["ls", "status", "open", "help", "--help", "--skill"];', self.code)
+        main = (SHELL / "main.rs").read_text(encoding="utf-8")
+        self.assertLess(main.index("omher_lib::claude_hook_relay(&args)"), main.index("omher_lib::cli_main(&args)"))
+        self.assertLess(main.index("omher_lib::cli_main(&args)"), main.index("omher_lib::run()"))
+
+    def test_reads_only_its_own_files_and_writes_none(self) -> None:
+        for banned in ("fs::write", "create_dir", "remove_file", "remove_dir", "rename(", "OpenOptions", "TcpStream", "UdpSocket", "reqwest", "set_permissions", "tauri::"):
+            self.assertNotIn(banned, self.code, banned)
+        self.assertIn("crate::peers::read_peers(home)", self.code)
+        self.assertIn("crate::custom_agents::load(home,", self.code)
+        self.assertIn("term_share::root(home)", self.code)
+        # rule 34's fields only: no last line or request leaves a status file
+        self.assertIn('json!({"id": r.id, "state": r.state, "cli": r.cli, "title": r.title, "folder": r.folder, "wait_kind": r.wait_kind, "written_at": r.written_at, "stale": r.stale})', self.code)
+        self.assertNotIn("last_line", self.code)
+        self.assertNotIn("last_request", self.code)
+
+    def test_open_is_one_checked_url_and_no_shell(self) -> None:
+        self.assertEqual(self.code.count("Command::new("), 1)
+        self.assertIn("let mut cmd = std::process::Command::new(program);\n    cmd.args(pre).arg(url).stdin(std::process::Stdio::null());", self.code)
+        self.assertIn("crate::appimage::host_env(&mut cmd);", self.code)
+        self.assertIn('("cmd", &["/c", "start", ""])', self.code)
+        self.assertIn('opener(&format!("omher://terminal/{id}"))', self.code)
+        self.assertIn("crate::term_link::link_id(link)", self.code)
+        for banned in ('"sh"', '"-c"', '"bash"', "powershell"):
+            self.assertNotIn(banned, self.code, banned)
