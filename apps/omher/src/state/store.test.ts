@@ -679,6 +679,30 @@ function fakeBridge() {
 }
 
 describe("store", () => {
+  it("dispose stops the sleep sampler that init started (a dropped store leaves no timer)", async () => {
+    const started: unknown[] = [];
+    const cleared: unknown[] = [];
+    const [set, clear] = [globalThis.setInterval, globalThis.clearInterval];
+    globalThis.setInterval = ((f: () => void, ms?: number) => {
+      const h = set(f, ms);
+      if (ms === 15_000) started.push(h);
+      return h;
+    }) as typeof setInterval;
+    globalThis.clearInterval = ((h: Parameters<typeof clearInterval>[0]) => {
+      cleared.push(h);
+      clear(h);
+    }) as typeof clearInterval;
+    try {
+      const store = createStore(fakeBridge().bridge, { now: () => T0 });
+      await store.actions.init();
+      expect(started).toHaveLength(1);
+      store.dispose();
+      expect(cleared).toContain(started[0]);
+    } finally {
+      [globalThis.setInterval, globalThis.clearInterval] = [set, clear];
+    }
+  });
+
   it("init loads bots, lists one (the first, no default here), selects it and loads only its chat", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });

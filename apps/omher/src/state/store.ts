@@ -2838,6 +2838,8 @@ export interface Store {
   subscribe(fn: () => void): () => void;
   dispatch(a: Action): void;
   actions: Actions;
+  /** Stops the store's own timers (the sleep sampler `init` starts); a store dropped after `init` calls this. */
+  dispose(): void;
 }
 
 function lastUserReplied(state: AppState, bot: string): boolean {
@@ -2913,6 +2915,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
   let started = false;
+  let wakeTimer: ReturnType<typeof setInterval> | null = null;
   let markResumed: () => void = () => {};
   const resumed = new Promise<void>((r) => (markResumed = r));
   const eventFns = new Set<(ev: BridgeEvent) => void>();
@@ -3561,7 +3564,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (typeof performance !== "undefined") {
         let wall = Date.now();
         let mono = performance.now();
-        setInterval(() => {
+        wakeTimer = setInterval(() => {
           const [w, m] = [Date.now(), performance.now()];
           if (sleptFor(w - wall, m - mono)) dispatch({ type: "woke", now: now() });
           [wall, mono] = [w, m];
@@ -4220,6 +4223,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     dispatch,
     actions,
+    dispose() {
+      if (wakeTimer !== null) clearInterval(wakeTimer);
+      wakeTimer = null;
+    },
   };
 }
 
