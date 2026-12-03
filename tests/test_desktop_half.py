@@ -784,6 +784,9 @@ for _name, _data in {
     "failed_lane": {**ESTABLISHED_PAYLOAD, "delegation_graph": FAILED_GRAPH, "subagents": {"rows": [RUNNING_ROW]}},
     "failed_without_running": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"}, "delegation_graph": STUCK_AND_FAILED_GRAPH, "subagents": {"rows": []}},
     "failed_row": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"}, "subagents": {"rows": [{**RUNNING_ROW, "state": "failed"}, {**RUNNING_ROW, "task_id": "b2", "state": "blocked"}]}},
+    # A running native row Hermes has counted no token for yet, beside one it has.
+    "uncounted_row": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"},
+                      "subagents": {"rows": [{key: value for key, value in RUNNING_ROW.items() if key != "tokens"}, {**RUNNING_ROW, "task_id": "c3"}]}},
 }.items():
     SCENARIOS[_name] = {**SCENARIOS["open_with_payload"], "data": _data}
 # The same live graph with the drawing the backend sends for it (`plugin_api.delegation_drawing`), an error
@@ -2291,6 +2294,16 @@ class DesktopPluginNodeTests(unittest.TestCase):
         routes = [node for node in report["renders"]["maestro_and_board"]["structure"] if node["className"] == "omh-agent"]
         self.assertTrue(routes)
         self.assertTrue(all(row.get("native") is None for row in routes), routes)
+        # A dispatched route that runs keeps its clock: nothing in the app ticks one for it.
+        figures = [node["cells"][2]["text"] for node in report["renders"]["maestro_and_board"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertTrue(figures)
+        self.assertTrue(all(re.fullmatch(r"(?:\d+h )?(?:\d+m )?\d+[sm]", figure) for figure in figures), figures)
+        # A running native row with no token count yet has no figure to trade its clock for, and keeps it; a
+        # failed or blocked one is not in the composer's live list, and keeps its time too.
+        uncounted = [node["cells"][2]["text"] for node in report["renders"]["uncounted_row"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertEqual(uncounted, ["4m 2s", "12.3k tok"])
+        settled = [node["cells"][2]["text"] for node in report["renders"]["failed_row"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertEqual(settled, ["4m 2s", "4m 2s"])
         css = report["style"]["css"]
         self.assertIn(".omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}", css)
         self.assertIn(".omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}", css)

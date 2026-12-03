@@ -5177,8 +5177,8 @@ const ROUTE_TONE = { route: 'tertiary', 'route-fallback': 'warn', maestro: 'tert
 // A subagent Hermes started itself (`native`) is also the host's to show: while it runs, the composer lists it with
 // its goal, a ticking clock, its transcript and its controls. Its row here leads with what the host does not say:
 // the route it went out on, in full (it wraps, where every other row cuts it), and its tokens where a second clock
-// would tick beside the host's. A finished one has left the host's list, so its row keeps its time. The hover card
-// has every figure either way.
+// would tick beside the host's (its time, where Hermes has counted no token for it yet). A finished one has left the
+// composer's list, so its row keeps its time. The hover card has every figure either way.
 function RouteRow({ row, extraSeconds, native }) {
   const id = (safeText(row.task_id) || safeText(row.role)).slice(0, 8)
   const title = longText(row.action) || id || t('untitled')
@@ -5212,7 +5212,7 @@ function RouteRow({ row, extraSeconds, native }) {
       node('div', { className: 'omh-agent-sub' }, [
         span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, route.text),
         span(`omh-agent-state ${toneClass(figures.stateTone)}`, figures.state),
-        span('omh-agent-figure omh-pane-mono', native && isRunningRow(row) ? figures.tokens : figures.elapsed)
+        span('omh-agent-figure omh-pane-mono', (native && isRunningRow(row) && figures.tokens) || figures.elapsed)
       ])
     ])
   )
