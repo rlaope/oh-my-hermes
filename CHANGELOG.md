@@ -229,6 +229,16 @@ All notable changes will be documented here.
   clause break. (`src/plugin_bundle/omh/awareness.py`, `src/plugin_bundle/omh/domain_signals.py`,
   `tests/test_route_hint_long_message.py`)
 
+- **omher: hiding many terminals at once no longer freezes the window for half a second when they park.** A
+  terminal off the page and quiet for a while is parked (its scrollback serialized, its xterm disposed). The sweep
+  parked every due terminal in one task, about 18 ms each for 2 MiB of scrollback, and WebKit (the macOS app's
+  WKWebView) paints only between tasks. Each park now runs in its own task, and each terminal is asked again right
+  before its turn whether it is still due (it may be back on the page, printing, or closed); a timer tick during a
+  sweep waits for it. Measured with Playwright WebKit on the mock host (not the Tauri window), 20 terminals with 2 MiB
+  each, 19 parked, base `a5ee635a7` against this change, two alternating rounds of three runs: the longest frame gap
+  while parking 482 / 502 ms to 76 / 77 ms; parking all 19 takes 1,529 / 1,539 ms to 1,589 / 1,599 ms (about 4%
+  longer); memory after parking unchanged (10.6 MB buffers, 11 MB snapshots). (`apps/omher/src/sessions/term/engine.ts`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
