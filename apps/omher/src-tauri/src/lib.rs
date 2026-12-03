@@ -8,6 +8,7 @@ mod appimage;
 mod bridge;
 mod claude_hooks;
 mod claude_usage;
+mod cli;
 mod cpu;
 mod custom_agents;
 mod disk;
@@ -1324,6 +1325,16 @@ async fn asks_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), Stri
     }
 }
 
+/// How many bots work and asks wait, on the tray: the tooltip (`tooltip`, in the page's language) and, on macOS, the
+/// working count beside the tray icon. The Dock / taskbar count stays `asks_badge`'s. No tray: nothing happens.
+#[tauri::command]
+fn tray_status(app: AppHandle, working: u32, needs: u32, tooltip: Option<String>) {
+    let _ = needs;
+    if let Some(t) = app.try_state::<tray::TrayMenu<tauri::Wry>>() {
+        t.status(working, tooltip.as_deref().unwrap_or(""));
+    }
+}
+
 /// Close the window: the page's answer to Close Window (⌘W) when no split pane has the keyboard (app_menu.rs).
 #[tauri::command]
 fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
@@ -1541,6 +1552,12 @@ pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_hooks::relay_main())
 }
 
+/// `omher ls | status | open <link> | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
+/// agents and scripts. Any other first argument is None and the app starts as before. No app start-up happens.
+pub fn cli_main(args: &[std::ffi::OsString]) -> Option<i32> {
+    cli::cli_main(args)
+}
+
 pub fn run() {
     let builder = tauri::Builder::default();
     // macOS: Close Window (⌘W) asks the page first, so a split pane closes instead of the window (app_menu.rs). Other
@@ -1661,6 +1678,7 @@ pub fn run() {
             term_media_read,
             host_name,
             asks_badge,
+            tray_status,
             peers_list,
             peers_watch,
             peers_hosts,
@@ -1931,6 +1949,13 @@ mod tests {
         let args = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
         for other in [&["omher"][..], &["omher", "omher://terminal/abcdefgh23"], &["omher", "--statusline-relayx"], &["omher", "x", "--statusline-relay"]] {
             assert_eq!(super::statusline_relay(&args(other)), None, "{other:?}");
+            // nor is any of them the command line (rule 80): the app starts
+            assert_eq!(super::cli_main(&args(other)), None, "{other:?}");
+        }
+        // and the command line's words are no relay
+        for cli in [&["omher", "ls"][..], &["omher", "status", "--json"], &["omher", "--skill"], &["omher", "help"]] {
+            assert_eq!(super::statusline_relay(&args(cli)), None, "{cli:?}");
+            assert_eq!(super::claude_hook_relay(&args(cli)), None, "{cli:?}");
         }
     }
 

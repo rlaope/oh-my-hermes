@@ -225,6 +225,9 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     emit();
   };
 
+  /** The Diff tab's deliveries in flight (`place`), by key: who hears how each ended. */
+  const placing = new Map<string, (s: DeliverState) => void>();
+
   /** The deliveries of allowed prompts (termDeliver.ts), through the terminal of sessions.ts. */
   const deliver = createDeliverer(
     {
@@ -237,6 +240,15 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
       ...clock,
     },
     (key, st) => {
+      // the Diff tab's comments (place, below): told once, never waited on
+      const done = placing.get(key);
+      if (done) {
+        if (st.phase === "typing") return;
+        placing.delete(key);
+        if (st.phase === "waiting") deliver.drop(key);
+        return done(st);
+      }
+      if (st.phase === "placed") return;
       const r = pending.find((p) => p.key === key);
       if (!r) return;
       // the person's own use of the terminal (typing, a draft, a composition) is one code to the bot: not which
@@ -379,11 +391,31 @@ export function createTermShare(host: ShareHost, sessions: () => ReturnType<type
     deliver.allow(key, r.sessionId, r.prompt, r.bound);
   };
 
+  /** The person's own text (the Diff tab's review comments, BOUNDARY.md rule 81) into session `id`'s agent input: the
+   *  same delivery and ready check as a bot's allowed prompt, one paste and never Enter. Not ready now: nothing is
+   *  typed and the state says why (it never waits for later). Resolves with how it ended. */
+  const place = (id: string, text: string): Promise<DeliverState> => {
+    const prompt = cleanPrompt(text);
+    if (!prompt.trim()) return Promise.resolve({ phase: "done", outcome: "refused", why: "gone" });
+    if (!sessions().canType(id)) return Promise.resolve({ phase: "waiting", hold: "closed" });
+    const bound = sessions().deliverLook(id)?.front;
+    if (!bound) return Promise.resolve({ phase: "done", outcome: "refused", why: "gone" });
+    // a bot's prompt is being typed or waits its turn here: this one would queue behind it, and it never waits
+    const busy = deliver.busy().active.includes(id) || pending.some((p) => p.sessionId === id && (p.deliver?.phase === "waiting" || p.deliver?.phase === "typing"));
+    if (busy) return Promise.resolve({ phase: "waiting", hold: "queued" });
+    const key = `dc${++seq}`;
+    return new Promise((res) => {
+      placing.set(key, res);
+      deliver.allow(key, id, prompt, bound, { enter: false });
+    });
+  };
+
   return {
     publish,
     poll,
     arrive,
     answer,
+    place,
     prune: (keep: string[]) => host.prune(keep),
     pending: () => pending,
     subscribe(fn: () => void) {

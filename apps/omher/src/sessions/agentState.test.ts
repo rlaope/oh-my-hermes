@@ -9,7 +9,9 @@ import {
   ENTER_OPEN_MS,
   needsYou,
   QUIET_CLOSE_MS,
+  reportOf,
   resolveAgentState,
+  setReport,
   startAgentStatePoll,
   ASK_STALE_MS,
   ASK_TIMEOUT_MS,
@@ -510,6 +512,68 @@ describe("the poll", () => {
     const n = listed.length;
     await vi.advanceTimersByTimeAsync(10_000);
     expect(listed.length).toBe(n);
+    stop();
+  });
+});
+
+describe("a program's own OSC 7501 report (rule 79)", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    clearAgentStates();
+  });
+  const blocked: AgentState = { state: "waiting", wait: "permission", reason: "Approve deploy?", by: "report" };
+
+  it("a Claude Code or Codex row: the CLI's own sources decide while they speak; the report fills only their silence", () => {
+    // the list says busy, the transcript runs, the screen shows a menu: the report never flips them
+    expect(run({ list: { status: "busy" }, report: blocked })).toEqual({ state: "working", by: "list" });
+    expect(run({ tail: tail({ turn: "open" }, 1_000), report: blocked })).toEqual({ state: "working", by: "transcript" });
+    expect(run({ list: { status: "idle" }, report: blocked })).toEqual({ state: "idle", by: "list" });
+    expect(run({ screen: "question", report: blocked })).toEqual({ state: "waiting", wait: "question", by: "screen" });
+    expect(run({ list: { status: "waiting", waitingFor: "permission" }, report: { state: "done", by: "report" } })).toEqual({ state: "waiting", wait: "permission", by: "list" });
+    // nothing from the CLI: the report says it
+    expect(run({ report: blocked })).toEqual({ state: "waiting", wait: "permission", by: "report" });
+    expect(run({ working: true, report: { state: "done", by: "report" } })).toEqual({ state: "done", by: "report" });
+    expect(run({})).toBeNull();
+  });
+
+  it("a row the poll leaves to it shows a report at once; idle or clear takes it back to its output's rule", () => {
+    expect(setReport("g", blocked, false)).toBe(true);
+    expect(agentStateOf("g")).toEqual(blocked);
+    expect(needsYou(agentStateOf("g"))).toBe(true);
+    expect(setReport("g", { state: "working", by: "report" }, false)).toBe(true);
+    expect(agentStateOf("g")?.state).toBe("working");
+    expect(setReport("g", null, false)).toBe(true);
+    expect(agentStateOf("g")).toBeUndefined();
+    expect(reportOf("g")).toBeUndefined();
+  });
+
+  it("a Claude Code row's report waits for the poll, which lets it fill only while the CLI is silent", async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(NOW);
+    let facts: ShellFacts[] = [{ pty: 7, status: "busy", tail: { turn: "open", changedAt: NOW } }];
+    const changes: string[] = [];
+    const stop = startAgentStatePoll(
+      {
+        rows: () => [{ id: "a", pty: 7, agent: "claude" }],
+        ask: async () => facts,
+        listOk: () => true,
+        local: () => ({ working: false }),
+        changed: (_, s) => changes.push(s ? `${s.state}:${s.by}` : "-"),
+        model: () => undefined,
+      },
+      1_000,
+    );
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(changes).toEqual(["working:list"]);
+    // a report arrives: kept, not shown over the busy list
+    expect(setReport("a", blocked, true)).toBe(false);
+    expect(agentStateOf("a")?.state).toBe("working");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(agentStateOf("a")).toMatchObject({ state: "working", by: "list" });
+    // the CLI goes silent: the report fills in
+    facts = [];
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(agentStateOf("a")).toMatchObject({ state: "waiting", wait: "permission", by: "report" });
     stop();
   });
 });

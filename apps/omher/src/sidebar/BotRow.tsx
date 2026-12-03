@@ -4,11 +4,13 @@ import { RowPlatforms } from "../platforms/PlatformSection";
 import { askText, liveLabel, type Ask, type Chat } from "../state/store";
 import { Avatar, LiveRing, Ticker, TypingDots } from "../ui";
 import { AskLine } from "./Needs";
-import { busyFor, shortTime } from "../app/time";
-import { useNow } from "../elsewhere/useNow";
+import { elapsed, shortTime } from "../app/time";
+import { liveSpan } from "../lib/runs";
+import { doneMark, isStalled, markEnd, quietMinutes, type LastDone } from "../state/workStatus";
+import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { fileName, splitMedia } from "../chat/parts/mediaLines";
 import { listText, t } from "../i18n";
-import { WORKING } from "../state/store";
+import { THINKING, WORKING } from "../state/store";
 import { useRestart } from "./restart";
 import { RestartLine } from "./RestartLine";
 import { useMates } from "./restart";
@@ -77,6 +79,20 @@ function LiveStep({ chat, text }: { chat: Chat | undefined; text: string }) {
 
 /** Markdown-ish text to one plain line; a file the bot sent shows as its name, and an omher terminal link as that
  *  terminal's title (as its chip reads), never the raw `omher://terminal/…` address. */
+/** The sidebar's done mark (workStatus.ts): ✓ and the turn's length in green, or a red ! and "stopped" / "failed".
+ *  It fills the row's time slot, which keeps its own test id (`slotId`); the mark inside has `testId`. */
+export function DoneMark({ done, testId, slotId, className }: { done: LastDone; testId: string; slotId: string; className: string }) {
+  const ok = done.outcome === "done" || done.outcome === "ended";
+  const len = elapsed(done.ms);
+  return (
+    <span className={`${className} done ${ok ? "ok" : "bad"}`} data-testid={slotId} title={ok ? t("work.doneTitle", { t: len }) : len}>
+      <span data-testid={testId} data-outcome={done.outcome}>
+        {ok ? t("work.done", { t: len }) : <><b aria-hidden>!</b> {done.outcome === "interrupted" ? t("work.stopped") : t("work.failed")}</>}
+      </span>
+    </span>
+  );
+}
+
 export const plain = (raw: string) => {
   const { text, paths } = splitMedia(raw);
   return text ? flat(termLinkText(text)) : paths.map(fileName).join(", ");
@@ -259,11 +275,21 @@ export function BotRow({
   const restarting = rs.step === "restarting";
   const running = bot.running || !!chat?.turn;
   const needs = asks.length;
-  const text = needs ? askText(asks[asks.length - 1].item) : p.text;
-  const live = p.live && !needs;
-  // the time slot: how long a busy bot has been at it ("12s", "1m"), "waiting" while an ask is open, else the time
+  const quietText = (): string => {
+    const st = chat?.turn?.status;
+    return st && st !== WORKING && st !== THINKING ? st : t("work.waitModel");
+  };
+  // the time slot: how long a busy bot has been at it, to the second ("12s", "6m 05s"), "waiting" while an ask is open, else the time
   const busySince = running && !needs ? chat?.turn?.startedAt ?? null : null;
+  // a finished turn's mark stays until the chat is opened, at most DONE_MARK_MS: one wake-up when it lapses, no tick
   const now = useNow(busySince !== null, 1_000);
+  useWakeAt(running ? null : markEnd(chat?.lastDone, now));
+  const done = !running && !needs ? doneMark(chat, now) : null;
+  // no news for a while (no tool step running, nothing asked): the ring stops and the slot says how long
+  const stalled = busySince !== null && isStalled(chat, now);
+  // a quiet row reads one state: the last step (or "waiting on the model"), no typing dots
+  const text = needs ? askText(asks[asks.length - 1].item) : stalled && p.live ? quietText() : p.text;
+  const live = p.live && !needs && !stalled;
   const onContext = (e: MouseEvent) => {
     if (!menu) return;
     e.preventDefault();
@@ -295,7 +321,7 @@ export function BotRow({
         data-testid={`bot-${bot.name}`}
       >
         {/* answering: a thin rotating ring around the face; an open ask stops it (the amber dot takes over) */}
-        <LiveRing on={(running && !needs) || restarting} size={34} gap={3.5} label={restarting ? t("rs.restarting") : t("row.answering")} seed={bot.name}>
+        <LiveRing on={(running && !needs) || restarting} still={stalled && !restarting} size={34} gap={3.5} label={restarting ? t("rs.restarting") : t("row.answering")} seed={bot.name}>
           <Avatar bot={bot.name} size={34} />
         </LiveRing>
         <span className="bot-m">
@@ -313,10 +339,16 @@ export function BotRow({
               <span className="bot-t wait" data-testid="bot-time">
                 {t("row.waiting")}
               </span>
+            ) : stalled && chat ? (
+              <span className="bot-t quiet" data-testid="bot-time">
+                <span data-testid="bot-stalled">{t("work.quiet", { m: quietMinutes(chat, now) })}</span>
+              </span>
             ) : busySince !== null ? (
               <span className="bot-t busy" data-testid="bot-time">
-                {busyFor(now - busySince)}
+                {liveSpan((now - busySince) / 1000)}
               </span>
+            ) : done ? (
+              <DoneMark done={done} testId="bot-done" slotId="bot-time" className="bot-t" />
             ) : (
               p.ts !== null && (
                 <span className="bot-t" data-testid="bot-time">

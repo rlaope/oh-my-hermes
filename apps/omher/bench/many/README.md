@@ -25,7 +25,91 @@ Per run:
   - `longFrames` (> 50 ms) and `maxGapMs`: gaps between `requestAnimationFrame` callbacks.
 - `--profile` prints the top self-time functions and call chains of the bg scenario.
 
-`raw/<label>-<engine>.json` keeps every run and the median/min/max summary.
+`raw/<label>-<engine>.json` (bg) and `raw/<label>-park-<engine>.json` (park) keep every run and the median/min/max
+summary.
+
+## CI ratchet
+
+`ratchet.mjs` reads a bg and a park file and fails when `updates` > 0, `selHidden` > 0, `rendersHidden` > 0 (or the bg
+file lacks it), `parked` < N-1, or the total
+after the park wait (`bufParkMB + snapMB + heapParkMB`) passes the ceiling for that size (2x the value measured on
+4972156: 31.0 MB for `--n 8 --mb 1`, ceiling 62 MB; how it was measured is in the script's header).
+`ratchet.test.mjs` (`node --test`) feeds it today's numbers and each simulated regression (`updates` 5, `selHidden` 3,
+`rendersHidden` 1 or missing, 0 parked, 66 MB after the wait). The e2e job runs both on matrix part 1, after the e2e step:
+
+```
+node bench/many/bench.mjs --n 8 --mb 1 --secs 4 --runs 1 --label ci --port 5395 --mock 5396
+node bench/many/bench.mjs --n 8 --mb 1 --secs 4 --runs 1 --label ci --park --port 5395 --mock 5396
+node bench/many/ratchet.mjs bench/many/raw/ci-chromium.json bench/many/raw/ci-park-chromium.json
+```
+
+## Real app window (macOS)
+
+`window.mjs` runs the same scenarios inside the debug Tauri app (WKWebView) on real shells. The page drives them itself
+(`src/bench/windowBench.ts`, loaded only by a dev build started with `VITE_OMHER_BENCH`; `pnpm build` output has none
+of it). The script builds the debug binary with the identifier `dev.ohmyhermes.omher.bench` and its own dev URL, serves
+the page with Vite, and launches the app with `HOME` set to a fresh scratch folder (a bare `.zshrc`, no history), no
+`HERMES_HOME`, and `OMHER_HERMES_PYTHON` pointing at `window-bridge.mjs`, which starts the e2e mock bridge in place of
+Hermes. The person's `~/.omher`, `~/.hermes` and installed omher are not read.
+
+```
+CARGO_TARGET_DIR=... /usr/bin/lockf -k <lock> node bench/many/window.mjs --n 20 --mb 2 --secs 8 --runs 3 --label n20-mb2 \
+  [--bin <built omher>] [--port 5315] [--hold 5000]
+```
+
+Each shell fills itself by running a `perl` loop (`--mb` MiB of 120-column coloured lines); then the N-1 hidden ones
+run a `perl` loop that rewrites a status line every 100 ms for `--secs` (a new line every fifth tick); then the park
+thresholds are shortened to 1 s through the dev hook and the page waits until N-1 are parked. Between phases the page
+idles `--hold` ms. `ps` is read every 500 ms; per phase the table gives the median RSS and the CPU time used over the
+phase (% of one core). WebKit = the `com.apple.WebKit.*` processes started after the launch that macOS charges to the
+same responsible process as the app: `com.apple.WebKit.WebContent`, `com.apple.WebKit.Networking`,
+`com.apple.WebKit.GPU`.
+
+Measured at `7b5a8de82` (this branch: base 4972156 plus the bench), macOS 26.6.2, Apple M4 Pro, 48 GB
+(`hw.memsize` 51539607552). Three runs per size, one binary, each run a fresh app and HOME, under the shared heavy
+lock. Load average (1 min) at the start of each run: N=20 38.7 / 24.0 / 17.1, N=50 41.2 / 26.9 / 25.8: other work
+was running on the machine. Files: `raw/window-n20-mb2-r{1,2,3}.json`, `raw/window-n50-mb1-r{1,2,3}.json` (every
+sample, the page's phase marks) and `raw/window-*-summary.json`.
+
+N=20, 2 MiB each, 8 s, median (min-max):
+
+| phase | omher RSS MB | WebKit RSS MB | omher + WebKit RSS MB | shells RSS MB | omher + WebKit CPU % |
+|---|---|---|---|---|---|
+| idle (bots loaded, no terminal) | 152.2 (152.2-152.5) | 358.7 (343.2-362.9) | 511.2 (495.4-515.1) | 0 | 12.9 (11.7-13.9) |
+| 20 shells open | 155.5 (155.3-155.8) | 473.1 (452.2-475.5) | 628.4 (608-631) | 63.3 (63.3-63.5) | 4.2 (3.9-4.6) |
+| after fill | 192 (189.1-198.2) | 881.2 (866.7-906.7) | 1073.2 (1064.9-1095.8) | 69.5 (69.5-69.7) | 4.6 (4.4-5.7) |
+| bg: 19 hidden printing | 192.2 (189.5-198.4) | 885.9 (872.9-912) | 1078.1 (1071.3-1101.5) | 137.5 (137.3-137.6) | 35.6 (32.1-36.1) |
+| after the park wait | 197.3 (180.9-204.3) | 1597.6 (1578.4-1599.8) | 1797.1 (1759.3-1801.9) | 70.4 (70.3-70.4) | 10.3 (10.2-10.8) |
+
+N=50, 1 MiB each, 8 s, median (min-max):
+
+| phase | omher RSS MB | WebKit RSS MB | omher + WebKit RSS MB | shells RSS MB | omher + WebKit CPU % |
+|---|---|---|---|---|---|
+| idle | 152.4 (152.1-152.6) | 362.1 (358-372.7) | 514.5 (510.6-524.8) | 0 | 12.3 (11.1-15.9) |
+| 50 shells open | 159.1 (158.8-159.1) | 499.2 (487-504.5) | 658.3 (646.1-663.3) | 159.2 (158.5-159.3) | 4.1 (3.1-4.2) |
+| after fill | 236.3 (202.9-262.2) | 1279.1 (1203.8-1330) | 1541.3 (1406.7-1566.3) | 158.9 (146.5-173.6) | 22.2 (14.6-38.8) |
+| bg: 49 hidden printing | 262.9 (203.3-310.7) | 1372.6 (1206.7-1741.5) | 1683.3 (1410-2004.4) | 333.6 (326.6-348.8) | 51.3 (48.3-66.7) |
+| after the park wait | 191.4 (185-283.5) | 2878.6 (2783.7-2954.5) | 3063.6 (2975.1-3238) | 148.8 (140.3-154.7) | 16.3 (14.4-23.5) |
+
+What the page itself reported (same runs): store `updates` and `selHidden` during bg were 0 in all six runs; 19 of 20
+and 49 of 50 were parked (time to park: 819 ms (800-5325) and 7468 ms (5970-9610)); xterm buffers fell from 152.1 to
+8.6 MB (N=20) and from 380.3 to 10.2 MB (N=50), with 11.5 and 29.5 MB of snapshots.
+
+- **Worse: parking did not give memory back to the OS here; the WebContent process grew.** After the park wait the
+  WebKit RSS is 1598 MB against 886 MB during bg (N=20) and 2879 against 1373 MB (N=50), and it stays flat for the
+  whole 5 s hold (`samples` in the raw files). The page's own counters say the xterm buffers were dropped. Why the
+  process grew is not measured: one guess (not verified) is memory taken while serializing that the allocator keeps.
+  Whether it is reused, freed later or returned under memory pressure is not measured either: the hold is 5 s and
+  nothing pushed the system for memory. The Chromium numbers above (JS heap plus typed
+  arrays, not RSS) do not show this; the CI ratchet guards those counters, not the window's RSS.
+- bg costs about 36% (N=20) and 51% (N=50) of one core for omher plus WebKit while the hidden shells print, against
+  4-5% (N=20) quiet; the shells' own `perl` loops are in the shells column.
+- The idle row starts right after the bots loaded; its higher CPU is likely the end of the first page load (not
+  separated out).
+- shells CPU is not given: shells that exit during a phase take their CPU time out of the sum.
+- The 1 min load average was 17 to 41; the min-max of bg CPU and N=50 fill shows the spread.
+- Not measured: Windows (WebView2), Linux (WebKitGTK), a release build (the debug binary and the Vite dev page are
+  slower and larger than a release bundle), real agents in the terminals (the hidden ones run a `perl` stand-in).
 
 ## Baseline (main `b61d9c6ab`)
 

@@ -1,0 +1,300 @@
+{
+  "label": "n50-mb1",
+  "n": 50,
+  "mb": 1,
+  "secs": 8,
+  "hold": 5000,
+  "commit": "7b5a8de82",
+  "macos": "26.6.2",
+  "cpu": "Apple M4 Pro",
+  "memGB": 48,
+  "measuredOn": "the debug Tauri app window (WKWebView), real PTYs, mock bridge; ps every 500 ms",
+  "runs": 3,
+  "loads": [
+    "41.2",
+    "26.9",
+    "25.8"
+  ],
+  "phases": {
+    "idle": {
+      "appRssMB": {
+        "median": 152.4,
+        "min": 152.1,
+        "max": 152.6
+      },
+      "appCpu": {
+        "median": 2,
+        "min": 1.4,
+        "max": 2.6
+      },
+      "webkitRssMB": {
+        "median": 362.1,
+        "min": 358,
+        "max": 372.7
+      },
+      "webkitCpu": {
+        "median": 10.9,
+        "min": 9.1,
+        "max": 13.3
+      },
+      "shellsRssMB": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "shellsCpu": {
+        "median": -0.5,
+        "min": -1.2,
+        "max": 0
+      },
+      "totalRssMB": {
+        "median": 514.5,
+        "min": 510.6,
+        "max": 524.8
+      },
+      "uiRssMB": {
+        "median": 514.5,
+        "min": 510.6,
+        "max": 524.8
+      },
+      "uiCpu": {
+        "median": 12.3,
+        "min": 11.1,
+        "max": 15.9
+      }
+    },
+    "opened": {
+      "appRssMB": {
+        "median": 159.1,
+        "min": 158.8,
+        "max": 159.1
+      },
+      "appCpu": {
+        "median": 2.3,
+        "min": 1.7,
+        "max": 2.6
+      },
+      "webkitRssMB": {
+        "median": 499.2,
+        "min": 487,
+        "max": 504.5
+      },
+      "webkitCpu": {
+        "median": 1.6,
+        "min": 1.4,
+        "max": 1.8
+      },
+      "shellsRssMB": {
+        "median": 159.2,
+        "min": 158.5,
+        "max": 159.3
+      },
+      "shellsCpu": {
+        "median": 0,
+        "min": -1.4,
+        "max": 0.9
+      },
+      "totalRssMB": {
+        "median": 817.6,
+        "min": 804.6,
+        "max": 822.5
+      },
+      "uiRssMB": {
+        "median": 658.3,
+        "min": 646.1,
+        "max": 663.3
+      },
+      "uiCpu": {
+        "median": 4.1,
+        "min": 3.1,
+        "max": 4.2
+      }
+    },
+    "filled": {
+      "appRssMB": {
+        "median": 236.3,
+        "min": 202.9,
+        "max": 262.2
+      },
+      "appCpu": {
+        "median": 7,
+        "min": 4.3,
+        "max": 24.4
+      },
+      "webkitRssMB": {
+        "median": 1279.1,
+        "min": 1203.8,
+        "max": 1330
+      },
+      "webkitCpu": {
+        "median": 14.4,
+        "min": 7.6,
+        "max": 17.9
+      },
+      "shellsRssMB": {
+        "median": 158.9,
+        "min": 146.5,
+        "max": 173.6
+      },
+      "shellsCpu": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "totalRssMB": {
+        "median": 1712.8,
+        "min": 1565.6,
+        "max": 1714.9
+      },
+      "uiRssMB": {
+        "median": 1541.3,
+        "min": 1406.7,
+        "max": 1566.3
+      },
+      "uiCpu": {
+        "median": 22.2,
+        "min": 14.6,
+        "max": 38.8
+      }
+    },
+    "bg": {
+      "appRssMB": {
+        "median": 262.9,
+        "min": 203.3,
+        "max": 310.7
+      },
+      "appCpu": {
+        "median": 25.5,
+        "min": 22.9,
+        "max": 28.6
+      },
+      "webkitRssMB": {
+        "median": 1372.6,
+        "min": 1206.7,
+        "max": 1741.5
+      },
+      "webkitCpu": {
+        "median": 28.4,
+        "min": 22.8,
+        "max": 38.1
+      },
+      "shellsRssMB": {
+        "median": 333.6,
+        "min": 326.6,
+        "max": 348.8
+      },
+      "shellsCpu": {
+        "median": 4,
+        "min": 1.9,
+        "max": 5.2
+      },
+      "totalRssMB": {
+        "median": 2009.9,
+        "min": 1743.6,
+        "max": 2353.2
+      },
+      "uiRssMB": {
+        "median": 1683.3,
+        "min": 1410,
+        "max": 2004.4
+      },
+      "uiCpu": {
+        "median": 51.3,
+        "min": 48.3,
+        "max": 66.7
+      }
+    },
+    "parked": {
+      "appRssMB": {
+        "median": 191.4,
+        "min": 185,
+        "max": 283.5
+      },
+      "appCpu": {
+        "median": 5.7,
+        "min": 5.6,
+        "max": 6.2
+      },
+      "webkitRssMB": {
+        "median": 2878.6,
+        "min": 2783.7,
+        "max": 2954.5
+      },
+      "webkitCpu": {
+        "median": 10.7,
+        "min": 8.2,
+        "max": 17.8
+      },
+      "shellsRssMB": {
+        "median": 148.8,
+        "min": 140.3,
+        "max": 154.7
+      },
+      "shellsCpu": {
+        "median": 0,
+        "min": 0,
+        "max": 0
+      },
+      "totalRssMB": {
+        "median": 3203.9,
+        "min": 3123.9,
+        "max": 3392.7
+      },
+      "uiRssMB": {
+        "median": 3063.6,
+        "min": 2975.1,
+        "max": 3238
+      },
+      "uiCpu": {
+        "median": 16.3,
+        "min": 14.4,
+        "max": 23.5
+      }
+    }
+  },
+  "fillMs": {
+    "median": 5855,
+    "min": 1819,
+    "max": 47445
+  },
+  "bufMB": {
+    "median": 380.3,
+    "min": 380.3,
+    "max": 380.3
+  },
+  "updates": {
+    "median": 0,
+    "min": 0,
+    "max": 0
+  },
+  "selHidden": {
+    "median": 0,
+    "min": 0,
+    "max": 0
+  },
+  "parked": {
+    "median": 49,
+    "min": 49,
+    "max": 49
+  },
+  "parkMs": {
+    "median": 7468,
+    "min": 5970,
+    "max": 9610
+  },
+  "bufParkMB": {
+    "median": 10.2,
+    "min": 10.2,
+    "max": 10.2
+  },
+  "snapMB": {
+    "median": 29.5,
+    "min": 29.5,
+    "max": 29.5
+  },
+  "webkitNames": [
+    "com.apple.WebKit.GPU",
+    "com.apple.WebKit.Networking",
+    "com.apple.WebKit.WebContent"
+  ]
+}
