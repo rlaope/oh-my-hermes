@@ -80,19 +80,17 @@ export function Timeline({
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
-  // What the person just clicked open or shut ("Worked for …", a step, a card's details): for a moment it stays where
-  // it is on screen while the rows around it change size, instead of the stick-to-bottom pull moving it from under
-  // the pointer. True while it holds (the caller then leaves the scroll alone).
-  const held = useRef<{ el: HTMLElement; top: number; until: number } | null>(null);
-  const keepHeld = (el: HTMLDivElement) => {
+  // What the person just clicked open or shut ("Worked for …", a step, a card's details): for a moment the
+  // stick-to-bottom pull leaves the view alone while its row changes size, so the row grows down under the pointer
+  // instead of the view scrolling it up and away (a diff that opens below the view still brings itself in: DiffView).
+  const held = useRef<{ el: HTMLElement; until: number } | null>(null);
+  const keepHeld = () => {
     const h = held.current;
     if (!h) return false;
     if (!h.el.isConnected || performance.now() > h.until) {
       held.current = null;
       return false;
     }
-    const d = h.el.getBoundingClientRect().top - h.top;
-    if (Math.abs(d) >= 1) el.scrollTop += d;
     return true;
   };
 
@@ -103,7 +101,7 @@ export function Timeline({
     if (lastBot.current !== bot.name) {
       held.current = null;
       el.scrollTop = el.scrollHeight;
-    } else if (!keepHeld(el) && pinned.current) el.scrollTop = el.scrollHeight;
+    } else if (!keepHeld() && pinned.current) el.scrollTop = el.scrollHeight;
     lastBot.current = bot.name;
     nav.measure();
   }, [bot.name, items, writing, typing, nav.measure]);
@@ -113,7 +111,7 @@ export function Timeline({
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
     const ro = new ResizeObserver(() => {
-      if (!keepHeld(el) && pinned.current) el.scrollTop = el.scrollHeight;
+      if (!keepHeld() && pinned.current) el.scrollTop = el.scrollHeight;
     });
     // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
     for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
@@ -271,7 +269,7 @@ export function Timeline({
         const el = ref.current;
         const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded]");
         if (!el || !x || !el.contains(x)) return;
-        held.current = { el: x, top: x.getBoundingClientRect().top, until: performance.now() + 1000 };
+        held.current = { el: x, until: performance.now() + 1000 };
         // once the rows are drawn: opened details that reach below the view let go of the bottom (the pill shows);
         // a small change at the bottom keeps sticking there
         requestAnimationFrame(() =>
