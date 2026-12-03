@@ -83,6 +83,33 @@ describe("done mark", () => {
     });
     expect(doneMark(s.chats.friren, T0 + 41_000)).toMatchObject({ outcome: "done", ms: 40_000 });
   });
+
+  it("a turn that finished during a bridge outage gets its mark on the reopen, like a normal end", () => {
+    const opened = (s: AppState, messages: unknown[], now: number) => reduce(s, {
+      type: "chat.opened",
+      bot: "friren",
+      res: { session_id: "s", messages, running: false, model: "m", provider: "p", reasoning: "" } as never,
+      now,
+    });
+    const reply = (at: number) => [{ id: "r1", role: "assistant", ts: at / 1000, text: "Finished during the outage" }];
+    let s = tool(ev(online(), { event: "turn.start" }, T0, "friren"), "t1", T0 + 1000);
+    s = reduce(s, { type: "conn", status: "closed", now: T0 + 9_000 });
+    expect(s.chats.friren.lastDone).toBeUndefined();
+    s = opened(reduce(s, { type: "conn", status: "open", now: T0 + 11_000 }), reply(T0 + 10_000), T0 + 12_000);
+    expect(s.chats.friren.lastTurn?.outcome).toBe("done");
+    expect(doneMark(s.chats.friren, T0 + 13_000)).toMatchObject({ outcome: "done", ms: 10_000, at: T0 + 10_000 });
+    // the same 3 s / no-steps rule: a quick reply cut off by the outage leaves none
+    let q = ev(online(), { event: "turn.start" }, T0, "lin");
+    q = reduce(q, { type: "conn", status: "closed", now: T0 + 1_000 });
+    q = reduce(q, {
+      type: "chat.opened",
+      bot: "lin",
+      res: { session_id: "s", messages: reply(T0 + 2_000), running: false, model: "m", provider: "p", reasoning: "" } as never,
+      now: T0 + 5_000,
+    });
+    expect(q.chats.lin.lastTurn?.outcome).toBe("done");
+    expect(doneMark(q.chats.lin, T0 + 6_000)).toBeNull();
+  });
 });
 
 describe("isStalled", () => {

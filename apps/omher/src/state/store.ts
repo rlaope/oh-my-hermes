@@ -1325,6 +1325,9 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       connLost: undefined,
       steps: x.steps.map((s) => (s.stopped && s.endedAt === x.endedAt ? { ...s, ok: undefined, stopped: undefined } : s)),
     }));
+    // its done mark, as a normal end leaves it: ended when the answer was written (else when the outage cut it)
+    const end = answer.ts * 1000 >= cut.startedAt ? answer.ts * 1000 : (cut.endedAt ?? now);
+    next = { ...next, lastDone: doneOf(cut, end, "done") };
   }
   return next;
 }
