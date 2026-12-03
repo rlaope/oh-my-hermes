@@ -532,3 +532,14 @@
   margin-left: 6px;
   align-self: center;
 }
+
+/* a thread's turn that ended while the person looked elsewhere: ✓ and its length in green, or a red "!" and the word */
+.th-time.done.ok {
+  color: var(--ok-text);
+}
+.th-time.done.bad {
+  color: var(--danger);
+}
+.th-time.done.bad b {
+  font-weight: 700;
+}

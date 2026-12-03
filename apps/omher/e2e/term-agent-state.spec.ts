@@ -172,3 +172,34 @@ test("Claude Code's own hooks (rule 66): off by default; on, a new approval show
   await claudeRow(page, "/home/you/code/api-server");
   expect((await lastStart())!.hooks).toBeUndefined();
 });
+
+test("any program's own OSC 7501 report (rule 79): blocked waits in Needs you with its message, working clears it", async ({ page }) => {
+  await openApp(page);
+  const id = (await start(page, "shell", "/home/you/code/web-app"))!;
+  await expect(term(page, id).locator(".xterm-rows")).toContainText("login shell in");
+  await expect.poll(() => page.evaluate((i) => (window as unknown as W).__omherSessions.ptyOf(i), id)).not.toBeNull();
+  const pty = (await page.evaluate((i) => (window as unknown as W).__omherSessions.ptyOf(i), id))!;
+  const out = (d: string) => page.evaluate(([p, x]) => (window as unknown as { __omherMockOut(p: number, d: string): boolean }).__omherMockOut(p as number, x as string), [pty, d] as const);
+  const msg = Buffer.from("Apply 3 to add, 1 to change?", "utf8").toString("base64");
+  expect(await out(`\x1b]7501;state=blocked:kind=permission:app=terraform:msg=${msg}\x1b\\`)).toBe(true);
+  await expect(row(page, id)).toHaveAttribute("data-agent-state", "waiting");
+  await expect(row(page, id)).toHaveAttribute("data-wait", "permission");
+  await expect(row(page, id).getByTestId("term-status")).toHaveAttribute("data-status", "bell");
+  await page.getByTestId("needs-strip").click();
+  const item = page.getByTestId("needs-item");
+  await expect(item).toHaveCount(1);
+  await expect(item).toHaveAttribute("data-from", "report");
+  await expect(item).toContainText("Apply 3 to add, 1 to change?");
+  // no answer buttons: omher cannot know the program's choices
+  await expect(page.getByTestId("needs-term-acts")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  // the escape drew nothing on the screen
+  await expect(term(page, id).locator(".xterm-rows")).not.toContainText("7501");
+  // working: the wait leaves Needs you and the row works
+  await out("\x1b]7501;state=working\x07");
+  await expect(row(page, id)).toHaveAttribute("data-agent-state", "working");
+  await expect(page.getByTestId("needs-strip")).toHaveCount(0);
+  // clear: back to what the output shows
+  await out("\x1b]7501;state=clear\x1b\\");
+  await expect(row(page, id)).not.toHaveAttribute("data-agent-state", /.+/);
+});

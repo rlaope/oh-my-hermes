@@ -88,8 +88,8 @@
 // will wake the sender: `wake: false`), mock.botDeliver {delivery_id} (the message reaches `to`'s Bot Chat:
 // `bot.incoming`, then `to`'s turn starts and runs until mock.botAnswer), mock.botAnswer {delivery_id, reply?, status?,
 // reason?} (`to` answers and its turn ends; `from` wakes: `bot.reply`, then its follow-up turn), mock.processDone {bot,
-// state?, exit?, count?, failed?} (background processes of `bot` finished, one or a batch: `process.done` with the
-// line's id, then the turn it wakes). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
+// state?, exit?, count?, failed?, quiet?} (background processes of `bot` finished, one or a batch: `process.done` with the
+// line's id, then the turn it wakes; `quiet`: that turn answers only `[SILENT]` and ends `quiet`). Each also writes the rows chat.open reads back (`kind` bot_ask / bot_reply /
 // bot_in / process_done), as the bridge's chat_messages makes them.
 // Kanban items (BOUNDARY rule 74): kanban.list / kanban.show answer the shapes the bridge makes of Hermes v0.23.5's
 // `kanban list|show --json` (bridge/tests/fixtures/kanban-v0235, through kanban_task / kanban_show), for `kami`; the
@@ -3258,16 +3258,23 @@ const OPS = {
       : { state, ...(typeof p.exit === "number" ? { exit: p.exit } : state === "ok" ? { exit: 0 } : {}) };
     // the bridge gives the live line the id the chat read back has (a digest of Hermes' identity of the completion)
     const id = nextId("procdone");
-    history[b].push({ id, role: "assistant", text: "", ts: now(), kind: "process_done", process_done: done });
+    // `quiet`: the turn it opens answers only Hermes' silence token (already reported), as the bridge reads it back
+    const quiet = p.quiet === true;
+    history[b].push({ id, role: "assistant", text: "", ts: now(), kind: "process_done", process_done: quiet ? { ...done, quiet: true } : done });
     ev(b, "process.done", { id, ...done });
     turns[b] = { timers: [], text: "" };
     bots[b].running = true;
     ev(b, "bot.status", { status: bots[b].status, running: true });
     ev(b, "turn.start");
-    schedule(b, [
-      [300, () => say(b, state === "ok" ? "The build finished." : "The build did not finish.")],
-      [400, () => endTurn(b, "done")],
-    ]);
+    schedule(b, quiet
+      ? [
+          [200, () => ev(b, "delta", { text: "[SILENT]" })],
+          [300, () => endTurn(b, "done", { quiet: true })],
+        ]
+      : [
+          [300, () => say(b, state === "ok" ? "The build finished." : "The build did not finish.")],
+          [400, () => endTurn(b, "done")],
+        ]);
     return {};
   },
   "mock.ask": (p) => {
@@ -3346,7 +3353,7 @@ function schedule(bot, steps) {
   }
 }
 
-function endTurn(bot, outcome, { drop = false } = {}) {
+function endTurn(bot, outcome, { drop = false, quiet = false } = {}) {
   const t = turns[bot];
   if (!t) return;
   t.timers.forEach(clearTimeout);
@@ -3354,7 +3361,7 @@ function endTurn(bot, outcome, { drop = false } = {}) {
   delete turns[bot];
   if (bots[bot]) bots[bot].running = false;
   if (drop) queues[bot] = [];
-  ev(bot, "turn.end", { outcome });
+  ev(bot, "turn.end", { outcome, ...(quiet ? { quiet: true } : {}) });
   ev(bot, "bot.status", { status: bots[bot]?.status, running: false });
   const next = queues[bot]?.shift();
   const [, session] = bot.split("\u0000");

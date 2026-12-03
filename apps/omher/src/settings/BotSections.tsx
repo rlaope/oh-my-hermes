@@ -4,7 +4,7 @@
 // read through `bots.page` when the page opens and on Read again (BOUNDARY rule 42); a bot on another computer is read
 // there by its own bridge. Nothing here writes: Edit opens the bot's main chat with a request in the composer, and
 // only the person sends it. File text is shown as plain text, never as HTML.
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { Bot, BotPage, MemoryTarget } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
@@ -38,16 +38,28 @@ export function BotSections({ bot }: { bot: Bot }) {
   // its role line (`bots.info` `description`, read-only), for Role › Change
   const info = useBotInfo(bot);
 
+  // Read again keeps what is shown until the new read answers (blanking it to a spinner redrew the persona and the
+  // memory files from nothing, a flash with the page's height jumping); only another bot starts from nothing
+  const [reading, setReading] = useState(false);
+  const readFor = useRef(bot.name);
+
   // read when the page opens and on Read again; no polling
   useEffect(() => {
     let live = true;
-    setPage(undefined);
+    if (readFor.current !== bot.name) setPage(undefined);
+    readFor.current = bot.name;
+    setReading(true);
     s.botPage(bot.name).then(
-      (r) => live && setPage(r),
+      (r) => {
+        if (!live) return;
+        setPage(r);
+        setReading(false);
+      },
       (e) => {
         if (!live) return;
         setErr(errorLine(e, bot.display_name));
         setPage(null);
+        setReading(false);
       },
     );
     void s.loadElsewhere(bot.name);
@@ -67,7 +79,7 @@ export function BotSections({ bot }: { bot: Bot }) {
     <div className="bp" data-testid="bot-sections">
       <div className="bp-bar">
         <span>{remote && bot.host ? t("bp.remote", { label: bot.host.label }) : t("bp.local")}</span>
-        <button type="button" className="st-btn" onClick={() => setSeq((n) => n + 1)} disabled={page === undefined} data-testid="bp-refresh">
+        <button type="button" className="st-btn" onClick={() => setSeq((n) => n + 1)} disabled={page === undefined || reading} data-testid="bp-refresh">
           {t("bp.refresh")}
         </button>
       </div>

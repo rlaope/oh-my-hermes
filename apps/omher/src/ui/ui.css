@@ -216,6 +216,12 @@ button.ui-pill:hover {
     opacity: 0;
   }
 }
+/* quiet (no news for 3 minutes): the arc stops where it is and dims, so a hung turn no longer looks busy */
+.ui-ring.still {
+  animation: none;
+  opacity: 0.45;
+  filter: none;
+}
 /* still: a static arc and three resting dots (no rotation, no bounce, no slide) */
 @media (prefers-reduced-motion: reduce) {
   .ui-ring,

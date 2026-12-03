@@ -109,6 +109,32 @@ Python, and keeps one `ssh` link (the same one Remote machines uses) to that ser
 when it drops. Settings › General › Server has Change server and Use this computer, which deletes the file.
 Terminals stay this computer's own, apart from a terminal opened on that server itself (rule 68); handing a bot a folder here and remote machines are off. `BOUNDARY.md` rule 47.
 
+## Command line
+
+The omher binary answers a few read-only commands, so an agent or a script can ask what runs without opening the
+window. They never start the app, the bridge or anything on the network, and write nothing
+([boundary rule 80](../../docs/OMHER-BOUNDARY.md)).
+
+```sh
+omher ls [--json]        # TERMINALS sessions: link id, state, CLI, title, folder (--json adds wait_kind, written_at, stale)
+omher status [--json]    # counts by state, SSH peers, custom agents, whether the app runs
+omher open <link id>     # or omher://terminal/<id>: asks the OS to open that terminal in omher
+omher --skill            # the full manual for agents: every command, its JSON fields and exit codes
+omher help               # short usage
+```
+
+Exit codes: 0 ok, 1 read error, 2 usage error. `ls` and `status` read only omher's own owner-only files under
+`~/.omher` (the TERMINALS status files, `peers.json`, `custom-agents.json`), and of a terminal only what its status
+file already holds for bots; never its output, a command or a dialog's text. Status files are kept on macOS and Linux
+only, so `ls` is empty on Windows. Typing into a terminal is not a command here: a bot asks through its
+`omh_omher_terminal` tool and only your Allow types it.
+
+Where the binary is: `/Applications/omher.app/Contents/MacOS/omher` (or under `~/Applications`) on macOS,
+`~/.local/bin/omher` (the AppImage) on Linux, and `omher.exe` in the folder the Windows installer chose for your
+user (under `%LOCALAPPDATA%`). The Windows build is a windowed program, so its output shows when redirected
+(`omher ls --json > out.json`, or read by a script) rather than in an interactive console. omher puts nothing on
+your `PATH`; adding an alias or a link to it is your choice.
+
 ## Architecture
 
 ```
@@ -116,6 +142,7 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
 ```
 
 - **UI** (`src/`): talks only to the bridge, through the protocol in `src/lib/protocol.ts`.
+  Published for other clients (preview): [`docs/omher/api.md`](../../docs/omher/api.md).
 - **Shell** (`src-tauri/`): starts the bridge with Hermes' own Python, reads its `OMHER_BRIDGE_READY` line,
   hands the UI a `ws://127.0.0.1:<port>/?token=<random>` URL, and stops the bridge when the app exits. If the
   bridge cannot start, the UI shows the error with a Retry button; if the reason is that Hermes is missing, it
@@ -291,7 +318,9 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   for the default. The height is kept with that split across restarts and layout changes. With reduced motion
   nothing moves: a busy cell gets a thin steady edge and a waiting cell a steady amber one. A terminal's bell, OSC 9
   message or progress done is shown as news (an accent dot on its row, that soft edge on its cell), since it may mean
-  it finished as well as that it waits; the amber warning sign is kept for a request omher knows about. A terminal that reports no
+  it finished as well as that it waits; the amber warning sign is kept for a request omher knows about. Programs that
+  report OSC 7501 show their state (working, waiting for you in Needs you, done, failed); one line from a script:
+  `printf '\e]7501;state=blocked\e\\'`. A terminal that reports no
   background work never shows the dashed edge. The Plans panel keeps its own split map.
 - **ACP agents** (`src-tauri/src/acp_chat.rs`): one adapter for agents that speak the Agent Client Protocol
   (JSON-RPC on stdio), one table row per agent. OpenCode (`opencode acp`) is the first. omher turns off the
