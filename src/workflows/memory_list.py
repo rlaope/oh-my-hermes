@@ -41,10 +41,8 @@ def _tags(value: object) -> list[str]:
 def _item(entry: dict[str, Any], state: str, pinned: bool) -> dict[str, Any]:
     admission = entry.get("admission")
     admission = admission if isinstance(admission, dict) else {}
-    try:
-        subject = record_subject(entry)
-    except Exception:  # a malformed subject must cost the field, not the listing
-        subject = ""
+    # `record_subject` reads a malformed or missing subject as "" and never raises.
+    subject = record_subject(entry)
     id_key = "candidate_id" if state == "candidate" else "record_id"
     return {
         id_key: _text(entry.get(id_key)),
