@@ -3,7 +3,7 @@
 // two chips (":3000") with the program in the hover text and "+N" beyond; a click opens http://localhost:<port>
 // through the link opener; the row's menu lists every port with its Stop, which asks first, naming the program and
 // the port, and then asks the shell, which may say the program is gone. Settings › Terminal › Listening ports turns
-// it off: no chip, no ask.
+// it off: no chip, no ask. A loopback-only port in the dynamic range (49152+, an agent CLI's inner port) is no chip.
 import { expect, test, type Page } from "@playwright/test";
 import { mock, openApp } from "./term-find-helpers";
 
@@ -89,6 +89,25 @@ test("chips for a row's ports: hover names the program, a click opens localhost,
   // the program ended: its chips leave
   await tell(page, a.pty, []);
   await expect(row(page, a.id).getByTestId("term-ports")).toHaveCount(0, POLL);
+});
+
+test("an agent CLI's inner loopback port in the dynamic range is no chip; a dev server's port is", async ({ page }) => {
+  await openApp(page);
+  const a = await startRow(page, "/home/you/code/agent-app");
+  // claude's own callback port (61138, loopback only) next to the dev server it started (3000)
+  await tell(page, a.pty, [
+    { port: 3000, wide: false, name: "node" },
+    { port: 61138, wide: false, name: "claude" },
+  ]);
+  await expect(row(page, a.id).getByTestId("term-port")).toHaveText([":3000"], POLL);
+  await expect(row(page, a.id).getByTestId("term-port-more")).toHaveCount(0);
+  // the row's menu lists the dev server only
+  await row(page, a.id).click({ button: "right" });
+  await expect(page.getByTestId("session-row-menu").getByTestId("port-menu-open")).toHaveCount(1);
+  await page.keyboard.press("Escape");
+  // a high port other computers can reach is still a chip
+  await tell(page, a.pty, [{ port: 50000, wide: true, name: "python3" }]);
+  await expect(row(page, a.id).getByTestId("term-port")).toHaveText([":50000"], POLL);
 });
 
 test("Stop asks first, naming the program and port; the shell ends it, or says it is gone", async ({ page }) => {
