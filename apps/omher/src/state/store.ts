@@ -1954,8 +1954,13 @@ export function reduce(state: AppState, a: Action): AppState {
   // starts again
   let key: string | null = null;
   let at = 0;
-  if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) [key, at] = [a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot, a.now];
-  else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
+  if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) {
+    const k = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+    // only news counts: an event the chat ignored (a replayed delta of a sealed segment) says nothing new; thinking
+    // past its kept length still does
+    const said = a.ev.event === "thinking" && typeof a.ev.text === "string" && !!a.ev.text;
+    if (said || next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
+  } else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
   const c = key ? next.chats[key] : undefined;
   const heard = key && c?.turn ? { ...next, chats: { ...next.chats, [key]: { ...c, lastEventAt: at } } } : next;
   return seeOpen(heard);

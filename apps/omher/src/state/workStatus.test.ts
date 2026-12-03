@@ -100,6 +100,19 @@ describe("isStalled", () => {
     expect(isStalled(s.chats.friren, T0 + 170_000 + STALL_MS)).toBe(true);
   });
 
+  it("a replayed delta of a sealed segment is no news: the quiet turn stays quiet", () => {
+    let s = ev(running(), { event: "progress", id: "seg1", text: "Sealed words", already_streamed: false }, T0 + 1000, "friren");
+    const quiet = T0 + 1000 + STALL_MS;
+    expect(isStalled(s.chats.friren, quiet)).toBe(true);
+    const before = s.chats.friren.turn!.streaming;
+    s = ev(s, { event: "delta", segment_id: "seg1", text: "replayed old segment" }, quiet, "friren");
+    expect(s.chats.friren.turn!.streaming).toBe(before);
+    expect(isStalled(s.chats.friren, quiet)).toBe(true);
+    // a new delta is news
+    s = ev(s, { event: "delta", text: "new words" }, quiet + 1000, "friren");
+    expect(isStalled(s.chats.friren, quiet + 1000)).toBe(false);
+  });
+
   it("a running tool step is not stalled", () => {
     let s = tool(running(), "t1", T0 + 1000);
     expect(isStalled(s.chats.friren, T0 + 10 * STALL_MS)).toBe(false);
