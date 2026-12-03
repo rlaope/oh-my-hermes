@@ -148,23 +148,27 @@ impl<R: Runtime> TrayMenu<R> {
         }
     }
 
-    /// What the bots do, from the page: the tooltip line (every OS) and, on macOS, the working count beside the icon
-    /// (none while no bot works). The Dock count is not touched: it stays the needs-you count (`asks_badge`).
+    /// What the bots do, from the page: the tooltip line (every OS) and, where the tray shows a title, the working
+    /// count beside the icon (none while no bot works). Linux's AppIndicator drops the tooltip but shows the title (its
+    /// label), so there the count is the status. The Dock count is not touched: it stays the needs-you count
+    /// (`asks_badge`).
     pub fn status(&self, working: u32, tooltip: &str) {
         let _ = self.tray.set_tooltip(Some(if tooltip.is_empty() { "omher" } else { tooltip }));
-        #[cfg(target_os = "macos")]
-        {
+        if shows_title(std::env::consts::OS) {
             let _ = self.tray.set_title(tray_title(working).as_deref());
         }
-        #[cfg(not(target_os = "macos"))]
-        let _ = working;
     }
 }
 
-/// The macOS tray title: the number of working bots, none when 0.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// The tray title: the number of working bots, none when 0.
 pub fn tray_title(working: u32) -> Option<String> {
     (working > 0).then(|| working.to_string())
+}
+
+/// Whether the tray on `os` (`std::env::consts::OS`) shows a title beside its icon: macOS, and Linux/BSD where the
+/// AppIndicator label is the only status text (it ignores tooltips). Windows has no tray title.
+pub fn shows_title(os: &str) -> bool {
+    os != "windows"
 }
 
 #[cfg(test)]
@@ -195,5 +199,14 @@ mod tests {
     fn the_tray_title_counts_working_bots_and_is_empty_at_zero() {
         assert_eq!(tray_title(0), None);
         assert_eq!(tray_title(2).as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn linux_shows_the_working_count_as_its_tray_label() {
+        // Linux's AppIndicator ignores the tooltip: the title (its label) is the only status it shows
+        assert!(shows_title("linux"));
+        assert!(shows_title("freebsd"));
+        assert!(shows_title("macos"));
+        assert!(!shows_title("windows"));
     }
 }
