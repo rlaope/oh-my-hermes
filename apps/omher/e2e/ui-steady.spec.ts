@@ -240,3 +240,58 @@ test("Items: a late reply for the bot no longer picked never replaces the picked
   await expect(page.getByTestId("items-none"), "Friren's empty list under Kami").toHaveCount(0);
   await expect(page.getByTestId("items-row-t_f278fe85")).toBeVisible();
 });
+
+/** AgentChat drawn on its own in the page, with a `read` the test answers by hand (window.qaAgent). */
+async function agentChatByHand(page: Page) {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await page.evaluate(async () => {
+    const imp = (p: string) => import(/* @vite-ignore */ p);
+    const [agent, react, client, dom] = await Promise.all([
+      imp("/src/harness/AgentChat.tsx"),
+      imp("/node_modules/.vite/deps/react.js"),
+      imp("/node_modules/.vite/deps/react-dom_client.js"),
+      imp("/node_modules/.vite/deps/react-dom.js"),
+    ]);
+    const h = react.createElement ?? react.default.createElement;
+    const createRoot = client.createRoot ?? client.default.createRoot;
+    const flushSync = dom.flushSync ?? dom.default.flushSync;
+    const box = document.createElement("div");
+    box.id = "qa-agent";
+    document.body.append(box);
+    const root = createRoot(box);
+    const pending: { target: { ref: string }; resolve: (v: unknown) => void; reject: (e: unknown) => void }[] = [];
+    // what was on screen when each read started (the commit that asked for it)
+    const atRead: { target: string; crumb: string | null; replyA: boolean }[] = [];
+    const read = (_bot: string, target: { ref: string }) =>
+      new Promise((resolve, reject) => {
+        atRead.push({
+          target: target.ref,
+          crumb: box.querySelector("[data-testid=agent-chat-crumb-current]")?.textContent ?? null,
+          replyA: !!box.textContent?.includes("Reply from A"),
+        });
+        pending.push({ target, resolve, reject });
+      });
+    const session = (id: string) => ({
+      session: { state: "done", kind: "claude", model: "claude-sonnet-4", prompt: "", steps: [], children: [], items: [{ type: "assistant", text: `Reply from ${id}` }], answer: "" },
+    });
+    const mount = (title: string, running = false) =>
+      flushSync(() => root.render(h(agent.AgentChat, { bot: "kami", title, target: { ref: title }, read, running })));
+    Object.assign(window, { qaAgent: { pending, atRead, session, mount } });
+    mount("A");
+  });
+  return { q: (f: string) => page.evaluate(f), box: page.locator("#qa-agent") };
+}
+
+test("a node's chat drops its error once the same session reads fine again", async ({ page }) => {
+  const { q, box } = await agentChatByHand(page);
+  await expect.poll(() => q("qaAgent.pending.length")).toBe(1);
+  await q('qaAgent.pending[0].reject(Error("bridge went away"))');
+  await expect(box.getByTestId("agent-chat-error")).toContainText("bridge went away");
+  // the node's running flag flips: the same session is read again, and this time it answers
+  await q('qaAgent.mount("A", true)');
+  await expect.poll(() => q("qaAgent.pending.length")).toBe(2);
+  await q('qaAgent.pending[1].resolve(qaAgent.session("A"))');
+  await expect(box.getByText("Reply from A", { exact: true })).toBeVisible();
+  await expect(box.getByTestId("agent-chat-error"), "the old error stayed beside the fresh session").toHaveCount(0);
+});

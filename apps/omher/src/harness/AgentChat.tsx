@@ -48,6 +48,8 @@ function useNodeSession(bot: string, target: NodeSessionTarget, running: boolean
       read(bot, target).then(
         (r) => {
           if (!live) return;
+          // a read that answers ends any earlier failure of the same session
+          setError(null);
           setRes(r);
           const still = running || r.session?.state === "running";
           if (still) timer = setTimeout(load, POLL_MS);
