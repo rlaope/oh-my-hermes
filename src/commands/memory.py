@@ -391,6 +391,35 @@ def cmd_memory_rollup(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_memory_list(args: argparse.Namespace) -> int:
+    """Read-only store listing; never routes through recall or a writer."""
+    from ..workflows.memory_list import (
+        MEMORY_LIST_MAX_LIMIT,
+        MEMORY_LIST_SOURCES,
+        build_memory_list,
+    )
+
+    include = tuple(part.strip() for part in str(args.include).split(",") if part.strip())
+    if not include or any(part not in MEMORY_LIST_SOURCES for part in include):
+        raise OmhError("--include takes a comma list of: " + ", ".join(MEMORY_LIST_SOURCES))
+    if not 1 <= args.limit <= MEMORY_LIST_MAX_LIMIT:
+        raise OmhError(f"--limit must be between 1 and {MEMORY_LIST_MAX_LIMIT}")
+    try:
+        payload = build_memory_list(_paths(args), include=include, query=args.query, limit=args.limit)
+    except (OSError, ValueError) as exc:
+        raise OmhError(str(exc)) from exc
+    if args.json:
+        _print_json(payload)
+        return 0
+    for item in payload["items"]:
+        identifier = item.get("record_id") or item.get("candidate_id") or ""
+        summary = " ".join(str(item["summary"]).split())[:80]
+        print(f"{identifier}\t{item['state']}\t{item['record_type']}\t{summary}")
+    if payload["truncated"]:
+        print("(truncated; raise --limit)")
+    return 0
+
+
 def cmd_memory_pin(args: argparse.Namespace) -> int:
     try:
         payload = set_memory_pin(_paths(args), args.record_id, pinned=True)

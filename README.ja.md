@@ -345,5 +345,5 @@ executor が終わったと言うことと結果が確認されたことは別�
 
 ## ライセンス
 
-MIT、[LICENSE](LICENSE) を参照。<br>
+MIT、[LICENSE](LICENSE) を参照。 Kami のマスコットと oh-my-hermes・omher のロゴはプロジェクトのブランド資産であり、MIT ライセンスの対象外です。[Trademarks](apps/omher/THIRD_PARTY_NOTICES.md#trademarks) を参照してください。<br>
 [コントリビューター](https://github.com/rlaope/oh-my-hermes/graphs/contributors)とともに、[Team Art & Engineering](https://rlaope.github.io/artengine-lab/) のオープンプロジェクトとして開発しています。

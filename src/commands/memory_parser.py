@@ -221,6 +221,13 @@ def add_memory_commands(sub: argparse._SubParsersAction[argparse.ArgumentParser]
     rollup.add_argument("--apply", action="store_true", help="Stage the episode candidate through the normal capture/review pipeline (default is report-only).")
     rollup.set_defaults(func=memory.cmd_memory_rollup)
 
+    list_command = memory_sub.add_parser("list", help="Read-only list of reviewed records, pending candidates, and archived records with pin marks.")
+    list_command.add_argument("--json", action="store_true", help="Print the omh_memory_list/v1 JSON instead of a text table.")
+    list_command.add_argument("--include", default="records,candidates,archive", help="Comma list of records, candidates, archive (default all three).")
+    list_command.add_argument("--query", default="", help="Case-insensitive substring over summary, subject, and tags (NFKC-normalised).")
+    list_command.add_argument("--limit", type=int, default=500, help="Most items to return, newest updated first (default 500, max 2000).")
+    list_command.set_defaults(func=memory.cmd_memory_list)
+
     pin = memory_sub.add_parser("pin", help="Mark one reviewed record as a recall anchor: first in packs, exempt from no-overlap cuts, never from eligibility.")
     pin.add_argument("record_id")
     pin.set_defaults(func=memory.cmd_memory_pin)

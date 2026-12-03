@@ -20,6 +20,14 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+/* Hermes' own reason under a generic title (another language than English): one quiet line */
+.card-reason {
+  margin-top: -4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
 /* A risky command gets a red rail and one warning line; the buttons stay exactly as they are. */
 .card.risky {
   box-shadow: inset 3px 0 0 var(--danger);

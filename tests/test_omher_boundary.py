@@ -2207,6 +2207,17 @@ class BridgeSubmitsOnlyToTheMainChat(unittest.TestCase):
         self.assertIn("raise BridgeError('not_found'", target)
         self.assertIn('"chat.steer"', self.source.split("PEER_FORWARD = frozenset({", 1)[1].split("})", 1)[0])
 
+    def test_leftover_steer_reads_only_the_attached_chats_own_receipt(self) -> None:
+        fns = {f.name: ast.unparse(f) for f in ast.walk(self.tree) if isinstance(f, ast.AsyncFunctionDef)}
+        body = fns["_leftover_steer"]
+        self.assertIn("sid = chat.runtime_id if chat else conn.main_id", body)
+        self.assertIn("aid = payload.get('admission_id')", body)
+        self.assertIn("'prompt.receipt', session_id=sid, admission_id=aid, include_result=True", body)
+        self.assertNotIn("_submit(", body)
+        self.assertNotIn("prompt.submit", body)
+        event = fns["_main_event"]
+        self.assertLess(event.index("await self._leftover_steer"), event.index("raw = p.get('text')"))
+
     def test_watch_attach_never_makes_a_bot_chat_and_reads_only_history(self) -> None:
         """Rule 3: a bot an automation delivers to is attached with existing_only only; its answer is tagged from
         that chat's own session.history, a read."""

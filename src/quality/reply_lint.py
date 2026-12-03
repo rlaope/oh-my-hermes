@@ -234,6 +234,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_plugin_host_observation/v1",
     "omh_plugin_host_observation_error/v1",
     "omh_plugin_session_end/v1",
+    "omh_pr_delivery_blocked/v1",
     "omh_pr_delivery_grant/v1",
     "omh_pr_delivery_grant_status/v1",
     "omh_pr_delivery_opened_pr/v1",

@@ -47,7 +47,8 @@ class FakeClient:
     """The slice of ``GatewayClient`` the bridge uses: ``rpc`` and ``events``."""
 
     def __init__(self, name: str, *, bot_chat: bool = True, sessions=None, history=None, caps=None, lacks=(), ready=None,
-                 model_replies=None, resume_bumps=False, legacy=False, slow=(), keeps_created=False, answers=None):
+                 model_replies=None, resume_bumps=False, legacy=False, slow=(), keeps_created=False, answers=None,
+                 source=None):
         self.name = name
         # method -> its answer (a dict, a callable of the params, or an exception to raise), before the defaults below
         self.answers = dict(answers or {})
@@ -68,6 +69,8 @@ class FakeClient:
         self.active: list[dict] = []
         self.history = history or {}
         self.model_info = {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"}
+        if source is not None:  # the session's creating surface, as Hermes' snapshot `info.source` names it
+            self.model_info["source"] = source
         self.revision = 7
 
     def find(self, method: str) -> list[dict]:
@@ -2548,7 +2551,7 @@ class OriginLinks(unittest.TestCase):
         import omher_bridge
         with tempfile.TemporaryDirectory() as d:
             self._db(Path(d), [
-                ("s1", {"platform": "slack", "chat_id": "C9", "chat_name": "product-opengateway", "thread_id": "1794186944.520669",
+                ("s1", {"platform": "slack", "chat_id": "C9", "chat_name": "product-web", "thread_id": "1794186944.520669",
                         "guild_id": "T5"}),
                 ("d1", {"platform": "discord", "chat_id": "456", "guild_id": "123",
                         "chat_name": "Oh-My-Hermes Community / #cron / long thread title"}),
@@ -2557,7 +2560,7 @@ class OriginLinks(unittest.TestCase):
             o = omher_bridge.read_origins(Path(d), ["s1", "d1", "c1", "missing"])
         self.assertEqual(set(o), {"s1", "d1"})
         self.assertEqual(omher_bridge.origin_link("slack", o["s1"]),
-                         ("slack://channel?team=T5&id=C9&thread_ts=1794186944.520669", "#product-opengateway"))
+                         ("slack://channel?team=T5&id=C9&thread_ts=1794186944.520669", "#product-web"))
         self.assertEqual(omher_bridge.origin_link("discord", o["d1"]), ("https://discord.com/channels/123/456", "#cron"))
         self.assertEqual(omher_bridge.origin_link("cron", {}), (None, None))
 
@@ -2956,7 +2959,7 @@ class Commands(BridgeCase):
 class ReplyThere(BridgeCase):
     """"Reply there": omher passes a thread reference to the bot as one context block; it posts nothing."""
 
-    SLACK = {"platform": "slack", "chat_id": "C0C7ABCDE12", "chat_name": "product-opengateway-ai-loop", "chat_type": "group",
+    SLACK = {"platform": "slack", "chat_id": "C0C7ABCDE12", "chat_name": "product-web-loop", "chat_type": "group",
              "thread_id": "1794224935.556179", "guild_id": "T058XXXX"}
     DISCORD = {"platform": "discord", "chat_id": "1100000000000000040", "thread_id": "1100000000000000040",
                "chat_name": "Oh-My-Hermes Community / #cron / OMH 스킬 \"홍보\" 리스트업", "chat_type": "thread",
@@ -2981,7 +2984,7 @@ class ReplyThere(BridgeCase):
 
     def test_reply_target_for_slack_thread_discord_thread_and_channels(self):
         self.assertEqual(ob.reply_target(self.SLACK),
-                         ("slack:C0C7ABCDE12:1794224935.556179", "#product-opengateway-ai-loop"))
+                         ("slack:C0C7ABCDE12:1794224935.556179", "#product-web-loop"))
         self.assertEqual(ob.reply_target(self.DISCORD),
                          ("discord:1100000000000000040:1100000000000000040", "#cron / OMH 스킬 '홍보' 리스트업"))
         self.assertEqual(ob.reply_target({"platform": "discord", "chat_id": "42", "chat_name": "G / #ops"}),
@@ -3114,7 +3117,7 @@ class ReplyThere(BridgeCase):
             self.assertEqual(sub[0]["session_id"], MAIN_RUNTIME)
             text = sub[0]["text"]
             self.assertEqual(text, "결과 요약해서 남겨줘\n\n" + ob.reply_block("slack:C0C7ABCDE12:1794224935.556179",
-                                                                         "#product-opengateway-ai-loop"))
+                                                                         "#product-web-loop"))
             self.assertEqual(text.count("[omher] Reply target:"), 1)
             # the referenced thread is never resumed, created or written
             for m, p in c.calls:

@@ -199,10 +199,28 @@ it("a follow-up queued behind a running turn, with nothing lost, says it runs af
   expect(rows[0].waiting).toBe(true);
   expect(rows[0].readAt).toBeUndefined(); // the local Read never moves onto Hermes' queue row
   const html = shown(rows[0], !!f.store.getState().chats.kami.lost?.length);
-  expect(html).toContain("Waiting · runs after the current turn");
+  // no waiting line under it (owner: no waiting lines): one grey clock, the reason in its tooltip and label
+  expect(html).not.toContain('data-testid="bubble-waiting"');
+  expect(html).toMatch(/data-testid="bubble-clock"[^>]*aria-label="Waiting · runs after the current turn"/);
   expect(html).not.toContain("lost turn");
   expect(html).not.toContain("Read");
-  expect(shown(rows[0], true)).toContain("Waiting · runs after the lost turn is discarded");
+  // behind a lost turn the person has to press Discard: that line stays, and no clock says the same twice
+  const paused = shown(rows[0], true);
+  expect(paused).toMatch(/data-testid="bubble-waiting"[^>]*>Waiting · runs after the lost turn is discarded</);
+  expect(paused).not.toContain("bubble-clock");
+});
+
+it("a held message shows one clock, never a waiting line; the re-read reason is its tooltip", () => {
+  const held: MessageItem = { kind: "user", id: "h1", ts: 1, text: "with a file", held: true };
+  const plain = renderToStaticMarkup(createElement(Bubble, { item: held }));
+  expect(plain).toContain('data-testid="bubble-clock"');
+  expect(plain).not.toContain("msg-wait");
+  const reread = renderToStaticMarkup(createElement(Bubble, { item: held, heldWhy: "Waiting · reading the chat again after the connection came back" }));
+  expect(reread).toMatch(/data-testid="bubble-clock"[^>]*title="Waiting · reading the chat again after the connection came back"/);
+  expect(reread).not.toContain("bubble-held-why");
+  // steering in, failed, dropped or unanswered: no clock
+  for (const extra of [{ autoSteer: true }, { error: "x" }, { wait: "dropped" as const }, { steerUnknown: true }])
+    expect(renderToStaticMarkup(createElement(Bubble, { item: { ...held, ...extra } }))).not.toContain("bubble-clock");
 });
 
 it("a row still in Hermes' queue does not decide which local rows the transcript holds", async () => {

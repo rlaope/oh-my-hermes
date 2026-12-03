@@ -4,6 +4,29 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Brand assets and internal names are marked: the Kami mascot and the oh-my-hermes and omher logos are outside the MIT grant, and omher fixtures use neutral names.** `apps/omher/THIRD_PARTY_NOTICES.md` gains a Trademarks section for the vendor marks and the project's brand assets, every README links it from its License line, `package.json` and `Cargo.toml` declare `MIT`, the stray `apps/omher/1/` screenshots are removed, and test fixtures no longer carry internal channel, bot and host names.
+- **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
+  sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,
+  not a committed artifact) showed four places where a run lost wall time with no child working. A parked node went
+  out again only when a later turn happened to call `ready` after its `wake_at` (half of 35 resumed parks more than 18
+  minutes late): settling a node parked now says how to arm the wait with a Hermes background process that notifies,
+  and `omh_dag action=ready run=<run> node=<id> handle=<handle>` hands the node out when that notice comes, before
+  the deadline. A notice that comes late (the node already went out, or is parked on another wait by now) wakes
+  nothing and the call goes on as a plain `ready`. Children slept or polled through waits they could not shorten (a
+  CI run, a long background job), because nothing told them a wait can be handed back: every task now says to write
+  a `PARKED:` line into the handoff and stop when a wait would run past about ten minutes (handing a background
+  process of its own to the parent first, since Hermes ends a child's processes with the child), and the attempt
+  that resumes is pointed at that handoff. A one-shot session's tasks do not say it: no later turn would resume
+  the park. Since every park now leaves a handoff, `accepted` is refused as
+  `handoff_parked` while the file still has that line (a file on this host; one inside a Docker or SSH terminal is
+  not read for it). Hermes answers a `delegate_task` call once, when its slowest task ends, so the nodes of one
+  category now go in calls of their own wherever they release different work, as far as the session's free slots
+  allow (a slot taken this way is one another run of the same session does not find free); with
+  `delegation.independent_completions` on, or in a one-shot session, the calls are as before. And every node of a
+  run with criteria reads them in its task (an exported coding unit too), not the verify node alone: half of the
+  verify nodes had failed their first attempt. OMH still starts no timer and no process. On a messenger, a layer
+  whose nodes release different work is now more than one post.
+  (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/skills/dag_ulw_skill.py`)
 - **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
   Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
   of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it
@@ -47,6 +70,16 @@ All notable changes will be documented here.
   control. (#3341) (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/model/ModelPicker.slot.tsx`,
   `apps/omher/bridge/omher_bridge.py`)
 
+- **A PR delivery refusal is recorded, and `show --json` lists the recent opened PRs and refusals.** When the PR
+  delivery gate refuses a forge command in a session nobody can answer, the tool hook now writes one row to
+  `blocked-<digest>.jsonl` beside the opened-PR record: time, session, tool, the refused text with secret-named
+  assignments (`GH_TOKEN=...`) and GitHub tokens (`ghp_`, `github_pat_`) masked and cut to 200 characters, and the
+  refusal message cut to 300. The file keeps its newest 500 rows. A write that fails is counted by type and the
+  refusal stands unchanged; a model's file-tool write into the file is still refused by `evidence_store_guard`.
+  `omh capability-policy pr-delivery show --json` gains `recent_opened` and `recent_blocked` (newest first, at most
+  20 each), and the text output one count line each. (`src/plugin_bundle/omh/pr_delivery.py`,
+  `src/plugin_bundle/omh/hooks/tool_hooks.py`, `src/commands/pr_delivery.py`)
+
 - **dag-ulw: a node can say what its child must not do and when it stops, and settle no longer accepts a child
   that only ran out of budget.** A node takes `forbidden` and `stop` (up to 8 one-line entries each); the child gets
   them right after its prompt, and an exported Codex/Claude Code unit gets them in its goal section. A node with
@@ -59,10 +92,29 @@ All notable changes will be documented here.
   status as before. Metadata only: no child summary is kept. (#3309)
   (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/plugin_bundle/omh/delegation_ledger.py`)
 
+- **`omh memory list --json` shows the whole memory store in one read-only call.** It lists reviewed records, pending
+  candidates and archived records with pin marks as `omh_memory_list/v1`, newest updated first, filtered by `--include`,
+  `--query` (NFKC, case-insensitive over summary, subject and tags) and `--limit` (default 500, max 2000). It reads the
+  store files and `pins.json` only: no recall path, no `usage.json` or `served.json` write. A file that will not parse is
+  counted in `skipped` and its content is never printed.
+  (`src/workflows/memory_list.py`, `src/commands/memory.py`, `src/commands/memory_parser.py`)
+
 - **GPT-5.6 Sol costs out at its list price again.** OpenAI's model page, re-read 2026-12-02, lists $5 / $30 per
   million tokens (cached input $0.50); the $4 / $20 promotional card OMH carried ran through 2026-11-21 and is gone.
   Estimates for runs on `gpt-5.6-sol` with no recorded cost rise by 25% on input and 50% on output. The id is in no
   shipped chain; a chain you set yourself can still name it.
+
+- **omher: a bot that needed this computer's screen offers to turn computer use on, right in the chat.** When the
+  bot's latest answer names `computer_use` or says it would have to work the screen (a short phrase list in en, ko,
+  ja and zh; fenced code ignored) and its switch reads off, one quiet line shows under that answer in the main chat
+  or a thread: "Kami can't use this Mac's screen yet · Turn on" ("this PC" on Windows). Turn on is the existing
+  `computer.toggle` with only the bot and `on: true`; a missing macOS grant then offers "Allow access…" and a
+  missing driver "Set up…", both opening Settings › Computer. Nothing is sent to the bot, and the line never shows
+  for pinned toolsets, an offline, unread or unknown switch, a bot on another computer, or server mode; an x hides
+  it per bot until the next start. Settings › Computer reads the driver's `unknown` (no CuaDriver daemon) as
+  "Checking…" instead of "Not known", names the rows in English plus the localized macOS name, and says under them
+  that macOS dialogs will name CuaDriver and that Tahoe may add a "direct capture" prompt.
+  (`apps/omher/src/chat/computer/`, `apps/omher/src/settings/computer/`)
 
 - **omher: a slow chat or thread read no longer fails while the bridge is still answering it.** The bridge now
   owns a read's lifetime: overlapping `chat.open`/`thread.open` for one chat join the read in flight (one
@@ -154,6 +206,50 @@ All notable changes will be documented here.
   the gaps between columns now take the selection highlight with the title, instead of keeping their muted or
   running-blue colours on the selected row; unselected rows are unchanged. Reported and first fixed by @DanRioDev
   in #3347. (`src/tui/session_picker.py`)
+- **omher: chat polish: the jump pill no longer covers log lines, a waiting message shows a clock, one live sign.**
+  The "Jump to bottom · N new" pill sits on a band of the page colour, so it never covers a log row or a failed step.
+  A held or queued message shows one small grey clock (reason in its tooltip) instead of a "Waiting · …" line; the
+  line behind a lost turn stays, since it asks for Discard. Once the live activity line has something to say, the
+  typing dots go and the line keeps the bot's ringed face in the same spot. In other languages an approval card shows
+  Hermes' reason under the generic title. A reply quote leaves out messages more than 30 minutes before the latest one.
+  A file the bot sent that failed to load has Retry, a sound file the person sent plays in their bubble, and a failed
+  plugin catalog read shows an error with Retry instead of an empty catalog. (`apps/omher/src/chat/parts/Bubble.tsx`,
+  `apps/omher/src/chat/parts/TimelineJump.tsx`, `apps/omher/src/chat/parts/Typing.tsx`,
+  `apps/omher/src/chat/cards/Cards.slot.tsx`, `apps/omher/src/chat/parts/answers.ts`,
+  `apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/pages/Plugins.tsx`)
+
+- **omher: messages sent during the last answer no longer disappear as unread steers.** A classic CLI session
+  returns a steer it could not consume in its completed admission receipt, rather than running a follow-up itself.
+  The bridge now reads that attached chat's receipt before publishing the answer and turn end, and the main chat,
+  threads and folder chats restore only the confirmed unread suffix to their normal held FIFO. A receipt that cannot
+  be checked or matched, a failed turn or a lost connection leaves an explicit uncertain delivery with Send again,
+  never an automatic duplicate; failed plain-text sends have the same retry. Held, failed, uncertain and unsettled
+  steer text survives reload in that chat's draft. Default immediate steering and the quiet held fallback remain;
+  no waiting mode, arrow controls or composer explanation is added. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/state/store.ts`, `e2e/leftover-steer.spec.ts`, `docs/OMHER-BOUNDARY.md` rule 3)
+
+- **A long message no longer stalls the gateway for up to a second while OMH picks its route hint.** The
+  `pre_llm_call` hook holds the GIL, so a slow hint stops every chat on the gateway. Two readers redid per-message
+  work once per rule or cue: `_rule_suppressed_by_context` re-ran its message-level checks (office material, long
+  document, media extraction) for each of about 130 rules, and `domain_signals` folded and split the whole message
+  again for each of about 190 cues. Both are now read once per message and shared; no phrase or decision changed.
+  Measured on 2,070 messages (the routing corpus, one profile's real user messages, five long synthetic ones), base
+  `a5ee635a7` against this change, two alternating runs: every route-hint payload, per-rule suppression and domain
+  signal identical; p90 17.1 to 11.0 ms, p99 81.7 to 29.3 ms; the real relayed messages over 15,000 characters went
+  from 1,025 / 951 / 665 / 640 / 632 ms to 678 / 564 / 190 / 174 / 167 ms. Still slow and not changed here: an
+  unfenced 40,000-character log takes about 2.8 s in `dag_ulw_cues._trails_off`, which re-reads the message from each
+  clause break. (`src/plugin_bundle/omh/awareness.py`, `src/plugin_bundle/omh/domain_signals.py`,
+  `tests/test_route_hint_long_message.py`)
+
+- **omher: hiding many terminals at once no longer freezes the window for half a second when they park.** A
+  terminal off the page and quiet for a while is parked (its scrollback serialized, its xterm disposed). The sweep
+  parked every due terminal in one task, about 18 ms each for 2 MiB of scrollback, and WebKit (the macOS app's
+  WKWebView) paints only between tasks. Each park now runs in its own task, and each terminal is asked again right
+  before its turn whether it is still due (it may be back on the page, printing, or closed); a timer tick during a
+  sweep waits for it. Measured with Playwright WebKit on the mock host (not the Tauri window), 20 terminals with 2 MiB
+  each, 19 parked, base `a5ee635a7` against this change, two alternating rounds of three runs: the longest frame gap
+  while parking 482 / 502 ms to 76 / 77 ms; parking all 19 takes 1,529 / 1,539 ms to 1,589 / 1,599 ms (about 4%
+  longer); memory after parking unchanged (10.6 MB buffers, 11 MB snapshots). (`apps/omher/src/sessions/term/engine.ts`)
 
 - **omher: a background completion the bot had already reported folds into one quiet line.** Hermes still opens a turn
   for a `notify_on_complete` process after the bot read its exit with `process_manage` (a plain poll is read-only, and

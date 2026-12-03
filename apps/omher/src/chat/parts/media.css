@@ -162,6 +162,25 @@
 .media-err span {
   color: var(--quiet);
 }
+/* read the file again: a quiet text button after the name */
+.media-retry {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: var(--raise2);
+  color: var(--body);
+  font: inherit;
+  font-size: 11.5px;
+  cursor: pointer;
+}
+.media-retry:hover {
+  color: var(--ink);
+}
+.media-retry:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
 
 .media-lightbox {
   position: fixed;

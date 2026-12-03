@@ -1,6 +1,7 @@
 // An answered question in the chat timeline folds to one line per question: "question → answer".
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
+import { setLang } from "../../i18n";
 import Cards, { foldedRows } from "./Cards.slot";
 import type { ApprovalItem, ClarifyItem } from "../../state/store";
 
@@ -49,5 +50,29 @@ describe("answered clarify card", () => {
     const ap: ApprovalItem = { kind: "approval", id: "a1", ts: 1, request_id: "a1", title: "Run shell command", command: "rm -rf build/", choices: ["once", "deny"], resolved: "once" };
     const html = renderToStaticMarkup(<Cards bot="kami" item={ap} />);
     expect(text(html)).toBe("✓Allowed once · rm -rf build/");
+  });
+});
+
+describe("open approval card: Hermes' reason under a generic title", () => {
+  const open: ApprovalItem = { kind: "approval", id: "a2", ts: 1, request_id: "a2", title: "Run shell command", command: "ls", choices: ["once", "deny"] };
+  afterEach(() => setLang("en"));
+
+  it("in Korean the title is generic and Hermes' reason shows as its own quiet line", () => {
+    setLang("ko");
+    const html = renderToStaticMarkup(<Cards bot="kami" item={open} />);
+    expect(html).toContain("승인이 필요해요");
+    expect(html).toMatch(/data-testid="card-reason"[^>]*>Run shell command</);
+  });
+
+  it("in English the title is Hermes' own words: no second line", () => {
+    const html = renderToStaticMarkup(<Cards bot="kami" item={open} />);
+    expect(html).toContain(">Run shell command<");
+    expect(html).not.toContain("card-reason");
+  });
+
+  it("a title omher knows reads translated and needs no reason line", () => {
+    setLang("ko");
+    const html = renderToStaticMarkup(<Cards bot="kami" item={{ ...open, title: "Allow this command?" }} />);
+    expect(html).not.toContain("card-reason");
   });
 });
