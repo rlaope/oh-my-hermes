@@ -146,8 +146,13 @@ def pull_request_links(texts: list[str]) -> list[dict[str, str]]:
 
 
 def _read_capped(path: Path, cap: int) -> bytes | None:
-    """At most ``cap + 1`` bytes of a regular file, never through a link; None when it is not there or not one."""
+    """At most ``cap + 1`` bytes of a regular file, never through a link; None when it is not there or not one.
+
+    The open does not wait: a child writes its own handoff folder, and a named pipe put where a handoff goes would
+    hold a plain open, and the request's worker thread with it, until something wrote to it.
+    """
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    flags |= getattr(os, "O_NONBLOCK", 0)
     if not hasattr(os, "O_NOFOLLOW") and _is_plain(path, stat.S_IFREG) is not True:
         return None  # Windows: refused by `lstat` just before the open, a check-then-use window under the OMH home
     try:
