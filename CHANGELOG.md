@@ -13,8 +13,10 @@ All notable changes will be documented here.
   the deadline. A notice that comes late (the node already went out, or is parked on another wait by now) wakes
   nothing and the call goes on as a plain `ready`. Children slept or polled through waits they could not shorten (a
   CI run, a long background job), because nothing told them a wait can be handed back: every task now says to write
-  a `PARKED:` line into the handoff and stop when a wait would run past about ten minutes, and the attempt that
-  resumes is pointed at that handoff. Since every park now leaves a handoff, `accepted` is refused as
+  a `PARKED:` line into the handoff and stop when a wait would run past about ten minutes (handing a background
+  process of its own to the parent first, since Hermes ends a child's processes with the child), and the attempt
+  that resumes is pointed at that handoff. A one-shot session's tasks do not say it: no later turn would resume
+  the park. Since every park now leaves a handoff, `accepted` is refused as
   `handoff_parked` while the file still has that line (a file on this host; one inside a Docker or SSH terminal is
   not read for it). Hermes answers a `delegate_task` call once, when its slowest task ends, so the nodes of one
   category now go in calls of their own wherever they release different work, as far as the session's free slots

@@ -120,7 +120,7 @@ MAIN_VERIFY_CONTEXT = (
 # fbc73882476a927a6ebc4f8e69ac91c556a107cc38ee9a14c3b6ce19667b4dc6.
 # Re-pinned after every task gained the long-wait line after its handoff line (`dag_run.LONG_WAIT_LINE`); removing
 # that line alone reproduces the previous pin ec98f8088e15274c93d7cbc7df10d1324557132826db584bd55811739daf3dad.
-MAIN_API_CONTEXT_SHA = "9c2ee1726685d41b8fa101e0388adbc9944e4ef1dbe98ea5203db0ce037ae435"
+MAIN_API_CONTEXT_SHA = "ff6a43e46bcb31de3367760b9c00f709c16477d88e40281d9c6d59ef6d0b8d03"
 # The two tool-result pins hold the reply as the model reads it: non-ASCII kept as written (#2884), so the `·` of the
 # status line is one character, not `\u00b7`; the ASCII re-encoding of these bytes gives the pins main captured.
 MAIN_RESULT_RUNNING_SHA = "c53744ae5ca1a204693922fbc67dc5eb8b44cc9eb6ae714ac10955ba4fd03d50"

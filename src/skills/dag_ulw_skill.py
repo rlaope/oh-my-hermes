@@ -319,16 +319,17 @@ def run_loop_reference() -> str:
    back and unsettled, or a failure with a repair cycle left), with the one call to make.
 
 A wait a child cannot finish soon is handed back, not slept through. Nothing wakes a child, so every task
-tells it: when a wait would run past about ten minutes (a CI run, a remote job, a long background process),
+(outside a one-shot session, which has no later turn) tells it: when a wait would run past about ten minutes (a CI run, a remote job, a long background process),
 write a `PARKED:` line into the handoff (what is still running and the command that checks it, and under it
-what is left to do once it finishes) and stop, leaving that job running. That is not a failure: settle the node with
+what is left to do once it finishes) and stop, leaving that job running (its own background process it hands
+to you first, since Hermes ends a child's processes with the child). That is not a failure: settle the node with
 `outcome=parked`, its `handle` (that wait, at most 120 characters), and `wake_at` (UTC ISO-8601 or epoch, future,
 within 24 hours: the latest the node should go out again). The node stays live as `parked`, spends no repair
 cycle, and cannot be repaired.
 OMH starts no timer or poll, and a session resumes only on a person's message or a completion notice, so the
 `say` of that settle tells you to arm the wait: `terminal` with background=true, notify=true on a command that
 exits when the work ends (`gh pr checks <number> --watch`, `gh run watch <id>`, or `sleep <seconds>` to the
-deadline). When its notice opens a turn, whatever its exit code, call
+deadline; a process the child handed to you notifies by itself). When its notice opens a turn, whatever its exit code, call
 `omh_dag action=ready run=<run> node=<id> handle=<handle>` as the `say` wrote it: the node goes out at once,
 before `wake_at`. Plain `ready` offers it only from `wake_at` on. Either way the same node gets a fresh attempt
 naming the handle and its earlier handoff, not replacement work, and its child judges what the wait came to. A

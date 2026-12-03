@@ -1454,10 +1454,11 @@ def _parked_say(node_id: str, record: Mapping[str, Any], now: float, *, armable:
         return say
     return (f"{say} Nothing wakes this session by itself, and OMH starts no timer: arm the wait now with terminal "
             "(background=true, notify=true) on a command that exits when that work ends (a CI run: `gh pr checks "
-            f"<number> --watch` or `gh run watch <id>`; anything else: `sleep {max(1, int(deadline - now))}`). When "
-            f"its notice opens a turn, whatever its exit code, call omh_dag action=ready run={record['run']} "
-            f"node={node_id} handle={json.dumps(str(attempt['handle']), ensure_ascii=False)}: the node goes out at "
-            "once, before wake_at, and its child reads what the wait came to. Do not poll in the foreground.")
+            f"<number> --watch` or `gh run watch <id>`; anything else: `sleep {max(1, int(deadline - now))}`; a "
+            "process the child handed to you notifies by itself). When its notice opens a turn, whatever its exit "
+            f"code, call omh_dag action=ready run={record['run']} node={node_id} "
+            f"handle={json.dumps(str(attempt['handle']), ensure_ascii=False)}: the node goes out at once, before "
+            "wake_at, and its child reads what the wait came to. Do not poll in the foreground.")
 
 
 def _isolation_holds(record: Mapping[str, Any], offered: list[str], coding: list[str], hermes_home: Path) -> bool:

@@ -73,7 +73,7 @@ Waits, and what a call makes a node wait for
 --------------------------------------------
 Nothing here starts a timer, and nothing wakes a delegated child, so two waits used to cost a run wall time with
 no child working. A node whose child handed a long wait back (`LONG_WAIT_LINE`: every task says to, while the node
-has a park left) is settled ``parked`` with a ``handle`` and a ``wake_at``; `ready` offers it again from that
+has a park left and the session outlives its turn) is settled ``parked`` with a ``handle`` and a ``wake_at``; `ready` offers it again from that
 deadline on, and at once when the parent names it and its handle (`wake`), which is the turn the watcher the
 parent armed opens (`dag_tool._parked_say`). A handoff that still has its ``PARKED:`` line is not accepted
 (`HANDOFF_PARKED`, on this host). And Hermes answers a `delegate_task` call once, when its slowest task ends, so
@@ -241,14 +241,20 @@ REVIEW_FOCUS_PREFIX: Final = "Review focus (what the parent will check when it r
 SHARED_MACHINE_LINE: Final = ("Other agents share this machine: run only the builds and tests you need at once, and before "
                               "you stop, stop the background jobs you started and remove the temporary files you "
                               "created.")
-# What a node with a park left is told about a long wait, after its handoff line (`task_for`).
+# What a node with a park left is told about a long wait, after its handoff line (`task_for`), in a session that
+# outlives its turn. Hermes ends a subagent's own background processes when the subagent finishes and delivers no
+# notice of them to the parent; `process_manage(action="handoff")` moves one to the parent, which then gets its
+# completion notice (read from Hermes a6d60eda2aa, 2026-12-01; the action is absent before 2026-11-11, hence the
+# fallback the line names).
 LONG_WAIT_LINE: Final = (
     f"A wait of more than about {LONG_WAIT_MINUTES} minutes on work that runs without you (a CI run, a remote job, a "
     "long background process) is not yours to sit through: nothing wakes a child, so sleeping or polling only holds "
     f"this node open. Do what does not depend on it, then write a line starting `{PARKED_PREFIX}` into the handoff "
     "naming what is still running and the command that checks it, write under it what is left to do once it "
-    "finishes, and stop, leaving that one job running whatever else you are told to stop. The parent waits for it, "
-    "and this node goes out again to finish from that line.")
+    "finishes, and stop. Leave that one job running whatever else you are told to stop: a background process you "
+    "started yourself ends with you unless you first hand it to the parent (`process_manage` action=handoff), and "
+    f"where that is refused the `{PARKED_PREFIX}` line says how to start it again. The parent waits for it, and this "
+    "node goes out again to finish from that line.")
 # What a node that has parked `MAX_PARKS` times is told instead: another park would be refused.
 NO_PARK_LEFT_LINE: Final = (
     f"This node has handed a wait back {MAX_PARKS} times and cannot again: finish it in this attempt, or say plainly "
@@ -2234,9 +2240,13 @@ def _stopped_line(record: Mapping[str, Any], node: Mapping[str, Any], stopped: M
 
 
 def task_for(
-    record: Mapping[str, Any], node: Mapping[str, Any], omh_home: Path, derived: Mapping[str, Mapping[str, Any]]
+    record: Mapping[str, Any], node: Mapping[str, Any], omh_home: Path, derived: Mapping[str, Mapping[str, Any]],
+    *, hand_back: bool = True,
 ) -> dict[str, str]:
     """One `delegate_task` task: the marked goal, and the node's prompt with where to write and read handoffs.
+
+    ``hand_back``: whether the node is told to hand a long wait back (`LONG_WAIT_LINE`). Not in a one-shot session:
+    it ends with its turn, so a park there has no later turn to resume in and the child waits as it did before.
 
     The run-wide block (the run goal and the scope rule, the same bytes for every node) comes first and the node's own
     block after it, so sibling tasks of one run start with the same bytes and a provider prompt cache can serve that
@@ -2322,7 +2332,8 @@ def task_for(
         f"Handoff: before you stop, write your report to {node_handoff(record, omh_home, str(node['id']))}: "
         "what you did, the files you changed, what VERIFY showed, and anything still open. The parent reads that "
         "file and your final message.",
-        LONG_WAIT_LINE if parks_left(node) else NO_PARK_LEFT_LINE,
+        *([] if parks_left(node) and not hand_back else
+          [LONG_WAIT_LINE if parks_left(node) else NO_PARK_LEFT_LINE]),
     ])
     if node["depends_on"]:
         reads = ", ".join(read_handoff_path(record, omh_home, parent) for parent in reads_for(record, derived, node))
@@ -2577,7 +2588,8 @@ def calls_for(
                                    omh_home=omh_home)
                 if "backend" in route:
                     attempt.update(backend=route["backend"], option=option)
-            tasks = [task_for(record, nodes[node_id], omh_home, derived) for node_id in chunk]
+            tasks = [task_for(record, nodes[node_id], omh_home, derived, hand_back=task_budget is None)
+                     for node_id in chunk]
             if option:
                 tasks = [{**task, "option": option} for task in tasks]
             call = {"category": category, "route": dict(route), "nodes": chunk, "tasks": tasks}
@@ -2611,15 +2623,15 @@ def wake(record: dict[str, Any], derived: Mapping[str, Mapping[str, Any]], node_
     wait's watcher. Neither is refused, since the same call still hands out whatever else is ready: a node that is
     not parked is left as it is, and so is a park whose ``handle`` is not the one the call names. A park already
     past its deadline is due as it is.
+
+    A run the person paused takes the wake too: the wait ended whoever holds the run, nothing is handed out while
+    it is held (`offerable`), and the node is due at the resume instead of at a deadline no notice comes for again.
     """
     nodes = {str(node["id"]): node for node in record["nodes"]}
     if node_id not in nodes:
         raise DagRefusal("unknown_node", f"Node {node_id} is not in run {record['run']}.")
     if record.get("cancelled_at") is not None:
         raise DagRefusal("run_cancelled", "The run was cancelled; nothing in it is handed out now.")
-    if record.get("paused_at") is not None:
-        raise DagRefusal(
-            "run_paused", f"The person paused this run, so nothing is handed out: they resume it with {RESUME_HOW}.")
     if derived[node_id]["state"] != "parked":
         return False, (f"Node {node_id} is {derived[node_id]['state']}, not parked, so it had no wait left to end: "
                        "ready went on as it does without a node.")
@@ -2640,10 +2652,16 @@ def hands_a_wait_back(head: bytes) -> bool:
     """Whether a handoff's head has a line starting with `PARKED_PREFIX`: its child left the work waiting.
 
     List, quote, emphasis and heading marks before it do not hide it (``- PARKED:``, ``**PARKED:**``); a sentence
-    that only mentions the word is no hand-back.
+    that only mentions the word is no hand-back, and neither is a line inside a fenced code block (a node that
+    documents this protocol quotes one).
     """
-    return any(line.lstrip(" \t-*>#`_").startswith(PARKED_PREFIX)
-               for line in head.decode("utf-8", errors="replace").split("\n"))
+    fenced = False
+    for line in head.decode("utf-8", errors="replace").split("\n"):
+        if line.lstrip(" \t>").startswith(("```", "~~~")):
+            fenced = not fenced
+        elif not fenced and line.lstrip(" \t-*>#`_").startswith(PARKED_PREFIX):
+            return True
+    return False
 
 
 def _park_deadline(value: object, now: float) -> float:

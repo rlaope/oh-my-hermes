@@ -124,6 +124,22 @@ class CallsApartTests(unittest.TestCase):
                                          omh_home=home.omh, now=now, task_budget=4, separate=True)
         self.assertEqual([row["nodes"] for row in calls], [["a", "b"]])
 
+    def test_a_one_shot_session_does_not_tell_a_child_to_hand_a_wait_back(self) -> None:
+        """Mutation: build its tasks as any session's: the child parks a wait no later turn resumes, where before
+        it waited inside the session and finished."""
+        with homes() as home:
+            record = dag_run.new_record(PARENT, "feat", "Feature", "", UNEVEN, time.time())
+            now = time.time()
+            derived = dag_run.derive(record, [], now)
+            shared = {"free_slots": 4, "per_call": 4, "omh_home": home.omh, "now": now}
+            oneshot, _ = dag_run.calls_for(record, derived, task_budget=4, **shared)
+            lasting, _ = dag_run.calls_for(record, derived, **shared)
+        for task in oneshot[0]["tasks"]:
+            self.assertNotIn(dag_run.LONG_WAIT_LINE, task["context"])
+            self.assertNotIn(dag_run.PARKED_PREFIX, task["context"])
+        for task in lasting[0]["tasks"]:
+            self.assertIn(dag_run.LONG_WAIT_LINE, task["context"])
+
     def test_the_members_of_one_repair_group_share_a_call(self) -> None:
         """A root moves again only once its whole group is accepted, so no member finishing first lets work start."""
         with homes() as home:
@@ -290,23 +306,41 @@ class WakeTests(unittest.TestCase):
                 # No handle at all still wakes the node: the handle only keeps another wait's notice out.
                 self.assertEqual(_nodes(woken), [["a"]], woken)
 
-    def test_a_paused_or_cancelled_run_wakes_nothing(self) -> None:
+    def _parked_record(self, now: float) -> dict:
+        record = dag_run.new_record(PARENT, "feat", "Feature", "", [node("a")], now)
+        record["nodes"][0]["attempts"] = [{
+            "n": 1, "handed_out_at": now, "settled_at": now, "outcome": "parked", "handle": "ci:1",
+            "wake_at": now + 600, "reason": "", "provider_error": False, "fallback": False}]
+        return record
+
+    def test_a_cancelled_run_wakes_nothing(self) -> None:
         with homes():
             now = time.time()
-            for mark, reason in (("paused_at", "run_paused"), ("cancelled_at", "run_cancelled")):
-                with self.subTest(mark=mark):
-                    record = dag_run.new_record(PARENT, "feat", "Feature", "", [node("a")], now)
-                    record["nodes"][0]["attempts"] = [{
-                        "n": 1, "handed_out_at": now, "settled_at": now, "outcome": "parked", "handle": "ci:1",
-                        "wake_at": now + 600, "reason": "", "provider_error": False, "fallback": False}]
-                    # Derived before the mark: a cancelled run's parked node reads `cancelled`, and the mark is what
-                    # refuses here.
-                    derived = dag_run.derive(record, [], now)
-                    record[mark] = now
-                    with self.assertRaises(dag_run.DagRefusal) as raised:
-                        dag_run.wake(record, derived, "a", now, "ci:1")
-                    self.assertEqual(raised.exception.reason, reason)
-                    self.assertEqual(record["nodes"][0]["attempts"][0]["wake_at"], now + 600)
+            record = self._parked_record(now)
+            # Derived before the mark: a cancelled run's parked node reads `cancelled`, and the mark is what refuses.
+            derived = dag_run.derive(record, [], now)
+            record["cancelled_at"] = now
+            with self.assertRaises(dag_run.DagRefusal) as raised:
+                dag_run.wake(record, derived, "a", now, "ci:1")
+            self.assertEqual(raised.exception.reason, "run_cancelled")
+            self.assertEqual(record["nodes"][0]["attempts"][0]["wake_at"], now + 600)
+
+    def test_a_wait_that_ends_while_the_person_holds_the_run_is_kept_for_the_resume(self) -> None:
+        """Mutation: refuse the wake on a paused run: the notice comes once, so after the resume the node waits out
+        its whole deadline with nothing left to say the wait is over."""
+        with homes():
+            now = time.time()
+            record = self._parked_record(now)
+            record["paused_at"] = now
+            derived = dag_run.derive(record, [], now)
+            self.assertEqual(dag_run.wake(record, derived, "a", now + 60, "ci:1"), (True, ""))
+            attempt = record["nodes"][0]["attempts"][0]
+            self.assertEqual((attempt["wake_at"], attempt["wake_asked"]), (now + 60, now + 600))
+            # Held: nothing goes out while the person holds the run.
+            self.assertFalse(dag_run.offerable(record, dag_run.derive(record, [], now + 60), now + 60))
+            # Resumed: the node is due, not waiting for the deadline it first named.
+            record["paused_at"] = None
+            self.assertEqual(dag_run.offerable(record, dag_run.derive(record, [], now + 61), now + 61), ["a"])
 
 
 class ParkedSayTests(unittest.TestCase):
@@ -323,7 +357,8 @@ class ParkedSayTests(unittest.TestCase):
             "Node a is parked on gh pr checks 41 and is offered again at its wake_at (2027-01-15 08:30 UTC) at the "
             "latest. Nothing wakes this session by itself, and OMH starts no timer: arm the wait now with terminal "
             "(background=true, notify=true) on a command that exits when that work ends (a CI run: `gh pr checks "
-            "<number> --watch` or `gh run watch <id>`; anything else: `sleep 1800`). When its notice opens a turn, "
+            "<number> --watch` or `gh run watch <id>`; anything else: `sleep 1800`; a process the child handed to you notifies "
+            "by itself). When its notice opens a turn, "
             'whatever its exit code, call omh_dag action=ready run=feat node=a handle="gh pr checks 41": the node '
             "goes out at once, before wake_at, and its child reads what the wait came to. Do not poll in the "
             "foreground."))
@@ -422,6 +457,14 @@ class ParkedHandoffTests(unittest.TestCase):
         self.assertFalse(dag_run.hands_a_wait_back(b"The earlier attempt was PARKED: on ci:1, which passed.\n"))
         self.assertFalse(dag_run.hands_a_wait_back(b""))
 
+    def test_a_line_quoted_in_a_fenced_block_is_no_hand_back(self) -> None:
+        """Mutation: read every line alike: a node that documents this protocol can never be accepted."""
+        quoted = b"Documented the hand-back:\n```\nPARKED: ci:run-9 is running\n```\nAll done.\n"
+        self.assertFalse(dag_run.hands_a_wait_back(quoted))
+        self.assertFalse(dag_run.hands_a_wait_back(quoted.replace(b"```", b"~~~")))
+        # The block closes: a real line after it still counts.
+        self.assertTrue(dag_run.hands_a_wait_back(quoted + b"PARKED: ci:run-10 is running\n"))
+
 
 class TaskTextTests(unittest.TestCase):
     def _context(self, record: dict, home, node_id: str) -> str:
@@ -443,7 +486,9 @@ class TaskTextTests(unittest.TestCase):
         self.assertIn(f"{dag_run.LONG_WAIT_MINUTES} minutes", dag_run.LONG_WAIT_LINE)
         # A build node is also told to stop the background jobs it started: the one it hands back is not among them.
         self.assertIn("stop the background jobs you started", contexts["api"])
-        self.assertIn("leaving that one job running whatever else you are told to stop", dag_run.LONG_WAIT_LINE)
+        self.assertIn("Leave that one job running whatever else you are told to stop", dag_run.LONG_WAIT_LINE)
+        # Hermes ends a subagent's own background processes with it: the line names the way one outlives the child.
+        self.assertIn("(`process_manage` action=handoff)", dag_run.LONG_WAIT_LINE)
 
     def test_a_node_with_no_park_left_is_told_to_finish_or_say_it_is_blocked(self) -> None:
         """Mutation: keep the hand-back line after the last park: the child stops on a park the engine refuses."""
