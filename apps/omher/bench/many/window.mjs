@@ -113,7 +113,8 @@ function sample(appPid, before) {
 // ---- one run ----
 async function run(k, bin, marks) {
   const home = mkdtempSync(join(SCRATCH, "omher-window-home-"));
-  writeFileSync(join(home, ".zshrc"), "PS1='$ '\n"); // no zsh first-run menu, a plain prompt
+  // no zsh first-run menu, a plain prompt, and no history file (shells closing would write it while it is removed)
+  writeFileSync(join(home, ".zshrc"), "PS1='$ '\nunset HISTFILE\n");
   writeFileSync(join(home, ".zshenv"), "");
   marks.length = 0;
   const env = { ...process.env, HOME: home, SHELL: "/bin/zsh", ZDOTDIR: home, OMHER_HERMES_PYTHON: join(here, "window-bridge.mjs") };
@@ -137,7 +138,7 @@ async function run(k, bin, marks) {
     child.kill("SIGTERM");
     await new Promise((r) => setTimeout(r, 1500));
     if (child.exitCode === null) child.kill("SIGKILL");
-    rmSync(home, { recursive: true, force: true });
+    rmSync(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });
   }
   const err = marks.find((m) => m.phase === "error");
   if (err) throw new Error(`page: ${err.error}`);
