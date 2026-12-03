@@ -129,6 +129,27 @@ test("install succeeds: a thin progress line and the newest output line, then th
   await expect(page.getByTestId("connect-block")).toHaveAttribute("data-bot", "default");
 });
 
+test("while installing, the step line never shows curl or a shell command before Details", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const RAW: Plan = {
+    exit: 0,
+    holdMs: 1500,
+    lines: [
+      "OMH installer",
+      "[hermes] Install Hermes Agent with its official installer (non-interactive)",
+      "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+      "curl: (28) Operation timed out after 3000 milliseconds",
+    ],
+  };
+  await stub(page, [RAW]);
+  await page.goto("/");
+  await page.getByTestId("setup-install").click();
+  await expect(page.getByTestId("setup-install")).toHaveText("Installing…");
+  await expect(page.getByTestId("setup-latest")).toHaveText("[hermes] Install Hermes Agent with its official installer (non-interactive)");
+  expect(await page.getByTestId("setup-screen").innerText()).not.toMatch(/curl|\| *(ba)?sh|install\.sh|ssh /i);
+  await expect(page.getByTestId("setup-log")).toHaveCount(0);
+});
+
 test("install fails offline: one network sentence and Try again; the second attempt succeeds", async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
   await stub(page, [OFFLINE, OK]);

@@ -1,5 +1,26 @@
 import { describe, expect, it } from "vitest";
-import { appendLine, classifyInstallFailure, gateMode, lineTone, pollMs, type GateMode } from "./BridgeGate";
+import { appendLine, classifyInstallFailure, gateMode, latestStep, lineTone, pollMs, type GateMode } from "./BridgeGate";
+
+describe("the step line under the progress bar, before Details", () => {
+  it("shows the installer's newest step line", () => {
+    expect(latestStep(["[hermes] installing", "Collecting pyyaml", "[ok] hermes 0.23.5"])).toBe("[ok] hermes 0.23.5");
+  });
+  it("never shows curl or other shell text (closing-gate finding)", () => {
+    const lines = [
+      "[omh] downloading",
+      "curl -fsSL https://raw.githubusercontent.com/rlaope/oh-my-hermes/main/install.sh | sh",
+      "curl: (6) Could not resolve host: raw.githubusercontent.com",
+      "[failed] curl exited 6",
+      "[hint] run: curl -fsSL … | sh",
+    ];
+    expect(latestStep(lines)).toBe("[omh] downloading");
+    expect(latestStep(["[x] ssh host omh doctor", "[x] cat install.sh"])).toBeUndefined();
+  });
+  it("is empty when no step line has come yet", () => {
+    expect(latestStep([])).toBeUndefined();
+    expect(latestStep(["Collecting pyyaml", "   "])).toBeUndefined();
+  });
+});
 
 describe("installer output on the setup screen", () => {
   it("keeps every line until the cap, then only the newest", () => {

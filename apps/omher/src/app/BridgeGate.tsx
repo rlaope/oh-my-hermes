@@ -161,6 +161,19 @@ export function classifyInstallFailure(lines: readonly string[], code: number | 
 
 const FAILURE_TEXT = { network: "gate.fail.network", permission: "gate.fail.permission", interrupted: "gate.fail.interrupted" } as const;
 
+/** Shell text a person who never used a terminal should not meet before Details: a curl call or its error, a pipe
+ *  into a shell, the installer's script name, an ssh command. */
+const SHELLISH = /\bcurl\b|\|\s*(?:ba|z)?sh\b|install\.sh|\bssh\s/i;
+/** The installer's own step line (`[hermes] …`, `[ok] …`) to show under the progress line while it runs: the newest
+ *  one that carries no shell text. Raw tool output (curl's errors, pip, a stack trace) stays in Details' full log. */
+export function latestStep(lines: readonly string[]): string | undefined {
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const t = lines[i].trim();
+    if (/^\[[^\]]+\]\s*\S/.test(t) && !SHELLISH.test(t)) return t;
+  }
+  return undefined;
+}
+
 /** Append one installer line, keeping the newest MAX_LINES. */
 export function appendLine(lines: string[], text: string, max = MAX_LINES): string[] {
   const next = [...lines, text];
@@ -443,7 +456,7 @@ export function BridgeGate({ children }: { children: ReactNode }) {
           : exitCode == null
             ? t("gate.couldNotRun")
             : t("gate.fail.unknown", { code: exitCode });
-    const latest = lines[lines.length - 1];
+    const latest = latestStep(lines);
     return (
       <div className="gate" data-testid="bridge-gate" data-state="setup">
         <div className="gate-box gate-setup gate-first" data-testid="setup-screen">
