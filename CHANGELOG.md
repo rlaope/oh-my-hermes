@@ -156,6 +156,14 @@ All notable changes will be documented here.
 - **omher: the × ↵ ↓ buttons before a waiting message are gone.** A message held while the bot answers, in a bot
   chat, a thread or a SESSIONS chat, is now a plain muted bubble and still goes out on its own after the current
   turn, in order. (#3348) (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)
+- **omher: many open terminals are measured in the real macOS app window, and CI stops the fixes from regressing.**
+  `bench/many/window.mjs` runs the many-terminals bench inside the debug app (WKWebView, real shells, an isolated
+  HOME and the mock bridge, never the person's `~/.omher` or `~/.hermes`) and samples the memory and CPU of omher, its
+  WebKit processes and its shells per phase; the README publishes N=20 and N=50 from this Mac. The page side
+  (`src/bench/windowBench.ts`) loads only in a dev build started with `VITE_OMHER_BENCH`; release bundles do not carry
+  it. The e2e job (part 1) now runs a small Chromium bench and `bench/many/ratchet.mjs`, which fails when hidden output
+  re-renders the sessions list, a hidden terminal redraws its rows, hidden quiet terminals are not parked, or memory
+  after the park wait passes twice today's value. (`apps/omher/bench/many/`, `.github/workflows/omher.yml`)
 - **omher: terminal rows are named by their conversation, not by the agent.** A TERMINALS row used only as a terminal
   kept the agent's name ("oh-my-hermes", "Claude Code") for its whole life, because the automatic name only came from
   chat events. An oh-my-hermes row now takes Hermes' session title from the title its TUI writes into the terminal
