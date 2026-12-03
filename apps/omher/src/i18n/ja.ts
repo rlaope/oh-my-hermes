@@ -554,7 +554,6 @@ export const ja: Record<Key, string> = {
   "cul.needsOther": "{bot} はまだこのコンピュータの画面を使えません",
   "cul.turnOn": "オンにする",
   "cul.turning": "オンにしています…",
-  "cul.done": "オンにしました。もう一度頼んでください。",
   "cul.allowNeeded": "オンにしました。macOS でのアクセス許可がまだ必要です。",
   "cul.allow": "アクセスを許可…",
   "cul.setupNeeded": "オンにしました。Hermes のドライバがまだインストールされていません。",

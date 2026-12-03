@@ -556,7 +556,6 @@ export const en = {
   "cul.needsOther": "{bot} can’t use this computer’s screen yet",
   "cul.turnOn": "Turn on",
   "cul.turning": "Turning on…",
-  "cul.done": "Turned on. Ask again.",
   "cul.allowNeeded": "On. macOS still has to allow access.",
   "cul.allow": "Allow access…",
   "cul.setupNeeded": "On. Hermes’ driver isn’t installed yet.",

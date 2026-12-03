@@ -554,7 +554,6 @@ export const zh: Record<Key, string> = {
   "cul.needsOther": "{bot} 还不能使用这台电脑的屏幕",
   "cul.turnOn": "开启",
   "cul.turning": "正在开启…",
-  "cul.done": "已开启。请再问一次。",
   "cul.allowNeeded": "已开启。macOS 仍需允许访问。",
   "cul.allow": "允许访问…",
   "cul.setupNeeded": "已开启。Hermes 的驱动还没有安装。",

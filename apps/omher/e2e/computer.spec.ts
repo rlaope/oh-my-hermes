@@ -287,10 +287,13 @@ test("chat line: an off bot whose answer needed the screen gets Turn on, which f
   await expect(page.getByTestId("computer-line-text")).toHaveText("Kami can’t use this Mac’s screen yet");
   await expect(line).toHaveCount(1);
   await page.getByTestId("computer-line-on").click();
-  await expect(page.getByTestId("computer-line-text")).toHaveText("Turned on. Ask again.");
+  // Settings' own sentence: an open main chat keeps its tools until the bot restarts, so it never says "ask again"
+  await expect(page.getByTestId("computer-line-text")).toHaveText(
+    "On for Kami’s new threads. Restart Kami to give its main chat the tool too.",
+  );
   expect((await calls("computer.toggle")).map((c) => c.params)).toEqual([{ bot: "kami", on: true }]);
   // the confirmation goes on its own
-  await expect(line).toHaveCount(0, { timeout: 8000 });
+  await expect(line).toHaveCount(0, { timeout: 12000 });
   // the person's one message is all that went to the bot: the line sent nothing
   expect((await calls("chat.send")).length).toBe(1);
   for (const op of ["chat.steer", "chat.command"]) expect(await calls(op)).toEqual([]);
@@ -322,7 +325,9 @@ test("chat line: on Windows it says this PC, and Turn on ends without Allow acce
   await askKami(page, NEEDS);
   await expect(page.getByTestId("computer-line-text")).toHaveText("Kami can’t use this PC’s screen yet");
   await page.getByTestId("computer-line-on").click();
-  await expect(page.getByTestId("computer-line-text")).toHaveText("Turned on. Ask again.");
+  await expect(page.getByTestId("computer-line-text")).toHaveText(
+    "On for Kami’s new threads. Restart Kami to give its main chat the tool too.",
+  );
   await expect(page.getByTestId("computer-line-allow")).toHaveCount(0);
 });
 

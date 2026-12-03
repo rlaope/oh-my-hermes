@@ -15,8 +15,10 @@ import { t, type Key } from "../../i18n";
 import { afterOn, lineShows, needsScreen, placeOf, type BotSwitch } from "./needsScreen";
 import "./computerLine.css";
 
-/** How long "Turned on" stays before the line goes. */
-const DONE_MS = 4000;
+/** How long the "on" confirmation stays before the line goes: it is Settings' own sentence (`cu.nowOn`), long enough
+ *  to need a few seconds. An open session keeps its tools, so it says new threads have it now and the main chat after
+ *  a restart, never "ask again" (which would fail in the chat the person is looking at). */
+const DONE_MS = 8000;
 const NEEDS: Record<ReturnType<typeof placeOf>, Key> = { mac: "cul.needsMac", pc: "cul.needsPc", other: "cul.needsOther" };
 
 /** Bots whose line the person closed: hidden until omher starts again. */
@@ -124,7 +126,7 @@ export function ComputerLine({ bot, answer, running }: { bot: Bot; answer: Messa
         </>
       ) : phase === "done" ? (
         <span className="cul-t" data-testid="computer-line-text">
-          {t("cul.done", vars)}
+          {t("cu.nowOn", vars)}
         </span>
       ) : phase === "allow" ? (
         <>

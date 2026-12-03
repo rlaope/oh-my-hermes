@@ -554,7 +554,6 @@ export const ko: Record<Key, string> = {
   "cul.needsOther": "{bot} 봇이 아직 이 컴퓨터 화면을 쓸 수 없어요",
   "cul.turnOn": "켜기",
   "cul.turning": "켜는 중…",
-  "cul.done": "켰어요. 다시 물어보세요.",
   "cul.allowNeeded": "켰어요. macOS에서 접근 허용이 아직 필요해요.",
   "cul.allow": "접근 허용…",
   "cul.setupNeeded": "켰어요. Hermes 드라이버가 아직 설치되지 않았어요.",
