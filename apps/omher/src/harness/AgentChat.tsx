@@ -34,11 +34,16 @@ function useNodeSession(bot: string, target: NodeSessionTarget, running: boolean
   const [res, setRes] = useState<NodeSessionResult | null>(null);
   const [error, setError] = useState<string | null>(null);
   const key = JSON.stringify(target);
+  // the session on screen: a re-read of the same one (its running flag flipped) keeps it shown; another blanks
+  const shown = useRef(`${bot}\n${key}`);
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | null = null;
-    setRes(null);
-    setError(null);
+    if (shown.current !== `${bot}\n${key}`) {
+      shown.current = `${bot}\n${key}`;
+      setRes(null);
+      setError(null);
+    }
     const load = () =>
       read(bot, target).then(
         (r) => {

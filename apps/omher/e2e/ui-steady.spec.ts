@@ -3,6 +3,9 @@
 // Every case here failed on a5ee635a7 (the base of the omher work-status PR).
 import { expect, test, type Page } from "@playwright/test";
 import { mock } from "./term-find-helpers";
+import { motionDone } from "./motion";
+
+const DEMO_RUN = "dag:20261110_091904_d4a1c7e2/docs-dark-mode";
 
 const LONG = Array.from({ length: 30 }, (_, i) => `Paragraph ${i + 1}: the retry layer keeps one budget per upstream and backs off with jitter.`).join("\n\n");
 
@@ -144,4 +147,33 @@ test("Where to reply: Reload keeps the routes list on screen while it reads (no 
   await page.waitForTimeout(400);
   expect(await page.evaluate(() => (window as any).__spin), "the routes list blanked to a spinner").toEqual([]);
   expect(await list!.evaluate((el) => el.isConnected), "the routes list was drawn again from nothing").toBe(true);
+});
+
+test("a run node's open chat keeps its rows when the node finishes (no Loading… flash)", async ({ page }) => {
+  await mock("mock.demo");
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await openKami(page);
+  await page.getByTestId("places").click();
+  await motionDone(page);
+  await page.getByTestId("panel-tab-runs").click();
+  const box = page.getByTestId("run-graph-box");
+  await expect(box).toHaveAttribute("data-run", DEMO_RUN);
+  const node = box.locator('[data-testid="run-node"][data-node="contrast"]');
+  await expect(node).toHaveAttribute("data-state", "running");
+  await node.click();
+  const chat = page.getByTestId("run-session").getByTestId("agent-chat");
+  await expect(chat.getByTestId("agent-chat-timeline")).toBeVisible();
+  await page.evaluate(() => {
+    const seen: number[] = ((window as any).__spin = []);
+    const root = document.querySelector("[data-testid=run-session] [data-testid=agent-chat-body]")!;
+    new MutationObserver(() => {
+      if (!root.querySelector("[data-testid=agent-chat-timeline]")) seen.push(1);
+    }).observe(root, { childList: true, subtree: true });
+  });
+  // the node ends while its chat is open: the drawer's running flag flips
+  await mock("mock.runNode", { bot: "kami", run: DEMO_RUN, node: "contrast", state: "done" });
+  await expect(node).toHaveAttribute("data-state", "done", { timeout: 8000 });
+  await page.waitForTimeout(600);
+  expect(await page.evaluate(() => (window as any).__spin), "the chat blanked to Loading…").toEqual([]);
+  await expect(chat.getByTestId("agent-chat-timeline")).toBeVisible();
 });
