@@ -1644,6 +1644,7 @@ export const ja: Record<Key, string> = {
   "att.tooBig": "100 MB を超えています",
   "att.failed": "{name} を添付できませんでした · {error}",
   "bub.replyTarget": "返信先",
+  "bub.retry": "再送信",
   "bub.notSent": "未送信 · {error}",
   "bub.quoteTip": "この返信の元のメッセージを表示",
   "bub.quoteMore": "以前の {n} 件",

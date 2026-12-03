@@ -367,6 +367,13 @@
   max-width: 100%;
   border-radius: 0;
 }
+.msg-retry {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--danger);
+  text-decoration: underline;
+}
 .msg-err {
   margin-top: 3px;
   font-size: 11px;

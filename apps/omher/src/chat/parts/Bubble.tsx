@@ -39,6 +39,7 @@ export const Bubble = memo(function Bubble({
   quote,
   onQuote,
   heldWhy,
+  onRetry,
   speak,
 }: {
   item: Pick<MessageItem, "kind" | "text" | "error" | "reply" | "files" | "skills" | "wait" | "held" | "steered" | "readAt" | "steerReply" | "steerUnknown" | "steerUnused" | "autoSteer" | "waiting">;
@@ -56,6 +57,7 @@ export const Bubble = memo(function Bubble({
   live?: boolean;
   /** A user bubble the agent can take back (a SESSIONS chat's last message): its Edit control. */
   onEdit?: () => void;
+  onRetry?: () => void;
   /** The turn Edit takes back changed files: a quiet line beside it says they stay as they are. */
   editKeepsFiles?: boolean;
   /** A user bubble someone else sent (a parent agent, in a read-only agent-to-agent chat): their small mark and name
@@ -168,6 +170,7 @@ export const Bubble = memo(function Bubble({
           </div>
         )}
         {item.error && <div className="msg-err">{t("bub.notSent", { error: item.error })}</div>}
+        {onRetry && <button className="msg-retry" type="button" data-testid="bubble-retry" onClick={onRetry}>{t("bub.retry")}</button>}
         {onEdit && (
           <button type="button" className="msg-edit" onClick={onEdit} title={t("rw.tip")} data-testid="bubble-edit">
             {t("rw.edit")}

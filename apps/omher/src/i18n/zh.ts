@@ -1644,6 +1644,7 @@ export const zh: Record<Key, string> = {
   "att.tooBig": "超过 100 MB",
   "att.failed": "无法添加 {name} · {error}",
   "bub.replyTarget": "回复目标",
+  "bub.retry": "重新发送",
   "bub.notSent": "未发送 · {error}",
   "bub.quoteTip": "查看这条回复对应的消息",
   "bub.quoteMore": "更早 {n} 条",

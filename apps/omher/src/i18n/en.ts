@@ -1647,6 +1647,7 @@ export const en = {
   "att.tooBig": "Over 100 MB",
   "att.failed": "Couldn't attach {name} · {error}",
   "bub.replyTarget": "Reply target",
+  "bub.retry": "Send again",
   "bub.notSent": "Not sent · {error}",
   "bub.quoteTip": "Show the message this answers",
   "bub.quoteMore": "+{n} earlier",
@@ -2251,7 +2252,7 @@ export const en = {
   "lost.failed": "Could not discard: {error}",
   "bub.waiting": "Waiting · runs after the lost turn is discarded",
   "bub.queued": "Waiting · runs after the current turn",
-  "sq.unknown": "Might already be in the answer",
+  "sq.unknown": "Delivery unconfirmed · might already be in the answer",
   "sq.unused": "Not used · the answer stopped first",
   "sq.heldReread": "Waiting · reading the chat again after the connection came back",
   // threads under a bot (src/threads)

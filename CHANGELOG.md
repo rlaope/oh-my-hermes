@@ -238,6 +238,16 @@ All notable changes will be documented here.
   `apps/omher/src/chat/cards/Cards.slot.tsx`, `apps/omher/src/chat/parts/answers.ts`,
   `apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/pages/Plugins.tsx`)
 
+- **omher: messages sent during the last answer no longer disappear as unread steers.** A classic CLI session
+  returns a steer it could not consume in its completed admission receipt, rather than running a follow-up itself.
+  The bridge now reads that attached chat's receipt before publishing the answer and turn end, and the main chat,
+  threads and folder chats restore only the confirmed unread suffix to their normal held FIFO. A receipt that cannot
+  be checked or matched, a failed turn or a lost connection leaves an explicit uncertain delivery with Send again,
+  never an automatic duplicate; failed plain-text sends have the same retry. Held, failed, uncertain and unsettled
+  steer text survives reload in that chat's draft. Default immediate steering and the quiet held fallback remain;
+  no waiting mode, arrow controls or composer explanation is added. (`apps/omher/bridge/omher_bridge.py`,
+  `apps/omher/src/state/store.ts`, `e2e/leftover-steer.spec.ts`, `docs/OMHER-BOUNDARY.md` rule 3)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
