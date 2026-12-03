@@ -10,12 +10,13 @@ load_local_package()
 
 from omh.plugin_bundle.omh.tools.ui_tool import omh_ui_handler, surface_tree  # noqa: E402
 from omh.tui.a2ui_surface import surface_rows  # noqa: E402
+from omh.tui.app import Notification  # noqa: E402
 from omh.tui.gateway import Event, ServerRequest  # noqa: E402
 from omh.tui.keys import BUTTON_LEFT, CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Mouse  # noqa: E402
 from omh.tui.width import line_width  # noqa: E402
 from omh.tui.theme import DEFAULT_THEME as THEME  # noqa: E402
 from omh.tui.transcript import TOOL_ERROR, TOOL_OK, Transcript, block_rows  # noqa: E402
-from omh.tui.ui_chart import ChartSnapshot  # noqa: E402
+from omh.tui.ui_chart import ChartPager, ChartSnapshot  # noqa: E402
 
 PANEL = [
     {"id": "root", "component": "Card", "child": "body"},
@@ -226,6 +227,66 @@ class ChartTests(unittest.TestCase):
                 self.assertEqual(app.composer.text, "draft")
                 self.assertEqual(client.calls, [])
                 self.assertEqual(client.answers, [])
+
+    def test_short_dock_keeps_zoom_but_not_hidden_range_keys(self):
+        for rows, with_notice in ((8, False), (11, False), (12, True)):
+            with self.subTest(rows=rows, with_notice=with_notice):
+                app, client = make_app(rows=rows)
+                if with_notice:
+                    app._on_event(Event("notification.show", app.sid, {"text": "A competing notification"}))
+                deliver_chart(app, chart())
+                screen = "\n".join(drawn(app))
+                self.assertIn("Deploy latency", screen)
+                self.assertNotIn("[All]", screen)
+                self.assertNotIn("← → range", screen)
+                self.assertIsNone(app.chart_clickable)
+                if with_notice:
+                    self.assertIn("A competing notification", screen)
+                app._on_input(Key(LEFT))
+                self.assertEqual(app.transcript.chart_view.count, 18)
+                app._on_input(Key(CHAR, "o", ctrl=True))
+                self.assertIsInstance(app.pager, ChartPager)
+                app._on_input(Key(LEFT))
+                self.assertEqual(app.transcript.chart_view.count, 14)
+                self.assertEqual(client.calls, [])
+
+    def test_no_chart_slot_means_no_chart_shortcuts(self):
+        app, _ = make_app(rows=8)
+        app._on_event(Event("notification.show", app.sid, {"text": "Gateway notice"}))
+        app.copy_note = Notification("Copied", "info", "copy")
+        deliver_chart(app, chart())
+        screen = "\n".join(drawn(app))
+        for text in ("Gateway notice", "Copied"):
+            self.assertIn(text, screen)
+        for text in ("Deploy latency", "^O zoom", "← → range"):
+            self.assertNotIn(text, screen)
+        app._on_input(Key(LEFT))
+        app._on_input(Key(ESCAPE))
+        self.assertEqual(app.transcript.chart_view.count, 18)
+        app._on_input(Key(CHAR, "o", ctrl=True))
+        self.assertNotIsInstance(app.pager, ChartPager)
+
+    def test_replacing_a_zoomed_chart_exits_zoom_and_keeps_its_selected_range(self):
+        for input_before_redraw in (False, True):
+            with self.subTest(input_before_redraw=input_before_redraw):
+                app, client = make_app()
+                deliver_chart(app, chart())
+                app._on_input(Key(CHAR, "o", ctrl=True))
+                self.assertIsInstance(app.pager, ChartPager)
+                app._on_input(Key(LEFT))
+                deliver_chart(app, chart(title="Refused"), tool_id="failed", result={"error": "refused"})
+                self.assertIsInstance(app.pager, ChartPager)
+                deliver_chart(app, chart(title="Second chart"), tool_id="second")
+                if input_before_redraw:
+                    app._on_input(Key(LEFT))
+                self.assertIn("Second chart", "\n".join(drawn(app)))
+                self.assertIsNone(app.pager)
+                self.assertEqual(app.transcript.chart_view.count, 18)
+                app._on_input(Key(LEFT))
+                self.assertEqual(app.transcript.chart_view.count, 14)
+                snapshots = [block for block in app.transcript.shown_blocks() if isinstance(block, ChartSnapshot)]
+                self.assertEqual([(block.chart.title, block.count) for block in snapshots], [("Deploy latency", 14)])
+                self.assertEqual(client.calls, [])
 
     def test_chart_stays_in_its_session_and_yields_to_clarify(self):
         app, client = make_app()

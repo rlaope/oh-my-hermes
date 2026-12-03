@@ -5151,6 +5151,8 @@ class App(ModesMixin, AgentViewMixin):
             self._sync_proofread()
 
     def _on_event_input(self, event: Key | Paste | Mouse) -> None:
+        if self._close_stale_chart_pager():
+            return  # this input belonged to the old chart, not the composer or its replacement
         if self.proofread_review is not None and not self._proofread_foreground():
             self._close_proofread()
         if (self.proofread_review is None and isinstance(event, Key) and event.name == ENTER
@@ -5859,8 +5861,8 @@ class App(ModesMixin, AgentViewMixin):
         if self.composer.pending:
             self.composer._drop_pending()  # it works over an armed Vim leader or a half-typed command, which it drops
         if event.char == "o":
-            if (chart := self._docked_chart()) is not None:
-                self._show_pager(ChartPager(chart))
+            if (dock := self._chart_dock()) is not None:
+                self._show_pager(ChartPager(dock[0]))
             elif self.slot is None:
                 self._details_view()
             else:
@@ -5970,7 +5972,7 @@ class App(ModesMixin, AgentViewMixin):
         if self._menu_entries():
             self.menu_closed = self.composer.text
             return True
-        if self._docked_chart() is not None:
+        if self._chart_dock() is not None:
             self._screen_transcript().freeze_chart()
             self.escape_armed = None
             return True
@@ -10248,6 +10250,12 @@ class App(ModesMixin, AgentViewMixin):
         self.log_agent = ""
         self.composer._drop_pending()
 
+    def _close_stale_chart_pager(self) -> bool:
+        if isinstance(self.pager, ChartPager) and self.pager.view is not self._screen_transcript().chart_view:
+            self._leave_pager()
+            return True
+        return False
+
     def _leave_pager(self) -> None:
         self.pager = None
         forget_cells()  # what the pager measured for its selection goes with it
@@ -10806,6 +10814,7 @@ class App(ModesMixin, AgentViewMixin):
             return [truncate_line((Span(row, self.theme.warn),), cols)]
 
     def _render(self) -> None:
+        self._close_stale_chart_pager()
         cols, rows = self.size
         self._settle_list()
         self._write_title()
@@ -10959,10 +10968,10 @@ class App(ModesMixin, AgentViewMixin):
         if busy:
             self.view_hold = (wanted, frame.budget.agents, self._working_rows())
         self._take_clickable(frame.budget, self._clickable_rows())
-        chart = self._docked_chart()
         self.chart_clickable = None
-        if chart is not None and frame.budget.slot:
-            control, hits = chart.controls(cols, self.theme)
+        if (dock := self._chart_dock()) is not None and frame.budget.slot:
+            chart, room = dock
+            control, hits = chart.controls(cols, self.theme) if chart.dock_has_controls(room) else ((), ())
             if hits and frame.lines[frame.budget.slot_top] == control:
                 self.chart_clickable = chart, frame.budget.total - 1 - frame.budget.slot_top, hits
         self._take_main_mouse(bool(self.clickable or self.chart_clickable))
@@ -11089,8 +11098,9 @@ class App(ModesMixin, AgentViewMixin):
             say, say_style = tuple(form.format(seconds=seconds) for form in GATEWAY_RESTARTING_SAY), self.theme.warn
         elif self._newline_keys_due():
             say = NEWLINE_KEYS
-        if not say and (chart := self._docked_chart()) is not None:
-            say = "← → range · ^O zoom · Esc closes" if len(chart.ranges) > 1 else "^O zoom · Esc closes"
+        if not say and (dock := self._chart_dock()) is not None:
+            chart, room = dock
+            say = "← → range · ^O zoom · Esc closes" if chart.dock_has_controls(room) else "^O zoom · Esc closes"
         if not say and self._proofread_foreground():
             correction, spelling = self._proofread_at_cursor()
             if (correction is None and spelling is None) or self.proofread_status == proofread.DICTIONARY_ERROR:
@@ -11585,20 +11595,26 @@ class App(ModesMixin, AgentViewMixin):
         cols, rows = self.size
         return self.picker.fits_cards(cols, tall_cap(rows, cols))
 
-    def _docked_chart(self) -> ChartView | None:
-        if (not self._composer_open() or self.proofread_review is not None or self._menu_rows()
+    def _chart_dock(self, room: int | None = None) -> tuple[ChartView, int] | None:
+        chart = self._screen_transcript().chart_view
+        if (chart is None or not self._composer_open() or self.proofread_review is not None or self._menu_rows()
                 or self.tell_draft is not None or self.rewind is not None or self.agent_steer is not None):
             return None
-        chart = self._screen_transcript().chart_view
-        floor = 4 if chart is not None and len(chart.ranges) > 1 else 3
-        return chart if slot_cap(self.size[1], self.size[0]) >= floor else None
+        if room is None:
+            cols, rows = self.size
+            cap = self._slot_cap(cols, rows)
+            room = cap - len(self._slot_status_lines(cols, cap))
+        return (chart, room) if room > 0 else None
 
     def _chart_range_key(self, event: Key | Paste) -> bool:
         if (not isinstance(event, Key) or event.name not in (LEFT, RIGHT) or event.ctrl or event.alt or event.shift
                 or self.composer.text or self.composer.pending or self.composer.visual):
             return False
-        chart = self._docked_chart()
-        if chart is None or len(chart.ranges) == 1:
+        dock = self._chart_dock()
+        if dock is None:
+            return False
+        chart, room = dock
+        if not chart.dock_has_controls(room):
             return False
         chart.step(event.name)
         self.escape_armed = None
@@ -11610,7 +11626,9 @@ class App(ModesMixin, AgentViewMixin):
             return False
         chart, above, hits = self.chart_clickable
         last = self.region.last_row(self.size[1])
-        if last is None or last - (event.y - 1) != above or chart is not self._docked_chart():
+        dock = self._chart_dock()
+        if (last is None or last - (event.y - 1) != above
+                or dock is None or chart is not dock[0] or not chart.dock_has_controls(dock[1])):
             return False
         for hit in hits:
             if hit.start <= event.x - 1 < hit.end:
@@ -11651,6 +11669,19 @@ class App(ModesMixin, AgentViewMixin):
             return self.rewind_picker.lines(cols, self.theme, cap, self.wall_clock())
         if self.model_picker is not None:
             return self.model_picker.lines(cols, self.theme, cap)
+        status = self._slot_status_lines(cols, cap)
+        room = cap - len(status)
+        if (dock := self._chart_dock(room)) is not None:
+            chart, chart_room = dock
+            self.panel_shown = self.plan_room_collapsed = False
+            return chart.dock(cols, self.theme, chart_room) + status
+        menu = self._drawn("the menu or HUD panel", lambda: self._menu_or_panel_lines(cols, room), cols)
+        if self.menu_below:  # the menu goes under the composer, and the panel stays away as it does for the menu
+            self.menu_under, menu = menu, []
+            self.panel_shown = False
+        return menu + status
+
+    def _slot_status_lines(self, cols: int, cap: int) -> list[Line]:
         # Nothing has the keys, or the agent list under the info line has them (the slot keeps its rows then, so
         # nothing moves): the `waiting for the image…` row takes the slot's last row, right above the composer's top
         # rule, while a submit is held for a paste, Hermes' notification the row above it, Hermes' standing goal the
@@ -11672,15 +11703,7 @@ class App(ModesMixin, AgentViewMixin):
         notice = [note.line(cols, self.theme) for note in said]
         shown = goal_line(self.goal, cols, self.theme)
         goal = [shown] if shown is not None and cap > taken + len(notice) else []
-        room = cap - taken - len(notice) - len(goal)
-        if (chart := self._docked_chart()) is not None and (dock := chart.dock(cols, self.theme, room)):
-            self.panel_shown = self.plan_room_collapsed = False
-            return dock + goal + notice + waiting
-        menu = self._drawn("the menu or HUD panel", lambda: self._menu_or_panel_lines(cols, room), cols)
-        if self.menu_below:  # the menu goes under the composer, and the panel stays away as it does for the menu
-            self.menu_under, menu = menu, []
-            self.panel_shown = False
-        return menu + goal + notice + waiting
+        return goal + notice + waiting
 
     def _menu_or_panel_lines(self, cols: int, cap: int) -> list[Line]:
         if cap <= 0:

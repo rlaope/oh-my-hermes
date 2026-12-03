@@ -87,12 +87,14 @@ class ChartView:
             x += len(text) + 1
         return truncate_line(tuple(spans[:-1]), width), tuple(hits)
 
+    def dock_has_controls(self, cap: int) -> bool:
+        return cap >= 4 and len(self.ranges) > 1  # keep the title, summary and at least one bar
+
     def dock(self, width: int, theme: Theme, cap: int) -> list[Line]:
-        controls, _ = self.controls(width, theme)
-        if cap < 3 + bool(controls):
-            return []
-        title, summary, *bars = self.chart.lines(width, theme, self.count, preview=cap - 2 - bool(controls))
-        return [controls, title, summary, *bars] if controls else [title, summary, *bars]
+        controls, _ = self.controls(width, theme) if self.dock_has_controls(cap) else ((), ())
+        preview = max(cap - 2 - bool(controls), 0)
+        chart = self.chart.lines(width, theme, self.count, preview=preview)
+        return ([controls, *chart] if controls else chart)[:cap]
 
 
 class ChartPager(Pager):
