@@ -8,7 +8,9 @@ All notable changes will be documented here.
   read the session: no bot named fold:<bot>:<session>": the subagent card is told the key of the chat it is in, and
   passed that key to the bridge where the bot's name goes. A bot's main chat has its name as its key, so only threads
   and folder chats failed. The card now reads the session from the bot the chat is of (an SSH bot's too), and its
-  trail and the plan name on the card use that bot as well. (`apps/omher/src/chat/activity/Subagents.tsx`)
+  trail and the plan name on the card use that bot as well. A Claude Code or Codex session's subagent rows no
+  longer show the button: no bot is behind that chat, so it could only answer that the bot is unknown.
+  (`apps/omher/src/chat/activity/Subagents.tsx`)
 - **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
   sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,
   not a committed artifact) showed four places where a run lost wall time with no child working. A parked node went

@@ -232,7 +232,8 @@ test("a thread's subagent rows open that chat too: the session is read from the 
   // the trail starts at the bot (its name), and the read is not refused as "no bot named fold:kami:…"
   await expect(chat.getByTestId("agent-chat-trail").locator(".ac-crumb.root")).toHaveText("Kami");
   await expect(chat.getByTestId("agent-chat-error")).toHaveCount(0);
-  await expect(chat.getByTestId("agent-chat-timeline").or(chat.getByTestId("agent-chat-none"))).toBeVisible();
+  await expect(chat.getByTestId("agent-chat-timeline")).toBeVisible();
+  await expect(chat.getByTestId("agent-chat-answer")).toBeVisible();
 });
 
 test("the op validates and stays read-only", async () => {

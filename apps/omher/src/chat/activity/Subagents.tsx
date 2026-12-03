@@ -5,7 +5,7 @@
 // card's run name opens that run in Plans. Read-only: nothing here assigns, steers or stops a subagent.
 // `SubagentLine` is the row alone, for any chat that shows subagents (SESSIONS too).
 import { useState } from "react";
-import type { ChatItem, Fanout, SubagentRow } from "../../state/store";
+import type { AppState, ChatItem, Fanout, SubagentRow } from "../../state/store";
 import { askOpen, botNames, chatTarget, getStore, subagentEnded, useStore } from "../../state/store";
 import { ChevronRight, ModelIcon, Spinner } from "../../ui";
 import { elapsed } from "../../app/time";
@@ -148,12 +148,22 @@ function EditStep({ text, diff }: { text: string; diff: NonNullable<NonNullable<
   );
 }
 
+/** The bot whose sessions hold the subagents of the chat `key`: the bot of a main chat, of a thread or of a folder
+ *  chat (`fold:<bot>:<session>`). Null for a chat no listed bot is behind: a Claude Code or Codex session
+ *  (`agent:<id>`) keeps its subagents in that agent's own files, which a read by goal does not reach, so its rows
+ *  offer no "Open as chat" where they would only say the bot is unknown. */
+export function subagentBot(s: AppState, key: string): string | null {
+  const bot = chatTarget(key, botNames(s)).bot;
+  return s.bots.some((b) => b.name === bot) ? bot : null;
+}
+
 /** One subagent's own session as a chat, under its card. `chat` is the key of the chat the card is in: a thread's or
  *  a folder chat's is `fold:<bot>:<session>`, and the session is read from the bot that key is of (the bridge knows
  *  bots, not chat keys, and finds the subagent in that bot's sessions by its goal or its `[dag:run/node]` mark). */
 export function SubagentChat({ chat, sub }: { chat: string; sub: SubagentRow }) {
   const s = useStore();
-  const bot = chatTarget(chat, botNames(s)).bot;
+  const bot = subagentBot(s, chat);
+  if (!bot) return null;
   return (
     <div className="sa-chatw" data-testid="subagent-chat-view">
       <AgentChat
@@ -193,7 +203,8 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
   const open = () => getStore().actions.openRun(run ?? (fan.delegation ? `delegate:${fan.delegation}` : null));
   // the plan's own title, as its header in Plans says it ("Codex coexistence (live)"); the run's short name until
   // the runs are read
-  const runs = useBotRuns(chatTarget(bot, botNames(store)).bot).runs;
+  const owner = subagentBot(store, bot);
+  const runs = useBotRuns(owner ?? bot).runs;
   const plan = run ? runs?.find((r) => runName(r.id) === run)?.title || run : null;
   // one subagent's own session, opened in place under the card as a chat (Kami › that subagent › …)
   const [chat, setChat] = useState<SubagentRow | null>(null);
@@ -222,7 +233,7 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
       </div>
       <div className="sa-rows">
         {subs.map((s) => (
-          <SubagentLine key={s.id} sub={s} now={now} live={live} waiting={waiting.has(s.id)} onChat={() => setChat(chat?.id === s.id ? null : s)} />
+          <SubagentLine key={s.id} sub={s} now={now} live={live} waiting={waiting.has(s.id)} onChat={owner ? () => setChat(chat?.id === s.id ? null : s) : undefined} />
         ))}
       </div>
       {chat && <SubagentChat chat={bot} sub={chat} />}
