@@ -159,6 +159,36 @@ test("the CLI agents' list is read again while one of its runs is live", async (
   expect(await cliReads()).toBeGreaterThanOrEqual(first + 2);
 });
 
+test("a CLI list answer slower than the poll still lands, and a finished run ends the poll", async ({ page }) => {
+  // runs.cli answers 4 s late (a cold read of every transcript); from the second read on, the live run has finished
+  let reads = 0;
+  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+    const server = ws.connectToServer();
+    const ops = new Map<string, string>();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      ops.set(msg.id, msg.op);
+      server.send(raw);
+    });
+    server.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (ops.get(msg.id) !== "runs.cli" || !msg.ok) return ws.send(JSON.stringify(msg));
+      reads += 1;
+      if (reads > 1) for (const r of msg.result.runs) if (r.state === "running") r.state = "done";
+      setTimeout(() => ws.send(JSON.stringify(msg)), 4_000);
+    });
+  });
+  await openRuns(page);
+  await showList(page);
+  const live = page.locator('[data-testid="cli-run-row"][title*="Fix the flaky login test"]');
+  await expect(live).toHaveAttribute("data-state", "running", { timeout: 10_000 });
+  await expect(live).toHaveAttribute("data-state", "done", { timeout: 15_000 });
+  // nothing live any more: no further reads
+  const after = reads;
+  await page.waitForTimeout(8_000);
+  expect(reads).toBe(after);
+});
+
 test("with no live CLI run the list is read on open only", async ({ page }) => {
   await rewrite(page, (op, result) => {
     if (op === "runs.cli") for (const r of result.runs) if (r.state === "running") r.state = "done";
