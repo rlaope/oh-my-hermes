@@ -7,6 +7,13 @@
   background: var(--bg, #0b090d);
   color: var(--body, #dcd6de);
   font-size: 13px;
+  /* taller than the window (Details open at the 600px minimum): scroll instead of cutting off the face and buttons */
+  overflow-y: auto;
+}
+/* auto margins centre a short screen and fall to 0 on a tall one, so its top stays reachable (align-items alone
+   would push it above the scroll origin) */
+.gate > * {
+  margin-block: auto;
 }
 /* the bridge gave up after the app was up: one bar at the top, over nothing but its own width; the app stays usable */
 .gate-bar {
