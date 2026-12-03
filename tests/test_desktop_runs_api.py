@@ -11,7 +11,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import sys
 import time
 import unittest
 from unittest.mock import patch
@@ -33,6 +32,13 @@ from test_dag_tool import call, child_started, handoff, node, slots_table  # noq
 BUNDLE = bundle_dir()
 OTHER = "20261020_150000_other"
 KEY = ledger_key(PARENT)
+
+
+def _runs_module():
+    """The bundle's ``desktop_runs`` as the route reads it, loaded here so that a test stands without another one
+    having called the route first."""
+    module, _omh_home = plugin_api._omh_home(BUNDLE)
+    return module
 
 
 def define(run: str, *, at: float, session: str = PARENT, **extra: object) -> dict:
@@ -84,8 +90,7 @@ class RunListTests(unittest.TestCase):
             slots_table(home)
             for offset, run in enumerate(("one", "two", "three")):
                 define(run, at=now + offset)
-            plugin_api.load_reader(BUNDLE)
-            loaded = sys.modules["omh_desktop_bundle.desktop_runs"]
+            loaded = _runs_module()
             with patch.object(loaded, "MAX_FILES_EXAMINED", 2):
                 capped = plugin_api.runs_payload(home.hermes, bundle_root=BUNDLE)
         self.assertEqual(len(capped["runs"]), 2)
@@ -126,8 +131,7 @@ class RunListTests(unittest.TestCase):
     def test_a_reader_exception_becomes_an_error_record(self) -> None:
         """Mutation: let the exception escape: the route answers 500 and the page cannot say what failed."""
         with homes() as home:
-            plugin_api.load_reader(BUNDLE)
-            loaded = sys.modules["omh_desktop_bundle.desktop_runs"]
+            loaded = _runs_module()
             with patch.object(loaded, "list_runs", side_effect=RuntimeError("store gone")), \
                     patch.object(loaded, "run_detail", side_effect=OSError("disk gone")):
                 listed = plugin_api.runs_payload(home.hermes, bundle_root=BUNDLE)
