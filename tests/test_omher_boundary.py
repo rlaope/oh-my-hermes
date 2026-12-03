@@ -1251,7 +1251,8 @@ RULES = (
     "and never rule 57's error text (a send that may not have been delivered is still a failed step, since Hermes counts"
     " any result with an error as one, while its card reads that it may not have been delivered);",
     "For a bot on another computer (rule 31) this computer clips and masks it again under the same caps.",
-    "The page draws colour codes as styled text, never as HTML, shows the text only when the person opens that step,"
+    "The page draws colour codes as styled text, never as HTML, shows one line of the text (its first line that reads"
+    " as an error, without colour codes) under that step and the rest only when the person opens that step,"
     " and keeps it in memory with the step, on the newest 20 failed steps of a chat only (an older one says its text is"
     " no longer kept); omher writes it nowhere, and a chat read back from Hermes has none.",
     "An opened step's input, result or error has a copy button that writes only that text to the clipboard, on a click:"
