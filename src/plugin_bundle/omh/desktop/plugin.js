@@ -3014,12 +3014,14 @@ export function runNodeView(record) {
 
 // The verdict's reason codes (`dag_run.goal_verdict`), each as words: `criteria_unmet:api,docs` reads
 // `criteria unmet: api,docs`.
-export function verdictReasons(raw) {
+export function verdictReasons(raw, verdict) {
   return (Array.isArray(raw) ? raw : [])
     .map(function (code) {
       const text = safeText(code)
       const colon = text.indexOf(':')
-      return colon === -1 ? humanState(text) : `${humanState(text.slice(0, colon))}: ${text.slice(colon + 1)}`
+      if (colon === -1) return text === verdict ? '' : humanState(text)
+      // Beside the verdict's own word, a reason that opens with the same word says only what follows it.
+      return text.slice(0, colon) === verdict ? text.slice(colon + 1).trim() : `${humanState(text.slice(0, colon))}: ${text.slice(colon + 1)}`
     })
     .filter(Boolean)
 }
@@ -3521,6 +3523,7 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-sec[data-open=false]{padding-bottom:2px}
 .omh-pane-controls{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0;max-width:62%}
 .omh-pane-controls .omh-pane-pick{margin-left:0}
+.omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}
 .omh-pane-empty{display:flex;flex-direction:column;gap:1px;margin:2px 0;padding:7px 10px;border-radius:var(--omh-r-card);font-size:11.5px;color:var(--omh-text-readable);background:color-mix(in srgb,var(--ui-text-primary) 3%,transparent)}
 .omh-pane-empty-title{color:var(--ui-text-secondary)}
 .omh-pane-empty-quiet .omh-pane-empty-title{color:var(--omh-text-readable)}
@@ -3546,7 +3549,7 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-page-sub{font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
 .omh-pane-page-body{flex:1;min-height:0;display:grid;grid-template-columns:var(--omh-pg-list) minmax(0,1fr);border-top:1px solid var(--omh-edge)}
 .omh-pane-page-list{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px;border-right:1px solid var(--omh-edge)}
-.omh-pane-page-main{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;container-type:inline-size;padding:14px var(--omh-pg-pad) 32px}
+.omh-pane-page-main{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;container-type:inline-size;padding:14px var(--omh-pg-pad) 0}
 .omh-pane-page-cap{display:flex;align-items:baseline;gap:8px;margin:12px 0 4px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--omh-label)}
 .omh-pane-page-cap-n{margin-left:auto;font-weight:400;letter-spacing:0;text-transform:none;color:var(--omh-text-readable)}
 .omh-pane-page-list .omh-pane-page-cap{padding:0 6px}
@@ -3570,9 +3573,13 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-page-crit-text{min-width:0;color:var(--ui-text-secondary);overflow-wrap:anywhere}
 .omh-pane-page-crit-w{font-family:${MONO};font-size:10.5px;color:var(--omh-text-readable);white-space:nowrap}
 .omh-pane-page-work{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 24px;align-items:start;margin-top:14px;padding-top:10px;border-top:1px solid var(--omh-edge)}
-.omh-pane-page-graph{min-width:0}
-.omh-pane-page-node{min-width:0}
-@container (min-width:880px){.omh-pane-page-work[data-node=true]{grid-template-columns:minmax(0,1fr) minmax(300px,380px)}.omh-pane-page-work[data-node=true] .omh-pane-page-node{position:sticky;top:0;padding-left:20px;border-left:1px solid var(--omh-edge)}}
+.omh-pane-page-graph{min-width:0;padding-bottom:32px}
+/* A picked node's detail stays in view while its graph scrolls: a sheet at the foot of the run's column, and a
+   column of its own beside the graph where there is room for both. */
+.omh-pane-page-node{position:sticky;bottom:0;z-index:3;box-sizing:border-box;min-width:0;max-height:min(46vh,420px);margin:0 calc(-1*var(--omh-pg-pad));padding:10px var(--omh-pg-pad) 16px;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid var(--omh-edge);background:var(--background)}
+@container (min-width:880px){.omh-pane-page-work[data-node=true]{grid-template-columns:minmax(0,1fr) minmax(300px,380px)}.omh-pane-page-work[data-node=true] .omh-pane-page-node{top:0;bottom:auto;z-index:auto;max-height:none;margin:0;padding:0 0 0 20px;overflow:visible;border-top:0;border-left:1px solid var(--omh-edge);background:none}}
+/* The run route carries no usage for a node, so a card on the page has no bar to fill. */
+.omh-pane-page-graph .omh-pane-dv-stack{display:none}
 .omh-pane-page-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px}
 .omh-pane-page-att{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:1px 8px;align-items:baseline;padding:5px 0;border-top:1px solid var(--omh-edge);font-size:11px}
 .omh-pane-page-att-n{font-family:${MONO};color:var(--omh-text-readable)}
@@ -6252,7 +6259,7 @@ function RunVerdict({ run }) {
   const verdict = safeText(run.verdict)
   const criteria = rows(run.criteria)
   if (!verdict && !criteria.length) return null
-  const reasons = verdictReasons(run.verdict_reasons)
+  const reasons = verdictReasons(run.verdict_reasons, verdict)
   return [
     verdict
       ? div('omh-pane-page-sec omh-pane-page-verdict', [
@@ -6381,7 +6388,8 @@ function RunNode({ view, lane, onClose }) {
     ]),
     node('div', { className: 'omh-pane-page-facts' }, [
       pageFact(t('pgRole'), view.role),
-      pageFact(t('pgModel'), view.model),
+      // The model's own name, as every other row of the pane writes it: the provider has its cell.
+      pageFact(t('pgModel'), view.model.split('/').pop()),
       pageFact(t('pgProvider'), view.provider),
       pageFact(t('pgRoute'), [view.route || view.category, view.routeWhy].filter(Boolean).join(' · '))
     ]),

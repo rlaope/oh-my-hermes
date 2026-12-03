@@ -1129,6 +1129,8 @@ FORMATTER_CASES = {
     ],
     "t": [["dgLayerFold", {"layer": 1, "count": 1}], ["dgLayerFold", {"layer": 1, "count": 2}], ["stateIdle", {}, "ko"]],
     "foldLabels": [[[{"state": "done"}] * 4, {"start": 3, "earlier": 3, "later": 1}]],
+    "verdictReasons": [[["verify_failed:contract", "criteria_unmet:docs", "verify_failed"], "verify_failed"],
+                       [["verify_failed:contract"], "unverified"], [["verify_failed:contract"]], [None, "verify_failed"]],
     "agentTally": [[{**SCENARIOS["graph_and_other"]["data"], "subagents": {"rows": [RUNNING_ROW], "hidden_rows": 1, "hidden_in_graph": 9}}]],
     "tokenCountText": [[77000], [184800], [999950], [999], [0], [-1]],
     "latencyText": [[None], [0], [12], [999], [1000], [1130], [2500], [-5]],
@@ -3589,6 +3591,28 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         self.assertEqual(main["work"], ["false"])
         self.assertEqual(main["notes"], ["1 superseded node not drawn", "Pick a node to read its attempts, handoff and links."])
 
+    def test_a_reason_does_not_repeat_the_verdict_s_own_word(self) -> None:
+        # Beside "verify failed", the reason read "verify failed: contract" (seen in the app); it says "contract".
+        # A reason of another kind keeps its head, and a bare repeat of the verdict says nothing.
+        reasons = DesktopPluginNodeTests._drive()["formatters"]["verdictReasons"]
+        self.assertEqual(reasons[0], ["contract", "criteria unmet: docs"])
+        self.assertEqual(reasons[1], ["verify failed: contract"])
+        self.assertEqual(reasons[2], ["verify failed: contract"])
+        self.assertEqual(reasons[3], [])
+
+    def test_a_picked_node_s_detail_stays_in_view_and_the_pane_s_controls_keep_their_words(self) -> None:
+        # Seen in the app at the redesigned shell's page width: the detail opened under a graph taller than the
+        # window, so a click on a node showed nothing; and the page link squeezed the pane's View menu to "Vie".
+        css = PLUGIN_JS.read_text(encoding="utf-8")
+        node = re.search(r"\n\.omh-pane-page-node\{([^}]*)\}", css).group(1)
+        self.assertIn("position:sticky;bottom:0", node)
+        self.assertIn("overflow-y:auto", node)
+        self.assertIn("background:var(--background)", node)
+        wide = css[css.index("@container (min-width:880px){.omh-pane-page-work[data-node=true]") :]
+        self.assertIn("top:0;bottom:auto", wide[: wide.index("\n")])
+        self.assertIn(".omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}", css)
+        self.assertIn(".omh-pane-dag-open{flex:none;", css)
+
     def test_a_run_that_cannot_be_read_says_so_under_its_head(self) -> None:
         main = self._drive()["main"]
         # the head comes from the list, so it stands while the run's own read is out or failed
@@ -3604,7 +3628,8 @@ class DesktopDagPageNodeTests(unittest.TestCase):
         report = self._drive()
         node = report["nodes"]["c"]
         self.assertEqual((node["id"], node["name"], node["badge"]), ("c", ["Write C"], ["✓ done · accepted"]))
-        self.assertEqual(node["facts"], [["Role", "build"], ["Model", "openai/gpt-x"], ["Provider", "openrouter"], ["Route", "quick · head"]])
+        # the model's own name, as the pane's rows write it; the provider has its own cell
+        self.assertEqual(node["facts"], [["Role", "build"], ["Model", "gpt-x"], ["Provider", "openrouter"], ["Route", "quick · head"]])
         self.assertEqual(node["captions"], [["Attempts", "1"], ["Handoff"], ["Pull requests", "5"]])
         self.assertEqual(node["attempts"], [["#1", "accepted", "1/1 00:16:40–1/1 00:25:00", "opened https://github.com/acme/app/pull/42"]])
         # the handoff is preformatted text, its lines and indentation as written
