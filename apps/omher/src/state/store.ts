@@ -205,6 +205,10 @@ export type MessageItem = {
   autoSteer?: boolean;
   /** user rows only: steered into the running turn (Hermes' `session.steer`) instead of sent as a new turn. */
   steered?: boolean;
+  /** Queued is only buffered, not proof of consumption: keep it recoverable until the CLI receipt settles. */
+  steerPending?: boolean;
+  /** A receipt returned this row unread; a late queued reply must not undo its held fallback. */
+  steerLeftover?: boolean;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
    *  time (ms); 0 when the time is not known. Messenger-style "Read" under the person's last message. A send that
    *  failed, a refused or uncertain steer, or one the turn dropped unread never carries it. */
@@ -1226,6 +1230,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       // a row the last read already matched to the person's send keeps what only this app has: its pictures, and the
       // text as typed with its skill tokens. History carries neither, so every later read used to drop them and the
       // picture the person sent vanished from the chat on the next re-read (a background notice, a reconnect)
+      if (twin && i.kind === "user" && i.steerPending) twin.steerPending = true;
       if (twin && i.kind === "user" && (i.files || i.sent || i.skills))
         Object.assign(twin, { text: i.text, ...(i.sent ? { sent: i.sent } : {}), ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
       return false;
@@ -1242,8 +1247,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       // what this app already saw (the send went through) stays read until the history says when
       if (twin && i.readAt !== undefined && twin.readAt === undefined && !twin.waiting) twin.readAt = i.readAt;
       // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)
-      if (twin && (i.files || i.sent || i.skills))
-        Object.assign(twin, { text: i.text, sent, ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}) });
+      if (twin && (i.files || i.sent || i.skills || i.steerPending))
+        Object.assign(twin, { text: i.text, sent, ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}), ...(i.steerPending ? { steerPending: true } : {}) });
       return !twin;
     }
     // a row of Hermes' queue as the last read showed it (`q-<admission>`, or still waiting): this read says it again
@@ -1338,6 +1343,7 @@ export type Action =
   | { type: "reply.set"; bot: string; chip: ReplyChip | null }
   | QueueAction
   | { type: "send.failed"; bot: string; id: string; error: string }
+  | { type: "send.retry"; bot: string; id: string }
   /** chat.send went through: the bot has the message (its "Read" mark). */
   | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean }
   /** A chat's lost turns are now these (a folder chat after its Discard, which is not read again). */
@@ -1502,6 +1508,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     // agent_end) must not start a turn that nothing ends.
     case "chat.lost":
       return state.chats[bot] ? touchChat(state, bot, (c) => ({ ...c, lost: ev.lost })) : state;
+    case "steer.leftover":
+      return touchChat(state, bot, (c) => settleSteers(c, ev));
     case "turn.start":
       return touchChat(state, bot, (c) => {
         const early = c.early && now - c.early.at <= EARLY_STATUS_MS ? c.early.text : "";
@@ -1802,6 +1810,8 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
         }
         // a steer read with no note before the end: what the turn said last is the bot's word on it
         if (ev.outcome === "done" && c.turn && c.steerAck) base = ackSteer(base, c.turn.streaming.slice(Math.max(c.steerAck.from, c.turn.cut ?? 0)));
+        // An outage or failed turn has no receipt proving what the agent consumed. Keep an explicit retry.
+        if (ev.outcome === "error") base = settleSteers(base, { unknown: true });
         // stopped before the turn read what was steered in: Hermes dropped it, so it says so and is never sent again on its own
         if (ev.outcome === "interrupted" && c.steeredUnread?.length) base = unsteer(base, c.steeredUnread);
         // the turn ended with a steer still unanswered: there is no answer left for it to join, so it reads as held
@@ -1915,8 +1925,9 @@ export function reduce(state: AppState, a: Action): AppState {
       const chats: AppState["chats"] = {};
       // agent:<id> chats run in the desktop shell, not through Hermes: a bridge outage does not touch them
       for (const [b, c] of Object.entries(state.chats)) {
+        const observed = b.startsWith("agent:") ? c : settleSteers(c, { unknown: true });
         const ended =
-          c.turn && !b.startsWith("agent:") ? endTurn(patchTurn(c, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost")) : c;
+          observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost")) : observed;
         // what Hermes runs is not known until the chat is read again: the steer queue waits for that. A bot's thread
         // is read again too (rereadThreads), after thread.list: what it holds waits for that read like the main chat
         const { bot: owner, session } = chatTarget(b, botNames(state));
@@ -2033,6 +2044,12 @@ export function reduce(state: AppState, a: Action): AppState {
       if (a.paused && state.chats[a.bot])
         return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, waiting: true } : i))));
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => markRead(c, a.id, a.now)) : state;
+    case "send.retry":
+      return touchChat(state, a.bot, (c) => ({
+        ...withItems(c, c.items.map((i) => i.kind === "user" && i.id === a.id ?
+          (({ error: _e, steerUnknown: _u, steerUnused: _s, steerPending: _p, readAt: _r, ...m }) => ({ ...m, held: true }))(i) : i)),
+        queue: [...(c.queue ?? []).filter((id) => id !== a.id), a.id],
+      }));
     case "send.failed":
       return touchChat(state, a.bot, (c) => ({
         ...withItems(
@@ -2277,6 +2294,28 @@ const withoutSteered = ({ steered: _s, readAt: _r, ...m }: MessageItem): Message
 
 /** Rows steered in that the turn just consumed: the last one waits for the bot's first words after it (several
  *  consumed together get one reply, on the last, the one the bot answers last). */
+function settleSteers(c: Chat, ev: { text?: string; unknown?: boolean }): Chat {
+  const pending = c.items.filter((i): i is MessageItem => i.kind === "user" && (!!i.steerPending || (!!i.autoSteer && i.id === c.steering)));
+  if (!pending.length) return c; // replay, or a steer from another viewer: never invent a second send
+  const text = ev.text?.trim() ?? "";
+  const start = text ? pending.findIndex((_, n) => pending.slice(n).map((i) => (i.sent ?? i.text).trim()).join("\n") === text) : pending.length;
+  const unknown = ev.unknown || start < 0;
+  const left = unknown ? pending : pending.slice(start);
+  const ids = new Set(left.map((i) => i.id));
+  const all = new Set(pending.map((i) => i.id));
+  const items = c.items.map((i) => {
+    if (i.kind !== "user" || !all.has(i.id)) return i;
+    const { steerPending: _p, ...settled } = i;
+    if (!ids.has(i.id)) return settled;
+    const { steered: _s, autoSteer: _a, readAt: _r, steerReply: _reply, ...row } = settled;
+    return { ...row, held: true, ...(unknown ? { steerUnknown: true } : { steerLeftover: true }) };
+  });
+  const rest = (c.queue ?? []).filter((id) => !ids.has(id));
+  const next = { ...withItems(c, items), queue: unknown ? rest : [...ids, ...rest], steerAck: null,
+    steeredUnread: c.steeredUnread?.filter((id) => !ids.has(id)), steering: c.steering && ids.has(c.steering) ? null : c.steering };
+  return !unknown && left.length ? patchTurn(next, (t) => ({ ...t, before: left[0].id })) : next;
+}
+
 function consumeSteers(c: Chat, ids: string[]): Chat {
   const read = c.items.filter((i): i is MessageItem => i.kind === "user" && ids.includes(i.id) && !!i.steered);
   if (!read.length) return c;
@@ -2326,7 +2365,7 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
   switch (a.type) {
     case "queue.take": {
       if (!queue.includes(a.id)) return c;
-      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, ...m }) => ({ ...m, ts: a.now / 1000 }));
+      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, steerLeftover: _l, ...m }) => ({ ...m, ts: a.now / 1000 }));
       return { ...moved, queue: without, pendingTurn: a.id };
     }
     case "queue.front":
@@ -2335,7 +2374,8 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
       return { ...c, steering: a.id };
     case "queue.steered": {
       if (!queue.includes(a.id)) return { ...c, steering: null };
-      if (!a.ok) {
+      const row = c.items.find((i) => i.id === a.id && i.kind === "user");
+      if (!a.ok || (row?.kind === "user" && row.steerLeftover)) {
         // refused or unanswered: this row and every one behind it stop steering on their own and wait, so
         // none goes ahead of it; the running answer stays above them, as for any held message
         const waiting = withItems(c, c.items.map((i) => (i.kind === "user" && queue.includes(i.id) && i.autoSteer ? (({ autoSteer: _a, ...m }) => m)(i) : i)));
@@ -2347,7 +2387,7 @@ export function reduceQueue(c: Chat, a: QueueAction): Chat {
         return { ...kept, queue: [a.id, ...without], steering: null };
       }
       // Hermes queued it: the bot has it
-      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, ...m }) => ({ ...m, steered: true, ts: a.now / 1000, readAt: a.now }));
+      const moved = toEnd(c, a.id, ({ held: _h, autoSteer: _a, ...m }) => ({ ...m, steered: true, steerPending: true, ts: a.now / 1000, readAt: a.now }));
       // it joined the running turn: it sits before the messages still waiting (they go out after this turn), and
       // the turn's answer lands after it, still above those waiting ones
       const items = [...moved.items];
@@ -2377,7 +2417,7 @@ export function heldDrafts(state: AppState, drafts: Record<string, string>): Rec
   const out = { ...drafts };
   for (const [key, c] of Object.entries(state.chats)) {
     const byId = new Map(c.items.flatMap((i) => (i.kind === "user" ? [[i.id, i] as const] : [])));
-    const waiting = [...(c.queue ?? []), ...c.items.filter((i) => i.kind === "user" && i.steerUnknown).map((i) => i.id)];
+    const waiting = [...new Set([...(c.queue ?? []), ...c.items.filter((i) => i.kind === "user" && (i.steerUnknown || i.steerPending || i.error)).map((i) => i.id)])];
     const texts = waiting.map((id) => byId.get(id)?.text?.trim() ?? "").filter(Boolean);
     if (!texts.length) continue;
     const typed = out[key]?.trim();
@@ -2517,6 +2557,8 @@ export interface Actions {
   /** Sends to the main chat; a "Reply there" chip goes along as `reply_to` and is then cleared. Skill tokens
    *  (`$name`) go out hoisted to the front as `/name`; the bubble keeps the text as typed. */
   send(text: string): Promise<void>;
+  /** Explicit retry of a failed/uncertain plain-text message, in that same chat only. */
+  retryMessage(key: string, id: string): Promise<void>;
   /** Put (or clear, with null) the composer's "Reply there" chip for a bot. Sends nothing. */
   setReplyTo(chip: ReplyChip | null, bot?: string): void;
   /** Attach each file in order (`chat.attach`), then send. Rejects, sending nothing, if any attach fails. */
@@ -2853,7 +2895,6 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     try {
       dispatch({ type: "queue.take", bot, id, now: now() });
       if (!p) return;
-      held.delete(id);
       const to = chatTarget(bot, botNames(state));
       try {
         let wire = p.wire;
@@ -2947,7 +2988,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     for (const [id, p] of held) {
       if (p.bot !== bot) continue;
       const row = c?.items.find((i) => i.kind === "user" && i.id === id);
-      if (!row || (row.kind === "user" && !row.held && !row.steerUnknown)) held.delete(id);
+      if (!row || (row.kind === "user" && !row.held && !row.steerUnknown && !row.steerPending && !row.error)) held.delete(id);
     }
   };
   /** Typed in chat `key` (a bot's main chat or a thread) while its turn runs: steered into that turn at once
@@ -3458,6 +3499,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       });
       bridge.onAny((ev) => {
         dispatch({ type: "event", ev, now: now() });
+        if (ev.event === "steer.leftover") {
+          const key = ev.session ? folderKey(ev.bot, ev.session) : ev.bot;
+          for (const row of state.chats[key]?.items ?? []) {
+            if (row.kind === "user" && row.held && row.steerLeftover && !held.has(row.id))
+              held.set(row.id, { bot: key, text: row.text, wire: row.sent ?? row.text });
+          }
+        }
         // a removed thread's late events (its turn's end) leave no blank chat behind
         if (ev.session && goneThreads.has(folderKey(ev.bot, ev.session))) dispatch({ type: "chat.forget", bot: folderKey(ev.bot, ev.session) });
         for (const l of [...bridgeListeners]) l(ev);
@@ -3586,6 +3634,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         if (chip) dispatch({ type: "reply.set", bot, chip: null });
         return;
       }
+      held.set(id, { bot, text: t, wire, ...(chip ? { reply_to: chip.session_id } : {}) });
       dispatch({ type: "local.user", bot, id, text: t, now: now(), reply, sent: wire, skills: tokenNames(t, bot) });
       if (chip) dispatch({ type: "reply.set", bot, chip: null });
       try {
@@ -3638,6 +3687,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ok = status === "queued";
         // Hermes could not say whether the agent saw it: the same as no answer, the person decides
         unknown = status === "uncertain";
+        // Completion can beat this reply. Without an attached receipt proving consumption, queued is not Read.
+        if (ok && !state.chats[bot]?.turn) { ok = false; unknown = true; }
       } catch (e) {
         // a clear refusal is sent normally after the turn; no answer at all (the bridge dropped, the bot went
         // offline, a timeout) may mean Hermes took it: never sent again on its own, the person decides
@@ -3713,6 +3764,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     openPlugins: (bot) => dispatch({ type: "ui.plugins", bot: bot ?? state.ui.pluginsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
     openApps: (bot) => dispatch({ type: "ui.apps", bot: bot ?? state.ui.appsBot ?? state.selectedBot ?? state.bots[0]?.name ?? null }),
+    async retryMessage(key, id) {
+      const row = state.chats[key]?.items.find((i): i is MessageItem => i.kind === "user" && i.id === id);
+      if (!row || (!row.error && !row.steerUnknown) || row.files?.length) return;
+      const p = held.get(id) ?? { bot: key, text: row.text, wire: row.sent ?? row.text };
+      held.set(id, p);
+      dispatch({ type: "send.retry", bot: key, id });
+    },
     async sendTo(bot, text) {
       if (!text.trim()) return;
       if (state.selectedBot !== bot || state.ui.view !== "chat") await selectBot(bot);

@@ -175,6 +175,79 @@ describe("typed during a turn: steered in at once (messenger style)", () => {
   });
 });
 
+describe("CLI receipt: steers left after the last tool batch", () => {
+  it("recovers the real incident after tools finished; sends it once after the turn", async () => {
+    const { f, a, chat } = await busy();
+    f.setSteer("queued");
+    const text = "도구가 끝난 뒤에도 이 메시지를 전달해 주세요";
+    await a.send(text);
+    f.emit({ event: "tool.end", bot: "kami", tool_id: "t", name: "web_search", ok: true, ms: 1 });
+    f.emit({ event: "message", bot: "kami", id: "old-answer", text: "the original answer" });
+    f.emit({ event: "steer.leftover", bot: "kami", text });
+    expect(heldIds(chat())).toHaveLength(1);
+    await turn(f);
+    expect(f.sends()).toEqual([text]);
+    f.emit({ event: "steer.leftover", bot: "kami", text }); // replay is not another send
+    await tick();
+    expect(f.sends()).toEqual([text]);
+  });
+  it("recovers only the unread suffix, ahead of a refused message", async () => {
+    const { f, a, chat } = await busy();
+    f.setSteer("queued");
+    await a.send("consumed");
+    await a.send("unread one");
+    await a.send("unread two");
+    f.setSteer("rejected");
+    await a.send("waiting");
+    f.emit({ event: "steer.leftover", bot: "kami", text: "unread one\nunread two" });
+    expect(heldIds(chat()).map((id) => chat().items.flatMap((i) => i.kind === "user" && i.id === id ? [i.text] : [])[0])).toEqual(["unread one", "unread two", "waiting"]);
+    await turn(f);
+    expect(f.sends()).toEqual(["unread one"]);
+    await turn(f);
+    expect(f.sends()).toEqual(["unread one", "unread two"]);
+  });
+  it("an unreadable receipt stays visible, saved in the draft, never resent automatically", async () => {
+    const { f, a, chat, store } = await busy();
+    f.setSteer("queued");
+    await a.send("maybe lost");
+    f.emit({ event: "message", bot: "kami", id: "a", text: "not proof of delivery" });
+    f.emit({ event: "steer.leftover", bot: "kami", unknown: true });
+    await turn(f);
+    expect(chat().items.find((i) => i.kind === "user")).toMatchObject({ steerUnknown: true });
+    expect(heldDrafts(store.getState(), {})).toEqual({ kami: "maybe lost" });
+    expect(f.sends()).toEqual([]);
+  });
+  it("a failed recovery stays marked and the explicit retry uses the same chat and row", async () => {
+    const { f, a, chat } = await busy();
+    f.setSteer("queued");
+    await a.send("not lost");
+    f.emit({ event: "steer.leftover", bot: "kami", unknown: true });
+    await turn(f);
+    const id = chat().items.find((i) => i.kind === "user")!.id;
+    const plain = f.bridge.request;
+    f.bridge.request = (async (op: string, params: Record<string, unknown>) => {
+      if (op === "chat.send") throw new Error("send failed");
+      return plain(op as never, params as never);
+    }) as typeof plain;
+    await a.retryMessage("kami", id);
+    await tick();
+    expect(chat().items.find((i) => i.id === id)).toMatchObject({ error: "send failed" });
+    f.bridge.request = plain;
+    await a.retryMessage("kami", id);
+    await tick();
+    expect(f.sends()).toEqual(["not lost"]);
+    expect(userTexts(chat())).toEqual(["not lost"]);
+  });
+  it("accepted but unsettled steers survive an app reload as drafts", async () => {
+    const { f, a, store } = await busy();
+    f.setSteer("queued");
+    await a.send("keep me");
+    expect(heldDrafts(store.getState(), {})).toEqual({ kami: "keep me" });
+    f.emit({ event: "steer.leftover", bot: "kami", text: "" });
+    expect(heldDrafts(store.getState(), {})).toEqual({});
+  });
+});
+
 describe("steer queue: FIFO", () => {
   it("holds messages typed during a turn and sends them one per turn end, in order", async () => {
     const { f, a, chat } = await busy();

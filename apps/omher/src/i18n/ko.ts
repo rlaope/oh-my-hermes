@@ -1644,6 +1644,7 @@ export const ko: Record<Key, string> = {
   "att.tooBig": "100 MB 초과",
   "att.failed": "{name} 첨부 실패 · {error}",
   "bub.replyTarget": "답장 대상",
+  "bub.retry": "다시 보내기",
   "bub.notSent": "보내지 못함 · {error}",
   "bub.quoteTip": "이 답장의 원래 메시지 보기",
   "bub.quoteMore": "이전 {n}개 더",
@@ -2197,7 +2198,7 @@ export const ko: Record<Key, string> = {
   "lost.failed": "버리지 못했어요: {error}",
   "bub.waiting": "대기 중 · 잃어버린 턴을 버리면 실행돼요",
   "bub.queued": "대기 중 · 지금 턴이 끝나면 실행돼요",
-  "sq.unknown": "이미 답에 들어갔을 수 있어요",
+  "sq.unknown": "전달을 확인하지 못했어요 · 이미 답에 들어갔을 수 있어요",
   "sq.unused": "쓰이지 않음 · 답이 먼저 멈췄어요",
   "sq.heldReread": "대기 중 · 연결이 돌아와 대화를 다시 읽는 중이에요",
   // threads under a bot (src/threads)
