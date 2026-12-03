@@ -244,17 +244,18 @@ SHARED_MACHINE_LINE: Final = ("Other agents share this machine: run only the bui
 # What a node with a park left is told about a long wait, after its handoff line (`task_for`), in a session that
 # outlives its turn. Hermes ends a subagent's own background processes when the subagent finishes and delivers no
 # notice of them to the parent; `process_manage(action="handoff")` moves one to the parent, which then gets its
-# completion notice (read from Hermes a6d60eda2aa, 2026-12-01; the action is absent before 2026-11-11, hence the
-# fallback the line names).
+# completion notice when the process was started with `notify` (the handover moves the owner only), read from Hermes
+# a6d60eda2aa, 2026-12-01; the action is absent before 2026-11-11, hence the fallback the line names.
 LONG_WAIT_LINE: Final = (
     f"A wait of more than about {LONG_WAIT_MINUTES} minutes on work that runs without you (a CI run, a remote job, a "
     "long background process) is not yours to sit through: nothing wakes a child, so sleeping or polling only holds "
     f"this node open. Do what does not depend on it, then write a line starting `{PARKED_PREFIX}` into the handoff "
     "naming what is still running and the command that checks it, write under it what is left to do once it "
     "finishes, and stop. Leave that one job running whatever else you are told to stop: a background process you "
-    "started yourself ends with you unless you first hand it to the parent (`process_manage` action=handoff), and "
-    f"where that is refused the `{PARKED_PREFIX}` line says how to start it again. The parent waits for it, and this "
-    "node goes out again to finish from that line.")
+    "started yourself ends with you unless you first hand it to the parent (`process_manage` action=handoff; the "
+    "parent hears of its end only if it was started with notify=true), and where that is refused the "
+    f"`{PARKED_PREFIX}` line says how to start it again. The parent waits for it, and this node goes out again to "
+    "finish from that line.")
 # What a node that has parked `MAX_PARKS` times is told instead: another park would be refused.
 NO_PARK_LEFT_LINE: Final = (
     f"This node has handed a wait back {MAX_PARKS} times and cannot again: finish it in this attempt, or say plainly "
@@ -2653,15 +2654,24 @@ def hands_a_wait_back(head: bytes) -> bool:
 
     List, quote, emphasis and heading marks before it do not hide it (``- PARKED:``, ``**PARKED:**``); a sentence
     that only mentions the word is no hand-back, and neither is a line inside a fenced code block (a node that
-    documents this protocol quotes one).
+    documents this protocol quotes one). Only a block that opens and closes hides a line: a one-line
+    ```` ```cmd``` ```` is inline code, and a fence nothing closes hides nothing, so neither lets unfinished work
+    through as accepted.
     """
-    fenced = False
+    fence = ""       # the mark of the block the line is in
+    inside = False   # a line of that block starts with the prefix
     for line in head.decode("utf-8", errors="replace").split("\n"):
-        if line.lstrip(" \t>").startswith(("```", "~~~")):
-            fenced = not fenced
-        elif not fenced and line.lstrip(" \t-*>#`_").startswith(PARKED_PREFIX):
-            return True
-    return False
+        bare = line.lstrip(" \t>")
+        mark = bare[:3] if bare[:3] in ("```", "~~~") else ""
+        if mark and not fence and mark[0] not in bare.lstrip(mark[0]):
+            fence, inside = mark, False
+        elif mark and mark == fence and not bare.strip(mark[0] + " \t\r"):
+            fence = ""
+        elif line.lstrip(" \t-*>#`_").startswith(PARKED_PREFIX):
+            if not fence:
+                return True
+            inside = True
+    return bool(fence) and inside
 
 
 def _park_deadline(value: object, now: float) -> float:

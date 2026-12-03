@@ -357,9 +357,9 @@ class ParkedSayTests(unittest.TestCase):
             "Node a is parked on gh pr checks 41 and is offered again at its wake_at (2027-01-15 08:30 UTC) at the "
             "latest. Nothing wakes this session by itself, and OMH starts no timer: arm the wait now with terminal "
             "(background=true, notify=true) on a command that exits when that work ends (a CI run: `gh pr checks "
-            "<number> --watch` or `gh run watch <id>`; anything else: `sleep 1800`; a process the child handed to you notifies "
-            "by itself). When its notice opens a turn, "
-            'whatever its exit code, call omh_dag action=ready run=feat node=a handle="gh pr checks 41": the node '
+            "<number> --watch` or `gh run watch <id>`; anything else: `sleep 1800`). When its notice opens a turn, or the "
+            "notice of a process the child handed to you, whatever the exit code, "
+            'call omh_dag action=ready run=feat node=a handle="gh pr checks 41": the node '
             "goes out at once, before wake_at, and its child reads what the wait came to. Do not poll in the "
             "foreground."))
 
@@ -464,6 +464,18 @@ class ParkedHandoffTests(unittest.TestCase):
         self.assertFalse(dag_run.hands_a_wait_back(quoted.replace(b"```", b"~~~")))
         # The block closes: a real line after it still counts.
         self.assertTrue(dag_run.hands_a_wait_back(quoted + b"PARKED: ci:run-10 is running\n"))
+        # A block with a language named, and a second block after the first.
+        self.assertFalse(dag_run.hands_a_wait_back(b"```text\nPARKED: ci:1\n```\nok\n```\nPARKED: ci:2\n```\n"))
+
+    def test_only_a_block_that_opens_and_closes_hides_a_line(self) -> None:
+        """Mutation: toggle on any line that starts with a fence mark: inline code on its own line, or a fence the
+        child never closed, hides the real line and unfinished work is accepted."""
+        inline = b"Built the client.\n```gh run view 9```\nPARKED: ci:9 is running\n"
+        self.assertTrue(dag_run.hands_a_wait_back(inline))
+        unclosed = b"Built the client.\n```\ngh run view 9\nPARKED: ci:9 is running\nLeft: wire the CLI.\n"
+        self.assertTrue(dag_run.hands_a_wait_back(unclosed))
+        # An unclosed block with no such line in it hides nothing and adds nothing.
+        self.assertFalse(dag_run.hands_a_wait_back(b"Built the client.\n```\ngh run view 9\n"))
 
 
 class TaskTextTests(unittest.TestCase):
@@ -488,7 +500,9 @@ class TaskTextTests(unittest.TestCase):
         self.assertIn("stop the background jobs you started", contexts["api"])
         self.assertIn("Leave that one job running whatever else you are told to stop", dag_run.LONG_WAIT_LINE)
         # Hermes ends a subagent's own background processes with it: the line names the way one outlives the child.
-        self.assertIn("(`process_manage` action=handoff)", dag_run.LONG_WAIT_LINE)
+        self.assertIn("`process_manage` action=handoff", dag_run.LONG_WAIT_LINE)
+        # The handover moves the owner only: the parent hears of the end if the job was started to notify.
+        self.assertIn("only if it was started with notify=true", dag_run.LONG_WAIT_LINE)
 
     def test_a_node_with_no_park_left_is_told_to_finish_or_say_it_is_blocked(self) -> None:
         """Mutation: keep the hand-back line after the last park: the child stops on a park the engine refuses."""
@@ -588,7 +602,7 @@ class GuidanceTests(unittest.TestCase):
         self.assertIn(f"`{dag_run.PARKED_PREFIX}`", steps)
         self.assertIn("settled `parked`", steps)
         loop = " ".join(run_loop_reference().split())
-        for phrase in (f"`{dag_run.PARKED_PREFIX}`", "background=true, notify=true", "action=ready run=<run> node=<id> handle=<handle>", "whatever its exit code",
+        for phrase in (f"`{dag_run.PARKED_PREFIX}`", "background=true, notify=true", "action=ready run=<run> node=<id> handle=<handle>", "whatever the exit code",
                        "before `wake_at`", "OMH starts no timer", "release different work", "`handoff_parked`"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, loop)

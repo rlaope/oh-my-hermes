@@ -107,7 +107,8 @@ cycle, and cannot be repaired.
 OMH starts no timer or poll, and a session resumes only on a person's message or a completion notice, so the
 `say` of that settle tells you to arm the wait: `terminal` with background=true, notify=true on a command that
 exits when the work ends (`gh pr checks <number> --watch`, `gh run watch <id>`, or `sleep <seconds>` to the
-deadline; a process the child handed to you notifies by itself). When its notice opens a turn, whatever its exit code, call
+deadline). When its notice opens a turn, or the notice of a process the child handed to you, whatever the exit
+code, call
 `omh_dag action=ready run=<run> node=<id> handle=<handle>` as the `say` wrote it: the node goes out at once,
 before `wake_at`. Plain `ready` offers it only from `wake_at` on. Either way the same node gets a fresh attempt
 naming the handle and its earlier handoff, not replacement work, and its child judges what the wait came to. A
