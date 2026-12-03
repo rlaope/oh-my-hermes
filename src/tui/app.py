@@ -401,6 +401,7 @@ from .transcript import (
     review_line,
 )
 from . import proofread
+from .ui_chart import ChartPager, ChartView
 from .update_notice import UpdateCheck, fetch_latest
 from .update_notice_switch import update_check_off
 from .wallpaper import TICK_SECONDS as WALLPAPER_TICK_SECONDS
@@ -2780,6 +2781,7 @@ class App(ModesMixin, AgentViewMixin):
         self.tail_misses: dict[str, int] = {}  # agent id -> answers in a row without a tail
         # The cells a click opens, as last drawn: rows above the region's last row → the entries on that row.
         self.clickable: dict[int, tuple[Hit, ...]] = {}
+        self.chart_clickable: tuple[ChartView, int, tuple[Hit, ...]] | None = None
         self.frame_budget: Budget | None = None  # the rows the last frame gave each part of the region
         self.frame_tall = False  # the last frame drew the `/resume` cards past an ordinary slot's cap (`tall_cap`)
         self.frame_busy = False  # the last frame was drawn while a turn ran
@@ -3527,6 +3529,7 @@ class App(ModesMixin, AgentViewMixin):
                     self._full_redraw()
             cols = self.size[0]
             try:
+                self.transcript.freeze_chart()
                 stable = self.transcript.take_stable_lines(cols, self.theme, final=True)
                 if stable:
                     self.region.flush_above(stable, cols, self.size[1])
@@ -4598,6 +4601,8 @@ class App(ModesMixin, AgentViewMixin):
         view = self.viewing
         if view is not None and view.watch_sid and event.session_id == view.watch_sid:
             self._view_event(view, event)  # the viewed child's mirrored events: its transcript's, never main's
+            if event.type == "tool.complete" and self.slot is not None:
+                view.transcript.freeze_chart()
             return
         if not event.type.startswith(contract.GATEWAY_SCOPED_EVENT_PREFIX) and event.session_id != self.sid:
             return
@@ -4660,6 +4665,8 @@ class App(ModesMixin, AgentViewMixin):
                 self._note_turn(self._turn_end(payload))
                 self.transcript.hermes_resuming = self._arm_auto_continue(payload)
             self.transcript.apply(event)
+            if event.type == "tool.complete" and self.slot is not None:
+                self.transcript.freeze_chart()
             self._track_sent_now(event.type)
             self._count_streamed(event.type, payload)
             if event.type == "tool.complete" and isinstance(payload, Mapping):
@@ -4983,7 +4990,9 @@ class App(ModesMixin, AgentViewMixin):
         if self.slot is not None:
             self.waiting_requests.append(request)
             return
+        self._screen_transcript().freeze_chart()
         if (self.viewing is not None or self.view_opening is not None) and self._request_owner(request.params) == self.sid:
+            self.transcript.freeze_chart()
             self._leave_view()  # main's question is answered on main's screen, the drafts as they were, an open dropped
         if self.pager is not None:
             self._leave_pager()
@@ -5164,7 +5173,7 @@ class App(ModesMixin, AgentViewMixin):
                 self._launch_picker_click(event)
             elif self.pager is not None:
                 self._pager_mouse(event)
-            else:
+            elif not self._chart_click(event):
                 self._on_mouse(event)  # never a key: whatever it is, it types nothing
             return
         self.wheel_lent = False  # the screen's mouse is the TUI's again from the next frame: a drag copies clean
@@ -5282,6 +5291,8 @@ class App(ModesMixin, AgentViewMixin):
         if self.slot is None and (self._attachment_input(event) or self._escape(event)):
             return
         if self.slot is None and isinstance(event, Key) and (self._menu_moves(event) or self._menu_enter(event)):
+            return
+        if self._chart_range_key(event):
             return
         if self.slot is None and self._recall_queue(event):
             return
@@ -5805,6 +5816,8 @@ class App(ModesMixin, AgentViewMixin):
                 and bool(action.text.strip())
             )
             images = tuple(image for _label, image in action.images if isinstance(image, Attachment))
+            if self.slot is None and action.text.strip() and not action.shown.startswith("/"):
+                self._screen_transcript().freeze_chart()
             dest = self._submit_dest() if self.slot is None else DEST_MAIN  # decided once, here; a hold keeps it
             if dest != DEST_MAIN:  # the subagent on screen or the one `s` picked: never main, under the view's policy
                 self._submit_to_child(dest, action, images, steer, now)
@@ -5846,7 +5859,9 @@ class App(ModesMixin, AgentViewMixin):
         if self.composer.pending:
             self.composer._drop_pending()  # it works over an armed Vim leader or a half-typed command, which it drops
         if event.char == "o":
-            if self.slot is None:
+            if (chart := self._docked_chart()) is not None:
+                self._show_pager(ChartPager(chart))
+            elif self.slot is None:
                 self._details_view()
             else:
                 self._question_view()
@@ -5954,6 +5969,10 @@ class App(ModesMixin, AgentViewMixin):
             return True
         if self._menu_entries():
             self.menu_closed = self.composer.text
+            return True
+        if self._docked_chart() is not None:
+            self._screen_transcript().freeze_chart()
+            self.escape_armed = None
             return True
         if self.viewing is not None or self.view_opening is not None:
             self._leave_view()  # back to main; stopping main's turn is Esc's on the main screen only
@@ -6982,6 +7001,7 @@ class App(ModesMixin, AgentViewMixin):
         images whose staging Hermes answered. Until it goes it is `unsent`:
         Esc, a session switch or a new gateway gives it back to the draft.
         """
+        self.transcript.freeze_chart()
         self._settle_claim()
         self.turn_pending = True  # a prompt sent meanwhile goes behind this one
         self.busy_since = self.clock()
@@ -8546,6 +8566,8 @@ class App(ModesMixin, AgentViewMixin):
         subagents) is dropped before the new one is adopted.
         The caller says so in the new transcript, after its own notice.
         """
+        if isinstance(self.pager, ChartPager):
+            self._leave_pager()
         self._leave_view(redraw=False)  # its watch session closes before the session it belongs to
         old = self.sid
         self.in_launch_session = False
@@ -10792,6 +10814,7 @@ class App(ModesMixin, AgentViewMixin):
         if self.pager is not None:
             self.bg_row_shown = False
             self.clickable = {}
+            self.chart_clickable = None
             self._set_mouse(True, drag=True)  # the alternate screen has no scrollback to take: the pager scrolls itself
             self._refresh_agent_log()
             self.terminal.write(self.pager.frame(*self.size, self.theme, self._erase_ground()))
@@ -10936,6 +10959,13 @@ class App(ModesMixin, AgentViewMixin):
         if busy:
             self.view_hold = (wanted, frame.budget.agents, self._working_rows())
         self._take_clickable(frame.budget, self._clickable_rows())
+        chart = self._docked_chart()
+        self.chart_clickable = None
+        if chart is not None and frame.budget.slot:
+            control, hits = chart.controls(cols, self.theme)
+            if hits and frame.lines[frame.budget.slot_top] == control:
+                self.chart_clickable = chart, frame.budget.total - 1 - frame.budget.slot_top, hits
+        self._take_main_mouse(bool(self.clickable or self.chart_clickable))
         if self.launch_picker is not None:
             self._take_launch_clickable(frame.budget, cols, rows)
 
@@ -11059,6 +11089,8 @@ class App(ModesMixin, AgentViewMixin):
             say, say_style = tuple(form.format(seconds=seconds) for form in GATEWAY_RESTARTING_SAY), self.theme.warn
         elif self._newline_keys_due():
             say = NEWLINE_KEYS
+        if not say and (chart := self._docked_chart()) is not None:
+            say = "← → range · ^O zoom · Esc closes" if len(chart.ranges) > 1 else "^O zoom · Esc closes"
         if not say and self._proofread_foreground():
             correction, spelling = self._proofread_at_cursor()
             if (correction is None and spelling is None) or self.proofread_status == proofread.DICTIONARY_ERROR:
@@ -11553,6 +11585,41 @@ class App(ModesMixin, AgentViewMixin):
         cols, rows = self.size
         return self.picker.fits_cards(cols, tall_cap(rows, cols))
 
+    def _docked_chart(self) -> ChartView | None:
+        if (not self._composer_open() or self.proofread_review is not None or self._menu_rows()
+                or self.tell_draft is not None or self.rewind is not None or self.agent_steer is not None):
+            return None
+        chart = self._screen_transcript().chart_view
+        floor = 4 if chart is not None and len(chart.ranges) > 1 else 3
+        return chart if slot_cap(self.size[1], self.size[0]) >= floor else None
+
+    def _chart_range_key(self, event: Key | Paste) -> bool:
+        if (not isinstance(event, Key) or event.name not in (LEFT, RIGHT) or event.ctrl or event.alt or event.shift
+                or self.composer.text or self.composer.pending or self.composer.visual):
+            return False
+        chart = self._docked_chart()
+        if chart is None or len(chart.ranges) == 1:
+            return False
+        chart.step(event.name)
+        self.escape_armed = None
+        return True
+
+    def _chart_click(self, event: Mouse) -> bool:
+        if (self.chart_clickable is None or self.redraw_at is not None or event.button != BUTTON_LEFT
+                or not event.pressed or event.motion or event.shift or event.alt or event.ctrl):
+            return False
+        chart, above, hits = self.chart_clickable
+        last = self.region.last_row(self.size[1])
+        if last is None or last - (event.y - 1) != above or chart is not self._docked_chart():
+            return False
+        for hit in hits:
+            if hit.start <= event.x - 1 < hit.end:
+                chart.index = int(hit.subagent_id)
+                self._drop_selection()
+                self.dirty = True
+                return True
+        return False
+
     def _slot_lines(self, cols: int, rows: int) -> list[Line]:
         """The slot's rows, at most `_slot_cap`."""
         cap = self._slot_cap(cols, rows)
@@ -11605,8 +11672,11 @@ class App(ModesMixin, AgentViewMixin):
         notice = [note.line(cols, self.theme) for note in said]
         shown = goal_line(self.goal, cols, self.theme)
         goal = [shown] if shown is not None and cap > taken + len(notice) else []
-        menu = self._drawn("the menu or HUD panel",
-                           lambda: self._menu_or_panel_lines(cols, cap - taken - len(notice) - len(goal)), cols)
+        room = cap - taken - len(notice) - len(goal)
+        if (chart := self._docked_chart()) is not None and (dock := chart.dock(cols, self.theme, room)):
+            self.panel_shown = self.plan_room_collapsed = False
+            return dock + goal + notice + waiting
+        menu = self._drawn("the menu or HUD panel", lambda: self._menu_or_panel_lines(cols, room), cols)
         if self.menu_below:  # the menu goes under the composer, and the panel stays away as it does for the menu
             self.menu_under, menu = menu, []
             self.panel_shown = False

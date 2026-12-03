@@ -2119,6 +2119,45 @@ class LocalCommandTests(AppTestCase):
     def after_reply(self, run: Run) -> Callable[[], bool]:
         return lambda: "later." in run.terminal.history() and run.terminal.idle()
 
+    def test_chart_range_keys_repaint_locally_in_the_running_app(self) -> None:
+        def event(kind: str, payload: dict) -> str:
+            return json.dumps({"jsonrpc": "2.0", "method": "event",
+                               "params": {"type": kind, "session_id": LIVE_ID, "payload": payload}})
+
+        tool = {"tool_id": "chart-1", "name": "omh_ui"}
+        components = [{"id": "root", "component": "Chart", "title": "Requests by day",
+                       "points": [{"label": f"Day {i:02}", "value": i} for i in range(1, 19)]}]
+        played = spans("session", "startup", "create")
+        end = sum(stop - start for start, stop in played)
+        scenario = Scenario("session", played, answers=startup_answers(), inject=(
+            (end, event("tool.start", {**tool, "args": {"components": components}})),
+            (end, event("tool.complete", {**tool, "result": {"shown": True}})),
+        ))
+        for cols, rows, background in ((80, 24, "#101010"), (120, 40, "#f0f0f0")):
+            with self.subTest(cols=cols, rows=rows, background=background):
+                run = self.prepare(scenario, cols=cols, rows=rows)
+                run.terminal.background = background
+                shows = run.terminal.shows
+                run.terminal.script(
+                    Step(b"\x1b[D", when=shows("18 of 18 points"), capture="dock", label="automatic dock"),
+                    Step(b"\x1b[D", when=shows("14 of 18 points"), label="last fourteen"),
+                    Step(b"\x0f", when=shows("7 of 18 points"), label="zoom locally"),
+                    Step(b"\x1b", when=shows("Day 12"), capture="last-seven", label="last seven in zoom"),
+                    Step(b"\x1b", when=shows("^O zoom"), label="back in the dock"),
+                    Step(b"\x04", when=lambda: shows("7 of 18 points")() and not shows("^O zoom")(),
+                         label="frozen snapshot"),
+                )
+                self.run_main(run)
+                self.assert_clean_run(run)
+                dock = "\n".join(run.terminal.captures["dock"])
+                filtered = "\n".join(run.terminal.captures["last-seven"])
+                self.assertIn("[All]", dock)
+                self.assertNotIn("/chart", dock)
+                self.assertNotIn("Day 11", filtered)
+                self.assertIn("Day 12", filtered)
+                self.assertIn("scale 0–18", filtered)
+                self.assertTrue(all(frame.get("method") in STARTUP_METHODS for frame in run.frames), run.frames)
+
     def test_new_typed_while_an_approval_waits_never_leaves_the_turn_and_runs_once_it_ends(self) -> None:
         # Typed during the turn, `/fresh` (Hermes' alias of /new) waits in the queue: the approval stays the
         # person's, who denies it; the deny stops the turn, the queue comes back to the composer as after any
