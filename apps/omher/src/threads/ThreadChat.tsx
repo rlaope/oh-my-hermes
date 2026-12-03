@@ -8,6 +8,8 @@ import { Timeline } from "../chat/parts/Timeline";
 import { Composer } from "../chat/parts/Composer";
 import { PanelButton } from "../chat/parts/PanelButton";
 import { LostTurnBlock } from "../chat/parts/LostTurnBlock";
+import { ComputerLine } from "../chat/computer/ComputerLine";
+import { latestAnswer } from "../chat/computer/needsScreen";
 import { promptsOf } from "../chat/parts/promptHistory";
 import { Avatar } from "../ui";
 import { slots } from "../features";
@@ -65,11 +67,15 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           face={<Avatar bot={bot.name} size={28} />}
           connectionNotice={false}
           speak={bot}
-          afterAnswer={(it) =>
-            cards
-              .filter((c) => c.at === it.id)
-              .map((c) => <ThreadPrCard key={c.url} pr={c} remote={remote} busy={busy} onRefresh={() => prs.read(bot.name, thread, "refresh")} />)
-          }
+          afterAnswer={(it) => (
+            <>
+              {cards
+                .filter((c) => c.at === it.id)
+                .map((c) => <ThreadPrCard key={c.url} pr={c} remote={remote} busy={busy} onRefresh={() => prs.read(bot.name, thread, "refresh")} />)}
+              {/* the thread's latest answer needed the screen: the same line as the main chat, for the bot itself */}
+              {latestAnswer(chat?.items)?.id === it.id && <ComputerLine bot={bot} answer={it} running={!!chat?.turn} />}
+            </>
+          )}
           emptyHint={
             !chat?.turn && (
               <div className="th-empty" data-testid="thread-empty">

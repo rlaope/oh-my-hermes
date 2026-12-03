@@ -13,7 +13,7 @@ import { useServerMode } from "../../app/remote";
 import { t, type Key } from "../../i18n";
 import { Avatar } from "../../ui";
 import { errorLine, Toggle } from "../../pages/kit";
-import { checkLook, driverActions, flipFailure, grantKey, overall, platformName, readOnReturn, switchOff } from "./computer";
+import { checkLook, driverActions, flipFailure, grantKey, grantTone, overall, platformName, readOnReturn, switchOff } from "./computer";
 import "./computer.css";
 
 type Verb = "install" | "grant";
@@ -244,15 +244,19 @@ export function ComputerPage() {
                 {read.can_grant && (
                   <>
                     <Row title={t("cu.accessibility")} hint={t("cu.accessibilityHint")}>
-                      <span className={`st-val cu-st ${read.accessibility === true ? "ok" : "warn"}`} data-testid="computer-accessibility">
+                      <span className={`st-val cu-st ${grantTone(read.accessibility)}`} data-testid="computer-accessibility">
                         {t(grantKey(read.accessibility))}
                       </span>
                     </Row>
                     <Row title={t("cu.screenRecording")} hint={t("cu.screenRecordingHint")}>
-                      <span className={`st-val cu-st ${read.screen_recording === true ? "ok" : "warn"}`} data-testid="computer-screen">
+                      <span className={`st-val cu-st ${grantTone(read.screen_recording)}`} data-testid="computer-screen">
                         {t(grantKey(read.screen_recording))}
                       </span>
                     </Row>
+                    {/* macOS only (can_grant): whose name the dialogs carry, and Tahoe's extra prompt */}
+                    <p className="cu-result pg-note cu-helper" data-testid="computer-helper-note">
+                      {t("cu.helperNote")}
+                    </p>
                   </>
                 )}
                 {read.checks.map((c, i) => {

@@ -1,0 +1,59 @@
+/* The chat's computer-use line (ComputerLine.tsx): one muted line under the answer, a text button, an x. No card. */
+.cul {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 2px 8px;
+  max-width: min(560px, 100%);
+  margin: 2px 0 8px 36px;
+  font-size: 12.5px;
+  line-height: 1.45;
+  color: var(--muted);
+}
+.cul-t {
+  min-width: 0;
+}
+.cul-sep {
+  color: var(--quiet);
+}
+.cul-go {
+  padding: 1px 4px;
+  margin-left: -4px;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.cul-go:hover:not(:disabled) {
+  background: var(--hover);
+}
+.cul-go:disabled {
+  color: var(--muted);
+  cursor: default;
+}
+.cul-go:focus-visible,
+.cul-x:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.cul-x {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: var(--quiet);
+  cursor: pointer;
+}
+.cul-x:hover {
+  background: var(--hover);
+  color: var(--body);
+}
