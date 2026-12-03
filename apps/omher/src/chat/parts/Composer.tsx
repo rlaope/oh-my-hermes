@@ -423,9 +423,7 @@ export function Composer({
             : tx("cmp.skillHint", { example: <code>/plan</code>, bot: bot.display_name })}
         </div>
       )}
-      {/* data-answering: the bot is answering and is not waiting on the person (a look may show it, as the Hermes
-          colour set does on the composer's edge) */}
-      <div className={`composer${has ? " has" : ""}`} data-testid="composer-box" data-answering={running && !asking ? "" : undefined}>
+      <div className={`composer${has ? " has" : ""}`} data-testid="composer-box">
         {mic.line}
         <Chips chips={chips} onRemove={remove} />
         {err && (

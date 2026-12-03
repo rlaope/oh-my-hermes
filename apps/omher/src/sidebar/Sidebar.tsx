@@ -123,16 +123,7 @@ export function Sidebar() {
       <div className="side-top">
         <div className="brand">
           <img src={logo} alt="" />
-          {s.ui.look.palette === "hermes" ? (
-            // the Hermes colour set's lockup, after the Hermes Agent desktop app's own (a wordmark over a mono
-            // caption): the project's name, with the app's under it. Brand marks, never translated.
-            <span className="brand-hm" data-testid="brand-hermes">
-              <b>Oh-My-Hermes</b>
-              <i>{"// omher"}</i>
-            </span>
-          ) : (
-            <b>omher</b>
-          )}
+          {s.ui.look.palette === "hermes" ? <b data-testid="brand-hermes">Oh-My-Hermes</b> : <b>omher</b>}
         </div>
         <div className="side-add">
           <OmhNotice />

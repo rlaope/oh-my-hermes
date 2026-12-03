@@ -277,11 +277,9 @@ All notable changes will be documented here.
   set. The other six change the accent only; Hermes also changes the surfaces, the text, the lines and the corners:
   a navy stage and sidebar with the brand blue `#0000f2` in dark, neutral grays with the blue as the ink of links in
   light, and titles in Oswald (bundled, 72 kB; titles only, so Korean, Japanese and Chinese text keeps omher's own
-  fonts). The top of the sidebar reads "Oh-My-Hermes" in that face over a small "// omher"; section labels and
-  times are in the mono face. The composer is the redesign's card: top corners only, with a 2px blue-to-yellow edge
-  under it that is weak at rest, strong while the composer holds focus, and carries a moving light while the bot
-  answers (not while it waits on an approval or a question). States ease instead of switching (rows, buttons, menus, a page coming in), with the redesign's own
-  durations and curve; nothing loops while the window is idle, and reduced motion turns all of it off. The line
+  fonts). The top of the sidebar reads "Oh-My-Hermes" in that face. The set stops there: no surface carries a
+  gradient, a glow or a shadow of the set's own, labels stay in omher's text face, the composer is omher's own card,
+  and nothing animates because the set is picked. The line
   under "Colour" says what the set changes while it is picked. omher's own terminal theme follows the set (the
   stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog and
   an import are drawn as they are, and colours edited by hand stay as edited on top of the pair. The values are the redesign's own tokens (NousResearch/hermes-agent,

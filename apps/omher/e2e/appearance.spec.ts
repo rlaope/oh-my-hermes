@@ -9,7 +9,7 @@ const SHOTS = join(dirname(fileURLToPath(import.meta.url)), "__shots__");
 
 test.use({ colorScheme: "dark" });
 
-async function mock(op: string, args: Record<string, unknown> = {}): Promise<any> {
+async function mock(op: string): Promise<any> {
   const ws = new WebSocket(`ws://127.0.0.1:${MOCK}/?token=e2e`);
   await new Promise<void>((res, rej) => {
     ws.onopen = () => res();
@@ -20,7 +20,7 @@ async function mock(op: string, args: Record<string, unknown> = {}): Promise<any
       const msg = JSON.parse(String(m.data));
       if (msg.id === "x1") res(msg);
     };
-    ws.send(JSON.stringify({ id: "x1", op, ...args }));
+    ws.send(JSON.stringify({ id: "x1", op }));
   });
   ws.close();
   return reply.result;
@@ -136,10 +136,10 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   expect(await face(".st-row b")).not.toBe("Oswald");
   await page.evaluate(() => document.fonts.ready);
   await expect.poll(() => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Oswald" && f.status === "loaded"))).toBe(true);
-  // the top of the sidebar reads Oh-My-Hermes in that face, over the app's name; the logo beside it is untouched
-  await expect(page.getByTestId("brand-hermes").locator("b")).toHaveText("Oh-My-Hermes");
-  await expect(page.getByTestId("brand-hermes").locator("i")).toHaveText("// omher");
-  expect(await face('[data-testid="brand-hermes"] b')).toBe("Oswald");
+  // the top of the sidebar reads Oh-My-Hermes in that face, in plain ink; the logo beside it is untouched
+  await expect(page.getByTestId("brand-hermes")).toHaveText("Oh-My-Hermes");
+  expect(await face('[data-testid="brand-hermes"]')).toBe("Oswald");
+  expect(await page.getByTestId("brand-hermes").evaluate((e) => getComputedStyle(e).backgroundImage)).toBe("none");
   expect(await page.locator(".brand img").count()).toBe(1);
 
   // light: its own surfaces, not dark's navy and not the default light's
@@ -159,78 +159,40 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   await expect(page.locator(".brand b")).toHaveText("omher");
 });
 
-test("Hermes: the composer's edge is its focus signal, states ease, nothing loops at rest, and reduced motion turns it all off", async ({ page }) => {
+test("Hermes: the set is its colours, its titles and its corners, with no gradient, glow or animation of its own", async ({ page }) => {
   await open(page);
   await page.evaluate(async () => {
     const m = await import(/* @vite-ignore */ "/src/state/store.ts");
     m.getStore().actions.setLook({ palette: "hermes" });
   });
   await expect(page.locator("html")).toHaveAttribute("data-palette", "hermes");
+  const drawn = (sel: string) =>
+    page
+      .locator(sel)
+      .first()
+      .evaluate((e) => [getComputedStyle(e).backgroundImage, getComputedStyle(e).boxShadow]);
+  for (const sel of [".window > .main", ".side", ".bot.active", ".head", '[data-testid="bubble-user"] .b', '[data-testid="bubble-bot"] .b']) expect(await drawn(sel), sel).toEqual(["none", "none"]);
+  // the composer is the app's own card: nothing is drawn under it, and a send button that can send does not glow
   const composer = page.locator(".composer").first();
-  const edge = (prop: string) => composer.evaluate((e, p) => getComputedStyle(e, "::after").getPropertyValue(p), prop);
-  // a 2px edge flush under the card, which has no bottom border or bottom corners of its own
-  expect(await edge("height")).toBe("2px");
-  expect(await composer.evaluate((e) => [getComputedStyle(e).borderBottomWidth, getComputedStyle(e).borderBottomLeftRadius])).toEqual(["0px", "0px"]);
-  // weak at rest, strong while the composer holds focus
-  await page.locator(".head-title").click();
-  await expect.poll(() => edge("opacity")).toBe("0.45");
-  await composer.locator("textarea").focus();
-  await expect.poll(() => edge("opacity")).toBe("0.9");
-
-  // a state eases into the next, and what arrives animates in
-  const row = page.getByTestId("bot-kami");
-  expect(await row.evaluate((e) => getComputedStyle(e).transitionProperty)).toContain("transform");
-  expect(await row.evaluate((e) => getComputedStyle(e).transitionDuration)).toContain("0.18s");
+  expect(await composer.evaluate((e) => [getComputedStyle(e, "::after").content, getComputedStyle(e).borderBottomWidth])).toEqual(["none", "1px"]);
+  await composer.locator("textarea").fill("Ship it");
+  expect((await drawn(".composer.has .send"))[1]).toBe("none");
+  // section labels stay in the app's own text face, with nothing put before them
+  const label = page.locator(".side-sh").first();
+  expect(await label.evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
+  expect(await label.evaluate((e) => getComputedStyle(e).fontFamily)).toBe(await page.locator(".bot-n").first().evaluate((e) => getComputedStyle(e).fontFamily));
+  // nothing of the set's animates: a page and its title arrive as they do under every other set
   await page.getByTestId("nav-settings").click();
   await expect(page.getByTestId("appearance")).toBeVisible();
-  const stPage = page.locator(".st-page").first();
-  expect(await stPage.evaluate((e) => getComputedStyle(e).animationName)).toBe("hm-rise");
-  // and once it has arrived no animation holds the page: a finished one that still held a transform would keep the
-  // page a containing block, and a fixed scrim inside it (Settings > Agents' confirm card) would be sized to it
-  await expect.poll(() => stPage.evaluate((e) => e.getAnimations().length)).toBe(0);
-  expect(await stPage.evaluate((e) => getComputedStyle(e).transform)).toBe("none");
-  // Settings > Agents' "main" tier pill shares a class name with the app's main column: the wash is the column's only
-  expect(await page.locator(".window > .main").evaluate((e) => getComputedStyle(e).backgroundImage)).toContain("radial-gradient");
-  expect(await page.locator(".st-page").first().evaluate((e) => getComputedStyle(e).backgroundImage)).toBe("none");
+  expect(await page.locator(".st-page").first().evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  expect(await page.locator(".head-title").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
   await page.getByRole("button", { name: "Close settings" }).click();
 
-  // the one loop: a light along the composer's edge while the bot answers, and only then
-  const loops = () =>
-    page.evaluate(() =>
-      document
-        .getAnimations()
-        .filter((a) => a.playState === "running" && a.effect?.getComputedTiming().iterations === Infinity)
-        .map((a) => (a as CSSAnimation).animationName ?? "")
-        .filter((n) => n.startsWith("hm-")),
-    );
-  await page.locator(".head-title").click();
-  await page.waitForTimeout(900);
-  expect(await loops()).toEqual([]);
-  await mock("mock.manual", { bot: "kami" });
-  await mock("mock.emit", { events: [{ event: "turn.start", bot: "kami" }] });
-  await expect(composer).toHaveAttribute("data-answering", "");
-  await expect.poll(loops).toEqual(["hm-run"]);
-  // waiting on the person is not answering: the light stops while an approval is open
-  await mock("mock.ask", { bot: "kami", kind: "approval" });
-  await expect(page.getByTestId("timeline").getByTestId("card-approval")).toBeVisible();
-  await expect(composer).not.toHaveAttribute("data-answering", "");
-  await expect.poll(loops).toEqual([]);
-
-  // the lockup gives way in the narrowest sidebar: nothing is pushed out of the top row
+  // the wordmark gives way in the narrowest sidebar: nothing is pushed out of the top row
   await page.locator(".window").evaluate((e) => (e as HTMLElement).style.setProperty("--side-w", "204px"));
   await expect.poll(() => page.locator(".side").evaluate((e) => Math.round(e.getBoundingClientRect().width))).toBe(204);
   expect(await page.locator(".side-top").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
-  expect(await page.locator('[data-testid="brand-hermes"] b').evaluate((e) => getComputedStyle(e).fontSize)).toBe("16px");
-  await page.locator(".window").evaluate((e) => (e as HTMLElement).style.removeProperty("--side-w"));
-
-  // reduced motion: the same states, with none of the set's transitions or arrivals (the base stylesheet shortens
-  // every duration by itself, so it is the properties that tell)
-  await page.emulateMedia({ reducedMotion: "reduce" });
-  expect(await row.evaluate((e) => getComputedStyle(e).transitionProperty)).not.toContain("transform");
-  expect(await page.locator(".head-title").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
-  expect(await edge("transition-property")).not.toBe("opacity");
-  await composer.locator("textarea").focus();
-  expect(await edge("opacity")).toBe("0.9");
+  expect(await page.getByTestId("brand-hermes").evaluate((e) => getComputedStyle(e).fontSize)).toBe("16px");
 });
 
 test("text size changes messages and the composer; every choice survives a reload", async ({ page }) => {
