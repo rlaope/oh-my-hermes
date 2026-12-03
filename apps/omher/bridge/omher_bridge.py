@@ -5628,6 +5628,9 @@ def attach_delegations(run: dict, delegs: list[dict]) -> dict:
             continue
         for k, v in _task_node(*last).items():
             node.setdefault(k, v)
+        # a running node whose latest helper's log went quiet says when it last wrote (as a fan-out's node does)
+        if node.get("state") == "running" and last[0].get("quiet") is not None:
+            node["quiet"] = last[0]["quiet"]
     return run
 
 

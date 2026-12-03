@@ -3859,6 +3859,32 @@ class RunsJoin(unittest.TestCase):
             self.assertEqual(conv(got["deleg_000000b3"]), {"m-old", "m-new"})
             self.assertEqual((got["deleg_000000b4"]["title"], conv(got["deleg_000000b4"])), ("A branch", {"br"}))
 
+    def test_a_quiet_helper_of_a_dag_node_marks_the_graph_node_quiet(self):
+        # the real join: a task log that has not moved for 23 minutes (Delegations), paired to its dag node by the
+        # `[dag:<run>/<node>]` marker (attach_delegations); the running node carries the quiet time, a done one not
+        from datetime import timezone
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "cache" / "delegation" / "live" / "deleg_00aa11ee"
+            folder.mkdir(parents=True)
+            (folder / "manifest.json").write_text(json.dumps({"started": "2026-11-10 06:00:00", "tasks": [
+                {"index": 0, "goal": "[dag:quiet-run/n1] Build it", "status": "running"},
+                {"index": 1, "goal": "[dag:quiet-run/n2] Check it", "status": "completed"}]}), encoding="utf-8")
+            for i, g in ((0, "Build it"), (1, "Check it")):
+                (folder / f"task-{i}.log").write_text(f"goal: {g}\nstarted: 2026-11-10 06:00:00\n", encoding="utf-8")
+            now = ob._local_ts("2026-11-10 08:00:00", timezone.utc)
+            last = now - 23 * 60
+            for f in folder.iterdir():
+                os.utime(f, (last, last))
+            delegs = ob.Delegations(tz=timezone.utc).list(Path(d), now=now)
+            self.assertEqual(delegs[0]["tasks"][0]["quiet"], round(last, 3))
+            start = ob._local_ts("2026-11-10 06:00:00", timezone.utc)
+            run = {"id": "dag:20261110_060000_aaaa1111/quiet-run", "started": start, "nodes": [
+                {"id": "n1", "state": "running", "attempts": [{"n": 1, "started": start}]},
+                {"id": "n2", "state": "done", "attempts": [{"n": 1, "started": start}]}]}
+            by = {n["id"]: n for n in ob.attach_delegations(run, delegs)["nodes"]}
+            self.assertEqual(by["n1"].get("quiet"), round(last, 3), by["n1"])
+            self.assertNotIn("quiet", by["n2"])
+
     def test_a_failure_its_repairs_fixed_counts_as_repaired(self):
         nodes = [{"id": "a", "state": "failed"}, {"id": "b", "state": "done", "repairOf": "a"},
                  {"id": "c", "state": "failed"}, {"id": "d", "state": "running", "repairOf": "c"}]
