@@ -263,7 +263,8 @@ async function main() {
   const summary = { label: LABEL, engine: ENGINE, scenario: PARK ? "park" : "bg", n: N, mb: MB, secs: SECS, runs: RUNS, load: os.loadavg()[0].toFixed(1), measuredOn: "Playwright browser + vite dev + mock host (not the Tauri window)" };
   for (const k of ["heapOpenMB", "heapFillMB", "bufMB", "bufParkMB", "snapMB", "heapParkMB", "parked", "parkMs", "terms", "lines", "renders", "rendersHidden", "selHidden", "domMutations", "nodes", "canvases", "updates", "scriptMs", "taskMs", "layoutMs", "styleMs", "layouts", "longFrames", "maxGapMs"]) summary[k] = med(k);
   mkdirSync(join(here, "raw"), { recursive: true });
-  writeFileSync(join(here, "raw", `${LABEL}-${ENGINE}.json`), JSON.stringify({ summary, runs: out }, null, 2));
+  // park runs get their own file, so a bg and a park run under one label (the CI ratchet's pair) keep both
+  writeFileSync(join(here, "raw", `${LABEL}${PARK ? "-park" : ""}-${ENGINE}.json`), JSON.stringify({ summary, runs: out }, null, 2));
   console.log("SUMMARY", JSON.stringify(summary));
   stopAll();
   process.exit(0);

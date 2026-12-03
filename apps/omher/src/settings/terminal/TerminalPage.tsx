@@ -29,7 +29,7 @@ import {
   type TermSettings,
 } from "../../sessions/term/settings";
 import { useShells } from "../../sessions/newMenu";
-import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, EDITED_THEME_ID, editedTermTheme, TERM_THEMES, termThemePick, type TermTheme } from "../../sessions/term/themes";
+import { ANSI_NORMAL, CUSTOM_THEME_ID, customTermTheme, EDITED_THEME_ID, editedTermTheme, TERM_THEMES, termThemeAsDrawn, termThemePick, type TermTheme } from "../../sessions/term/themes";
 import { TermColors } from "./TermColors";
 import { TermPreview } from "./TermPreview";
 import { TermImport, type ImportCandidate } from "./TermImport";
@@ -195,7 +195,7 @@ export function TerminalPage() {
               <div className="tm-gh">{t(KIND[kind])}</div>
               <div className="tm-grid">
                 {list.map((th) => (
-                  <ThemeRow key={th.id} theme={th} on={th.id === picked.id} onPick={() => pick(th.id)} />
+                  <ThemeRow key={th.id} theme={termThemeAsDrawn(th)} on={th.id === picked.id} onPick={() => pick(th.id)} />
                 ))}
               </div>
             </div>

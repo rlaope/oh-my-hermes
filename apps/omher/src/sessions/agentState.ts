@@ -26,6 +26,10 @@
 // error can end a turn without a closing line); a completed turn is "done" only once its file stayed unchanged for
 // DONE_SETTLE_MS and nothing of it still runs in the background.
 //
+// Last, a program's own OSC 7501 report (term/programStatus.ts, rule 79) fills in for a Claude Code or Codex row only
+// while every source above is silent (`resolveAgentState` would say null); for every other row it is the only source,
+// set when it arrives (`setReport`), and the row shows it as it shows these states.
+//
 // `resolveAgentState` is the one rule, pure, its inputs plain data; the poll below gathers them for every row with
 // Claude Code or Codex in front, every POLL_MS, and keeps the answer per row for the sidebar, the split card, Needs
 // you, the update prompt and the status file of rule 34.
@@ -79,7 +83,7 @@ export interface AgentState {
    *  rings */
   transient?: boolean;
   /** which source decided (tests and the e2e read it) */
-  by: "list" | "transcript" | "screen" | "enter" | "work" | "hook";
+  by: "list" | "transcript" | "screen" | "enter" | "work" | "hook" | "report";
 }
 
 /** What the shell reads of a conversation file's end (agent_state.rs `Tail`). */
@@ -141,6 +145,9 @@ export interface StateInput {
   /** when this run of the row's program started (ms since the epoch; a Restart or a restore starts a new one): a hook
    *  event from before it is of an earlier run */
   since?: number;
+  /** the program's own latest OSC 7501 report as a state (term/programStatus.ts, rule 79): only when every other
+   *  source is silent */
+  report?: AgentState | null;
 }
 
 /** Claude Code's `waitingFor` as a wait the person must answer, else null (an idle prompt, a word omher does not know). */
@@ -192,9 +199,14 @@ export function hookState(i: StateInput): AgentState | null {
 
 const ERROR_STATE: Record<NonNullable<TailFacts["error"]>["kind"], AgentStateKind> = { limit: "limited", auth: "signedOut", transient: "error", other: "error" };
 
-/** The row's state from its four sources at `now`; null when the CLI's own sources (1 and 2) know nothing and its
- *  screen shows no dialog (the row keeps what it showed before this, from its output alone). Pure. */
+/** The row's state from its four sources at `now`, else the program's own report (rule 79); null when the CLI's own
+ *  sources (1 and 2) know nothing, its screen shows no dialog and it reported nothing (the row keeps what it showed
+ *  before this, from its output alone). Pure. */
 export function resolveAgentState(i: StateInput): AgentState | null {
+  return fromCli(i) ?? i.report ?? null;
+}
+
+function fromCli(i: StateInput): AgentState | null {
   const hooked = hookState(i);
   if (hooked) return hooked;
   const { list, tail } = i;
@@ -249,6 +261,11 @@ const keyOf = (s: AgentState | null): string => (s ? `${s.state}|${s.wait ?? ""}
 // ---- the store --------------------------------------------------------------------------------------------------
 
 const states = new Map<string, AgentState>();
+/** Each row's latest OSC 7501 report as a state (rule 79), in memory only, until the row's Enter, prompt or exit ends
+ *  it or the program reports again. */
+const reports = new Map<string, AgentState>();
+/** The poll runs: a Claude Code or Codex row's report waits for its next tick, which decides with it. */
+let polling = false;
 const subs = new Set<() => void>();
 /** Bumped on every change: a reader of many rows (a folder's summary) re-renders on it. */
 let version = 0;
@@ -289,8 +306,25 @@ export function useAgentStatesVersion(): number {
   return useSyncExternalStore(subscribe, get, get);
 }
 
+/** Row `id`'s latest report as a state (rule 79), if one stands. */
+export const reportOf = (id: string): AgentState | undefined => reports.get(id);
+
+/** Whether the poll runs (a row with Claude Code or Codex in front leaves its report to it then). */
+export const agentPollRuns = (): boolean => polling;
+
+/** Keep (or with null, forget) row `id`'s latest report (rule 79). `deferred` (a row with Claude Code or Codex in
+ *  front while the poll runs): only kept, and the poll's next tick lets it fill in where the CLI's own sources are
+ *  silent. Otherwise the row shows it now. True when the row's shown state changed here. */
+export function setReport(id: string, s: AgentState | null, deferred: boolean): boolean {
+  if (s) reports.set(id, s);
+  else reports.delete(id);
+  if (deferred) return false;
+  return setAgentState(id, s);
+}
+
 /** Tests: forget every state. */
 export function clearAgentStates(): void {
+  reports.clear();
   if (!states.size) return;
   states.clear();
   emit();
@@ -360,7 +394,8 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
       const rows = d.rows().filter((r) => STATE_AGENTS.includes(r.agent));
       const ids = new Set(rows.map((r) => r.id));
       if (!rows.length || !d.ask) d.edits?.([], Date.now());
-      for (const id of [...states.keys()]) if (!ids.has(id)) change(id, null, null);
+      // a row no longer looked at keeps only what its program itself reported (rule 79)
+      for (const id of [...states.keys()]) if (!ids.has(id)) change(id, reports.get(id) ?? null, null);
       for (const id of [...lists.keys()]) if (!ids.has(id)) lists.delete(id);
       if (rows.length && d.ask) {
         const listOk = d.listOk();
@@ -401,7 +436,7 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
             listAt = m.listAt;
           }
           const hook = hooks && r.hooks ? (f?.hook ?? null) : null;
-          const s = resolveAgentState({ now, list: listed, listAt, tail: f?.tail ?? null, hook, ...(r.since !== undefined ? { since: r.since } : {}), ...(local.get(r.id) ?? d.local(r.id, now)) });
+          const s = resolveAgentState({ now, list: listed, listAt, tail: f?.tail ?? null, hook, report: reports.get(r.id) ?? null, ...(r.since !== undefined ? { since: r.since } : {}), ...(local.get(r.id) ?? d.local(r.id, now)) });
           change(r.id, s, f);
           const model = f?.tail?.model;
           if (model) d.model(r.id, model);
@@ -419,8 +454,10 @@ export function startAgentStatePoll(d: PollDeps, every = POLL_MS): () => void {
     if (setAgentState(id, s)) d.changed(id, s, prev, f);
   };
   timer = setTimeout(() => void tick(), every);
+  polling = true;
   return () => {
     stopped = true;
+    polling = false;
     if (timer !== null) clearTimeout(timer);
   };
 }

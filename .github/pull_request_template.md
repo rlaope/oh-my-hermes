@@ -27,6 +27,7 @@
 - [ ] Claude Code
 - [ ] Hermes runtime or handoff
 - [ ] Generic executor
+- [ ] omher desktop app (apps/omher)
 - [ ] Not executor-specific
 
 ## Validation
