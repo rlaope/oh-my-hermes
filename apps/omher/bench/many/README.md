@@ -30,11 +30,12 @@ summary.
 
 ## CI ratchet
 
-`ratchet.mjs` reads a bg and a park file and fails when `updates` > 0, `selHidden` > 0, `parked` < N-1, or the total
+`ratchet.mjs` reads a bg and a park file and fails when `updates` > 0, `selHidden` > 0, `rendersHidden` > 0 (or the bg
+file lacks it), `parked` < N-1, or the total
 after the park wait (`bufParkMB + snapMB + heapParkMB`) passes the ceiling for that size (2x the value measured on
 4972156: 31.0 MB for `--n 8 --mb 1`, ceiling 62 MB; how it was measured is in the script's header).
 `ratchet.test.mjs` (`node --test`) feeds it today's numbers and each simulated regression (`updates` 5, `selHidden` 3,
-0 parked, 66 MB after the wait). The e2e job runs both on matrix part 1, after the e2e step:
+`rendersHidden` 1 or missing, 0 parked, 66 MB after the wait). The e2e job runs both on matrix part 1, after the e2e step:
 
 ```
 node bench/many/bench.mjs --n 8 --mb 1 --secs 4 --runs 1 --label ci --port 5395 --mock 5396
