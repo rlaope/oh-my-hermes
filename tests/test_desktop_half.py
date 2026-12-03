@@ -2784,6 +2784,8 @@ class DesktopPluginNodeTests(unittest.TestCase):
                 self.assertIsNotNone(block, name)
                 self.assertEqual(re.findall(r"^    '([^']+)',?$", block.group(2), flags=re.M), paths)
                 self.assertEqual({block.group(1)} - {None}, rules, "the source's fill rule, or none where it names none")
+        # Mutation: add a mark omher does not have: nothing above compares its paths. The two tables name the same marks.
+        self.assertEqual(re.findall(r"^  ([a-z0-9]+): \{ title: ", table, flags=re.M), [name for name, _title, _body in entries])
         self.assertNotRegex(table, r"#[0-9a-fA-F]{3,8}\b|gradient|fill")
         # every mark a rule can name is in the table
         rules = source[source.index("const MODEL_MARK_RULES"):source.index("export function modelMarkId")]
