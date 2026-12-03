@@ -2853,6 +2853,8 @@ export const ja: Record<Key, string> = {
   "botmsg.procManyFailed": "バックグラウンドのプロセス {count} 件が終わり、うち {failed} 件が失敗しました",
   "botmsg.procManyEnded": "バックグラウンドのプロセス {count} 件が終わりました。すべての結果は分かりません",
   "botmsg.procSub": "サブエージェントが開始",
+  "botmsg.procQuiet": "バックグラウンド作業が終了 · 報告済み",
+  "botmsg.procQuietMany": "バックグラウンド作業 {n} 件が終了 · 報告済み",
   "botmsg.partial": "一部だけ送信",
   "botmsg.partialWhy": "宛先のボットの一部には届きませんでした",
   "botmsg.expiredWhy": "待っている間に{name}から返信がありませんでした。あとで返信しても、ここには戻りません",

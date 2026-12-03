@@ -2853,6 +2853,8 @@ export const zh: Record<Key, string> = {
   "botmsg.procManyFailed": "{count} 个后台进程已结束，其中 {failed} 个失败",
   "botmsg.procManyEnded": "{count} 个后台进程已结束，部分结果未知",
   "botmsg.procSub": "由子代理启动",
+  "botmsg.procQuiet": "后台任务已结束 · 已汇报",
+  "botmsg.procQuietMany": "{n} 个后台任务已结束 · 已汇报",
   "botmsg.partial": "部分已发送",
   "botmsg.partialWhy": "部分收件机器人没有收到",
   "botmsg.expiredWhy": "等待期间 {name} 没有回复，之后的回复不会回到这里",

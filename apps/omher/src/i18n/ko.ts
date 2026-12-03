@@ -2853,6 +2853,8 @@ export const ko: Record<Key, string> = {
   "botmsg.procManyFailed": "백그라운드 프로세스 {count}개가 끝났고, 그중 {failed}개가 실패했어요",
   "botmsg.procManyEnded": "백그라운드 프로세스 {count}개가 끝났어요. 결과를 모두 알 수는 없어요",
   "botmsg.procSub": "하위 에이전트가 시작함",
+  "botmsg.procQuiet": "백그라운드 작업 끝남 · 이미 보고됨",
+  "botmsg.procQuietMany": "백그라운드 작업 {n}개 끝남 · 이미 보고됨",
   "botmsg.partial": "일부만 보냄",
   "botmsg.partialWhy": "받을 봇 가운데 일부에게는 전달되지 않았어요",
   "botmsg.expiredWhy": "기다리는 동안 {name}의 답이 없었어요. 나중에 답해도 여기로 돌아오지 않아요",

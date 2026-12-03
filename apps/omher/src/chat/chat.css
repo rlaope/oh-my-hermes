@@ -762,6 +762,25 @@
   height: 1px;
   background: var(--line-strong);
 }
+/* a background completion whose turn said nothing new: one folded line, its end state on a click */
+.proc-quiet-b {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.proc-quiet-b:hover,
+.proc-quiet-b:focus-visible {
+  color: var(--body);
+}
+.proc-quiet-d {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--quiet);
+  padding-bottom: 4px;
+}
 /* the same with a second line under it: Hermes' own sentence when it switched to the backup model */
 .line.sys.sys-d {
   height: auto;
