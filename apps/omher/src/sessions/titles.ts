@@ -58,6 +58,29 @@ export function promptTitle(raw: string, max = TITLE_MAX): string {
   return clipTitle(first, max);
 }
 
+// ---- the title an oh-my-hermes terminal sets ------------------------------------------------
+
+/** What oh-my-hermes' TUI ends its terminal title with (src/tui/app.py `_write_title`: `<session title> · <state>`). */
+const OMH_STATES = [" · waiting on you", " · running", " · idle"];
+/** Its title until Hermes names the session (src/tui/app.py `TITLE_DEFAULT`): names nothing. */
+export const OMH_TITLE_DEFAULT = "Hermes";
+
+/** The session title in an oh-my-hermes terminal title (OSC 2), or "" when it names nothing: not that shape, or still
+ *  the default. A title past 80 cells comes cut from the left (`…<end> · <state>`) and keeps that "…". */
+export function omhTermTitle(osc: string): string {
+  const one = String(osc ?? "").replace(/\s+/g, " ").trim();
+  const state = OMH_STATES.find((s) => one.endsWith(s));
+  if (!state) return "";
+  const title = one.slice(0, -state.length).trim();
+  if (!title || title === OMH_TITLE_DEFAULT || !wordy(title)) return "";
+  return Array.from(title).slice(0, NAME_MAX).join("");
+}
+
+/** Whether `next` (a title cut from the left, `…<end>`) is only a shorter cut of `held`: the state after it changed
+ *  length, the session did not get a new name. */
+export const sameCutTitle = (held: string | undefined, next: string): boolean =>
+  !!held && next.startsWith("…") && next.length > 1 && held.endsWith(next.slice(1));
+
 /** Where a session's name came from. */
 export type TitleSource = "person" | "agent" | "prompt" | "folder";
 

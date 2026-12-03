@@ -45,7 +45,7 @@ import { flowing, nextBusySince, termActs, type TermAct } from "./termActivity";
 import { addBeat, BEAT_GAP_MS, drawsText, printsLines } from "./workSignal";
 import { isLinkId, LINK_COPIED_EVENT, newLinkId, termLinkUrl } from "./termLink";
 import { acpRow, agentDef, agentLabel, continues, draftAgent, draftFolder, draftOpen, hermesOnly, idInUse, installLine, isBuiltin, isGone, isShell, isTerminalRec, LAST_LINE_MAX, refusedResume, dropRecent, SHELL, termEnd, termMarkAgent, lastPrintedLine, OPEN_KEY, setsUpScreen, UI_BYTES, opensAs, parseOpens, parseRecent, pushRecent, RECENT_KEY, registerAcp, sessionMode, termGroups, type AgentId, type AgentInfo, type OpenAs, type Unseen, type Opens, type Recent, type SessionRec } from "./agents";
-import { NAME_MAX, parseTitles, promptTitle, putTitle, TITLES_KEY } from "./titles";
+import { NAME_MAX, omhTermTitle, parseTitles, promptTitle, putTitle, sameCutTitle, TITLES_KEY } from "./titles";
 import { setDraft as setUnsent } from "../app/drafts";
 import { getHost, type ChatEvent, type ChatInput, type ConvState, type SessionHost } from "./host";
 import { localBot } from "../peers/peerKey";
@@ -2271,7 +2271,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         // the title the program sets (OSC 0/2): the TERMINALS card's second line until it prints a line
         term.onTitleChange((title) => {
           const v = title.replace(/\s+/g, " ").trim().slice(0, LAST_LINE_MAX) || undefined;
-          if (rec(id)) termActs.patch(id, { oscTitle: v });
+          const r = rec(id);
+          if (!r) return;
+          termActs.patch(id, { oscTitle: v });
+          // oh-my-hermes writes Hermes' own session title into it (`<title> · <state>`): the row's name follows the
+          // conversation as a chat's does, the person's own name still first (titles.ts pickTitle)
+          if (r.agent === "omh") {
+            const named = omhTermTitle(title);
+            if (named && named !== r.agentTitle && !sameCutTitle(r.agentTitle, named)) patchRec(id, { agentTitle: named });
+          }
         });
         term.onResize(() => {
           tt.reflowed = true;
@@ -3415,6 +3423,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       const r = rec(id);
       if (r && r.model !== model && isTerminalRec(state.agents, r)) patchRec(id, { model });
     },
+    /** Read again the title TERMINALS session `id`'s Claude Code or Codex wrote in its own files (its turn settled:
+     *  agentState.ts), so a row used only as a terminal is named by its conversation as a chat row is. */
+    noteSettled(id: string) {
+      const r = rec(id);
+      if (r && isTerminalRec(state.agents, r)) void readAgentTitle(id);
+    },
     /** Put the keyboard in session `id`'s terminal once its view has drawn (a terminal ask was picked). */
     focusTerm(id: string) {
       const go = () => {
@@ -3587,6 +3601,8 @@ function watchAgentStates(s: SessionsStore): void {
       return Math.max(a.lastOut ?? 0, a.keyAt ?? 0, a.enterAt ?? 0);
     },
     changed: (id, st) => {
+      // a turn that stopped working (done, waiting, idle): the CLI may have titled the conversation meanwhile
+      if (st && st.state !== "working") s.noteSettled(id);
       if (!needsYou(st)) return clearTermAsk(id, "state");
       if (st!.by === "screen") return;
       const r = s.getState().list.find((x) => x.id === id);
