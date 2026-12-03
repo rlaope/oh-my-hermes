@@ -688,7 +688,12 @@ PATH_MODULE_LOAD_ALLOWLIST: dict[str, str] = {
         "whose `__path__` is the bundle root; the one route passes no root at all and takes the "
         "default, `Path(__file__).resolve().parent.parent`, the installed bundle this file ships "
         "in. `delegation_drawing` then reaches `delegation_view` with a static "
-        "`from omh_desktop_bundle import delegation_view`, through that same package's `__path__`. "
+        "`from omh_desktop_bundle import delegation_view`, through that same package's `__path__`, "
+        "and `hud_payload` reaches `delegation_graph` the same way. The DAG page's two routes, "
+        "`runs_payload` and `run_payload`, reach `desktop_runs` and `runtime_paths` with a static "
+        "`from omh_desktop_bundle import desktop_runs, runtime_paths` after the same `load_reader`; "
+        "`desktop_runs` loads nothing by path, and the run `key` and `run` id a client names are "
+        "checked as single path components and kept under the dag root before any path is opened. "
         "Everything the load reaches is a sibling of this file, which `_source_modules()` "
         "already parses under `src/plugin_bundle/omh/`."
     ),
