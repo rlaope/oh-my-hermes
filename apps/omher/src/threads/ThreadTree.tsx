@@ -8,7 +8,8 @@
 // it reversed 2026-11-18). A new thread opens from the bot row's + on hover, its right-click menu, or ./thread.
 import { useRef, useState } from "react";
 import { askText, selectAsks, useStore, type AppState } from "../state/store";
-import { busyFor, shortTime } from "../app/time";
+import { shortTime } from "../app/time";
+import { liveSpan } from "../lib/runs";
 import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { DoneMark, plain } from "../sidebar/BotRow";
 import { doneMark, markEnd } from "../state/workStatus";
@@ -60,7 +61,7 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   const asks = selectAsks(state).filter((a) => a.bot === key);
   // plain text on every kind: an ask names its command in backticks ("Allow `pnpm build:docs`?")
   if (asks.length) return { text: plain(askText(asks[asks.length - 1]!.item)), kind: "ask", ts };
-  if (chat?.turn) return { text: t("thread.working", { name, time: busyFor(nowMs - chat.turn.startedAt) }), kind: "live", ts };
+  if (chat?.turn) return { text: t("thread.working", { name, time: liveSpan((nowMs - chat.turn.startedAt) / 1000) }), kind: "live", ts };
   if (said && (said.kind === "assistant" || said.kind === "user")) {
     const text = plain(said.text);
     if (text) return { text: t("thread.said", { name: said.kind === "user" ? t("thread.you") : name, text }), kind: "said", ts };
@@ -102,10 +103,10 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
   const s = useStore();
   const rows = s.threads[bot] ?? [];
   const [asking, setAsking] = useState<{ thread: string; at: DOMRect } | null>(null);
-  // a working thread's "· 2m" moves on (read before any return: the tree stays mounted from 0 threads to 1)
+  // a working thread's "· 2m 05s" counts to the second (read before any return: the tree stays mounted from 0 threads to 1)
   // a finished thread's done mark lapses after DONE_MARK_MS: a slow tick while one shows
   const busy = rows.some((r) => !!s.chats[threadKey(bot, r.thread)]?.turn);
-  const nowMs = useNow(busy, 10_000);
+  const nowMs = useNow(busy, 1_000);
   // one wake-up when the next unseen mark lapses, no tick
   const ends = rows.map((r) => { const c = s.chats[threadKey(bot, r.thread)]; return c?.turn ? null : markEnd(c?.lastDone, nowMs); });
   useWakeAt(ends.reduce<number | null>((a, e) => (e !== null && (a === null || e < a) ? e : a), null));

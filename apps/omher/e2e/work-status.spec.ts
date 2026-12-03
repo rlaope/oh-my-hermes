@@ -259,3 +259,31 @@ test("an unseen done mark runs no ticking timer and lapses by itself after 30 mi
   await expect(row.getByTestId("bot-time")).toBeVisible();
   expect(await slow()).toBe(before);
 });
+
+test("a running row counts to the second: 38s, 6m 05s, 1h 02m 09s (bot row and thread row)", async ({ page }) => {
+  await open(page);
+  const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Release notes", ago: 60 }] });
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const id = (threads as string[])[0];
+  const time = page.getByTestId("bot-friren").getByTestId("bot-time");
+  const sub = page.getByTestId(`thread-row-${id}`).getByTestId("thread-sub");
+  // a long tool keeps both turns busy (never quiet)
+  await emit(
+    ev("friren", "turn.start"), ev("friren", "tool.start", { tool_id: "t1", name: "terminal", detail: "sleep 4000" }),
+    ev("kami", "turn.start", { session: id }), ev("kami", "tool.start", { session: id, tool_id: "t2", name: "terminal", detail: "sleep 4000" }),
+  );
+  await expect(time).toHaveText(/^0s$|^1s$/);
+  const s0 = Number((await time.textContent())!.replace("s", ""));
+  const pad = (n: number) => String(n).padStart(2, "0");
+  await page.clock.runFor(38_000);
+  await expect(time).toHaveText(`${s0 + 38}s`);
+  await page.clock.fastForward(365_000 - 38_000);
+  await expect(time).toHaveText(`6m ${pad(s0 + 5)}s`);
+  await expect(sub).toContainText(/ · 6m \d\ds/);
+  // one second later it moved (the old slot stayed "6m" for the whole minute)
+  await page.clock.runFor(1_000);
+  await expect(time).toHaveText(`6m ${pad(s0 + 6)}s`);
+  await page.clock.fastForward(3_729_000 - 366_000);
+  await expect(time).toHaveText(`1h 02m ${pad(s0 + 9)}s`);
+});

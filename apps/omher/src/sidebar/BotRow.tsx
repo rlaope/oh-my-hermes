@@ -4,7 +4,8 @@ import { RowPlatforms } from "../platforms/PlatformSection";
 import { askText, liveLabel, type Ask, type Chat } from "../state/store";
 import { Avatar, LiveRing, Ticker, TypingDots } from "../ui";
 import { AskLine } from "./Needs";
-import { busyFor, elapsed, shortTime } from "../app/time";
+import { elapsed, shortTime } from "../app/time";
+import { liveSpan } from "../lib/runs";
 import { doneMark, isStalled, markEnd, quietMinutes, type LastDone } from "../state/workStatus";
 import { useNow, useWakeAt } from "../elsewhere/useNow";
 import { fileName, splitMedia } from "../chat/parts/mediaLines";
@@ -276,7 +277,7 @@ export function BotRow({
   const needs = asks.length;
   const text = needs ? askText(asks[asks.length - 1].item) : p.text;
   const live = p.live && !needs;
-  // the time slot: how long a busy bot has been at it ("12s", "1m"), "waiting" while an ask is open, else the time
+  // the time slot: how long a busy bot has been at it, to the second ("12s", "6m 05s"), "waiting" while an ask is open, else the time
   const busySince = running && !needs ? chat?.turn?.startedAt ?? null : null;
   // a finished turn's mark stays until the chat is opened, at most DONE_MARK_MS: one wake-up when it lapses, no tick
   const now = useNow(busySince !== null, 1_000);
@@ -339,7 +340,7 @@ export function BotRow({
               </span>
             ) : busySince !== null ? (
               <span className="bot-t busy" data-testid="bot-time">
-                {busyFor(now - busySince)}
+                {liveSpan((now - busySince) / 1000)}
               </span>
             ) : done ? (
               <DoneMark done={done} testId="bot-done" slotId="bot-time" className="bot-t" />
