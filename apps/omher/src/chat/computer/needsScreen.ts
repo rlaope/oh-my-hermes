@@ -10,8 +10,11 @@ const FENCE = /```[\s\S]*?(?:```|$)/g;
 /** The tool's own name, or a short phrase per language that says the bot would have to work the screen. */
 const SIGNALS: readonly RegExp[] = [
   /(?<![\w-])computer_use(?![\w-])/,
-  // "use your computer's terminal" names a place on the computer, not the screen: a possessive is no signal
-  /\b(?:control your screen|use your computer(?!['’]s)|computer use)\b/i,
+  /\b(?:control your screen|computer use)\b/i,
+  // "use your computer" only as the whole object of the sentence ("I can't use your computer.", "… use your computer
+  // for you", "… use your computer from here"): "use your computer's terminal" and "use your computer vision dataset"
+  // name something else on or about the computer, not its screen
+  /\buse your computer(?=\s*(?:[.,!?;:)]|$)|\s+(?:for you|directly|from here|here)\b)/i,
   /화면을\s*(?:제어|조작)|컴퓨터를\s*(?:제어|조작)/,
   /画面を操作/,
   /操作屏幕|控制电脑/,
