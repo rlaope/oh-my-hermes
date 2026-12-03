@@ -130,6 +130,12 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   expect(await page.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe("rgb(11, 9, 13)");
   // the logo keeps its colours
   expect(await token("--l1")).toBe("#a646c4");
+  // titles, and only titles, take the set's display face; the font is in the app (no request leaves it)
+  const face = (sel: string) => page.locator(sel).first().evaluate((e) => getComputedStyle(e).fontFamily.split(",")[0].trim());
+  expect(await face(".head-title")).toBe("Oswald");
+  expect(await face(".st-row b")).not.toBe("Oswald");
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Oswald" && f.status === "loaded"))).toBe(true);
 
   // light: its own surfaces, not dark's navy and not the default light's
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
@@ -140,6 +146,7 @@ test("Hermes changes the surfaces, the text and the corners too, in both themes,
   await page.getByTestId("theme-seg").getByRole("radio", { name: "Dark" }).click();
   await page.getByTestId("palette-ocean").click();
   expect({ bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") }).toEqual(omh);
+  expect(await face(".head-title")).not.toBe("Oswald");
   await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
 });
 
