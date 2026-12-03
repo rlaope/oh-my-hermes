@@ -101,6 +101,10 @@ All notable changes will be documented here.
   of the warning yellow. Waiting-on-you amber, errors and the accent stay as they were. (#3345)
   (`apps/omher/src/sessions/sessions.css`, `apps/omher/src/threads/threads.css`)
 
+- **omher: the × ↵ ↓ buttons before a waiting message are gone.** A message held while the bot answers, in a bot
+  chat, a thread or a SESSIONS chat, is now a plain muted bubble and still goes out on its own after the current
+  turn, in order. (#3348) (`apps/omher/src/chat/parts/Bubble.tsx`, `apps/omher/src/state/store.ts`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews

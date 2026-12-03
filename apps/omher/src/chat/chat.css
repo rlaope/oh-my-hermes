@@ -377,13 +377,13 @@
   margin-right: 4px;
   font-family: var(--mono);
 }
-/* steer queue: a message held while the bot answers, with its ↵ mark before the bubble */
+/* the bubble's line, with what sits beside it (the read mark, the copy button) */
 .msg-line {
   display: flex;
   align-items: flex-start;
   justify-content: flex-end;
   gap: 6px;
-  /* the row's full width, so the bubble's max-width resolves as it does without the mark */
+  /* the row's full width, so the bubble's max-width resolves as it does without them */
   width: 100%;
   min-width: 0;
 }
@@ -411,52 +411,6 @@
 /* muted, but its text keeps 4.5:1 in both themes (measured in e2e/steer-queue.spec.ts shots) */
 .msg.u.held .b {
   opacity: 0.72;
-}
-.sq-w {
-  flex: none;
-  display: inline-flex;
-  gap: 4px;
-  margin-top: calc((var(--fs-msg) * var(--lh-msg) + 18px - 24px) / 2);
-}
-.sq-mark {
-  width: 24px;
-  height: 24px;
-  border-radius: var(--r-sm);
-  font-size: 14px;
-  line-height: 22px;
-  color: var(--muted);
-  background: var(--raise);
-  border: 1px solid var(--line);
-}
-.sq-mark:hover,
-.sq-mark:focus-visible {
-  color: var(--ink);
-  background: var(--raise2);
-}
-.sq-mark:disabled {
-  opacity: 0.5;
-  cursor: default;
-}
-/* an action that is off (an agent with no steer; a message the agent has already) says why in its tooltip */
-.sq-mark.off {
-  color: var(--quiet);
-  cursor: not-allowed;
-}
-.sq-mark.off:hover {
-  color: var(--quiet);
-  background: var(--raise);
-}
-/* × drops the message: only while the pointer is on its row or a button there has focus */
-.sq-x {
-  opacity: 0;
-  transition: opacity 0.12s ease;
-}
-.msg.u:hover .sq-x,
-.sq-w:focus-within .sq-x {
-  opacity: 1;
-}
-.sq-x:hover:not(.off) {
-  color: var(--danger);
 }
 /* Markdown in bubbles. One rhythm (8px between blocks), headings by size, code blocks as their own surface,
    tables that keep numbers on one line, GFM task lists without a second marker. */
