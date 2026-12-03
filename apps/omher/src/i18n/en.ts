@@ -1704,6 +1704,8 @@ export const en = {
   "sub.ran1": "Ran 1 subagent · {t}",
   "sub.ranN": "Ran {n} subagents · {t}",
   "sub.nfailed": "{n} failed",
+  "sub.lessDone": "Fold done",
+  "sub.moreDone": "+{n} done",
   "card.subagentAsks": "Subagent {name} asks",
   "ss.background1": "1 still running in the background",
   "ss.backgroundN": "{n} still running in the background",

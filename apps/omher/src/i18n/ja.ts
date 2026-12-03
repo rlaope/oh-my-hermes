@@ -1701,6 +1701,8 @@ export const ja: Record<Key, string> = {
   "sub.ran1": "サブエージェント1件を実行 · {t}",
   "sub.ranN": "サブエージェント{n}件を実行 · {t}",
   "sub.nfailed": "{n}件失敗",
+  "sub.lessDone": "完了をたたむ",
+  "sub.moreDone": "+完了 {n}件",
   "card.subagentAsks": "サブエージェント {name} からの確認",
   "ss.background1": "バックグラウンドで 1 件実行中",
   "ss.backgroundN": "バックグラウンドで {n} 件実行中",

@@ -1701,6 +1701,8 @@ export const ko: Record<Key, string> = {
   "sub.ran1": "서브에이전트 1개 실행함 · {t}",
   "sub.ranN": "서브에이전트 {n}개 실행함 · {t}",
   "sub.nfailed": "{n}개 실패",
+  "sub.lessDone": "완료 접기",
+  "sub.moreDone": "+완료 {n}개",
   "card.subagentAsks": "서브에이전트 {name}의 요청",
   "ss.background1": "백그라운드에서 1개 실행 중",
   "ss.backgroundN": "백그라운드에서 {n}개 실행 중",

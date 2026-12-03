@@ -1701,6 +1701,8 @@ export const zh: Record<Key, string> = {
   "sub.ran1": "运行了 1 个子代理 · {t}",
   "sub.ranN": "运行了 {n} 个子代理 · {t}",
   "sub.nfailed": "{n} 个失败",
+  "sub.lessDone": "收起已完成",
+  "sub.moreDone": "+{n} 个已完成",
   "card.subagentAsks": "子代理 {name} 的请求",
   "ss.background1": "后台仍有 1 项在运行",
   "ss.backgroundN": "后台仍有 {n} 项在运行",

@@ -353,6 +353,22 @@
   gap: 5px;
   margin-top: 5px;
 }
+/* "+N done": the finished rows of a large fan-out, folded; one quiet line that opens them */
+.sa-more {
+  align-self: flex-start;
+  margin-left: 21px;
+  padding: 0 4px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.sa-more:hover {
+  color: var(--ink);
+}
+/* the failure count in the card's head, while it runs too */
+.sa-nfail {
+  color: var(--danger);
+}
 .sa-row {
   display: flex;
   align-items: flex-start;
