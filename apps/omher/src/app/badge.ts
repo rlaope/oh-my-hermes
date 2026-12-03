@@ -5,7 +5,8 @@
 // automation's answer that came in counts here until its bot is opened). Windows has no count, so
 // the shell lays a small dot over the taskbar button instead (src-tauri/src/lib.rs `asks_badge`).
 import { useEffect } from "react";
-import { selectAsks, selectUnreadTotal, useStore } from "../state/store";
+import { selectAsks, selectSidebarBots, selectUnreadTotal, useStore } from "../state/store";
+import { workingBots } from "../state/workStatus";
 import { getHost } from "../sessions/host";
 import { usePendingRequests } from "../sessions/termShare";
 import { useTermAsks } from "../sessions/termAsks";
@@ -28,4 +29,12 @@ export function useAsksBadge(): void {
       .badge(n)
       .catch(() => undefined);
   }, [n]);
+  // the tray says how many bots work and how many asks wait (its own line; the Dock count above keeps its meaning)
+  const working = workingBots(s, selectSidebarBots(s).map((b) => b.name), Date.now()).length;
+  const needs = selectAsks(s).length + bots + terms + blocked;
+  useEffect(() => {
+    void getHost()
+      .trayStatus({ working, needs })
+      .catch(() => undefined);
+  }, [working, needs, s.ui.lang]);
 }

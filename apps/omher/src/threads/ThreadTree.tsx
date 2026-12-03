@@ -8,9 +8,11 @@
 // it reversed 2026-11-18). A new thread opens from the bot row's + on hover, its right-click menu, or ./thread.
 import { useRef, useState } from "react";
 import { askText, selectAsks, useStore, type AppState } from "../state/store";
-import { busyFor, shortTime } from "../app/time";
-import { useNow } from "../elsewhere/useNow";
-import { plain } from "../sidebar/BotRow";
+import { shortTime } from "../app/time";
+import { liveSpan } from "../lib/runs";
+import { useNow, useWakeAt } from "../elsewhere/useNow";
+import { DoneMark, plain } from "../sidebar/BotRow";
+import { doneMark, markEnd } from "../state/workStatus";
 import { t } from "../i18n";
 import { StatusGlyph } from "./StatusGlyph";
 import { threadStatus, type ThreadStatus } from "./status";
@@ -61,7 +63,7 @@ export function rowPreview(state: AppState, bot: string, row: ThreadRow, nowMs: 
   const asks = selectAsks(state).filter((a) => a.bot === key);
   // plain text on every kind: an ask names its command in backticks ("Allow `pnpm build:docs`?")
   if (asks.length) return { text: plain(askText(asks[asks.length - 1]!.item)), kind: "ask", ts };
-  if (chat?.turn) return { text: t("thread.working", { name, time: busyFor(nowMs - chat.turn.startedAt) }), kind: "live", ts };
+  if (chat?.turn) return { text: t("thread.working", { name, time: liveSpan((nowMs - chat.turn.startedAt) / 1000) }), kind: "live", ts };
   if (said && (said.kind === "assistant" || said.kind === "user" || said.kind === "splitTask")) {
     const text = plain(said.kind === "splitTask" ? said.task : said.text);
     if (text) return { text: t("thread.said", { name: said.kind === "user" ? t("thread.you") : name, text }), kind: "said", ts };
@@ -104,8 +106,13 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
   const s = useStore();
   const rows = s.threads[bot] ?? [];
   const [asking, setAsking] = useState<{ thread: string; at: DOMRect } | null>(null);
-  // a working thread's "· 2m" moves on (read before any return: the tree stays mounted from 0 threads to 1)
-  const nowMs = useNow(rows.some((r) => !!s.chats[threadKey(bot, r.thread)]?.turn), 10_000);
+  // a working thread's "· 2m 05s" counts to the second (read before any return: the tree stays mounted from 0 threads to 1)
+  // a finished thread's done mark lapses after DONE_MARK_MS: a slow tick while one shows
+  const busy = rows.some((r) => !!s.chats[threadKey(bot, r.thread)]?.turn);
+  const nowMs = useNow(busy, 1_000);
+  // one wake-up when the next unseen mark lapses, no tick
+  const ends = rows.map((r) => { const c = s.chats[threadKey(bot, r.thread)]; return c?.turn ? null : markEnd(c?.lastDone, nowMs); });
+  useWakeAt(ends.reduce<number | null>((a, e) => (e !== null && (a === null || e < a) ? e : a), null));
   const name = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
   const remote = !!s.bots.find((b) => b.name === bot)?.host;
   const openThread = openThreadOf(s, bot);
@@ -126,6 +133,8 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
         const title = r.title || t("thread.untitled");
         const last = i === shown.length - 1 && !more;
         const pv = rowPreview(s, bot, r, nowMs);
+        // the turn that ended while the person looked elsewhere: ✓ and its length (or ! stopped / failed) in the time's place
+        const done = st === "needs_you" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
         const ts = pv.ts;
         const pr = shownPrs(s.chats[threadKey(bot, r.thread)]?.items, prs.get(bot, r.thread))[0];
         // answers the person has not read (the Dock or taskbar counts them): a count as the bot row shows one; an open
@@ -168,7 +177,9 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
               <span className="th-harness">
                 <HarnessStack items={threadHarness(s.chats[threadKey(bot, r.thread)])} size={12} max={1} more={false} />
               </span>
-              {ts > 0 && (
+              {done ? (
+                <DoneMark done={done} testId="thread-done" slotId="thread-time" className="th-time" />
+              ) : ts > 0 && (
                 <span className="th-time" data-testid="thread-time">
                   {shortTime(ts, nowMs)}
                 </span>

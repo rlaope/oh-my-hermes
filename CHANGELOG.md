@@ -4,6 +4,23 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: you can see at a glance whether a bot is working, finished or stuck, and clicking things no longer makes
+  lists jump or flash.** A finished turn leaves `✓ 4m 12s` (or a red `! failed` / `! stopped`) on its sidebar or thread
+  row until that chat is opened (at most 30 minutes), and the open chat shows "Done" for a moment. A turn with no news
+  for 3 minutes, no tool running and nothing waiting on you reads `quiet 3m` with a still ring instead of a spinner;
+  any event (thinking included) makes it busy again, a reconnect during a running tool is not quiet until its first
+  event, and the quiet clock restarts when the Mac wakes from sleep. Running rows count to the second (`6m 05s`). A
+  line above Needs you counts working and quiet bots and opens the next one, and the tray shows the same count (macOS
+  title, Linux AppIndicator label, Windows tooltip; the Dock badge still means "needs you" only). Scrolled up in a
+  chat during a turn, a sticky line shows the current step and its time and jumps back on click; it shows a still dot
+  while an approval or question waits. Jank fixes: opening a finished turn's "Worked for …" line keeps it under the
+  pointer and still follows a streaming answer; Tasks › Items, a bot's Settings page, Where to reply and a run node's
+  chat keep what they show while they reload instead of flashing to a spinner or scrolling back to the top, and a late
+  reply for another bot or node is dropped. (`apps/omher/src/state/workStatus.ts`, `apps/omher/src/state/store.ts`,
+  `apps/omher/src/sidebar/WorkSummary.tsx`, `apps/omher/src/chat/parts/NowLine.tsx`,
+  `apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/items/ItemsView.tsx`, `apps/omher/src/harness/AgentChat.tsx`,
+  `apps/omher/src-tauri/src/tray.rs`)
+
 - **omher: contributors now have a documented way in.** CONTRIBUTING.md gains a "Working on the omher desktop app"
   section: what lives in `apps/omher/src`, `src-tauri/src` and `bridge`, the shortest run without Hermes (mock bridge
   plus `pnpm dev`), `pnpm tauri dev` for the real app, and the gates an omher PR must pass. The bug and feature issue

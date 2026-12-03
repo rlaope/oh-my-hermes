@@ -1325,6 +1325,16 @@ async fn asks_badge(window: tauri::WebviewWindow, count: u32) -> Result<(), Stri
     }
 }
 
+/// How many bots work and asks wait, on the tray: the tooltip (`tooltip`, in the page's language) and, on macOS, the
+/// working count beside the tray icon. The Dock / taskbar count stays `asks_badge`'s. No tray: nothing happens.
+#[tauri::command]
+fn tray_status(app: AppHandle, working: u32, needs: u32, tooltip: Option<String>) {
+    let _ = needs;
+    if let Some(t) = app.try_state::<tray::TrayMenu<tauri::Wry>>() {
+        t.status(working, tooltip.as_deref().unwrap_or(""));
+    }
+}
+
 /// Close the window: the page's answer to Close Window (⌘W) when no split pane has the keyboard (app_menu.rs).
 #[tauri::command]
 fn window_close(window: tauri::WebviewWindow) -> Result<(), String> {
@@ -1668,6 +1678,7 @@ pub fn run() {
             term_media_read,
             host_name,
             asks_badge,
+            tray_status,
             peers_list,
             peers_watch,
             peers_hosts,
