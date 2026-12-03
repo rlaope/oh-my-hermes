@@ -52,37 +52,37 @@ export function SplitTaskCard({ bot, item }: { bot: Bot; item: SplitTaskItem }) 
     });
   };
   return (
-    <div className="card st-card" data-testid="split-task" data-from={to.bot}>
-      <div className="st-head" data-testid="split-task-from">
+    <div className="card stk-card" data-testid="split-task" data-from={to.bot}>
+      <div className="stk-head" data-testid="split-task-from">
         <Avatar bot={to.bot} size={16} />
         <span>{t("thread.taskFrom", { name })}</span>
-        {item.ts > 0 && <span className="st-time">· {hhmm(new Date(item.ts * 1000))}</span>}
+        {item.ts > 0 && <span className="stk-time">· {hhmm(new Date(item.ts * 1000))}</span>}
       </div>
       {item.asked && (
-        <div className="st-asked" data-testid="split-task-asked">
-          <span className="st-asked-l">{t("thread.taskAsked")}</span>
+        <div className="stk-asked" data-testid="split-task-asked">
+          <span className="stk-asked-l">{t("thread.taskAsked")}</span>
           {mid ? (
-            <button type="button" className="st-asked-t st-link" onClick={() => void show()} title={t("thread.taskAskedTip")} data-testid="split-task-asked-open">
+            <button type="button" className="stk-asked-t stk-link" onClick={() => void show()} title={t("thread.taskAskedTip")} data-testid="split-task-asked-open">
               “{item.asked}”
             </button>
           ) : (
-            <span className="st-asked-t" lang={koText(item.asked)}>
+            <span className="stk-asked-t" lang={koText(item.asked)}>
               “{item.asked}”
             </span>
           )}
         </div>
       )}
       {title && (
-        <div className="st-title" lang={koText(title)} data-testid="split-task-title">
+        <div className="stk-title" lang={koText(title)} data-testid="split-task-title">
           {title}
         </div>
       )}
       {open && (
-        <div className="b md st-body" lang={koText(item.task)} data-testid="split-task-body">
+        <div className="b md stk-body" lang={koText(item.task)} data-testid="split-task-body">
           <Markdown text={item.task} />
         </div>
       )}
-      <button type="button" className="st-more" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="split-task-more">
+      <button type="button" className="stk-more" aria-expanded={open} onClick={() => setOpen(!open)} data-testid="split-task-more">
         {open ? t("thread.taskLess") : t("thread.taskMore", { n: item.task.length.toLocaleString() })} <span aria-hidden="true">{open ? "‹" : "›"}</span>
       </button>
     </div>
