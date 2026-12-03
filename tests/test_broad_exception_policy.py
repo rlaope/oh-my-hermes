@@ -402,6 +402,15 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "verdict is about the breadth, and the breadth is what makes the report complete.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/hooks/tool_hooks.py",
+        "_record_delivery_refusal",
+        INTENTIONAL,
+        "Writes one row of the PR delivery gate's refusal record right before the caller returns the "
+        "refusal. A raise here would escape `pre_tool_call`, and Hermes treats a raising hook as no "
+        "directive, so the refused forge command would run. The failure is counted by type in "
+        "`delivery_record_failures` and the refusal is returned unchanged; only the record row is lost.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/tools/chat_tool.py",
         "omh_interact_handler",
         INTENTIONAL,
@@ -1169,8 +1178,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # fixed `unreachable reason=bad_response`, exit 1, never a change).
 # 118 -> 119 / 107 -> 108: the pre-boundary memory flush's `memory_flush.post_llm_call` around the
 # experimental `ctx.fork_session` (any raise is "no fork", logged once by class name at debug).
-EXPECTED_HANDLER_COUNT = 119
-EXPECTED_ANCHOR_COUNT = 108
+# 119 -> 120 / 108 -> 109: `tool_hooks._record_delivery_refusal`, the PR delivery gate's refusal record (a
+# failure is counted by type and the refusal is still returned, never a raise that would let the call run).
+EXPECTED_HANDLER_COUNT = 120
+EXPECTED_ANCHOR_COUNT = 109
 
 
 class DerivedSite(NamedTuple):

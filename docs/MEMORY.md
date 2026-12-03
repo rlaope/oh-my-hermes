@@ -1615,6 +1615,12 @@ deliberately do not fire as bare tokens. Relevance stays the primary sort
 key in both cases, so neither signal can change which keyword matches win —
 only how peers of equal relevance order.
 
+**Listing the store** — `omh memory list --json [--include records,candidates,archive] [--query TEXT] [--limit N]`
+prints every reviewed record, pending candidate and archived record with its pin mark as `omh_memory_list/v1`
+(newest updated first; default limit 500, max 2000; `truncated` says when the limit cut the list). It is read-only: it
+reads the store files and `pins.json`, never goes through recall, and leaves `usage.json` and `served.json` alone. A
+file that cannot be read is counted in `skipped` and never printed. Without `--json` it prints a short text table.
+
 ## Attention Tiers: Active, Reference, Archive
 
 Approved memory grows, and an old but still-true record can crowd out the few

@@ -132,6 +132,14 @@ class EvidenceStoreWritesAreBlockedTest(_Home):
     def test_a_case_changed_path_is_blocked(self) -> None:
         self.assertBlocked(self.write(str(self.home / "Runtime" / "Journal" / "events.jsonl")), "journal/")
 
+    def test_the_pr_delivery_refusal_record_is_blocked(self) -> None:
+        # The hook process writes `blocked-*.jsonl`; a model's file-tool write there would forge a refusal.
+        target = self.home / "runtime" / "pr_delivery" / "blocked-0123456789abcdef.jsonl"
+        self.assertBlocked(self.write(str(target)), "pr_delivery/")
+        directive = self.call("patch", {"path": str(target), "old_string": "a", "new_string": "b"},
+                              session=f"{SESSION}-patch")
+        self.assertBlocked(directive, "pr_delivery/")
+
 
 class OtherWritesPassTest(_Home):
     def test_the_dag_handoff_report_passes(self) -> None:

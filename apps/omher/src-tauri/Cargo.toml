@@ -1,8 +1,8 @@
 [package]
 name = "omher"
 version = "1.2.6"
-license = "MIT"
 edition = "2021"
+license = "MIT"
 
 [lib]
 name = "omher_lib"

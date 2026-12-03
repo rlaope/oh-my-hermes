@@ -467,15 +467,34 @@ function sweepWhenHidden(): void {
 
 const due = (s: State, now: number) => !s.gone && !s.shown && !!s.remake && s.pending === 0 && !s.held && dueToPark({ hiddenAt: s.hiddenAt, lastOut: s.lastOut, now });
 
+/** A sweep still handing out its parks: the next tick of the timer waits for it instead of queueing them again. */
+let sweeping = false;
+
 function sweep(): void {
+  if (sweeping) return;
   const now = Date.now();
   if (![...states.values()].some((s) => due(s, now))) return;
+  sweeping = true;
   void loadSerialize().then(
     (Ctor) => {
-      const at = Date.now();
-      for (const s of [...states.values()]) if (due(s, at)) park(s, Ctor);
+      // One park per task. A park serializes a whole scrollback (about 18 ms for 2 MiB); run back to back in one task,
+      // twenty terminals hidden together held the page for about half a second in WebKit, which paints only between
+      // tasks. Each terminal is asked again right before its turn: it may have come back on the page, printed, or gone.
+      const queue = [...states.values()];
+      const next = () => {
+        const s = queue.shift();
+        if (!s) {
+          sweeping = false;
+          return;
+        }
+        if (due(s, Date.now())) park(s, Ctor);
+        setTimeout(next, 0);
+      };
+      next();
     },
-    () => undefined, // the chunk would not load: nothing is parked
+    () => {
+      sweeping = false; // the chunk would not load: nothing is parked
+    },
   );
 }
 
