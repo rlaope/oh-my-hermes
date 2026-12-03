@@ -1,4 +1,3 @@
-#!/usr/bin/env node
 // The UI <-> bridge protocol as data: reads src/lib/protocol.ts with the TypeScript compiler API (no type checker, no
 // new dependency) and writes
 //   api/protocol.json      every op (params: name -> optional + type text; result type text), every event (fields),
