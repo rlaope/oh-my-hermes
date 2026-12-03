@@ -112,6 +112,8 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
   // plan mode's end asks one thing in plain words: start on the plan below
   // Hermes' own words in English: in another language the card says "Approval needed" (they stay in the tooltip)
   const title = item.plan ? t("card.startPlan") : approvalTitle(item.title);
+  // that generic title says nothing of why: Hermes' own reason goes under it as one quiet line (not when they match)
+  const reason = !item.plan && item.title && item.title !== title && title === t("card.approvalNeeded") ? item.title : null;
   return (
     <div
       ref={ref}
@@ -124,9 +126,14 @@ function Approval({ bot, item }: { bot: string; item: ApprovalItem }) {
       onKeyDown={onKey}
     >
       <AskedBy who={item.subagent} />
-      <div className="card-title" lang={koText(title)} title={item.title && item.title !== title ? item.title : undefined}>
+      <div className="card-title" lang={koText(title)} title={item.title && item.title !== title && !reason ? item.title : undefined}>
         {title}
       </div>
+      {reason && (
+        <div className="card-reason" data-testid="card-reason" lang="en">
+          {reason}
+        </div>
+      )}
       {risks.length > 0 && (
         <div className="card-risk" data-testid="card-risk" role="note">
           <span className="card-risk-ic" aria-hidden="true">!</span>

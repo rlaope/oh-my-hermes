@@ -10,6 +10,28 @@ All notable changes will be documented here.
   forms ask for a required Component, the pull request template lists the omher desktop app as an affected surface,
   and `apps/omher/package.json` and `src-tauri/Cargo.toml` now declare `license = MIT`. (`CONTRIBUTING.md`,
   `.github/ISSUE_TEMPLATE/`, `tests/test_contributing_omher.py`)
+- **dag-ulw: a run no longer sits idle on a wait nobody listens for, and a short node is not held back by a longer
+  sibling.** A local reading of 86 stored runs and their 602 child sessions on one machine (2026-10-25 to 2026-12-01,
+  not a committed artifact) showed four places where a run lost wall time with no child working. A parked node went
+  out again only when a later turn happened to call `ready` after its `wake_at` (half of 35 resumed parks more than 18
+  minutes late): settling a node parked now says how to arm the wait with a Hermes background process that notifies,
+  and `omh_dag action=ready run=<run> node=<id> handle=<handle>` hands the node out when that notice comes, before
+  the deadline. A notice that comes late (the node already went out, or is parked on another wait by now) wakes
+  nothing and the call goes on as a plain `ready`. Children slept or polled through waits they could not shorten (a
+  CI run, a long background job), because nothing told them a wait can be handed back: every task now says to write
+  a `PARKED:` line into the handoff and stop when a wait would run past about ten minutes (handing a background
+  process of its own to the parent first, since Hermes ends a child's processes with the child), and the attempt
+  that resumes is pointed at that handoff. A one-shot session's tasks do not say it: no later turn would resume
+  the park. Since every park now leaves a handoff, `accepted` is refused as
+  `handoff_parked` while the file still has that line (a file on this host; one inside a Docker or SSH terminal is
+  not read for it). Hermes answers a `delegate_task` call once, when its slowest task ends, so the nodes of one
+  category now go in calls of their own wherever they release different work, as far as the session's free slots
+  allow (a slot taken this way is one another run of the same session does not find free); with
+  `delegation.independent_completions` on, or in a one-shot session, the calls are as before. And every node of a
+  run with criteria reads them in its task (an exported coding unit too), not the verify node alone: half of the
+  verify nodes had failed their first attempt. OMH still starts no timer and no process. On a messenger, a layer
+  whose nodes release different work is now more than one post.
+  (`src/plugin_bundle/omh/dag_run.py`, `src/plugin_bundle/omh/tools/dag_tool.py`, `src/skills/dag_ulw_skill.py`)
 - **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
   Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
   of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it
@@ -204,6 +226,17 @@ All notable changes will be documented here.
   the gaps between columns now take the selection highlight with the title, instead of keeping their muted or
   running-blue colours on the selected row; unselected rows are unchanged. Reported and first fixed by @DanRioDev
   in #3347. (`src/tui/session_picker.py`)
+- **omher: chat polish: the jump pill no longer covers log lines, a waiting message shows a clock, one live sign.**
+  The "Jump to bottom · N new" pill sits on a band of the page colour, so it never covers a log row or a failed step.
+  A held or queued message shows one small grey clock (reason in its tooltip) instead of a "Waiting · …" line; the
+  line behind a lost turn stays, since it asks for Discard. Once the live activity line has something to say, the
+  typing dots go and the line keeps the bot's ringed face in the same spot. In other languages an approval card shows
+  Hermes' reason under the generic title. A reply quote leaves out messages more than 30 minutes before the latest one.
+  A file the bot sent that failed to load has Retry, a sound file the person sent plays in their bubble, and a failed
+  plugin catalog read shows an error with Retry instead of an empty catalog. (`apps/omher/src/chat/parts/Bubble.tsx`,
+  `apps/omher/src/chat/parts/TimelineJump.tsx`, `apps/omher/src/chat/parts/Typing.tsx`,
+  `apps/omher/src/chat/cards/Cards.slot.tsx`, `apps/omher/src/chat/parts/answers.ts`,
+  `apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/pages/Plugins.tsx`)
 
 ## 5.0.2 - 2026-12-01
 

@@ -244,6 +244,19 @@ test("Plugins: Details opens the card without installing and shows the whole des
   expect(await calls("plugins.manage")).toEqual([]);
 });
 
+test("Plugins: a catalog read that fails says so with Retry, never 'nothing matches'", async ({ page }) => {
+  await mock("mock.catalogFail", { n: 1 });
+  await openPlugins(page);
+  await page.getByTestId("plug-tab-browse").click();
+  const failed = page.getByTestId("plug-catalog-error");
+  await expect(failed).toContainText("the catalog cache could not be read");
+  await expect(page.getByText("Nothing in the catalog matches.")).toHaveCount(0);
+  await expect(page.getByTestId("plug-no-catalog")).toHaveCount(0);
+  await page.getByTestId("plug-catalog-retry").click();
+  await expect(failed).toHaveCount(0);
+  await expect(page.getByTestId("plug-grid-browse").locator("[data-testid^=plug-card-]")).toHaveCount(13);
+});
+
 test("Plugins: the bot's own, the catalog and the built-in ones in three tabs", async ({ page }) => {
   await openPlugins(page);
   await expect(page.getByTestId("plug-scope")).toHaveText("Kami's plugins");

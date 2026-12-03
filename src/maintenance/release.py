@@ -504,7 +504,12 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # nothing here but need a second parse of streamed text and give the model no schema to stay inside. The component
 # list is named once in the description; the tree rules live in the handler, which names a refused tree back.
 # Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). Deferrable under tool search. No headroom.
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65408
+# 65408 -> 65447: omh_dag `ready` takes `node` for a parked node whose wait ended (+39, 5006 -> 5045: one clause on
+# the existing `node` parameter). A park was offered again only from its `wake_at` on, whenever a later turn called
+# `ready`; the parameter is how the turn the armed watcher opens hands the node out at once. The call itself is said
+# in the settle that parks a node, not in the tool description. Measured by
+# per_turn_context.plugin_tool_schema_chars_by_tool() against the schema before this change. No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65447
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain

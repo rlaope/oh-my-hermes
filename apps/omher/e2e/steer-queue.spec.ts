@@ -208,9 +208,10 @@ test("live line: a long path is cut to a glance with the full text on hover, and
   await expect(line.locator(".act-live")).toHaveAttribute("title", `Reading ${long}`);
   const [h, tl] = await Promise.all([line.getByTestId("activity-toggle").boundingBox(), page.getByTestId("timeline").boundingBox()]);
   expect(h!.width).toBeLessThanOrEqual(Math.min(0.4 * tl!.width, 340) + 1);
-  // the typing dots stay above it, with the one ringed face
-  await expect(page.getByTestId("typing")).toBeVisible();
-  await expect(page.getByTestId("typing-ring")).toHaveCount(1);
+  // the line alone says the bot works: no typing dots beside it, and it carries the one ringed face
+  await expect(page.getByTestId("typing")).toHaveCount(0);
+  await expect(line.getByTestId("face-ring")).toHaveCount(0); // the face sits in the row's face column, beside the line
+  await expect(page.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
 });
 
 test("shots: a waiting bubble, dark/light, en/ko, 900x600", async ({ page }) => {

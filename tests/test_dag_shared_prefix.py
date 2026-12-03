@@ -77,7 +77,7 @@ class SharedPrefixTests(unittest.TestCase):
             f"{dag_run.REVIEW_FOCUS_PREFIX}old clients still parse the reply", "",
             f"Handoff: before you stop, write your report to {handoff}: what you did, the files you changed, "
             "what VERIFY showed, and anything still open. The parent reads that file and your final message.",
-            ESCALATE, *RULES,
+            dag_run.LONG_WAIT_LINE, ESCALATE, *RULES,
         ]))
 
     def test_every_role_mix_shares_the_same_head_with_or_without_a_goal(self) -> None:
