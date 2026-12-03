@@ -118,7 +118,8 @@ import threading
 from typing import Any
 import uuid
 
-_PICKER_SOURCE_LIMIT = 200  # the owner's maximum per request; stored history may need many pages
+_PICKER_SOURCE_LIMIT = 200  # the owner's maximum per request
+_PICKER_STORED_PAGE_BUDGET = 2  # sparse history must not keep the picker waiting to fill its page
 # Desktop's conversations omit background runs. A local-* id is not a source: real chats use that prefix too.
 _PICKER_NOISE_SOURCES = frozenset({"acp", "cron", "kanban", "oneshot", "subagent", "tool"})
 
@@ -907,11 +908,11 @@ class Adapter:
         return [self._forward(request_id, "shell.exec", params, translated=False)]
 
     def _list(self, request_id: object, params: dict[str, Any]) -> list[Action]:
-        """Fill a page with conversations, not background runs. Keep the gateway cursor and overflow in the child.
+        """Return a page of conversations, not background runs. Keep the gateway cursor and overflow here.
 
-        A continuation carries the same live/stored merge forward, so duplicate lineages don't take another slot
-        and an over-fetched owner page isn't discarded. Only a cursor-capable owner advertises that older history
-        can be loaded. Exact-title lookup still goes straight to Hermes.
+        An incremental page can be short or empty; its continuation carries the same live/stored merge forward, so
+        duplicate lineages don't take another slot and an over-fetched owner page isn't discarded. Only a
+        cursor-capable owner advertises that older history can be loaded. Exact-title lookup goes to Hermes.
         """
         if "page" in params:
             page = params["page"]
@@ -931,14 +932,18 @@ class Adapter:
             asked["picker"] = True
         paging = "session-list-cursor-v1" in self.capabilities
         stored_params = {**asked, "scope": "stored"}
+        incremental = params.get("incremental") is True
 
         def collect(rid: object, previous: list[dict[str, Any]], emitted: set[str], visited: set[str],
                     cursor: str | None, page: str = "", *, first: bool = False) -> list[Action]:
             rows, cursors = previous.copy(), visited.copy()
+            remaining = _PICKER_STORED_PAGE_BUDGET
 
             def advance(next_cursor: str | None, *, first: bool = False) -> list[Action]:
+                nonlocal remaining
                 kept = [row for row in _same_conversations(rows) if row.get("id") not in emitted]
-                if first or (len(kept) < limit and next_cursor):
+                if (not incremental or remaining) and (first or (len(kept) < limit and next_cursor)):
+                    remaining -= 1
                     query = dict(stored_params)
                     if next_cursor:
                         query["cursor"] = next_cursor

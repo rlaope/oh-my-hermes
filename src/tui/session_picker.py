@@ -397,6 +397,7 @@ class SessionPicker:
     gateway_profile: str = ""
     opening_local: SessionRow | None = None
     open_pages_left: int = 0
+    open_deadline: float = 0.0  # only armed while opening_local is set
     deleted_inventory: set[tuple[str, str]] = field(default_factory=set)
     _table_cache: tuple[tuple[str, str, str], list[SessionRow]] | None = field(
         default=None, init=False, repr=False, compare=False)

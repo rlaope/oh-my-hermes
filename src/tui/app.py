@@ -1233,7 +1233,8 @@ COPY_DROPPED_NOTE = "not copied ({why})"  # a copy herdr drops (`clipboard.HERDR
 # `omh-*` and `ulw-*` slugs) up to half the terminal; a name longer than that pushes only its own summary.
 MENU_NAME_CELLS = 16
 SESSION_LIST_LIMIT = 100  # visible rows per picker page; Ctrl+G extends the search to older pages
-LOCAL_RESUME_PAGE_LIMIT = 5  # bound the automatic search; Ctrl+G can still load more
+LOCAL_RESUME_PAGE_LIMIT = 5  # Ctrl+G can still load more
+LOCAL_RESUME_WAIT_SECONDS = 4.0  # one budget for the whole lookup; then show read-only history
 # The launcher resume picker has no echo; until Hermes answers, its loading row stands where the picker opens.
 SESSIONS_LOADING_LINE = "Loading sessions…"
 # Hermes lists the gateway profile's own store, newest first, and leaves archived, hidden (Bot Mode) and internal
@@ -3481,6 +3482,9 @@ class App(ModesMixin, AgentViewMixin):
         if self._restart_running():  # the info line's seconds, which also reach the "still running" notice on time
             started = self.gateway_restart.started  # type: ignore[union-attr]
             due.append(started + math.floor(now - started) + 1)
+        picker = self.picker
+        if picker is not None and picker.opening_local is not None:
+            due.append(picker.open_deadline)
         return max(min(due) - now, 0.0)
 
     def _expire_notification(self) -> None:
@@ -8638,7 +8642,10 @@ class App(ModesMixin, AgentViewMixin):
             problem("Gateway list unavailable: " + (plain_sentence(as_text(error.get("message"))) or "refused"))
             return True
 
-        if self._request("session.list", {"limit": SESSION_LIST_LIMIT}, done, refused,
+        params = {"limit": SESSION_LIST_LIMIT}
+        if self.shared_gateway:
+            params["incremental"] = True
+        if self._request("session.list", params, done, refused,
                          lambda _seconds: problem("Gateway list did not answer")) is None:
             problem("Gateway list unavailable")
 
@@ -8657,6 +8664,9 @@ class App(ModesMixin, AgentViewMixin):
                     problems = ", ".join(inventory.problems)
                     picker.inventory_status = f"Partial local history · {problems}" if problems else ""
                 self.dirty = True
+        picker = self.picker
+        if picker is not None and picker.opening_local is not None and self.clock() >= picker.open_deadline:
+            self._resolve_picker_open(picker)
         history = self.profile_history
         if history is not None and history[2].done():
             self.profile_history = None
@@ -8664,7 +8674,9 @@ class App(ModesMixin, AgentViewMixin):
             if picker is self.picker:
                 selected = picker.selected()
                 if (self.slot is not None or self.pager is not None or self.proofread_review is not None
-                        or self._front_picker() is not picker or selected is None or selected.local is not row.local):
+                        or self._front_picker() is not picker or selected is None
+                        or (selected.local is not row.local
+                            and (selected.local is not None or not picker.same_lineage(row, selected)))):
                     picker.history_status = ""
                     self.dirty = True
                     return
@@ -8821,6 +8833,7 @@ class App(ModesMixin, AgentViewMixin):
                 if picker.can_check_resume(row):
                     picker.opening_local = row
                     picker.open_pages_left = LOCAL_RESUME_PAGE_LIMIT
+                    picker.open_deadline = self.clock() + LOCAL_RESUME_WAIT_SECONDS
                     picker.history_status = "Checking whether Hermes can resume this session…"
                     self._resolve_picker_open(picker)
                 else:
@@ -8857,6 +8870,7 @@ class App(ModesMixin, AgentViewMixin):
         inventory = self.profile_inventory
         if inventory is not None and self.profile_history is None:
             picker.history_status = "Reading local history…"
+            self.dirty = True
             self.profile_history = picker, row, profile_sessions.background(
                 lambda: inventory.transcript(self.environ, row.local), self._wake_loop)
 
@@ -8872,7 +8886,7 @@ class App(ModesMixin, AgentViewMixin):
             picker.opening_local = None
             picker.history_status = ""
             return
-        if selected is local and not failed:
+        if selected is local and not failed and self.clock() < picker.open_deadline:
             if picker.gateway_loading or picker.loading_older:
                 return
             if picker.next_page and picker.open_pages_left:

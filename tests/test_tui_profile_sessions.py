@@ -11,7 +11,7 @@ from _tui_lines import line_text
 from test_tui_modes import answer, make_app, type_text
 from test_tui_resume_feedback import reply
 
-from omh.tui.app import LOCAL_RESUME_PAGE_LIMIT
+from omh.tui.app import LOCAL_RESUME_PAGE_LIMIT, LOCAL_RESUME_WAIT_SECONDS
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, Key
 from omh.tui.profile_sessions import Inventory
 from omh.tui.session_picker import DELETE, PickerAction, SessionPicker, SessionRow, session_rows
@@ -55,12 +55,14 @@ class ProfileSessionsTests(unittest.TestCase):
         self.named = self.root / "profiles" / "night" / "state.db"
         self.env = {"HERMES_HOME": str(self.named.parent)}
 
-    def open_picker(self, *, profile: str = "night"):
-        app, client = make_app(environ=self.env)
+    def open_picker(self, *, profile: str = "night", shared: bool = True, **options):
+        app, client = make_app(environ=self.env, **options)
         app.launch_profile = profile
+        app.shared_gateway = shared
         type_text(app, "/sessions")
         app._on_input(Key(ENTER))
-        self.assertEqual([method for method, _ in client.calls], ["session.list"])
+        expected = {"limit": 100, "incremental": True} if shared else {"limit": 100}
+        self.assertEqual(client.calls, [("session.list", expected)])
         self.assertIsNotNone(app.profile_read)
         return app, client
 
@@ -306,6 +308,39 @@ class ProfileSessionsTests(unittest.TestCase):
         answer(app, client, {"session_id": "live-2", "stored_session_id": "local-open", "messages": []})
         self.assertEqual((app.sid, app.stored_id), ("live-2", "local-open"))
         self.assertIsNone(app.pager)
+
+    def test_enter_opens_local_history_when_gateway_lookup_stalls(self) -> None:
+        with closing(create_store(self.named)) as db:
+            insert(db, "local-open", "Locally open")
+        for first_page in (False, True):
+            with self.subTest(first_page=first_page):
+                now = 100.0
+                app, client = self.open_picker(clock=lambda: now)
+                self.take_inventory(app)
+                if not first_page:
+                    reply(app, client, {"sessions": [], "next_page": "older"})
+                app._on_input(Key(ENTER))
+                self.assertIsNone(app.profile_history)
+                if not first_page:
+                    now += 1
+                    reply(app, client, {"sessions": [], "next_page": "later"})
+                now = 100 + LOCAL_RESUME_WAIT_SECONDS - 0.1
+                self.assertLessEqual(app._read_timeout(), 0.101)
+                app._take_profile_sessions()
+                self.assertIsNone(app.profile_history)
+                now = 100 + LOCAL_RESUME_WAIT_SECONDS
+                app._take_profile_sessions()
+                self.assertIsNotNone(app.profile_history, "Enter must not wait on a slow Hermes list")
+                # A late reply can enrich the selected row but cannot switch or interrupt the history read.
+                reply(app, client, {"sessions": [{"id": "local-open"}]})
+                app.profile_history[2].result(5)
+                app._take_profile_sessions()
+                self.assertIn("Locally open fixture message", "\n".join(map(line_text, app.pager.lines)))
+                self.assertTrue(all(method == "session.list" for method, _ in client.calls))
+                self.assertEqual(app.sid, "live-1")
+
+    def test_stdio_gateway_omits_incremental_flag(self) -> None:
+        self.open_picker(shared=False)
 
     def test_enter_loads_older_pages_and_uses_gateway_lineage(self) -> None:
         with closing(create_store(self.named)) as db:
