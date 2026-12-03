@@ -32,16 +32,13 @@ export const PORTS_ASK_TIMEOUT_MS = 8_000;
  *  width). */
 export const CHIPS_MAX = 2;
 const NAME_MAX = 64;
-/** The dynamic port range's first port (ports.rs `EPHEMERAL_MIN`): a loopback-only port at or above it is a program's
- *  inner port (an agent CLI's callback, `:61138`), never a chip. One other computers can reach still is. */
-export const EPHEMERAL_MIN = 49_152;
 
 /** The one address a chip opens: the port on this computer, in the system browser (rule 22's link opener). */
 export const portUrl = (port: number): string => `http://localhost:${port}`;
 
 /** The ports the shell sent for a row, each kept only with its shape (a port 1-65535, a name of at most 64
- *  characters with no control character), one per port, by port; a loopback-only port in the dynamic range is left
- *  out (the shell leaves it out too). */
+ *  characters with no control character), one per port, by port. Which ports are an agent CLI's own is the shell's
+ *  call (ports.rs, by the process that holds it); a port number alone hides nothing. */
 export function cleanPorts(v: unknown): TermPort[] {
   if (!Array.isArray(v)) return [];
   const out: TermPort[] = [];
@@ -58,7 +55,7 @@ export function cleanPorts(v: unknown): TermPort[] {
     }
     out.push({ port, wide: wide === true, name });
   }
-  return out.filter((p) => p.wide || p.port < EPHEMERAL_MIN).sort((a, b) => a.port - b.port);
+  return out.sort((a, b) => a.port - b.port);
 }
 
 /** The chips a row shows (the first CHIPS_MAX by port) and how many more it has. */

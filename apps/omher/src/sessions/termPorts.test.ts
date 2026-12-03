@@ -32,16 +32,15 @@ describe("what the shell sends", () => {
     expect(cleanPorts({ port: 1 })).toEqual([]);
   });
 
-  it("leaves out a loopback-only port in the dynamic range (an agent CLI's inner port), keeps a reachable one", () => {
+  it("keeps a loopback-only port in the dynamic range (a person's `vite --port 55001`); a port number hides nothing", () => {
     const got = cleanPorts([
-      { port: 61138, wide: false, name: "claude" },
-      { port: 49151, wide: false, name: "x" },
+      { port: 55001, wide: false, name: "vite" },
       { port: 49152, wide: false, name: "x" },
       { port: 50000, wide: true, name: "python3" },
       { port: 55000, wide: false, name: "vite" },
       { port: 55000, wide: true, name: "vite" },
     ]);
-    expect(got).toEqual([p(49151, "x"), p(50000, "python3", true), p(55000, "vite", true)]);
+    expect(got).toEqual([p(49152, "x"), p(50000, "python3", true), p(55000, "vite", true), p(55001, "vite")]);
   });
 
   it("shows two chips and counts the rest", () => {
