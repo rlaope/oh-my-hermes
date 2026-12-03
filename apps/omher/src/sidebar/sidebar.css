@@ -1744,14 +1744,14 @@ body.row-dragging .bot-w .bot-new {
   display: flex;
   align-items: center;
   gap: 5px;
-  margin: -2px 0;
-  padding: 2px 4px;
+  margin: -3px 0;
+  padding: 1px 4px;
   border-radius: var(--r);
   color: var(--body);
   font: inherit;
   font-size: 11px;
   font-weight: 400;
-  line-height: 1;
+  line-height: 14px;
   letter-spacing: normal;
   text-transform: none;
   text-align: right;
@@ -1777,6 +1777,7 @@ body.row-dragging .bot-w .bot-new {
 }
 .work-sum-t {
   flex: 1;
+  padding-bottom: 1px; /* the descender of "working" stays inside the ellipsis box */
   min-width: 0;
   overflow: hidden;
   white-space: nowrap;
