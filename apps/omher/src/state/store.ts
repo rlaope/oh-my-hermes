@@ -75,7 +75,7 @@ import type {
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
-import { doneOf, type LastDone } from "./workStatus";
+import { doneOf, sleptFor, type LastDone } from "./workStatus";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
 
@@ -1328,6 +1328,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
 
 export type Action =
   | { type: "conn"; status: BridgeStatus; now?: number }
+  /** The machine woke from sleep: each running turn's quiet clock starts at `now` (silence while asleep is not news). */
+  | { type: "woke"; now: number }
   | { type: "chat.failed"; bot: string; message: string }
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
@@ -1961,6 +1963,11 @@ export function reduce(state: AppState, a: Action): AppState {
 
 function reduceAction(state: AppState, a: Action): AppState {
   switch (a.type) {
+    case "woke": {
+      let chats: AppState["chats"] | null = null;
+      for (const [k, c] of Object.entries(state.chats)) if (c.turn && (c.lastEventAt ?? 0) < a.now) (chats ??= { ...state.chats })[k] = { ...c, lastEventAt: a.now };
+      return chats ? { ...state, chats } : state;
+    }
     case "conn": {
       if (a.status === "open" || a.status === state.conn) return { ...state, conn: a.status };
       // The bridge went away: whatever was running is no longer observed. End live turns as interrupted
@@ -3537,6 +3544,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (started) return;
       started = true;
       let opened = false;
+      // a sleep of the machine: the wall clock jumped ahead of the monotonic one between two checks
+      if (typeof performance !== "undefined") {
+        let wall = Date.now();
+        let mono = performance.now();
+        setInterval(() => {
+          const [w, m] = [Date.now(), performance.now()];
+          if (sleptFor(w - wall, m - mono)) dispatch({ type: "woke", now: now() });
+          [wall, mono] = [w, m];
+        }, 15_000);
+      }
       bridge.onStatus((status) => {
         dispatch({ type: "conn", status, now: now() });
         if (status === "open") {

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { initialState, reduce, type AppState } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
 import { nowView } from "../chat/parts/NowLine";
-import { doneMark, doneNow, isStalled, nextWorking, quietMinutes, STALL_MS, workCounts, workingBots } from "./workStatus";
+import { doneMark, doneNow, isStalled, nextWorking, quietMinutes, sleptFor, STALL_MS, workCounts, workingBots } from "./workStatus";
 
 const T0 = 1_800_000_000_000;
 const ev = (s: AppState, e: Record<string, unknown>, now: number, bot = "kami") => reduce(s, { type: "event", ev: { bot, ...e } as BridgeEvent, now });
@@ -110,6 +110,26 @@ describe("isStalled", () => {
   it("an open ask is not stalled", () => {
     const s = ev(running(), { event: "approval.request", request_id: "r1", title: "Allow?", command: "rm x", choices: ["once", "deny"] }, T0 + 1000, "friren");
     expect(isStalled(s.chats.friren, T0 + 10 * STALL_MS)).toBe(false);
+  });
+
+  it("after the machine sleeps, a running turn is not quiet until STALL_MS after it wakes", () => {
+    // friren runs; kami's turn ended before the sleep; the machine sleeps an hour
+    let s = ev(ev(running(), { event: "turn.start" }, T0), { event: "turn.end", outcome: "done" }, T0 + 1000);
+    const woke = T0 + 3_600_000;
+    expect(isStalled(s.chats.friren, woke)).toBe(true);
+    s = reduce(s, { type: "woke", now: woke });
+    expect(isStalled(s.chats.friren, woke + 1000)).toBe(false);
+    expect(isStalled(s.chats.friren, woke + STALL_MS)).toBe(true);
+    // a chat with no running turn is left alone
+    expect(s.chats.kami?.lastEventAt).toBe(running().chats.kami?.lastEventAt);
+  });
+
+  it("sleep is the wall clock running ahead of the monotonic one, by at least a minute", () => {
+    expect(sleptFor(15_000, 15_000)).toBe(0);
+    // a timer throttled in a hidden window: both clocks moved alike
+    expect(sleptFor(600_000, 599_990)).toBe(0);
+    expect(sleptFor(15_000 + 59_000, 15_000)).toBe(0);
+    expect(sleptFor(3_615_000, 15_000)).toBe(3_600_000);
   });
 
   it("no turn: never stalled", () => {

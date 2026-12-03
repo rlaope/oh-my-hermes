@@ -54,6 +54,17 @@ export function isStalled(chat: Chat | undefined, now: number): boolean {
   return !asksOpen(chat);
 }
 
+/** The machine slept at least this long between two checks: every running turn's quiet clock starts again. */
+export const SLEEP_MS = 60_000;
+
+/** How long the machine slept between two checks `wallGap` (Date.now) and `monoGap` (performance.now) apart: the
+ *  monotonic clock stands still during sleep on macOS, so the difference is the sleep. A timer slowed down in a hidden
+ *  window moves both clocks alike and reads as no sleep. 0 below SLEEP_MS. */
+export function sleptFor(wallGap: number, monoGap: number): number {
+  const d = wallGap - monoGap;
+  return d >= SLEEP_MS ? d : 0;
+}
+
 /** Whole minutes without news (for "quiet 3m"). */
 export const quietMinutes = (chat: Chat, now: number) => Math.max(0, Math.floor((now - lastHeard(chat)) / 60_000));
 
