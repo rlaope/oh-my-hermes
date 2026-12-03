@@ -172,6 +172,9 @@ test("Hermes: the set is its colours, its titles and its corners, with no gradie
       .first()
       .evaluate((e) => [getComputedStyle(e).backgroundImage, getComputedStyle(e).boxShadow]);
   for (const sel of [".window > .main", ".side", ".bot.active", ".head", '[data-testid="bubble-user"] .b', '[data-testid="bubble-bot"] .b']) expect(await drawn(sel), sel).toEqual(["none", "none"]);
+  // the open row has no bar on its edge, and a row moves nowhere under the pointer
+  const row = page.getByTestId("bot-kami");
+  expect(await row.evaluate((e) => [getComputedStyle(e, "::before").content, getComputedStyle(e).transitionProperty.includes("transform")])).toEqual(["none", false]);
   // the composer is the app's own card: nothing is drawn under it, and a send button that can send does not glow
   const composer = page.locator(".composer").first();
   expect(await composer.evaluate((e) => [getComputedStyle(e, "::after").content, getComputedStyle(e).borderBottomWidth])).toEqual(["none", "1px"]);
@@ -186,6 +189,8 @@ test("Hermes: the set is its colours, its titles and its corners, with no gradie
   await expect(page.getByTestId("appearance")).toBeVisible();
   expect(await page.locator(".st-page").first().evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
   expect(await page.locator(".head-title").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  // a group of settings has no lit edge
+  expect((await drawn(".st-grp"))[1]).toBe("none");
   await page.getByRole("button", { name: "Close settings" }).click();
 
   // the wordmark gives way in the narrowest sidebar: nothing is pushed out of the top row

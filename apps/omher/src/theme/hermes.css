@@ -1,6 +1,6 @@
 /* The Hermes colour set's display face (tokens.css "hermes"). Hermes Agent's desktop app sets its titles in Oswald
-   and everything else in a text face; omher takes the titles only, so its own text stack, with its CJK fonts in
-   the UI language's order, still draws every other line. The file is fetched the first time a title uses it, so no
+   and everything else in a text face; omher takes the titles and the sidebar's wordmark only, so its own text
+   stack, with its CJK fonts in the UI language's order, still draws every other line. The file is fetched the first time a title uses it, so no
    other set pays for it. Bundled from the font's own project (assets/fonts/README.md, THIRD_PARTY_NOTICES.md). */
 @font-face {
   font-family: "Oswald";
@@ -46,8 +46,8 @@
 
 /* The wordmark at the top of the sidebar (sidebar/Sidebar.tsx) reads "Oh-My-Hermes" in the display face, in plain
    ink: the OMH gradient stays in the logo beside it. That is the whole of what this file adds to the set's tokens:
-   a face for the titles and the wordmark. No surface here carries a gradient, a glow or a shadow of the set's own,
-   and nothing animates because of it. */
+   a face for the titles and the wordmark. Nothing here draws a gradient, a glow or a shadow, and nothing animates
+   because of it (the set's shadow tokens in tokens.css recolour the app's own shadows). */
 :root[data-palette="hermes"] .brand b {
   font-family: var(--font-display);
   font-size: 18px;

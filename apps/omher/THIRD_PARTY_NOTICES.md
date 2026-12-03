@@ -495,7 +495,7 @@ SOFTWARE.
 
 ### Oswald
 
-The set's display face, used for titles only. Source: <https://github.com/googlefonts/OswaldFont> at
+The set's display face, used for titles and the sidebar's wordmark only. Source: <https://github.com/googlefonts/OswaldFont> at
 `89795261ac9eeb9aa8cd99f43982c4e4b0e53261`, `fonts/variable/Oswald[wght].ttf` (the same file Hermes Agent bundles),
 converted to WOFF2 with fontTools without changing its glyphs. Reserved Font Name: none.
 
