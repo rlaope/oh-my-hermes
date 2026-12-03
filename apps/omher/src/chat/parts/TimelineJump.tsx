@@ -167,11 +167,13 @@ export function PinnedOwn({ nav }: { nav: TimelineNav }) {
   );
 }
 
-/** The sticky bottom anchor with the pill. */
+/** The sticky bottom anchor with the pill, on a band of the page's colour across the column (solid where the pill
+ *  sits, fading out above it), so the pill never sits on a line of text (a log row, a failed step). */
 export function JumpPill({ nav }: { nav: TimelineNav }) {
   const label = nav.fresh ? `${t("tl.jump")} · ${t("tl.jumpNew", { n: nav.fresh })}` : t("tl.jump");
   return (
     <div className="tl-anchor tl-anchor-bottom" aria-hidden={nav.away ? undefined : true}>
+      {nav.away && <span className="tl-jump-band" data-testid="jump-band" aria-hidden="true" />}
       {nav.away && (
         <button type="button" className="tl-jump" data-testid="jump-bottom" data-new={nav.fresh} onClick={nav.jump}>
           {label}

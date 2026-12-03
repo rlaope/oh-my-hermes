@@ -1,17 +1,18 @@
 import type { ReactNode } from "react";
 import type { Chat } from "../../state/store";
-import { answerSoFar, askOpen } from "../../state/store";
+import { answerSoFar, askOpen, turnHasActivity } from "../../state/store";
 import { Avatar, LiveRing, TypingDots } from "../../ui";
 import { t } from "../../i18n";
 
-/** True while the bot works on an answer and nothing of it shows yet: a turn is running, no line of the answer
- *  shows, no answer of this turn landed, and the bot is not waiting on the person (an open card says that instead).
- *  Tool steps do not end it: the dots stay, the activity line under them, until the answer starts, so the person
- *  always sees the bot is still writing (owner's ask, messenger style). */
+/** True while the typing dots show: a turn is running, nothing of its answer shows yet, no answer of this turn
+ *  landed, the bot is not waiting on the person (an open card says that instead), and the live activity line has
+ *  nothing to say yet. Once that line shows (a status, a tool step) it is the live sign: the dots go, the line takes
+ *  their place and the ringed face (liveFaceRow), so the two never say the same thing at once. */
 export function awaitingFirstToken(chat: Chat | undefined): boolean {
   const t = chat?.turn;
   // text being written ends the typing bubble only once a whole line of it can show (answerSoFar)
   if (!t || answerSoFar(t)) return false;
+  if (turnHasActivity(t) && chat.items.some((i) => i.kind === "activity" && i.id === t.id)) return false;
   const since = t.startedAt / 1000;
   for (const i of chat.items) {
     if (i.kind === "assistant" && !i.command && i.ts >= since) return false; // a mid-turn command's answer is none
@@ -32,8 +33,8 @@ export function LiveFace({ bot, face, testId = "face-ring", on = true }: { bot: 
   );
 }
 
-/** The bot's face with the live ring and a typing bubble beside it, until the answer starts; the live activity
- *  line, when there is one, sits under it. Face 28px + 10px gap: the same column as the face beside bot bubbles. */
+/** The bot's face with the live ring and a typing bubble beside it, until the live activity line or the answer
+ *  starts. Face 28px + 10px gap: the same column as the face beside bot bubbles. */
 export function TypingRow({ bot, name, face }: { bot: string; name: string; face?: ReactNode }) {
   return (
     <div className="msg a typing" data-testid="typing" role="status" aria-label={t("ty.writing", { name })}>

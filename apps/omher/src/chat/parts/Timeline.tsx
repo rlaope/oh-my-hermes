@@ -120,6 +120,7 @@ export function Timeline({
             onEdit={it === lastUser && !it.error && !it.wait && !it.held ? onEditLast : undefined}
             editKeepsFiles={it === lastUser && keptFiles}
             heldWhy={it.held && chat?.stale ? t("sq.heldReread") : undefined}
+            onRetry={speak && (it.error || it.steerUnknown) && !it.files?.length ? () => void s.retryMessage(bot.name, it.id) : undefined}
             last={it.id === lastSent}
             paused={!!chat?.lost?.length}
           />

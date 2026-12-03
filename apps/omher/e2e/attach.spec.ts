@@ -258,6 +258,20 @@ test("send attaches each chip in order, then sends; the bubble shows the files",
   await expect(mine.getByTestId("sent-file").first().getByTestId("media-file-name")).toHaveText("report.pdf");
 });
 
+test("a sound file the person sends plays in their bubble, as a bot's audio does", async ({ page }) => {
+  await openFriren(page);
+  await pickFiles(page, [{ name: "memo.mp3", mimeType: "audio/mpeg", buffer: Buffer.from("ID3") }]);
+  await page.getByTestId("composer").fill("Listen to this");
+  await page.getByTestId("composer").press("Enter");
+  const mine = page.getByTestId("timeline").getByTestId("bubble-user").last();
+  await expect(mine.locator(".b")).toHaveText("Listen to this");
+  const player = mine.getByTestId("sent-audio");
+  await expect(player).toHaveCount(1);
+  await expect(player).toHaveClass(/media-audio/);
+  await expect(player).toHaveAttribute("src", /^blob:/);
+  await expect(mine.getByTestId("sent-file")).toHaveCount(0);
+});
+
 test("over-limit files show a red chip and are not sent; a failed attach sends nothing", async ({ page }) => {
   await openFriren(page);
   await dropFiles(page, [

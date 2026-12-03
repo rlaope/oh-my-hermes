@@ -141,6 +141,9 @@ export function PluginsPage() {
     if (lost) tabsRef.current?.querySelector<HTMLElement>('[role="tab"][aria-selected="true"]')?.focus();
   }, [showFailure]);
 
+  // a catalog read that failed is an error line with Retry, never an empty catalog ("nothing matches")
+  const [catalogErr, setCatalogErr] = useState<string | null>(null);
+  const [catalogTry, setCatalogTry] = useState(0);
   useEffect(() => {
     if (!scopeName) return;
     let live = true;
@@ -148,8 +151,16 @@ export function PluginsPage() {
       () =>
         void s
           .pluginsCatalog(scopeName, query.trim(), category)
-          .then((c) => live && setCatalog(c))
-          .catch(() => live && setCatalog({ total: 0, matched: 0, entries: [], categories: {}, generated_at: null })),
+          .then((c) => {
+            if (!live) return;
+            setCatalogErr(null);
+            setCatalog(c);
+          })
+          .catch((e) => {
+            if (!live) return;
+            setCatalog(null);
+            setCatalogErr(errorLine(e, scope?.display_name ?? scopeName));
+          }),
       query ? 180 : 0,
     );
     return () => {
@@ -157,7 +168,7 @@ export function PluginsPage() {
       clearTimeout(h);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [scopeName, query, category]);
+  }, [scopeName, query, category, catalogTry]);
 
   const own = (rows ?? []).filter((r) => r.source !== "bundled");
   const builtin = (rows ?? []).filter((r) => r.source === "bundled");
@@ -262,6 +273,11 @@ export function PluginsPage() {
             <Browse
               bot={scope}
               catalog={catalog}
+              catalogErr={catalogErr}
+              onRetry={() => {
+                setCatalogErr(null);
+                setCatalogTry((n) => n + 1);
+              }}
               query={query}
               setQuery={setQuery}
               category={category}
@@ -490,6 +506,8 @@ function InstalledCard({
 function Browse({
   bot,
   catalog,
+  catalogErr,
+  onRetry,
   query,
   setQuery,
   category,
@@ -500,6 +518,9 @@ function Browse({
 }: {
   bot: Bot | undefined;
   catalog: CatalogResult | null;
+  /** why the last catalog read failed, or null */
+  catalogErr: string | null;
+  onRetry: () => void;
   query: string;
   setQuery: (q: string) => void;
   category: string;
@@ -533,7 +554,16 @@ function Browse({
           ))}
         </div>
       </div>
-      {!catalog ? (
+      {catalogErr ? (
+        <div className="pl-listerr" data-testid="plug-catalog-error">
+          <p className="pg-err" role="alert">
+            {catalogErr}
+          </p>
+          <button type="button" className="pg-btn" onClick={onRetry} data-testid="plug-catalog-retry">
+            {t("plug.retry")}
+          </button>
+        </div>
+      ) : !catalog ? (
         <div className="pg-empty">{t("plug.loading")}</div>
       ) : catalog.entries.length === 0 ? (
         <div className="pg-empty">{t("plug.noMatch")}</div>
