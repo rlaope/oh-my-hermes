@@ -1542,7 +1542,7 @@ pub fn claude_hook_relay(args: &[std::ffi::OsString]) -> Option<i32> {
     Some(claude_hooks::relay_main())
 }
 
-/// `omher ls | status | open <link> | --skill | help | --help` (cli.rs, rule 79): the read-only command line for
+/// `omher ls | status | open <link> | --skill | help | --help` (cli.rs, rule 80): the read-only command line for
 /// agents and scripts. Any other first argument is None and the app starts as before. No app start-up happens.
 pub fn cli_main(args: &[std::ffi::OsString]) -> Option<i32> {
     cli::cli_main(args)
@@ -1938,7 +1938,7 @@ mod tests {
         let args = |a: &[&str]| a.iter().map(std::ffi::OsString::from).collect::<Vec<_>>();
         for other in [&["omher"][..], &["omher", "omher://terminal/abcdefgh23"], &["omher", "--statusline-relayx"], &["omher", "x", "--statusline-relay"]] {
             assert_eq!(super::statusline_relay(&args(other)), None, "{other:?}");
-            // nor is any of them the command line (rule 79): the app starts
+            // nor is any of them the command line (rule 80): the app starts
             assert_eq!(super::cli_main(&args(other)), None, "{other:?}");
         }
         // and the command line's words are no relay

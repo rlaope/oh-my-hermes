@@ -200,7 +200,7 @@ test("a bot with no other places opens Details from its name in the header", asy
 });
 
 
-// Diff tab review comments (BOUNDARY.md rule 79): two comments, then Send to the bot (its composer holds the bundle, no
+// Diff tab review comments (BOUNDARY.md rule 81): two comments, then Send to the bot (its composer holds the bundle, no
 // message is sent) or to a Claude Code row in that worktree (one bracketed paste, never an Enter).
 // Claude Code's empty input box, short enough to fit any width the parked terminal keeps: a rule, the `❯` row with the
 // cursor after the marker, a rule (term/inputBox.ts reads it as found and empty); bracketed paste on, as Claude Code

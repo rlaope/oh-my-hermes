@@ -1675,7 +1675,6 @@ class DocPins(unittest.TestCase):
         # answer buttons).
         # 80: rule 80 (the read-only `omher` command line: ls, status, open, --skill, help; reads omher's own owner-only
         # files, writes nothing, opens only `omher://terminal/<id>` with no shell, starts no app process).
-        self.assertTrue(6 <= len(rules) <= 80, len(rules))
         # 81: rule 81 (the Diff tab's line comments: page memory only, a printable() bundle under 8,192, the bot's composer
         # draft never sent, a terminal agent's input as one paste through rule 34's delivery and never an Enter).
         self.assertTrue(6 <= len(rules) <= 81, len(rules))

@@ -113,7 +113,7 @@ Terminals stay this computer's own, apart from a terminal opened on that server 
 
 The omher binary answers a few read-only commands, so an agent or a script can ask what runs without opening the
 window. They never start the app, the bridge or anything on the network, and write nothing
-([boundary rule 79](../../docs/OMHER-BOUNDARY.md)).
+([boundary rule 80](../../docs/OMHER-BOUNDARY.md)).
 
 ```sh
 omher ls [--json]        # TERMINALS sessions: link id, state, CLI, title, folder (--json adds wait_kind, written_at, stale)

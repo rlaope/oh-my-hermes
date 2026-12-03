@@ -61,7 +61,7 @@ All notable changes will be documented here.
   custom agents and whether the app runs, `omher open <link>` opens one `omher://terminal/<id>` through the OS, and
   `omher --skill` prints a compact manual for agents. All of it is read-only: it reads omher's own owner-only files,
   writes nothing, uses no network and never starts the app; launching omher with no argument or with a link is
-  unchanged. Boundary rule 79. (`apps/omher/src-tauri/src/cli.rs`)
+  unchanged. Boundary rule 80. (`apps/omher/src-tauri/src/cli.rs`)
 
 - **omher: each thread has its own model.** A thread's header now holds the same model and reasoning control as the
   bot's main chat. A thread still starts on its bot's model; a pick there changes that thread only, through
@@ -134,7 +134,7 @@ All notable changes will be documented here.
   press Enter. Send to a terminal row in that worktree with a coding agent in front pastes the text into the agent's
   input once, after the same ready checks a bot's allowed prompt gets, and never presses Enter; a terminal that is
   not ready says why and keeps the comments. Comments live only in the page and go when sent, cleared or the diff
-  changes; every name is escaped and the text stays under 8,192 characters (BOUNDARY rule 79).
+  changes; every name is escaped and the text stays under 8,192 characters (BOUNDARY rule 81).
   (`apps/omher/src/elsewhere/`, `apps/omher/src/sessions/termDeliver.ts`, `docs/OMHER-BOUNDARY.md`)
 
 - **omher: running sessions show in omher's violet, not yellow.** The thin lane on a running terminal row, its
