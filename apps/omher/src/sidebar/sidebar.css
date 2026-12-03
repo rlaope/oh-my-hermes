@@ -278,6 +278,20 @@
 .bot-t.wait {
   color: var(--needs-text);
 }
+/* a finished turn the person has not looked at: "✓ 4m 12s" in green, or a red "!" and "stopped" / "failed" */
+.bot-t.done.ok {
+  color: var(--ok);
+}
+.bot-t.done.bad {
+  color: var(--danger);
+}
+.bot-t.done.bad b {
+  font-weight: 700;
+}
+/* no news for a while: "quiet 3m", plain muted text (not an alarm colour) */
+.bot-t.quiet {
+  color: var(--quiet);
+}
 .bot-r2 {
   display: flex;
   align-items: center;
@@ -1714,4 +1728,51 @@ body.row-dragging .bot-w .bot-new {
 .upd-dlg-btn.primary.warn:hover {
   background: var(--needs);
   color: var(--needs-ink);
+}
+
+/* the overview line above Needs you: "● 2 working · 1 quiet", the same weight as that strip, in the live violet */
+.work-sum {
+  width: 100%;
+  height: 24px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: -6px 0 8px;
+  padding: 0 var(--side-x);
+  border-radius: var(--r);
+  color: var(--body);
+  font-size: 12px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+.work-sum:hover {
+  background: var(--hover);
+}
+.work-sum:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: -2px;
+}
+.work-sum-dot {
+  width: 8px;
+  height: 8px;
+  margin: 0 5px;
+  border-radius: 50%;
+  background: var(--spin);
+  flex: none;
+}
+/* every working bot is quiet: the dot dims as their rings do */
+.work-sum.all-quiet .work-sum-dot {
+  opacity: 0.45;
+}
+.work-sum-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+/* the Needs-you strip right under the line keeps its own gap */
+.work-sum + .needs-w {
+  margin-top: 0;
 }

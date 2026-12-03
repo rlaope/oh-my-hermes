@@ -149,6 +149,9 @@ export interface SessionHost extends HistoryHost {
   termPortStop?(pty: number, port: number, name: string): Promise<PortStop>;
   /** How many asks wait: a Dock / launcher count, or a dot on the Windows taskbar button. 0 clears it. */
   badge(count: number): Promise<void>;
+  /** The tray's line (`omher — 2 working · 1 needs you`) and, on macOS, the count beside the tray icon while bots
+   *  work. Never the Dock count, which stays the needs-you count (badge). No-op outside the desktop shell. */
+  trayStatus(status: { working: number; needs: number }): Promise<void>;
   /** Keep the computer awake while agents work (src/lib/power.ts): a busy or idle edge. `now`: the setting went off,
    *  so the shell lets go at once instead of a minute later. */
   power?(busy: boolean, now: boolean): Promise<void>;
@@ -362,6 +365,10 @@ export class TauriHost implements SessionHost {
   async badge(count: number) {
     const { invoke } = await this.core();
     await invoke("asks_badge", { count });
+  }
+  async trayStatus(status: { working: number; needs: number }) {
+    const { invoke } = await this.core();
+    await invoke("tray_status", { working: status.working, needs: status.needs, tooltip: t("work.tray", { working: status.working, needs: status.needs }) });
   }
   async power(busy: boolean, now: boolean) {
     const { invoke } = await this.core();
@@ -627,6 +634,7 @@ type MockGlobals = {
   __omherPortStops?: { pty: number; port: number; name: string }[];
   /** e2e: the Dock / taskbar count omher last set */
   __omherBadge?: number;
+  __omherTray?: { working: number; needs: number };
   /** e2e: the mock's copy of omher's custom-agents file (`agents` of `~/.omher/custom-agents.json`, as written) */
   __omherCustomFile?: unknown[];
   /** e2e: programs the mock finds on the search path, bare name -> where (absolute paths: any of the values) */
@@ -1286,6 +1294,10 @@ export class MockHost implements SessionHost {
   }
   async badge(count: number) {
     this.g.__omherBadge = count;
+  }
+  async trayStatus(status: { working: number; needs: number }) {
+    // no tray in the browser: kept only so a test can read what the shell would show
+    this.g.__omherTray = status;
   }
   async power(busy: boolean, now: boolean) {
     this.log({ op: "power.busy", busy, now });

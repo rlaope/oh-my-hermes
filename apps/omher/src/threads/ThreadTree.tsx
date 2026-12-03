@@ -10,7 +10,8 @@ import { useRef, useState } from "react";
 import { askText, selectAsks, useStore, type AppState } from "../state/store";
 import { busyFor, shortTime } from "../app/time";
 import { useNow } from "../elsewhere/useNow";
-import { plain } from "../sidebar/BotRow";
+import { DoneMark, plain } from "../sidebar/BotRow";
+import { doneMark } from "../state/workStatus";
 import { t } from "../i18n";
 import { StatusGlyph } from "./StatusGlyph";
 import { threadStatus, type ThreadStatus } from "./status";
@@ -102,7 +103,10 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
   const rows = s.threads[bot] ?? [];
   const [asking, setAsking] = useState<{ thread: string; at: DOMRect } | null>(null);
   // a working thread's "· 2m" moves on (read before any return: the tree stays mounted from 0 threads to 1)
-  const nowMs = useNow(rows.some((r) => !!s.chats[threadKey(bot, r.thread)]?.turn), 10_000);
+  // a finished thread's done mark lapses after DONE_MARK_MS: a slow tick while one shows
+  const busy = rows.some((r) => !!s.chats[threadKey(bot, r.thread)]?.turn);
+  const marked = rows.some((r) => { const d = s.chats[threadKey(bot, r.thread)]?.lastDone; return !!d && !d.seen; });
+  const nowMs = useNow(busy || marked, busy ? 10_000 : 60_000);
   const name = s.bots.find((b) => b.name === bot)?.display_name ?? bot;
   const remote = !!s.bots.find((b) => b.name === bot)?.host;
   const openThread = openThreadOf(s, bot);
@@ -123,6 +127,8 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
         const title = r.title || t("thread.untitled");
         const last = i === shown.length - 1 && !more;
         const pv = rowPreview(s, bot, r, nowMs);
+        // the turn that ended while the person looked elsewhere: ✓ and its length (or ! stopped / failed) in the time's place
+        const done = st === "needs_you" ? null : doneMark(s.chats[threadKey(bot, r.thread)], nowMs);
         const ts = pv.ts;
         const pr = shownPrs(s.chats[threadKey(bot, r.thread)]?.items, prs.get(bot, r.thread))[0];
         // answers the person has not read (the Dock or taskbar counts them): a count as the bot row shows one; an open
@@ -159,7 +165,9 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
               <span className="th-harness">
                 <HarnessStack items={threadHarness(s.chats[threadKey(bot, r.thread)])} size={12} max={1} more={false} />
               </span>
-              {ts > 0 && (
+              {done ? (
+                <DoneMark done={done} testId="thread-done" className="th-time" />
+              ) : ts > 0 && (
                 <span className="th-time" data-testid="thread-time">
                   {shortTime(ts, nowMs)}
                 </span>

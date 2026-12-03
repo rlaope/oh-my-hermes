@@ -147,6 +147,24 @@ impl<R: Runtime> TrayMenu<R> {
             let _ = self.quit.set_text(quit);
         }
     }
+
+    /// What the bots do, from the page: the tooltip line (every OS) and, on macOS, the working count beside the icon
+    /// (none while no bot works). The Dock count is not touched: it stays the needs-you count (`asks_badge`).
+    pub fn status(&self, working: u32, tooltip: &str) {
+        let _ = self.tray.set_tooltip(Some(if tooltip.is_empty() { "omher" } else { tooltip }));
+        #[cfg(target_os = "macos")]
+        {
+            let _ = self.tray.set_title(tray_title(working).as_deref());
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = working;
+    }
+}
+
+/// The macOS tray title: the number of working bots, none when 0.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn tray_title(working: u32) -> Option<String> {
+    (working > 0).then(|| working.to_string())
 }
 
 #[cfg(test)]
@@ -171,5 +189,11 @@ mod tests {
         assert_eq!(item("omher-tray-report"), Item::Report);
         assert_eq!(item("omher-report-problem"), Item::Other, "the app menu's own item is not the tray's");
         assert_eq!(item("omher-close"), Item::Other);
+    }
+
+    #[test]
+    fn the_tray_title_counts_working_bots_and_is_empty_at_zero() {
+        assert_eq!(tray_title(0), None);
+        assert_eq!(tray_title(2).as_deref(), Some("2"));
     }
 }

@@ -15,12 +15,13 @@ export function ringDelay(seed: string, now: number): number {
 }
 
 /** The arc itself; its delay is fixed when it mounts, so a re-render never restarts or shifts it. */
-function Ring({ s, gap, testId, label, seed }: { s: number; gap: number; testId: string; label?: string; seed: string }) {
+function Ring({ s, gap, testId, label, seed, still }: { s: number; gap: number; testId: string; label?: string; seed: string; still?: boolean }) {
   const [delay] = useState(() => ringDelay(seed, performance.now()));
   return (
     <span
-      className="ui-ring"
+      className={still ? "ui-ring still" : "ui-ring"}
       data-testid={testId}
+      data-still={still || undefined}
       role={label ? "status" : undefined}
       aria-label={label}
       aria-hidden={label ? undefined : true}
@@ -40,6 +41,7 @@ export function LiveRing({
   label,
   testId = "live-ring",
   seed = "",
+  still = false,
   children,
 }: {
   on: boolean;
@@ -50,12 +52,14 @@ export function LiveRing({
   testId?: string;
   /** Rings with different seeds (bot names) start at different angles, so two working bots never spin in step. */
   seed?: string;
+  /** Quiet (no news for a while): the arc stays where it is, dimmed, instead of turning. */
+  still?: boolean;
   children: ReactNode;
 }) {
   return (
     <span className="ui-ring-w" style={{ width: size, height: size }}>
       {children}
-      {on && <Ring s={size + gap * 2} gap={gap} testId={testId} label={label} seed={seed} />}
+      {on && <Ring s={size + gap * 2} gap={gap} testId={testId} label={label} seed={seed} still={still} />}
     </span>
   );
 }

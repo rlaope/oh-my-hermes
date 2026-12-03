@@ -3,6 +3,7 @@
 import { describe, expect, it } from "vitest";
 import { initialState, reduce, type AppState } from "./store";
 import type { BridgeEvent } from "../lib/protocol";
+import { nowView } from "../chat/parts/NowLine";
 import { doneMark, doneNow, isStalled, nextWorking, quietMinutes, STALL_MS, workCounts, workingBots } from "./workStatus";
 
 const T0 = 1_800_000_000_000;
@@ -133,5 +134,39 @@ describe("overview", () => {
     expect(nextWorking(list, "friren")?.bot).toBe("lin");
     expect(nextWorking(list, "fold:lin:th1")?.bot).toBe("friren");
     expect(workingBots(base(), order, T0)).toEqual([]);
+  });
+});
+
+// NowLine's words (src/chat/parts/NowLine.tsx `nowView`): hidden while the live activity is in view; the step (and a
+// running tool's own time) when it is not; "No news for 3m" while quiet; "Done · 4m 12s" for 6 s after the end.
+describe("NowLine nowView", () => {
+  const k = (s: AppState, e: Record<string, unknown>, now: number) => ev(s, e, now, "kami");
+  const start = () => k(base(), { event: "turn.start" }, T0);
+
+  it("hidden while the live activity is in view; the step when it is not", () => {
+    const s = k(start(), { event: "tool.start", tool_id: "t1", name: "read_file", detail: "gateway.log" }, T0 + 2_000);
+    expect(nowView(s.chats.kami, T0 + 5_000, true)).toBeNull();
+    // the activity line's words: its verb and the path in code, timed from the step's start
+    expect(nowView(s.chats.kami, T0 + 40_000, false)).toMatchObject({ kind: "live", verb: "Reading", code: "gateway.log", ms: 38_000 });
+  });
+
+  it("no step yet: the activity line's placeholder, timed from the turn's start", () => {
+    expect(nowView(start().chats.kami, T0 + 3_000, false)).toMatchObject({ kind: "live", verb: "Working…", ms: 3_000 });
+  });
+
+  it("quiet shows even with the live line in view; a running tool is never quiet", () => {
+    const s = start();
+    expect(nowView(s.chats.kami, T0 + STALL_MS, true)).toMatchObject({ kind: "quiet", text: "No news for 3m — still waiting on the model" });
+    const tool = k(s, { event: "tool.start", tool_id: "t1", name: "terminal", detail: "sleep 600" }, T0 + 1_000);
+    expect(nowView(tool.chats.kami, T0 + 2 * STALL_MS, true)).toBeNull();
+    expect(nowView(tool.chats.kami, T0 + 2 * STALL_MS, false)?.kind).toBe("live");
+  });
+
+  it("Done · length for 6 s after the end, then hidden", () => {
+    const s = k(k(start(), { event: "tool.start", tool_id: "t1", name: "terminal", detail: "ls" }, T0 + 1_000), { event: "turn.end", outcome: "done" }, T0 + 252_000);
+    expect(nowView(s.chats.kami, T0 + 253_000, true)).toMatchObject({ kind: "done", text: "Done · 4m 12s" });
+    expect(nowView(s.chats.kami, T0 + 258_000, true)).toBeNull();
+    const failed = k(start(), { event: "turn.end", outcome: "error" }, T0 + 9_000);
+    expect(nowView(failed.chats.kami, T0 + 10_000, true)).toMatchObject({ kind: "done", outcome: "error", text: "Failed · 9s" });
   });
 });

@@ -16,6 +16,7 @@ import { SessionList, SessionsHeader } from "../sessions/SessionsSection";
 import { SessionBackgroundMenu } from "../sessions/SessionBackgroundMenu";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { NeedsStrip } from "./Needs";
+import { WorkSummary } from "./WorkSummary";
 import { useBoardOn, useBoardPoll } from "../items/blocked";
 import { useThreadPrs } from "../threads/ThreadPrs";
 import { UpdateButton } from "./UpdateButton";
@@ -148,6 +149,7 @@ export function Sidebar() {
       </label>
       <TasksBar />
       <GhDashBar />
+      <WorkSummary />
       <NeedsStrip asks={asks} prs={failing} />
       <section ref={botSec} className={`side-sec${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={needle ? undefined : split.bots}>
         <div className="side-sh">{t("nav.bots")}</div>
