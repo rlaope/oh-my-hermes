@@ -74,3 +74,11 @@
 .now-line.quiet .now-t {
   color: var(--muted);
 }
+/* shown, it takes the top of the column: the faded top edge is dropped (it would fade the bar), and the pinned own
+   message and its arrows hang right below it instead of under it */
+.thread:has(> .now-anchor > .now-line) {
+  mask-image: none;
+}
+.thread:has(> .now-anchor > .now-line) > .tl-anchor-top {
+  top: 10px;
+}

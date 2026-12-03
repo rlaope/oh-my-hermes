@@ -19,6 +19,7 @@ import { Avatar } from "../../ui";
 import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
+import { NowLine } from "./NowLine";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
@@ -326,6 +327,8 @@ export function Timeline({
         nav.measure();
       }}
     >
+      {/* what the bot is doing while the live line is out of view; it stacks above the pinned own message (nowline.css) */}
+      <NowLine chatKey={bot.name} scroller={ref} onJump={nav.jump} />
       <PinnedOwn nav={nav} />
       {!chat?.loaded && items.length === 0 && <div className="day">{t("tl.loading")}</div>}
       {chat?.openError && (

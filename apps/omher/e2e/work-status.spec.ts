@@ -147,3 +147,79 @@ test("a thread's turn that ends while another chat is open marks the thread row"
   await th.getByTestId("thread-open").click();
   await expect(th.getByTestId("thread-done")).toHaveCount(0);
 });
+
+// NowLine: scrolled up during a turn, a bar at the top of the timeline says what the bot is doing; a click takes the
+// view to the bottom and the bar goes; when the turn ends it reads "Done · …" for about 6 s, then goes.
+const tl = (page: Page) => page.locator(".pane:visible").getByTestId("timeline");
+const filler = (bot: string, extra: Record<string, unknown> = {}) =>
+  Array.from({ length: 30 }, (_, i) => ev(bot, "message", { id: `fill-${i}`, text: `Note ${i + 1}: the retry layer keeps one budget per upstream and backs off with jitter.`, ...extra }));
+
+async function nowLineRun(page: Page, bot: string, extra: Record<string, unknown> = {}) {
+  await emit(...filler(bot, extra));
+  await expect(tl(page).getByText("Note 30:")).toBeVisible();
+  await emit(ev(bot, "turn.start", extra), ev(bot, "tool.start", { ...extra, tool_id: "t1", name: "read_file", detail: "notes.md" }));
+  const line = tl(page).getByTestId("now-line");
+  // at the bottom the live line is in view: no bar
+  await expect(tl(page).getByTestId("activity").last()).toBeVisible();
+  await expect(line).toHaveCount(0);
+  // scrolled up: the bar shows the step
+  await tl(page).evaluate((el) => (el.scrollTop = 200));
+  await expect(line).toBeVisible();
+  await expect(line).toHaveAttribute("data-state", "live");
+  await expect(line.getByTestId("now-line-text")).toContainText("notes.md");
+  // it hangs at the top of the column and takes no room
+  const [lb, tb] = [(await line.boundingBox())!, (await tl(page).boundingBox())!];
+  expect(Math.abs(lb.y - tb.y)).toBeLessThan(4);
+  // a click: to the bottom, the bar goes
+  await line.click();
+  await expect.poll(() => tl(page).evaluate((el) => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThan(40);
+  await expect(line).toHaveCount(0);
+  // scrolled up again when the turn ends: "Done · 12s" for about 6 s, then gone
+  await tl(page).evaluate((el) => (el.scrollTop = 0));
+  await expect(line).toBeVisible();
+  await page.clock.fastForward(12_000);
+  await emit(ev(bot, "tool.end", { ...extra, tool_id: "t1", name: "read_file", ok: true, ms: 50 }), ev(bot, "message", { ...extra, id: "ans", text: "Read it." }), ev(bot, "turn.end", { ...extra, outcome: "done" }));
+  await expect(line).toHaveAttribute("data-state", "done");
+  await expect(line.getByTestId("now-line-text")).toHaveText(/^Done · 1\ds$/);
+  await page.clock.fastForward(3_000);
+  await expect(line).toBeVisible();
+  await page.clock.fastForward(4_000);
+  await expect(line).toHaveCount(0);
+}
+
+test("NowLine: scrolled up during a turn in the bot's chat it shows the step; a click goes to the bottom; Done for a moment", async ({ page }) => {
+  await open(page);
+  await mock("mock.manual", { bot: "kami" });
+  await nowLineRun(page, "kami");
+});
+
+test("NowLine: the same in a thread chat", async ({ page }) => {
+  await open(page);
+  await mock("mock.manual", { bot: "kami" });
+  const { threads } = await mock("mock.threads", { bot: "kami", threads: [{ title: "Release notes", ago: 60 }] });
+  await page.reload();
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const id = (threads as string[])[0];
+  await page.getByTestId(`thread-row-${id}`).getByTestId("thread-open").click();
+  await expect(page.getByTestId("thread-chat")).toBeVisible();
+  await nowLineRun(page, "kami", { session: id });
+});
+
+test("NowLine and the pinned own message both show: stacked, never on top of each other", async ({ page }) => {
+  await open(page);
+  await mock("mock.manual", { bot: "kami" });
+  await page.getByTestId("composer").fill("Walk me through the retry design");
+  await page.getByTestId("composer").press("Enter");
+  await emit(ev("kami", "turn.start"), ev("kami", "tool.start", { tool_id: "t1", name: "read_file", detail: "retry.md" }), ...filler("kami"));
+  await expect(tl(page).getByText("Note 30:")).toBeVisible();
+  // reading the notes below the question: the question is pinned and the live line is out of view
+  await tl(page).evaluate((el) => (el.scrollTop = el.scrollHeight / 2));
+  const [line, pin] = [tl(page).getByTestId("now-line"), page.getByTestId("pinned-own")];
+  await expect(line).toBeVisible();
+  await expect(pin).toBeVisible();
+  const [lb, pb] = [(await line.boundingBox())!, (await pin.locator(".tl-pin-t").boundingBox())!];
+  expect(pb.y).toBeGreaterThanOrEqual(lb.y + lb.height);
+  // and the own-message arrows sit below the bar too
+  const nb = (await page.getByTestId("own-prev").boundingBox())!;
+  expect(nb.y).toBeGreaterThanOrEqual(lb.y + lb.height);
+});
