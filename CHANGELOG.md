@@ -4,6 +4,26 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
+  pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
+  pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
+  thing on screen while the graph sat two screens down. Under the redesigned shell's gate they now draw text on the
+  panel's own surface: sentence-case labels in the app's face, figures in the same face with tabular digits, no
+  filled card, pill or emoji tile, and three inks (the app's text, its brand for what runs now, its error ink for
+  what failed; done, waiting and parked are shades of the text). The sections come in the order DAG, agents, plan,
+  caught, usage. Usage starts folded to one line with its tokens and cost in the header, the DAG's figures and stats
+  start off (the View menu turns them on, and the choice is kept), node cards drop their token bars, and the run's
+  line says its counts in words (`name: 1 running, 2 failed`). An agent row drops its id (the hover card keeps it),
+  and on the DAG page a node's detail draws no row for a fact nobody recorded. A chat row's chip leads with the
+  failed count in the error ink when the run has failed nodes, in either shell that has the chip. The classic
+  shell's pane keeps the OMH TUI's order and look. Looked at in the real app (Hermes `403e210`, a sandbox home with
+  a made-up store), redesigned shell, dark and light: the pane, the page with a node open, the chat list. The pane
+  for that store is 1.8 window heights where it was 2.4. Not checked: Korean and Chinese wording in the redesigned
+  shell (the shell's own section names are English only), a keyboard-only pass, and the pane's order under a real
+  shell switch without a reload. Not done, from the two critiques this followed: a named list of the failed and
+  parked nodes with their reasons at the top of the pane, a retry or copy-error action (OMH has no such call from
+  Desktop), a mark of its own for a parked node on the pane's card, and chat titles in the page's list.
+  (`src/plugin_bundle/omh/desktop/plugin.js`)
 - **Hermes Desktop: the pane and the DAG page read a dag-ulw run again the moment `omh_dag` writes it.** Both showed
   a change at their next poll, up to 2 seconds late while a run moved and up to 5 at rest. After a call that changed a
   run's record, `omh_dag` now makes one in-process call into Hermes' plugin event API

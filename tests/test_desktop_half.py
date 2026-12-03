@@ -1110,7 +1110,12 @@ FORMATTER_CASES = {
     "elidedEdges": [[ELIDED_DAG_GRAPH]],
     "outsideLanes": [[OUTSIDE_DAG_GRAPH]],
     "sharedOpenKeys": [["s1", "1,2"]],
-    "dagViewOptions": [[None], [{"fold": "closed", "figures": False, "implied": True}], [{"fold": "sideways", "compact": "yes"}]],
+    "dagViewOptions": [[None], [{"fold": "closed", "figures": False, "implied": True}], [{"fold": "sideways", "compact": "yes"}],
+                       [None, True], [{"figures": True, "stats": True, "compact": False}, True]],
+    "sectionOrder": [[False], [True]],
+    "startsOpen": [["usage", False], ["usage", True], ["dag", True], ["plan", True]],
+    "joinParts": [[["a", "", "b"], False], [["a", "", "b"], True], [[], True]],
+    "runChipParts": [[{"done": 2, "total": 8, "failed": 2}], [{"done": 1, "total": 4, "failed": 0}]],
     "dagModel": [
         [DAG_GRAPH],
         [FANOUT_GRAPH],
@@ -2630,8 +2635,59 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(middle, ["d:r:a>layer:1", "d:r:b>layer:1", "layer:1>d:r:chk"])
         self.assertEqual(none, ["d:r:a>d:r:sum", "d:r:b>d:r:sum", "d:r:sum>d:r:chk"])
 
+    def test_the_redesigned_shell_s_pane_leads_with_the_run_and_ends_with_the_cost(self) -> None:
+        """Mutation: keep the TUI's order in the redesigned shell: usage is the first screen and the graph the third."""
+        formatters = self._drive()["formatters"]
+        classic, redesigned = formatters["sectionOrder"]
+        self.assertEqual(classic, ["usage", "catches", "plan", "dag", "agents"])
+        self.assertEqual(redesigned, ["dag", "agents", "plan", "catches", "usage"])
+        self.assertEqual(sorted(classic), sorted(redesigned), "the same five sections either way")
+        # usage alone starts folded there, and only until the person opens it
+        self.assertEqual(formatters["startsOpen"], [True, False, True, True])
+        # under node there is no document, so the module reads the classic shell
+        self.assertIn("root.getAttribute('data-shell') === 'portal'", PLUGIN_JS.read_text(encoding="utf-8"))
+
+    def test_a_line_s_parts_are_joined_by_a_comma_in_the_redesigned_shell(self) -> None:
+        dotted, comma, empty = self._drive()["formatters"]["joinParts"]
+        self.assertEqual((dotted, comma, empty), ("a · b", "a, b", ""))
+
+    def test_a_chat_row_s_chip_leads_with_what_failed(self) -> None:
+        """Mutation: draw done/total alone: a chat with two failed nodes reads like one that is on its way."""
+        failed, clean = self._drive()["formatters"]["runChipParts"]
+        self.assertEqual(failed, [{"failed": True, "text": "▲2"}, {"failed": False, "text": "2/8"}])
+        self.assertEqual(clean, [{"failed": False, "text": "1/4"}])
+        css = PLUGIN_JS.read_text(encoding="utf-8")
+        self.assertIn(".omh-bar-run-bad{margin-right:5px;color:var(--omh-bad)}", css)
+
+    def test_the_redesigned_shell_draws_no_pill_tile_or_tracked_label_in_the_pane(self) -> None:
+        """Mutation: bring back a fill, the emoji tile or the tracked caps: the pane reads as a dashboard pasted into
+        the app. Each rule is under the redesigned shell's gate, so the classic shell keeps the TUI's look."""
+        css = PLUGIN_JS.read_text(encoding="utf-8")
+        gate = ":root[data-shell='portal'] "
+        for rule in (
+            ".omh-pane-brand{display:none}",
+            ".omh-pane-catch-icon{display:none}",
+            ".omh-pane-notice{padding:0;border-radius:0;background:none}",
+            ".omh-agent[data-lane] .omh-agent-id{display:none}",
+            ".omh-pane-dv-card .omh-pane-dv-stack{display:none}",
+            ".omh-pane-dv-fact-l{font-size:11.5px;text-transform:none;letter-spacing:0;color:var(--portal-text-tertiary)}",
+            ":is(.omh-pane,.omh-bar) .omh-pane-mono{font-family:inherit;font-variant-numeric:tabular-nums}",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(gate + rule, css)
+        quiet = [line for line in css.splitlines() if line.startswith(gate)]
+        self.assertFalse([line for line in quiet if "text-transform:uppercase" in line or "letter-spacing:." in line])
+        # done, waiting and parked are shades of ink there: no green and no yellow
+        variables = next(line for line in quiet if "--omh-run:" in line)
+        self.assertIn("--omh-ok:var(--portal-text-tertiary);--omh-warn:var(--portal-text-secondary);", variables)
+
     def test_the_dag_view_options_default_and_survive_a_bad_store(self) -> None:
-        defaults, chosen, bad = self._drive()["formatters"]["dagViewOptions"]
+        defaults, chosen, bad, quiet, quiet_chosen = self._drive()["formatters"]["dagViewOptions"]
+        # Mutation: start the figures and stats on in the redesigned shell: the pane opens on tokens and cost twice,
+        # above the graph, for someone who came to see what failed.
+        self.assertEqual(quiet, {"fold": "auto", "figures": False, "stats": False, "implied": False, "compact": True})
+        self.assertEqual(quiet_chosen, {"fold": "auto", "figures": True, "stats": True, "implied": False, "compact": False},
+                         "what the person turned on in the View menu is kept")
         self.assertEqual(defaults, {"fold": "auto", "figures": True, "stats": True, "implied": False, "compact": False})
         self.assertEqual(chosen, {"fold": "closed", "figures": False, "stats": True, "implied": True, "compact": False})
         self.assertEqual(bad, defaults, "an unknown mode or a stray value reads as the default")
@@ -3750,7 +3806,7 @@ class DesktopDagPageNodeTests(unittest.TestCase):
                 ["#2", "parked", "1/1 00:16:50–1/1 00:16:50", "Waits on ci:run-2 · Wake 1/1 01:16:40"],
             ],
         )
-        self.assertEqual(node["facts"][4:], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
+        self.assertEqual(node["facts"][-3:], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
         self.assertEqual(node["handoff"], [{"type": "pre", "text": "partial report"}])
         self.assertEqual(node["notes"], ["Cut: the handoff is longer than the part shown."])
         self.assertEqual(node["actions"], [], "no child, so no way into one")
@@ -3763,7 +3819,8 @@ class DesktopDagPageNodeTests(unittest.TestCase):
             node["notes"],
             ["Not handed out yet.", "No handoff to show: none was written yet, or the run keeps its handoffs on another machine."],
         )
-        self.assertEqual(node["facts"], [["Role", "build"], ["Model", "—"], ["Provider", "—"], ["Route", "—"]])
+        # Mutation: draw a dash for a fact nobody recorded: three rows to read that say nothing.
+        self.assertEqual(node["facts"], [["Role", "build"]])
         self.assertEqual((node["links"], node["actions"]), ([], []))
 
     def test_a_handoff_is_shown_as_text_without_escapes_or_reordering_controls(self) -> None:

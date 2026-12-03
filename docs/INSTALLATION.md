@@ -2455,8 +2455,17 @@ and every 2 while a run is moving, and none while the window is hidden. On a
 Hermes with the plugin event API, `omh_dag` tells the connected Desktop windows
 when it wrote a run (`plugin.omh.dag.changed`, identifiers only), and the pane
 and the page read again at once; after the first such event the page's own
-timer is every 15 seconds. The pane always draws the same five sections in the same order, each
-with an empty line when it has nothing to say: USAGE (the focused chat's
+timer is every 15 seconds. The pane always draws the same five sections, each
+with an empty line when it has nothing to say. In the classic shell they come
+in the OMH TUI's order (usage, catches, plan, DAG, agents) and in its look. In
+the redesigned shell the order is DAG, agents, plan, caught, usage, so the run
+and what failed in it are the first screen and the cost the last line: usage
+starts folded to one line (tokens and cost) and the DAG's figures and stats
+start off until the View menu turns them on. There the pane is text on the
+panel's own surface, with sentence-case labels in the app's face, no filled
+card, pill or emoji tile, and three inks (the app's text, its brand for what
+runs now, its error ink for what failed). A chat row's chip leads with the
+failed count when the run has failed nodes. The sections: USAGE (the focused chat's
 figures: what Hermes recorded for the chat, or the gateway's live
 `session.stats` counters where they count more, or the status bar's stream
 where neither has any), CATCHES (what OMH caught earlier in the session), PLAN

@@ -1201,10 +1201,16 @@ export function redesignedShell() {
 }
 
 // The order the pane draws its sections in. The classic shell keeps the OMH TUI's order. The redesigned shell's pane
-// sits beside a chat as one of its side panels, read at a glance by someone running agents: where the work is and what
-// is running come first, what OMH caught after it, and what it cost last.
+// sits beside a chat as one of its side panels, read at a glance by someone running agents: the run and what failed
+// in it come first, then who is working and the head's own plan, what OMH caught after them, and what it cost last.
+// What joins the parts of one line: the OMH TUI's middle dot in the classic shell, a comma in the redesigned one,
+// where a line is read as a sentence.
+export function joinParts(parts, redesigned) {
+  return parts.filter(Boolean).join(redesigned ? ', ' : ' · ')
+}
+
 export function sectionOrder(redesigned) {
-  return redesigned ? ['plan', 'dag', 'agents', 'catches', 'usage'] : ['usage', 'catches', 'plan', 'dag', 'agents']
+  return redesigned ? ['dag', 'agents', 'plan', 'catches', 'usage'] : ['usage', 'catches', 'plan', 'dag', 'agents']
 }
 
 // Whether a section the person never folded or opened starts open: every one, but the redesigned shell's usage, which
@@ -1587,9 +1593,10 @@ export function subagentSummary(payload) {
   const tally = agentTally(payload)
   const parts = []
   if (tally.subagents.length) parts.push(t('subagentsSummary', { count: tally.subagents.length }))
-  if (exceeds(tally.subagentsRunning, 0)) parts.push(`● ${tally.subagentsRunning}`)
+  const quiet = redesignedShell()
+  if (exceeds(tally.subagentsRunning, 0)) parts.push(quiet ? t('stateRunning', { count: tally.subagentsRunning }) : `● ${tally.subagentsRunning}`)
   if (tally.hidden && !tally.routes.length) parts.push(t('subagentsMore', { count: tally.hidden }))
-  return parts.join(' · ')
+  return joinParts(parts, quiet)
 }
 
 // The badge row: the session-wide findings the TUI header draws, each only
@@ -1871,6 +1878,7 @@ export function delegationView(payload) {
   if (graph.counts_only) return countsOnlyView(graph)
   const lanes = runLanesOf(graph)
   if (!lanes.length) return null
+  const quiet = redesignedShell()
   const settled = dagRunSummary(graph)
   const tally = LANE_STATE_ORDER.filter(function (state) {
     return state !== 'done'
@@ -1887,15 +1895,17 @@ export function delegationView(payload) {
       return entry[1]
     })
     .map(function (entry) {
-      return `${LANE_GLYPHS[entry[0]]} ${entry[1]}`
+      return quiet ? t('dagStateCount', { count: entry[1], state: stateWord(entry[0]) }) : `${LANE_GLYPHS[entry[0]]} ${entry[1]}`
     })
   const unchecked = countOf(lanes, function (node) {
     return node.handoff_checked === false
   })
-  const tail = tally.join('  ')
+  const name = safeText(graph.name) || t('dagDefaultName')
+  const rest = [quiet ? tally.join(', ') : tally.join('  '), unchecked ? t('dagUnchecked', { count: unchecked }) : '']
   return {
     // The section is already labelled DAG and counts done/total, so the line is the run's name and what is not done.
-    summary: [safeText(graph.name) || t('dagDefaultName'), tail, unchecked ? t('dagUnchecked', { count: unchecked }) : ''].filter(Boolean).join(' · '),
+    // The redesigned shell says the counts in words: `name: 1 running, 2 failed`.
+    summary: quiet ? [name, joinParts(rest, true)].filter(Boolean).join(': ') : joinParts([name].concat(rest), false),
     settled: !!settled,
     done: countOf(lanes, function (node) {
       return node.state === 'done'
@@ -3645,6 +3655,7 @@ button.omh-pane-page-link:hover{text-decoration:underline}
 /* A chat row's chip: OMH's item in the app's own chrome, as the status bar's is, so it takes that root's roles and
    resets what a row does not want of a bar item. */
 .omh-bar-run{height:auto;gap:0;padding:0 5px;border-radius:var(--omh-r-pill);font-family:${MONO};font-size:10px;line-height:15px;color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 14%,transparent);cursor:pointer}
+.omh-bar-run-bad{margin-right:5px;color:var(--omh-bad)}
 .omh-bar-run:hover{color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 24%,transparent)}
 /* Tone classes last: a tone on a cell wins over the cell's own resting colour. */
 .omh-pane-accent{color:var(--omh-run)}\n.omh-pane-ok{color:var(--omh-ok)}
@@ -3717,6 +3728,11 @@ button.omh-pane-page-link:hover{text-decoration:underline}
 :root[data-shell='portal'] .omh-pane-dv-card:is([data-tone=ok],[data-tone=warn],[data-tone=error]){--dv-c:var(--portal-stroke-strong)}
 :root[data-shell='portal'] .omh-pane-dv-card .omh-pane-dv-title{color:var(--portal-text-primary)}
 :root[data-shell='portal'] .omh-pane-dv-card .omh-pane-dv-stack{display:none}
+:root[data-shell='portal'] .omh-agent[data-lane] .omh-agent-id{display:none}
+:root[data-shell='portal'] .omh-agent[data-lane] .omh-agent-title{grid-column:2/-1}
+:root[data-shell='portal'] .omh-pane-dv-fact-l{font-size:11.5px;text-transform:none;letter-spacing:0;color:var(--portal-text-tertiary)}
+:root[data-shell='portal'] .omh-pane-dv-fact-v{font-family:inherit;font-size:13px}
+:root[data-shell='portal'] .omh-pane-dv-badge{font-family:inherit;font-weight:500}
 :root[data-shell='portal'] .omh-pane-dv-card[data-state=done] .omh-pane-dv-title{color:var(--portal-text-secondary)}
 :root[data-shell='portal'] :is(.omh-pane-dv-edge,.omh-pane-dv-tip){--dv-e:var(--portal-stroke-strong)}
 :root[data-shell='portal'] :is(.omh-pane-dv-edge,.omh-pane-dv-tip):is([data-tone=done],[data-tone=error]){--dv-e:var(--portal-stroke-strong)}
@@ -6464,7 +6480,9 @@ function parkLine(park) {
 }
 
 function pageFact(label, value) {
-  return node('div', { className: 'omh-pane-dv-fact' }, [span('omh-pane-dv-fact-l', label), span('omh-pane-dv-fact-v', value || '—')], label)
+  // A node with no provider on record has no provider line: a dash is a row to read that says nothing.
+  if (!value) return null
+  return node('div', { className: 'omh-pane-dv-fact' }, [span('omh-pane-dv-fact-l', label), span('omh-pane-dv-fact-v', value)], label)
 }
 
 // A pull or merge request the node wrote down. It is a link only where its address passed `safeLink` and the host
@@ -6677,14 +6695,23 @@ function DagPage() {
   ])
 }
 
-// A chat row's chip: the done/total of the chat's newest live run, which opens the DAG page on it. Nothing for a
-// chat with no live run, so its row keeps its exact geometry.
+// What a chat row's chip says: how many nodes failed, first and in the error ink, then done/total. Two chats at 2/8
+// are not in the same place when one of them has two failed nodes waiting on a person.
+export function runChipParts(counts) {
+  const parts = []
+  if (exceeds(counts.failed, 0)) parts.push({ failed: true, text: `${LANE_GLYPHS.failed}${counts.failed}` })
+  parts.push({ failed: false, text: `${counts.done}/${counts.total}` })
+  return parts
+}
+
+// A chat row's chip: the failed count and done/total of the chat's newest live run, which opens the DAG page on it.
+// Nothing for a chat with no live run, so its row keeps its exact geometry.
 function RunBadge({ sessionId }) {
   const feed = useRuns()
   const entry = feed.data && !feed.data.error ? liveRunOf(feed.data, sessionId) : null
   if (!entry) return null
   return withTip(
-    t('pgBadgeTip', { title: entry.title, state: entry.word }),
+    joinParts([t('pgBadgeTip', { title: entry.title, state: entry.word }), exceeds(entry.counts.failed, 0) ? t('stateFailed', { count: entry.counts.failed }) : ''], true),
     node(
       'span',
       {
@@ -6700,7 +6727,9 @@ function RunBadge({ sessionId }) {
           openDagPage({ key: entry.key, run: entry.run })
         }
       },
-      `${entry.counts.done}/${entry.counts.total}`
+      runChipParts(entry.counts).map(function (part, index) {
+        return span(part.failed ? 'omh-bar-run-bad' : '', part.text, `p${index}`)
+      })
     )
   )
 }
