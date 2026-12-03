@@ -4,6 +4,7 @@
 // when, at the median of the runs:
 //   bg:   `updates` > 0    (hidden output re-renders the sessions list again)
 //         `selHidden` > 0  (a hidden terminal redraws its rows on a selection refresh again)
+//         `rendersHidden` > 0, or missing  (a hidden terminal renders its rows by any other path)
 //   park: `parked` < N-1   (the hidden terminals are not parked)
 //         total after the wait (`bufParkMB + snapMB + heapParkMB`) > the ceiling for that size
 // Both a bg and a park file must be given.
