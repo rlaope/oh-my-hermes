@@ -84,12 +84,15 @@ test("Hermes missing: the setup screen shows what Install runs, streams it, and 
   await page.goto("/");
   const screen = page.getByTestId("setup-screen");
   await expect(screen).toBeVisible();
-  await expect(screen).toContainText("Install Hermes to start");
-  await expect(page.getByTestId("setup-command")).toHaveText(CMD);
+  await expect(screen).toContainText("Hi. Let’s get your first bot ready.");
   // Install has focus on arrival, so Enter starts it; no step sends the person to a terminal
   await expect(page.getByTestId("setup-install")).toBeFocused();
-  await expect(page.getByTestId("setup-note")).toHaveText("Takes a few minutes. You’ll pick a model in the app after.");
+  await expect(page.getByTestId("setup-note")).toHaveText("Installs Hermes and oh-my-hermes on this computer. Takes a few minutes.");
   await expect(screen).not.toContainText("hermes setup");
+  // the command, the output and Check again sit under Details
+  await expect(page.getByTestId("setup-command")).toHaveCount(0);
+  await page.getByTestId("setup-details-toggle").click();
+  await expect(page.getByTestId("setup-command")).toHaveText(CMD);
   await expect(page.getByTestId("bridge-retry")).toBeVisible();
   // the command is copyable as the exact ASCII string the shell runs, and the pipe starts its own line
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
@@ -121,13 +124,16 @@ test("a failed install says so and offers Install again", async ({ page }) => {
   await stub(page, { exit: 1, lines: [...RUN, "[failed] Install OMH package", "  ERROR: could not reach github.com"] });
   await page.goto("/");
   await page.getByTestId("setup-install").press("Enter");
-  await expect(page.getByTestId("setup-failed")).toContainText("exit 1");
-  await expect(page.getByTestId("setup-log")).toContainText("could not reach github.com");
-  await expect(page.getByTestId("setup-install")).toHaveText("Install again");
+  // no known cause in the output: the exit code, and Details for the rest
+  await expect(page.getByTestId("setup-failed")).toHaveText("Install stopped (code 1). Details shows why.");
+  await expect(page.getByTestId("setup-failed")).toHaveAttribute("data-kind", "unknown");
+  await expect(page.getByTestId("setup-install")).toHaveText("Try again");
   await expect(page.getByTestId("setup-install")).toBeEnabled();
   await expect(page.getByTestId("setup-install")).toBeFocused();
   await expect(page.getByTestId("setup-head")).toHaveText("Install didn’t finish");
   await expect(page.getByTestId("setup-note")).toHaveCount(0);
+  await page.getByTestId("setup-details-toggle").click();
+  await expect(page.getByTestId("setup-log")).toContainText("could not reach github.com");
   // error lines in the danger colour, done lines muted, both at 12px like the Copy button
   const look = await page.evaluate(() => {
     const css = (sel: string) => {
@@ -175,9 +181,10 @@ test("exit 0 with Hermes still missing is an error, not the setup screen again",
   await page.getByTestId("setup-install").click();
   await expect(page.getByTestId("setup-failed")).toHaveText(/^Install finished but Hermes was not found/);
   await expect(page.getByTestId("setup-head")).toHaveText("Install didn’t finish");
-  await expect(page.getByTestId("setup-log")).toContainText("[ok] done");
-  await expect(page.getByTestId("setup-install")).toHaveText("Install again");
+  await expect(page.getByTestId("setup-install")).toHaveText("Try again");
   await expect(page.getByTestId("setup-install")).toBeFocused();
+  await page.getByTestId("setup-details-toggle").click();
+  await expect(page.getByTestId("setup-log")).toContainText("[ok] done");
 });
 
 for (const theme of ["dark", "light"] as const) {
@@ -189,6 +196,7 @@ for (const theme of ["dark", "light"] as const) {
       });
     }, theme);
     await page.goto("/");
+    await page.getByTestId("setup-details-toggle").click();
     await expect(page.getByTestId("setup-command")).toBeVisible();
     if (SHOTS) {
       mkdirSync(SHOTS, { recursive: true });
