@@ -121,6 +121,17 @@ All notable changes will be documented here.
   Codex row reads the title the CLI wrote in its own files each time its turn settles. A name the person gave stays
   first. (`apps/omher/src/sessions/titles.ts`, `apps/omher/src/sessions/sessions.ts`,
   `apps/omher/e2e/term-auto-title.spec.ts`)
+- **omher: chat polish: the jump pill no longer covers log lines, a waiting message shows a clock, one live sign.**
+  The "Jump to bottom · N new" pill sits on a band of the page colour, so it never covers a log row or a failed step.
+  A held or queued message shows one small grey clock (reason in its tooltip) instead of a "Waiting · …" line; the
+  line behind a lost turn stays, since it asks for Discard. Once the live activity line has something to say, the
+  typing dots go and the line keeps the bot's ringed face in the same spot. In other languages an approval card shows
+  Hermes' reason under the generic title. A reply quote leaves out messages more than 30 minutes before the latest one.
+  A file the bot sent that failed to load has Retry, a sound file the person sent plays in their bubble, and a failed
+  plugin catalog read shows an error with Retry instead of an empty catalog. (`apps/omher/src/chat/parts/Bubble.tsx`,
+  `apps/omher/src/chat/parts/TimelineJump.tsx`, `apps/omher/src/chat/parts/Typing.tsx`,
+  `apps/omher/src/chat/cards/Cards.slot.tsx`, `apps/omher/src/chat/parts/answers.ts`,
+  `apps/omher/src/chat/parts/Media.tsx`, `apps/omher/src/pages/Plugins.tsx`)
 
 ## 5.0.2 - 2026-12-01
 
