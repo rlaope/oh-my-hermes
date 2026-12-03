@@ -456,3 +456,9 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
+
+## Trademarks
+
+Product and company marks in `src/assets/agents/` belong to their owners. They appear only to identify each tool, and their use does not imply endorsement by or affiliation with those owners.
+
+The oh-my-hermes name, the Kami mascot and the oh-my-hermes and omher logos are brand assets of the project. They are not licensed under the MIT License. Forks should use their own name and icon.

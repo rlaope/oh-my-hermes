@@ -294,7 +294,7 @@ export interface Away {
   running: boolean;
   /** Opens the thread in its own app (slack:// or https://discord.com/channels/…), when known. */
   url?: string | null;
-  /** Short place name, e.g. "#product-opengateway". */
+  /** Short place name, e.g. "#product-web". */
   place?: string | null;
   /** The bot's last answer in that thread, as one short plain-text paragraph. */
   last_reply?: string | null;

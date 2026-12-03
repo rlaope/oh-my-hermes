@@ -156,5 +156,5 @@ Weitere Installationsoptionen und die Referenz findest du im [englischen README]
 
 ## Lizenz
 
-MIT, siehe [LICENSE](LICENSE).<br>
+MIT, siehe [LICENSE](LICENSE). Das Kami-Maskottchen und die Logos von oh-my-hermes und omher sind Markenwerte des Projekts und fallen nicht unter die MIT-Lizenz; siehe [Trademarks](apps/omher/THIRD_PARTY_NOTICES.md#trademarks).<br>
 Offen entwickelt mit [unseren Mitwirkenden](https://github.com/rlaope/oh-my-hermes/graphs/contributors) als Teil von [Team Art & Engineering](https://rlaope.github.io/artengine-lab/).

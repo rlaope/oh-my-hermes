@@ -156,5 +156,5 @@ Do not replace the resolved SHA with main. Execute the pinned protocol's OS-appr
 
 ## Лицензия
 
-MIT, см. [LICENSE](LICENSE).<br>
+MIT, см. [LICENSE](LICENSE). Талисман Kami и логотипы oh-my-hermes и omher — брендовые активы проекта и не охватываются лицензией MIT; см. [Trademarks](apps/omher/THIRD_PARTY_NOTICES.md#trademarks).<br>
 Создаётся открыто вместе с [нашими контрибьюторами](https://github.com/rlaope/oh-my-hermes/graphs/contributors) в рамках [Team Art & Engineering](https://rlaope.github.io/artengine-lab/).

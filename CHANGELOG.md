@@ -4,6 +4,7 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Brand assets and internal names are marked: the Kami mascot and the oh-my-hermes and omher logos are outside the MIT grant, and omher fixtures use neutral names.** `apps/omher/THIRD_PARTY_NOTICES.md` gains a Trademarks section for the vendor marks and the project's brand assets, every README links it from its License line, `package.json` and `Cargo.toml` declare `MIT`, the stray `apps/omher/1/` screenshots are removed, and test fixtures no longer carry internal channel, bot and host names.
 - **omher: the TERMINALS `+` menu no longer offers "Continue a conversation", and a plain shell terminal is named
   Terminal.** The menu now lists only Terminal and the agents: the Claude Code and Codex rows that opened a picker
   of their past conversations are gone, along with the shell's `past_chats_list` command and the listing code only it

@@ -8390,7 +8390,7 @@ def reply_gist(text: str, n: int = 220) -> str:
 
 def origin_link(source: str, origin: dict) -> tuple[str | None, str | None]:
     """(url, place) for a session's origin: a link that opens the thread in its own app, and a short
-    place name ("#product-opengateway", "#cron"). Either may be None."""
+    place name ("#product-web", "#cron"). Either may be None."""
     s = lambda k: str(origin.get(k) or "").strip()
     chat, thread, guild, name = s("chat_id"), s("thread_id"), s("guild_id") or s("scope_id"), s("chat_name")
     url = place = None
