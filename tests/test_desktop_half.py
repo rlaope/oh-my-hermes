@@ -2090,9 +2090,10 @@ class DesktopPluginNodeTests(unittest.TestCase):
             for key, shape in table.items():
                 with self.subTest(locale=locale, key=key):
                     self.assertEqual(shape, english[key])
-        # every English string that names a session is reworded: the layer cannot fall behind the table
+        # every English string that names a session is reworded: the layer cannot fall behind the table. The layer
+        # also holds that shell's section names (sentence case, as its own pages write theirs).
         named = {key for key, text in self._drive()["englishTable"].items() if isinstance(text, str) and "session" in text.lower()}
-        self.assertEqual(named, set(report["redesign"]["english"]))
+        self.assertLessEqual(named, set(report["redesign"]["english"]))
 
     def test_real_reader_payload_keeps_historical_runs_idle_but_fresh_runs_active(self) -> None:
         renders = self._drive()["renders"]

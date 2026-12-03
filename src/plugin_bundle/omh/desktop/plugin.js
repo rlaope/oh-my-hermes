@@ -1124,6 +1124,12 @@ export const REDESIGN_WORDING = {
   en: {
     scopeSession: 'this chat',
     scopeAll: 'all chats',
+    sectionUsage: 'Usage',
+    sectionCatches: 'Caught',
+    sectionPlan: 'Plan',
+    sectionAgents: 'Agents',
+    planNoteWaiting: '{reason}',
+    pgSummary: '{live} live, {total} listed',
     dagPickLabel: 'Show another DAG of this chat',
     dgModelTip: "model recorded for the child's chat",
     dgSession: 'chat {tail}',
@@ -1186,6 +1192,25 @@ export function t(key, vars, locale) {
     if (typeof answer === 'string' && answer !== key) return fill(answer, vars)
   }
   return translate('en', key, vars)
+}
+
+// Whether the app draws its redesigned shell: the mark on the root that the stylesheet's gate reads.
+export function redesignedShell() {
+  const root = typeof document !== 'undefined' && document ? document.documentElement : null
+  return !!root && typeof root.getAttribute === 'function' && root.getAttribute('data-shell') === 'portal'
+}
+
+// The order the pane draws its sections in. The classic shell keeps the OMH TUI's order. The redesigned shell's pane
+// sits beside a chat as one of its side panels, read at a glance by someone running agents: where the work is and what
+// is running come first, what OMH caught after it, and what it cost last.
+export function sectionOrder(redesigned) {
+  return redesigned ? ['plan', 'dag', 'agents', 'catches', 'usage'] : ['usage', 'catches', 'plan', 'dag', 'agents']
+}
+
+// Whether a section the person never folded or opened starts open: every one, but the redesigned shell's usage, which
+// starts as its one line (tokens and cost in its header).
+export function startsOpen(id, redesigned) {
+  return !(redesigned && id === 'usage')
 }
 
 export function pollInterval(busy) {
@@ -3638,12 +3663,8 @@ button.omh-pane-page-link:hover{text-decoration:underline}
    of its side panes: its body and mono fonts, hairlines for every rule, ink for labels and what is picked, its one
    brand blue for what runs, its status family, radius by role (chip, control, card, floating), fills where the
    classic look draws a box, and a plain edge where it animates one. Classic reads the rules above unchanged. */
-:root[data-shell='portal'] :is(.omh-pane,.omh-bar,.omh-pane-tip){--omh-text-readable:var(--portal-text-tertiary);--omh-edge:var(--portal-stroke-hairline);--omh-brand:var(--portal-text-primary);--omh-pick:var(--portal-text-primary);--omh-label:var(--portal-text-quaternary);--omh-run:var(--portal-text-brand);--omh-ok:color-mix(in srgb,var(--portal-status-online) 80%,var(--portal-text-primary));--omh-warn:color-mix(in srgb,var(--portal-status-attention) 72%,var(--portal-text-primary));--omh-bad:var(--portal-status-error-ink);--omh-row-hover:var(--portal-surface-row-hover);--omh-row-active:var(--portal-surface-selected);--omh-mono:var(--portal-font-mono);--omh-r-pill:var(--portal-radius-chip);--omh-r-card:var(--portal-radius-card);--omh-r-row:var(--portal-radius-control);--omh-r-ctl:var(--portal-radius-control);--omh-r-node:var(--portal-radius-card);--omh-box-edge:transparent;--omh-box-fill:var(--portal-surface-control)}
+:root[data-shell='portal'] :is(.omh-pane,.omh-bar,.omh-pane-tip){--omh-text-readable:var(--portal-text-tertiary);--omh-edge:var(--portal-stroke-hairline);--omh-brand:var(--portal-text-primary);--omh-pick:var(--portal-text-primary);--omh-label:var(--portal-text-quaternary);--omh-run:var(--portal-text-brand);--omh-ok:var(--portal-text-tertiary);--omh-warn:var(--portal-text-secondary);--omh-bad:var(--portal-status-error-ink);--omh-row-hover:var(--portal-surface-row-hover);--omh-row-active:var(--portal-surface-selected);--omh-mono:var(--portal-font-mono);--omh-r-pill:var(--portal-radius-chip);--omh-r-card:var(--portal-radius-card);--omh-r-row:var(--portal-radius-control);--omh-r-ctl:var(--portal-radius-control);--omh-r-node:var(--portal-radius-card);--omh-box-edge:transparent;--omh-box-fill:transparent}
 :root[data-shell='portal'] .omh-pane{font-family:var(--portal-font-body)}
-:root[data-shell='portal'] .omh-pane-section-label{font-family:var(--omh-mono);font-weight:400}
-:root[data-shell='portal'] .omh-pane-notice{background:var(--portal-surface-control)}
-:root[data-shell='portal'] .omh-pane-catch{border-color:transparent;background:var(--portal-surface-control)}
-:root[data-shell='portal'] .omh-pane-catch[data-tone=warn]{border-color:transparent;background:color-mix(in srgb,var(--portal-status-pending) 10%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-detail{padding:10px 0 0;border:0;border-top:1px solid var(--omh-edge);border-radius:0;background:none}
 :root[data-shell='portal'] :is(.omh-pane-dag-pick,.omh-pane-seg,.omh-pane-pick-opt){border-radius:var(--portal-radius-control)}
 :root[data-shell='portal'] .omh-pane-pick-menu{border-radius:var(--portal-radius-floating);background:var(--portal-surface-elevated)}
@@ -3659,8 +3680,52 @@ button.omh-pane-page-link:hover{text-decoration:underline}
 :root[data-shell='portal'] .omh-pane-dv-bar i{background:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-card[data-tone=ok]{--dv-c:var(--portal-stroke-strong)}
 :root[data-shell='portal'] .omh-pane-page{--omh-pg-pad:var(--page-content-inset,1.5rem);--omh-pg-top:var(--portal-page-top);--omh-pg-title-font:var(--portal-font-display);--omh-pg-title-size:var(--portal-type-display-lg-size);--omh-pg-title-weight:var(--portal-weight-light)}
-:root[data-shell='portal'] .omh-pane-page-cap{font-family:var(--omh-mono);font-weight:400}
 :root[data-shell='portal'] :is(.omh-pane-page-run,.omh-pane-page-link,.omh-pane-page-act,.omh-pane-page-handoff,.omh-pane-dag-open):focus-visible{outline:var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);outline-offset:var(--portal-focus-ring-offset)}
+/* Quiet. In the redesigned shell the pane is text on the panel's own surface: no filled box inside the panel, no pill,
+   no picture glyph, no tracked capitals, and one typeface (figures keep tabular digits). Colour says two things only:
+   the shell's brand for what runs now, its error ink for what failed. Done, waiting and parked are shades of ink. */
+:root[data-shell='portal'] .omh-pane-brand{display:none}
+:root[data-shell='portal'] .omh-pane-head{height:auto;padding:10px 10px 0}
+:root[data-shell='portal'] .omh-pane-state,.omh-pane-state[data-tone]{margin-left:0;padding:0;border-radius:0;font-size:12px;color:var(--portal-text-secondary);background:none}
+:root[data-shell='portal'] .omh-pane-chips{gap:0 10px}
+:root[data-shell='portal'] .omh-pane-chips [data-slot=badge]{padding:0;border-radius:0;font-size:11px;font-weight:400;color:var(--portal-text-tertiary);background:none}
+:root[data-shell='portal'] :is(.omh-pane-section-label,.omh-pane-page-cap){font-family:inherit;font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--portal-text-tertiary)}
+:root[data-shell='portal'] .omh-pane-section-count{font-size:11px}
+:root[data-shell='portal'] .omh-pane-notice{padding:0;border-radius:0;background:none}
+:root[data-shell='portal'] .omh-pane-catch,.omh-pane-catch[data-tone=warn]{display:block;margin:0;padding:2px 0;border:0;border-radius:0;color:var(--portal-text-secondary);background:none}
+:root[data-shell='portal'] .omh-pane-catch[data-tone=warn]{color:var(--portal-text-primary)}
+:root[data-shell='portal'] .omh-pane-catch-icon{display:none}
+:root[data-shell='portal'] .omh-pane-catch-text{display:block}
+:root[data-shell='portal'] .omh-pane-state [data-slot=status-dot]{display:none}
+:root[data-shell='portal'] .omh-pane-state-seg+.omh-pane-state-seg::before{content:',';margin:0 4px 0 0;color:inherit}
+:root[data-shell='portal'] :is(.omh-pane,.omh-bar) .omh-pane-mono{font-family:inherit;font-variant-numeric:tabular-nums}
+:root[data-shell='portal'] .omh-pane-bar{height:2px;margin:2px 0 6px;border-radius:0}
+:root[data-shell='portal'] .omh-pane-bar-fill,.omh-pane-bar-fill[data-done=true]{border-radius:0;background:var(--portal-text-secondary)}
+:root[data-shell='portal'] .omh-pane-phase-count,.omh-pane-phase[data-current=true] .omh-pane-phase-count{padding:0;border-radius:0;font-weight:400;color:var(--portal-text-tertiary);background:none}
+:root[data-shell='portal'] .omh-pane-item[data-state=active]{background:none}
+:root[data-shell='portal'] .omh-pane-item:not(:last-child)::after{content:none}
+:root[data-shell='portal'] .omh-pane-item .omh-pane-item-glyph{background:none;box-shadow:inset 0 0 0 1px var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-item[data-state=done] .omh-pane-item-glyph{color:var(--portal-text-tertiary);background:none;box-shadow:none}
+:root[data-shell='portal'] .omh-pane-item[data-state=active] .omh-pane-item-glyph{color:var(--omh-run);box-shadow:inset 0 0 0 1px currentColor}
+:root[data-shell='portal'] .omh-pane-item[data-state=done] .omh-pane-item-label{color:var(--portal-text-tertiary);text-decoration:none}
+:root[data-shell='portal'] .omh-pane-item-note,.omh-pane-item-note.omh-pane-warn{padding:0;border-radius:0;background:none}
+:root[data-shell='portal'] :is(.omh-pane-dv-runhead,.omh-pane-tok[data-size=big]){margin:0 0 6px;padding:0;border:0;border-radius:0}
+:root[data-shell='portal'] .omh-pane-tok[data-size=big] .omh-pane-tok-v{font-size:15px;font-weight:600}
+:root[data-shell='portal'] .omh-pane-tok-v{font-size:13px;font-weight:600}
+:root[data-shell='portal'] .omh-pane-tok[data-size=big] .omh-pane-dv-stack,.omh-pane-tok .omh-pane-dv-stack{height:2px;border-radius:0}
+:root[data-shell='portal'] .omh-pane-dv-card{--dv-c:var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-dv-card:is([data-tone=ok],[data-tone=warn],[data-tone=error]){--dv-c:var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-dv-card .omh-pane-dv-title{color:var(--portal-text-primary)}
+:root[data-shell='portal'] .omh-pane-dv-card .omh-pane-dv-stack{display:none}
+:root[data-shell='portal'] .omh-pane-dv-card[data-state=done] .omh-pane-dv-title{color:var(--portal-text-secondary)}
+:root[data-shell='portal'] :is(.omh-pane-dv-edge,.omh-pane-dv-tip){--dv-e:var(--portal-stroke-strong)}
+:root[data-shell='portal'] :is(.omh-pane-dv-edge,.omh-pane-dv-tip):is([data-tone=done],[data-tone=error]){--dv-e:var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-dv-layer-tag{font-family:inherit;background:none}
+:root[data-shell='portal'] .omh-pane-dv-line{font-family:inherit;font-variant-numeric:tabular-nums}
+:root[data-shell='portal'] :is(.omh-pane-page-state,.omh-pane-page-meta,.omh-pane-page-verdict-w,.omh-pane-page-crit-id,.omh-pane-page-crit-w,.omh-pane-page-att-n,.omh-pane-page-att-state,.omh-pane-page-att-when){font-family:inherit;font-variant-numeric:tabular-nums}
+:root[data-shell='portal'] .omh-pane-page-handoff{padding:0 0 0 12px;border:0;border-left:1px solid var(--omh-edge);border-radius:0;background:none}
+:root[data-shell='portal'] .omh-bar-run,.omh-bar-run:hover{padding:0;border-radius:0;font-family:inherit;font-size:11px;font-variant-numeric:tabular-nums;color:var(--portal-text-tertiary);background:none}
+:root[data-shell='portal'] .omh-bar-run:hover{color:var(--portal-text-primary)}
 `
 
 // Appends the pane's stylesheet once and returns its remover. A host with no
@@ -3950,7 +4015,8 @@ function SectionHeader({ label, title, count, countClass, column, control, open,
 // Whether the person keeps a section open, remembered across polls and windows.
 function useFold(id) {
   const [open, setOpen] = useState(function () {
-    return readStore(FOLD_STORE)[id] !== false
+    const kept = readStore(FOLD_STORE)[id]
+    return typeof kept === 'boolean' ? kept : startsOpen(id, redesignedShell())
   })
   return [
     open,
@@ -3973,7 +4039,7 @@ function EmptyLine({ title, description, tone }) {
 // is `pending` while this chat's poll has not landed, `unavailable` where the
 // reader cannot answer; both draw the same line in every section, in place of
 // a body built from data the pane cannot vouch for.
-function Section({ id, label, title, count, countClass, control, state, empty, children }) {
+function Section({ id, label, title, count, countClass, control, state, empty, summary, children }) {
   const [open, setOpen] = useFold(id)
   let body = null
   if (open) {
@@ -3988,9 +4054,10 @@ function Section({ id, label, title, count, countClass, control, state, empty, c
       {
         label,
         title: state ? '' : title,
-        count: state === 'pending' ? t('sectionPending') : state ? '' : count,
+        // Folded, a section that has a summary says it where its count stands, and keeps its control for when it is open.
+        count: state === 'pending' ? t('sectionPending') : state ? '' : !open && summary ? summary : count,
         countClass,
-        control: state ? null : control,
+        control: state || (!open && summary) ? null : control,
         open,
         onFold: setOpen
       },
@@ -5402,14 +5469,17 @@ function DagTimeline({ dag, receivedAt, pick, onPick, open, onOpen }) {
 
 // The DAG view's settings, as stored or as the defaults: fold finished and
 // far-off layers of a large run, show the figures and the stats, leave implied edges out, full cards.
-export function dagViewOptions(stored) {
+// In the redesigned shell the figures and the stats start off: the usage section and the DAG page hold them, and
+// the View menu turns them on.
+export function dagViewOptions(stored, redesigned) {
   const value = stored && typeof stored === 'object' ? stored : {}
+  const quiet = redesigned === true
   return {
     fold: FOLD_MODES.indexOf(value.fold) === -1 ? 'auto' : value.fold,
-    figures: value.figures !== false,
-    stats: value.stats !== false,
+    figures: quiet ? value.figures === true : value.figures !== false,
+    stats: quiet ? value.stats === true : value.stats !== false,
     implied: value.implied === true,
-    compact: value.compact === true
+    compact: quiet ? value.compact !== false : value.compact === true
   }
 }
 
@@ -5703,12 +5773,12 @@ function DagRunPicker({ choices, onPick }) {
 // back on every change.
 function useDagOptions() {
   const [options, setOptionsState] = useState(function () {
-    return dagViewOptions(readStore(DAG_VIEW_STORE))
+    return dagViewOptions(readStore(DAG_VIEW_STORE), redesignedShell())
   })
   return [
     options,
     function (next) {
-      const merged = dagViewOptions({ ...options, ...next })
+      const merged = dagViewOptions({ ...options, ...next }, redesignedShell())
       setOptionsState(merged)
       writeStore(DAG_VIEW_STORE, merged)
     }
@@ -5986,6 +6056,8 @@ function UsageBoard({ saved, stored, graph }) {
     label: t('sectionUsage'),
     title: board.model,
     count: board.calls ? t('ubCalls', { count: board.calls }) : '',
+    countClass: 'omh-pane-mono',
+    summary: board.empty ? '' : [`${tokensText(board.dial.total)} ${t('figTokens')}`, board.cost].filter(Boolean).join(', '),
     control: node('span', { className: 'omh-pane-controls' }, [scope]),
     children: [
       node('div', { className: 'omh-pane-dv' }, [
@@ -6005,13 +6077,16 @@ function HudPane() {
   // lands, or while the gateway is still connecting, they read as pending;
   // where the reader answered with an error, as unavailable.
   const state = payload ? '' : model.loading || hud.gateway !== 'open' ? 'pending' : 'unavailable'
-  const sections = [
-    jsx(UsageBoard, { saved: payload ? payload.session_usage : null, stored: hud.sessionId, graph: payload ? payload.delegation_graph : null }, 'usage'),
-    jsx(CatchesSection, { payload, state }, 'catches'),
-    jsx(PlanSection, { payload, state }, 'plan'),
-    jsx(DagSection, { payload, state, session: hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
-    jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt }, 'agents')
-  ]
+  const drawn = {
+    usage: jsx(UsageBoard, { saved: payload ? payload.session_usage : null, stored: hud.sessionId, graph: payload ? payload.delegation_graph : null }, 'usage'),
+    catches: jsx(CatchesSection, { payload, state }, 'catches'),
+    plan: jsx(PlanSection, { payload, state }, 'plan'),
+    dag: jsx(DagSection, { payload, state, session: hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
+    agents: jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt }, 'agents')
+  }
+  const sections = sectionOrder(redesignedShell()).map(function (id) {
+    return drawn[id]
+  })
   return div('omh-pane', [
     jsx(Header, { model }),
     div('omh-pane-scope', scopeLabel(hud.sessionId)),
