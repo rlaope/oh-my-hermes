@@ -55,3 +55,16 @@ export function lineShows(o: {
   if (!st || !st.read || st.pinned || !st.platform_supported) return false;
   return !!o.read && o.read.state === "off" && (o.read.why === "" || o.read.why === "disabled");
 }
+
+/** What the line says once the switch is on, from "This computer" read again: Hermes' driver still to install
+ *  (`setup`), a macOS grant missing or not known yet (`allow`), else nothing left (`done`). A status that could not
+ *  be read says `done`: the switch is on, and Settings › Computer tells the rest. */
+export function afterOn(st: ComputerStatus | null): "setup" | "allow" | "done" {
+  if (!st || !st.read) return "done";
+  if (!st.installed) return "setup";
+  if (st.can_grant && (st.accessibility !== true || st.screen_recording !== true)) return "allow";
+  return "done";
+}
+
+/** "this Mac", "this PC" or "this computer", from the platform Hermes reported. */
+export const placeOf = (platform: string): "mac" | "pc" | "other" => (platform === "darwin" ? "mac" : platform === "win32" ? "pc" : "other");

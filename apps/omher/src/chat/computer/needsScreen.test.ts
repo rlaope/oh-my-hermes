@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { ComputerStatus } from "../../lib/protocol";
 import type { ChatItem } from "../../state/store";
-import { latestAnswer, lineShows, needsScreen } from "./needsScreen";
+import { afterOn, latestAnswer, lineShows, needsScreen, placeOf } from "./needsScreen";
 
 const READY: ComputerStatus = {
   read: true,
@@ -109,5 +109,23 @@ describe("lineShows", () => {
     expect(lineShows({ ...base, running: true })).toBe(false);
     expect(lineShows({ ...base, dismissed: true })).toBe(false);
     expect(lineShows({ ...base, needs: false })).toBe(false);
+  });
+});
+
+describe("afterOn", () => {
+  it("says what is left once the switch is on", () => {
+    expect(afterOn(READY)).toBe("done");
+    expect(afterOn({ ...READY, installed: false, ready: null })).toBe("setup");
+    expect(afterOn({ ...READY, screen_recording: false })).toBe("allow");
+    // the driver could not say (no CuaDriver daemon): not known is not granted yet, so Allow access stays offered
+    expect(afterOn({ ...READY, accessibility: null, ready: null })).toBe("allow");
+    // Windows has no grants: nothing to allow
+    expect(afterOn({ ...READY, platform: "win32", can_grant: false, accessibility: null, screen_recording: null })).toBe("done");
+    expect(afterOn({ read: false, pinned: false, line: "x" })).toBe("done");
+    expect(afterOn(null)).toBe("done");
+  });
+
+  it("names the place as people do", () => {
+    expect(["darwin", "win32", "linux"].map(placeOf)).toEqual(["mac", "pc", "other"]);
   });
 });
