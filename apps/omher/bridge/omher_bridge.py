@@ -5421,6 +5421,20 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
                 for sid in todo:
                     facts.setdefault(sid, {})
                 want = set(up.values())
+            # a conversation Hermes compressed is several sessions (thread_lineage): compression carries the title to
+            # the newest and clears it on the ones before, so a run started before it has an untitled parent. Each
+            # origin session gets its conversation's ids and the title one of them still carries.
+            for sid, f in list(facts.items()):
+                if not f.get("source") or f.get("up"):
+                    continue
+                ids = thread_lineage(con, sid)
+                if len(ids) < 2:
+                    continue
+                f["lineage"] = ids
+                if not f["title"]:
+                    marks = ",".join("?" * len(ids))
+                    titles = dict(con.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})", ids).fetchall())
+                    f["title"] = next((t for i in ids if isinstance(t := titles.get(i), str) and t), "")
         finally:
             con.close()
     except sqlite3.Error:
@@ -5430,7 +5444,9 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
 
 def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
     """A run's origin for the UI: `{session, kind}` with kind `main` (the bot's own chat), `thread` (one of its
-    omher threads, with `title`), `auto` (a cron run) or `other` (another channel: `source` and `title`)."""
+    omher threads, with `title`), `auto` (a cron run) or `other` (another channel: `source` and `title`). A session
+    Hermes' compression made one conversation with others also carries `lineage`: every id of that conversation, so
+    the run matches the chat on screen whichever of them the app holds."""
     seen = 0
     while facts.get(session, {}).get("up") and seen < 5:
         session, seen = facts[session]["up"], seen + 1
@@ -5439,12 +5455,16 @@ def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
         return None
     source, title = f["source"].lower(), " ".join(f["title"].split())
     if title.startswith(THREAD_PREFIX.strip()) and source in LOCAL_SOURCES:
-        return {"session": session, "kind": "thread", "title": _clip(thread_name(f["title"]), ORIGIN_TITLE_MAX)}
-    if source in LOCAL_SOURCES and title == BOT_CHAT_TITLE:
-        return {"session": session, "kind": "main"}
-    if source == "cron":
-        return {"session": session, "kind": "auto", "title": _clip(title, ORIGIN_TITLE_MAX)}
-    return {"session": session, "kind": "other", "source": _clip(source, 32), "title": _clip(title, ORIGIN_TITLE_MAX)}
+        out = {"session": session, "kind": "thread", "title": _clip(thread_name(f["title"]), ORIGIN_TITLE_MAX)}
+    elif source in LOCAL_SOURCES and title == BOT_CHAT_TITLE:
+        out = {"session": session, "kind": "main"}
+    elif source == "cron":
+        out = {"session": session, "kind": "auto", "title": _clip(title, ORIGIN_TITLE_MAX)}
+    else:
+        out = {"session": session, "kind": "other", "source": _clip(source, 32), "title": _clip(title, ORIGIN_TITLE_MAX)}
+    if f.get("lineage"):
+        out["lineage"] = list(f["lineage"])
+    return out
 
 
 def attach_routes(delegs: list[dict], records: list[dict], sessions: set[str]) -> list[dict]:
@@ -12779,9 +12799,10 @@ class Bridge:
         runs = await asyncio.to_thread(self.runs.list, bot["name"], bot["path"])
         conn = self.conns.get(bot["name"])
         main = conn.main_ids if conn is not None else set()
-        for r in runs:  # the bot's own chat as this bridge attached it, whatever its title says now
-            if r.get("origin", {}).get("session") in main:
-                r["origin"] = {"session": r["origin"]["session"], "kind": "main"}
+        for r in runs:  # the bot's own chat as this bridge attached it (any session of its compression), whatever its title says now
+            o = r.get("origin") or {}
+            if main & set(o.get("lineage") or [o.get("session")]):
+                r["origin"] = {k: v for k, v in o.items() if k in ("session", "lineage")} | {"kind": "main"}
         return {"runs": runs}
 
     async def op_runs_get(self, p) -> dict:

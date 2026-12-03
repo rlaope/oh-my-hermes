@@ -61,11 +61,17 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 }
 
 /** Which of the bot's runs the list shows: the ones started from the conversation on screen (its main chat, or the
- *  open thread), or all. A run whose origin is unknown shows under All only. */
+ *  open thread), or all. A run whose origin is unknown shows under All only. A thread Hermes compressed is one
+ *  conversation over several session ids (`origin.lineage`): a run started on any of them matches the open thread,
+ *  whichever of them the app holds. */
 export type RunScope = "here" | "all";
 export function scopeRuns<T extends { origin?: RunOrigin }>(runs: T[], scope: RunScope, thread: string | null): T[] {
   if (scope === "all") return runs;
-  return runs.filter((r) => (thread ? r.origin?.kind === "thread" && r.origin.session === thread : r.origin?.kind === "main"));
+  return runs.filter((r) => {
+    const o = r.origin;
+    if (!thread) return o?.kind === "main";
+    return o?.kind === "thread" && (o.session === thread || !!o.lineage?.includes(thread));
+  });
 }
 
 /** The origin chip's words: "Main chat", the thread's title, "Automation", or the other channel's name. */

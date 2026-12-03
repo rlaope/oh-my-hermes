@@ -96,6 +96,9 @@ export interface RunOrigin {
   kind: "main" | "thread" | "auto" | "other";
   title?: string;
   source?: string;
+  /** Every session id of that conversation when Hermes compressed it (bridge `thread_lineage`): a run started before
+   *  the compression and one after it name different `session`s of one chat. */
+  lineage?: string[];
 }
 
 export interface RunCriterion {

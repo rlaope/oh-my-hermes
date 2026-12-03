@@ -3822,6 +3822,43 @@ class RunsJoin(unittest.TestCase):
             self.assertEqual(runs["delegate:deleg_000000a1"]["origin"]["kind"], "main")
             self.assertEqual(runs["delegate:deleg_000000a4"]["origin"]["title"], "Fix the login page")
 
+    def test_a_compressed_thread_or_main_chat_is_one_origin_across_its_sessions(self):
+        # Hermes' compression carries a session's title to the child that continues it and clears it on the parent:
+        # a run started before the compression (th-old) and one after it (th-new) came from the same thread, and the
+        # thread the person has open may be either id; a branch of it (`_branched_from`) is a conversation of its own
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            prof = Path(d) / "prof"
+            prof.mkdir()
+            db = prof / "state.db"
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, parent_session_id TEXT,"
+                        " end_reason TEXT, model_config TEXT)")
+            con.execute("CREATE TABLE async_delegations (delegation_id TEXT PRIMARY KEY, parent_session_id TEXT)")
+            con.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)", [
+                ("th-old", "omher", None, None, "compression", None),
+                ("th-new", "omher", "omher · Fix the login page", "th-old", None, None),
+                ("br", "omher", "omher · A branch", "th-old", None, json.dumps({"_branched_from": "th-old"})),
+                ("m-old", "tui", None, None, "compression", None),
+                ("m-new", "tui", "Bot Chat", "m-old", None, None)])
+            con.executemany("INSERT INTO async_delegations VALUES (?, ?)", [
+                ("deleg_000000b1", "th-old"), ("deleg_000000b2", "th-new"), ("deleg_000000b3", "m-old"),
+                ("deleg_000000b4", "br")])
+            con.commit()
+            con.close()
+            ids = ["deleg_000000b1", "deleg_000000b2", "deleg_000000b3", "deleg_000000b4"]
+            before = db.stat().st_mtime_ns
+            parents, facts = ob.read_run_origins(prof, ids, [])
+            self.assertEqual(db.stat().st_mtime_ns, before, "the origin read wrote state.db")
+            got = {i: ob.origin_of(parents[i], facts) for i in ids}
+            conv = lambda o: set(o.get("lineage") or [o["session"]])  # noqa: E731
+            for i in ("deleg_000000b1", "deleg_000000b2"):
+                self.assertEqual((got[i]["kind"], got[i].get("title")), ("thread", "Fix the login page"), got[i])
+                self.assertEqual(conv(got[i]), {"th-old", "th-new"}, got[i])
+            self.assertEqual(got["deleg_000000b3"]["kind"], "main", got["deleg_000000b3"])
+            self.assertEqual(conv(got["deleg_000000b3"]), {"m-old", "m-new"})
+            self.assertEqual((got["deleg_000000b4"]["title"], conv(got["deleg_000000b4"])), ("A branch", {"br"}))
+
     def test_a_failure_its_repairs_fixed_counts_as_repaired(self):
         nodes = [{"id": "a", "state": "failed"}, {"id": "b", "state": "done", "repairOf": "a"},
                  {"id": "c", "state": "failed"}, {"id": "d", "state": "running", "repairOf": "c"}]
