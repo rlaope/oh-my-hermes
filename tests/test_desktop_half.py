@@ -1675,9 +1675,22 @@ class DesktopPluginFileTests(unittest.TestCase):
             with self.subTest(declaration=declaration):
                 self.assertIn(declaration, classic)
 
+    def test_a_gated_rule_does_not_fill_a_node_card_at_rest(self) -> None:
+        # A gated rule outranks every base rule, the card's own `:hover` included: a resting fill set under the gate
+        # took the hover feedback off every DAG node in the redesigned shell (review of the portal look). The shell's
+        # bridge already hands the base rule its card surface through `--ui-bg-card`.
+        for selector, body in self._rules():
+            if not selector.startswith(":root[data-shell='portal']") or ".omh-pane-dv-card" not in selector:
+                continue
+            if ":hover" in selector:
+                continue
+            self.assertNotRegex(body, r"(?:^|;)background(?:-color)?:", selector)
+
     def test_no_radius_of_a_box_is_a_literal(self) -> None:
-        # A box's corner is a role (pill, card, row, control, node), so each shell rounds it its own way. Bars,
-        # swatches and marks under 4px stay literal: they are drawing, not boxes.
+        # A corner the pane wrote as a bare length is a role (pill, card, row, control, node), so each shell rounds
+        # it its own way. Bars, swatches and marks under 4px stay literal: they are drawing, not boxes. A corner
+        # that reads a host token with a fallback (the segmented control, the pick menu and its options, the node
+        # detail) and the tooltip bubble are not covered here: the redesigned shell overrides each by selector.
         for selector, body in self._rules():
             for radius in re.findall(r"border-radius:([^;}]+)", body):
                 if radius.endswith("px") and float(radius[:-2]) >= 4 and "tip" not in selector:
@@ -2044,6 +2057,20 @@ class DesktopPluginNodeTests(unittest.TestCase):
         for key, text in redesign["english"].items():
             with self.subTest(key=key):
                 self.assertNotIn("session", text.lower())
+
+    def test_every_chinese_string_that_names_a_session_is_reworded(self) -> None:
+        # The Chinese table says 会话 where the redesigned app says 对话. One string was left behind in the first
+        # layer (review of the portal look): the layer covers each of them, and holds none itself.
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        start = source.index("export const REDESIGN_WORDING = {")
+        layer = source[start : source.index("\n}\n", start)]
+        chinese = layer[layer.index("  zh: {") :]
+        self.assertNotIn("会话", chinese)
+        named = re.findall(r"^  (\w+): \"[^\"\n]*会话[^\"\n]*\",?$", source, flags=re.M)
+        self.assertGreaterEqual(len(named), 8)
+        for key in named:
+            with self.subTest(key=key):
+                self.assertRegex(chinese, rf"\n    {key}: ")
 
     def test_a_reworded_string_keeps_its_key_and_its_placeholders(self) -> None:
         # A layer key no table has would never be read, and one that drops a placeholder would print a brace.

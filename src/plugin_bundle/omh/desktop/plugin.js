@@ -963,6 +963,7 @@ export const REDESIGN_WORDING = {
     scopeSession: "本对话",
     scopeAll: "全部对话",
     dagPickLabel: "查看本对话的其他 DAG",
+    dgNotStartedTip: "还没有子对话启动这个 node；Hermes 尚未记录 model",
     dgModelTip: "子对话记录的 model",
     dgSession: "chat {tail}",
     agentsEmpty: "本对话没有 subagent 或 route",
@@ -3060,7 +3061,6 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-dv-tallies{display:flex;flex-wrap:wrap;gap:2px 8px;margin-left:auto;font-family:${MONO};font-size:10.5px}
 .omh-pane-dv-tally{white-space:nowrap}
 @container (max-width:300px){.omh-pane-section{flex-wrap:wrap}.omh-pane-section-toggle{flex-basis:14em}.omh-pane-controls{max-width:100%;margin-left:auto}.omh-pane-dv-card{min-width:100px}.omh-pane-dv-canvas{padding-right:22px}.omh-pane-dv-row{gap:44px 10px}.omh-pane-dv-mrow{grid-template-columns:28px 54px minmax(60px,1fr) 56px;row-gap:1px}.omh-pane-dv-mrow .omh-pane-dv-cell:first-child{grid-column:1/-1}.omh-pane-tok-split{grid-template-columns:minmax(0,1fr) auto}}
-.omh-pane-tok-k{text-overflow:ellipsis}
 /* Tone classes last: a tone on a cell wins over the cell's own resting colour. */
 .omh-pane-accent{color:var(--omh-run)}\n.omh-pane-ok{color:var(--omh-ok)}
 .omh-pane-warn{color:var(--omh-warn)}
@@ -3085,7 +3085,7 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 :root[data-shell='portal'] .omh-pane-catch{border-color:transparent;background:var(--portal-surface-control)}
 :root[data-shell='portal'] .omh-pane-catch[data-tone=warn]{border-color:transparent;background:color-mix(in srgb,var(--portal-status-pending) 10%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-detail{padding:10px 0 0;border:0;border-top:1px solid var(--omh-edge);border-radius:0;background:none}
-:root[data-shell='portal'] :is(.omh-pane-dag-pick,.omh-pane-seg){border-radius:var(--portal-radius-control)}
+:root[data-shell='portal'] :is(.omh-pane-dag-pick,.omh-pane-seg,.omh-pane-pick-opt){border-radius:var(--portal-radius-control)}
 :root[data-shell='portal'] .omh-pane-pick-menu{border-radius:var(--portal-radius-floating);background:var(--portal-surface-elevated)}
 :root[data-shell='portal'] .omh-pane-tip.tooltip-bubble{border-radius:var(--portal-radius-floating);background:var(--portal-surface-elevated)}
 :root[data-shell='portal'] .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--portal-surface-elevated)}
@@ -3094,11 +3094,10 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 :root[data-shell='portal'] :is(.omh-pane-dv-card,button.omh-pane-section-toggle):focus-visible{outline:var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);outline-offset:var(--portal-focus-ring-offset)}
 :root[data-shell='portal'] :is(.omh-pane-ub-c0,.omh-pane-dv-cr){--dv-k:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-cw{--dv-k:color-mix(in srgb,var(--portal-text-primary) 38%,transparent)}
-:root[data-shell='portal'] :is(.omh-pane-dv-in,.omh-pane-dv-out){--dv-k:color-mix(in srgb,var(--portal-text-primary) 22%,transparent)}
+:root[data-shell='portal'] .omh-pane-dv-in{--dv-k:color-mix(in srgb,var(--portal-text-primary) 22%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-out{--dv-k:color-mix(in srgb,var(--portal-text-primary) 85%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-bar i{background:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
 :root[data-shell='portal'] .omh-pane-dv-card[data-tone=ok]{--dv-c:var(--portal-stroke-strong)}
-:root[data-shell='portal'] .omh-pane-dv-card{background:var(--portal-surface-card)}
 `
 
 // Appends the pane's stylesheet once and returns its remover. A host with no
