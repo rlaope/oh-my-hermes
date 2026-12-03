@@ -321,7 +321,9 @@ the pager does not substitute another run. Saved graphs remain browsable after
 the live HUD entry expires; missing child telemetry is labeled separately.
 
 `e` opens the highlighted node’s attempt-scoped evidence and returns to the graph;
-`r` refreshes the current view. In the bottom DAG tree during a turn, `e` on any
+`r` refreshes the current view, and while the evidence view remains open on an
+authorized, valid node in the same session, it rereads local run files on a
+bounded monotonic cadence (`1.0` s) without sending any gateway RPC. In the bottom DAG tree during a turn, `e` on any
 persisted node, or `Enter` on a settled persisted node with no live `Roster`
 agent (while live and in-roster nodes keep `Enter` to open the child session or
 log), opens that node’s evidence directly with a frozen graph/owner/run snapshot
