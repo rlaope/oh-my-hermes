@@ -486,6 +486,31 @@ class HandedOver(BridgeCase):
         self.assertEqual(ob.split_preview(sent[:60] + "..."), (sent[len(ob.SPLIT_TASK_HEAD):60].strip() + "...", True))
         self.assertEqual(ob.split_preview("내가 친 말"), ("내가 친 말", False))
 
+    async def test_the_full_note_only_when_the_open_threads_changed(self):
+        async with ThreadEnv(HermesStore()) as env:
+            s = await self.opened(env)
+            c = env.clients["kami"]
+            ok(await s.req("thread.list", bot="kami"))
+            ask = "이런것들 ui 개선안 도출좀 채팅 전반적으로 봇기능 전부"
+            last = lambda: c.find("prompt.submit")[-1]["text"]  # noqa: E731
+            ok(await s.req("chat.send", bot="kami", text=ask))
+            first = last()
+            self.assertIn(ob.THREAD_HINT_SPLIT, first)  # this run's first main-chat message: the whole note
+            ok(await s.req("chat.send", bot="kami", text=ask))
+            self.assertEqual(last(), f"{ask}\n\n{ob.THREAD_HINT_SHORT}")  # same open threads: one short line
+            self.assertIn("```omher-thread {", ob.THREAD_HINT_SHORT)  # the block syntax is still in every message
+            self.assertIn("```omher-thread-route {", ob.THREAD_HINT_SHORT)
+            self.assertEqual(ob.split_thread_hint(last()), ask)
+            self.assertEqual(ob.chat_messages([{"role": "user", "text": last(), "row_id": 1}])[0]["text"], ask)
+            tid = ok(await s.req("thread.create", bot="kami", title="Nightly 빌드"))["thread"]
+            ok(await s.req("chat.send", bot="kami", text=ask))
+            self.assertIn(f'{tid} "Nightly 빌드"', last())  # a new open thread: the whole note again
+            ok(await s.req("chat.send", bot="kami", text="/new"))
+            ok(await s.req("chat.send", bot="kami", text=ask))
+            self.assertIn(ob.THREAD_HINT_ROUTE, last())  # after a slash command (a new session): the whole note
+            ok(await s.req("chat.send", bot="kami", text=ask))
+            self.assertLess(len(last()) - len(ask), 220)
+
 
 def ob_main() -> str:
     from test_bridge import MAIN_STORED

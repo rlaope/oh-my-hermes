@@ -9661,6 +9661,13 @@ THREAD_HINT_SPLIT = ("If this request has several independent parts or is long w
                      "each. Answer simple questions directly, with no block.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
+# The full note goes on a main-chat message only when the open threads (ids and titles) changed since the last note
+# this bridge sent there, on its first main-chat message, and after a slash command (`/new` starts a session that never
+# saw a note). Any other message carries this one line instead: the list is the one the bot already has, and the block
+# syntax stays in every message, so a rule pushed out by Hermes' context compression is still in front of the model.
+THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
+                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
+                     "for an open thread.")
 THREAD_HINT_MAX = 900  # characters of the whole note
 THREAD_HINT_ROWS = 8
 THREAD_HINT_LAST = 80
@@ -9711,9 +9718,14 @@ def split_thread_hint(text: str) -> str:
     if at < 0:
         return text
     tail = text[at:].rstrip()
-    if not (tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE)):
+    if not (tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE) or tail == THREAD_HINT_SHORT):
         return text
     return text[:at].rstrip()
+
+
+def thread_hint_sig(rows: list[dict]) -> tuple:
+    """What decides between the full note and THREAD_HINT_SHORT: the open threads' ids and titles (not last lines)."""
+    return tuple((r["thread"], r.get("title") or "") for r in rows[:THREAD_HINT_ROWS])
 
 
 def split_task_text(task: str, asked: str = "") -> str:
@@ -10093,6 +10105,7 @@ class Conn:
         self.split_keys: set[str] = set()
         self.split_over: set[str] = set()  # blocks past SPLIT_MAX this turn, each reported once (stage limit)
         self.split_asked = ""  # the person's last main-chat message as typed: the `asked` of the threads it opens
+        self.hint_sig: tuple | None = None  # the open threads the last full threads note listed (None: send it)
         self.split_route: tuple[str, dict] | None = None
         self.split_tag = ""
         self.split_n = 0
@@ -11333,8 +11346,16 @@ class Bridge:
             text = f"{text.rstrip()}\n\n{PEER_HINT}"
         if chat is None and not command:
             conn.split_asked = p["text"].strip()  # the person's words, quoted on the threads this turn opens
+        if chat is None and command:
+            conn.hint_sig = None  # `/new` and the like: the next message may reach a session that saw no note
         if chat is None and conn.threads_shown and not command:
-            text = f"{text.rstrip()}\n\n{thread_hint(self._hint_rows(conn))}"
+            rows = self._hint_rows(conn)
+            sig = thread_hint_sig(rows)
+            if sig != conn.hint_sig:
+                conn.hint_sig = sig
+                text = f"{text.rstrip()}\n\n{thread_hint(rows)}"
+            else:
+                text = f"{text.rstrip()}\n\n{THREAD_HINT_SHORT}"
         input_id = str(uuid.uuid4())
         await self._probe_clarify_batch(conn)
         queued = p.get("queued") is True
