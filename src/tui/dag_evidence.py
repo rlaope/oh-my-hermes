@@ -10,6 +10,8 @@ import re
 from typing import Any
 
 from ..plugin_bundle.omh import runtime_paths
+# Shared with the Desktop run page, which cannot import the TUI.
+from ..plugin_bundle.omh.handoff_text import HANDOFF_BYTES, inert_links as _inert_links
 from ..system.secure_regular_file import SecureFileError, open_regular_read, read_bounded
 from .escapes import strip_escapes
 from .markdown import clean_text, render_markdown
@@ -19,7 +21,6 @@ from .theme import Theme
 # A2UI commit 5ff1b05f02d39f969b52a942e78e864ef3ac01fa, catalogs/basic/v1/catalog.json.
 CATALOG = "https://a2ui.org/specification/v1_0/catalogs/basic/catalog.json"
 VERSION = "1.0"
-HANDOFF_BYTES = 8192
 _NODE = re.compile(r"d:([a-z0-9][a-z0-9-]{0,31}):([a-z0-9][a-z0-9-]{0,31})")
 _CRITERION_STATUSES = frozenset({"met", "unmet", "unobserved"})
 _LEDGER_PRUNED_TEXT = "Unavailable (ledger pruned >24h)"
@@ -53,58 +54,6 @@ class StepEvidence:
     attempt_criteria: tuple[tuple[str, str], ...]
     receipt_status: str
     handoff: str
-
-
-def _inert_links(text: str) -> str:
-    """Keep link labels and discard targets without recursive parsing."""
-    out: list[str] = []
-    opens: list[int] = []
-    pos = 0
-    while pos < len(text):
-        char = text[pos]
-        if char == "\\" and pos + 1 < len(text) and not text.startswith("](", pos + 1):
-            out.append(text[pos:pos + 2])
-            pos += 2
-            continue
-        if char == "\n":
-            opens.clear()
-        if char == "[":
-            image = bool(out and out[-1] == "!")
-            if image:
-                out.pop()
-            opens.append(len(out))
-            out.append("![" if image else "[")
-        elif char == "]":
-            start = opens.pop() if opens else None
-            # Redact malformed closers too; the display parser accepts escaped closers.
-            if pos + 1 < len(text) and text[pos + 1] == "(":
-                target = pos + 2
-                depth = 1
-                while target < len(text) and text[target] != "\n" and depth:
-                    if text[target] == "\\" and target + 1 < len(text):
-                        target += 2
-                        continue
-                    if text[target] == "(":
-                        depth += 1
-                    elif text[target] == ")":
-                        depth -= 1
-                    target += 1
-                if depth:
-                    # A malformed target may still render as a URL; discard its line tail.
-                    target = text.find("\n", pos)
-                    if target < 0:
-                        target = len(text)
-                if start is not None:
-                    out[start] = ""
-                else:
-                    out.append(char)
-                pos = target
-                continue
-            out.append(char)
-        else:
-            out.append(char)
-        pos += 1
-    return "".join(out)
 
 
 def selected_node(
