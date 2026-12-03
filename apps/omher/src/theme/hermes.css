@@ -1,0 +1,78 @@
+/* The Hermes colour set's display face (tokens.css "hermes"). Hermes Agent's desktop app sets its titles in Oswald
+   and everything else in a text face; omher takes the titles and the sidebar's wordmark only, so its own text
+   stack, with its CJK fonts in the UI language's order, still draws every other line. The file is fetched the first time a title uses it, so no
+   other set pays for it. Bundled from the font's own project (assets/fonts/README.md, THIRD_PARTY_NOTICES.md). */
+@font-face {
+  font-family: "Oswald";
+  src: url("../assets/fonts/Oswald.woff2") format("woff2");
+  font-weight: 200 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root[data-palette="hermes"] {
+  /* Latin in Oswald; a name or a title in Korean, Japanese or Chinese falls through to omher's own fonts */
+  --font-display: "Oswald", var(--font);
+}
+
+/* The titles: a page's or a chat's name in its header, a bot's name on its page, a sheet's and a drawer's heading,
+   the connect and setup screens' heading. Oswald is narrow, so each is a step larger than in omher's own face and
+   sits at Medium, where its strokes hold at these sizes. */
+:root[data-palette="hermes"] :is(.head-title, .gate-head, .be-name b, .pl-sheet h2, .au-d-top h2, .tk-dr-title) {
+  font-family: var(--font-display);
+  font-weight: 500;
+  letter-spacing: 0.01em;
+}
+:root[data-palette="hermes"] .head-title {
+  font-size: 15.5px;
+}
+:root[data-palette="hermes"] :is(.pl-sheet h2, .au-d-top h2) {
+  font-size: 16px;
+}
+:root[data-palette="hermes"] :is(.gate-head, .tk-dr-title) {
+  font-size: 17px;
+}
+:root[data-palette="hermes"] .be-name b {
+  font-size: 21px;
+}
+
+/* A Settings page's own title joins them. */
+:root[data-palette="hermes"] .st-title b {
+  font-family: var(--font-display);
+  font-weight: 500;
+  font-size: 17px;
+  letter-spacing: 0.01em;
+}
+
+/* The wordmark at the top of the sidebar (sidebar/Sidebar.tsx) reads "Oh-My-Hermes" in the display face, in plain
+   ink: the OMH gradient stays in the logo beside it. That is the whole of what this file adds to the set's tokens:
+   a face for the titles and the wordmark. Nothing here draws a gradient, a glow or a shadow, and nothing animates
+   because of it (the set's shadow tokens in tokens.css recolour the app's own shadows). */
+:root[data-palette="hermes"] .brand b {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 22px;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: none;
+  -webkit-text-fill-color: currentColor;
+  color: var(--ink);
+}
+/* the sidebar can be dragged down to about 200px, and the "!" notice can sit beside the +: the wordmark gives way
+   before it pushes them out */
+:root[data-palette="hermes"] .brand {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+@container side (max-width: 230px) {
+  :root[data-palette="hermes"] .brand b {
+    font-size: 16px;
+  }
+}
+
+:root[data-palette="hermes"] ::selection {
+  background: color-mix(in srgb, var(--a1) 45%, transparent);
+}

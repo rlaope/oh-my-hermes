@@ -13,7 +13,7 @@
 //   what a route does and does not do.
 // - Advanced: its own app, three numbered steps with one Restart (ConnectSteps).
 // Not on a bot of another computer (rule 31) or in remote-only mode (rule 47): routes are set where the bot runs.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import type { Bot, BotRoute, BotRoutes, BotRoutesSetParams, LinkPlaces, TakenRoute } from "../lib/protocol";
 import { useStore } from "../state/store";
 import { listText, t } from "../i18n";
@@ -79,9 +79,14 @@ export function WhereToReply({ bot }: { bot: Bot }) {
   const [removing, setRemoving] = useState<number | null>(null);
   const [askRestart, setAskRestart] = useState(false);
   const mates = useMates(bot.name);
+  // the bot whose routes are on screen: a Reload of the same bot keeps them shown while it reads; only another bot blanks
+  const readFor = useRef(bot.name);
   useEffect(() => {
     let live = true;
-    setRead(undefined);
+    if (readFor.current !== bot.name) {
+      readFor.current = bot.name;
+      setRead(undefined);
+    }
     withBridge((b) => b.request("bots.routes", { bot: bot.name })).then(
       (r) => live && setRead(r),
       () => live && setRead(null),

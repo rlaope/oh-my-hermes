@@ -46,9 +46,10 @@ export interface TermAsk {
   ts: number;
   /** this dialog's own id (a new dialog in the same row gets a new one) */
   id: string;
-  /** where it was seen: on the screen (a dialog with its options), or in the CLI's own words (agentState.ts: no
-   *  options, a line saying what it waits for) */
-  from: "screen" | "state";
+  /** where it was seen: on the screen (a dialog with its options), in the CLI's own words (agentState.ts: no
+   *  options, a line saying what it waits for), or in a program's own OSC 7501 report (rule 79: no options, the
+   *  report's line, for a row with neither Claude Code nor Codex in front) */
+  from: "screen" | "state" | "report";
   /** the card's last answer stopped before Enter (sessions.ts `answerTermAsk`): the card says it was not sent */
   unsent?: boolean;
 }
@@ -80,8 +81,8 @@ export function setTermAsk(session: string, a: Omit<TermAsk, "session" | "ts" | 
     changed();
     return false;
   }
-  if (was && was.from === "screen" && from === "state") return false;
-  const same = !!was && was.from === "state" && from === "screen" && was.kind === a.kind;
+  if (was && was.from === "screen" && from !== "screen") return false;
+  const same = !!was && was.from !== "screen" && from === "screen" && was.kind === a.kind;
   asks.set(session, { ...a, from, session, ts: same ? was.ts : Date.now() / 1000, id: same ? was.id : `term-ask-${++seq}` });
   changed();
   return !same;

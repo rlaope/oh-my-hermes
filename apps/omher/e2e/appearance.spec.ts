@@ -109,6 +109,97 @@ test("bubble styles: solid puts your bubble in the accent; open drops the bot's 
   expect(await css(page, "bubble-user", "background-image")).toBe("none");
 });
 
+test("Hermes changes the surfaces, the text and the corners too, in both themes, and says so", async ({ page }) => {
+  await open(page);
+  const token = (name: string) => page.evaluate((n) => getComputedStyle(document.documentElement).getPropertyValue(n).trim(), name);
+  const omh = { bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") };
+  await appearance(page);
+  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
+  // seven sets on one row
+  const tops = await page.getByTestId("palette").getByRole("radio").evaluateAll((els) => els.map((e) => Math.round(e.getBoundingClientRect().top)));
+  expect(tops).toHaveLength(7);
+  expect(new Set(tops).size).toBe(1);
+
+  await page.getByTestId("palette-hermes").click();
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "hermes");
+  await expect(page.getByTestId("palette-hermes")).toHaveAttribute("aria-checked", "true");
+  await expect(page.getByTestId("palette-hermes")).toHaveText("Hermes");
+  await expect(page.getByTestId("palette-hint")).toContainText("also changes the backgrounds");
+  // dark: the navy stage and sidebar, the brand blue, the tighter corners
+  expect([await token("--bg"), await token("--side"), await token("--a1"), await token("--r-sm")]).toEqual(["#0e0e23", "#06061f", "#0000f2", "3px"]);
+  expect(await page.locator("body").evaluate((e) => getComputedStyle(e).backgroundColor)).not.toBe("rgb(11, 9, 13)");
+  // the logo keeps its colours
+  expect(await token("--l1")).toBe("#a646c4");
+  // titles, and only titles, take the set's display face; the font is in the app (no request leaves it)
+  const face = (sel: string) => page.locator(sel).first().evaluate((e) => getComputedStyle(e).fontFamily.split(",")[0].trim());
+  expect(await face(".head-title")).toBe("Oswald");
+  expect(await face(".st-row b")).not.toBe("Oswald");
+  await page.evaluate(() => document.fonts.ready);
+  await expect.poll(() => page.evaluate(() => [...document.fonts].some((f) => f.family.replace(/"/g, "") === "Oswald" && f.status === "loaded"))).toBe(true);
+  // the top of the sidebar reads Oh-My-Hermes in that face, in plain ink; the logo beside it is untouched
+  await expect(page.getByTestId("brand-hermes")).toHaveText("Oh-My-Hermes");
+  expect(await face('[data-testid="brand-hermes"]')).toBe("Oswald");
+  expect(await page.getByTestId("brand-hermes").evaluate((e) => getComputedStyle(e).backgroundImage)).toBe("none");
+  expect(await page.locator(".brand img").count()).toBe(1);
+
+  // light: its own surfaces, not dark's navy and not the default light's
+  await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
+  await expect(page.locator("html")).toHaveAttribute("data-theme", "light");
+  expect([await token("--bg"), await token("--side"), await token("--link"), await token("--ink")]).toEqual(["#ffffff", "#f2f2f2", "#0000f2", "#171719"]);
+  // the spinner too: dark's lightened blue is 3:1 on white, and the accent block that sets it also matches here
+  expect(await token("--spin")).toBe("#0000f2");
+
+  // another set gives every surface back
+  await page.getByTestId("theme-seg").getByRole("radio", { name: "Dark" }).click();
+  await page.getByTestId("palette-ocean").click();
+  expect({ bg: await token("--bg"), side: await token("--side"), r: await token("--r-sm") }).toEqual(omh);
+  expect(await face(".head-title")).not.toBe("Oswald");
+  await expect(page.getByTestId("palette-hint")).toHaveText("Your bubble, links, the send button and live dots. The logo keeps its colours.");
+  await expect(page.getByTestId("brand-hermes")).toHaveCount(0);
+  await expect(page.locator(".brand b")).toHaveText("omher");
+});
+
+test("Hermes: the set is its colours, its titles and its corners, with no gradient, glow or animation of its own", async ({ page }) => {
+  await open(page);
+  await page.evaluate(async () => {
+    const m = await import(/* @vite-ignore */ "/src/state/store.ts");
+    m.getStore().actions.setLook({ palette: "hermes" });
+  });
+  await expect(page.locator("html")).toHaveAttribute("data-palette", "hermes");
+  const drawn = (sel: string) =>
+    page
+      .locator(sel)
+      .first()
+      .evaluate((e) => [getComputedStyle(e).backgroundImage, getComputedStyle(e).boxShadow]);
+  for (const sel of [".window > .main", ".side", ".bot.active", ".head", '[data-testid="bubble-user"] .b', '[data-testid="bubble-bot"] .b']) expect(await drawn(sel), sel).toEqual(["none", "none"]);
+  // the open row has no bar on its edge, and a row moves nowhere under the pointer
+  const row = page.getByTestId("bot-kami");
+  expect(await row.evaluate((e) => [getComputedStyle(e, "::before").content, getComputedStyle(e).transitionProperty.includes("transform")])).toEqual(["none", false]);
+  // the composer is the app's own card: nothing is drawn under it, and a send button that can send does not glow
+  const composer = page.locator(".composer").first();
+  expect(await composer.evaluate((e) => [getComputedStyle(e, "::after").content, getComputedStyle(e).borderBottomWidth])).toEqual(["none", "1px"]);
+  await composer.locator("textarea").fill("Ship it");
+  expect((await drawn(".composer.has .send"))[1]).toBe("none");
+  // section labels stay in the app's own text face, with nothing put before them
+  const label = page.locator(".side-sh").first();
+  expect(await label.evaluate((e) => getComputedStyle(e, "::before").content)).toBe("none");
+  expect(await label.evaluate((e) => getComputedStyle(e).fontFamily)).toBe(await page.locator(".bot-n").first().evaluate((e) => getComputedStyle(e).fontFamily));
+  // nothing of the set's animates: a page and its title arrive as they do under every other set
+  await page.getByTestId("nav-settings").click();
+  await expect(page.getByTestId("appearance")).toBeVisible();
+  expect(await page.locator(".st-page").first().evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  expect(await page.locator(".head-title").evaluate((e) => getComputedStyle(e).animationName)).toBe("none");
+  // a group of settings has no lit edge
+  expect((await drawn(".st-grp"))[1]).toBe("none");
+  await page.getByRole("button", { name: "Close settings" }).click();
+
+  // the wordmark gives way in the narrowest sidebar: nothing is pushed out of the top row
+  await page.locator(".window").evaluate((e) => (e as HTMLElement).style.setProperty("--side-w", "204px"));
+  await expect.poll(() => page.locator(".side").evaluate((e) => Math.round(e.getBoundingClientRect().width))).toBe(204);
+  expect(await page.locator(".side-top").evaluate((e) => e.scrollWidth <= e.clientWidth)).toBe(true);
+  expect(await page.getByTestId("brand-hermes").evaluate((e) => getComputedStyle(e).fontSize)).toBe("16px");
+});
+
 test("text size changes messages and the composer; every choice survives a reload", async ({ page }) => {
   await open(page);
   await appearance(page);
@@ -163,6 +254,10 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
     ["look-sunset-soft-light", { palette: "sunset", bubbles: "soft", text: "small" }, "light"],
     ["look-forest-solid-light", { palette: "forest", bubbles: "solid", text: "small" }, "light"],
     ["look-rose-open-light", { palette: "rose", bubbles: "open", text: "medium" }, "light"],
+    ["look-hermes-soft-dark", { palette: "hermes", bubbles: "soft", text: "small" }, "dark"],
+    ["look-hermes-open-dark", { palette: "hermes", bubbles: "open", text: "small" }, "dark"],
+    ["look-hermes-soft-light", { palette: "hermes", bubbles: "soft", text: "small" }, "light"],
+    ["look-hermes-solid-light", { palette: "hermes", bubbles: "solid", text: "small" }, "light"],
   ];
   for (const [name, look, theme] of looks) {
     await set(look, theme);
@@ -173,4 +268,10 @@ test("screenshots: the chat in several looks, and the Appearance page", async ({
   await appearance(page);
   await page.waitForTimeout(300);
   await page.screenshot({ path: join(SHOTS, "appearance-dark.png") });
+  await page.getByTestId("palette-hermes").click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SHOTS, "appearance-hermes-dark.png") });
+  await page.getByTestId("theme-seg").getByRole("radio", { name: "Light" }).click();
+  await page.waitForTimeout(300);
+  await page.screenshot({ path: join(SHOTS, "appearance-hermes-light.png") });
 });

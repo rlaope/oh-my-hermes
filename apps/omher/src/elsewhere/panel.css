@@ -355,3 +355,186 @@
 .pn-out:not(:hover) {
   scrollbar-width: none;
 }
+
+/* Diff tab review comments (DiffNotes.tsx): a + on a hovered or focused line, the box under it, the bar above */
+.dc-l {
+  position: relative;
+  outline: none;
+}
+.dc-l:focus-visible {
+  box-shadow: inset 2px 0 0 var(--accent);
+}
+.dc-add {
+  position: absolute;
+  left: 1px;
+  top: 0;
+  width: 14px;
+  height: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: var(--accent);
+  color: var(--bg);
+  font: 600 11px/16px var(--mono);
+  text-indent: 0;
+  cursor: pointer;
+  opacity: 0;
+}
+.dc-l:hover .dc-add,
+.dc-l:focus-visible .dc-add {
+  opacity: 1;
+}
+.dc-box,
+.dc-note {
+  margin: 4px 8px 6px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--raise);
+  font-family: var(--sans, inherit);
+}
+.dc-box {
+  padding: 6px;
+}
+.dc-box textarea {
+  display: block;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  resize: vertical;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font: inherit;
+  font-size: 12px;
+}
+.dc-bb {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 6px;
+}
+.dc-bb button,
+.dc-bar > button,
+.dc-send > button {
+  height: 24px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--bg);
+  color: var(--ink);
+  font-size: 12px;
+  cursor: pointer;
+}
+.dc-bb button.primary,
+.dc-send > button.primary {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: var(--bg);
+}
+.dc-bb button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.dc-note {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 5px 6px 5px 8px;
+  font-size: 12px;
+  color: var(--ink);
+}
+.dc-where {
+  flex: none;
+  color: var(--quiet);
+  font-size: 11px;
+}
+.dc-body {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.dc-x {
+  flex: none;
+  border: 0;
+  background: none;
+  color: var(--quiet);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+}
+.dc-x:hover {
+  color: var(--ink);
+}
+.dc-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin: 0 2px 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--raise);
+  font-size: 12px;
+}
+.dc-sp {
+  flex: 1;
+}
+.dc-send {
+  position: relative;
+}
+.dc-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 20;
+  min-width: 220px;
+  max-width: 320px;
+  padding: 4px;
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  background: var(--bg);
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.18);
+}
+.dc-menu button {
+  display: block;
+  width: 100%;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  font-size: 12px;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.dc-menu button:hover,
+.dc-menu button:focus-visible {
+  background: var(--raise);
+  outline: none;
+}
+.dc-mh {
+  margin: 6px 8px 2px;
+  color: var(--quiet);
+  font-size: 11px;
+}
+.dc-none {
+  padding: 4px 8px 6px;
+  color: var(--quiet);
+  font-size: 12px;
+}
+.dc-said {
+  margin: 0 2px 8px;
+  padding: 6px 8px;
+  border-radius: var(--r);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+  font-size: 12px;
+}
+.dc-said.bad {
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}

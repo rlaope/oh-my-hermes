@@ -34,6 +34,20 @@ body:
     validations:
       required: true
   - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      description: Which part of the project does this concern?
+      options:
+        - OMH plugin / skills
+        - omher desktop app
+        - omher bridge
+        - TUI
+        - site / docs
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
     id: affected_surfaces
     attributes:
       label: Affected surfaces

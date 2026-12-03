@@ -85,4 +85,21 @@ describe("termAsks", () => {
     expect(open).toHaveBeenCalledWith("s7");
     expect(getStore().getState().ui.focusAsk).toMatchObject({ bot: "term:s7" });
   });
+
+  it("a program's own report (rule 79): no options, its line as the text; the screen's dialog wins; it leaves alone", () => {
+    const report = { agent: "shell", kind: "approve" as const, title: "Approve deploy?", options: [], name: "web-app · Terminal", from: "report" as const };
+    expect(setTermAsk("s9", report)).toBe(true);
+    expect(termAsks()[0]).toMatchObject({ session: "s9", from: "report", options: [], title: "Approve deploy?" });
+    expect(termAsks()[0].menu).toBeUndefined();
+    expect(screenAskOf("s9")).toBeNull();
+    // another source's clear leaves it; its own takes it away
+    clearTermAsk("s9", "state");
+    expect(hasTermAsk("s9")).toBe(true);
+    clearTermAsk("s9", "report");
+    expect(hasTermAsk("s9")).toBe(false);
+    // the setting off keeps it out
+    writeTermSettings({ agentAsks: false });
+    expect(setTermAsk("s9", report)).toBe(false);
+    expect(termAsks()).toEqual([]);
+  });
 });
