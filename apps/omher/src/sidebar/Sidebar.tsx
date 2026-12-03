@@ -16,6 +16,7 @@ import { SessionList, SessionsHeader } from "../sessions/SessionsSection";
 import { SessionBackgroundMenu } from "../sessions/SessionBackgroundMenu";
 import { SESSIONS_ENTRY } from "../sessions/entry";
 import { NeedsStrip } from "./Needs";
+import { WorkSummary } from "./WorkSummary";
 import { useBoardOn, useBoardPoll } from "../items/blocked";
 import { useThreadPrs } from "../threads/ThreadPrs";
 import { UpdateButton } from "./UpdateButton";
@@ -123,7 +124,7 @@ export function Sidebar() {
       <div className="side-top">
         <div className="brand">
           <img src={logo} alt="" />
-          <b>omher</b>
+          {s.ui.look.palette === "hermes" ? <b data-testid="brand-hermes">Oh-My-Hermes</b> : <b>omher</b>}
         </div>
         <div className="side-add">
           <OmhNotice />
@@ -150,7 +151,12 @@ export function Sidebar() {
       <GhDashBar />
       <NeedsStrip asks={asks} prs={failing} />
       <section ref={botSec} className={`side-sec${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={needle ? undefined : split.bots}>
-        <div className="side-sh">{t("nav.bots")}</div>
+        {/* the overview (working · quiet) sits on the BOTS header's right: it adds no height, so the sidebar's two
+            regions keep the sizes their rows give them (autoSplit) */}
+        <div className="side-sh side-sh-bots">
+          <span>{t("nav.bots")}</span>
+          <WorkSummary />
+        </div>
         <nav ref={botNav} className="bot-list" aria-label={t("nav.bots")} role="tree">
           {bots.map((b) => {
             const pinned = s.ui.pinned.includes(b.name);

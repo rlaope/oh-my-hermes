@@ -260,6 +260,8 @@ export interface BotIncoming {
  *  `state` "" when how some ended is not known. `id` (live) is the line's id as the chat read back has it. */
 export interface ProcessDone {
   state: "ok" | "failed" | "stopped" | "lost" | "";
+  /** The turn it opened answered only Hermes' silence token: nothing new, it was already reported (a chat read back). */
+  quiet?: boolean;
   exit?: number;
   subagent?: boolean;
   count?: number;
@@ -1220,7 +1222,13 @@ export type BridgeEvent =
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved" })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
   | (EventBase & { event: "steer.leftover"; text?: string; unknown?: boolean })
-  | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string })
+  | (EventBase & {
+      event: "turn.end";
+      outcome: "done" | "interrupted" | "ended" | "error";
+      error?: string;
+      /** A turn a background completion opened ended on Hermes' silence token: it said nothing new. */
+      quiet?: boolean;
+    })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })
   | (EventBase & { event: "bots.update" })

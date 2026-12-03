@@ -37,6 +37,7 @@ import { forgetHistory, pruneHistory, restoredText, trackHistory, watchHistorySe
 import { markRestored } from "./term/engine-restored";
 import { savedPanelKeys } from "../terminal/state";
 import { termTheme } from "./term/themes";
+import { pagePalette } from "../theme/pagePalette";
 import { getShellHost, learnThisHost } from "../terminal/host";
 import { onSessionFg } from "./fg";
 import { fgHasId, fgLine, isFgCli, isUuid, restoreLine } from "./fgResume";
@@ -56,7 +57,8 @@ import { BOX_AGENTS, boxScreen, inputBox } from "./term/inputBox";
 import { cleanPrompt, createKeyHold, HOLD_MAX_MS, leavesDraft, passiveReport, type FreshFront, type KeyHold, type Look } from "./termDeliver";
 import { keyOrPaste, writePty, type TraceMeta, type Writer } from "./inputTrace";
 import { clearTermAsk, markTermAskUnsent, notifyTermAsk, screenAskOf, setTermAsk, termAsks, type TermAskMenu } from "./termAsks";
-import { agentStateOf, needsYou, startAgentStatePoll, STATE_AGENTS } from "./agentState";
+import { agentPollRuns, agentStateOf, needsYou, reportOf, setReport, startAgentStatePoll, STATE_AGENTS, type AgentState } from "./agentState";
+import { endsAtEnter, endsAtPrompt, parseProgramStatus, reportState } from "./term/programStatus";
 import { noteEdits, overlapOn } from "./editOverlap";
 import { blobType, bytesOf, inlinePicture, parseSentFiles, pathsTyped, putSentFiles, SENT_FILES_KEY, shellQuote, wireText, type SavedFile, type SentFilesBook } from "./attach";
 import type { AccountCli, AccountGroup, ApprovalChoice, BridgeEvent, ClarifyAnswers, Msg } from "../lib/protocol";
@@ -414,6 +416,35 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
   };
   /** `web-app · Claude Code`, as its notifications and its Needs-you row name it. */
   const nameOf = (r: SessionRec) => `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(r.agent, state.agents)}`;
+  /** Row `id`'s program reported its own state (OSC 7501, rule 79; null: idle, clear, or a report that ended). A row
+   *  with Claude Code or Codex in front keeps it for the poll, which lets it fill in only while the CLI's own sources
+   *  are silent (agentState.ts) and puts its wait in Needs you itself. Any other row shows it now, and a wait joins
+   *  Needs you as a terminal ask with no options (omher cannot know the choices; its card opens the row), the
+   *  report's line as its text, under Settings › Terminal "Agent asks in Needs you". Nothing goes to the program. */
+  const applyReport = (id: string, st: AgentState | null) => {
+    const r = rec(id);
+    if (!r) return;
+    const agent = termMarkAgent(r);
+    // the poll looks only at rows on this computer (watchAgentStates): a row on another one shows its report itself
+    const deferred = !!agent && STATE_AGENTS.includes(agent) && !isRemote(r) && agentPollRuns();
+    setReport(id, st, deferred);
+    // the poll puts its wait in Needs you itself (as one of the CLI's waits); one this row's report put there before
+    // the CLI came to its front leaves
+    if (deferred) return clearTermAsk(id, "report");
+    if (!needsYou(st)) return clearTermAsk(id, "report");
+    const who = agent ?? r.agent;
+    const kind = st!.wait === "permission" ? "approve" : "question";
+    const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(who, state.agents)}`;
+    if (setTermAsk(id, { from: "report", agent: who, kind, title: st!.reason ?? tr(kind === "approve" ? "astate.askApprove" : "astate.askQuestion"), options: [], name })) {
+      const a = termAsks().find((x) => x.session === id);
+      if (a) notifyTermAsk(a);
+    }
+  };
+  /** A report that `ends` says ends here (the person's Enter, a new prompt, the program in front gone) leaves. */
+  const endReport = (id: string, ends: (s: AgentState) => boolean) => {
+    const st = reportOf(id);
+    if (st && ends(st)) applyReport(id, null);
+  };
   /** Session `id` did something the person did not see: its row carries it until they open the session. True when
    *  this is news (they are not watching, and the row does not say it already). */
   const flag = (id: string, what: Unseen): boolean => {
@@ -1400,6 +1431,9 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     // once that line was typed (not a CLI the rc started first); any CLI in front ends what was kept for that line
     const back = r.fgBack?.typed && agent === r.fgBack.cli ? r.fgBack.session : undefined;
     patchRec(id, { fgAgent: agent, fgSession: back, ...(agent && r.fgBack ? { fgBack: undefined } : {}) });
+    // another program in front: the work or wait the one before reported went with it (rule 79; a finish or a
+    // failure stays)
+    endReport(id, endsAtPrompt);
     // the agent that asked left the foreground: its dialog went with it
     if (!agent || !ASK_AGENTS.includes(agent)) clearTermAsk(id);
     clearTimeout(fgIdTimer.get(id));
@@ -1914,6 +1948,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         stopPrompt?.();
         t.restore = undefined;
         termActs.patch(id, { progress: undefined, busySince: undefined, fgOther: undefined, fgUnsure: undefined });
+        // its program's own report goes with it (rule 79): the ended row shows its exit
+        setReport(id, null, false);
         if (lineTimer !== null) clearTimeout(lineTimer);
         lineTimer = null;
         if (askTimer !== null) clearTimeout(askTimer);
@@ -2156,6 +2192,7 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
     fgOff.get(id)?.();
     fgOff.delete(id);
     clearTermAsk(id);
+    setReport(id, null, false);
     if (t.hostId !== null && !t.closed) void t.io.close(t.hostId).catch(() => undefined);
     t.closed = true;
     t.size.cancel();
@@ -2267,7 +2304,12 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           }
           void writePty(tt.io, tt.hostId, d, traceOf(id, () => (passiveReport(d) ? "report" : keyOrPaste()))).catch(() => undefined);
           // Enter: the turn counts as open for a moment before the CLI says so (agentState.ts ENTER_OPEN_MS)
-          if (d === "\r") termActs.patch(id, { enterAt: Date.now() }, true);
+          if (d === "\r") {
+            termActs.patch(id, { enterAt: Date.now() }, true);
+            // and a wait, finish or failure its program reported is behind the person (rule 79): never over the turn
+            // this Enter starts
+            endReport(id, endsAtEnter);
+          }
         });
         // the title the program sets (OSC 0/2): the TERMINALS card's second line until it prints a line
         term.onTitleChange((title) => {
@@ -2306,6 +2348,14 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
           if (d.startsWith("notify;")) ring();
           return false;
         });
+        // The program's own status report (OSC 7501, term/programStatus.ts, rule 79): working, waiting for the person,
+        // done or failed, read from the output omher draws anyway. Kept in memory as the row's state only; never
+        // answered (not even its `?` query) and nothing is written back.
+        term.parser.registerOscHandler(7501, (d) => {
+          const p = parseProgramStatus(d);
+          if (p && rec(id) && !terms.get(id)?.closed) applyReport(id, "clear" in p ? null : reportState(p));
+          return true;
+        });
       };
       wire(first.term);
       // the folder its shell reports (OSC 7): the row's folder line. Progress (OSC 9;4): working while reported; done
@@ -2317,6 +2367,8 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
         const r = rec(id);
         if (r && !isRemote(r)) termActs.patch(id, { cwd: path });
       });
+      // a new prompt (OSC 133 `A`) ends a reported work or wait (rule 79); a finish or a failure stays
+      onPrompt(el, () => endReport(id, endsAtPrompt));
       onProgress(el, (st) => {
         if (!rec(id) || tt.closed) return;
         if (st === "busy") {
@@ -3375,13 +3427,15 @@ export function createSessions(host: SessionHost, store: () => Store = getStore,
       }
     }
   };
-  // Every session view calls this when it mounts and when the app theme changes: only a mode the terminals have not
-  // been given yet relooks them all (each mount used to re-apply the look and refit every open terminal)
-  let looked: "dark" | "light" | null = null;
+  // Every session view calls this when it mounts and when the app theme or the colour set changes: only a look the
+  // terminals have not been given yet relooks them all (each mount used to re-apply the look and refit every open
+  // terminal). The colour set is part of it: omher's own terminal theme follows the set (themes.ts termThemeAsDrawn).
+  let looked: string | null = null;
   const setLook = (mode: "dark" | "light") => {
     look = mode;
-    if (mode === looked) return;
-    looked = mode;
+    const key = `${mode}:${pagePalette()}`;
+    if (key === looked) return;
+    looked = key;
     relook();
   };
   onTermSettings(relook);
@@ -3611,7 +3665,9 @@ function watchAgentStates(s: SessionsStore): void {
       if (!r || !agent) return;
       const name = `${r.cwd.split(/[\\/]/).filter(Boolean).pop() ?? r.cwd} · ${agentLabel(agent, s.getState().agents)}`;
       const kind = st!.wait === "permission" ? "approve" : "question";
-      if (setTermAsk(id, { from: "state", agent, kind, title: tr(kind === "approve" ? "astate.askApprove" : "astate.askQuestion"), options: [], name })) {
+      // a wait its program reported itself (rule 79) says it in the report's own line, when it gave one
+      const title = (st!.by === "report" && st!.reason) || tr(kind === "approve" ? "astate.askApprove" : "astate.askQuestion");
+      if (setTermAsk(id, { from: "state", agent, kind, title, options: [], name })) {
         const a = termAsks().find((x) => x.session === id);
         if (a) notifyTermAsk(a);
       }

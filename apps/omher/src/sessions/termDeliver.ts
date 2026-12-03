@@ -37,6 +37,11 @@
 // "Send now" skips the waits for the turn, the previous delivery and the quiet after typing, never a dialog on screen,
 // a changed program, bracketed paste off with several lines, a draft or an open composition. Pure apart from the
 // clock and timers, which the caller injects with the terminal's I/O.
+//
+// Without Enter (`allow(…, { enter: false })`, the Diff tab's review comments, BOUNDARY.md rule 81): the same ready
+// check and fresh look, the same one paste, and then no step 3 at all: the person's keys held during the paste are
+// given back (their safe part, `release("text")`) and the outcome is "placed". Nothing in this mode ever presses
+// Enter; the person reads the text in the agent's input box and submits it there.
 
 export const LOOK_MS = 250;
 export const TYPING_QUIET_MS = 3_000;
@@ -253,6 +258,9 @@ export type DeliverState =
   | { phase: "waiting"; hold: Hold }
   | { phase: "typing" }
   | { phase: "done"; outcome: "typed" }
+  /** without Enter: pasted into the input box and left there, the end of that delivery (`dropped`: keys typed during
+   *  the paste were not sent). Its own phase: a bot's request never ends this way. */
+  | { phase: "placed"; dropped?: true }
   /** `dropped`: keys the person typed during it were not sent */
   | { phase: "done"; outcome: "pasted"; why: Withheld; dropped?: true }
   | { phase: "done"; outcome: "refused"; why: Refusal };
@@ -263,6 +271,8 @@ interface Job {
   prompt: string;
   bound: Front;
   force: boolean;
+  /** false: paste only, never Enter (the Diff tab's comments) */
+  enter: boolean;
   state: DeliverState;
   /** its fresh look at the front is out: the ticks leave it alone */
   asking?: boolean;
@@ -281,8 +291,9 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     j.state = s;
     // a job that is already gone (dropped meanwhile) takes no other one with it
     const at = jobs.indexOf(j);
-    if (s.phase === "done" && at >= 0) jobs.splice(at, 1);
-    if (!same || s.phase === "done") onState(j.key, s);
+    const end = s.phase === "done" || s.phase === "placed";
+    if (end && at >= 0) jobs.splice(at, 1);
+    if (!same || end) onState(j.key, s);
   };
 
   /** Not submitted: the held keys are dropped, or (`text`: the echo alone never showed, at the same prompt) their safe
@@ -367,7 +378,16 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
     set(j, { phase: "typing" });
     const rev = await io.paste(j.session, j.prompt).catch(() => null);
     if (rev === null) return withhold(j, "write_failed");
+    if (!j.enter) return place(j);
     void commit(j, rev, io.now(), before);
+  };
+
+  /** Without Enter: the paste stays in the input box; the person's keys held during it go back (their safe part). */
+  const place = async (j: Job) => {
+    const dropped = await io.release(j.session, "text").catch(() => true);
+    active.delete(j.session);
+    set(j, { phase: "placed", ...(dropped ? { dropped: true as const } : {}) });
+    schedule();
   };
 
   const tick = () => {
@@ -413,10 +433,11 @@ export function createDeliverer(io: DeliverIo, onState: (key: string, s: Deliver
   };
 
   return {
-    /** The person allowed request `key`: deliver `prompt` to session `session`, to the program `bound` names. */
-    allow(key: string, session: string, prompt: string, bound: Front) {
+    /** The person allowed request `key`: deliver `prompt` to session `session`, to the program `bound` names.
+     *  `enter: false`: paste it and stop, never pressing Enter (outcome "placed"). */
+    allow(key: string, session: string, prompt: string, bound: Front, o: { enter?: boolean } = {}) {
       if (jobs.some((j) => j.key === key)) return;
-      const j: Job = { key, session, prompt, bound, force: false, state: { phase: "waiting", hold: "queued" } };
+      const j: Job = { key, session, prompt, bound, force: false, enter: o.enter !== false, state: { phase: "waiting", hold: "queued" } };
       jobs.push(j);
       if (timer !== null) io.cancel(timer);
       timer = null;
