@@ -32,3 +32,5 @@ createRoot(document.getElementById("root")!).render(
     <App />
   </BridgeGate>,
 );
+// bench/many/window.mjs only: a dev build started with VITE_OMHER_BENCH drives the many-terminals bench in the page
+if (import.meta.env.DEV && import.meta.env.VITE_OMHER_BENCH) void import("./bench/windowBench").then((b) => b.startBench(String(import.meta.env.VITE_OMHER_BENCH)));

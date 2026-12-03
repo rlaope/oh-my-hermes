@@ -79,6 +79,17 @@ jobs:
             e2e/ux021.spec.ts e2e/term-blocks.spec.ts e2e/term-exit.spec.ts e2e/runs.spec.ts
             e2e/session-folder-create.spec.ts e2e/settings-pages-fit.spec.ts
         run: bash scripts/e2e-shards.sh 2
+      # The many-terminals ratchet (bench/many/ratchet.mjs): hidden terminals print without re-rendering the sessions
+      # list or redrawing their rows, and hidden quiet ones are parked under a memory ceiling. Small size, part 1 only.
+      - name: Many-terminals bench ratchet (hidden output, parking)
+        if: matrix.part == 1
+        timeout-minutes: 3
+        working-directory: apps/omher
+        run: |
+          node --test bench/many/ratchet.test.mjs
+          node bench/many/bench.mjs --n 8 --mb 1 --secs 4 --runs 1 --label ci --port 5395 --mock 5396
+          node bench/many/bench.mjs --n 8 --mb 1 --secs 4 --runs 1 --label ci --park --port 5395 --mock 5396
+          node bench/many/ratchet.mjs bench/many/raw/ci-chromium.json bench/many/raw/ci-park-chromium.json
 
   app:
     strategy:

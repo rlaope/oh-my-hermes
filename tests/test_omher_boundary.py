@@ -1402,6 +1402,15 @@ RULES = (
     "an event from before the current run of the row's program started (a Restart or a restore starts a new run)",
     "With the switch off, a Claude Code started after that gets no `hooks` key at all",
     "Codex gets nothing of this:",
+    # rule 81: the Diff tab's line comments, sent as one text to the bot's composer draft or a terminal agent's input
+    "81. The Diff tab (rule 10's `panel.diff` of one worktree) lets the person comment on a line of the diff",
+    "Comments are kept only in the page's memory, per bot and worktree, and go when they are sent, cleared, or the"
+    " worktree's diff changes; nothing is written to the repository or to disk for them.",
+    "every name and line goes through the Hand to message's `printable()`, and the whole text stays under 8,192"
+    " characters by construction",
+    "where it becomes the composer's draft (`draftTo`) and is never sent: the person reads it and presses Enter;",
+    "as one paste and never an Enter (`enter: false`); a terminal that is not ready gets nothing, the page says why,"
+    " and the comments stay.",
 )
 TAURI_CONF = ROOT / "apps" / "omher" / "src-tauri" / "tauri.conf.json"
 CAPABILITIES = ROOT / "apps" / "omher" / "src-tauri" / "capabilities" / "default.json"
@@ -1660,7 +1669,15 @@ class DocPins(unittest.TestCase):
         # nothing on the board changed; never forwarded to a peer).
         # 78: rule 78 (Where to reply's one-route change through `bots.routes_set`: Hermes' own `config get` compared with
         # the page's read, one entry changed, `config set`, read back; Saved is not Active; Restart only on a press).
-        self.assertTrue(6 <= len(rules) <= 78, len(rules))
+        # 79: rule 79 (a program's own OSC 7501 report on its TERMINALS row: read from the drawn output, nothing written
+        # back or injected; state, wait kind and one 200-character line kept in memory only; Claude Code and Codex rows
+        # keep rule 58's sources, the report fills only their silence; a blocked report is a Needs-you ask with no
+        # answer buttons).
+        # 80: rule 80 (the read-only `omher` command line: ls, status, open, --skill, help; reads omher's own owner-only
+        # files, writes nothing, opens only `omher://terminal/<id>` with no shell, starts no app process).
+        # 81: rule 81 (the Diff tab's line comments: page memory only, a printable() bundle under 8,192, the bot's composer
+        # draft never sent, a terminal agent's input as one paste through rule 34's delivery and never an Enter).
+        self.assertTrue(6 <= len(rules) <= 81, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -1884,8 +1901,10 @@ class TheOneInstaller(unittest.TestCase):
         # TERMINALS row on another computer (rule 68; the row's own `ssh` starts through the PTY); keep.rs starts the
         # keeper, omher's own binary as `omher --terminal-keeper` with only `HOME`, for Restart to update (rule 69);
         # conv_move.rs runs the check's and the copy's fixed `ssh` when a conversation moves to another computer (rule 70).
+        # cli.rs asks the OS to open one checked `omher://terminal/<id>` for `omher open` (`open` / `xdg-open` /
+        # `cmd /c start "" <url>`, each argument separate, no shell string; rule 80).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2911,7 +2930,7 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
         # conversation's check and copy `ssh` (rule 70).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -3295,7 +3314,7 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
             if path.name != "sessions.rs":
                 self.assertNotIn("spawn_command", text, path.name)
@@ -4128,7 +4147,9 @@ class SessionFilesStayInOmhersFolder(unittest.TestCase):
         ])
         # the delivery starts only from an answer on the request's own card
         share = (UI_SRC / "sessions" / "termShare.ts").read_text(encoding="utf-8")
-        self.assertEqual(share.count("deliver.allow("), 2)
+        # (and rule 81's one paste without Enter: the person's own Diff tab comments, never a bot's prompt)
+        self.assertEqual(share.count("deliver.allow("), 3)
+        self.assertEqual(share.split("const place = (id: string, text: string)", 1)[1].split("\n  };\n", 1)[0].count("deliver.allow(key, id, prompt, bound, { enter: false });"), 1)
         answer = share.split("const answer = async (", 1)[1].split("\n  };\n", 1)[0]
         self.assertEqual(answer.count("deliver.allow("), 2)
         # files go to chat agents only: an oh-my-hermes session's composer has no onSendFiles
@@ -6654,6 +6675,68 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
             self.assertNotIn(bad, view, bad)
 
 
+class ProgramStatusReport(unittest.TestCase):
+    """Rule 79: a TERMINALS row reads its program's own OSC 7501 report from the output it draws; nothing is written back
+    to the program or injected into it, only the state, a wait's kind and one capped line are kept, in memory, and a
+    Claude Code or Codex row's own sources (rule 58) keep deciding."""
+
+    RULE_79 = (
+        "79. A program in a TERMINALS row may report its own state with the OSC 7501 escape (the Program Status Protocol,"
+        " revision 0.4), and omher reads it from the output it already draws,",
+        "writes nothing back to the program, not even the answer to the protocol's `?` query, and sends nothing off the"
+        " computer.",
+        "Only a report about the program's own record counts (one with an `id` changes nothing);",
+        "and one line of its `msg` (else its `title`) of at most 200 characters with invisible formatting characters removed;",
+        "Nothing of it is saved.",
+        "For a row whose program in front is Claude Code or Codex, rule 58's sources keep deciding and a report shows only"
+        " while every one of them is silent.",
+        "with no answer buttons (omher cannot know the choices),",
+        "Rule 34's status file then gives the row's state and a wait's kind, never the report's text.",
+    )
+    PARSER = UI_SRC / "sessions" / "term" / "programStatus.ts"
+    SESSIONS = UI_SRC / "sessions" / "sessions.ts"
+    STATE = UI_SRC / "sessions" / "agentState.ts"
+
+    def test_the_doc_states_rule_79(self) -> None:
+        text = _flat(DOC.read_text(encoding="utf-8"))
+        for sentence in self.RULE_79:
+            self.assertIn(_flat(sentence), text)
+
+    def test_the_caps_in_the_rule_are_the_codes(self) -> None:
+        src = self.PARSER.read_text(encoding="utf-8")
+        self.assertIn("export const TEXT_MAX = 200;", src)
+        self.assertIn("export const APP_MAX = 32;", src)
+        self.assertIn('if (state === undefined || pairs.has("id")) return null;', src)
+        # the parser is wrapped so it never throws
+        self.assertIn("try {\n    return parse(data);\n  } catch {\n    return null;", src)
+
+    def test_nothing_is_written_back_and_one_handler_reads_it(self) -> None:
+        # the parser module only reads: no pty write, no host call, no storage
+        parser = self.PARSER.read_text(encoding="utf-8")
+        for banned in ("writePty", "localStorage", "invoke(", "getHost", "fetch(", ".write(", "onData"):
+            self.assertNotIn(banned, parser, banned)
+        sessions = self.SESSIONS.read_text(encoding="utf-8")
+        start = sessions.index("term.parser.registerOscHandler(7501,")
+        handler = sessions[start:sessions.index("});", start)]
+        self.assertIn("parseProgramStatus(d)", handler)
+        self.assertIn("applyReport(id,", handler)
+        for banned in ("writePty", "io.write", "paste", "sendKeys"):
+            self.assertNotIn(banned, handler, banned)
+        # only sessions.ts registers the escape (the bottom-panel and split terms show no row state)
+        users = [q.relative_to(UI_SRC).as_posix() for q in UI_SRC.rglob("*.ts*") if ".test." not in q.name
+                 and "registerOscHandler(7501" in q.read_text(encoding="utf-8")]
+        self.assertEqual(users, ["sessions/sessions.ts"])
+
+    def test_claude_and_codex_keep_their_own_sources(self) -> None:
+        src = self.STATE.read_text(encoding="utf-8")
+        self.assertIn("return fromCli(i) ?? i.report ?? null;", src)
+        sessions = self.SESSIONS.read_text(encoding="utf-8")
+        self.assertIn("const deferred = !!agent && STATE_AGENTS.includes(agent) && !isRemote(r) && agentPollRuns();", sessions)
+        # a report's ask carries no options and so no menu the card could answer
+        self.assertIn('setTermAsk(id, { from: "report", agent: who, kind, title:', sessions)
+        self.assertIn("options: [], name })", sessions[sessions.index('from: "report", agent: who'):][:260])
+
+
 class KanbanBoardThroughOmh(unittest.TestCase):
     """Rule 77: `bots.kanban_board` runs OMH's own read-only `omh --hermes-home <root> hermes kanban` through rule 43's
     runner, one more fixed `OMH_READS` entry, takes nothing from the page, keeps only checked, clipped fields, and is
@@ -8634,3 +8717,79 @@ class ConversationMovesToAnotherComputer(unittest.TestCase):
         self.assertEqual(callers, ["sessions/MoveConv.tsx"])
         opens = [p.relative_to(ui).as_posix() for p in ui.rglob("*.ts*") if ".test." not in p.name and "askMoveConv(" in p.read_text(encoding="utf-8")]
         self.assertEqual(sorted(opens), ["sessions/MoveConv.tsx", "sessions/SessionsSection.tsx"])
+
+
+class ReadOnlyCommandLine(unittest.TestCase):
+    """Rule 80: the `omher` command line takes only its own words, reads omher's own owner-only files, writes nothing,
+    opens only a checked `omher://terminal/<id>` with no shell and starts no app process."""
+
+    def setUp(self) -> None:
+        text = (SHELL / "cli.rs").read_text(encoding="utf-8")
+        self.prod = text.split("#[cfg(test)]\nmod tests", 1)[0]
+        self.code = "\n".join(l for l in self.prod.splitlines() if not l.lstrip().startswith("//"))
+
+    def test_the_rule_names_the_command_line(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        rule = doc.split("The omher binary has a read-only command line for agents and scripts (`cli.rs`, `cli_main`)", 1)[1].split("\n", 1)[0]
+        for part in ("`ls`, `status`, `open`, `help`, `--help` or `--skill`", "never its last printed line, `last_request`", "never a shell string",
+                     "writes nothing, uses no network, starts no app process, bridge, daemon or socket"):
+            self.assertIn(part, rule, part)
+
+    def test_only_its_own_words_and_only_before_the_app(self) -> None:
+        self.assertIn('pub const COMMANDS: [&str; 6] = ["ls", "status", "open", "help", "--help", "--skill"];', self.code)
+        main = (SHELL / "main.rs").read_text(encoding="utf-8")
+        self.assertLess(main.index("omher_lib::claude_hook_relay(&args)"), main.index("omher_lib::cli_main(&args)"))
+        self.assertLess(main.index("omher_lib::cli_main(&args)"), main.index("omher_lib::run()"))
+
+    def test_reads_only_its_own_files_and_writes_none(self) -> None:
+        for banned in ("fs::write", "create_dir", "remove_file", "remove_dir", "rename(", "OpenOptions", "TcpStream", "UdpSocket", "reqwest", "set_permissions", "tauri::"):
+            self.assertNotIn(banned, self.code, banned)
+        self.assertIn("crate::peers::read_peers(home)", self.code)
+        self.assertIn("crate::custom_agents::load(home,", self.code)
+        self.assertIn("term_share::root(home)", self.code)
+        # rule 34's fields only: no last line or request leaves a status file
+        self.assertIn('json!({"id": r.id, "state": r.state, "cli": r.cli, "title": r.title, "folder": r.folder, "wait_kind": r.wait_kind, "written_at": r.written_at, "stale": r.stale})', self.code)
+        self.assertNotIn("last_line", self.code)
+        self.assertNotIn("last_request", self.code)
+
+    def test_open_is_one_checked_url_and_no_shell(self) -> None:
+        self.assertEqual(self.code.count("Command::new("), 1)
+        self.assertIn("let mut cmd = std::process::Command::new(program);\n    cmd.args(pre).arg(url).stdin(std::process::Stdio::null());", self.code)
+        self.assertIn("crate::appimage::host_env(&mut cmd);", self.code)
+        self.assertIn('("cmd", &["/c", "start", ""])', self.code)
+        self.assertIn('opener(&format!("omher://terminal/{id}"))', self.code)
+        self.assertIn("crate::term_link::link_id(link)", self.code)
+        for banned in ('"sh"', '"-c"', '"bash"', "powershell"):
+            self.assertNotIn(banned, self.code, banned)
+
+
+class DiffCommentsNeverSubmit(unittest.TestCase):
+    """Rule 81: the Diff tab's comments go to the bot's composer as a draft (never chat.send) or into a terminal agent's
+    input as one paste through termDeliver's own checks, never an Enter; nothing is written to disk."""
+
+    SRC = ROOT / "apps" / "omher" / "src"
+
+    def _read(self, p: str) -> str:
+        return (self.SRC / p).read_text(encoding="utf-8").replace("\r\n", "\n")
+
+    def test_the_bot_gets_a_draft_and_the_terminal_a_paste_without_enter(self) -> None:
+        tab = self._read("elsewhere/PanelTabs.tsx")
+        self.assertIn("await act().draftTo(bot.name, diffBundle(ref, comments));", tab)
+        self.assertIn("const st = await getTermShare().place(x.id, diffBundle(ref, comments));", tab)
+        for word in ("sendTo(", "startTaskThread(", "threadSend(", ".send(", "typeAllowed("):
+            self.assertNotIn(word, tab, word)
+        share = self._read("sessions/termShare.ts")
+        self.assertIn("deliver.allow(key, id, prompt, bound, { enter: false });", share)
+        deliver = self._read("sessions/termDeliver.ts")
+        self.assertIn("if (!j.enter) return place(j);", deliver)
+        place = deliver.split("const place = async (j: Job) => {", 1)[1].split("\n  };", 1)[0]
+        self.assertIn('io.release(j.session, "text")', place)
+        self.assertNotIn("enter", place.replace("place", ""))
+
+    def test_the_bundle_is_printable_and_capped_and_kept_in_memory_only(self) -> None:
+        src = self._read("elsewhere/diffComments.ts")
+        self.assertIn('import { codeSpan, MESSAGE_CHARS, NAME_CHARS, printable } from "../handover/message";', src)
+        self.assertIn("if (size(full) <= MESSAGE_CHARS) return full;", src)
+        self.assertIn("export const LINE_TEXT_CHARS = 160;", src)
+        for word in ("localStorage", "sessionStorage", "invoke(", "bridge.request", "writeFile"):
+            self.assertNotIn(word, src, word)
