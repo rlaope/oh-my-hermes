@@ -52,6 +52,8 @@
   /* 4.5:1 or more on --side and --bg: it carries 11px text (row times, date dividers) */
   --quiet: #8a828d;
   --ok: #7fd6a4;
+  /* --ok as small text (the sidebar's and NowLine's "✓ 4m 12s"): 4.5:1 or more on --side and --bg */
+  --ok-text: var(--ok);
   --danger: #f08a8a;
   --accent: #f07cc4;
   --link: #b9b0ff;
@@ -151,6 +153,7 @@
   --muted: #605864;
   --quiet: #756d7a;
   --ok: #1f8a52;
+  --ok-text: #17743f;
   --danger: #c0392b;
   --accent: #c4367f;
   --link: #5b4fd1;
@@ -186,7 +189,8 @@
 
 /* ---- colour sets ------------------------------------------------------------------------------
    Each sets the accent gradient, the link colour and your bubble's tint, for dark and light.
-   "omh" is the default above (the logo's own colours). Selection states stay gray in every set. */
+   "omh" is the default above (the logo's own colours). Selection states stay gray in every set.
+   "hermes" is the one set that goes further (surfaces, text, corners): it has its own section below. */
 
 /* "omh" restated so a swatch inside another set still shows the logo colours */
 [data-palette="omh"] {
@@ -254,6 +258,103 @@
 [data-theme="light"][data-palette="rose"] {
   --link: #b8285f;
   --bub-me: #f8dce6;
+}
+
+/* ---- "hermes": Hermes Agent's desktop app ---------------------------------------------------------
+   The one set that changes more than the accent: the surfaces go navy, the text and lines take its ink
+   ladder and the corners tighten. Values are the Hermes desktop redesign's own (NousResearch/hermes-agent,
+   MIT: apps/desktop/src/app/redesign/tokens/{raw,color,shape}.css and themes/portal.ts), where every dark
+   surface is its brand blue #0000f2 under black and a little white. Its veils are flattened here to the
+   colour each one lands on, because omher's surfaces are opaque. Its artwork is not carried over.
+   The 16 terminal colours stay omher's: they keep 4.5:1 on these surfaces (theme/tokens.test.ts).
+
+   The first block is the accent alone, so the swatch in Settings (a <span data-palette>) takes it too. */
+[data-palette="hermes"] {
+  /* the brand blue; the gradient's end is lifted so a 6px live dot still reads on navy, and white ink
+     keeps 4.5:1 on every stop */
+  --a1: #0000f2;
+  --a2: #1a1aff;
+  --a3: #4d4dff;
+  /* thin marks (a spinner, a link) take the blue lightened to AA on navy, as Hermes does */
+  --spin: #8585ff;
+  --link: #8585ff;
+  --bub-me: #10104a;
+}
+/* corners, in both themes: Hermes' control 3, card 4, panel 9 */
+:root[data-palette="hermes"] {
+  --r: 4px;
+  --r-sm: 3px;
+  --r-bubble: 9px;
+}
+/* dark. `:not([data-theme="light"])` keeps these out of light, where only the block after this one speaks */
+:root[data-palette="hermes"]:not([data-theme="light"]) {
+  --page: #0a0a1a; /* the window canvas */
+  --bg: #0e0e23; /* the stage */
+  --side: #06061f; /* the sidebar's veil on the canvas */
+  --raise: #171635; /* the composer card */
+  --raise2: #222240;
+  --line: #252538; /* ink 10% on the stage */
+  --line-soft: #171727;
+  --line-strong: #3c3c4c; /* ink 20% */
+  --hover: rgba(242, 242, 242, 0.05);
+  --active-row: #1e1e34; /* ink 10% on the sidebar */
+  --search-bg: #131325;
+  --pop: #0d0d1e; /* the floating fill: solid, told from the stage by its ring and shadow */
+  --seg-on: #2b2b3d;
+  --knob: #f2f2f2;
+  --toggle-off: #2b2b3d;
+  --toggle-off-line: #383840;
+
+  /* the ink ladder: 100, 90, 70 and the 60% floor that still carries 11px text */
+  --ink: #f2f2f2;
+  --body: #dcdce0;
+  --muted: #aeaeb4;
+  --quiet: #97979f;
+  --ok: #3fd68a;
+  --danger: #ff7373;
+  --accent: #8585ff;
+
+  --bub-bot: #151530;
+  --user: #1c1c36;
+
+  --shadow: 0 40px 120px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(242, 242, 242, 0.08);
+  --pop-shadow: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(242, 242, 242, 0.1);
+  --scrollbar: #2e2e40;
+}
+/* light: Hermes' neutral grays (#f2f2f2 and its steps) with the brand blue as the ink of links and marks.
+   The layers keep omher's order (the chat is the lightest surface), which every light rule here is drawn for. */
+:root[data-theme="light"][data-palette="hermes"] {
+  --page: #e8e8e8;
+  --bg: #ffffff;
+  --side: #f2f2f2;
+  --raise: #eeeeee;
+  --raise2: #e5e5e5;
+  --line: #d8d8d8;
+  --line-soft: #e8e8e8;
+  --line-strong: #c5c5c5;
+  --active-row: #e5e5e5;
+  --search-bg: #e5e5e5;
+  --grp-bg: #fafafa;
+  --toggle-off: #d0d0d0;
+  --toggle-off-line: #c5c5c5;
+
+  --ink: #171719;
+  --body: #303037;
+  --muted: #62626b;
+  --quiet: #6a6a74;
+  --ok: #0f6d4a;
+  --danger: #b3293d;
+  --accent: #0000f2;
+  --link: #0000f2;
+  --spin: #0000f2; /* the accent block's lightened blue is 3:1 on white: a spinner that thin needs more */
+
+  --bub-bot: #f2f2f2;
+  --bub-me: #e0e0fd; /* the blue at 12% on white */
+  --user: #eeeeee;
+
+  --shadow: 0 30px 80px rgba(18, 20, 38, 0.16), 0 0 0 1px rgba(0, 0, 0, 0.08);
+  --pop-shadow: 0 1px 2px rgba(0, 0, 0, 0.04), 0 8px 24px rgba(0, 0, 0, 0.1), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --scrollbar: #d0d0d0;
 }
 
 [data-text="medium"] {

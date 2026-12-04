@@ -1,4 +1,4 @@
-// Activity line: one row per turn that slides through steps, a skill chip, elapsed time, then collapses
+// Activity line: one row per turn that slides through steps, a quiet skill chip, elapsed time, then collapses
 // to "Worked for … · N steps" with step details on click. Tool calls never get their own timeline rows.
 import { expect, test, type Page } from "@playwright/test";
 import { mkdirSync } from "node:fs";
@@ -69,12 +69,14 @@ test("live line slides through steps with a skill chip, then collapses with deta
   await expect(live.getByTestId("activity-elapsed")).toHaveText(/^\d+s$/);
   const chip = live.getByTestId("activity-skill");
   await expect(chip).toHaveText("/plan");
-  // brand gradient on the chip, mono 11px
+  // a quiet outlined chip, mono 11px: no brand gradient (the colour and motion are the spinner's and the running step's)
   const chipStyle = await chip.evaluate((el) => {
     const cs = getComputedStyle(el);
-    return { bg: cs.backgroundImage, size: cs.fontSize, font: cs.fontFamily };
+    return { bg: cs.backgroundImage, border: cs.borderTopStyle, width: cs.borderTopWidth, size: cs.fontSize, font: cs.fontFamily };
   });
-  expect(chipStyle.bg).toContain("linear-gradient");
+  expect(chipStyle.bg).toBe("none");
+  expect(chipStyle.border).toBe("solid");
+  expect(chipStyle.width).toBe("1px");
   expect(chipStyle.size).toBe("11px");
   expect(chipStyle.font).toMatch(/mono|Menlo/i);
   await page.screenshot({ path: `${SHOTS}/activity-live.png` });
@@ -84,14 +86,15 @@ test("live line slides through steps with a skill chip, then collapses with deta
   await expect(act).toHaveAttribute("data-state", "done", { timeout: 10_000 });
   await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 4 steps$/);
   await expect(act.getByTestId("activity-details")).toHaveCount(0);
-  await expect(act.getByTestId("activity-skill")).toHaveCount(0);
+  // the skill the turn used stays on the finished line, as the same quiet chip
+  await expect(act.getByTestId("activity-skill")).toHaveText("/plan");
   await expect(act.getByTestId("activity-elapsed")).toHaveCount(0);
   await expect(tl.getByTestId("bubble-bot").last()).toContainText("keep-alive");
 
   const texts: string[] = await page.evaluate(() => (window as any).__actTexts);
   expect(texts.length, JSON.stringify(texts)).toBeGreaterThanOrEqual(4); // first text + at least 3 changes
   expect(texts).toEqual(
-    expect.arrayContaining(["Running git log --oneline -5", "Reading src/gateway/router.py", "Searching 502 upstream"]),
+    expect.arrayContaining(["Running a command", "Reading src/gateway/router.py", "Searching 502 upstream"]),
   );
 
   // click → one row per step
@@ -154,7 +157,9 @@ test("a failed step shows red in the details; elapsed ticks each second", async 
   await expect(el).toHaveText("2s", { timeout: 3000 });
   await mock("mock.emit", { events: [ev("turn.end", { outcome: "done" })] });
   await expect(act).toHaveAttribute("data-state", "done");
-  await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 2 steps$/);
+  // a turn with a failed step says so: the amber "!", not the green check
+  await expect(act.getByTestId("activity-text")).toHaveText(/^Worked for \d+s · 1 of 2 steps failed$/);
+  await expect(act.getByTestId("activity-icon")).toHaveText("!");
   await act.getByTestId("activity-toggle").click();
   const failed = act.locator("[data-testid=activity-step][data-ok=false]");
   await expect(failed).toHaveCount(1);

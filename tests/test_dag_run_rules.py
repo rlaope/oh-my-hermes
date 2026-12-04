@@ -1879,6 +1879,7 @@ class VerifyAttributionAndRepairLeftoversTests(unittest.TestCase):
             PROMPT, "",
             f"Handoff: before you stop, write your report to {handoff_path}: what you did, the files you changed, "
             "what VERIFY showed, and anything still open. The parent reads that file and your final message.",
+            dag_run.LONG_WAIT_LINE,
             f"Read first: {read_path}. A missing file means that part did not finish: stop and say so.",
             # A quick node can escalate (dag_run.ESCALATION_LADDER), so it carries the escalate line.
             "If the task turns on a judgement you cannot settle with confidence (a design choice, a root cause you "

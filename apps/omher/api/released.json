@@ -1,0 +1,551 @@
+{
+  "$comment": "Released UI <-> bridge surface. Ops only grow; rewrite only with `pnpm protocol:bless`.",
+  "events": [
+    "accounts.update",
+    "approval.request",
+    "bot.incoming",
+    "bot.reply",
+    "bot.restarted",
+    "bot.sent",
+    "bot.status",
+    "bots.update",
+    "brief.ready",
+    "chat.lost",
+    "clarify.request",
+    "command.output",
+    "delta",
+    "elsewhere.update",
+    "folder.closed",
+    "message",
+    "message.dropped",
+    "message.queued",
+    "message.taken",
+    "plan",
+    "platforms.update",
+    "plugin.added",
+    "plugins.update",
+    "process.done",
+    "progress",
+    "prompt.expired",
+    "rewound",
+    "routine.added",
+    "routine.ran",
+    "routines.update",
+    "session.title",
+    "skill",
+    "status",
+    "subagent",
+    "thinking",
+    "tool.diff",
+    "tool.end",
+    "tool.shot",
+    "tool.start",
+    "turn.end",
+    "turn.start"
+  ],
+  "ops": {
+    "accounts.add": {
+      "params": {
+        "cli": "required",
+        "label": "required"
+      }
+    },
+    "accounts.discard": {
+      "params": {
+        "account": "required",
+        "cli": "required"
+      }
+    },
+    "accounts.label": {
+      "params": {
+        "account": "required",
+        "cli": "required",
+        "label": "required"
+      }
+    },
+    "accounts.list": {
+      "params": {}
+    },
+    "accounts.pool": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "accounts.remove": {
+      "params": {
+        "account": "required",
+        "cli": "required"
+      }
+    },
+    "accounts.set_active": {
+      "params": {
+        "account": "required",
+        "cli": "required"
+      }
+    },
+    "approval.respond": {
+      "params": {
+        "bot": "required",
+        "choice": "required",
+        "request_id": "required",
+        "session": "optional"
+      }
+    },
+    "apps.install": {
+      "params": {
+        "bot": "required",
+        "name": "required"
+      }
+    },
+    "apps.list": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "apps.login": {
+      "params": {
+        "bot": "required",
+        "name": "required"
+      }
+    },
+    "apps.remove": {
+      "params": {
+        "bot": "required",
+        "name": "required"
+      }
+    },
+    "automations.add": {
+      "params": {
+        "bot": "required",
+        "deliver": "optional",
+        "name": "required",
+        "prompt": "required",
+        "schedule": "required"
+      }
+    },
+    "automations.list": {
+      "params": {}
+    },
+    "automations.pause": {
+      "params": {
+        "bot": "required",
+        "job": "required"
+      }
+    },
+    "automations.remove": {
+      "params": {
+        "bot": "required",
+        "job": "required"
+      }
+    },
+    "automations.resume": {
+      "params": {
+        "bot": "required",
+        "job": "required"
+      }
+    },
+    "bots.avatar": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "bots.create": {
+      "params": {
+        "description": "optional",
+        "isolated_auth": "optional",
+        "name": "required"
+      }
+    },
+    "bots.delete": {
+      "params": {
+        "bot": "required",
+        "confirm": "required"
+      }
+    },
+    "bots.info": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "bots.kanban_board": {
+      "params": {}
+    },
+    "bots.list": {
+      "params": {}
+    },
+    "bots.page": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "bots.platforms": {
+      "params": {
+        "fresh": "optional"
+      }
+    },
+    "bots.ready": {
+      "params": {
+        "bot": "required",
+        "provider": "optional"
+      }
+    },
+    "bots.rename": {
+      "params": {
+        "bot": "required",
+        "name": "required"
+      }
+    },
+    "bots.restart": {
+      "params": {
+        "bot": "required",
+        "interrupt": "optional"
+      }
+    },
+    "bots.restart_scope": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "bots.routes": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "bots.routes_set": {
+      "params": {
+        "action": "required",
+        "base": "required",
+        "bot": "required",
+        "chat": "optional",
+        "guild": "optional",
+        "index": "optional",
+        "owner": "optional",
+        "platform": "optional"
+      }
+    },
+    "bots.set_avatar": {
+      "params": {
+        "bot": "required",
+        "clear": "optional",
+        "data": "optional"
+      }
+    },
+    "bots.templates": {
+      "params": {}
+    },
+    "chat.attach": {
+      "params": {
+        "bot": "required",
+        "data_base64": "required",
+        "kind": "required",
+        "name": "required"
+      }
+    },
+    "chat.command": {
+      "params": {
+        "bot": "required",
+        "session": "optional",
+        "text": "required"
+      }
+    },
+    "chat.discard": {
+      "params": {
+        "bot": "required",
+        "session": "optional"
+      }
+    },
+    "chat.interrupt": {
+      "params": {
+        "bot": "required",
+        "session": "optional"
+      }
+    },
+    "chat.open": {
+      "params": {
+        "bot": "required",
+        "existing_only": "optional"
+      }
+    },
+    "chat.send": {
+      "params": {
+        "attachment_ids": "optional",
+        "bot": "required",
+        "queued": "optional",
+        "reply_to": "optional",
+        "session": "optional",
+        "text": "required"
+      }
+    },
+    "chat.set_model": {
+      "params": {
+        "bot": "required",
+        "model": "optional",
+        "provider": "optional",
+        "reasoning": "optional",
+        "session": "optional"
+      }
+    },
+    "chat.steer": {
+      "params": {
+        "bot": "required",
+        "session": "optional",
+        "text": "required"
+      }
+    },
+    "clarify.respond": {
+      "params": {
+        "answer": "optional",
+        "answers": "optional",
+        "bot": "required",
+        "request_id": "required",
+        "session": "optional"
+      }
+    },
+    "cli.title": {
+      "params": {
+        "agent": "required",
+        "cwd": "optional",
+        "session": "required"
+      }
+    },
+    "commands.list": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "computer.bot": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "computer.grant": {
+      "params": {}
+    },
+    "computer.install": {
+      "params": {}
+    },
+    "computer.status": {
+      "params": {}
+    },
+    "computer.toggle": {
+      "params": {
+        "bot": "required",
+        "on": "required"
+      }
+    },
+    "elsewhere.list": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "fallback.get": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "fallback.set": {
+      "params": {
+        "base": "required",
+        "bot": "required",
+        "chain": "required"
+      }
+    },
+    "folder.close": {
+      "params": {
+        "bot": "required",
+        "session": "required"
+      }
+    },
+    "folder.open": {
+      "params": {
+        "bot": "required",
+        "cwd": "required"
+      }
+    },
+    "folder.resume": {
+      "params": {
+        "bot": "required",
+        "cwd": "required",
+        "stored": "required"
+      }
+    },
+    "hello": {
+      "params": {}
+    },
+    "links.places": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "media.read": {
+      "params": {
+        "bot": "required",
+        "info": "optional",
+        "path": "required"
+      }
+    },
+    "models.options": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "panel.diff": {
+      "params": {
+        "bot": "required",
+        "path": "required"
+      }
+    },
+    "panel.terminal": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "panel.worktrees": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "peers.attach": {
+      "params": {
+        "host": "required",
+        "label": "required",
+        "peer": "required",
+        "url": "required"
+      }
+    },
+    "peers.detach": {
+      "params": {
+        "peer": "required"
+      }
+    },
+    "peers.probe": {
+      "params": {
+        "label": "optional",
+        "url": "required"
+      }
+    },
+    "plugins.catalog": {
+      "params": {
+        "bot": "required",
+        "category": "optional",
+        "limit": "optional",
+        "query": "optional"
+      }
+    },
+    "plugins.inspect": {
+      "params": {
+        "bot": "required",
+        "catalog_name": "required"
+      }
+    },
+    "plugins.install": {
+      "params": {
+        "bot": "required",
+        "catalog_name": "required",
+        "inspected_sha": "required"
+      }
+    },
+    "plugins.list": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "plugins.reload": {
+      "params": {
+        "bot": "required",
+        "name": "optional"
+      }
+    },
+    "plugins.remove": {
+      "params": {
+        "bot": "required",
+        "name": "required"
+      }
+    },
+    "plugins.toggle": {
+      "params": {
+        "bot": "required",
+        "enable": "required",
+        "key": "required"
+      }
+    },
+    "plugins.update": {
+      "params": {
+        "bot": "required",
+        "name": "required"
+      }
+    },
+    "routines.list": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "runs.cli": {
+      "params": {
+        "agent": "optional",
+        "cwd": "optional",
+        "since": "optional"
+      }
+    },
+    "runs.get": {
+      "params": {
+        "bot": "required",
+        "run": "required"
+      }
+    },
+    "runs.list": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "runs.prs": {
+      "params": {
+        "bot": "required",
+        "run": "required"
+      }
+    },
+    "skills.list": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "tasks.linear": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "term.git_stamps": {
+      "params": {
+        "folders": "required"
+      }
+    },
+    "term.git_status": {
+      "params": {
+        "folder": "required"
+      }
+    },
+    "usage.read": {
+      "params": {}
+    },
+    "voice.info": {
+      "params": {
+        "bot": "required"
+      }
+    },
+    "voice.speak": {
+      "params": {
+        "bot": "required",
+        "part": "required",
+        "text": "required"
+      }
+    },
+    "voice.transcribe": {
+      "params": {
+        "bot": "required",
+        "data_base64": "required",
+        "mime": "required"
+      }
+    }
+  },
+  "version": 1
+}

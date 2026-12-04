@@ -5951,6 +5951,7 @@ def _awareness_route_hint_cached(
             and _jit_learn_route_hint_applies(matching_message, routing_normalized)
         )
         long_document_page_count_match = _long_document_request_signal(routing_normalized)
+        context_facts = _context_suppression_facts(routing_normalized)
         for rule in _prioritized_route_hint_rules(jit_learn_match):
             if len(hints) >= hint_limit:
                 break
@@ -5965,7 +5966,12 @@ def _awareness_route_hint_cached(
             if _rule_suppressed_by_reference_intent(rule, intent):
                 continue
             if _rule_suppressed_by_context(
-                rule, routing_normalized, shielded=matching_message != message, raw=message, context_removed=context_removed
+                rule,
+                routing_normalized,
+                shielded=matching_message != message,
+                raw=message,
+                context_removed=context_removed,
+                facts=context_facts,
             ):
                 continue
             if rule["id"] == "loopability_goal" and timed_native_loop:
@@ -8552,23 +8558,7 @@ def _long_document_page_count_signal(text: str) -> bool:
     )
 
 
-def _rule_suppressed_by_context(
-    rule: dict[str, object], text: str, *, shielded: bool = False, raw: str = "", context_removed: bool = False
-) -> bool:
-    rule_id = str(rule.get("id", ""))
-    if rule_id == "data_share_review":
-        # `shielded`: the masker removed quoted, code, link or relayed text
-        # from the message before `text` was made; what it named is unread,
-        # and no place is then proven inside. The router takes the same
-        # report from its own masking (`RoutingQuery.shielded`).
-        return not data_share_request_admitted(text, shielded=shielded)
-    if rule_id == "show_reel_production":
-        # The same report: a closed show-reel form with masked text beside it,
-        # or with a reply pointer or an attachment note cut from the turn, may
-        # be showing the fault that text names; and it must hold on the
-        # request as written, as the router reads it (`show_reel_cues`).
-        return not show_reel_request_admitted(text, shielded=shielded or context_removed, raw=raw or None)
-    visual_markers = (
+_CONTEXT_VISUAL_MARKERS = (
         "image card",
         "summary card",
         "announcement card",
@@ -8584,7 +8574,18 @@ def _rule_suppressed_by_context(
         "카드",
         "썸네일",
         "포스터",
-    )
+)
+
+
+def _context_suppression_facts(text: str) -> dict[str, bool]:
+    """What `_rule_suppressed_by_context` reads from the message itself.
+
+    None of these depend on the rule, so the route-hint loop reads them once
+    per message and hands them to every rule. Read per rule, a long relayed
+    message (a subagent result, a pasted log) was scanned again for each of
+    about 130 rules, and one hint took about half a second.
+    """
+    visual_markers = _CONTEXT_VISUAL_MARKERS
     media_extraction_markers = (
         "ocr image",
         "image ocr",
@@ -8714,6 +8715,61 @@ def _rule_suppressed_by_context(
             "explain what ",
         )
     )
+    long_document_sibling_requested = (
+        material_generation_requested
+        or office_material_requested
+        or media_extraction_requested
+        or any(phrase in text for phrase in _LONG_DOCUMENT_SIBLING_MARKERS)
+    )
+    long_document_requested = not long_document_sibling_requested and (
+        any(phrase in text for phrase in _LONG_DOCUMENT_HINT_MARKERS) or _long_document_request_signal(text)
+    )
+    media_extraction_for_visual = media_extraction_requested and not (
+        visual_generation_requested and not any(phrase in text for phrase in strong_media_extraction_markers)
+    )
+    return {
+        "material_generation_requested": material_generation_requested,
+        "office_material_requested": office_material_requested,
+        "source_acquisition_requested": source_acquisition_requested,
+        "direct_concept_requested": direct_concept_requested,
+        "long_document_sibling_requested": long_document_sibling_requested,
+        "long_document_requested": long_document_requested,
+        "media_extraction_requested": media_extraction_for_visual,
+    }
+
+
+def _rule_suppressed_by_context(
+    rule: dict[str, object],
+    text: str,
+    *,
+    shielded: bool = False,
+    raw: str = "",
+    context_removed: bool = False,
+    facts: Mapping[str, bool] | None = None,
+) -> bool:
+    rule_id = str(rule.get("id", ""))
+    if rule_id == "data_share_review":
+        # `shielded`: the masker removed quoted, code, link or relayed text
+        # from the message before `text` was made; what it named is unread,
+        # and no place is then proven inside. The router takes the same
+        # report from its own masking (`RoutingQuery.shielded`).
+        return not data_share_request_admitted(text, shielded=shielded)
+    if rule_id == "show_reel_production":
+        # The same report: a closed show-reel form with masked text beside it,
+        # or with a reply pointer or an attachment note cut from the turn, may
+        # be showing the fault that text names; and it must hold on the
+        # request as written, as the router reads it (`show_reel_cues`).
+        return not show_reel_request_admitted(text, shielded=shielded or context_removed, raw=raw or None)
+    if facts is None:
+        facts = _context_suppression_facts(text)
+    visual_markers = _CONTEXT_VISUAL_MARKERS
+    material_generation_requested = facts["material_generation_requested"]
+    office_material_requested = facts["office_material_requested"]
+    source_acquisition_requested = facts["source_acquisition_requested"]
+    direct_concept_requested = facts["direct_concept_requested"]
+    long_document_sibling_requested = facts["long_document_sibling_requested"]
+    long_document_requested = facts["long_document_requested"]
+    media_extraction_requested = facts["media_extraction_requested"]
     if (
         rule_id in {"source_finder", "source_finder_candidates"}
         and material_generation_requested
@@ -8728,21 +8784,10 @@ def _rule_suppressed_by_context(
         return True
     if rule_id in {"workspace_file_operator", "paper_learning"} and office_material_requested:
         return True
-    long_document_sibling_requested = (
-        material_generation_requested
-        or office_material_requested
-        or media_extraction_requested
-        or any(phrase in text for phrase in _LONG_DOCUMENT_SIBLING_MARKERS)
-    )
     if rule_id == "long_document_reading" and long_document_sibling_requested:
         return True
-    long_document_requested = not long_document_sibling_requested and (
-        any(phrase in text for phrase in _LONG_DOCUMENT_HINT_MARKERS) or _long_document_request_signal(text)
-    )
     if rule_id in {"paper_learning", "materials_package", "workspace_file_operator"} and long_document_requested:
         return True
-    if visual_generation_requested and not any(phrase in text for phrase in strong_media_extraction_markers):
-        media_extraction_requested = False
     if rule_id in {"visual_summary", "visual_qa_gate"} and media_extraction_requested:
         return True
     if rule_id == "loopability_goal" and any(phrase in text for phrase in visual_markers):

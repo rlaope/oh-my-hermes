@@ -218,7 +218,7 @@ export interface Msg {
   /** A row that is no message of the person's or answer of the bot (BOUNDARY rule 59): a bot's `message_agent` call
    *  (`bot_ask`), its delivery's wake (`bot_reply`), a teammate's message to this bot (`bot_in`) or another background
    *  process that finished (`process_done`). Its `text` is empty; the field of the same name holds what it shows. */
-  kind?: "bot_ask" | "bot_reply" | "bot_in" | "process_done";
+  kind?: "bot_ask" | "bot_reply" | "bot_in" | "process_done" | "split_task";
   /** `status`: Hermes' word on the call (`failed`, `ambiguous`, `partial`, `queued`…) until `final`, then the
    *  delivery's outcome ("" when it came back in a shape the bridge does not read); `reason` Hermes' short code for a
    *  refusal, or once `final` for a delivery that got no answer; `wake` false when no completion can wake the sender. */
@@ -226,6 +226,9 @@ export interface Msg {
   bot_reply?: { delivery_id: string; status: string; target?: string; target_bot?: string };
   bot_in?: BotIncoming;
   process_done?: ProcessDone;
+  /** A thread's first row when the bot opened it from its main chat (`split_task`): the task it handed over and the
+   *  person's own words there (`asked`, when the bridge knew them). Never the person's message. */
+  split_task?: { task: string; asked?: string };
 }
 
 /** A bot's `message_agent` call (rule 59): whom it is to as the bot wrote it, the bot of this computer that is when it
@@ -257,6 +260,8 @@ export interface BotIncoming {
  *  `state` "" when how some ended is not known. `id` (live) is the line's id as the chat read back has it. */
 export interface ProcessDone {
   state: "ok" | "failed" | "stopped" | "lost" | "";
+  /** The turn it opened answered only Hermes' silence token: nothing new, it was already reported (a chat read back). */
+  quiet?: boolean;
   exit?: number;
   subagent?: boolean;
   count?: number;
@@ -294,7 +299,7 @@ export interface Away {
   running: boolean;
   /** Opens the thread in its own app (slack:// or https://discord.com/channels/…), when known. */
   url?: string | null;
-  /** Short place name, e.g. "#product-opengateway". */
+  /** Short place name, e.g. "#product-web". */
   place?: string | null;
   /** The bot's last answer in that thread, as one short plain-text paragraph. */
   last_reply?: string | null;
@@ -1124,6 +1129,8 @@ export type BridgeEvent =
       dag?: { run: string; node: string }[];
       /** computer_use only: Hermes' action (click, capture, type…); `detail` is then the app, never what is typed. */
       action?: string;
+      /** terminal only: the `# comment` the command starts with (masked, one line, at most 60 characters). */
+      label?: string;
       /** message_agent only (rule 59): whom the bot messages and what it says. */
       bot_ask?: BotAsk;
     })
@@ -1214,7 +1221,14 @@ export type BridgeEvent =
   /** An approval or question is no longer waiting (timed out, withdrawn, or answered somewhere else). */
   | (EventBase & { event: "prompt.expired"; request_id: string; reason: "timeout" | "cancelled" | "resolved" })
   /** `ended`: a SESSIONS agent exited cleanly (code 0) in the middle of a turn. */
-  | (EventBase & { event: "turn.end"; outcome: "done" | "interrupted" | "ended" | "error"; error?: string })
+  | (EventBase & { event: "steer.leftover"; text?: string; unknown?: boolean })
+  | (EventBase & {
+      event: "turn.end";
+      outcome: "done" | "interrupted" | "ended" | "error";
+      error?: string;
+      /** A turn a background completion opened ended on Hermes' silence token: it said nothing new. */
+      quiet?: boolean;
+    })
   | (EventBase & { event: "bot.status"; status: BotStatus; running: boolean })
   | (EventBase & { event: "elsewhere.update" })
   | (EventBase & { event: "bots.update" })

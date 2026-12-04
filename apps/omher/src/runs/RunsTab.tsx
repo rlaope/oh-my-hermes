@@ -19,6 +19,7 @@ import { PanelBlobs } from "./PanelBlobs";
 import { runName } from "./format";
 import { withPrs } from "./pr";
 import { isLive, LIVE_POLL_MS, refreshRuns, useBotRuns } from "./live";
+import { pollAfterAnswer } from "./cliPoll";
 import { platformName } from "../platforms/platforms";
 import { hermesOnly } from "../sessions/agents";
 import { useSessions } from "../sessions/sessions";
@@ -61,11 +62,17 @@ function useWidth<T extends HTMLElement>(): [React.RefObject<T | null>, number] 
 }
 
 /** Which of the bot's runs the list shows: the ones started from the conversation on screen (its main chat, or the
- *  open thread), or all. A run whose origin is unknown shows under All only. */
+ *  open thread), or all. A run whose origin is unknown shows under All only. A thread Hermes compressed is one
+ *  conversation over several session ids (`origin.lineage`): a run started on any of them matches the open thread,
+ *  whichever of them the app holds. */
 export type RunScope = "here" | "all";
 export function scopeRuns<T extends { origin?: RunOrigin }>(runs: T[], scope: RunScope, thread: string | null): T[] {
   if (scope === "all") return runs;
-  return runs.filter((r) => (thread ? r.origin?.kind === "thread" && r.origin.session === thread : r.origin?.kind === "main"));
+  return runs.filter((r) => {
+    const o = r.origin;
+    if (!thread) return o?.kind === "main";
+    return o?.kind === "thread" && (o.session === thread || !!o.lineage?.includes(thread));
+  });
 }
 
 /** The origin chip's words: "Main chat", the thread's title, "Automation", or the other channel's name. */
@@ -78,33 +85,26 @@ export function originLabel(o: RunOrigin): string {
 
 /** The bot's own runs come from the shared reader (live.ts), which re-reads them while one is live; the CLI
  *  agents' runs (`runs.cli`, seconds on a cold read) are read when the tab opens, on Refresh, and every LIVE_POLL_MS
- *  while one of them is live (never while the window is hidden, one read at a time); with none live, no poll. */
+ *  after each answer while one of them is live (never while the window is hidden, one read at a time, the next only
+ *  after an answer: a read slower than the interval still lands); with none live, no poll. */
 function useRuns(bot: string, n = 0) {
   const own = useBotRuns(bot);
   const [cli, setCli] = useState<{ bot: string; runs: AgentRunSummary[] } | null>(null);
-  const [tick, setTick] = useState(0);
   useEffect(() => {
-    let live = true;
     if (n > 0) void refreshRuns(bot);
+    let first = true;
     // the CLI list is extra: a bridge without `runs.cli` (or a failed read) leaves the bot's own runs showing
-    act()
-      .runsCli()
-      .then((r) => sortRuns(r.runs))
-      .catch(() => null)
-      .then((runs) => live && setCli((prev) => ({ bot, runs: runs ?? (tick > 0 && prev?.bot === bot ? prev.runs : []) })));
-    return () => {
-      live = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [bot, n, tick]);
-  const cliLive = cli?.bot === bot && cli.runs.some(isLive);
-  useEffect(() => {
-    if (!cliLive) return;
-    const h = setInterval(() => {
-      if (document.visibilityState !== "hidden") setTick((x) => x + 1);
-    }, LIVE_POLL_MS);
-    return () => clearInterval(h);
-  }, [cliLive]);
+    return pollAfterAnswer(() => act().runsCli().then((r) => sortRuns(r.runs), () => null), {
+      every: LIVE_POLL_MS,
+      live: (runs) => runs.some(isLive),
+      hidden: () => document.visibilityState === "hidden",
+      onRuns: (runs) => {
+        const keep = !first;
+        first = false;
+        setCli((prev) => ({ bot, runs: runs ?? (keep && prev?.bot === bot ? prev.runs : []) }));
+      },
+    });
+  }, [bot, n]);
   const ready = own.runs !== null && cli?.bot === bot;
   return { runs: ready ? own.runs : null, cli: ready ? cli!.runs : [], error: own.runs ? null : own.error };
 }
@@ -177,9 +177,9 @@ function useDetail(bot: string, summary: AgentRunSummary | null) {
     return () => {
       live = false;
     };
-    // re-read when the list shows the run changed: its time, or its counts (a fan-out's task that finishes moves
-    // no time of the run)
-  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts)]);
+    // re-read when the list shows the run changed: its time, its counts (a fan-out's task that finishes moves no
+    // time of the run), or which helpers are quiet (going quiet or writing again moves neither)
+  }, [bot, summary?.id, summary?.updated, summary && JSON.stringify(summary.counts), summary && JSON.stringify(summary.quiet ?? null)]);
   // the PRs' GitHub states come apart from the run (the bridge asks `gh`, cached, 3 s at most): the graph is drawn
   // with the numbers first and takes their state marks when they come; a bridge that cannot say leaves them plain
   const [prs, setPrs] = useState<{ run: string; prs: Record<string, NodePr> } | null>(null);

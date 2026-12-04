@@ -41,10 +41,6 @@ pub const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10
 pub const REREAD: Duration = Duration::from_secs(20);
 /// Characters of a program's name kept.
 pub const NAME_MAX: usize = 64;
-/// The first port of the dynamic (ephemeral) range (IANA, and macOS's and Windows' default): a port at or above it bound
-/// to loopback only is a program's own inner port (an agent CLI's callback or IPC listener, `61138`), not a server
-/// the person started, and is not shown. One other computers can reach is shown wherever it is.
-pub const EPHEMERAL_MIN: u16 = 49152;
 /// Rows one ask may name.
 const ASKS_MAX: usize = 64;
 
@@ -348,8 +344,6 @@ fn keep(socks: Vec<Sock>, all: &HashSet<u32>, name_of: &dyn Fn(u32) -> Option<St
         let Some(name) = name_for(&s, name_of) else { continue };
         kept.push(Sock { name: Some(name), ..s });
     }
-    // after the merge, so a port also bound to all interfaces by the same process stays
-    kept.retain(|k| k.wide || k.port < EPHEMERAL_MIN);
     kept
 }
 
@@ -772,12 +766,11 @@ mod tests {
         assert_eq!(ports(30_000), Vec::<u16>::new(), "gone at the REREAD run");
     }
 
-    /// What a row shows of its tree's sockets: a dev server the person (or an agent's shell) started, on any port
-    /// below the dynamic range or reachable from other computers, stays; an agent CLI's own port (the agent, or a
-    /// helper it started directly) and a loopback-only port in the dynamic range (an inner callback/IPC port) are
-    /// left out.
+    /// What a row shows of its tree's sockets: an agent CLI's own port (the agent, such as claude's inner `:61138`,
+    /// or a helper it started directly) is left out; a dev server the person (or an agent's shell) started stays on
+    /// any port, a loopback-only one in the dynamic range (`vite --host 127.0.0.1 --port 55001`) included.
     #[test]
-    fn agent_cli_ports_and_inner_loopback_ports_are_hidden_dev_servers_stay() {
+    fn agent_cli_ports_are_hidden_dev_servers_stay_on_any_port() {
         // 30 the shell; 31 claude (agent); 32 an MCP server node claude started; 33 `npm run dev` node under a shell
         // claude's Bash tool started; 34 a person's vite; 35 a python on a high port bound to all interfaces
         let socks = vec![
@@ -794,11 +787,11 @@ mod tests {
         let kept = keep(socks, &all, &|_| None, &agent);
         let mut got: Vec<(u32, u16)> = kept.iter().map(|s| (s.pid, s.port)).collect();
         got.sort_unstable();
-        assert_eq!(got, vec![(33, 3000), (34, 5173), (35, 50000)]);
-        assert_eq!(EPHEMERAL_MIN, 49152);
-        // a port on the edge: 49151 is shown, 49152 on loopback is not
+        // claude's 61138 goes by ownership alone; the person's vite keeps its loopback 55001
+        assert_eq!(got, vec![(33, 3000), (34, 5173), (34, 55001), (35, 50000)]);
+        // a port number alone hides nothing: a loopback port at the dynamic range's start stays when no agent holds it
         let edge = keep(vec![sock(40, 49151, false, Some("x")), sock(40, 49152, false, Some("x"))], &[40].into(), &|_| None, &|_| false);
-        assert_eq!(edge.iter().map(|s| s.port).collect::<Vec<_>>(), vec![49151]);
+        assert_eq!(edge.iter().map(|s| s.port).collect::<Vec<_>>(), vec![49151, 49152]);
         // the agent check is asked once per pid however many sockets it has
         let asked = std::cell::Cell::new(0);
         let count = |_: u32| {
@@ -916,7 +909,7 @@ mod tests {
     #[test]
     fn a_real_listener_is_listed_for_its_own_tree_and_stopped_only_while_it_holds_the_port() {
         use std::io::{BufRead, BufReader, Write};
-        // a free port below the dynamic range: a loopback port at or above EPHEMERAL_MIN (what `bind(0)` picks) is hidden
+        // a free port of its own range, away from the ports other tests bind
         let script = "import socket,sys,time\ns=socket.socket()\nfor p in range(41000,42000):\n  try:\n    s.bind(('127.0.0.1',p));break\n  except OSError:\n    pass\ns.listen()\nprint(s.getsockname()[1],flush=True)\nsys.stdin.readline()\ns.close()\nprint('closed',flush=True)\ntime.sleep(60)\n";
         let listen = || {
             let mut c = Command::new("/usr/bin/python3").args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();

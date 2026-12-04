@@ -285,14 +285,19 @@ test("a card left open when the turn is stopped collapses to one line", async ({
   expect(await calls("approval.respond")).toEqual([]);
 });
 
-test("in Korean the approval card's title is Korean too: Hermes' English title stays in its tooltip", async ({ page }) => {
+test("in Korean the approval card's title is Korean too: Hermes' English reason shows under it as one quiet line", async ({ page }) => {
   await page.addInitScript(() => localStorage.setItem("omher.lang", "ko"));
   await open(page);
   await mock("mock.ask", { bot: "kami", kind: "approval" });
   const card = page.getByTestId("timeline").getByTestId("card-approval");
   await expect(card.locator(".card-title")).toHaveText("승인이 필요해요");
-  await expect(card.locator(".card-title")).toHaveAttribute("title", "Run shell command");
-  await expect(card).not.toContainText("Run shell command");
+  await expect(card.getByTestId("card-reason")).toHaveText("Run shell command");
+  // shown, so not repeated in a tooltip; quieter than the title, and one line under it
+  await expect(card.locator(".card-title")).not.toHaveAttribute("title", /./);
+  const [tc, rc] = await Promise.all([card.locator(".card-title"), card.getByTestId("card-reason")].map((l) => l.evaluate((el) => getComputedStyle(el).color)));
+  expect(rc).not.toBe(tc);
+  const [tb, rb] = [(await card.locator(".card-title").boundingBox())!, (await card.getByTestId("card-reason").boundingBox())!];
+  expect(rb.y).toBeGreaterThanOrEqual(tb.y + tb.height - 1);
   // the bridge's own fallback title is known, and reads in Korean as itself
   await mock("mock.emit", { events: [{ event: "approval.request", bot: "kami", request_id: "ko-2", title: "Allow this command?", command: "ls", choices: ["once", "deny"] }] });
   await expect(page.getByTestId("timeline").getByTestId("card-approval").last().locator(".card-title")).toHaveText("이 명령을 허용할까요?");

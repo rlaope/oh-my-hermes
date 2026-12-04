@@ -92,8 +92,7 @@ async function expectSteadyFace(page: Page) {
   // typing dots -> status line: the line takes the typing bubble's height, so the face and the rows stay put
   const before = live.filter((s) => s.phase !== "streaming").map((s) => s.faces[0].top);
   expect(Math.max(...before) - Math.min(...before), "the face moved up or down when the status line came").toBeLessThan(0.75);
-  // the line comes under the dots (owner 2026-11-19), so it moves up once when the dots give way to the answer;
-  // within each phase it stays put
+  // the line takes the dots' place once it has something to say; within each phase it stays put
   for (const ph of ["typing", "status", "streaming"]) {
     const lines = new Set(live.filter((s) => s.phase === ph && s.line !== null).map((s) => s.line));
     expect([...lines].length, `the activity line moved while ${ph}`).toBeLessThanOrEqual(1);
@@ -126,13 +125,14 @@ test("a bot's face stays put from send to answer: typing, a recalled-memories st
 
   await emit({ event: "status", bot: "kami", text: STATUS });
   await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText(STATUS);
-  // the dots stay where they were, with the one ringed face, and the line comes under them
-  await expect(tl.locator("[data-kind=typing].above-line")).toBeVisible();
-  await expect(tl.getByTestId("typing-ring")).toHaveCount(1);
+  // the line takes the dots' place and the one ringed face: the dots never show beside it
+  await expect(tl.getByTestId("typing")).toHaveCount(0);
+  await expect(tl.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
+  await expect(tl.getByTestId("typing-ring")).toHaveCount(0);
   await settled(page);
 
   await emit({ event: "tool.start", bot: "kami", tool_id: "fb1", name: "terminal", detail: "grep 502 gateway.log" });
-  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toContainText("grep 502 gateway.log");
+  await expect(tl.locator("[data-testid=activity][data-state=live]").getByTestId("activity-text")).toHaveText("Running a command");
   await emit({ event: "tool.end", bot: "kami", tool_id: "fb1", name: "terminal", ok: true }, { event: "thinking", bot: "kami" });
   await settled(page);
 

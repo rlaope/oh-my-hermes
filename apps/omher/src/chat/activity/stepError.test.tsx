@@ -72,7 +72,7 @@ describe("how many failed steps keep their text", () => {
   it("a step whose text was dropped still opens, and says it is no longer kept", () => {
     const html = renderToStaticMarkup(<StepRow step={{ id: "t1", name: "terminal", detail: "make", startedAt: T0, endedAt: T0 + 1, ok: false, errorDropped: true }} live={false} now={T0 + 5} />);
     expect(html).toContain('role="button"');
-    expect(html).toContain("activity-step-error-chip");
+    expect(html).not.toContain("activity-step-error-chip");
   });
 });
 
@@ -80,25 +80,35 @@ const step = (over: Partial<Step>): Step => ({ id: "t1", name: "terminal", detai
 const row = (s: Step) => renderToStaticMarkup(<StepRow step={s} live={false} now={T0 + 5000} />);
 
 describe("a failed step's row", () => {
-  it("has the red edge and the error chip, and opens when it knows why", () => {
-    const html = row(step({ ok: false, error: "boom" }));
+  it("has the red edge and its reason's first line under it, no chip, and opens when it knows why", () => {
+    const html = row(step({ ok: false, error: "vite building...\n\x1b[31merror\x1b[39m TS2322: bad type\n  src/calc.ts:12:5" }));
     expect(html).toContain('class="act-step fail has-diff"');
-    expect(html).toContain('data-testid="activity-step-error-chip"');
+    expect(html).not.toContain("activity-step-error-chip");
+    // the time is a time, not "failed · 2s": the red edge already says it failed
+    expect(html).toContain('data-testid="activity-step-time">2s</span>');
     expect(html).toContain('role="button"');
     expect(html).toContain('aria-expanded="false"');
-    // closed by default: the text is not drawn until it is opened
-    expect(html).not.toContain("boom");
+    // the line that reads as an error, without its colour codes; the full block is drawn only when opened
+    expect(html).toContain('data-testid="activity-step-why" title="error TS2322: bad type">error TS2322: bad type</span>');
+    expect(html).not.toContain("activity-step-error-block");
   });
 
-  it("without a reason it still reads failed, and does not open", () => {
+  it("without a reason it reads \"no output\", and does not open", () => {
     const html = row(step({ ok: false }));
-    expect(html).toContain("activity-step-error-chip");
+    expect(html).toContain('data-testid="activity-step-why" title="no output">no output</span>');
     expect(html).not.toContain('role="button"');
   });
 
-  it("a step that succeeded or was stopped has no chip", () => {
-    expect(row(step({ ok: true }))).not.toContain("activity-step-error-chip");
-    expect(row(step({ ok: false, stopped: true, error: "x" }))).not.toContain("activity-step-error-chip");
+  it("says softly whether the turn carried on after it", () => {
+    const rec = (r: "carried" | "unrecovered") => renderToStaticMarkup(<StepRow step={step({ ok: false })} live={false} now={T0 + 5000} recover={r} />);
+    expect(rec("carried")).toContain("↳ carried on in the next step");
+    expect(rec("unrecovered")).toContain("↳ ended without recovering");
+    expect(row(step({ ok: true }))).not.toContain("activity-step-recovery");
+  });
+
+  it("a step that succeeded or was stopped has no reason line", () => {
+    expect(row(step({ ok: true }))).not.toContain("activity-step-why");
+    expect(row(step({ ok: false, stopped: true, error: "x" }))).not.toContain("activity-step-why");
   });
 });
 

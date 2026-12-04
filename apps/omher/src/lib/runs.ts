@@ -96,6 +96,9 @@ export interface RunOrigin {
   kind: "main" | "thread" | "auto" | "other";
   title?: string;
   source?: string;
+  /** Every session id of that conversation when Hermes compressed it (bridge `thread_lineage`): a run started before
+   *  the compression and one after it name different `session`s of one chat. */
+  lineage?: string[];
 }
 
 export interface RunCriterion {
@@ -114,7 +117,12 @@ export interface RunCounts {
 }
 
 /** A run without its nodes, for the run list. */
-export type AgentRunSummary = Omit<AgentRun, "nodes"> & { counts: RunCounts };
+export type AgentRunSummary = Omit<AgentRun, "nodes"> & {
+  counts: RunCounts;
+  /** Its running nodes that are quiet, each with its last log time (bridge `run_summary`): a helper going quiet or
+   *  writing again moves no time and no count, so an open graph re-reads on this. */
+  quiet?: Record<string, number>;
+};
 
 /** `runs.get`: the run plus each node's handoff text (at most 8000 chars). */
 export interface RunDetail {

@@ -47,7 +47,8 @@ class FakeClient:
     """The slice of ``GatewayClient`` the bridge uses: ``rpc`` and ``events``."""
 
     def __init__(self, name: str, *, bot_chat: bool = True, sessions=None, history=None, caps=None, lacks=(), ready=None,
-                 model_replies=None, resume_bumps=False, legacy=False, slow=(), keeps_created=False, answers=None):
+                 model_replies=None, resume_bumps=False, legacy=False, slow=(), keeps_created=False, answers=None,
+                 source=None):
         self.name = name
         # method -> its answer (a dict, a callable of the params, or an exception to raise), before the defaults below
         self.answers = dict(answers or {})
@@ -68,6 +69,8 @@ class FakeClient:
         self.active: list[dict] = []
         self.history = history or {}
         self.model_info = {"model": "claude-opus-5-5", "provider": "claude-proxy", "reasoning_effort": "high"}
+        if source is not None:  # the session's creating surface, as Hermes' snapshot `info.source` names it
+            self.model_info["source"] = source
         self.revision = 7
 
     def find(self, method: str) -> list[dict]:
@@ -959,6 +962,28 @@ class EventMapping(BridgeCase):
             self.assertEqual([e["name"] for e in skills], ["omh-plan"])
             details = [e["detail"] for e in s.events if e["event"] == "tool.start"]
             self.assertEqual(len(details[1]), 160)
+
+    async def test_terminal_comment_is_the_steps_label_and_the_command_stays_its_detail(self):
+        import omher_bridge
+        key = "password=hunter2"
+        async with Env() as env:
+            s = await self.open(env)
+            await s.req("chat.open", bot="kami")
+            c = env.clients["kami"]
+            c.push("tool.start", {"tool_id": "t1", "name": "terminal", "context": "x",
+                                  "args": {"command": f"# Checking the environment with {key}\nuname -a && node -v"}})
+            c.push("tool.start", {"tool_id": "t2", "name": "terminal", "context": "x", "args": {"command": "ls -la"}})
+            c.push("tool.start", {"tool_id": "t3", "name": "terminal", "context": "x", "args": {"command": "#!/bin/sh\nls"}})
+            c.push("tool.start", {"tool_id": "t4", "name": "read_file", "context": "x", "args": {"path": "# a.txt"}})
+            await s.until(lambda ev: sum(e["event"] == "tool.start" for e in ev) == 4)
+            starts = [e for e in s.events if e["event"] == "tool.start"]
+            self.assertEqual(starts[0]["label"], "Checking the environment with password=••••")
+            self.assertNotIn("hunter2", starts[0]["label"])
+            # the command itself stays the step's detail, as tool_detail makes it
+            self.assertEqual(starts[0]["detail"], omher_bridge.tool_detail(
+                "terminal", {"command": f"# Checking the environment with {key}\nuname -a && node -v"}, "x"))
+            for e in starts[1:]:
+                self.assertNotIn("label", e)
 
     async def test_interrupted_and_error_outcomes(self):
         async with Env() as env:
@@ -2526,7 +2551,7 @@ class OriginLinks(unittest.TestCase):
         import omher_bridge
         with tempfile.TemporaryDirectory() as d:
             self._db(Path(d), [
-                ("s1", {"platform": "slack", "chat_id": "C9", "chat_name": "product-opengateway", "thread_id": "1794186944.520669",
+                ("s1", {"platform": "slack", "chat_id": "C9", "chat_name": "product-web", "thread_id": "1794186944.520669",
                         "guild_id": "T5"}),
                 ("d1", {"platform": "discord", "chat_id": "456", "guild_id": "123",
                         "chat_name": "Oh-My-Hermes Community / #cron / long thread title"}),
@@ -2535,7 +2560,7 @@ class OriginLinks(unittest.TestCase):
             o = omher_bridge.read_origins(Path(d), ["s1", "d1", "c1", "missing"])
         self.assertEqual(set(o), {"s1", "d1"})
         self.assertEqual(omher_bridge.origin_link("slack", o["s1"]),
-                         ("slack://channel?team=T5&id=C9&thread_ts=1794186944.520669", "#product-opengateway"))
+                         ("slack://channel?team=T5&id=C9&thread_ts=1794186944.520669", "#product-web"))
         self.assertEqual(omher_bridge.origin_link("discord", o["d1"]), ("https://discord.com/channels/123/456", "#cron"))
         self.assertEqual(omher_bridge.origin_link("cron", {}), (None, None))
 
@@ -2934,7 +2959,7 @@ class Commands(BridgeCase):
 class ReplyThere(BridgeCase):
     """"Reply there": omher passes a thread reference to the bot as one context block; it posts nothing."""
 
-    SLACK = {"platform": "slack", "chat_id": "C0C7ABCDE12", "chat_name": "product-opengateway-ai-loop", "chat_type": "group",
+    SLACK = {"platform": "slack", "chat_id": "C0C7ABCDE12", "chat_name": "product-web-loop", "chat_type": "group",
              "thread_id": "1794224935.556179", "guild_id": "T058XXXX"}
     DISCORD = {"platform": "discord", "chat_id": "1100000000000000040", "thread_id": "1100000000000000040",
                "chat_name": "Oh-My-Hermes Community / #cron / OMH 스킬 \"홍보\" 리스트업", "chat_type": "thread",
@@ -2959,7 +2984,7 @@ class ReplyThere(BridgeCase):
 
     def test_reply_target_for_slack_thread_discord_thread_and_channels(self):
         self.assertEqual(ob.reply_target(self.SLACK),
-                         ("slack:C0C7ABCDE12:1794224935.556179", "#product-opengateway-ai-loop"))
+                         ("slack:C0C7ABCDE12:1794224935.556179", "#product-web-loop"))
         self.assertEqual(ob.reply_target(self.DISCORD),
                          ("discord:1100000000000000040:1100000000000000040", "#cron / OMH 스킬 '홍보' 리스트업"))
         self.assertEqual(ob.reply_target({"platform": "discord", "chat_id": "42", "chat_name": "G / #ops"}),
@@ -3092,7 +3117,7 @@ class ReplyThere(BridgeCase):
             self.assertEqual(sub[0]["session_id"], MAIN_RUNTIME)
             text = sub[0]["text"]
             self.assertEqual(text, "결과 요약해서 남겨줘\n\n" + ob.reply_block("slack:C0C7ABCDE12:1794224935.556179",
-                                                                         "#product-opengateway-ai-loop"))
+                                                                         "#product-web-loop"))
             self.assertEqual(text.count("[omher] Reply target:"), 1)
             # the referenced thread is never resumed, created or written
             for m, p in c.calls:
@@ -3821,6 +3846,80 @@ class RunsJoin(unittest.TestCase):
             runs = {r["id"]: r for r in ob.DagRuns().list("kami", prof)}
             self.assertEqual(runs["delegate:deleg_000000a1"]["origin"]["kind"], "main")
             self.assertEqual(runs["delegate:deleg_000000a4"]["origin"]["title"], "Fix the login page")
+
+    def test_a_compressed_thread_or_main_chat_is_one_origin_across_its_sessions(self):
+        # Hermes' compression carries a session's title to the child that continues it and clears it on the parent:
+        # a run started before the compression (th-old) and one after it (th-new) came from the same thread, and the
+        # thread the person has open may be either id; a branch of it (`_branched_from`) is a conversation of its own
+        import sqlite3
+        with tempfile.TemporaryDirectory() as d:
+            prof = Path(d) / "prof"
+            prof.mkdir()
+            db = prof / "state.db"
+            con = sqlite3.connect(db)
+            con.execute("CREATE TABLE sessions (id TEXT PRIMARY KEY, source TEXT, title TEXT, parent_session_id TEXT,"
+                        " end_reason TEXT, model_config TEXT)")
+            con.execute("CREATE TABLE async_delegations (delegation_id TEXT PRIMARY KEY, parent_session_id TEXT)")
+            con.executemany("INSERT INTO sessions VALUES (?, ?, ?, ?, ?, ?)", [
+                ("th-old", "omher", None, None, "compression", None),
+                ("th-new", "omher", "omher · Fix the login page", "th-old", None, None),
+                ("br", "omher", "omher · A branch", "th-old", None, json.dumps({"_branched_from": "th-old"})),
+                ("m-old", "tui", None, None, "compression", None),
+                ("m-new", "tui", "Bot Chat", "m-old", None, None)])
+            con.executemany("INSERT INTO async_delegations VALUES (?, ?)", [
+                ("deleg_000000b1", "th-old"), ("deleg_000000b2", "th-new"), ("deleg_000000b3", "m-old"),
+                ("deleg_000000b4", "br")])
+            con.commit()
+            con.close()
+            ids = ["deleg_000000b1", "deleg_000000b2", "deleg_000000b3", "deleg_000000b4"]
+            before = db.stat().st_mtime_ns
+            parents, facts = ob.read_run_origins(prof, ids, [])
+            self.assertEqual(db.stat().st_mtime_ns, before, "the origin read wrote state.db")
+            got = {i: ob.origin_of(parents[i], facts) for i in ids}
+            conv = lambda o: set(o.get("lineage") or [o["session"]])  # noqa: E731
+            for i in ("deleg_000000b1", "deleg_000000b2"):
+                self.assertEqual((got[i]["kind"], got[i].get("title")), ("thread", "Fix the login page"), got[i])
+                self.assertEqual(conv(got[i]), {"th-old", "th-new"}, got[i])
+            self.assertEqual(got["deleg_000000b3"]["kind"], "main", got["deleg_000000b3"])
+            self.assertEqual(conv(got["deleg_000000b3"]), {"m-old", "m-new"})
+            self.assertEqual((got["deleg_000000b4"]["title"], conv(got["deleg_000000b4"])), ("A branch", {"br"}))
+
+    def test_a_quiet_helper_of_a_dag_node_marks_the_graph_node_quiet(self):
+        # the real join: a task log that has not moved for 23 minutes (Delegations), paired to its dag node by the
+        # `[dag:<run>/<node>]` marker (attach_delegations); the running node carries the quiet time, a done one not
+        from datetime import timezone
+        with tempfile.TemporaryDirectory() as d:
+            folder = Path(d) / "cache" / "delegation" / "live" / "deleg_00aa11ee"
+            folder.mkdir(parents=True)
+            (folder / "manifest.json").write_text(json.dumps({"started": "2026-11-10 06:00:00", "tasks": [
+                {"index": 0, "goal": "[dag:quiet-run/n1] Build it", "status": "running"},
+                {"index": 1, "goal": "[dag:quiet-run/n2] Check it", "status": "completed"}]}), encoding="utf-8")
+            for i, g in ((0, "Build it"), (1, "Check it")):
+                (folder / f"task-{i}.log").write_text(f"goal: {g}\nstarted: 2026-11-10 06:00:00\n", encoding="utf-8")
+            now = ob._local_ts("2026-11-10 08:00:00", timezone.utc)
+            last = now - 23 * 60
+            for f in folder.iterdir():
+                os.utime(f, (last, last))
+            delegs = ob.Delegations(tz=timezone.utc).list(Path(d), now=now)
+            self.assertEqual(delegs[0]["tasks"][0]["quiet"], round(last, 3))
+            start = ob._local_ts("2026-11-10 06:00:00", timezone.utc)
+            run = {"id": "dag:20261110_060000_aaaa1111/quiet-run", "started": start, "nodes": [
+                {"id": "n1", "state": "running", "attempts": [{"n": 1, "started": start}]},
+                {"id": "n2", "state": "done", "attempts": [{"n": 1, "started": start}]}]}
+            by = {n["id"]: n for n in ob.attach_delegations(run, delegs)["nodes"]}
+            self.assertEqual(by["n1"].get("quiet"), round(last, 3), by["n1"])
+            self.assertNotIn("quiet", by["n2"])
+
+    def test_a_helper_going_quiet_or_back_changes_the_runs_summary(self):
+        # nothing else of the summary moves when a helper goes quiet (no time, no count): the open graph re-reads on
+        # this mark
+        base = {"id": "delegate:deleg_00aa11ff", "state": "running", "updated": 100.0,
+                "nodes": [{"id": "task-0", "state": "running"}, {"id": "task-1", "state": "done", "quiet": 9.0}]}
+        quiet = json.loads(json.dumps(base))
+        quiet["nodes"][0]["quiet"] = 50.0
+        self.assertNotEqual(ob.run_summary(quiet), ob.run_summary(base))
+        self.assertEqual(ob.run_summary(quiet)["quiet"], {"task-0": 50.0})
+        self.assertNotIn("quiet", ob.run_summary(base))
 
     def test_a_failure_its_repairs_fixed_counts_as_repaired(self):
         nodes = [{"id": "a", "state": "failed"}, {"id": "b", "state": "done", "repairOf": "a"},

@@ -22,6 +22,11 @@ What this module owns, and nothing else:
   allowed and whose own output named the new pull request's URL; the model
   never writes it (`evidence_store_guard` refuses a file-tool write into the
   store, and the gate refuses a shell command that names it).
+* the record of what the gate refused. The tool hook writes one line per
+  refusal of this gate into ``blocked-<digest>.jsonl`` beside the opened-PR
+  record: the tool, the refused text with secrets masked and cut to 200
+  characters, and the refusal's message. Kept to the newest rows, so it
+  never grows without bound; writing it never decides the refusal.
 
 Nothing here turns the grant on. The one writer is the person's
 ``omh capability-policy pr-delivery on`` (`src/commands/pr_delivery.py`), and
@@ -36,6 +41,7 @@ import hashlib
 import json
 import os
 import re
+import tempfile
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from pathlib import Path
@@ -49,6 +55,8 @@ GRANT_STATUS_SCHEMA_VERSION: Final = "omh_pr_delivery_grant_status/v1"
 STORE_DIRNAME: Final = "pr_delivery"
 GRANT_FILE_PREFIX: Final = "grant-"
 OPENED_FILE_PREFIX: Final = "opened-"
+BLOCKED_FILE_PREFIX: Final = "blocked-"
+BLOCKED_SCHEMA_VERSION: Final = "omh_pr_delivery_blocked/v1"
 
 TURN_ON_COMMAND: Final = "omh capability-policy pr-delivery on"
 TURN_OFF_COMMAND: Final = "omh capability-policy pr-delivery off"
@@ -83,6 +91,19 @@ MAX_GRANT_BYTES: Final = 16_384
 MODE_BITS_MEAN_SOMETHING: Final = os.name == "posix"
 MAX_OPENED_RECORDS: Final = 500
 MAX_OPENED_BYTES: Final = 1_048_576
+# The refusal record keeps its newest 500 rows; an append that finds more
+# than 600 trims it back, so the file is rewritten once per 100 refusals.
+MAX_BLOCKED_RECORDS: Final = 500
+BLOCKED_TRIM_AT: Final = 600
+MAX_BLOCKED_BYTES: Final = 2_097_152
+BLOCKED_COMMAND_CHARS: Final = 200
+BLOCKED_REASON_CHARS: Final = 300
+# `GH_TOKEN=...`, `api_key='...'`: the value of an assignment whose name says it is a secret.
+_SECRET_ASSIGNMENT: Final = re.compile(
+    r"([A-Za-z0-9_.-]*(?:TOKEN|SECRET|KEY|PASSWORD)[A-Za-z0-9_.-]*)=(\"[^\"]*\"?|'[^']*'?|\S+)", re.IGNORECASE)
+# GitHub's token prefixes (classic, OAuth, user, server, refresh, fine-grained), wherever they stand.
+_GITHUB_TOKEN: Final = re.compile(r"(?:gh[pousr]_|github_pat_)[A-Za-z0-9_]*", re.IGNORECASE)
+REDACTED: Final = "[redacted]"
 
 
 def valid_branch_prefix(value: object) -> bool:
@@ -109,6 +130,10 @@ def grant_path(omh_home: str | Path, hermes_home: str | Path) -> Path:
 
 def opened_prs_path(omh_home: str | Path, hermes_home: str | Path) -> Path:
     return store_dir(omh_home) / f"{OPENED_FILE_PREFIX}{_digest(hermes_home)}.jsonl"
+
+
+def blocked_path(omh_home: str | Path, hermes_home: str | Path) -> Path:
+    return store_dir(omh_home) / f"{BLOCKED_FILE_PREFIX}{_digest(hermes_home)}.jsonl"
 
 
 def _load_object(path: Path) -> tuple[dict | None, str]:
@@ -291,3 +316,89 @@ def append_opened_pr(
     except (OSError, RuntimeError, ValueError):
         return False
     return True
+
+
+def redact_command(text: str) -> str:
+    """``text`` with the value of every secret-named assignment and every GitHub token masked."""
+    masked = _SECRET_ASSIGNMENT.sub(lambda match: f"{match.group(1)}={REDACTED}", str(text or ""))
+    return _GITHUB_TOKEN.sub(REDACTED, masked)
+
+
+def _jsonl_rows(path: Path, schema_version: str, limit: int, max_bytes: int) -> list[dict]:
+    try:
+        if path.stat().st_size > max_bytes:
+            return []
+        lines = path.read_text(encoding="utf-8").splitlines()[-limit:]
+    except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
+        return []
+    rows: list[dict] = []
+    for line in lines:
+        try:
+            row = json.loads(line)
+        except ValueError:
+            continue
+        if isinstance(row, dict) and row.get("schema_version") == schema_version:
+            rows.append(row)
+    return rows
+
+
+def append_blocked(
+    omh_home: str | Path, hermes_home: str | Path, *, tool_name: str, command: str, reason: str, session_id: str
+) -> bool:
+    """Record one refusal of the PR delivery gate. Never raises; True when the line was written.
+
+    Appended the way the opened-PR record is (one ``O_APPEND`` write). When the
+    file holds more than ``BLOCKED_TRIM_AT`` lines it is rewritten with its
+    newest ``MAX_BLOCKED_RECORDS`` through a temporary file and a replace; a
+    refusal another process appends between that read and the replace can be
+    lost, which costs one row of a record, never a refusal.
+    """
+    row = {
+        "schema_version": BLOCKED_SCHEMA_VERSION,
+        "at": datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace("+00:00", "Z"),
+        "session_id": str(session_id or ""),
+        "tool_name": str(tool_name or ""),
+        "command": redact_command(str(command or ""))[:BLOCKED_COMMAND_CHARS],
+        "reason": redact_command(str(reason or ""))[:BLOCKED_REASON_CHARS],
+    }
+    line = (json.dumps(row, ensure_ascii=False, sort_keys=True) + "\n").encode("utf-8")
+    try:
+        path = blocked_path(omh_home, hermes_home)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+        try:
+            os.write(descriptor, line)
+        finally:
+            os.close(descriptor)
+        _trim_blocked(path)
+    except (OSError, RuntimeError, ValueError, UnicodeDecodeError):
+        return False
+    return True
+
+
+def _trim_blocked(path: Path) -> None:
+    lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+    if len(lines) <= BLOCKED_TRIM_AT:
+        return
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=path.parent)
+    try:
+        with os.fdopen(descriptor, "w", encoding="utf-8") as handle:
+            handle.writelines(lines[-MAX_BLOCKED_RECORDS:])
+        os.chmod(temporary, 0o600)
+        os.replace(temporary, path)
+    except OSError:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def read_recent(omh_home: str | Path, hermes_home: str | Path, limit: int = 20) -> dict[str, list[dict]]:
+    """The newest opened-PR and refusal rows of this profile, newest first. Never raises."""
+    count = max(0, int(limit))
+    try:
+        opened_path = opened_prs_path(omh_home, hermes_home)
+        refused_path = blocked_path(omh_home, hermes_home)
+    except (OSError, RuntimeError, ValueError):
+        return {"opened": [], "blocked": []}
+    opened = _jsonl_rows(opened_path, OPENED_PR_SCHEMA_VERSION, MAX_OPENED_RECORDS, MAX_OPENED_BYTES)
+    blocked = _jsonl_rows(refused_path, BLOCKED_SCHEMA_VERSION, BLOCKED_TRIM_AT, MAX_BLOCKED_BYTES)
+    return {"opened": opened[::-1][:count], "blocked": blocked[::-1][:count]}

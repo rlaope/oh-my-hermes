@@ -31,9 +31,9 @@ describe("liveFaceRow: one row of the live run holds the face", () => {
       s = at(s, ev, i);
       seen.push(row(s));
     });
-    // the dots keep the face through "recalled 2 memories" and the tool (the lines come under them, owner
-    // 2026-11-19); "It is" is not a whole line, so the dots stay; the turn's end takes the face away
-    expect(seen).toEqual(["typing", "typing", "typing", "typing", "typing", "typing", "typing", null, null]);
+    // the dots hold the face until the live line has something to say ("recalled 2 memories"); from then the line
+    // holds it through the tool and "It is" (not a whole line yet); the answer landing, then the turn's end, take it away
+    expect(seen).toEqual(["typing", "typing", "activity", "activity", "activity", "activity", "activity", null, null]);
   });
 
   it("leaves the face to a bot bubble that landed after the line; keeps it on the line beside an open ask", () => {
@@ -55,8 +55,16 @@ describe("liveFaceRow: one row of the live run holds the face", () => {
   });
 });
 
-describe("awaitingFirstToken: the typing dots stay until the answer starts", () => {
-  it("stays through status and tool steps, goes while an ask is open, ends at the first whole line of the answer", () => {
+describe("awaitingFirstToken: the typing dots show only while nothing else says the bot works", () => {
+  it("before the first token with no activity line: the dots stay", () => {
+    let s = initialState();
+    s = at(s, { event: "turn.start", bot: "kami" }, 0);
+    s = at(s, { event: "thinking", bot: "kami" }, 1);
+    expect(awaitingFirstToken(s.chats.kami)).toBe(true);
+    expect(row(s)).toBe("typing");
+  });
+
+  it("go once the activity line shows (a status, a tool), stay gone through an ask and after it", () => {
     let s = initialState();
     const seen: boolean[] = [];
     const evs: BridgeEvent[] = [
@@ -76,8 +84,9 @@ describe("awaitingFirstToken: the typing dots stay until the answer starts", () 
     seen.push(awaitingFirstToken(s.chats.kami));
     s = at(s, { event: "delta", bot: "kami", text: " fine.\n" }, 10);
     seen.push(awaitingFirstToken(s.chats.kami));
-    expect(seen).toEqual([true, true, true, true, false, true, true, false]);
-    // the line keeps the one ringed face while the dots sit under it
+    // turn.start: dots; the status line takes over from then on, so the dots never show beside it
+    expect(seen).toEqual([true, false, false, false, false, false, false, false]);
+    // once a whole line of the answer shows, it carries the one ringed face
     expect(row(s)).toBe("streaming");
   });
 });

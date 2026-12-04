@@ -49,14 +49,14 @@ describe("the model-setup command", () => {
 });
 
 describe("the one-time line", () => {
-  it("after the first-run install of Hermes asks for the default bot's chat", async () => {
-    const { p, wants } = make([sk("omh-model-setup")]);
-    p.installed("default");
-    expect(p.getState()).toMatchObject({ phase: "pending", want: "default" });
-    p.installed(); // the + menu's install of oh-my-hermes alone keeps the bot in view
+  it("after the first-run install of Hermes shows the default bot's chat and offers no line (2026-12-03)", () => {
+    const { p, storage, wants } = make([sk("omh-model-setup")]);
+    p.firstRun();
+    expect(p.getState().phase).toBe("off");
+    expect(storage.m.get(PROMPT_KEY)).toBeUndefined();
+    p.installed(); // the + menu's install of oh-my-hermes alone keeps the bot in view and offers the line
     expect(wants).toEqual(["default", null]);
-    await p.check("default");
-    expect(p.getState()).toMatchObject({ phase: "ready", bot: "default", want: null });
+    expect(p.getState().phase).toBe("pending");
   });
 
   it("is off for a person who never installed through omher", () => {
@@ -71,7 +71,7 @@ describe("the one-time line", () => {
     expect(storage.m.get(PROMPT_KEY)).toBe("pending");
     expect(shown()).toBe(1);
     await p.check("kami");
-    expect(p.getState()).toEqual({ phase: "ready", bot: "kami", command: "/omh-model-setup", restart: false, want: null });
+    expect(p.getState()).toEqual({ phase: "ready", bot: "kami", command: "/omh-model-setup", restart: false });
   });
 
   it("asks again, then gives the restart line when the command never shows", async () => {

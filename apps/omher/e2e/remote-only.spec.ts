@@ -118,11 +118,12 @@ test.use({ colorScheme: "dark" });
 test("the first screen offers both: install here, or connect to a server over SSH", async ({ page }) => {
   await stub(page, { mode: "local" });
   await page.goto("/");
-  const choices = page.getByTestId("gate-choices");
-  await expect(choices.getByTestId("gate-choice-install")).toHaveAttribute("aria-pressed", "true");
+  // the server choice sits under Details (first-run screen, 2026-12-03): the first screen shows Install alone
   await expect(page.getByTestId("setup-install")).toBeVisible();
+  await expect(page.getByTestId("gate-choices")).toHaveCount(0);
   await shots(page, "gate-install");
-  await choices.getByTestId("gate-choice-remote").click();
+  await page.getByTestId("setup-details-toggle").click();
+  await page.getByTestId("gate-choices").getByTestId("gate-choice-remote").click();
   await expect(page.getByTestId("setup-head")).toHaveText("Use Hermes on a server");
   await expect(page.getByTestId("setup-install")).toHaveCount(0);
   await expect(page.getByTestId("remote-host")).toBeFocused();
@@ -138,6 +139,7 @@ test("the first screen offers both: install here, or connect to a server over SS
 test("Check lists the server's bots before anything is saved; Connect lands in the app with them", async ({ page }) => {
   await stub(page, { mode: "local" });
   await page.goto("/");
+  await page.getByTestId("setup-details-toggle").click();
   await page.getByTestId("gate-choice-remote").click();
   await page.getByTestId("remote-host").fill("demo@vps");
   await page.getByTestId("remote-port").fill("2222");
@@ -164,6 +166,7 @@ test("Check lists the server's bots before anything is saved; Connect lands in t
 test("a key the server refuses names ssh-copy-id; an unknown host says so with ssh's line", async ({ page }) => {
   await stub(page, { mode: "local" });
   await page.goto("/");
+  await page.getByTestId("setup-details-toggle").click();
   await page.getByTestId("gate-choice-remote").click();
   await page.getByTestId("remote-host").fill("demo@denied");
   await page.getByTestId("remote-check").click();
@@ -198,7 +201,7 @@ test("on a server: Settings shows the Server block; Use this computer goes back 
   await page.getByTestId("remote-cancel").click();
   await expect(page.getByTestId("change-server")).toHaveCount(0);
   await page.getByTestId("server-leave").click();
-  await expect(page.getByTestId("gate-choices")).toBeVisible();
+  await expect(page.getByTestId("setup-details-toggle")).toBeVisible();
   await expect(page.getByTestId("setup-install")).toBeVisible();
   expect(await calls(page)).toEqual([]); // a fresh page after the reload; the leave was asked before it
   expect(await page.evaluate(() => localStorage.getItem("e2e.remoteMode"))).toBeNull();
@@ -257,6 +260,7 @@ test("the update button shows on the gate, so a person stuck there can update in
   await page.goto("/");
   const upd = page.getByTestId("gate-update").getByTestId("update-btn");
   await expect(upd).toHaveText("Update to 9.9.9");
+  await page.getByTestId("setup-details-toggle").click();
   await page.getByTestId("gate-choice-remote").click();
   await expect(upd).toBeVisible();
   await upd.click();
@@ -349,6 +353,7 @@ test("a Check that answers after its form is gone closes its link", async ({ pag
   await stub(page, { mode: "local", checkMs: 600 });
   const ops = sentOps(page);
   await page.goto("/");
+  await page.getByTestId("setup-details-toggle").click();
   await page.getByTestId("gate-choice-remote").click();
   await page.getByTestId("remote-host").fill("demo@vps");
   await page.getByTestId("remote-check").click();

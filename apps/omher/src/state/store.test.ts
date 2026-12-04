@@ -59,7 +59,10 @@ describe("activityText", () => {
     expect(activityText("patch", "f")).toBe("Editing f");
     expect(activityText("delegate_task", "t")).toBe("Asking t");
     expect(activityText("skill_view", "plan")).toBe("Using skill plan");
-    expect(activityText("custom_tool", "x")).toBe("custom_tool x");
+    // an unknown tool reads as its name with underscores spaced, as the step list shows it (verbs.ts)
+    expect(activityText("custom_tool", "x")).toBe("custom tool x");
+    expect(activityText("vision_analyze", "")).toBe("Analyzing image");
+    expect(activityText("browser_navigate", "https://a.b")).toBe("Opening https://a.b");
     expect(activityText("terminal", "")).toBe("Running");
   });
 });
@@ -112,7 +115,8 @@ describe("reducer: a full turn", () => {
 
   it("shows the latest tool text while running, then status text", () => {
     let s = run(initialState(), realTurn("kami").slice(0, 4));
-    expect(s.chats.kami.turn!.status).toBe("Running echo omher-probe");
+    // a terminal step's running line names the work, never the shell line (the command stays in the details)
+    expect(s.chats.kami.turn!.status).toBe("Running a command");
     s = run(s, [{ event: "status", bot: "kami", text: "Summarising" }]);
     expect(s.chats.kami.turn!.status).toBe("Summarising");
     s = run(s, [{ event: "delta", bot: "kami", text: "ab" }, { event: "delta", bot: "kami", text: "cd" }]);
@@ -202,7 +206,7 @@ describe("reducer: a full turn", () => {
     ]);
     expect(s.chats.kami.turn!.status).toBe("Waiting for approval");
     s = reduce(s, { type: "approval.resolved", bot: "kami", request_id: "r1", choice: "once" });
-    expect(s.chats.kami.turn!.status).toBe(activityText("terminal", "echo one > one.txt"));
+    expect(s.chats.kami.turn!.status).toBe("Running a command");
     s = run(s, [{ event: "tool.end", bot: "kami", tool_id: "b1", name: "terminal", ok: true, ms: 5 }]);
     // a question with no step running goes back to the plain working line
     s = run(s, [{ event: "clarify.request", bot: "kami", request_id: "q1", question: "Red or blue?", choices: ["Red", "Blue"] }]);
@@ -675,6 +679,30 @@ function fakeBridge() {
 }
 
 describe("store", () => {
+  it("dispose stops the sleep sampler that init started (a dropped store leaves no timer)", async () => {
+    const started: unknown[] = [];
+    const cleared: unknown[] = [];
+    const [set, clear] = [globalThis.setInterval, globalThis.clearInterval];
+    globalThis.setInterval = ((f: () => void, ms?: number) => {
+      const h = set(f, ms);
+      if (ms === 15_000) started.push(h);
+      return h;
+    }) as typeof setInterval;
+    globalThis.clearInterval = ((h: Parameters<typeof clearInterval>[0]) => {
+      cleared.push(h);
+      clear(h);
+    }) as typeof clearInterval;
+    try {
+      const store = createStore(fakeBridge().bridge, { now: () => T0 });
+      await store.actions.init();
+      expect(started).toHaveLength(1);
+      store.dispose();
+      expect(cleared).toContain(started[0]);
+    } finally {
+      [globalThis.setInterval, globalThis.clearInterval] = [set, clear];
+    }
+  });
+
   it("init loads bots, lists one (the first, no default here), selects it and loads only its chat", async () => {
     const f = fakeBridge();
     const store = createStore(f.bridge, { now: () => T0 });

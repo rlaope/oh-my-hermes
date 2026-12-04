@@ -32,6 +32,7 @@ import { t } from "../i18n";
 import { askFrom, askText, isSessionChat, useStore, type Ask } from "../state/store";
 import { SessionFace } from "../sessions/SessionFace";
 import { AgentMark } from "../sessions/AgentMark";
+import { TermRowMark } from "../sessions/TermRowMark";
 import { termAskKey, useTermAsks, type TermAsk } from "../sessions/termAsks";
 import { getSessions } from "../sessions/sessions";
 import { choiceIndexForKey } from "../chat/cards/choices";
@@ -309,6 +310,7 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
                     className="needs-item"
                     data-testid="needs-item"
                     data-term={x.session}
+                    data-from={x.from}
                     onKeyDown={(ev) => {
                       // 1, 2, 3 on the entry pick as they do on its options (never typed into the terminal)
                       const m = x.menu;
@@ -323,7 +325,8 @@ export function NeedsStrip({ asks, prs = [] }: { asks: Ask[]; prs?: FailingThrea
                     }}
                   >
                     <span className="ss-face" style={{ width: 20, height: 20 }} data-testid="session-face">
-                      <AgentMark agent={x.agent} size={11} />
+                      {/* a program's own report (rule 79) may come from any program, a plain shell's script too */}
+                      {x.from === "report" ? <TermRowMark agent={x.agent === "shell" ? null : x.agent} size={11} /> : <AgentMark agent={x.agent} size={11} />}
                     </span>
                     <span className="needs-m">
                       <span className="needs-r1">

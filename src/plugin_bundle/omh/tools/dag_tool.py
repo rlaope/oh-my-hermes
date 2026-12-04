@@ -47,6 +47,11 @@ node (`dag_run.offerable`), `export` is refused, and every reply says the
 run is paused and how the person resumes it (`dag_run.paused_say`). A node
 whose child the person stopped is refused by `settle`. The tool has no
 action that lifts the pause: that is the person's key.
+
+A call that wrote a run's record ends with one `dag.changed` event to the
+Hermes Desktop pane through Hermes' own plugin event API (`desktop_events`):
+the run's session key, run id and session id, nothing else. A call that wrote
+nothing sends none, and the answer is the same bytes with or without it.
 """
 from __future__ import annotations
 
@@ -69,6 +74,7 @@ from .. import dag_run, omh_identities as _omh_identities, runtime_paths
 from ..delegation_graph import closing_usage, run_usage_text
 from ..delegation_ledger import exit_of, oneshot_children_spawned, read_ledger, with_unjoined_stop
 from ..delegation_snapshot import dag_added_clause, shown_lanes
+from ..desktop_events import send_dag_changed
 from ..delegation_backend_mode import (
     DEFAULT_BACKEND,
     Quoted,
@@ -244,7 +250,8 @@ OMH_DAG_SCHEMA = {
                 },
             },
             "node": {"type": "string",
-                     "description": "settle / repair: the node id. extend: the node whose check found the gap."},
+                     "description": "settle / repair: the node id. extend: the node whose check found the gap. "
+                                    "ready: a parked node whose wait ended."},
             "outcome": {"type": "string", "enum": list(dag_run.OUTCOMES)},
             "settles": {"type": "array",
                         "items": {"type": "object", "properties": {
@@ -278,6 +285,35 @@ OMH_DAG_SCHEMA = {
 
 
 def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
+    """The tool's answer; when the call wrote the run's record, one `dag.changed` event to the Desktop pane after it.
+
+    Whether the call wrote is read off the record file itself (`_stamp` before and after: every write replaces it),
+    so each action that writes is covered by the same rule and a call that wrote nothing sends nothing. The answer
+    is built first and returned as it is: the event never changes it. A call that raises after its write still
+    sends: the record changed whatever became of the answer.
+    """
+    watched: list[tuple[Path, str, str, tuple[int, int, int] | None]] = []
+    try:
+        return _answer(args, kwargs, watched)
+    finally:
+        for path, run, session_id, before in watched:
+            if _stamp(path) != before:
+                send_dag_changed(path.parent.name, run, session_id)
+
+
+def _stamp(path: Path) -> tuple[int, int, int] | None:
+    """The record file's identity: `dag_run.write_run` replaces the file, so a write changes it. None: no file."""
+    try:
+        status = os.stat(path)
+    except OSError:
+        return None
+    return status.st_ino, status.st_mtime_ns, status.st_size
+
+
+def _answer(args: Mapping[str, object], kwargs: Mapping[str, object],
+            watched: list[tuple[Path, str, str, tuple[int, int, int] | None]]) -> str:
+    """``watched`` gets the record file this call may write, its run and session ids, and its stamp before the call
+    (`omh_dag_handler`)."""
     action = str(args.get("action", ""))
     if action not in _ACTIONS:
         return _refused(action, "invalid_action", f"Use one of: {', '.join(_ACTIONS)}.")
@@ -309,6 +345,13 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
         task = str(kwargs.get("task_id") or "default")
         live = configured_owner_ids(omh_home) if action != "cancel" else frozenset()
         if action == "define":
+            try:
+                defined = dag_run.valid_id(args.get("run"), "invalid_run_id", "")
+            except dag_run.DagRefusal:
+                defined = ""  # `_define` refuses it by name and writes nothing
+            if defined:
+                path = dag_run.record_path(omh_home, durable, defined)
+                watched.append((path, defined, durable, _stamp(path)))
             return _define(args, omh_home, hermes_home, durable, segments, now, shown, task, limits=limits,
                            ignored=ignored, chosen=turn_owners(session), live=live)
         found = _find(omh_home, segments, args.get("run"))
@@ -317,6 +360,7 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
         if found is None:
             return _refused(action, "run_not_found", "No dag run by that id in this conversation; define it first.")
         record, path = found
+        watched.append((path, str(record.get("run") or ""), str(record.get("session_id") or ""), _stamp(path)))
         # Read before anything changes: a detector that cannot answer refuses the call with the record untouched.
         budget = oneshot_budget(hermes_home, segments) if action in ("ready", "settle", "repair", "extend") else None
         with dag_run.locked(path):
@@ -360,6 +404,17 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
                                extra={"still_running": live} if live else None,
                                now=now, limits=limits, ignored=ignored, spent=(hermes_home, children))
             if action == "ready":
+                if args.get("node") is not None:
+                    # The watcher the parent armed for a parked node ended: its node goes out now, not at wake_at.
+                    woken = dag_run.valid_id(args.get("node"), "invalid_node_id",
+                                             "ready takes a node only to end a parked node's wait early.")
+                    changed, late = dag_run.wake(record, derived, woken, now, args.get("handle"))
+                    if changed:
+                        record["updated_at"] = now
+                        dag_run.write_run(path, record)
+                        derived = dag_run.derive(record, children, now)
+                    return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown,
+                                  task=task, live=live, budget=budget, limits=limits, ignored=ignored, note=late)
                 return _ready(action, record, path, derived, children, omh_home, hermes_home, now, shown, task=task, live=live,
                               budget=budget, limits=limits, ignored=ignored)
             if action == "settle":
@@ -398,6 +453,8 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
                 if happened == "escalated":
                     higher = next(item for item in record["nodes"] if item["id"] == node)["category"]
                     say = f"Node {node} goes up to {higher}; it is offered again with the question it stopped on."
+                if happened == "parked":
+                    say = _parked_say(node, record, now, armable=budget is None)
                 unread = str(next(item for item in record["nodes"] if item["id"] == node)["attempts"][-1]
                              .get("handoff_unread") or "")
                 if happened == "accepted" and unread:
@@ -413,7 +470,7 @@ def omh_dag_handler(args: Mapping[str, object], **kwargs: object) -> str:
                     return _settled_next_refused(action, record, derived, shown,
                                                  {"node": node, "outcome": happened}, refusal, now=now,
                                                  limits=limits, ignored=ignored, hermes_home=hermes_home,
-                                                 children=children)
+                                                 children=children, also=say)
             if action == "repair":
                 node = dag_run.valid_id(args.get("node"), "invalid_node_id", "Name the failed node to repair.")
                 added = dag_run.repair(record, derived, node, args.get("nodes"), now,
@@ -927,6 +984,13 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
     Under a pinned backend root, read in that backend only (the path names no
     file of this host). Otherwise the host check, then, for a run kept on a
     Docker or SSH terminal, the same path in that backend.
+
+    A file of this host that still has a ``PARKED:`` line is found, with
+    ``dag_run.HANDOFF_PARKED`` as unread: its child handed a wait back, or the
+    attempt that resumed the park never wrote its own report over the parked
+    one, and `settle` refuses ``accepted`` for it. Inside a Docker or SSH
+    terminal the line is not looked for (the probe answers only whether the
+    file is there).
     """
     if record.get("handoff_root"):
         return backend_handoff(dag_run.node_handoff(record, omh_home, node), task_id)
@@ -934,7 +998,8 @@ def read_handoff(record: Mapping[str, Any], omh_home: Path, node: str, task_id: 
     if _left_by_stopped_attempt(record, path, node):
         return False, ""
     if path.is_file() and not path.is_symlink():
-        return True, ""
+        head = _host_head(path)
+        return True, dag_run.HANDOFF_PARKED if head is not None and dag_run.hands_a_wait_back(head) else ""
     if record.get("backend") not in REMOTE_BACKENDS:
         return False, ""
     return backend_handoff(str(path), task_id)
@@ -995,7 +1060,10 @@ def read_handoff_criteria(record: Mapping[str, Any], omh_home: Path, node: str,
         return False, "", []
     if path.is_file() and not path.is_symlink():
         head = _host_head(path)
-        return (False, dag_run.HANDOFF_UNREADABLE, []) if head is None else (True, "", dag_run.criterion_lines(head))
+        if head is None:
+            return False, dag_run.HANDOFF_UNREADABLE, []
+        return (True, dag_run.HANDOFF_PARKED if dag_run.hands_a_wait_back(head) else "",
+                dag_run.criterion_lines(head))
     if record.get("backend") not in REMOTE_BACKENDS:
         return False, "", []
     return backend_criterion_lines(str(path), task_id)
@@ -1231,9 +1299,11 @@ def _ready(
     isolated = not waits and _isolation_holds(record, offered, coding, hermes_home)
     backend = delegation_backend(omh_home, hermes_home)
     local_held = [node_id for node_id in dag_run.local_blocked(record, offered, backend) if node_id not in coding]
+    # One completion per call (Hermes' default): the nodes of a category go apart where one finishing first lets
+    # other work start (`dag_run.calls_for`). With a completion per node there is nothing to wait for in a call.
     calls, held = ([], []) if waits or isolated else dag_run.calls_for(
         record, derived, free_slots=slots["free"], per_call=slots["cap"], omh_home=omh_home, now=now, skip=coding,
-        task_budget=task_budget, backend=backend, limits=limits)
+        task_budget=task_budget, backend=backend, limits=limits, separate=not slots["independent_completions"])
     # With the one-shot budget spent, a held node never gets a child: once nothing else is out, it is the parent's.
     spent_out = task_budget is not None and held and task_budget - sum(len(call["tasks"]) for call in calls) <= 0
     mine: list[str] = []
@@ -1406,6 +1476,34 @@ def _batch_settle(args: Mapping[str, object], record: dict[str, Any], path: Path
                                      ignored=ignored, hermes_home=hermes_home, children=children)
 
 
+def _parked_say(node_id: str, record: Mapping[str, Any], now: float, *, armable: bool) -> str:
+    """What a park is told: when the node goes out again, and what brings the turn that sends it.
+
+    A session resumes only when a person writes to it or Hermes delivers a completion notice
+    (`remote_wait_nudge`), and OMH starts no timer, so a park nothing listens for is offered again only when a
+    later turn happens to call `ready`. Read from the run records and Hermes session stores of one machine
+    (2026-10-25 to 2026-12-01, 35 parks that were resumed; not a committed artifact): half went out more than 18
+    minutes after their ``wake_at`` and a tenth more than six hours after. ``armable``: not in a one-shot session,
+    which ends with its turn and has no later notice to wait for.
+
+    The call it gives names the run (a bare ``node`` would go to the conversation's newest run) and the handle
+    (`dag_run.wake` leaves a later park of the same node alone when an earlier wait's watcher ends).
+    """
+    attempt = next(item for item in record["nodes"] if str(item["id"]) == node_id)["attempts"][-1]
+    deadline = float(attempt["wake_at"])
+    say = (f"Node {node_id} is parked on {attempt['handle']} and is offered again at its wake_at "
+           f"({time.strftime('%Y-%m-%d %H:%M', time.gmtime(deadline))} UTC) at the latest.")
+    if not armable:
+        return say
+    return (f"{say} Nothing wakes this session by itself, and OMH starts no timer: arm the wait now with terminal "
+            "(background=true, notify=true) on a command that exits when that work ends (a CI run: `gh pr checks "
+            f"<number> --watch` or `gh run watch <id>`; anything else: `sleep {max(1, int(deadline - now))}`). When "
+            "its notice opens a turn, or the notice of a process the child handed to you, whatever the exit code, "
+            f"call omh_dag action=ready run={record['run']} node={node_id} "
+            f"handle={json.dumps(str(attempt['handle']), ensure_ascii=False)}: the node goes out at once, before "
+            "wake_at, and its child reads what the wait came to. Do not poll in the foreground.")
+
+
 def _isolation_holds(record: Mapping[str, Any], offered: list[str], coding: list[str], hermes_home: Path) -> bool:
     """Whether a node `ready` would hand to `delegate_task` is held because each child would get its own worktree.
 
@@ -1502,15 +1600,19 @@ def _fast_off_lane_say(nodes: Mapping[str, Mapping[str, Any]], ids: Sequence[str
 def _settled_next_refused(action: str, record: Mapping[str, Any], derived: Mapping[str, Mapping[str, Any]],
                           shown: set[str] | None, settled: object, refusal: dag_run.DagRefusal, *, now: float,
                           limits: dag_run.Limits, ignored: tuple[str, ...], hermes_home: Path,
-                          children: list[dict[str, Any]]) -> str:
+                          children: list[dict[str, Any]], also: str = "") -> str:
     """The reply for a settle whose nodes are on disk but whose next wave `ready` refused: `status: ok`, `settled`, and
-    the refusal as `next_refused`, so a batch that was written is never reported as refused."""
+    the refusal as `next_refused`, so a batch that was written is never reported as refused. ``also``: what the
+    settle itself had to say (a park's wait to arm, a handoff that was not checked), which the refusal must not
+    swallow."""
     named = (", ".join(f"{item.get('node', '')} as {item.get('outcome', '')}" for item in settled)
              if isinstance(settled, (list, tuple))
              else f"{settled.get('node', '')} as {settled.get('outcome', '')}" if isinstance(settled, Mapping) else "")
     say = (f"Recorded {named}, but scheduling the next wave was refused ({refusal.reason}): {refusal.say} "
            "The settlements are on disk, so settling them again is refused as node_not_out: fix what the refusal "
            "names, then call ready.")
+    if also:
+        say = f"{say} {also}"
     payload: dict[str, Any] = {"calls": [],
                                "settled": ([dict(item) for item in settled] if isinstance(settled, (list, tuple))
                                            else dict(settled) if isinstance(settled, Mapping) else settled),
@@ -1880,6 +1982,10 @@ def export_goal(record: Mapping[str, Any], units: list[dict[str, Any]]) -> str:
     nodes = {str(node["id"]): node for node in record["nodes"]}
     lines = [f"dag-ulw run {record['name']}: {record.get('goal') or record['name']}",
              "Each unit's instructions follow under its unit id; do only your own unit's."]
+    criteria = dag_run.run_criteria(record)
+    if criteria:
+        # An exported builder reads what the verify node will judge the run by, as a native one does in `task_for`.
+        lines += ["", dag_run.CRITERIA_HEAD_LINE, *(f"- {item['id']}: {item['text']}" for item in criteria)]
     for unit in units:
         node = nodes[unit["unit_id"]]
         lines += ["", f"## {unit['unit_id']}", str(node["prompt"])]

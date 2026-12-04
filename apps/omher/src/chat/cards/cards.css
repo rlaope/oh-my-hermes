@@ -20,6 +20,14 @@
   line-height: 1.45;
   overflow-wrap: anywhere;
 }
+/* Hermes' own reason under a generic title (another language than English): one quiet line */
+.card-reason {
+  margin-top: -4px;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
 /* A risky command gets a red rail and one warning line; the buttons stay exactly as they are. */
 .card.risky {
   box-shadow: inset 3px 0 0 var(--danger);
@@ -480,6 +488,27 @@
   max-width: 100%;
 }
 .th-link .line-ic {
+  color: var(--muted);
+}
+/* the line's live half: the thread's state mark and its last line, cut to the column */
+.th-link {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 100%;
+}
+.th-link .line-t {
+  flex: none;
+}
+.th-link .th-g {
+  flex: none;
+}
+.th-link-sub {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   color: var(--muted);
 }
 /* the title reads as a link the way the Slack/Discord link chips do (links.css .lk-t): a hairline underline at rest,

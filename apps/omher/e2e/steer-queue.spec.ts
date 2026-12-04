@@ -190,20 +190,28 @@ test("steer reply: the bot's first words after it took the steer show under it, 
   expect(r!.x + r!.width).toBeLessThanOrEqual(b!.x + b!.width + 1);
 });
 
-test("live line: a long command is cut to a glance with the full text on hover, and the line stays short", async ({ page }) => {
+test("live line: a long path is cut to a glance with the full text on hover, and the line stays short", async ({ page }) => {
   await running(page);
-  const long = "cd /Users/you/work/api-server && pnpm -s exec vitest run src/state/store.test.ts --reporter verbose";
-  await mock("mock.emit", { events: [{ event: "tool.start", bot: "kami", tool_id: "ll1", name: "terminal", detail: long }] });
+  // a shell line never shows on the live line: it names the work, the command stays in the details
+  const cmd = "cd /Users/you/work/api-server && pnpm -s exec vitest run src/state/store.test.ts --reporter verbose";
+  await mock("mock.emit", { events: [{ event: "tool.start", bot: "kami", tool_id: "ll0", name: "terminal", detail: cmd }] });
   const line = page.locator("[data-testid=activity][data-state=live]");
   const text = line.getByTestId("activity-text");
-  await expect(text).toContainText("cd /Users/you/work");
-  expect(((await text.textContent()) ?? "").length).toBeLessThanOrEqual("Running ".length + 24);
-  await expect(line.locator(".act-live")).toHaveAttribute("title", `Running ${long}`);
+  await expect(text).toHaveText("Running a command");
+  const long = "/Users/you/work/api-server/src/state/store.test.ts.snapshots/reporter-verbose.txt";
+  await mock("mock.emit", { events: [
+    { event: "tool.end", bot: "kami", tool_id: "ll0", name: "terminal", ok: true, ms: 5 },
+    { event: "tool.start", bot: "kami", tool_id: "ll1", name: "read_file", detail: long },
+  ] });
+  await expect(text).toContainText("/Users/you/work");
+  expect(((await text.textContent()) ?? "").length).toBeLessThanOrEqual("Reading ".length + 24);
+  await expect(line.locator(".act-live")).toHaveAttribute("title", `Reading ${long}`);
   const [h, tl] = await Promise.all([line.getByTestId("activity-toggle").boundingBox(), page.getByTestId("timeline").boundingBox()]);
   expect(h!.width).toBeLessThanOrEqual(Math.min(0.4 * tl!.width, 340) + 1);
-  // the typing dots stay above it, with the one ringed face
-  await expect(page.getByTestId("typing")).toBeVisible();
-  await expect(page.getByTestId("typing-ring")).toHaveCount(1);
+  // the line alone says the bot works: no typing dots beside it, and it carries the one ringed face
+  await expect(page.getByTestId("typing")).toHaveCount(0);
+  await expect(line.getByTestId("face-ring")).toHaveCount(0); // the face sits in the row's face column, beside the line
+  await expect(page.locator(".row-activity.live-line [data-testid=face-ring]")).toHaveCount(1);
 });
 
 test("shots: a waiting bubble, dark/light, en/ko, 900x600", async ({ page }) => {

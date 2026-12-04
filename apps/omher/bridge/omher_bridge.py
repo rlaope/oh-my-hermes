@@ -2875,6 +2875,11 @@ def run_summary(run: dict) -> dict:
                      "failed": states.count("failed") + states.count("blocked") - fixed}
     if fixed:
         out["counts"]["repaired"] = fixed
+    # which running nodes are quiet, and since when: a helper going quiet or writing again moves no time and no count,
+    # so without this an open graph would not read the run again
+    quiet = {n["id"]: n["quiet"] for n in run["nodes"] if n["state"] == "running" and n.get("quiet") is not None}
+    if quiet:
+        out["quiet"] = quiet
     return out
 
 
@@ -5421,6 +5426,20 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
                 for sid in todo:
                     facts.setdefault(sid, {})
                 want = set(up.values())
+            # a conversation Hermes compressed is several sessions (thread_lineage): compression carries the title to
+            # the newest and clears it on the ones before, so a run started before it has an untitled parent. Each
+            # origin session gets its conversation's ids and the title one of them still carries.
+            for sid, f in list(facts.items()):
+                if not f.get("source") or f.get("up"):
+                    continue
+                ids = thread_lineage(con, sid)
+                if len(ids) < 2:
+                    continue
+                f["lineage"] = ids
+                if not f["title"]:
+                    marks = ",".join("?" * len(ids))
+                    titles = dict(con.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})", ids).fetchall())
+                    f["title"] = next((t for i in ids if isinstance(t := titles.get(i), str) and t), "")
         finally:
             con.close()
     except sqlite3.Error:
@@ -5430,7 +5449,9 @@ def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[s
 
 def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
     """A run's origin for the UI: `{session, kind}` with kind `main` (the bot's own chat), `thread` (one of its
-    omher threads, with `title`), `auto` (a cron run) or `other` (another channel: `source` and `title`)."""
+    omher threads, with `title`), `auto` (a cron run) or `other` (another channel: `source` and `title`). A session
+    Hermes' compression made one conversation with others also carries `lineage`: every id of that conversation, so
+    the run matches the chat on screen whichever of them the app holds."""
     seen = 0
     while facts.get(session, {}).get("up") and seen < 5:
         session, seen = facts[session]["up"], seen + 1
@@ -5439,12 +5460,16 @@ def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
         return None
     source, title = f["source"].lower(), " ".join(f["title"].split())
     if title.startswith(THREAD_PREFIX.strip()) and source in LOCAL_SOURCES:
-        return {"session": session, "kind": "thread", "title": _clip(thread_name(f["title"]), ORIGIN_TITLE_MAX)}
-    if source in LOCAL_SOURCES and title == BOT_CHAT_TITLE:
-        return {"session": session, "kind": "main"}
-    if source == "cron":
-        return {"session": session, "kind": "auto", "title": _clip(title, ORIGIN_TITLE_MAX)}
-    return {"session": session, "kind": "other", "source": _clip(source, 32), "title": _clip(title, ORIGIN_TITLE_MAX)}
+        out = {"session": session, "kind": "thread", "title": _clip(thread_name(f["title"]), ORIGIN_TITLE_MAX)}
+    elif source in LOCAL_SOURCES and title == BOT_CHAT_TITLE:
+        out = {"session": session, "kind": "main"}
+    elif source == "cron":
+        out = {"session": session, "kind": "auto", "title": _clip(title, ORIGIN_TITLE_MAX)}
+    else:
+        out = {"session": session, "kind": "other", "source": _clip(source, 32), "title": _clip(title, ORIGIN_TITLE_MAX)}
+    if f.get("lineage"):
+        out["lineage"] = list(f["lineage"])
+    return out
 
 
 def attach_routes(delegs: list[dict], records: list[dict], sessions: set[str]) -> list[dict]:
@@ -5608,6 +5633,9 @@ def attach_delegations(run: dict, delegs: list[dict]) -> dict:
             continue
         for k, v in _task_node(*last).items():
             node.setdefault(k, v)
+        # a running node whose latest helper's log went quiet says when it last wrote (as a fan-out's node does)
+        if node.get("state") == "running" and last[0].get("quiet") is not None:
+            node["quiet"] = last[0]["quiet"]
     return run
 
 
@@ -8496,7 +8524,7 @@ def reply_gist(text: str, n: int = 220) -> str:
 
 def origin_link(source: str, origin: dict) -> tuple[str | None, str | None]:
     """(url, place) for a session's origin: a link that opens the thread in its own app, and a short
-    place name ("#product-opengateway", "#cron"). Either may be None."""
+    place name ("#product-web", "#cron"). Either may be None."""
     s = lambda k: str(origin.get(k) or "").strip()
     chat, thread, guild, name = s("chat_id"), s("thread_id"), s("guild_id") or s("scope_id"), s("chat_name")
     url = place = None
@@ -8621,6 +8649,13 @@ def _row_text(row: dict) -> str:
 # the person: agent/prompt_builder.py STEER_MARKER_OPEN / STEER_MARKER_CLOSE. A reopened chat shows only what was typed.
 STEER_ROW = re.compile(r"^\s*\[OUT-OF-BAND USER MESSAGE\b[^\]\n]*\]\s*\n?(.*?)\s*\[/OUT-OF-BAND USER MESSAGE\]\s*$", re.S)
 STEER_MARK_ANY = re.compile(r"\[/?OUT-OF-BAND USER MESSAGE\b[^\]\n]*\]")
+
+
+def _cli_viewer(snap: dict) -> bool:
+    """Classic CLI turns return unread steers in their receipt for the viewer to send next. Other surfaces'
+    gateways run that follow-up themselves; never replay theirs here (gateway/session_cli_turn.py)."""
+    info = snap.get("info") or {}
+    return info.get("source") in ("cli", "oneshot", "tool")
 
 
 def unwrap_steer(text: str) -> tuple[str, bool]:
@@ -8757,6 +8792,21 @@ BATCH_SHOWN = 10
 FOLD_HEAD = re.compile(r"\[IMPORTANT: (\d{1,4}) background process(?:es completed| results arrived while this session was"
                        r" busy)\. Treat [^\n\]]{0,300}\]\n\n")
 NOTICE_FOOTER = "\n\n[INTERNAL NOTIFICATION — generated by the Hermes gateway"  # gateway/run_notifications.py
+# gateway/response_filters.py `LIVE_GATEWAY_SILENT_MARKERS`: an answer that is only one of these is Hermes' intentional
+# silence (agent/turn_empty_response.py stores `[SILENT]` for a notification turn that added nothing)
+SILENCE_MARKERS = frozenset({"[SILENT]", "SILENT", "NO_REPLY", "NO REPLY"})
+
+
+def silence_marker(text) -> bool:
+    """Whether an answer is only Hermes' silence token: Hermes' own exact test when it imports, else the bare tokens.
+    A reply that merely mentions one is an answer."""
+    if not isinstance(text, str) or not text.strip():
+        return False
+    try:
+        from gateway.response_filters import is_intentional_silence_response
+    except ImportError:
+        return " ".join(text.strip().upper().split()).strip("`*_. ") in SILENCE_MARKERS
+    return is_intentional_silence_response(text) is True
 
 
 def _bot_text(value, n: int) -> str:
@@ -9221,6 +9271,26 @@ def _bot_rows(rows, bots: dict[str, str], acked: dict[str, str], sent: dict[str,
     return cards, wakes, by_delivery
 
 
+def _silent_wakes(rows, answers: set[int]) -> dict[int, int]:
+    """Each `process_complete` row whose turn answered only Hermes' silence token (rule 59): its index -> that answer's.
+    Such a turn said nothing new: its line reads already reported and the token is not drawn as a message."""
+    out: dict[int, int] = {}
+    for i, row in enumerate(rows):
+        if not (isinstance(row, dict) and row.get("role") == "user" and row.get("display_kind") == "process_complete"):
+            continue
+        for j in range(i + 1, len(rows)):
+            nxt = rows[j]
+            if not isinstance(nxt, dict):
+                continue
+            if nxt.get("role") == "user":
+                break
+            if j in answers:
+                if silence_marker(_row_text(nxt)):
+                    out[i] = j
+                break
+    return out
+
+
 def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozenset[str] = frozenset()
                    ) -> tuple[str, dict | None, bool, str | None]:
     """A user row as the page shows it, for a transcript row (``chat_messages``) and a row still in Hermes' queue
@@ -9255,6 +9325,8 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
     rows = list(rows or [])
     answers = _turn_answers(rows, running) | _ask_notes(rows)
     cards, wakes, asks = _bot_rows(rows, bots or {}, {} if acked is None else acked, {} if sent is None else sent)
+    silent = _silent_wakes(rows, answers)
+    hushed = set(silent.values())
     watch = None  # an automation's delivered result: its inbound row is not shown, the answer after it carries `watch`
     for i, row in enumerate(rows):
         if not isinstance(row, dict) or row.get("role") not in ("user", "assistant"):
@@ -9262,7 +9334,7 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
         if row.get("display_kind") == "hidden":
             continue
         out.extend(cards.get(i, ()))
-        if row["role"] == "assistant" and i not in answers:
+        if row["role"] == "assistant" and (i not in answers or i in hushed):
             continue
         text = _row_text(row)
         if not text:
@@ -9281,7 +9353,7 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             if quiet:
                 key = notice_key(row.get("message_id") or row.get("platform_message_id")) or (rid if rid is not None else i)
                 out.append({"id": f"procdone-{key}", "role": "assistant", "text": "", "ts": ts, "kind": "process_done",
-                            "process_done": quiet})
+                            "process_done": {**quiet, **({"quiet": True} if i in silent else {})}})
             continue
         incoming = (bot_incoming(row.get("message_id") or row.get("platform_message_id"), text, senders)
                     if row["role"] == "user" and row.get("display_kind") == "internal_notification" else None)
@@ -9292,6 +9364,12 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             continue
         reply = None
         steered = False
+        task = split_task_shown(text) if row["role"] == "user" and not main else None
+        if task is not None:  # the task the bot handed over from its main chat: the bot's, never the person's
+            watch = None
+            out.append({"id": str(rid) if rid is not None else f"m{i}", "role": "user", "text": "", "ts": ts,
+                        "kind": "split_task", "split_task": task})
+            continue
         if row["role"] == "user":
             text, reply, steered, name = user_row_shown(text, row.get("display_kind"), watch_names)
             watch = {"name": name, "ts": float(row.get("timestamp") or 0.0)} if name else None
@@ -9366,7 +9444,8 @@ def _started_unsaved(snap: dict, row: dict, text: str) -> bool:
 
 
 def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset(),
-                  seen: dict[str, float] | None = None) -> tuple[dict[str, int], list[dict], list[dict]]:
+                  seen: dict[str, float] | None = None, split_rows: bool = False
+                  ) -> tuple[dict[str, int], list[dict], list[dict]]:
     """The chat's admissions Hermes has not finished, from a ``session.resume`` snapshot or a ``session.info`` event
     (``pending``): ``lost`` (admission id -> execution generation) are turns Hermes lost across a restart of its
     gateway (status ``unknown``). Hermes holds every later message of that chat in its queue until one of them is
@@ -9392,6 +9471,12 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         if not isinstance(aid, str) or not aid:
             continue
         raw = row.get("text") if isinstance(row.get("text"), str) else ""
+        task = split_task_shown(raw) if split_rows else None
+        if task is not None and status in ("started", "queued") and _started_unsaved(snap, row, str(raw).strip()):
+            keep.add(aid)  # a handed-over task Hermes has not saved yet: its card, as `chat_messages` shows it
+            queued.append({"id": f"s-{aid}", "role": "user", "text": "", "ts": seen.setdefault(aid, now),
+                           "kind": "split_task", "split_task": task})
+            continue
         text, reply, _, name = user_row_shown(raw, None, watch_names)
         text = text.strip()
         if status == "unknown" and type(row.get("execution_generation")) is int:
@@ -9747,10 +9832,25 @@ THREAD_HINT_SPLIT = ("If this request has several independent parts or is long w
                      "each. Answer simple questions directly, with no block.")
 THREAD_HINT_ROUTE = ("If this message continues an open thread, reply only ```omher-thread-route {\"thread\": \"<id>\"}```, "
                      "written on one line, and one sentence; omher asks the user before moving it.")
+# The full note goes on a main-chat message only when the open threads (ids and titles) changed since the last note
+# this bridge sent there, on its first main-chat message, and after a slash command (`/new` starts a session that never
+# saw a note). Any other message carries this one line instead: the list is the one the bot already has, and the block
+# syntax stays in every message, so a rule pushed out by Hermes' context compression is still in front of the model.
+THREAD_HINT_SHORT = (f"{THREAD_HINT_HEAD} as in the last note. Same rules: ```omher-thread {{\"title\": \"...\", "
+                     "\"task\": \"...\"}``` per independent part (max 3), ```omher-thread-route {\"thread\": \"<id>\"}``` "
+                     "for an open thread.")
 THREAD_HINT_MAX = 900  # characters of the whole note
 THREAD_HINT_ROWS = 8
 THREAD_HINT_LAST = 80
-SPLIT_MAX = 3  # omher-thread blocks acted on per turn; the 4th and later are dropped
+SPLIT_MAX = 3  # omher-thread blocks acted on per turn; the 4th and later open nothing (thread.split_failed stage limit)
+# The task of an ```omher-thread``` block reaches its thread marked as the bot's, not the person's: a head line before
+# it and, when the bridge knows it, a tail with the person's own words in the main chat. Both stay in Hermes' saved
+# row (so a restart still knows the row is a handed-over task); reading the thread back (`chat_messages`,
+# `pending_turns`) turns that row into a `split_task` row, and `thread.list` reads the head in Hermes' preview.
+SPLIT_TASK_HEAD = "[omher split]"
+SPLIT_ASKED_HEAD = "[omher] Handed over from the main chat. The user's own words there: "
+SPLIT_ASKED_MAX = 300
+_SPLIT_ASKED_TAIL = re.compile(r"\n\n" + re.escape(SPLIT_ASKED_HEAD) + r"\"(.*)\"\Z", re.S)
 SPLIT_TITLE = 80
 SPLIT_TASK = 4000
 _SPLIT_FENCE = re.compile(r"^( {0,3})(`{3,}|~{3,})[ \t]*([^\s`]*)[ \t]*(.*?)\s*$")
@@ -9789,9 +9889,41 @@ def split_thread_hint(text: str) -> str:
     if at < 0:
         return text
     tail = text[at:].rstrip()
-    if not (tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE)):
+    if not (tail.endswith(THREAD_HINT_SPLIT) or tail.endswith(THREAD_HINT_ROUTE) or tail == THREAD_HINT_SHORT):
         return text
     return text[:at].rstrip()
+
+
+def thread_hint_sig(rows: list[dict]) -> tuple:
+    """What decides between the full note and THREAD_HINT_SHORT: the open threads' ids and titles (not last lines)."""
+    return tuple((r["thread"], r.get("title") or "") for r in rows[:THREAD_HINT_ROWS])
+
+
+def split_task_text(task: str, asked: str = "") -> str:
+    """The text a handed-over task is sent to its thread with: SPLIT_TASK_HEAD, the task, and the person's own words
+    in the main chat when known (one line, at most SPLIT_ASKED_MAX characters)."""
+    said = _one_line(asked, SPLIT_ASKED_MAX)
+    return f"{SPLIT_TASK_HEAD}\n{task}" + (f"\n\n{SPLIT_ASKED_HEAD}\"{said}\"" if said else "")
+
+
+def split_task_shown(text) -> dict | None:
+    """A thread's user row sent by `split_task_text`, as {task, asked?}; None for any other row."""
+    if not isinstance(text, str) or not text.startswith(SPLIT_TASK_HEAD + "\n"):
+        return None
+    body = text[len(SPLIT_TASK_HEAD) + 1:]
+    m = _SPLIT_ASKED_TAIL.search(body)
+    task = (body[:m.start()] if m else body).strip()
+    if not task:
+        return None
+    return {"task": task, **({"asked": m.group(1)} if m and m.group(1) else {})}
+
+
+def split_preview(preview) -> tuple[str, bool]:
+    """Hermes' list preview of a thread (its first user row, clipped) without SPLIT_TASK_HEAD, and whether it had it."""
+    text = preview if isinstance(preview, str) else ""
+    if text.startswith(SPLIT_TASK_HEAD):
+        return text[len(SPLIT_TASK_HEAD):].strip(), True
+    return text, False
 
 
 def _split_block(kind: str, body: str) -> dict | None:
@@ -9818,8 +9950,8 @@ def split_blocks(text: str) -> tuple[list[dict], dict | None, str]:
     """The ```omher-thread``` / ```omher-thread-route``` blocks of a final answer, strictly: only top-level fenced
     blocks count (not in a `>` quote, not inside another fence), each with valid JSON. A block is the JSON as the
     fence's body, the whole block on one line, or the JSON on the opening fence line with the closing fence on the very
-    next line (an empty body). Returns (up to SPLIT_MAX
-    thread blocks, the first route block or None, the text without any top-level block of those kinds)."""
+    next line (an empty body). Returns (every valid thread block, in order: the caller opens at most SPLIT_MAX per
+    turn and reports the rest, the first route block or None, the text without any top-level block of those kinds)."""
     if not isinstance(text, str) or "omher-thread" not in text:
         return [], None, text if isinstance(text, str) else ""
     lines = text.split("\n")
@@ -9870,7 +10002,7 @@ def split_blocks(text: str) -> tuple[list[dict], dict | None, str]:
             keep.extend(lines[i:j + 1])
         i = j + 1
     shown = re.sub(r"\n{3,}", "\n\n", "\n".join(keep)).strip()
-    return creates[:SPLIT_MAX], route, shown
+    return creates, route, shown
 
 
 # ---------------------------------------------------------------- which saved sessions are folder chats
@@ -10091,8 +10223,12 @@ class FolderChat:
         self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
         self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
         self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
+        self.waking = False  # rule 59: the running turn is one a background completion opened
+        self.split = False  # a thread opened from the bot's ```omher-thread``` block (its first message is the task)
         self.last = ""  # a thread's latest answer, its last line (the threads note on main-chat turns quotes it)
         self.last_at = 0.0
+        self.cli_turns = False  # Hermes runs this chat's turns for a classic CLI viewer (`_cli_viewer`)
+        self.steered = False  # a `chat.steer` Hermes queued into this chat's running turn (`_leftover_steer`)
 
     @property
     def ids(self) -> set[str]:
@@ -10139,11 +10275,16 @@ class Conn:
         self.split_said = ""
         self.split_marks: dict[tuple[str, int], int] = {}
         self.split_keys: set[str] = set()
+        self.split_over: set[str] = set()  # blocks past SPLIT_MAX this turn, each reported once (stage limit)
+        self.split_asked = ""  # the person's last main-chat message as typed: the `asked` of the threads it opens
+        self.hint_sig: tuple | None = None  # the open threads the last full threads note listed (None: send it)
         self.split_route: tuple[str, dict] | None = None
         self.split_tag = ""
         self.split_n = 0
         self.lost_turns: dict[str, int] = {}  # main-chat turns Hermes lost in a restart (pending_turns): id -> generation
         self.queued_seen: dict[str, float] = {}  # queued main-chat admission id -> when this bridge first saw it
+        self.cli_turns = False  # Hermes runs the main chat's turns for a classic CLI viewer (`_cli_viewer`)
+        self.steered = False  # a `chat.steer` Hermes queued into the main chat's running turn (`_leftover_steer`)
         self.asked: dict[str, tuple[float, float | None]] = {}  # open prompt_id -> (asked at, gateway timeout s)
         self.batches: dict[str, list[str]] = {}  # open batch clarify request id -> question ids, in order
         self.clarify_batch: bool | None = None  # the gateway asks a multi-question clarify as one request
@@ -10156,6 +10297,7 @@ class Conn:
         self.pending_inputs: dict[str, str] = {}  # pending admission id -> Hermes' input id of it (a line's id, rule 59)
         self.woken: dict[str, None] = {}  # rule 59: admissions whose start was read (a re-sent start says nothing again)
         self.carded: dict[str, None] = {}  # rule 59: tool ids of message_agent steps whose start drew a card
+        self.waking = False  # rule 59: the running turn is one a background completion opened
         # rule 59: delivery id -> whom it was to (`to`), for each delivery this bot's own message_agent results acked, as
         # seen live on this connection or read back from its Bot Chat: what proves a teammate's message came from it
         self.sent: dict[str, str] = {}
@@ -10745,21 +10887,61 @@ class Bridge:
             if chat is None:
                 await self.emit("bot.status", conn.name, status="online", running=True)
 
-    async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None) -> None:
+    async def _end_turn(self, conn: Conn, outcome: str, error: str | None = None, chat: FolderChat | None = None,
+                        quiet: bool = False) -> None:
         t = chat or conn
         t.in_turn = False
+        t.waking = False
         t.turn_seen = self.clock()
         if chat is None:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
+            conn.split_over = set()
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
         fields = {"outcome": outcome}
         if error:
             fields["error"] = error
+        if quiet:
+            fields["quiet"] = True
         await self._chat_emit(conn, chat, "turn.end", **fields)
         if chat is None:
             await self.emit("bot.status", conn.name, status="online", running=False)
+
+    async def _leftover_steer(self, conn: Conn, chat: FolderChat | None, payload: dict) -> None:
+        """A CLI viewer owns the next turn for an unread steer. The completion frame omits it; read only this
+        attached chat's committed receipt. Tell the app before the answer (which otherwise looks like a steer ack)
+        and turn.end, so its usual held FIFO sends only the text Hermes confirmed it never read. A failed read is
+        uncertain, never an automatic resend. No prompt is sent from here."""
+        t = chat or conn
+        if not t.steered:
+            return
+        t.steered = False
+        if payload.get("status") in ("interrupted", "error"):
+            await self._chat_emit(conn, chat, "steer.leftover", unknown=True)
+            return
+        if not t.cli_turns:
+            # Other surfaces' owners run the follow-up; clear the app's receipt-pending flag, never replay it here.
+            await self._chat_emit(conn, chat, "steer.leftover", text="")
+            return
+        sid = chat.runtime_id if chat else conn.main_id
+        aid = payload.get("admission_id")
+        try:
+            if not sid or not isinstance(aid, str) or not aid:
+                raise BridgeError("missing_receipt", "steered turn completed without an admission id")
+            receipt = await self._read_call(conn, "prompt.receipt", session_id=sid, admission_id=aid,
+                                            include_result=True)
+            result = receipt.get("result")
+            if receipt.get("status") != "terminal" or not isinstance(result, dict):
+                raise BridgeError("missing_receipt", "steered turn has no committed result")
+            text = result.get("pending_steer")
+            if text is not None and not isinstance(text, str):
+                raise BridgeError("bad_receipt", "pending_steer is not text")
+        except Exception as e:
+            log.warning("steer receipt unreadable bot=%s session=%s admission=%s: %s", conn.name, sid, aid, e)
+            await self._chat_emit(conn, chat, "steer.leftover", unknown=True)
+            return
+        await self._chat_emit(conn, chat, "steer.leftover", text=text or "")
 
     async def _main_event(self, conn: Conn, typ: str, params: dict, p: dict, chat: FolderChat | None = None) -> None:
         t = chat or conn
@@ -10777,8 +10959,10 @@ class Bridge:
                     while len(t.woken) > BOT_ACKED_MAX:
                         t.woken.pop(next(iter(t.woken)))
                 await self._wake_notice(conn, chat, params, p)
+                t.waking = p.get("display_kind") == "process_complete"
                 if chat is None:  # a new turn (also after a dropped one that never ended): its own blocks only
                     conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
+                    conn.split_over = set()
             await self._begin_turn(conn, chat)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
@@ -10818,6 +11002,10 @@ class Bridge:
                 extra["action"] = computer_step(args)[0]
             elif tool in BROWSER_TOOLS and browser_step(tool, args)[0]:
                 extra["action"] = browser_step(tool, args)[0]
+            elif tool == "terminal" and browser_label(args.get("command")):
+                # the step's title: the `# comment` the command starts with, by browser_exec's own label rule (one line,
+                # masked, at most 60 characters); the command itself stays the step's detail
+                extra["label"] = browser_label(args.get("command"))
             elif tool == BOT_TOOL:  # rule 59: whom it is to and what it says, no other argument
                 ask = bot_ask(args, await asyncio.to_thread(self._bot_names))
                 if ask:
@@ -10906,6 +11094,7 @@ class Bridge:
                     self._split_take(conn, p, text)
                 await out("delta", text=text, **({"segment_id": segment_id} if segment_id else {}))
         elif typ == "message.complete":
+            await self._leftover_steer(conn, chat, p)
             # Hermes' canonical gateway completes a turn it streamed to a local viewer with `text: null` (the stream
             # was the delivery): the final answer is then the one streamed since the last boundary
             raw = p.get("text")
@@ -10929,9 +11118,13 @@ class Bridge:
                 chat.last_at = time.time()
             settles_progress = (status not in ("interrupted", "error") and
                                 (p.get("response_previewed") is True or p.get("response_reused") is True))
+            # rule 59: a turn a background completion opened that answered only Hermes' silence token (Bot Chat delivers
+            # it as "") said nothing new; the token is never drawn and the turn ends `quiet`
+            quiet = (t.waking and status not in ("interrupted", "error") and isinstance(raw, str)
+                     and (not raw.strip() or silence_marker(raw)))
             # An explicit null can mean the reply was already delivered. An empty string can
             # instead be intentional silence (for example Bot Chat's NO_REPLY), so don't promote it.
-            if text.strip() or (settles_progress and "text" in p and raw is None):
+            if (text.strip() and not quiet) or (settles_progress and "text" in p and raw is None):
                 watch = await self._watch_tag(conn, turn) if chat is None else None
                 await out("message", id=str(mid), text=text, **({"watch": watch} if watch else {}),
                           **({"settles_progress": True} if settles_progress else {}))
@@ -10940,7 +11133,7 @@ class Bridge:
             elif status == "error":
                 await self._end_turn(conn, "error", str(p.get("error") or p.get("failure_reason") or "turn failed"), chat=chat)
             else:
-                await self._end_turn(conn, "done", chat=chat)
+                await self._end_turn(conn, "done", chat=chat, quiet=quiet)
         elif typ == "error":
             if t.in_turn:
                 await self._end_turn(conn, "error", str(p.get("message") or "error"), chat=chat)
@@ -11228,6 +11421,7 @@ class Bridge:
         conn.lost_turns = pending_turns(snap, conn.watch_names, conn.queued_seen)[0]
         if snap.get("execution_generation") is not None:
             conn.generation = snap["execution_generation"]
+        conn.cli_turns = _cli_viewer(snap)
         return snap
 
     async def _main(self, conn: Conn) -> str:
@@ -11332,8 +11526,18 @@ class Bridge:
                 text = f"{text.rstrip()}\n\n{blocks}"
         if not command and peer_hint_wanted(text):
             text = f"{text.rstrip()}\n\n{PEER_HINT}"
+        if chat is None and not command:
+            conn.split_asked = p["text"].strip()  # the person's words, quoted on the threads this turn opens
+        if chat is None and command:
+            conn.hint_sig = None  # `/new` and the like: the next message may reach a session that saw no note
         if chat is None and conn.threads_shown and not command:
-            text = f"{text.rstrip()}\n\n{thread_hint(self._hint_rows(conn))}"
+            rows = self._hint_rows(conn)
+            sig = thread_hint_sig(rows)
+            if sig != conn.hint_sig:
+                conn.hint_sig = sig
+                text = f"{text.rstrip()}\n\n{thread_hint(rows)}"
+            else:
+                text = f"{text.rstrip()}\n\n{THREAD_HINT_SHORT}"
         input_id = str(uuid.uuid4())
         await self._probe_clarify_batch(conn)
         queued = p.get("queued") is True
@@ -11541,6 +11745,8 @@ class Bridge:
             raise BridgeError("bad_request", "missing text")
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
+        # Mark before the RPC awaits: message.complete can beat its reply, but its receipt still settles the steer.
+        (chat or conn).steered = True
         try:
             res = await self._call(conn, "session.steer", session_id=main, text=text,
                                    execution_generation=await self._generation(conn, main, chat))
@@ -11623,6 +11829,7 @@ class Bridge:
                               str(snap.get("subscription_id") or ""))
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
+            chat.cli_turns = _cli_viewer(snap)
             # every folder chat held in this bridge keeps its record, whatever its age; asked when the write publishes
             loop = asyncio.get_running_loop()
 
@@ -11734,6 +11941,7 @@ class Bridge:
             chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
         if snap.get("execution_generation") is not None:
             chat.generation = snap["execution_generation"]
+        chat.cli_turns = _cli_viewer(snap)
         if type(snap.get("revision")) is int:
             chat.revision = snap["revision"]
         chat.in_turn = running
@@ -11847,7 +12055,8 @@ class Bridge:
 
     def _thread_row(self, chat: FolderChat) -> dict:
         return {"thread": chat.id, "title": chat.title, "cwd": chat.cwd, "started_at": chat.started,
-                "running": chat.in_turn, "needs": bool(chat.prompts or chat.batches), "message_count": 0, "preview": ""}
+                "running": chat.in_turn, "needs": bool(chat.prompts or chat.batches), "message_count": 0, "preview": "",
+                "split": chat.split}
 
     def _thread_model(self, conn: Conn, info: dict) -> dict:
         """A thread's own model, provider and reasoning level, as Hermes' snapshot of that session says them (the
@@ -11862,7 +12071,7 @@ class Bridge:
                 "reasoning_wire": str(info.get("reasoning_effort_wire") or ""),
                 "reasoning_levels": self._route_levels(conn, provider, model)}
 
-    async def op_thread_create(self, p) -> dict:
+    async def op_thread_create(self, p, announce: bool = True) -> dict:
         """A new thread for the bot: an empty Hermes session in ``cwd`` (an existing folder) or, without one, where
         the profile's own config starts it. ``key`` (optional) is the app's id for this press: a retry with the same
         key gets the same session back, never a second thread. The canonical gateway takes that key as
@@ -11901,13 +12110,15 @@ class Bridge:
                               str(snap.get("subscription_id") or ""), kind="thread", title=known)
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
+            chat.cli_turns = _cli_viewer(snap)
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
             if name and not known:
                 await self._title_thread(conn, chat, name)
                 chat.title = chat.title or name
             self._keep_chat(conn, chat)
-            await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title)
+            if announce:  # a split thread is announced by `thread.split`, once its task is Hermes'
+                await self.emit("thread.added", conn.name, thread=chat.id, title=chat.title)
         return {**self._thread_row(chat), **self._thread_model(conn, info)}
 
     async def op_thread_list(self, p) -> dict:
@@ -11928,10 +12139,12 @@ class Bridge:
                 continue
             conn.threads[sid] = r
             live = conn.folders.get(sid)
+            preview, split = split_preview(r.get("preview"))  # Hermes' preview is the first user row: the task's head
             out[sid] = {"thread": sid, "title": live.title if live and live.title else thread_name(r["title"]),
                         "cwd": live.cwd if live and live.cwd else "", "started_at": float(r.get("started_at") or 0),
                         "running": bool(live and live.in_turn), "needs": bool(live and (live.prompts or live.batches)),
-                        "message_count": int(r.get("message_count") or 0), "preview": _one_line(r.get("preview"), 120)}
+                        "message_count": int(r.get("message_count") or 0), "preview": _one_line(preview, 120),
+                        "split": split or bool(live and live.split)}
         for chat in conn.folders.values():
             if chat.kind == "thread" and chat.id not in out:
                 out[chat.id] = self._thread_row(chat)
@@ -11995,12 +12208,15 @@ class Bridge:
                 chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
             if snap.get("execution_generation") is not None:
                 chat.generation = snap["execution_generation"]
+            chat.cli_turns = _cli_viewer(snap)
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
             chat.in_turn = running
-            chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
+            chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split_rows=True)
+            messages = chat_messages(snap.get("messages"), running=running) + waiting
+            chat.split = chat.split or any(m.get("kind") == "split_task" for m in messages)
             result = {"thread": tid, "session_id": tid, "title": chat.title, "cwd": chat.cwd,
-                      "messages": chat_messages(snap.get("messages"), running=running) + waiting, "running": running,
+                      "messages": messages, "running": running, "split": chat.split,
                       "lost": lost, **self._thread_model(conn, info)}
             prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
             asks = [x for x in (snap.get("open_requests") or [])
@@ -12048,7 +12264,7 @@ class Bridge:
         rows: dict[str, dict] = {}
         for tid, r in conn.threads.items():
             if tid not in conn.main_ids:
-                rows[tid] = {"thread": tid, "title": thread_name(r.get("title") or ""), "last": r.get("preview") or "",
+                rows[tid] = {"thread": tid, "title": thread_name(r.get("title") or ""), "last": split_preview(r.get("preview"))[0],
                              "at": float(r.get("last_active") or r.get("started_at") or 0)}
         for f in conn.folders.values():
             if f.kind == "thread":
@@ -12099,40 +12315,62 @@ class Bridge:
         fresh = []
         for block in creates:
             key = json.dumps(block, sort_keys=True, ensure_ascii=False)
-            if key not in conn.split_keys and len(conn.split_keys) < SPLIT_MAX:
+            if key in conn.split_keys or key in conn.split_over:
+                continue
+            if len(conn.split_keys) < SPLIT_MAX:
                 conn.split_keys.add(key)
                 fresh.append(block)
+            else:  # past the turn's limit: no thread, and the main chat says which block was not opened
+                conn.split_over.add(key)
+                self._spawn(self.emit("thread.split_failed", conn.name, title=block["title"], message=aid,
+                                      stage="limit", error=""))
         if route and not creates and conn.split_route is None:
             conn.split_route = (aid, route)
         if fresh:
-            self._spawn(self._split_effects(conn, aid, fresh, None))
+            self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked))
 
-    async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None) -> None:
+    async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None,
+                             asked: str = "") -> None:
         """What a main-chat answer's blocks do. Each ``omher-thread`` block: a thread made for it, its task sent
         there, and one `thread.split` event (the app's link line). A route block to an open thread: one
         `thread.route` event (the app's "Send this to …?" card); nothing is sent until the person presses Send there.
         A route never creates a thread; one to an id that is not an open thread is ignored. A thread that could not
         be made, or whose task could not be sent, is told to the person: one `thread.split_failed` event (the main
-        chat's error line) with the block's title, the step that failed and Hermes' reason."""
+        chat's error line) with the block's title, the step that failed and Hermes' reason.
+
+        The task goes out as the bot's (`split_task_text`: SPLIT_TASK_HEAD, the task, ``asked`` = the person's own
+        words in the main chat), and `thread.split` (with the task and ``asked``) is sent only after that send: the
+        app shows the thread when its first turn is already Hermes', so what the person types there next waits for
+        that turn (steered into it) instead of going ahead of the task. The thread is not announced as `thread.added`
+        before that either."""
         if route is not None:
             title = self._thread_title(conn, route["thread"])
             if title is not None:
                 await self.emit("thread.route", conn.name, thread=route["thread"], title=title, message=mid)
             return
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
+        said = _one_line(asked, SPLIT_ASKED_MAX)
         for n, block in enumerate(creates):
-            stage, tid = "create", ""
+            stage, tid, title, err = "create", "", block["title"], ""
             try:
-                made = await self.op_thread_create({"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}"})
-                tid = made["thread"]
-                await self.emit("thread.split", conn.name, thread=tid, title=made["title"] or block["title"], message=mid)
+                made = await self.op_thread_create({"bot": conn.name, "title": block["title"], "key": f"split-{tag}-{n}"},
+                                                   announce=False)
+                tid, title = made["thread"], made["title"] or block["title"]
+                chat = conn.folders.get(tid)
+                if chat is not None:
+                    chat.split = True
                 stage = "send"
-                await self.op_chat_send({"bot": conn.name, "session": tid, "text": block["task"]})
+                await self.op_chat_send({"bot": conn.name, "session": tid, "text": split_task_text(block["task"], said)})
+                stage = ""
             except Exception as e:
                 log.exception("opening a thread from the bot's answer failed")
+                err = mask_secrets(_one_line(str(e) or type(e).__name__, 200))
+            if tid:  # the thread exists (even when its task could not be sent): its row and the link line
+                await self.emit("thread.split", conn.name, thread=tid, title=title, message=mid, task=block["task"],
+                                **({"asked": said} if said else {}))
+            if stage:
                 await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage=stage,
-                                error=mask_secrets(_one_line(str(e) or type(e).__name__, 200)),
-                                **({"thread": tid} if tid else {}))
+                                error=err, **({"thread": tid} if tid else {}))
 
     async def op_thread_remove(self, p) -> dict:
         """Take a thread out of the bot's list: interrupt it when it runs, withdraw the asks it holds, then archive it
@@ -12779,9 +13017,10 @@ class Bridge:
         runs = await asyncio.to_thread(self.runs.list, bot["name"], bot["path"])
         conn = self.conns.get(bot["name"])
         main = conn.main_ids if conn is not None else set()
-        for r in runs:  # the bot's own chat as this bridge attached it, whatever its title says now
-            if r.get("origin", {}).get("session") in main:
-                r["origin"] = {"session": r["origin"]["session"], "kind": "main"}
+        for r in runs:  # the bot's own chat as this bridge attached it (any session of its compression), whatever its title says now
+            o = r.get("origin") or {}
+            if main & set(o.get("lineage") or [o.get("session")]):
+                r["origin"] = {k: v for k, v in o.items() if k in ("session", "lineage")} | {"kind": "main"}
         return {"runs": runs}
 
     async def op_runs_get(self, p) -> dict:

@@ -16,6 +16,8 @@ export interface ThreadRow {
   needs: boolean;
   message_count: number;
   preview?: string;
+  /** The bot opened it from an ```omher-thread``` block in its main chat (its first row is the bot's task). */
+  split?: boolean;
   /** seconds since epoch of the last thing that happened in it (set by the app as events arrive) */
   last?: number;
 }
@@ -57,13 +59,14 @@ export type ThreadEvent =
   | { event: "thread.removed"; bot: string; thread: string }
   /** The bot's main-chat answer (`message`) held an ```omher-thread``` block: the bridge opened `thread` for it and
    *  sent the block's task there. The main chat shows one link line under that answer. */
-  | { event: "thread.split"; bot: string; thread: string; title: string; message: string }
+  | { event: "thread.split"; bot: string; thread: string; title: string; message: string; task?: string; asked?: string }
   /** The answer held an ```omher-thread-route``` block naming an open thread: the main chat asks "Send this to
    *  <title>?". Nothing moves until the person presses Send there. */
   | { event: "thread.route"; bot: string; thread: string; title: string; message: string }
   /** An ```omher-thread``` block of the answer `message` opened no thread (`stage` create), or its thread was made
-   *  but its task could not be sent there (`stage` send, `thread` set): the main chat says so, with Hermes' reason. */
-  | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send"; error: string; thread?: string };
+   *  but its task could not be sent there (`stage` send, `thread` set), or it came after the turn's three threads
+   *  (`stage` limit, no error): the main chat says so, with Hermes' reason. */
+  | { event: "thread.split_failed"; bot: string; title: string; message: string; stage: "create" | "send" | "limit"; error: string; thread?: string };
 
 const THREAD_EVENTS = new Set(["thread.added", "thread.removed", "thread.split", "thread.route", "thread.split_failed"]);
 

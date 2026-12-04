@@ -203,6 +203,25 @@
   cursor: pointer;
   animation: pop 0.16s ease both;
 }
+/* the band under the pill: the page's colour across the column from the view's bottom edge (the anchor sits on it),
+   solid up past the pill's top (32px under it, about 28px of pill, 8px over it), then fading out, so no text shows
+   behind, beside or under the pill. It takes pointer events, so a hidden line under it is not clicked by mistake (the
+   wheel still scrolls the thread) */
+.tl-jump-band {
+  pointer-events: auto;
+  position: absolute;
+  left: -12px;
+  right: -12px;
+  bottom: 0;
+  height: 90px;
+  background: linear-gradient(to top, var(--bg) 0, var(--bg) 68px, transparent 100%);
+  animation: tl-band-in 0.16s ease both;
+}
+@keyframes tl-band-in {
+  from {
+    opacity: 0;
+  }
+}
 .tl-jump:hover {
   background: color-mix(in srgb, var(--accent) 85%, #fff);
 }
@@ -225,7 +244,8 @@
 }
 @media (prefers-reduced-motion: reduce) {
   .tl-pin,
-  .tl-jump {
+  .tl-jump,
+  .tl-jump-band {
     animation: none;
   }
 }
@@ -347,6 +367,13 @@
   max-width: 100%;
   border-radius: 0;
 }
+.msg-retry {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  color: var(--danger);
+  text-decoration: underline;
+}
 .msg-err {
   margin-top: 3px;
   font-size: 11px;
@@ -400,6 +427,13 @@
 }
 .msg-side > .msg-prompt {
   bottom: -3px;
+}
+/* a waiting message's clock: small, grey, beside the bubble's bottom-left corner as the read mark is */
+.msg-clock {
+  display: inline-flex;
+  margin-bottom: 3px;
+  color: var(--quiet);
+  cursor: default;
 }
 .msg-read {
   font-size: 11px;
@@ -761,6 +795,25 @@
   flex: 0 1 48px;
   height: 1px;
   background: var(--line-strong);
+}
+/* a background completion whose turn said nothing new: one folded line, its end state on a click */
+.proc-quiet-b {
+  font: inherit;
+  color: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.proc-quiet-b:hover,
+.proc-quiet-b:focus-visible {
+  color: var(--body);
+}
+.proc-quiet-d {
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--quiet);
+  padding-bottom: 4px;
 }
 /* the same with a second line under it: Hermes' own sentence when it switched to the backup model */
 .line.sys.sys-d {

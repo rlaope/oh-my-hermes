@@ -154,6 +154,10 @@ and evidence obvious to a reviewer reading the PR without the chat history.
     PR from it, and push fixes to and comment on a PR it opened, never merge,
     force-push, push to the default branch, or touch a PR it did not open.
     `omh` runs no forge command; INVARIANT 3 is unchanged.
+  - **Desktop pane run events** (`src/plugin_bundle/omh/desktop_events.py`):
+    after an `omh_dag` call that wrote a run's record, one in-process call
+    into Hermes' own `broadcast_plugin_event`, identifiers only; no
+    connection, thread, timer, retry or queue of OMH's own.
   - **The OMH TUI** (bare `omh`) and its gateway child: a foreground frontend over
     Hermes' own gateway; read
     [`docs/OMH-TUI-BOUNDARY.md`](docs/OMH-TUI-BOUNDARY.md) before touching

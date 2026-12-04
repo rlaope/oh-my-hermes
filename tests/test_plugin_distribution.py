@@ -1175,6 +1175,7 @@ print(json.dumps(observed, ensure_ascii=False))
                     "omh_status",
                     "omh_team",
                     "omh_todo",
+                    "omh_ui",
                 ],
             )
             self.assertEqual(
