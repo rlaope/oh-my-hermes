@@ -234,6 +234,7 @@ from .modes import (
     model_forms,
 )
 from .pager import ALT_SCREEN_OFF, ALT_SCREEN_ON, ROW_END, HistoryPager, Pager, Selection, forget_cells, reversed_cells
+from .pending_queue import PendingInput, PendingQueue
 from .model_picker import KEYS as MODEL_PICKER_KEYS
 from .model_picker import PICK as MODEL_PICK
 from .model_picker import ModelPicker, model_rows, read_recent, record_recent, typed_switch_value
@@ -840,6 +841,11 @@ QUEUE_GLYPH = "⧗ "  # only the width the rows under the composer line up with 
 QUEUE_ROWS = 3
 QUEUE_EDIT_HINT = "Queued · ↑ to edit"
 QUEUE_HELD_HINT = "Held · ↑ to edit"
+PAUSED_QUEUE_NOTICE = "Hermes paused this session after a lost turn. Run /queue to see how to recover it."
+QUEUE_CONTROLS_SHARED_ONLY = (
+    "/queue cancel and /queue discard act on inputs a shared Hermes gateway holds. This session has none: "
+    "edit a line queued here with ↑."
+)
 SEND_NOW_HINT = "Queued · {key} to send now · ↑ to edit"
 # The Hermes commands whose reply may be a template that marks its values (`OUTPUT_MARKED`): /title answers from
 # `gateway/slash_commands_session.py::_handle_title_command` (Hermes bf0203a794, :976-996), whose lines
@@ -1372,6 +1378,8 @@ NOTIFICATION_GLYPHS = {"info": "ℹ ", "warn": "⚠ ", "error": "✗ ", "success
 # code stay out of the transcript. A refusal inside a command is Hermes' own words under the command's echo.
 CALL_FAILED_PHRASES = {
     "prompt.submit": "take the prompt",
+    "prompt.cancel": "cancel the queued input",
+    "prompt.resolve_unknown": "settle the lost turn",
     "session.interrupt": "interrupt the turn",
     "image.detach": "remove the image",
     "slash.exec": "run the command",
@@ -2551,6 +2559,7 @@ class App(ModesMixin, AgentViewMixin):
         self.tell_owner = ""  # the session whose approval opened the tell field: a continued child's watch sid, or main's
         self.waiting_requests: deque[ServerRequest] = deque()
         self.queued: deque[QueuedLine] = deque()
+        self.pending_queue = PendingQueue()  # Hermes' persisted queue, not the TUI's unsent lines
         # Prompts sent while a session switch waits (`_switching`): sent in the session it opens, or given back.
         self.switch_held: list[SwitchHeld] = []
         self.switch_seq = 0  # the newest switch asked for; an older one's answer is stale
@@ -2863,6 +2872,7 @@ class App(ModesMixin, AgentViewMixin):
         self.card_state = CARD_NONE if resume else CARD_LIVE
         if resume:
             self._draw_history(result.get("messages"))
+            self._notice_paused_queue()
         relaunched = self.environ.get(UPDATED_ENV) in (UPDATED_PLAIN, UPDATED_PLAN)
         # After an update the gateway's old code is said once, as the line that names `/gateway restart`: the launch
         # hint saying the same with Hermes' terminal command is left out then.
@@ -3147,6 +3157,9 @@ class App(ModesMixin, AgentViewMixin):
             self.starting, self.starting_images = None, ()
         self.sid = as_text(result.get("session_id"))
         self.shared_gateway = bool(as_text(result.get("subscription_id")))
+        self.pending_queue = PendingQueue()
+        if self.shared_gateway:
+            self.pending_queue.update(result, self.sid)
         info = result.get("info")
         self.model = as_text(info.get("model")) if isinstance(info, dict) else ""
         # The next session.usage says how full this session is.
@@ -4018,6 +4031,7 @@ class App(ModesMixin, AgentViewMixin):
                 (RECONNECTED_NOTICE if reconnected else RESPAWNED_NOTICE).format(session=self.stored_id), NOTICE_OK
             )
         self._hold_queue(RECONNECTED_WHY if reconnected else RESPAWNED_WHY)
+        self._notice_paused_queue()
         self._request("config.get", {"key": "full"}, self._take_settings, self._on_settings_refused)
         self._refresh_catalog()
         self._redeliver(result.get("open_requests"))
@@ -4030,15 +4044,20 @@ class App(ModesMixin, AgentViewMixin):
         Hermes subscribes the new view before it answers, so the turn's own events can arrive ahead of the answer:
         the answer's `running` is then older than they are, and they decide (`lifecycle_seen`)."""
         sid, seen = self.sid, self.lifecycle_seen
+        queue, pending = self.pending_queue, self.pending_queue.rows
+        queue.listed = []
+        queue.current = False  # an old list cannot authorize edits across a gap
         self._request(
             "session.resume",
             {"session_id": self.stored_id or sid, "cols": self.size[0]},
-            lambda result: self._on_gap_resumed(sid, seen, result),
+            lambda result: self._on_gap_resumed(sid, seen, result, queue, pending),
             lambda error: self._on_gap_resume_refused(sid, error),
             lambda seconds: self._on_gap_resume_refused(sid, {"message": REPLAY_GAP_UNANSWERED.format(seconds=seconds)}),
         )
 
-    def _on_gap_resumed(self, sid: str, seen: int, result: dict[str, Any]) -> None:
+    def _on_gap_resumed(
+        self, sid: str, seen: int, result: dict[str, Any], queue: PendingQueue, pending: list[PendingInput],
+    ) -> None:
         """The turn shown runs on while the answer says it runs; one that ended unseen closes, and the queue goes on.
 
         An answer for a session since left leaves the view it opened (`session.close`, a detach on the shared
@@ -4048,11 +4067,15 @@ class App(ModesMixin, AgentViewMixin):
             if answered and answered != self.sid:
                 self._request("session.close", {"session_id": answered}, lambda _result: None, lambda _error: True)
             return
+        if queue is not self.pending_queue:
+            return
         info = result.get("info")
         if answered and answered != self.sid:
             # Hermes moved the session to a newer id (a compression's tip). Its events under that id were dropped until
             # now, so neither `seen` nor `running` says what the shown turn did: it closes, and its later events show.
             self.sid = answered
+            self.pending_queue = PendingQueue()
+            self._update_pending_queue(result)
             cwd = as_text(info.get("cwd")) if isinstance(info, dict) else ""
             self.session_cwd = cwd if cwd and os.path.isabs(cwd) else ""
             self._invalidate_diff_pager("session changed")
@@ -4065,6 +4088,8 @@ class App(ModesMixin, AgentViewMixin):
                 if not resumed_running(result):
                     self._turn_ended()
             return
+        if pending is queue.rows:  # don't replace a pending fanout received since the request
+            self._update_pending_queue(result)
         if isinstance(info, dict) and "cwd" in info:
             raw_cwd = as_text(info.get("cwd"))
             new_cwd = raw_cwd if raw_cwd and os.path.isabs(raw_cwd) else ""
@@ -4858,6 +4883,7 @@ class App(ModesMixin, AgentViewMixin):
         # `running` is not read: the previous turn's closing `running: false` arrives after
         # `message.complete`, by which time a queued prompt may already be pending.
         self._adopt_stored(as_text(payload.get("stored_session_id")))
+        self._update_pending_queue(payload)
 
     def _take_title(self, info: Mapping[str, Any]) -> None:
         """The title a session's info names (a resumed session's, or one Hermes named since); one naming none, as a
@@ -6150,6 +6176,15 @@ class App(ModesMixin, AgentViewMixin):
         def settled() -> None:
             self.transcript.drop_output(echo, line)
 
+        def refused(error: dict[str, Any]) -> bool:
+            settled()
+            if sid != self.sid:
+                return True
+            if self.shared_gateway and refusal_reason(error) == "unknown_execution":
+                self.transcript.add_notice("A lost turn is blocking the model switch. Run /queue first.", NOTICE_WARN)
+                return True
+            return False
+
         def unanswered(seconds: float) -> None:
             settled()
             with self._for_command(echo):
@@ -6160,7 +6195,7 @@ class App(ModesMixin, AgentViewMixin):
         sent = self._request(
             "config.set", params,
             lambda result: (settled(), self._on_model_switched(sid, value, confirmed, result, since)),
-            lambda _error: bool(settled()), unanswered,
+            refused, unanswered,
         )
         if sent is not None and echo is not None and not echo.done:
             self.transcript.add_notice(line)  # under the echo until the answer takes its place
@@ -6295,6 +6330,9 @@ class App(ModesMixin, AgentViewMixin):
         text, send, sid = start
         if sid != self.sid:
             self._give_back(text, images)
+        elif self.pending_queue.paused:
+            self._give_back_prompt(text, images)
+            self._notice_paused_queue()
         else:
             send()
 
@@ -6318,6 +6356,10 @@ class App(ModesMixin, AgentViewMixin):
         line it came from, its images with it) or, with none, to the draft,
         its images tokens again.
         """
+        if self.pending_queue.paused:
+            self._give_back_prompt(text, images)
+            self._notice_paused_queue()
+            return
         if self.starting is not None:
             if line is not None:
                 self.queued.appendleft(line)
@@ -7424,7 +7466,7 @@ class App(ModesMixin, AgentViewMixin):
         if self._draft().text.strip() or (self.agent_steer is not None and self.viewing is None) \
                 or self.rewind is not None:
             return AUTO_CONTINUE_DRAFTED
-        if self.queued or self.starting is not None or any(
+        if self.pending_queue.rows or self.queued or self.starting is not None or any(
             not submit.cancelled and not submit.owner for submit in self.held_submits
         ):
             return AUTO_CONTINUE_QUEUED
@@ -7563,7 +7605,7 @@ class App(ModesMixin, AgentViewMixin):
         if self.queued and self._switching():  # the session it was queued in is being left
             self.switch_drain_due = True
             return
-        if self.queued and self.sid and not self.queue_held and self.starting is None \
+        if self.queued and self.sid and not self.queue_held and not self.pending_queue.paused and self.starting is None \
                 and not self._queued_command_out() and self._compression_left() is None:
             line = self.queued.popleft()
             self.auto_continues = 0  # a line the person queued
@@ -9027,7 +9069,10 @@ class App(ModesMixin, AgentViewMixin):
                 self.transcript.add_aside(NoticeBlock(said))
 
         def refused(error: dict[str, Any]) -> bool:
-            message = (refusal_sentence(error) or plain_sentence(as_text(error.get("message")))).rstrip(".")
+            if not renaming and self.shared_gateway and refusal_reason(error) == "unknown_execution":
+                message = "Lost turn: open this session and run /queue before deleting"
+            else:
+                message = (refusal_sentence(error) or plain_sentence(as_text(error.get("message")))).rstrip(".")
             return self._edit_refused(picker, target, message)
 
         def unanswered(seconds: float) -> None:
@@ -9091,6 +9136,7 @@ class App(ModesMixin, AgentViewMixin):
         declined = self._enter_session(result, fallback_stored=target)
         self._draw_history(result.get("messages"))
         self._notice_declined(declined)
+        self._notice_paused_queue()
         self.banner_record = self._banner_record(result, resumed=self.stored_id)
         self._full_redraw()
         if notice:
@@ -9468,13 +9514,82 @@ class App(ModesMixin, AgentViewMixin):
         # No notice: its echo is held under a live block (`Transcript.add_command`), the only block the toggle changes.
         self.transcript.toggle_details()
 
+    def _notice_paused_queue(self) -> None:
+        if self.pending_queue.paused:
+            self.transcript.add_notice(PAUSED_QUEUE_NOTICE, NOTICE_WARN)
+
+    def _update_pending_queue(self, payload: Mapping[str, Any]) -> None:
+        if self.shared_gateway:
+            was_paused = self.pending_queue.paused
+            self.pending_queue.update(payload, self.sid)
+            if not was_paused:
+                self._notice_paused_queue()
+
     def _show_queue(self, arg: str) -> None:
-        if not self.queued:
-            self.transcript.add_notice("Nothing is queued.")
+        if arg:
+            self._edit_pending_queue(arg)
             return
-        rows = ["Queued (sent one at a time as each turn ends):"]
-        rows += [f"{number}. {line.shown or line.text}" for number, line in enumerate(self.queued, start=1)]
-        self.transcript.add_notice("\n".join(rows))
+        rows = []
+        if self.queued:
+            local_label = "Queued in this terminal" if self.pending_queue.rows else "Queued"
+            rows.append(f"{local_label} (sent one at a time as each turn ends):")
+            rows.extend(f"{number}. {line.shown or line.text}" for number, line in enumerate(self.queued, start=1))
+        self.pending_queue.listed = pending = self.pending_queue.rows if self.pending_queue.current else []
+        if self.pending_queue.rows and not self.pending_queue.current:
+            rows.append("Hermes has not refreshed its queue. Run /queue again after reconnecting.")
+        if pending:
+            # Both lists count from 1, and only this one takes a number: a local line is edited with ↑.
+            rows.append("Held by Hermes (its own numbers; /queue cancel and /queue discard act on this list only):")
+            for number, line in enumerate(pending, start=1):
+                label, verb = ("lost in restart", "discard") if line.lost else ("queued", "cancel")
+                rows.append(f"{number}. [{label}] {line.text}  (/queue {verb} {number})")
+            if self.pending_queue.paused:
+                rows.append("Discarding a lost turn can start the inputs behind it. Cancel those first if unwanted.")
+        self.transcript.add_notice("\n".join(rows) or "Nothing is queued.")
+
+    def _edit_pending_queue(self, arg: str) -> None:
+        matched = re.fullmatch(r"(cancel|discard) ([1-9][0-9]{0,5})", " ".join(arg.split()))
+        if matched is None:
+            self.transcript.add_notice("Usage: /queue, /queue cancel N, or /queue discard N.", NOTICE_WARN)
+            return
+        if not self.shared_gateway:  # the legacy stdio gateway lists no pending input, so there is nothing to select
+            self.transcript.add_notice(QUEUE_CONTROLS_SHARED_ONLY, NOTICE_WARN)
+            return
+        queue, sid = self.pending_queue, self.sid
+        verb, number = matched.groups()
+        index = int(number) - 1
+        line = queue.listed[index] if index < len(queue.listed) else None
+        if not sid or self._switching() or not queue.current or line is None or line not in queue.rows:
+            self.transcript.add_notice("That Hermes queue entry is no longer selected. Run /queue again.", NOTICE_WARN)
+            return
+        if line.lost != (verb == "discard"):
+            self.transcript.add_notice("Use cancel for queued input and discard for a lost turn.", NOTICE_WARN)
+            return
+        if any(call.method in ("prompt.cancel", "prompt.resolve_unknown") for call in self.pending.values()):
+            self.transcript.add_notice("Hermes has not answered the previous queue change yet.", NOTICE_WARN)
+            return
+        params: dict[str, Any] = {"session_id": sid, "admission_id": line.admission_id}
+        if line.lost:
+            params["execution_generation"] = line.generation
+        method = "prompt.resolve_unknown" if line.lost else "prompt.cancel"
+
+        def done(result: dict[str, Any]) -> None:
+            if queue is not self.pending_queue or sid != self.sid:
+                return
+            ref = result.get("ref")
+            if (result.get("status") != "terminal" or result.get("admission_id") != line.admission_id
+                    or not isinstance(ref, dict) or ref.get("session_id") != sid):
+                self.transcript.add_notice("Hermes did not confirm the queue change. Run /queue to check.", NOTICE_WARN)
+            elif not line.lost and result.get("outcome") != "cancelled":
+                self.transcript.add_notice("Hermes reports that input already finished.")
+            else:
+                self.transcript.add_notice("Lost turn settled." if line.lost else "Queued input cancelled.", NOTICE_OK)
+
+        def unanswered(seconds: float) -> None:
+            if queue is self.pending_queue and sid == self.sid:
+                self.transcript.add_notice(f"No queue receipt after {seconds:g} s. Run /queue to check.", NOTICE_WARN)
+
+        self._request(method, params, done, lambda _error: queue is not self.pending_queue or sid != self.sid, unanswered)
 
     def _logs(self, arg: str) -> None:
         own = self.faults.lines()  # the TUI's own (`FaultLog`), after the gateway's

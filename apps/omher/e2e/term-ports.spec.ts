@@ -3,7 +3,8 @@
 // two chips (":3000") with the program in the hover text and "+N" beyond; a click opens http://localhost:<port>
 // through the link opener; the row's menu lists every port with its Stop, which asks first, naming the program and
 // the port, and then asks the shell, which may say the program is gone. Settings › Terminal › Listening ports turns
-// it off: no chip, no ask.
+// it off: no chip, no ask. Which ports are an agent CLI's own is the shell's call (ports.rs, by the process that holds
+// it); a port number alone hides nothing, so a person's loopback dev server on a high port is a chip.
 import { expect, test, type Page } from "@playwright/test";
 import { mock, openApp } from "./term-find-helpers";
 
@@ -89,6 +90,23 @@ test("chips for a row's ports: hover names the program, a click opens localhost,
   // the program ended: its chips leave
   await tell(page, a.pty, []);
   await expect(row(page, a.id).getByTestId("term-ports")).toHaveCount(0, POLL);
+});
+
+test("a person's loopback dev server on a high port is a chip; the page hides no port by its number", async ({ page }) => {
+  await openApp(page);
+  const a = await startRow(page, "/home/you/code/web-app");
+  // `vite --host 127.0.0.1 --port 55001` in the person's shell, next to a node server: the shell sends both (an agent
+  // CLI's own port, claude's :61138, never leaves the shell: ports.rs keep() drops it by the process that holds it)
+  await tell(page, a.pty, [
+    { port: 3000, wide: false, name: "node" },
+    { port: 55001, wide: false, name: "vite" },
+  ]);
+  await expect(row(page, a.id).getByTestId("term-port")).toHaveText([":3000", ":55001"], POLL);
+  await expect(row(page, a.id).getByTestId("term-port").nth(1)).toHaveAttribute("title", /vite/);
+  // the row's menu lists both
+  await row(page, a.id).click({ button: "right" });
+  await expect(page.getByTestId("session-row-menu").getByTestId("port-menu-open")).toHaveCount(2);
+  await page.keyboard.press("Escape");
 });
 
 test("Stop asks first, naming the program and port; the shell ends it, or says it is gone", async ({ page }) => {
