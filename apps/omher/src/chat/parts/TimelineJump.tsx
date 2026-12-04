@@ -7,6 +7,7 @@ import { t } from "../../i18n";
 import type { TimelineItem } from "../../state/store";
 import { isMac } from "../../app/shortcuts";
 import { OWN_SLACK, ownTarget } from "./ownNav";
+import { lastItem } from "./answers";
 
 /** The kinds that count as a new message under the pill. */
 const counts = (it: TimelineItem) => it.kind === "user" || it.kind === "assistant";
@@ -45,7 +46,7 @@ export function useTimelineNav(ref: RefObject<HTMLDivElement | null>, items: Tim
   const itemsRef = useRef(items);
   itemsRef.current = items;
   // the latest own message, the only one the header carries
-  const own = [...items].reverse().find((i) => i.kind === "user");
+  const own = lastItem(items, (i) => i.kind === "user");
   const ownId = own?.id ?? null;
   const ownText = own && own.kind === "user" ? own.text.replace(/\s+/g, " ").trim() : "";
 

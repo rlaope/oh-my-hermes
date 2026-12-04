@@ -82,7 +82,9 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # a gateway that does not know it answers with its normal listing, which the TUI scans the same way.
     # `page`: an opaque continuation returned by the shared-gateway child. Only that child sends Hermes'
     # `scope`, `picker`, and `cursor` parameters (`gateway_attach._list`). The stdio entry never returns `next_page`.
-    "session.list": frozenset({"limit", "title", "page"}),
+    # `incremental`: shared-gateway-only flag capping how many stored owner pages `gateway_attach._list` scans before
+    # replying (older history stays reachable via `next_page`); never sent to Hermes' stdio entry (`extra="forbid"`).
+    "session.list": frozenset({"limit", "title", "page", "incremental"}),
     # The session picker's Ctrl+R and second Ctrl+D, on the person's keys only (docs/OMH-TUI-BOUNDARY.md). The
     # stdio entry renames a session by its live id and deletes a stored one it does not hold open; attached to a
     # shared gateway the gateway child sends either as the owner's revision-fenced `session.mutate`.
@@ -471,6 +473,10 @@ def call_problem(method: str, params: dict[str, object]) -> str:
         page = params["page"]
         if not isinstance(page, str) or not page or len(params) != 1:
             return "session.list page must be a nonempty token sent on its own"
+    if method == "session.list" and "incremental" in params and (
+        params["incremental"] is not True or "title" in params
+    ):
+        return "session.list incremental must be true and only used for the picker"
     if method == "prompt.submit" and ("truncate_before_row_id" in params or "confirm_truncate" in params):
         row_id = params.get("truncate_before_row_id")
         if not isinstance(row_id, int) or isinstance(row_id, bool) or params.get("confirm_truncate") is not True:

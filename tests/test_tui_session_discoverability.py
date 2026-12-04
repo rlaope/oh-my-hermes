@@ -137,6 +137,39 @@ class ListingTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in third["result"]["sessions"]],
                          ["current", "local-abc", "older"])
 
+    def test_sparse_picker_pages_reply_promptly_and_keep_older_history(self):
+        adapter = _adapter(["session-list-cursor-v1"])
+        live, _ = _list(adapter, {"limit": 100, "incremental": True})
+        self.assertEqual(live["params"], {"limit": 200})
+        [(target, first)] = adapter.from_owner(_answer(live["id"], {"sessions": [
+            {"id": "live", "started_at": 500},
+        ]}))
+        self.assertEqual(target, TO_OWNER)
+        [(target, second)] = adapter.from_owner(_answer(first["id"], {"sessions": [
+            {"id": "empty", "message_count": 0},
+        ], "next_cursor": "one"}))
+        self.assertEqual((target, second["params"]["cursor"]), (TO_OWNER, "one"))
+        [(target, page)] = adapter.from_owner(_answer(second["id"], {"sessions": [
+            {"id": "noise", "source": "cron"},
+        ], "next_cursor": "two"}))
+        self.assertEqual(target, TO_CLIENT, "the picker must not wait for a third stored call")
+        self.assertEqual([row["id"] for row in page["result"]["sessions"]], ["live"])
+        [(target, third)] = adapter.from_client(_call(8, "session.list", {"page": page["result"]["next_page"]}))
+        self.assertEqual((target, third["params"]["cursor"]), (TO_OWNER, "two"))
+        [(target, fourth)] = adapter.from_owner(_answer(third["id"], {"sessions": [
+            {"id": "live", "started_at": 500},
+        ], "next_cursor": "three"}))
+        self.assertEqual((target, fourth["params"]["cursor"]), (TO_OWNER, "three"))
+        [(target, empty)] = adapter.from_owner(_answer(fourth["id"], {"sessions": [], "next_cursor": "four"}))
+        self.assertEqual((target, empty["result"]["sessions"]), (TO_CLIENT, []))
+        [(target, fifth)] = adapter.from_client(_call(9, "session.list", {"page": empty["result"]["next_page"]}))
+        self.assertEqual((target, fifth["params"]["cursor"]), (TO_OWNER, "four"))
+        [(target, last)] = adapter.from_owner(_answer(fifth["id"], {"sessions": [
+            {"id": "older", "message_count": 2},
+        ]}))
+        self.assertEqual(target, TO_CLIENT)
+        self.assertEqual(last["result"], {"sessions": [{"id": "older", "message_count": 2}]})
+
     def test_cursor_pages_merge_lineage_and_stop_at_exhaustion(self):
         adapter = _adapter(["session-list-cursor-v1"])
         live, _ = _list(adapter, {"limit": 3})
