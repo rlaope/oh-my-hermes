@@ -31,9 +31,18 @@ Each segment keeps the role the renderer gave it (``node:running``), which is
 what the pane colours by. A drawing that fails is answered as a record with
 ``error`` beside a HUD that still reads.
 
-The pure functions, ``load_reader``, ``delegation_drawing`` and
-``hud_payload``, are kept apart from the route so OMH's own tests can call
-them without FastAPI, which is the host's dependency and not OMH's.
+``GET /runs?limit=<n>&session=<stored session id>`` lists the dag-ulw runs of
+the store, newest change first, for the pane's DAG page (``omh_desktop_runs/v1``),
+and ``GET /run?key=<session key>&run=<run id>`` answers one of them in full,
+its nodes, attempts, park, local handoff and recorded pull-request links
+(``omh_desktop_run/v1``). Both are read by the bundle's ``desktop_runs``, from
+local files only, and answer a failure the way ``/hud`` does: HTTP 200 with
+``error``.
+
+The pure functions, ``load_reader``, ``delegation_drawing``, ``hud_payload``,
+``runs_payload`` and ``run_payload``, are kept apart from the routes so OMH's
+own tests can call them without FastAPI, which is the host's dependency and
+not OMH's.
 """
 
 from __future__ import annotations
@@ -55,6 +64,11 @@ except ImportError:  # OMH's own gates import this file on a host without FastAP
 
 DESKTOP_HUD_SCHEMA_VERSION = "omh_desktop_hud/v1"
 DRAWING_SCHEMA_VERSION = "omh_desktop_dag/v1"
+RUNS_SCHEMA_VERSION = "omh_desktop_runs/v1"
+RUN_SCHEMA_VERSION = "omh_desktop_run/v1"
+# The runs one list answers when the page names no count, and the most it may ask for.
+DEFAULT_RUN_LIMIT = 50
+MAX_RUN_LIMIT = 200
 # The lanes a run may have and still print as boxes: `dag_block.SMALL_GRAPH_LANES`, held equal by
 # tests/test_desktop_half.py. A bigger run is drawn as the tree.
 SMALL_GRAPH_LANES = 12
@@ -290,6 +304,55 @@ def hud_payload(
     return payload
 
 
+def run_limit(text: str) -> int:
+    """The count a ``limit`` query asks for, held to 1..`MAX_RUN_LIMIT`; `DEFAULT_RUN_LIMIT` when it names none.
+
+    Read as text, as ``open_layers`` reads its query: an int query would answer a bad value with the host's 422
+    instead of a list.
+    """
+    part = str(text or "").strip()
+    if not (part.isascii() and part.isdigit() and len(part) <= 6):
+        return DEFAULT_RUN_LIMIT
+    return min(MAX_RUN_LIMIT, max(1, int(part)))
+
+
+def _omh_home(bundle_root: str | Path) -> tuple[Any, Path]:
+    """The bundle's ``desktop_runs`` and the OMH home the reader resolves for this gateway's Hermes home."""
+    load_reader(bundle_root)  # registers the private package whose `__path__` is the bundle root
+    from omh_desktop_bundle import desktop_runs, runtime_paths  # siblings of the reader, through that package
+
+    return desktop_runs, runtime_paths.default_omh_home()
+
+
+def runs_payload(
+    hermes_home: str | Path, session: str = "", limit: str = "", *, bundle_root: str | Path = BUNDLE_ROOT
+) -> dict[str, Any]:
+    """The dag runs the DAG page lists (``desktop_runs.list_runs``), or the error record it shows instead."""
+    try:
+        desktop_runs, omh_home = _omh_home(bundle_root)
+        body = desktop_runs.list_runs(omh_home, Path(hermes_home), session=str(session or "").strip(),
+                                      limit=run_limit(limit))
+    except Exception as exc:  # the failure becomes the record the page shows
+        return {"error": f"{type(exc).__name__}: {exc}", "schema_version": RUNS_SCHEMA_VERSION}
+    return {**body, "schema_version": RUNS_SCHEMA_VERSION}
+
+
+def run_payload(
+    hermes_home: str | Path, key: str = "", run: str = "", *, bundle_root: str | Path = BUNDLE_ROOT
+) -> dict[str, Any]:
+    """One dag run in full (``desktop_runs.run_detail``), or the error record the page shows instead.
+
+    ``key`` and ``run`` come from the client; ``run_detail`` refuses any that is not one path component the writer
+    could have made, before a path is built from it.
+    """
+    try:
+        desktop_runs, omh_home = _omh_home(bundle_root)
+        body = desktop_runs.run_detail(omh_home, Path(hermes_home), str(key or ""), str(run or ""))
+    except Exception as exc:  # the failure becomes the record the page shows
+        return {"error": f"{type(exc).__name__}: {exc}", "schema_version": RUN_SCHEMA_VERSION}
+    return {**body, "schema_version": RUN_SCHEMA_VERSION}
+
+
 if APIRouter is not None:
     router = APIRouter()
 
@@ -300,3 +363,13 @@ if APIRouter is not None:
         # ``profile`` query is not read (see the module docstring).
         home = resolve_hermes_home()
         return await run_in_threadpool(lambda: hud_payload(home, session, cols=cols, dag_run=dag_run, dag_open=dag_open))
+
+    @router.get("/runs")
+    async def runs(limit: str = "", session: str = "") -> dict[str, Any]:
+        home = resolve_hermes_home()
+        return await run_in_threadpool(lambda: runs_payload(home, session, limit))
+
+    @router.get("/run")
+    async def run_detail(key: str = "", run: str = "") -> dict[str, Any]:
+        home = resolve_hermes_home()
+        return await run_in_threadpool(lambda: run_payload(home, key, run))

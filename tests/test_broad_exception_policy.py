@@ -111,6 +111,24 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "keeps the host's own stream.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/dashboard/plugin_api.py",
+        "runs_payload",
+        INTENTIONAL,
+        "A failure reading the dag run list inside the Hermes gateway becomes a record with `error` "
+        "naming the exception class and message under `omh_desktop_runs/v1`, and no `runs` key; the "
+        "DAG page shows it as a reader error, never as an empty history, and the route answers 200 "
+        "for the reason `hud_payload` does.",
+    ),
+    ClassifiedSite(
+        "src/plugin_bundle/omh/dashboard/plugin_api.py",
+        "run_payload",
+        INTENTIONAL,
+        "A failure reading one dag run inside the Hermes gateway becomes a record with `error` naming "
+        "the exception class and message under `omh_desktop_run/v1`, and no `run` or `nodes` key; the "
+        "DAG page shows it as a reader error, never as a run with no nodes, and the route answers 200 "
+        "for the reason `hud_payload` does.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/jev_ask_client.py",
         "send_ask",
         INTENTIONAL,
@@ -843,6 +861,15 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "without leaking search content.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/desktop_events.py",
+        "send_dag_changed",
+        INTENTIONAL,
+        "Hermes' `broadcast_plugin_event` is called after `omh_dag` has written the run's record and built its "
+        "answer; the event only tells a Desktop pane to read the run again. A raise from it is logged by class "
+        "name at debug and the answer is returned unchanged: letting it escape would turn a recorded settle into "
+        "a failed tool call the model may repeat. ImportError (a Hermes without the API) is caught apart, by name.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/tools/dag_tool.py",
         "_single_query_session",
         INTENTIONAL,
@@ -1180,8 +1207,12 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # experimental `ctx.fork_session` (any raise is "no fork", logged once by class name at debug).
 # 119 -> 120 / 108 -> 109: `tool_hooks._record_delivery_refusal`, the PR delivery gate's refusal record (a
 # failure is counted by type and the refusal is still returned, never a raise that would let the call run).
-EXPECTED_HANDLER_COUNT = 120
-EXPECTED_ANCHOR_COUNT = 109
+# 120 -> 122 / 109 -> 111: the Desktop DAG page's `plugin_api.runs_payload` and `plugin_api.run_payload` (a
+# reader failure is a record with `error` under the route's schema, as `hud_payload` answers one).
+# 122 -> 123 / 111 -> 112: `desktop_events.send_dag_changed`, the `dag.changed` event to the Desktop pane after
+# `omh_dag` wrote a run (a failure is logged by class name at debug; the written run's answer is unchanged).
+EXPECTED_HANDLER_COUNT = 123
+EXPECTED_ANCHOR_COUNT = 112
 
 
 class DerivedSite(NamedTuple):

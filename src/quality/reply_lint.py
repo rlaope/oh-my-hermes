@@ -170,6 +170,8 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_degradation/v1",
     "omh_desktop_dag/v1",
     "omh_desktop_hud/v1",
+    "omh_desktop_run/v1",
+    "omh_desktop_runs/v1",
     "omh_dispatch_outcome/v1",
     "omh_document_plan_result/v1",
     "omh_engagement_nudge/v1",
