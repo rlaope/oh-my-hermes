@@ -65,7 +65,8 @@ class ProfileSessionsTests(unittest.TestCase):
         type_text(app, "/sessions")
         app._on_input(Key(ENTER))
         expected = {"limit": 100, "incremental": True} if shared else {"limit": 100}
-        self.assertEqual(client.calls, [("session.list", expected)])
+        self.assertEqual([method for method, _ in client.calls], ["session.list", "session.active_list"])
+        self.assertEqual(client.calls[0], ("session.list", expected))
         self.assertIsNotNone(app.profile_read)
         return app, client
 
@@ -122,7 +123,9 @@ class ProfileSessionsTests(unittest.TestCase):
         self.assertIsNotNone(app.profile_history)
         app.profile_history[2].result(5)
         app._take_profile_sessions()
-        self.assertEqual([method for method, _ in client.calls], ["session.list", "session.list"])
+        self.assertEqual([method for method, _ in client.calls],
+                         ["session.list", "session.active_list", "session.active_list", "session.list"])
+        self.assertEqual(client.calls[2], ("session.active_list", {"profile": "default"}))
         self.assertEqual(app.sid, "live-1")
         self.assertIn("Needle ungranted open session fixture message", "\n".join(map(line_text, app.pager.lines)))
 
@@ -303,7 +306,7 @@ class ProfileSessionsTests(unittest.TestCase):
         self.take_inventory(app)
         self.assertIn("Enter checks for resume", app.picker.keys()[0])
         app._on_input(Key(ENTER))
-        self.assertEqual([method for method, _ in client.calls], ["session.list"])
+        self.assertEqual([method for method, _ in client.calls], ["session.list", "session.active_list"])
         self.assertIsNone(app.profile_history)
         reply(app, client, {"sessions": [{"id": "local-open"}]})
         self.assertEqual(client.calls[-1], ("session.resume", {"session_id": "local-open", "cols": 80}))
@@ -350,7 +353,8 @@ class ProfileSessionsTests(unittest.TestCase):
                 future.set_result(read())
                 app._take_profile_sessions()
                 self.assertIn("Locally open fixture message", "\n".join(map(line_text, app.pager.lines)))
-                self.assertTrue(all(method == "session.list" for method, _ in client.calls))
+                self.assertEqual([method for method, _ in client.calls if method != "session.active_list"],
+                                 ["session.list"] * (1 if first_page else 3))
                 self.assertEqual(app.sid, "live-1")
 
     def test_stdio_gateway_omits_incremental_flag(self) -> None:
@@ -394,8 +398,9 @@ class ProfileSessionsTests(unittest.TestCase):
         for page in range(LOCAL_RESUME_PAGE_LIMIT):
             self.assertEqual(client.calls[-1], ("session.list", {"page": str(page)}))
             reply(app, client, {"sessions": [], "next_page": str(page + 1)})
-        self.assertEqual(len(client.calls), LOCAL_RESUME_PAGE_LIMIT + 1)
-        self.assertTrue(all(method == "session.list" for method, _ in client.calls))
+        self.assertEqual(len(client.calls), LOCAL_RESUME_PAGE_LIMIT + 2)
+        self.assertEqual(client.calls[1][0], "session.active_list")
+        self.assertTrue(all(method == "session.list" for method, _ in (client.calls[0], *client.calls[2:])))
         app.profile_history[2].result(5)
         app._take_profile_sessions()
         self.assertEqual(app.sid, "live-1")
@@ -408,7 +413,9 @@ class ProfileSessionsTests(unittest.TestCase):
         self.take_inventory(app)
         app._on_input(Key(ENTER))
         reply(app, client, {"sessions": [{"id": "same-id"}], "next_page": "older"})
-        self.assertEqual([method for method, _ in client.calls], ["session.list"])
+        self.assertEqual([method for method, _ in client.calls],
+                         ["session.list", "session.active_list", "session.active_list"])
+        self.assertEqual(client.calls[2], ("session.active_list", {"profile": "default"}))
         app.profile_history[2].result(5)
         app._take_profile_sessions()
         self.assertIn("Default session fixture message", "\n".join(map(line_text, app.pager.lines)))
@@ -425,7 +432,8 @@ class ProfileSessionsTests(unittest.TestCase):
                 app._on_input(Key(ENTER))
                 app._on_input(Key(key))
                 reply(app, client, {"sessions": [{"id": "local-open"}]})
-                self.assertEqual([method for method, _ in client.calls], ["session.list", "session.list"])
+                self.assertEqual([method for method, _ in client.calls],
+                                 ["session.list", "session.active_list", "session.list"])
                 self.assertIsNone(app.pager)
                 if key == ESCAPE:
                     self.assertIsNone(app.picker)
@@ -440,7 +448,7 @@ class ProfileSessionsTests(unittest.TestCase):
         reply(app, client, {"sessions": [{"id": "current"}]})
         app.stored_id = "current"
         app._edit_session(app.picker, PickerAction(DELETE, "current"))
-        self.assertEqual([method for method, _ in client.calls], ["session.list"])
+        self.assertEqual([method for method, _ in client.calls], ["session.list", "session.active_list"])
         app._on_input(Key(ENTER))
         app._open_pager("Another view", [])
         other = app.pager
@@ -539,3 +547,154 @@ class ProfileSessionsTests(unittest.TestCase):
         self.assertIn("night", names)
         self.assertNotIn(TUI_PROFILE, names)
         self.assertNotIn(TUI_PROFILE, Inventory.read(self.env).profiles)
+
+    def test_waiting_sessions_render_needs_you_and_sort_before_untagged(self) -> None:
+        from omh.tui.gateway import Response
+        from omh.tui.session_picker import CURRENT_MARK, active_waiting_ids
+
+        with closing(create_store(self.default)) as db:
+            insert(db, "same-id", "Default newer", activity=500)
+            insert(db, "default-wait", "Default waiting", activity=100)
+        with closing(create_store(self.named)) as db:
+            insert(db, "same-id", "Night same id", activity=200)
+            insert(db, "night-run", "Night running", activity=450)
+        app, client = make_app(environ=self.env)
+        app.launch_profile = "night"
+        app.shared_gateway = True
+        app.stored_id = "cur-1"
+        type_text(app, "/sessions")
+        app._on_input(Key(ENTER))
+        self.assertEqual(client.calls[0][0], "session.list")
+        self.assertEqual(client.calls[1], ("session.active_list", {"current_session_id": "cur-1", "profile": "night"}))
+        reply(app, client, {"sessions": [
+            {"id": "cur-1", "title": "Current chat", "activity_at": 600, "running": True},
+            {"id": "night-run", "title": "Night running", "activity_at": 450, "running": True},
+            {"id": "same-id", "title": "Night same id", "activity_at": 200},
+        ]})
+        self.take_inventory(app)
+        active_calls = [(i + 1, params) for i, (method, params) in enumerate(client.calls) if method == "session.active_list"]
+        self.assertEqual([params for _, params in active_calls], [
+            {"current_session_id": "cur-1", "profile": "night"},
+            {"current_session_id": "cur-1", "profile": "default"},
+        ])
+        # `night` reports both `cur-1` and `same-id` waiting; `night-run` is `working` (not `waiting`), so it stays `running`.
+        app._on_response(Response(active_calls[0][0], {"sessions": [
+            {"id": "cur-1", "status": "waiting"},
+            {"id": "night-run", "status": "working"},
+            {"id": "alias-wait", "session_key": "same-id", "status": "waiting"},
+        ]}, None))
+        # `default` reports `default-wait` waiting, NOT `same-id` (same ID in two profiles stays isolated).
+        app._on_response(Response(active_calls[1][0], {"sessions": [
+            {"id": "default-wait", "status": "waiting"},
+            {"id": "same-id", "status": "idle"},
+        ]}, None))
+
+        picker = app.picker
+        self.assertEqual([(row.profile, row.label, row.needs_you) for row in picker.visible()], [
+            ("night", "Current chat", True),       # waiting current session first
+            ("night", "Night same id", True),      # night waiting (tagged) ahead of newer running/untagged
+            ("default", "Default waiting", True),  # default waiting (tagged) ahead of newer untagged rows
+            ("default", "Default newer", False),   # default untagged (activity 500, same id, different profile)
+            ("night", "Night running", False),     # night untagged (running, activity 450)
+        ])
+
+        # Wide and narrow rendering both show full `needs you` in warning style (including on a waiting current row,
+        # while preserving its current marker), `running` otherwise.
+        for width in (90, 32):
+            lines = picker.lines(width, DEFAULT_THEME, 16, 700)
+            rendered = [line_text(line) for line in lines]
+            joined = "\n".join(rendered)
+            self.assertIn("needs you", joined)
+            self.assertIn("running", joined)
+            current_line = next(line for line in lines if "Current chat" in line_text(line))
+            self.assertIn(CURRENT_MARK, line_text(current_line))
+            self.assertIn("needs you", line_text(current_line))
+            current_wait_span = next(span for span in current_line if "needs you" in span.text)
+            self.assertEqual(current_wait_span.style.fg, DEFAULT_THEME.warn.fg)
+            # Tagged non-current row also shows `needs you` in `theme.warn`.
+            wait_line = next(line for line in lines if "Default waiting" in line_text(line))
+            wait_span = next(span for span in wait_line if "needs you" in span.text)
+            self.assertEqual(wait_span.style.fg, DEFAULT_THEME.warn.fg)
+        self.assertTrue(any("Needs you" in hint for hint in picker.keys()))
+
+        # `night` is split (2 top, 1 bottom); `default` tagged + untagged sit adjacent as one 2-session block.
+        wide_texts = [line_text(line).strip() for line in picker.lines(90, DEFAULT_THEME, 20, 700)]
+        self.assertEqual(wide_texts.count("night  2 sessions"), 1)
+        self.assertEqual(wide_texts.count("night  1 session"), 1)
+        self.assertEqual(wide_texts.count("default  2 sessions"), 1)
+
+        # Explicitly untagged current row follows every tagged row across profiles AND in scope,
+        # while retaining current-first and per-profile ordering within untagged.
+        picker.set_waiting("night", active_waiting_ids({
+            "sessions": [{"id": "cur-1", "status": "working"}, {"id": "same-id", "status": "waiting"}],
+        }))
+        self.assertEqual([(row.profile, row.label, row.needs_you) for row in picker.visible()], [
+            ("night", "Night same id", True),
+            ("default", "Default waiting", True),
+            ("night", "Current chat", False),
+            ("night", "Night running", False),
+            ("default", "Default newer", False),
+        ])
+        untagged_blocks = [line_text(line).strip() for line in picker.lines(90, DEFAULT_THEME, 20, 700)]
+        self.assertEqual(untagged_blocks.count("night  1 session"), 1)
+        self.assertEqual(untagged_blocks.count("default  1 session"), 2)
+        self.assertEqual(untagged_blocks.count("night  2 sessions"), 1)
+        current_untagged_line = next(line for line in picker.lines(90, DEFAULT_THEME, 20, 700)
+                                     if "Current chat" in line_text(line))
+        self.assertIn(CURRENT_MARK, line_text(current_untagged_line))
+        self.assertNotIn("needs you", line_text(current_untagged_line))
+
+        # Scoped view (`night`) also puts waiting before untagged current, then other untagged rows.
+        app._on_input(Key(TAB, shift=True))
+        self.assertEqual(picker.scoped_profile, "night")
+        self.assertEqual([(row.profile, row.label, row.needs_you) for row in picker.visible()], [
+            ("night", "Night same id", True),
+            ("night", "Current chat", False),
+            ("night", "Night running", False),
+        ])
+        app._on_input(Key(TAB))
+        self.assertEqual(picker.scoped_profile, "")
+
+        # Later authoritative non-waiting snapshot clears `needs you` and restores normal profile-block order.
+        picker.set_waiting("night", active_waiting_ids({"sessions": [{"id": "night-run", "status": "working"}]}))
+        picker.set_waiting("default", active_waiting_ids({"sessions": []}))
+        self.assertFalse(any(row.needs_you for row in picker.rows))
+        self.assertEqual([(row.profile, row.label) for row in picker.visible()], [
+            ("night", "Current chat"), ("night", "Night running"), ("night", "Night same id"),
+            ("default", "Default newer"), ("default", "Default waiting"),
+        ])
+
+    def test_waiting_status_failures_and_stale_picker_callbacks_fail_closed(self) -> None:
+        from omh.tui.gateway import Response
+
+        with closing(create_store(self.named)) as db:
+            insert(db, "s-1", "Older waiting", activity=100)
+        app, client = self.open_picker(profile="night", shared=False)
+        # Stdio mode (shared_gateway=False) must not send `profile` param on `session.active_list`.
+        self.assertEqual(client.calls[1], ("session.active_list", {}))
+        first_picker = app.picker
+        first_active_id = 2
+
+        # Unsupported/error response on `session.active_list` fails gracefully without breaking picker or notices.
+        reply(app, client, {"sessions": [{"id": "s-1", "title": "Older waiting"}]})
+        app._on_response(Response(first_active_id, None, {"code": -32601, "message": "Method not found"}))
+        self.assertIs(app.picker, first_picker)
+        self.assertEqual(first_picker.gateway_status, "")
+
+        # Deliver an outstanding reply while a different picker is open.
+        self.take_inventory(app)
+        app._on_input(Key(ESCAPE))
+        type_text(app, "/sessions")
+        app._on_input(Key(ENTER))
+        pending_picker = app.picker
+        pending_id = len(client.calls)
+        self.assertEqual(client.calls[-1][0], "session.active_list")
+        self.take_inventory(app)
+        app._on_input(Key(ESCAPE))
+        type_text(app, "/sessions")
+        app._on_input(Key(ENTER))
+        reopened = app.picker
+        self.assertIsNot(reopened, pending_picker)
+        reply(app, client, {"sessions": [{"id": "s-1", "title": "Older waiting"}]})
+        app._on_response(Response(pending_id, {"sessions": [{"id": "s-1", "status": "waiting"}]}, None))
+        self.assertFalse(any(row.needs_you for row in reopened.rows))

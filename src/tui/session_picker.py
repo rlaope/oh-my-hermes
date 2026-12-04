@@ -42,7 +42,7 @@ it falls back to the one-row list over the filter row above.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from datetime import date
 import math
@@ -138,6 +138,7 @@ class SessionRow:
     lineage: frozenset[str] = frozenset()
     local: object | None = None  # picker-local capability; local rows never carry a gateway id
     running: bool = False  # gateway-reported turn activity, not whether another viewer has the session open
+    needs_you: bool = False  # authoritative `session.active_list` status == "waiting"
 
     @property
     def key(self) -> object:
@@ -215,6 +216,22 @@ def session_rows(result: Mapping[str, object], *, profile: str = "") -> list[Ses
             )
         )
     return rows
+
+
+def active_waiting_ids(result: Mapping[str, object]) -> frozenset[str]:
+    """Session ids and keys from a `session.active_list` answer whose status is `waiting`."""
+    sessions = result.get("sessions")
+    if not isinstance(sessions, list):
+        return frozenset()
+    ids: set[str] = set()
+    for entry in sessions:
+        if not isinstance(entry, dict) or entry.get("status") != "waiting":
+            continue
+        for field_name in ("id", "session_key"):
+            value = entry.get(field_name)
+            if isinstance(value, str) and value:
+                ids.add(value)
+    return frozenset(ids)
 
 
 def day_group(started_at: float, now: float) -> int:
@@ -399,6 +416,7 @@ class SessionPicker:
     open_pages_left: int = 0
     open_deadline: float = 0.0  # only armed while opening_local is set
     deleted_inventory: set[tuple[str, str]] = field(default_factory=set)
+    waiting_by_profile: dict[str, frozenset[str]] = field(default_factory=dict)
     _table_cache: tuple[tuple[str, str, str], list[SessionRow]] | None = field(
         default=None, init=False, repr=False, compare=False)
 
@@ -479,6 +497,31 @@ class SessionPicker:
             if row.profile:
                 gateway_by_name.update(((row.profile, name), index) for name in row.lineage)
         self.rows = [row for row in self.rows if row.key not in claimed]
+        if self.waiting_by_profile:
+            self.rows = [
+                replace(row, needs_you=self._matches_waiting(row, self.waiting_by_profile[row.profile]))
+                if row.profile in self.waiting_by_profile else row
+                for row in self.rows
+            ]
+
+    @staticmethod
+    def _matches_waiting(row: SessionRow, waiting: frozenset[str]) -> bool:
+        return bool(row.id in waiting or (row.lineage & waiting))
+
+    def _needs_you(self, row: SessionRow) -> bool:
+        return row.needs_you
+
+    def set_waiting(self, profile: str, waiting_ids: Iterable[str]) -> None:
+        """Apply an authoritative `session.active_list` waiting snapshot for `profile`, clearing any stale tags."""
+        waiting = frozenset(name for name in waiting_ids if isinstance(name, str) and name)
+        selected = self.selected()
+        self.waiting_by_profile[profile] = waiting
+        self._table_cache = None
+        self.rows = [
+            replace(row, needs_you=self._matches_waiting(row, waiting)) if row.profile == profile else row
+            for row in self.rows
+        ]
+        self._restore_selection(selected)
 
     def add_older(self, rows: list[SessionRow], next_page: str) -> None:
         """Extend the existing filter without moving its highlight to a different session."""
@@ -508,14 +551,19 @@ class SessionPicker:
                 # This table ranks by recency, so it needs a match, not a fuzzy score.
                 rows = [row for row in rows if any(_matches(needle, value) for value in
                         (row.title, row.preview, row.id, *row.lineage))]
-            shown = sorted(rows, key=lambda row: (not self._current(row), -(row.activity_at or row.started_at)))
+            shown = sorted(rows, key=lambda row: (
+                not self._needs_you(row), not self._current(row), -(row.activity_at or row.started_at)))
             if not scope:
-                # One block per bot: the order its first row has above (the current session's bot, then the bot
-                # active most recently), so a bot's sessions sit together and never interleave with another's.
-                groups: dict[str, list[SessionRow]] = {}
+                # Waiting sessions first grouped by profile, then remaining sessions grouped by profile
+                # (current session first within its section, and baseline per-profile order within untagged).
+                tagged: dict[str, list[SessionRow]] = {}
+                untagged: dict[str, list[SessionRow]] = {}
                 for row in shown:
-                    groups.setdefault(row.profile, []).append(row)
-                shown = [row for group in groups.values() for row in group]
+                    (tagged if self._needs_you(row) else untagged).setdefault(row.profile, []).append(row)
+                shown = [
+                    *(row for group in tagged.values() for row in group),
+                    *(row for group in untagged.values() for row in group),
+                ]
             self._table_cache = cache_key, shown
             return shown
         kept = subsequence_tail(self.rows, self.query, lambda row: (row.title, row.preview, row.id))
@@ -626,7 +674,8 @@ class SessionPicker:
             if row is not None:
                 action = ("Enter checks for resume" if self.can_check_resume(row)
                           else "Enter opens read-only history" if row.read_only else "Enter switches")
-            activity = "Turn running" if row and row.running and not self._current(row) else ""
+            activity = ("Needs you" if row and self._needs_you(row)
+                        else "Turn running" if row and row.running and not self._current(row) else "")
             paging = "Loading older…" if self.loading_older else "Ctrl+G older" if self.next_page else ""
             partial = "Partial" if self.partial else ""
             short = " · ".join(part for part in (activity, action, "Tab/Shift+Tab profiles", paging, partial, "Esc closes") if part)
@@ -729,7 +778,8 @@ class SessionPicker:
         if width >= 52 or (scope and width >= 39):
             columns.append(("Source", min(18, width // 7)))
         if width >= 28:
-            columns.append(("Last active" if width >= 48 else "Active", 11 if width >= 48 else 8))
+            has_needs_you = any(self._needs_you(row) for row in shown)
+            columns.append(("Last active" if width >= 48 else "Active", 11 if width >= 48 else (9 if has_needs_you else 8)))
         title_width = width - inset - sum(size + 2 for _, size in columns)
 
         def cells(label: str, facts: list[tuple[str, Style]], style: Style, highlighted: bool = False) -> Line:
@@ -739,30 +789,39 @@ class SessionPicker:
                 value = truncate(fact, size)
                 padding = max(title_width - cell_width(parts[0].text), 0) if len(parts) == 1 else 0
                 parts.append(Span(" " * (padding + 2), style if highlighted else theme.muted))
-                parts.append(Span(value + " " * (size - cell_width(value)), style if highlighted else fact_style))
+                if highlighted:
+                    fact_style = replace(style, fg=fact_style.fg) if fact_style == theme.warn else style
+                parts.append(Span(value + " " * (size - cell_width(value)), fact_style))
             return tuple(parts)
 
         # the list: a session row, or a bot's heading (its name), or the blank row between two bots
-        entries: list[SessionRow | tuple[str, str]] = []
-        counts: dict[str, int] = {}
-        for row in shown:
-            counts[row.profile] = counts.get(row.profile, 0) + 1
+        entries: list[SessionRow | tuple[str, str, int]] = []
+        heading_at = -1
+        heading_profile = ""
+        block_count = 0
         for row in shown:
             if not scope and (not entries or isinstance(entries[-1], SessionRow) and entries[-1].profile != row.profile):
+                if heading_at >= 0:
+                    entries[heading_at] = ("bot", heading_profile, block_count)
                 if entries:
-                    entries.append(("blank", ""))
-                entries.append(("bot", row.profile))
+                    entries.append(("blank", "", 0))
+                heading_at = len(entries)
+                heading_profile = row.profile
+                entries.append(("bot", heading_profile, 0))
+                block_count = 0
             entries.append(row)
+            block_count += 1
+        if heading_at >= 0:
+            entries[heading_at] = ("bot", heading_profile, block_count)
         highlighted = entries.index(shown[self.index]) if shown else 0
 
         def row_line(number: int) -> Line:
             entry = entries[number]
             if not isinstance(entry, SessionRow):
-                kind, profile = entry
+                kind, profile, count = entry
                 if kind == "blank":
                     return ()
                 name = profile or "Unknown profile"
-                count = counts.get(profile, 0)
                 return (Span(" " * inset), Span(name, replace(profile_style(name, theme), bold=True)),
                         Span(f"  {count} session{'' if count == 1 else 's'}", theme.muted))
             row = entry
@@ -772,7 +831,9 @@ class SessionPicker:
             note = self.notes.get(row.id) or (DELETE_CONFIRM if row.id and row.id == self.arming else self.out.get(row.id))
             if note:
                 return picker_row(on, f"{mark} ", row.label, note, width, theme, theme.warn)
-            if row.running and not self._current(row):
+            if self._needs_you(row):
+                active = ("needs you", theme.warn)
+            elif row.running and not self._current(row):
                 active = ("running", theme.running)
             else:
                 active = (age_text(row.activity_at or row.started_at, now) or "—", theme.muted)
