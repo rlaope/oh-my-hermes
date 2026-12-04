@@ -1110,7 +1110,7 @@ export function SessionList({ needle = "", query = "" }: { needle?: string; quer
       </button>
       <button
         type="button"
-        className="ss-btn"
+        className="ss-btn danger"
         onClick={() => {
           setConfirm(null);
           getSessions().close(rec.id);

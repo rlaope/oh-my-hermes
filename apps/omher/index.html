@@ -1,5 +1,31 @@
 <!doctype html>
 <html lang="en">
-  <head><meta charset="UTF-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>omher</title></head>
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>omher</title>
+    <script>
+      // The look, before the first paint. main.tsx writes it once its module is loaded, which is a few frames after the
+      // page's first paint, so the first frames drew in the default theme and the look attributes arrived one by one
+      // (data-theme at 204 ms, the rest at 234 ms). Same keys and values as state/store.ts (readTheme, storedLook)
+      // and app/theme.ts (resolveTheme).
+      (() => {
+        try {
+          const d = document.documentElement.dataset;
+          const theme = localStorage.getItem("omher.theme");
+          const light = theme === "light" || (theme !== "dark" && matchMedia("(prefers-color-scheme: light)").matches);
+          d.theme = light ? "light" : "dark";
+          const look = JSON.parse(localStorage.getItem("omher.look") || "{}");
+          const palettes = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes"];
+          const bubbles = ["soft", "solid", "open"];
+          d.palette = palettes.includes(look.palette) ? look.palette : "omh";
+          d.bubbles = bubbles.includes(look.bubbles) ? look.bubbles : "soft";
+          d.text = ["medium", "large"].includes(look.text) ? look.text : "small";
+        } catch {
+          /* no storage, no media query: the app's own modules set the look when they load */
+        }
+      })();
+    </script>
+  </head>
   <body><div id="root"></div><script type="module" src="/src/main.tsx"></script></body>
 </html>

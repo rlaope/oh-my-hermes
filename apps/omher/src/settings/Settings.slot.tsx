@@ -738,7 +738,7 @@ function GeneralPage() {
       <div className="st-gh">{t("set.keyboard")}</div>
       <div className="st-grp" data-testid="shortcuts">
         {SHORTCUTS.map(([keys, what]) => (
-          <Row key={keys} title={t(what)}>
+          <Row key={what} title={t(what)}>
             <Value>
               <kbd className="st-kbd">{keys}</kbd>
             </Value>

@@ -167,10 +167,20 @@ export function useAutoSplit(bots: RefObject<HTMLElement | null>, terms: RefObje
     const ro = new ResizeObserver(soon);
     ro.observe(side);
     for (const c of side.children) ro.observe(c);
-    // rows come and go (threads load, a terminal starts, a folder folds), and the dock or the needs strip come in
+    // rows come and go (threads load, a terminal starts, a folder folds), and the dock or the needs strip come in:
+    // sized in this same turn, before the next paint. Waiting a frame (`soon`) left both regions at their old heights
+    // while the new rows were already drawn, so whatever stands under them jumped by one frame's worth of rows
+    // (137 px under the bot list every startup).
+    const now = () => {
+      if (frame) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+      }
+      apply();
+    };
     const mo = new MutationObserver((recs) => {
       for (const r of recs) if (r.target === side) for (const n of r.addedNodes) if (n instanceof Element) ro.observe(n);
-      soon();
+      now();
     });
     mo.observe(side, { childList: true });
     for (const sec of [b, t]) mo.observe(sec, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "data-collapsed", "data-map-h"] });

@@ -721,6 +721,8 @@ export interface AppState {
   hello: HelloResult | null;
   lastError: string | null;
   bots: Bot[];
+  /** The bot list has come back from the bridge at least once (`bots.list`); until then an empty `bots` says nothing. */
+  botsRead: boolean;
   selectedBot: string | null;
   chats: Record<string, Chat>;
   unread: Record<string, number>;
@@ -966,6 +968,7 @@ export function initialState(): AppState {
     hello: null,
     lastError: null,
     bots: [],
+    botsRead: false,
     selectedBot: null,
     chats: {},
     unread: {},
@@ -2100,7 +2103,7 @@ function reduceAction(state: AppState, a: Action): AppState {
     case "error":
       return { ...state, lastError: a.message };
     case "bots":
-      return { ...state, bots: a.bots };
+      return { ...state, bots: a.bots, botsRead: true };
     case "select":
       return { ...state, selectedBot: a.bot, unread: { ...state.unread, [a.bot]: 0 }, ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null } };
     case "ui.thread":
