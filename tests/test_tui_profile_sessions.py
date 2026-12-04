@@ -1,5 +1,7 @@
 """The foreground /sessions inventory uses only synthetic Hermes profile stores."""
 
+from collections.abc import Callable
+from concurrent.futures import Future
 from contextlib import closing
 from pathlib import Path
 import sqlite3
@@ -13,6 +15,7 @@ from test_tui_resume_feedback import reply
 
 from omh.tui.app import LOCAL_RESUME_PAGE_LIMIT, LOCAL_RESUME_WAIT_SECONDS
 from omh.tui.keys import CHAR, DOWN, ENTER, ESCAPE, TAB, Key
+from omh.tui import profile_sessions
 from omh.tui.profile_sessions import Inventory
 from omh.tui.session_picker import DELETE, PickerAction, SessionPicker, SessionRow, session_rows
 from omh.tui.theme import DEFAULT_THEME
@@ -329,11 +332,22 @@ class ProfileSessionsTests(unittest.TestCase):
                 app._take_profile_sessions()
                 self.assertIsNone(app.profile_history)
                 now = 100 + LOCAL_RESUME_WAIT_SECONDS
-                app._take_profile_sessions()
+                # Hold the transcript read: a fast runner finishes it inside this same call, which would open the
+                # pager before the late reply below could arrive.
+                held: list[tuple[Future, Callable[[], object]]] = []
+
+                def hold(read, _wake):
+                    future: Future = Future()
+                    held.append((future, read))
+                    return future
+
+                with patch.object(profile_sessions, "background", hold):
+                    app._take_profile_sessions()
                 self.assertIsNotNone(app.profile_history, "Enter must not wait on a slow Hermes list")
                 # A late reply can enrich the selected row but cannot switch or interrupt the history read.
                 reply(app, client, {"sessions": [{"id": "local-open"}]})
-                app.profile_history[2].result(5)
+                [(future, read)] = held
+                future.set_result(read())
                 app._take_profile_sessions()
                 self.assertIn("Locally open fixture message", "\n".join(map(line_text, app.pager.lines)))
                 self.assertTrue(all(method == "session.list" for method, _ in client.calls))
