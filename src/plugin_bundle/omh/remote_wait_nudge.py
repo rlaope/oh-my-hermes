@@ -312,6 +312,14 @@ MAX_TRACKED_SPAWNS_PER_SESSION: Final = 32
 # session id -> {host process id: whether the host said it will notify}.
 _OBSERVED_SPAWNS: "OrderedDict[str, OrderedDict[str, bool]]" = OrderedDict()
 
+# session id -> host process ids a `process_manage` result of this session
+# showed as exited (poll, wait or log: the host's own `status: "exited"`).
+# The session has the result in hand, so the completion notice the host still
+# injects for it (a plain poll never consumes it, and the watcher queues it
+# while the turn runs even after an acknowledged one) brings nothing new.
+_OBSERVED_EXITS: "OrderedDict[str, OrderedDict[str, None]]" = OrderedDict()
+PROCESS_TOOL: Final = "process_manage"
+
 # ---------------------------------------------------------------------------
 # PER-TURN LATCH. `transform_tool_result` fires once per tool call, so a
 # directive keyed only by session would repeat on every call of a turn.
@@ -415,6 +423,18 @@ FAILED_WAIT_TEXT: Final = (
     "Otherwise end by saying plainly that the session has stopped and what the person "
     "has to decide."
 )
+# The turn-start line for a turn opened by the notice of processes this session
+# already read as exited with `process_manage`. The host injects that notice
+# anyway (a plain poll is read-only, and the watcher queues the notice while
+# the reading turn still runs), and the model then writes a bubble saying it
+# has nothing to add. Hermes drops a bare silence token on a notification turn,
+# so the line asks for exactly that, and only when nothing changed.
+REPORTED_WAIT_TEXT: Final = (
+    "[OMH reported wait] This notice is for {processes}, whose exit you already read with "
+    "process_manage in this session. If you already told the person that result and it "
+    "changes nothing, reply with exactly [SILENT] and nothing else; otherwise answer as usual."
+)
+REPORTED_WAIT_CAUSE: Final = "remote_wait_reported_notice"
 # The end-of-turn sentence for that turn when it re-armed nothing, and the
 # only sentence OMH still appends to a reply here. It is written to the
 # PERSON, in the reply's own language (owner decision, 2026-09-28; see
@@ -555,6 +575,7 @@ def reset_remote_wait_state() -> None:
     """
     _declines.clear()
     _OBSERVED_SPAWNS.clear()
+    _OBSERVED_EXITS.clear()
     _TURN_CAUSES.clear()
 
 
@@ -608,6 +629,11 @@ def _annotate(
     omh_home: str = "",
 ) -> str | None:
     tool = str(tool_name or "")
+    if tool == PROCESS_TOOL:
+        # Read, never changed: an exit this session already read
+        # (`reported_wait` below).
+        _observe_process_exit(str(session_id or "").strip(), result)
+        return None
     if tool in (DELEGATE_TOOL, CRON_TOOL):
         # Read, never changed: these results only tell the failed-wait stop
         # that this turn armed a wake another way.
@@ -760,6 +786,11 @@ def _honest_stop(
     if not isinstance(response_text, str) or not response_text.strip():
         _declines["end_of_turn_no_response"] += 1
         return None
+    if _silence_token(response_text):
+        # Hermes drops a bare silence token on a notification turn; a sentence
+        # appended to it would turn the silence into a bubble.
+        _declines["end_of_turn_silence"] += 1
+        return None
     session, turn = _tracked_key(session_id), _tracked_key(turn_id)
     if not session or not turn:
         # `turn_cause_fired` answers True for an unkeyed pair, which is the
@@ -852,6 +883,14 @@ def _failed_wait_context(
     if not session or not turn:
         _declines["failed_wait_unkeyed"] += 1
         return ""
+    noticed = notice_processes(user_message)
+    read = _OBSERVED_EXITS.get(session) or {}
+    if noticed and all(process in read for process in noticed):
+        # Every process the notice names was already read as exited this
+        # session: the result is in hand, a failed one included, so the turn
+        # gets the reported-wait line and never the failed-wait directive.
+        record_turn_cause(session_id=session, turn_id=turn, cause=REPORTED_WAIT_CAUSE)
+        return REPORTED_WAIT_TEXT.format(processes=", ".join(noticed))
     failed = failed_processes(user_message)
     if not failed:
         return ""
@@ -865,6 +904,43 @@ def _failed_wait_context(
     record_turn_cause(session_id=session, turn_id=turn, cause=FAILED_WAIT_CAUSE)
     process, code = failed[0]
     return FAILED_WAIT_TEXT.format(process=process, code=code)
+
+
+def notice_processes(message: object) -> list[str]:
+    """Every process id a host completion notice names, or ``[]``.
+
+    The same two host shapes `failed_processes` reads, any exit. A batch the
+    host cut short (``- … and N more``) names processes it does not list, so
+    it answers ``[]``: an unlisted process cannot be shown to be read.
+    """
+    if not isinstance(message, str) or "[IMPORTANT:" not in message or "\n- … and " in message:
+        return []
+    found: list[str] = []
+    for block in message.split("\n\n"):
+        head = _NOTICE_HEAD.match(_SENDER_PREFIX.sub("", block, count=1))
+        if head is not None:
+            found.append(head.group(1))
+    if _BATCH_OPENER in message:
+        found += [process for process, _code, _reason in _BATCH_LINE.findall(message)]
+    return list(dict.fromkeys(found))
+
+
+def _observe_process_exit(session: str, result: object) -> None:
+    """Record a process this session read as exited, from the host's own result."""
+    parsed = _parsed_result(result)
+    if not session or parsed is None or parsed.get("status") != "exited":
+        return
+    process_id = str(parsed.get("session_id") or "")
+    if not process_id:
+        return
+    exits = _OBSERVED_EXITS.pop(session, None) or OrderedDict()
+    _ = exits.pop(process_id, None)
+    exits[process_id] = None
+    while len(exits) > MAX_TRACKED_SPAWNS_PER_SESSION:
+        _ = exits.popitem(last=False)
+    _OBSERVED_EXITS[session] = exits
+    while len(_OBSERVED_EXITS) > MAX_TRACKED_SPAWN_SESSIONS:
+        _ = _OBSERVED_EXITS.popitem(last=False)
 
 
 def failed_processes(message: object) -> list[tuple[str, int]]:
@@ -1182,6 +1258,15 @@ def _approval_pending(result: object) -> bool:
     if parsed is None:
         return False
     return parsed.get("status") == "pending_approval" or parsed.get("approval_pending") is True
+
+
+def _silence_token(text: str) -> bool:
+    """Hermes' own exact silence-marker test; the bare tokens on a host without it."""
+    try:
+        from gateway.response_filters import is_intentional_silence_response
+    except ImportError:
+        return " ".join(text.strip().upper().split()).strip("`*_. ") in {"[SILENT]", "SILENT", "NO_REPLY", "NO REPLY"}
+    return is_intentional_silence_response(text) is True
 
 
 def _parsed_result(result: object) -> dict[str, Any] | None:

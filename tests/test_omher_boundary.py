@@ -162,6 +162,9 @@ RULES = (
     " it, equals the process id a `message_agent` result in that same chat acked for that delivery (in a chat read back,"
     " the stored tool row before it), and only the first block that names it; the command line is not read for it.",
     "a batch whose blocks are not exactly the ones its head counts is read as no delivery at all.",
+    "When the turn such a notification opened answers only Hermes' silence token (`[SILENT]`, `NO_REPLY` as Hermes'"
+    " own `is_intentional_silence_response` reads it), that line says it was already reported (`quiet`, `turn.end`"
+    " `quiet` live) and the token is never drawn as a message; nothing else decides it, never the words of an answer.",
     "in a chat read back only on an `internal_notification` row, and live only once Hermes' receipt of that delivery in"
     " that bot's own profile names that very pending admission (read while it waits and once more at its turn's start,"
     " since Hermes writes the admission into the receipt only after admitting it), else only the stored row shows it.",

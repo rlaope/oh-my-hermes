@@ -4,6 +4,108 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
+  pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
+  pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
+  thing on screen while the graph sat two screens down. Under the redesigned shell's gate they now draw text on the
+  panel's own surface: sentence-case labels in the app's face, figures in the same face with tabular digits (a link's address and
+  the graph's arrows stay mono), no filled card, pill or emoji tile, and three inks (the app's text, its brand for what runs now, its error ink for
+  what failed; done, waiting and parked are shades of the text). The sections come in the order DAG, agents, plan,
+  caught, usage. Usage starts folded to one line with its tokens and cost in the header, the DAG's figures and stats
+  start off (the View menu turns them on; each shell keeps its own View choices, so one shell's defaults are never
+  read as the other's choice), node cards drop their token bars, and the run's
+  line says its counts in words (`name: 1 running, 2 failed`). An agent row drops its id (the hover card keeps it).
+  In either shell: a model's name is led by the mark of the company behind it (Claude, OpenAI, Gemini, DeepSeek,
+  Grok, Kimi, GLM, Qwen, Mistral, Llama, and Ollama or OpenRouter by provider) on agent rows, node cards, the stats
+  rows and the page's model fact, drawn in the text's colour. The mark is read from the model on record, never from an assignee's or a lane's
+  name, it is decoration beside a full model name and is named for assistive tech only where the name is cut
+  short, and nothing is drawn for a model with no known mark;
+  on the DAG page a node's detail draws no row for a fact nobody recorded; and a chat row's chip leads with the
+  failed count in the error ink when the run has failed nodes, and names it for assistive tech. The marks are Lobe
+  Icons' static SVG paths (MIT), the ones omher already draws. Apart from those three, the classic shell's pane
+  keeps the OMH TUI's order and look: every rule of the redesign sits behind the shell's gate, member by member. Looked at in the real app (Hermes `403e210`, a sandbox home with
+  a made-up store), redesigned shell, dark and light: the pane, the page with a node open, the chat list. The pane
+  for that store is about 1.8 window heights where it was about 2.5. An independent review found seven gated rules whose second selector had no gate and so restyled the classic
+  shell; they are gated now and a test splits every selector list. Not checked: the classic shell in the app after
+  that fix, a model mark other than Claude's in the app (the store has Claude models only; the rules and the paths
+  are tested), Korean and Chinese wording in the redesigned
+  shell (the shell's own section names are English only), a keyboard-only pass, and the pane's order under a real
+  shell switch without a reload. Not done, from the two critiques this followed: a named list of the failed and
+  parked nodes with their reasons at the top of the pane, a retry or copy-error action (OMH has no such call from
+  Desktop), a mark of its own for a parked node on the pane's card, and chat titles in the page's list.
+  (`src/plugin_bundle/omh/desktop/plugin.js`)
+- **Hermes Desktop: the pane and the DAG page read a dag-ulw run again the moment `omh_dag` writes it.** Both showed
+  a change at their next poll, up to 2 seconds late while a run moved and up to 5 at rest. After a call that changed a
+  run's record, `omh_dag` now makes one in-process call into Hermes' plugin event API
+  (`hermes_cli.plugin_events.broadcast_plugin_event`), which Hermes delivers as `plugin.omh.dag.changed` to the
+  Desktop windows connected to that process. The payload is three identifiers (session key, run id, session id) and
+  the Desktop half does not read it: on the event it reads `/hud`, `/runs` and the picked run's `/run` again, as it
+  would at a tick. Once one event has arrived in a window, the page's two reads fall back from every 2 or 5 seconds
+  to every 15; the pane's `/hud` keeps its interval, since usage and agent rows change without an `omh_dag` call. An
+  event that lands while the list is being read is followed by one more read, and a hidden window reads nothing (its
+  queries are marked old and read when it is shown). OMH opens no connection and starts no thread or timer for this.
+  The call is made only in a process that already runs Hermes' gateway server: in `hermes chat`, cron or a
+  messaging gateway Hermes' API would import that server to deliver, with the side effects of that import, for an
+  event no window there could receive. A Hermes without the event API, a chat driven from such a process, a pause
+  or resume from the OMH TUI and a child that ends before the head settles it send nothing, and the timers cover
+  them. Hermes writes the event to each window in turn and can wait up to its own write timeout (10 seconds) for
+  each when its event loop is stalled, so an `omh_dag` answer can be late by that much there; OMH adds no thread to
+  avoid it. Checked under node (the listener, the stale read, the
+  hidden window's list and queries, an SDK without the shared query client) and in the real app (Hermes `403e210`, a sandbox home):
+  with the event sent from inside the backend process by a harness-only route, an edit to a run file showed on the
+  page in about 45 ms and in the pane in about 90 ms, and without the event the page had not shown it after 5
+  seconds. Not checked: `omh_dag` itself sending the event in a live agent turn in Desktop (the sandbox runs no real
+  model turn; the tool's side is covered by `tests/test_desktop_dag_events.py`), and the turn-isolation child's relay.
+  (`src/plugin_bundle/omh/desktop_events.py`, `src/plugin_bundle/omh/tools/dag_tool.py`,
+  `src/plugin_bundle/omh/desktop/plugin.js`)
+- **Hermes Desktop: a DAG page lists the dag-ulw runs of every chat, and a chat's row shows its live run.** The pane
+  draws the focused chat's one graph in a side column, so a run of another chat, or a node's attempts and handoff,
+  had no place to be read. On a Desktop whose plugin SDK has the routes, sidebar nav and session row areas, the plugin
+  now adds a page with a rail entry named DAG. Its left column lists the runs of every chat, live ones first and then
+  the earlier ones, each a row with its state, title, chat, done/total and when. Beside it is the picked run: its
+  goal, state, counts, verdict and criteria, and the pane's own graph at the page's width. A picked node opens beside
+  the graph (under it in a narrow window) with its role, model and provider, every attempt with its outcome, times
+  and summary, the handle and wake time it is parked on, its handoff text (saying when it is cut or absent), the pull
+  requests it named and a button into the child's chat. Only an `https:` address without credentials is a link, and
+  it opens through the app's external-link call; any other address is plain text. A chat with a live run carries a
+  small done/total chip on its sidebar row that opens the page on that run, and the pane's DAG head links to the
+  page. The list and every row share one `/runs` read, every 5 seconds and every 2 while a run is moving, with no
+  timer while the window is hidden or nothing reads it. A Desktop without those SDK exports keeps the pane and the
+  status item as before. Checked under node against shimmed SDKs (all of the areas, no row area, no `host.navigate`):
+  what registers, the list's order, each empty, loading and error state, the node detail, a refused link, the chip,
+  the one poll and Esc inside the node's detail. The page reads two new read-only routes of the plugin's backend, `/api/plugins/omh/runs` (the
+  runs across chats, newest change first, bounded) and `/api/plugins/omh/run` (one run with its criteria, verdict,
+  nodes, attempts, parks, handoffs and links); a run or session name from the client is checked as one path
+  component, no link is followed, and a handoff is capped at 8 KB with its link targets made inert. A handoff is opened without
+  waiting, so a named pipe put where one goes is refused and does not hold the request. Also looked at in
+  the real app (Hermes `403e210`, a sandbox home with a made-up store): the page, the rail entry, the chip and a
+  picked node, in the redesigned shell light and dark at two window widths and in the classic shell dark. Not
+  checked: a keyboard-only pass, and a Desktop that has the OMH agent half loaded (the sandbox has the dashboard half
+  only). A node's card on the page shows no time or tokens, since `/run` carries no usage. The list is the 50 runs written
+  most recently: a paused run older than those is not listed and gets no chip, and the page says the list was cut. A chat whose id moved on
+  by compression may get no chip, since `/runs` names the session that owns the run and the row names the chat's
+  stored id. (`src/plugin_bundle/omh/desktop/plugin.js`, `src/plugin_bundle/omh/desktop_runs.py`,
+  `src/plugin_bundle/omh/dashboard/plugin_api.py`, `src/plugin_bundle/omh/handoff_text.py`)
+- **Hermes Desktop: a running subagent's row in the OMH pane no longer repeats the app's own.** While a subagent
+  Hermes started itself runs, the app's composer lists it with its goal, a ticking clock, its transcript and its
+  controls. The pane's AGENTS row beside it showed the same goal and a second clock, and cut the one thing the app
+  does not show, the route: at the side panel's 282px it read `category:unspecified-high(claude-sonn…`. A native
+  subagent's row now writes its route in full (it wraps) and, while it runs, its tokens where the clock was (its
+  time, while it has no token count); a finished one, which the app's composer no longer lists, keeps its time. Rows OMH dispatched (Maestro, Kanban) are unchanged,
+  and the hover card still has every figure. Checked in the real app with a fixture of one running and one finished
+  subagent, in the redesigned shell, light and dark. (`src/plugin_bundle/omh/desktop/plugin.js`)
+- **Hermes Desktop: the OMH pane reads as one of the redesigned shell's own panes.** Hermes Desktop's redesign
+  (2026-12-03, on by default) put the pane in its right side panel still in the classic look: a plum and peach palette
+  inside a navy shell, its own font, boxed cards with coloured edges and an animated ring on a running node; and at
+  the panel's 282px a model name was cut to one letter and the DAG stacked in one column. Under that shell the pane
+  now takes the shell's own roles: its body and mono fonts, hairlines, ink for labels, its one blue for what runs,
+  its status colours, radius by role, fills where the classic look draws a box, a plain edge on a running node, and a
+  neutral edge on a finished one. A pane under 300px wraps a section's controls under its title, gives the stats
+  table's model its own line, lists the token split in one column and keeps two nodes of a layer side by side. The
+  classic shell reads as before. Where the redesign says Chats the pane says chat (a wording layer handed to the
+  app's plugin i18n, English and Chinese), and the pane's tab is titled OMH. Checked in the real app (Electron, built
+  from Hermes `403e210`) in both shells, light and dark; only the plugin door is used, no host file is touched.
+  (`src/plugin_bundle/omh/desktop/plugin.js`)
 - **omher: you can see at a glance whether a bot is working, finished or stuck, and clicking things no longer makes
   lists jump or flash.** A finished turn leaves `✓ 4m 12s` (or a red `! failed` / `! stopped`) on its sidebar or thread
   row until that chat is opened (at most 30 minutes), and the open chat shows "Done" for a moment. A turn with no news
@@ -357,6 +459,36 @@ All notable changes will be documented here.
   reading, and none where a head reads as a request but the whole does not; the three 40,000-character logs that
   read as requests went from 2,727 / 2,713 / 2,706 ms to 6.5 ms each, all inputs together from 8,313 ms to 106 ms.
   (`src/plugin_bundle/omh/dag_ulw_cues.py`, `tests/test_trails_off_long_log.py`)
+
+- **omher: a Hermes colour set, after the Hermes Agent desktop app.** Settings › Appearance › Colour has a seventh
+  set. The other six change the accent only; Hermes also changes the surfaces, the text, the lines and the corners:
+  a navy stage and sidebar with the brand blue `#0000f2` in dark, neutral grays with the blue as the ink of links in
+  light, and titles in Oswald (bundled, 72 kB; titles only, so Korean, Japanese and Chinese text keeps omher's own
+  fonts). The top of the sidebar reads "Oh-My-Hermes" in that face. The set stops there: it draws no gradient, glow
+  or shadow beyond the app's own, labels stay in omher's text face, the composer is omher's own card, and nothing
+  animates because the set is picked. The line
+  under "Colour" says what the set changes while it is picked. omher's own terminal theme follows the set (the
+  stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog and
+  an import are drawn as they are, and colours edited by hand stay as edited on top of the pair. The values are the redesign's own tokens (NousResearch/hermes-agent,
+  MIT), its translucent veils flattened to the colour each lands on; its launch artwork is not carried over. Every
+  contrast the base tokens promise is held again on the new surfaces (4.5:1 for text, the faintest gray and the 16
+  terminal colours), checked from `tokens.css` itself. Looked at in Chromium on macOS (the chat, Settings and a
+  terminal, dark and light); the Windows and Linux webviews were not. (`apps/omher/src/theme/tokens.css`,
+  `apps/omher/src/theme/hermes.css`, `apps/omher/src/sessions/term/themes.ts`, `apps/omher/THIRD_PARTY_NOTICES.md`)
+
+- **omher: a background completion the bot had already reported folds into one quiet line.** Hermes still opens a turn
+  for a `notify_on_complete` process after the bot read its exit with `process_manage` (a plain poll is read-only, and
+  the watcher queues the notice while the reading turn runs, so even an acknowledged poll does not stop it), and the
+  bot answered "already reported, nothing to do" with a bubble and a "Worked for" row each time. When that turn
+  answers only Hermes' silence token, the bridge ends it `quiet` and reads it back the same way: no bubble, no
+  `[SILENT]`, no empty activity row, the completion line reads "Background task ended · already reported" (its end
+  state on a click), and a run of them is one line with a count. A completion turn with something to say is
+  unchanged. The OMH plugin now tells such a turn, when every process its notice names was already read as exited in
+  that session, to answer exactly `[SILENT]` (`[OMH reported wait]`, replacing the failed-wait directive for an exit
+  already in hand), and the failed-wait stop sentence is never appended to a silence token. Decided by the row kind,
+  the host's own `process_manage` result and the token, never by the words of a reply.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/BotMessages.tsx`,
+  `src/plugin_bundle/omh/remote_wait_nudge.py`)
 
 ## 5.0.2 - 2026-12-01
 

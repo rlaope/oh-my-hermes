@@ -124,7 +124,7 @@ export function Sidebar() {
       <div className="side-top">
         <div className="brand">
           <img src={logo} alt="" />
-          <b>omher</b>
+          {s.ui.look.palette === "hermes" ? <b data-testid="brand-hermes">Oh-My-Hermes</b> : <b>omher</b>}
         </div>
         <div className="side-add">
           <OmhNotice />

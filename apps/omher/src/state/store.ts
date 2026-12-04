@@ -16,6 +16,7 @@ import { getDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
+import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
   PlatformsRead,
@@ -395,8 +396,9 @@ export type BotInItem = {
   expectsReply: boolean;
   expecting?: string;
 };
-/** Background processes of the bot finished (rule 59): one quiet line, never a command or an output. */
-export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number } & ProcessDone;
+/** Background processes of the bot finished (rule 59): one quiet line, never a command or an output. `quiet`: the
+ *  turn it opened said nothing new (already reported); `times`: that many such lines in a row, folded into this one. */
+export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number; times?: number } & ProcessDone;
 /** A thread's first row when the bot opened it from its main chat: the task it handed over (the bot's, drawn as its
  *  card on the left, never the person's bubble) and the person's own words there (`asked`). */
 export type SplitTaskItem = { kind: "splitTask"; id: string; ts: number; task: string; asked?: string };
@@ -509,7 +511,46 @@ function processDoneItem(id: string, ts: number, d: ProcessDone): ProcessDoneIte
     ...(typeof d.exit === "number" ? { exit: d.exit } : {}),
     ...(d.subagent ? { subagent: true } : {}),
     ...(typeof d.count === "number" && d.count > 1 ? { count: d.count, failed: typeof d.failed === "number" ? d.failed : 0 } : {}),
+    ...(d.quiet ? { quiet: true } : {}),
   };
+}
+
+/** Runs of background completions whose turns said nothing new, folded: each run is its first line, `times` long, with
+ *  the newest end state. Anything between two of them (a message, a turn that worked) ends the run. */
+export function foldQuietWakes(items: ChatItem[]): ChatItem[] {
+  let out: ChatItem[] | null = null;
+  for (let k = 0; k < items.length; k++) {
+    const it = items[k];
+    const acc: ChatItem[] = out ?? items.slice(0, k);
+    const prev = acc[acc.length - 1];
+    if (it.kind === "processDone" && it.quiet && prev?.kind === "processDone" && prev.quiet) {
+      const { id: _i, ts: _t, times: _n, ...latest } = it;
+      acc[acc.length - 1] = { ...prev, ...latest, id: prev.id, ts: prev.ts, times: (prev.times ?? 1) + (it.times ?? 1) };
+      out = acc;
+    } else if (out) out.push(it);
+  }
+  return out ?? items;
+}
+
+/** A turn a background completion opened ended saying nothing new (`turn.end` quiet): its line reads already
+ *  reported, the turn's activity row goes when it did no work, and a run of such lines folds into one. */
+function quietWake(c: Chat, turnId: string, worked: boolean): Chat {
+  const at = c.items.findIndex((i) => i.kind === "activity" && i.id === turnId);
+  if (at < 0) return c;
+  let line = -1;
+  for (let k = at - 1; k >= 0; k--) {
+    const i = c.items[k];
+    if (i.kind === "processDone") {
+      line = k;
+      break;
+    }
+    if (i.kind !== "botReply") break;
+  }
+  if (line < 0) return c;
+  const items = c.items
+    .map((i, k) => (k === line && i.kind === "processDone" ? { ...i, quiet: true } : i))
+    .filter((_, k) => worked || k !== at);
+  return withItems(c, foldQuietWakes(items));
 }
 
 function botInItem(id: string, ts: number, b: BotIncoming): BotInItem {
@@ -597,8 +638,9 @@ export interface ReplyChip {
 }
 
 export type Theme = "system" | "dark" | "light";
-/** Colour set for bubbles, links and the accent points (send, badges, live dots). The logo never changes. */
-export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose";
+/** Colour set for bubbles, links and the accent points (send, badges, live dots). The logo never changes.
+ *  "hermes" is the one set that also changes the surfaces, the text and the corners (theme/tokens.css). */
+export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose" | "hermes";
 /** soft = both sides in tinted bubbles (default); solid = your bubble in the accent colour; open = the bot
  *  writes on the page and only your messages are bubbles. */
 export type BubbleStyle = "soft" | "solid" | "open";
@@ -611,7 +653,7 @@ export interface Look {
   /** The Plans panel's blobs in the empty room under a short plan (runs/PanelBlobs.tsx). On unless turned off. */
   blobs: boolean;
 }
-export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose"];
+export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes"];
 export interface Ui {
   panelOpen: boolean;
   panelTab: PanelTabId;
@@ -827,7 +869,14 @@ const emptyChat = (): Chat => ({
 
 const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true };
 
+/** The stored look; the colour set it names is in force from here on (a terminal's theme reads it). */
 function readLook(): Look {
+  const look = storedLook();
+  setPagePalette(look.palette);
+  return look;
+}
+
+function storedLook(): Look {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem("omher.look") : null;
     const v = raw ? (JSON.parse(raw) as Partial<Look>) : {};
@@ -1281,7 +1330,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     return i.ts >= lastServerTs;
   });
   let next: Chat = {
-    ...withItems(chat, mergeByTs(serverAll, keep)),
+    ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
     model: res.model,
     provider: res.provider,
     reasoning: res.reasoning,
@@ -1838,6 +1887,14 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "turn.end":
       return touchChat(state, bot, (c) => {
         let base = c;
+        // rule 59: a turn a background completion opened ended on Hermes' silence token (`quiet`): what it streamed was
+        // that token, so nothing is kept, and its line says already reported
+        if (ev.quiet && ev.outcome === "done" && c.turn) {
+          const turn = c.turn;
+          const worked = turnHasActivity(turn) || c.items.some((i) => i.kind === "assistant" && i.ts * 1000 >= turn.startedAt);
+          const hushed = quietWake(patchTurn(c, (t) => ({ ...t, streaming: "", cut: undefined })), turn.id, worked);
+          return { ...endTurn(hushed, now, "done"), lastTurn: worked ? hushed.turn : c.lastTurn, early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        }
         // A done turn that streamed text but never sent the final message: keep what was said.
         // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
         const said = c.turn ? hideSplitBlocks(c.turn.streaming.slice(c.turn.cut ?? 0).trim()) : "";
@@ -3974,6 +4031,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.theme", theme });
     },
     setLook(look) {
+      // before the listeners hear of it: one that draws a terminal in the same tick reads the new set
+      if (look.palette) setPagePalette(look.palette);
       dispatch({ type: "ui.look", look });
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem("omher.look", JSON.stringify(state.ui.look));
