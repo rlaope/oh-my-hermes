@@ -34,6 +34,13 @@ SHORT_HINT = " · /whats-new lists it"
 EARLIER_TUI_STATE = ("tui/launch-skills.json",)
 
 WHATS_NEW: dict[str, tuple[str, ...]] = {
+    "5.0.3": (
+        "A Hermes Desktop theme and launch look: /theme desktop",
+        "/diff opens a read-only pager on the workspace's Git diff",
+        "/queue shows inputs Hermes still holds after a gateway restart",
+        "Hermes Desktop: a DAG page lists the dag-ulw runs of every chat",
+        "omher: each thread has its own model, and Diff takes comments",
+    ),
     "5.0.2": (
         "Paste images and files into an omher bot's thread",
         "Pause and resume a whole dag-ulw run from the dag tree",

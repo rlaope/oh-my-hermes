@@ -4,6 +4,8 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+## 5.0.3 - 2026-12-04
+
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
   ordered `{label, value}` points) docks after a successful call. Click a range, or press ←/→ on an empty draft, to
   switch between the last 7, the last 14 and all points on a fixed scale; Ctrl+O zooms, and Esc, a sent prompt or a
