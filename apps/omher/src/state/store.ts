@@ -3074,7 +3074,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { ...to, kind: f.attach, name: f.name, data_base64: await f.read() }));
           attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
-          wire = toWire(promptText(p.text, results), skillNames.get(to.bot) ?? []);
+          wire = promptText(p.text, results); // as typed: Hermes takes no files with a slash command, so no `$skill` hoist
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it
@@ -3101,20 +3101,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const sendFiles = async (key: string, to: { bot: string; session?: string }, text: string, files: OutFile[]) => {
     // a file of this computer never goes to a bot on the server (rule 47); the composer offers none there either
     if (remoteOnly()) throw new Error(tr("remote.noFiles"));
-    const skills = skillNames.get(to.bot) ?? [];
+    // no `$skill` hoist with files: Hermes takes no files with a slash command (the composer stops it first; a skill
+    // list refreshed under an open box can still slip past it), so the text goes as typed and no skill is recorded
     const chip = state.replyTo[key] ?? null;
     const reply = chip ? { source: chip.source, label: chip.place } : undefined;
     if (mustHold(state, key)) {
       // held with its files: they are attached when it goes out (an attach stages for the very next send)
       const id = `local-${++localSeq}`;
       const t = text.trim();
-      const wire = toWire(t, skills);
+      const wire = t;
       const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
       holdIfBusy(
         key,
         id,
         { text, wire, files, ...(chip ? { reply_to: chip.session_id } : {}) },
-        { type: "local.user", bot: key, id, text: t, now: now(), reply, files: shown, sent: wire, skills: tokenNames(t, to.bot) },
+        { type: "local.user", bot: key, id, text: t, now: now(), reply, files: shown, sent: wire },
       );
       if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
       return;
@@ -3128,10 +3129,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       }
     }
     const attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
-    const sent = toWire(promptText(text, results), skills);
+    const sent = promptText(text, results);
     const id = `local-${++localSeq}`;
     const shown: SentFile[] = files.map(({ name, size, kind, url }) => ({ name, size, kind, url }));
-    dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent, skills: tokenNames(text.trim(), to.bot) });
+    dispatch({ type: "local.user", bot: key, id, text: text.trim(), now: now(), reply, files: shown, sent });
     if (chip) dispatch({ type: "reply.set", bot: key, chip: null });
     try {
       const r = await bridge.request("chat.send", {

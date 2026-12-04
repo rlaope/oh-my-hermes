@@ -83,7 +83,31 @@ async function skillWithFile(page: Page) {
   expect(await calls("chat.attach")).toEqual([]);
   expect(await calls("chat.send")).toEqual([]);
   await expect(page.getByTestId("bubble-user")).toHaveCount(rows);
+  // the file goes: the refusal is about it, so it goes too; the text then sends hoisted and nothing red is left
+  await page.getByTestId("attach-chip").getByTestId("attach-remove").click();
+  await expect(page.getByTestId("attach-error")).toHaveCount(0);
+  await box.press("Enter");
+  await expect.poll(async () => (await calls("chat.send")).at(-1)?.text).toBe("/plan fix this");
+  expect((await calls("chat.send")).at(-1)).not.toHaveProperty("attachment_ids");
+  await expect(page.getByTestId("attach-error")).toHaveCount(0);
 }
+
+test("the refusal goes away with a text edit too", async ({ page }) => {
+  await openThread(page);
+  const box = page.getByTestId("composer");
+  await box.pressSequentially("fix $pl");
+  await expect(page.getByTestId("skill-picker")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await box.evaluate((el) => {
+    const d = new DataTransfer();
+    d.items.add(new File(["clip"], "pasted.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await box.press("Enter");
+  await expect(page.getByTestId("attach-error")).toBeVisible();
+  await box.pressSequentially(" now");
+  await expect(page.getByTestId("attach-error")).toHaveCount(0);
+});
 
 test("a $skill with a file in a thread is stopped in the box, nothing is attached or sent", async ({ page }) => {
   await openThread(page);

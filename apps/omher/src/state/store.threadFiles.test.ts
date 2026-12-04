@@ -91,7 +91,24 @@ it("a $skill typed in a thread goes out as /skill to that thread's session, the 
   expect(row && row.kind === "user" && [row.text, row.sent, row.skills]).toEqual(["fix this $plan now", "/plan fix this now", ["plan"]]);
 });
 
-it("a $skill held behind a thread's running turn, with a file, goes out as /skill like the row records it", async () => {
+// Hermes takes no files with a slash command (the bridge refuses `/skill` with attachment_ids), and the composer stops
+// a `$skill` with a file first. A send that still gets here (a skill list refreshed under an open box) goes out as
+// typed, with no skill recorded, so it is delivered instead of refused.
+it("a $skill with a file goes out as typed, never as /skill with attachment_ids", async () => {
+  const f = fixture();
+  await f.store.actions.init();
+  await settle();
+  await f.store.actions.newThread("kami");
+  await f.store.actions.skills("kami");
+  await f.store.actions.threadSendWithFiles("kami", "th1", "fix this $plan now", [png]);
+  const sent = f.calls("chat.send").at(-1);
+  expect(sent).toMatchObject({ bot: "kami", session: "th1", attachment_ids: ["aid-1"] });
+  expect(sent.text.trimStart().startsWith("/")).toBe(false);
+  const row = f.store.getState().chats[threadKey("kami", "th1")]?.items.find((i) => i.kind === "user");
+  expect(row && row.kind === "user" && [row.text, row.sent ?? row.text, row.skills]).toEqual(["fix this $plan now", sent.text, undefined]);
+});
+
+it("the same held behind a thread's running turn: as typed, the row and the wire agree", async () => {
   const f = fixture();
   await f.store.actions.init();
   await settle();
@@ -104,8 +121,22 @@ it("a $skill held behind a thread's running turn, with a file, goes out as /skil
   f.emit({ event: "turn.end", bot: "kami", session: "th1", outcome: "done" } as BridgeEvent);
   await settle();
   const sent = f.calls("chat.send").at(-1);
-  const row = f.store.getState().chats[threadKey("kami", "th1")]?.items.find((i) => i.kind === "user");
   expect(sent).toMatchObject({ bot: "kami", session: "th1", attachment_ids: ["aid-1"] });
-  expect(row && row.kind === "user" && row.sent).toBe(sent.text);
-  expect(sent.text.startsWith("/plan fix this now")).toBe(true);
+  expect(sent.text.trimStart().startsWith("/")).toBe(false);
+  const row = f.store.getState().chats[threadKey("kami", "th1")]?.items.find((i) => i.kind === "user");
+  expect(row && row.kind === "user" && [row.sent ?? row.text, row.skills]).toEqual([sent.text, undefined]);
+});
+
+it("a $skill held behind a thread's running turn, without a file, still goes out as /skill", async () => {
+  const f = fixture();
+  await f.store.actions.init();
+  await settle();
+  await f.store.actions.newThread("kami");
+  await f.store.actions.skills("kami");
+  f.emit({ event: "turn.start", bot: "kami", session: "th1" } as BridgeEvent);
+  await settle();
+  await f.store.actions.threadSend("kami", "th1", "fix this $plan now");
+  f.emit({ event: "turn.end", bot: "kami", session: "th1", outcome: "done" } as BridgeEvent);
+  await settle();
+  expect(f.calls("chat.send").at(-1)).toEqual({ bot: "kami", session: "th1", text: "/plan fix this now", queued: true });
 });

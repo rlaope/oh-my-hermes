@@ -121,6 +121,7 @@ export function Composer({
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
     recall.current = null;
+    setErr(null); // a refusal shown under the box (a skill or ./thread with a file) is about the old text
     setText(next);
   };
 
@@ -325,12 +326,14 @@ export function Composer({
     ref.current?.focus();
   }, []);
 
-  const remove = (id: string) =>
+  const remove = (id: string) => {
+    setErr(null); // the file a refusal named may be the one that goes
     setChips((cur) => {
       const gone = cur.find((c) => c.id === id);
       if (gone?.url) URL.revokeObjectURL(gone.url);
       return cur.filter((c) => c.id !== id);
     });
+  };
 
   // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble.
   const latest = useRef(chips);
@@ -372,6 +375,7 @@ export function Composer({
     // is attached or sent (the main chat, a thread and a held message all start from this box)
     if (good.length && onSendFiles && tokens.length) return setErr(t("cmp.skillFiles"));
     if (!good.length || !onSendFiles) {
+      setErr(null);
       onSend(text);
       edit("");
       return;
