@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: a tool's output reads as lines again, not as one escaped line of JSON.** Hermes' gateway decodes a tool
+  result with `json.loads` and passes the raw text on when that fails, so a result with a note after its JSON, or one
+  encoded twice, reached the transcript as a string. Every call then showed
+  `{"status": "success", "output": "total 8\ndrwx…` cut at the width, and ctrl+o could not unfold it because it was
+  one line. The transcript now reads the JSON object at the front of such a text (and a string it decodes to, once
+  more), so a shell run shows its last lines, `read_file` says `Read N lines`, and a failed run still reads as failed.
+  Text that is not a JSON object is drawn as before. (#3396)
+
 - **TUI: `/sessions` on a shared gateway answers in about a second instead of 20.** The attach adapter kept asking
   Hermes for 200-row stored pages until one picker page was full, and empty or background rows were dropped only
   after each page, so sparse history meant about 40 owner pages per reply. The picker now asks for an incremental

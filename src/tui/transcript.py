@@ -640,6 +640,36 @@ def _is_bare_error(text: str, error: str) -> bool:
     return not stripped or stripped == f"Error: {error}".strip() or stripped == error.strip()
 
 
+_JSON = json.JSONDecoder()
+
+
+def _decoded_result(result: object) -> object:
+    """A tool result Hermes handed over as text, decoded when that text opens with a JSON object; else `result`.
+
+    Hermes' TUI gateway decodes a result with `json.loads` and passes the text on when that fails, so a result
+    with anything after its JSON (a notice appended for the model) or a result encoded twice arrives as a string,
+    and its `output` was drawn as one escaped line: `{"status": "success", "output": "total 8\\ndrwx…`. The object
+    at the front is read with `raw_decode`, a string it decodes to is read once more, and what follows the object
+    is the model's, not the person's. Text that is not a JSON object stays text, and is drawn as it is.
+    """
+    if not isinstance(result, str):
+        return result
+    text = result.strip()
+    for _depth in range(2):
+        if not text.startswith(("{", '"')):
+            return result
+        try:
+            value, _end = _JSON.raw_decode(text)
+        except ValueError:
+            return result
+        if isinstance(value, dict):
+            return value
+        if not isinstance(value, str):
+            return result
+        text = value.strip()
+    return result
+
+
 def tool_result_status(result: object) -> str:
     """ok / error / denied from a `tool.complete` result (the wire carries no status flag of its own).
 
@@ -2442,13 +2472,10 @@ class Transcript:
             row = ToolRow(tool_id=tool_id, name=name, args_summary=self._display_args(_args_summary(payload)),
                           script=_heredoc_summary(payload))
             group.tools.append(row)
-        result = payload.get("result")
-        if row.name == UI_TOOL and isinstance(result, str):
-            # The handler's JSON may arrive undecoded: its status (an `error` refusal) is read from the decoded form.
-            try:
-                result = json.loads(result)
-            except ValueError:
-                pass
+        # A result may arrive undecoded (Hermes' `json.loads` refused it: a notice after the JSON, or JSON encoded
+        # twice): its status and its lines are read from the decoded form, never from the escaped one-liner (#3396).
+        result = _decoded_result(payload.get("result"))
+        payload = {**payload, "result": result}
         row.status = tool_result_status(result)
         if row.name == UI_TOOL:
             # A valid input may still fail to run. Draw only a panel the handler accepted.
@@ -2468,11 +2495,11 @@ class Transcript:
         waited = self.waited_within(row.started_at, now) if row.started_at is not None else 0.0
         row.duration_s = _duration(payload, row, now, waited)
         row.summary = _result_summary(payload)
-        recall = _recall(row.name, payload.get("result")) if row.status == TOOL_OK else None
+        recall = _recall(row.name, result) if row.status == TOOL_OK else None
         read = _recall_lines(recall) if recall is not None else (
-            _read_summary(row.name, payload.get("result")) if row.status == TOOL_OK else ())
+            _read_summary(row.name, result) if row.status == TOOL_OK else ())
         row.output, row.output_more = (read, 0) if read else _tool_output(
-            payload.get("result"), row.status, closed_said=row.answer_refused(), name=row.name
+            result, row.status, closed_said=row.answer_refused(), name=row.name
         )
         row.inline_diff, row.diff_root = as_text(payload.get("inline_diff")).encode("utf-8", "surrogatepass"), self.cwd
         row.held_lines = None
