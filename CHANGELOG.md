@@ -4,6 +4,21 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/queue` shows the inputs Hermes still holds after a gateway restart, and lets you clear them.** A restarted
+  shared gateway can keep a turn it lost and the inputs queued behind it, and refuses a model switch or a session
+  delete until that turn is settled; the TUI said "Nothing is queued" because its own queue was empty. `/queue` now
+  lists what Hermes holds under **Held by Hermes**, apart from the lines queued in this terminal (each list has its
+  own numbers; a number in a command is always Hermes' list). `/queue cancel N` cancels a queued input and
+  `/queue discard N` settles a lost turn without sending its text again; discarding can start the inputs behind it,
+  so cancel the unwanted ones first. A command acts on the entry that was listed, never on whatever now has that
+  number, and after a missed stretch of events `/queue` has to be run again first. While a lost turn holds the
+  session, a new prompt stays in the draft, a line queued here is not sent, and the session does not continue by
+  itself. A refused `/model` switch or delete says to run `/queue`; nothing is retried for you. The legacy stdio
+  gateway keeps only its local queue and says so. Not addressed: a prompt of your own that Hermes queued with no turn
+  running ahead of it, then cancelled, can leave the TUI showing a turn as pending until the session is reopened.
+  Checked against Hermes `403e210`'s own code and by tests; not run against a live gateway restart here. (#3380 by
+  @TyphooN-) (`src/tui/pending_queue.py`, `src/tui/app.py`, `src/tui/gateway_contract.py`,
+  `src/tui/attach/gateway_attach.py`)
 - **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
   pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
   pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
@@ -502,6 +517,16 @@ All notable changes will be documented here.
   same bubbles render with the same props.
   (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/parts/Timeline.tsx`,
   `apps/omher/src/chat/parts/TimelineJump.tsx`, `apps/omher/src/chat/parts/answers.ts`)
+
+- **omher: Plans says where each plan came from, quiet helpers are not failures, port chips drop agent ports.** The
+  Plans list opens on "This chat" and "All" shows every plan with an origin chip (main chat, thread title,
+  automation, other channel), read-only from the parent session Hermes keeps in `state.db`. A helper whose log has
+  not moved reads grey "Last log 23m ago" instead of a red failure. A large subagent fan-out folds its finished rows
+  into "+N done" and counts failures while it runs; the CLI agents' runs are re-read while one is live. Terminal port
+  chips no longer show an agent CLI's own ports (the agent, or a helper it started directly), while a server the
+  person started stays on any port, and a closed listener leaves within 20 seconds.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
 
 ## 5.0.2 - 2026-12-01
 

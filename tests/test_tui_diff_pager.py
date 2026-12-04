@@ -28,7 +28,7 @@ from omh.tui.diff_pager import (
     read_git_diff,
 )
 from omh.tui.diff_view import DIFF_ADDED, DIFF_CONTEXT, DIFF_FILE, DIFF_NOTE, DiffLine
-from omh.tui.gateway import Event
+from omh.tui.gateway import Event, Response
 from omh.tui.keys import CHAR, ESCAPE, Key
 from omh.tui.screen import strip_escapes
 from omh.tui.slash import COMMANDS, LOCAL, RUNS_DURING_TURN, parse_slash
@@ -90,9 +90,12 @@ class _FakePoller:
 class _FakeClient:
     def __init__(self) -> None:
         self.sent: list[tuple[str, dict]] = []
+        self.request_id = 0
 
-    def request(self, method: str, params: dict, request_id: int) -> None:
+    def request(self, method: str, params: dict) -> int:
         self.sent.append((method, dict(params)))
+        self.request_id += 1
+        return self.request_id
 
     def respond(self, request_id: int, frame: dict) -> None:
         self.sent.append(("respond", dict(frame)))
@@ -257,13 +260,19 @@ class WorkspaceProvenanceTests(unittest.TestCase):
             _init_repo(repo1)
             _init_repo(repo2)
             app, _term, _client = _make_app({})
-            app._adopt_session({"session_id": "s1", "info": {"cwd": str(repo1)}})
+
+            def resume_after_gap(result: dict[str, object]) -> None:
+                app._on_event(Event("session.replay_gap", app.sid, {}))
+                (request_id,) = (key for key, call in app.pending.items() if call.method == "session.resume")
+                app._on_response(Response(request_id, result, None))
+
+            app._adopt_session({"session_id": "s1", "subscription_id": "sub", "info": {"cwd": str(repo1)}})
             app._diff("")
             self.assertIsInstance(app.pager, DiffPager)
             assert isinstance(app.pager, DiffPager)
 
             # Gap resume migrates session_id without info.cwd -> fail-closed empty cwd + invalidated pager.
-            app._on_gap_resumed("s1", app.lifecycle_seen, {"session_id": "s2", "running": False})
+            resume_after_gap({"session_id": "s2", "running": False})
             self.assertEqual(app.sid, "s2")
             self.assertEqual(app.session_cwd, "")
             self.assertIn("session changed", _pager_text(app.pager))
@@ -272,10 +281,10 @@ class WorkspaceProvenanceTests(unittest.TestCase):
 
             # Gap resume with explicit info.cwd adopts it and invalidates open pager.
             app._leave_pager()
-            app._adopt_session({"session_id": "s2", "info": {"cwd": str(repo1)}})
+            app._adopt_session({"session_id": "s2", "subscription_id": "sub", "info": {"cwd": str(repo1)}})
             app._diff("")
             assert isinstance(app.pager, DiffPager)
-            app._on_gap_resumed("s2", app.lifecycle_seen, {"session_id": "s3", "info": {"cwd": str(repo2)}, "running": False})
+            resume_after_gap({"session_id": "s3", "info": {"cwd": str(repo2)}, "running": False})
             self.assertEqual(app.sid, "s3")
             self.assertEqual(app.session_cwd, str(repo2))
             self.assertIn("session changed", _pager_text(app.pager))
