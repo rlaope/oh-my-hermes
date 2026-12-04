@@ -12,6 +12,25 @@ All notable changes will be documented here.
   opens the read-only transcript; a late reply no longer switches the session. The flag stays in the OMH adapter
   and never reaches Hermes. (#3379 by @DanRioDev)
 
+- **omher: `/` and `$` work in a bot's thread.** A thread's message box never turned on the command and skill menus, so
+  typing `/` or `$` showed nothing, and a `$skill` sent from a thread went out as typed instead of as `/skill`. The
+  thread box now offers the bot's commands and skills, and sends a `$skill` as `/skill` to the thread's own session, as
+  the main chat does. A `$skill` sent together with a file is stopped in the box with a short message and keeps the text
+  and the file, in a thread and in the main chat alike, because Hermes takes no files with a slash command and refused
+  the send (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/parts/Composer.tsx`,
+  `apps/omher/src/state/store.ts`, `apps/omher/src/i18n`).
+
+- **omher: a long chat no longer redraws every answer bubble on every streamed token.** With 2,000 messages open, one
+  token of a new answer cost about 83 ms in WebKit (the worst 1.3 s) and 121 of 120-odd frames ran over 50 ms. The
+  timeline passed an inline `onQuote` to every bubble, which broke the answer bubbles' `memo`, so each token rendered
+  every answer bubble and the Markdown under it again; three `[...items].reverse()` searches also copied the whole
+  conversation on every render. `onQuote` is now stable and the three backwards searches read the array in place.
+  WebKit, 2,000 messages, 120 tokens, base/head/head/base: token latency 83/83 → 58/60 ms, worst 1,273/1,271 →
+  130/142 ms, frames over 50 ms 122/121 → 48/45, React fibers rendered per commit 12,366 → 10,867. What a chat shows
+  is unchanged: the same rows are taken and the same bubbles render with the same props.
+  (`apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/chat/parts/TimelineJump.tsx`,
+  `apps/omher/src/chat/parts/answers.ts`)
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
@@ -318,68 +337,6 @@ All notable changes will be documented here.
   reading, and none where a head reads as a request but the whole does not; the three 40,000-character logs that
   read as requests went from 2,727 / 2,713 / 2,706 ms to 6.5 ms each, all inputs together from 8,313 ms to 106 ms.
   (`src/plugin_bundle/omh/dag_ulw_cues.py`, `tests/test_trails_off_long_log.py`)
-
-- **omher: a Hermes colour set, after the Hermes Agent desktop app.** Settings › Appearance › Colour has a seventh
-  set. The other six change the accent only; Hermes also changes the surfaces, the text, the lines and the corners:
-  a navy stage and sidebar with the brand blue `#0000f2` in dark, neutral grays with the blue as the ink of links in
-  light, and titles in Oswald (bundled, 72 kB; titles only, so Korean, Japanese and Chinese text keeps omher's own
-  fonts). The top of the sidebar reads "Oh-My-Hermes" in that face. The set stops there: it draws no gradient, glow
-  or shadow beyond the app's own, labels stay in omher's text face, the composer is omher's own card, and nothing
-  animates because the set is picked. The line
-  under "Colour" says what the set changes while it is picked. omher's own terminal theme follows the set (the
-  stage's navy, the page's white) in new and open terminals and in the picker; a theme picked from the catalog and
-  an import are drawn as they are, and colours edited by hand stay as edited on top of the pair. The values are the redesign's own tokens (NousResearch/hermes-agent,
-  MIT), its translucent veils flattened to the colour each lands on; its launch artwork is not carried over. Every
-  contrast the base tokens promise is held again on the new surfaces (4.5:1 for text, the faintest gray and the 16
-  terminal colours), checked from `tokens.css` itself. Looked at in Chromium on macOS (the chat, Settings and a
-  terminal, dark and light); the Windows and Linux webviews were not. (`apps/omher/src/theme/tokens.css`,
-  `apps/omher/src/theme/hermes.css`, `apps/omher/src/sessions/term/themes.ts`, `apps/omher/THIRD_PARTY_NOTICES.md`)
-
-- **omher: a background completion the bot had already reported folds into one quiet line.** Hermes still opens a turn
-  for a `notify_on_complete` process after the bot read its exit with `process_manage` (a plain poll is read-only, and
-  the watcher queues the notice while the reading turn runs, so even an acknowledged poll does not stop it), and the
-  bot answered "already reported, nothing to do" with a bubble and a "Worked for" row each time. When that turn
-  answers only Hermes' silence token, the bridge ends it `quiet` and reads it back the same way: no bubble, no
-  `[SILENT]`, no empty activity row, the completion line reads "Background task ended · already reported" (its end
-  state on a click), and a run of them is one line with a count. A completion turn with something to say is
-  unchanged. The OMH plugin now tells such a turn, when every process its notice names was already read as exited in
-  that session, to answer exactly `[SILENT]` (`[OMH reported wait]`, replacing the failed-wait directive for an exit
-  already in hand), and the failed-wait stop sentence is never appended to a silence token. Decided by the row kind,
-  the host's own `process_manage` result and the token, never by the words of a reply.
-  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/BotMessages.tsx`,
-  `src/plugin_bundle/omh/remote_wait_nudge.py`)
-- **omher: a long chat no longer redraws every answer bubble on every streamed token.** With 2,000 messages open, one
-  token of a new answer cost about 83 ms in WebKit (the worst 1.3 s) and 121 of 120-odd frames ran over 50 ms. The
-  timeline passed an inline `onQuote` to every bubble, which broke the answer bubbles' `memo`, so each token rendered
-  every answer bubble and the Markdown under it again; three `[...items].reverse()` searches also copied the whole
-  conversation on every render. `onQuote` is now stable and the three backwards searches read the array in place.
-  WebKit, 2,000 messages, 120 tokens, base/head/head/base: token latency 83/83 → 58/60 ms, worst 1,273/1,271 →
-  130/142 ms, frames over 50 ms 122/121 → 48/45, React fibers rendered per commit 12,366 → 10,867. What a chat shows
-  is unchanged: the same rows are taken and the same bubbles render with the same props.
-  (`apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/chat/parts/TimelineJump.tsx`,
-  `apps/omher/src/chat/parts/answers.ts`)
-
-- **omher: Plans says where each plan came from, quiet helpers are not failures, port chips drop agent ports.** The
-  Plans list opens on "This chat" and "All" shows every plan with an origin chip (main chat, thread title,
-  automation, other channel), read-only from the parent session Hermes keeps in `state.db`. A helper whose log has
-  not moved reads grey "Last log 23m ago" instead of a red failure. A large subagent fan-out folds its finished rows
-  into "+N done" and counts failures while it runs; the CLI agents' runs are re-read while one is live. Terminal port
-  chips no longer show an agent CLI's own ports (the agent, or a helper it started directly), while a server the
-  person started stays on any port, and a closed listener leaves within 20 seconds.
-  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
-  `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
-
-- **omher: the subagent card says what each subagent is doing, and shows it moving.** A row's title is a short one
-  made from the task ("PR #3357 · 리뷰로 확인된 결함 4건" instead of the task's first sentence cut mid-word), and its
-  current step reads in plain words ("Reading bridge code", "Checking the e2e test") with the raw step, the whole
-  task and the answer one click away. Each row has its own time, its model and when it was last heard from; one
-  nothing moved for three minutes reads "no news", dashed and still, instead of looking busy. A segmented bar under
-  the head fills as subagents return, running rows carry the live ring and a slow light, a returned row's check pops
-  in, and all of it stops under reduced motion. "Open as chat" is an icon on hover, the card hangs from its turn's
-  line, and a sidebar thread row shows its title as a tooltip only when the row cuts it, so it no longer floats over
-  the card beside the sidebar. (`apps/omher/src/chat/activity/Subagents.tsx`,
-  `apps/omher/src/chat/activity/subagentView.ts`, `apps/omher/src/chat/activity/activity.css`,
-  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/e2e/subagents.spec.ts`)
 
 - **Tool hooks: a long terminal command and a long diff no longer pay a lexer pass and three width passes.**
   `_names_grant_change` tokenized a whole command with `shlex` and then asked `_names_store` about every
