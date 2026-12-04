@@ -8419,10 +8419,18 @@ def read_session_facts(profile_dir: Path, ids: list[str]) -> dict[str, dict]:
         try:
             origins = con.execute(f"SELECT id, origin_json FROM sessions WHERE id IN ({marks})", ids).fetchall()
             try:
+                # One session's newest answer is found by walking that session's rows newest first and stopping at
+                # the first assistant row with text (idx_messages_session_id on (session_id, id)), so a session
+                # costs its few newest rows instead of every row it ever saved. The old `MAX(id) ... GROUP BY
+                # session_id` could not stop early: role and content live in the row, so the same index had to read
+                # every row of each session to see them. The ids still come from `messages` itself, so a row whose
+                # session is gone is answered as before.
                 replies = con.execute(
                     "SELECT m.session_id, m.content, m.timestamp FROM messages m JOIN ("
-                    "SELECT session_id, MAX(id) AS mid FROM messages WHERE role = 'assistant' AND content IS NOT NULL"
-                    f" AND TRIM(content) <> '' AND session_id IN ({marks}) GROUP BY session_id) x ON m.id = x.mid",
+                    "SELECT d.sid AS sid, (SELECT m2.id FROM messages m2 WHERE m2.session_id = d.sid"
+                    " AND m2.role = 'assistant' AND m2.content IS NOT NULL AND TRIM(m2.content) <> ''"
+                    " ORDER BY m2.id DESC LIMIT 1) AS mid FROM (SELECT DISTINCT session_id AS sid FROM messages"
+                    f" WHERE session_id IN ({marks})) d) x ON m.id = x.mid",
                     ids).fetchall()
             except sqlite3.Error:
                 replies = []

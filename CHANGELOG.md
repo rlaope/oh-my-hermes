@@ -605,6 +605,23 @@ All notable changes will be documented here.
   head with zero differences. (`src/plugin_bundle/omh/runtime_reader.py`,
   `tests/test_runtime_reader_bounded_state_read.py`, `tests/test_runtime_reader_history_scaling.py`)
 
+- **omher: a place's last answer is found without opening every row that place ever saved.** `elsewhere.list` asks for
+  the newest answer of each place it shows, and `read_session_facts` answered with `MAX(id) ... GROUP BY session_id`.
+  That cannot stop early: `role` and `content` live in the row, not in `idx_messages_session_id` on `(session_id, id)`,
+  so the same index had to walk to each row to read them, and the read cost grew with how much a session had saved.
+  The ids are now listed from that index alone (`SELECT DISTINCT session_id ... WHERE session_id IN (...)`, a covering
+  scan) and each session's newest assistant row with text is taken by a correlated search over that session's rows,
+  newest first, stopping at the first one that has text. The answers are the same rows: on a copy of a real 738 MB
+  state.db (2,145 sessions, 111,884 messages) and on a 10x copy (4.0 GB, 21,450 sessions, 1,118,840 messages) the
+  reply dict was identical for every id set measured, and the row each session answers with matched for all 2,145 and
+  all 21,450 sessions. Per request, 7 calls each, two rounds of base, head, head, base: the 20 sessions with the most
+  messages on the real copy 10.9-11.6 ms -> 1.5-1.6 ms and on the 10x copy 9.6-9.9 ms -> 1.3-1.4 ms; the 60 largest on
+  the real copy 24.4-25.6 ms -> 3.1-3.3 ms and on the 10x copy 22.3-23.8 ms -> 2.8-2.9 ms; the 20 newest by activity
+  (what the panel lists today) 1.0-1.1 ms -> 0.54-0.57 ms on the real copy and 5.6-6.1 ms -> 1.03-1.06 ms on the 10x
+  copy, measured before and again after the branch merged `origin/main`.
+  A session whose id is not in `sessions` is still answered, because the ids come from `messages` itself.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/bridge/tests/test_session_facts.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
