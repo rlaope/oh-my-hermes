@@ -48,7 +48,8 @@ test("/delegate: one card, one row per subagent, live then done after the turn e
   await expect(rows.nth(0).getByTestId("subagent-goal")).toHaveText("Doctor check for the Codex pack");
   await expect(rows.nth(0).locator("[data-mark]")).toHaveAttribute("data-mark", "openai");
   await expect(rows.nth(1).locator("[data-mark]")).toHaveAttribute("data-mark", "claude");
-  await expect(rows.nth(1).getByTestId("subagent-line")).toHaveText("pnpm test --run");
+  // the step in words (the raw command is in the opened row); running is said by the ring, and read out
+  await expect(rows.nth(1).getByTestId("subagent-doing")).toHaveText("Running tests");
   await expect(rows.nth(1).getByTestId("subagent-state")).toHaveText("running");
   await expect(rows.nth(0).getByTestId("subagent-time")).toHaveText(/^\d+s$/);
   // the parent's turn ends first (background fan-out); the card keeps going
@@ -106,7 +107,8 @@ test("eight subagents: failed, queued and running stay open, the five done fold 
   await expect(rows).toHaveCount(3);
   // the model behind each mark is named in its hover text
   await expect(rows.nth(0).getByTestId("subagent-mark")).toHaveAttribute("title", /Hermes · /);
-  await expect(rows.nth(0).getByTestId("subagent-goal")).toHaveAttribute("title", /Check part 6 of the release notes · .+/);
+  // the short title carries no tooltip (a hover box over the card); the whole task is in the opened row
+  await expect(rows.nth(0).getByTestId("subagent-goal")).not.toHaveAttribute("title", /.+/);
 });
 
 test("two subagents are never folded", async ({ page }) => {
@@ -173,7 +175,7 @@ test("the words say subagents, never helpers, in every language", async ({ page 
   }
 });
 
-test("dark and light: the card has no fill and 6px corners, its text is readable", async ({ page }) => {
+test("dark and light: the card has no fill and 8px corners, its titles are readable", async ({ page }) => {
   for (const theme of ["dark", "light"]) {
     await mock("mock.reset");
     await page.addInitScript((t) => localStorage.setItem("omher.theme", t), theme);
@@ -184,7 +186,7 @@ test("dark and light: the card has no fill and 6px corners, its text is readable
       const cs = getComputedStyle(e);
       return { bg: cs.backgroundColor, img: cs.backgroundImage, r: cs.borderTopLeftRadius, fs: getComputedStyle(e.querySelector(".sa-goal")!).fontSize };
     });
-    expect(st).toEqual({ bg: "rgba(0, 0, 0, 0)", img: "none", r: "6px", fs: "12px" });
+    expect(st).toEqual({ bg: "rgba(0, 0, 0, 0)", img: "none", r: "8px", fs: "12.5px" });
   }
 });
 
@@ -221,4 +223,84 @@ test("the chat stays at the bottom as the panel opens and the card grows after i
   await expect.poll(gap).toBeGreaterThan(300);
   await expect(page.getByTestId("fanout-card").last()).toHaveAttribute("data-state", "done");
   expect(await gap()).toBeGreaterThan(300);
+});
+
+test("a row says its step in words, has its own last-heard time and a bar segment; the raw step opens", async ({ page }) => {
+  await send(page, "/delegate two lookups");
+  const card = page.getByTestId("fanout-card");
+  const rows = card.getByTestId("subagent-row");
+  await expect(rows).toHaveCount(2);
+  // the step in plain words, the raw command kept for the opened row
+  await expect(rows.nth(1).getByTestId("subagent-doing")).toHaveText("Running tests");
+  await expect(rows.nth(1).getByTestId("subagent-doing")).toHaveAttribute("data-raw", "pnpm test --run");
+  await expect(rows.nth(1).getByTestId("subagent-heard")).toContainText("Opus 5.5");
+  // one bar segment per subagent; it fills as they return
+  const bar = card.getByTestId("fanout-bar");
+  await expect(bar.locator("[data-seg]")).toHaveCount(2);
+  await expect(bar).toHaveAttribute("aria-valuemax", "2");
+  await expect(rows.nth(0)).toHaveAttribute("data-state", "done");
+  await expect(bar.locator("[data-seg=done]")).toHaveCount(1, { timeout: 5000 });
+  await expect(card).toHaveAttribute("data-state", "done");
+  await expect(bar).toHaveAttribute("aria-valuenow", "2");
+  // a returned row opens to the whole task, its raw steps and its answer
+  await rows.nth(1).getByTestId("subagent-open").click();
+  await expect(rows.nth(1).getByTestId("subagent-task")).toHaveText("Independent verify vs base + live probes");
+  await expect(rows.nth(1).getByTestId("subagent-step")).toHaveText(["pnpm test --run"]);
+  await expect(rows.nth(1).getByTestId("subagent-answer")).toHaveText("All 6 probes pass on the branch.");
+  // "Open as chat" is one icon per row with its name, not a line of text
+  await expect(rows.nth(0).getByTestId("subagent-chat")).toHaveAttribute("aria-label", "Open as chat");
+  await expect(rows.nth(0).getByTestId("subagent-chat")).toHaveText("");
+});
+
+test("a subagent nothing moved for minutes reads 'no news', still and dashed; the head counts it", async ({ page }) => {
+  await page.clock.install();
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  const ev = (event: string, extra: Record<string, unknown> = {}) => ({ event, bot: "kami", ...extra });
+  const sub = (state: string, extra: Record<string, unknown> = {}) =>
+    ev("subagent", { id: "sa-q", index: 0, count: 2, goal: "Check the e2e suite", model: "claude-opus-5-5", delegation: "dq", state, ...extra });
+  await mock("mock.emit", {
+    events: [
+      ev("turn.start"),
+      ev("tool.start", { tool_id: "q1", name: "delegate_task", detail: "Check the e2e suite (+1 more)" }),
+      sub("running", { tool: "terminal", step: "cat e2e/runs-origin.spec.ts" }),
+      ev("subagent", { id: "sa-r", index: 1, count: 2, goal: "Read the bridge", model: "gpt-6.1-sol", delegation: "dq", state: "running" }),
+    ],
+  });
+  const card = page.getByTestId("fanout-card");
+  const row = card.getByTestId("subagent-row").first();
+  await expect(row).toHaveAttribute("data-state", "running");
+  await expect(row.getByTestId("subagent-doing")).toHaveText("Checking the e2e test");
+  await expect(row.locator(".ui-ring")).toHaveCount(1);
+  await page.clock.fastForward(185_000);
+  await expect(row).toHaveAttribute("data-state", "quiet");
+  await expect(row.getByTestId("subagent-state")).toHaveText("no news");
+  await expect(row.locator(".ui-ring")).toHaveCount(0);
+  await expect(card.getByTestId("fanout-quiet")).toHaveText(" · 2 quiet");
+  await expect(card.getByTestId("fanout-bar").locator("[data-seg=quiet]")).toHaveCount(2);
+  // a new step brings it back
+  await mock("mock.emit", { events: [sub("running", { tool: "read_file", step: "omher_bridge.py L1-40" })] });
+  await expect(row).toHaveAttribute("data-state", "running");
+  await expect(row.getByTestId("subagent-doing")).toHaveText("Reading bridge code");
+});
+
+test("reduced motion: no light sweep, shimmer or ring on the card", async ({ page }) => {
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await send(page, "/delegate two lookups");
+  const card = page.getByTestId("fanout-card");
+  const row = card.getByTestId("subagent-row").nth(1);
+  await expect(row).toHaveAttribute("data-state", "running");
+  const moving = await card.evaluate((c) => {
+    const out: string[] = [];
+    for (const el of [c, ...c.querySelectorAll("*")]) {
+      for (const pseudo of [null, "::before", "::after"]) {
+        const cs = getComputedStyle(el, pseudo);
+        // the app's global rule shortens every animation to 0.001ms; one that still runs for real is a miss
+        const secs = Math.max(...cs.animationDuration.split(",").map((d) => (d.trim().endsWith("ms") ? parseFloat(d) / 1000 : parseFloat(d))));
+        if (cs.animationName !== "none" && cs.display !== "none" && secs > 0.01) out.push(`${(el as HTMLElement).className}${pseudo ?? ""}:${cs.animationName}`);
+      }
+    }
+    return out;
+  });
+  expect(moving).toEqual([]);
 });

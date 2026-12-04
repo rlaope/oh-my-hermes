@@ -225,6 +225,17 @@ class SceneTests(unittest.TestCase):
             with self.subTest(look=look):
                 self.assertNotEqual(scene(look, 150, 42, 10.0, False), scene(look, 150, 42, 10.9, False))
 
+    def test_the_desktop_line_never_stands_still_for_a_second_on_a_small_screen(self) -> None:
+        # Its light is all that moves, and near the line's left end it crosses pixels the fade-in keeps on one step:
+        # at 6 s a pass the line stood still for 1.1 s on these screens.
+        for cols, rows in ((80, 24), (81, 25), (150, 42)):
+            still, longest, last = 0, 0, None
+            for step in range(320):  # 16 s, over two of the light's passes
+                cells = scene("desktop-navy", cols, rows, step * 0.05, False)
+                still = still + 1 if cells == last else 0
+                longest, last = max(longest, still), cells
+            self.assertLess(longest * 0.05, 1.0, (cols, rows))
+
     def test_a_small_screen_has_no_scene(self) -> None:
         self.assertEqual(scene("moonlit", 79, 30, 1.0, False), ())
         self.assertEqual(scene("moonlit", 100, 23, 1.0, False), ())

@@ -376,6 +376,20 @@ suppresses its `tool.start` and successful `tool.complete` events when
 `display.tool_progress` is `"off"`, so rendering the panel requires tool
 progress to be enabled (not `"off"`).
 
+Chart is an OMH extension, not an A2UI Basic Catalog component.
+The tool accepts a standalone `Chart` with `id: "root"`, a `title`, and 1–30
+`points` of `{label, value}`, oldest first, with finite nonnegative values.
+A successful chart docks automatically above the composer. Click a range or
+use ←/→ with an empty draft to switch between the last 7, last 14, and all
+points (duplicate ranges are skipped). The scale stays fixed across ranges.
+Ctrl+O opens the full chart; Esc returns to the dock. When the dock is short on
+space, it keeps the title and zoom shortcut if a row fits, but range controls
+are available only in zoom. If a new chart arrives while zoomed, the previous
+chart keeps its selected range in a snapshot and the pager closes. Esc in the
+dock, sending a prompt, or a `clarify` request also leaves one static snapshot
+of the selected range (showing up to seven bars). Filtering never contacts
+Hermes. Charts are not restored from saved history.
+
 Two keys in the agent list, and in the tree on the highlighted node's
 child, act on that agent, and only on the person's keypress: `x` interrupts it
 (`subagent.interrupt`) once a second `x` confirms, and `s` steers it

@@ -165,6 +165,8 @@ export interface SubagentRow {
   seconds?: number;
   startedAt: number; // ms
   endedAt?: number; // ms
+  /** When its last event came (ms): a row still out that nothing moved for a while reads as quiet. */
+  lastAt?: number;
 }
 
 /** One fan-out of a turn: the children of one delegate_task call. */
@@ -215,6 +217,8 @@ export type MessageItem = {
   steerPending?: boolean;
   /** A receipt returned this row unread; a late queued reply must not undo its held fallback. */
   steerLeftover?: boolean;
+  /** user rows only: the input id `chat.send` answered for it (a split task card names its message by this id). */
+  inputId?: string;
   /** user rows only: the bot has it (chat.send went through, its turn started, or Hermes queued the steer), at this
    *  time (ms); 0 when the time is not known. Messenger-style "Read" under the person's last message. A send that
    *  failed, a refused or uncertain steer, or one the turn dropped unread never carries it. */
@@ -401,7 +405,9 @@ export type BotInItem = {
 export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number; times?: number } & ProcessDone;
 /** A thread's first row when the bot opened it from its main chat: the task it handed over (the bot's, drawn as its
  *  card on the left, never the person's bubble) and the person's own words there (`asked`). */
-export type SplitTaskItem = { kind: "splitTask"; id: string; ts: number; task: string; asked?: string };
+/** `askedId` / `askedInput`: the main-chat message `asked` quotes (Hermes' row id, the input id it was sent with);
+ *  `parent`: the main chat's stored id. Only from omher's record (bridge `split_task`), never guessed from words. */
+export type SplitTaskItem = { kind: "splitTask"; id: string; ts: number; task: string; asked?: string; askedId?: string; askedInput?: string; parent?: string };
 const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone", "splitTask"]);
 
 export type ChatItem =
@@ -497,8 +503,19 @@ function teammateItem(m: Msg): ChatItem | null {
   }
   if (m.kind === "bot_in" && m.bot_in) return botInItem(m.id, m.ts, m.bot_in);
   if (m.kind === "process_done" && m.process_done) return processDoneItem(m.id, m.ts, m.process_done);
-  if (m.kind === "split_task" && m.split_task?.task)
-    return { kind: "splitTask", id: m.id, ts: m.ts, task: m.split_task.task, ...(m.split_task.asked ? { asked: m.split_task.asked } : {}) };
+  if (m.kind === "split_task" && m.split_task?.task) {
+    const t = m.split_task;
+    return {
+      kind: "splitTask",
+      id: m.id,
+      ts: m.ts,
+      task: t.task,
+      ...(t.asked ? { asked: t.asked } : {}),
+      ...(t.asked_id ? { askedId: t.asked_id } : {}),
+      ...(t.asked_input ? { askedInput: t.asked_input } : {}),
+      ...(t.parent ? { parent: t.parent } : {}),
+    };
+  }
   return null;
 }
 
@@ -1104,6 +1121,7 @@ function withSubagent(chat: Chat, ev: EventOf<"subagent">, now: number): Chat {
     const ended = SUB_DONE.includes(ev.state);
     const row: SubagentRow = {
       ...(old ?? { id: ev.id, startedAt: now }),
+      lastAt: now,
       index: ev.index,
       goal: ev.goal || old?.goal || "",
       state: old && subagentEnded(old) && !ended ? old.state : ev.state,
@@ -1287,6 +1305,9 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
   const lastServerTs = transcript.length ? transcript[transcript.length - 1].ts : 0;
   const keep = chat.items.filter((i) => {
     // what the live events drew of a teammate message (rule 59): the history's copy replaces it, and what it covers
+    // a thread's task card from Hermes' queue, before its row was saved (`s-<admission>`): this read says it again
+    // while still unsaved, else the saved row's card replaced it; kept, it was a second card for the same task
+    if (i.kind === "splitTask" && i.id.startsWith("s-")) return false;
     if (TEAMMATE_KINDS.has(i.kind)) return !teammates.has(i.id) && i.ts >= lastServerTs;
     if (i.kind === "progress" && i.clarifyContext) {
       // A clarify preface is the one progress row that the bridge also projects into history.
@@ -1320,6 +1341,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       // keep the local pictures, and the text as typed with its skill tokens (they go out hoisted)
       if (twin && (i.files || i.sent || i.skills || i.steerPending))
         Object.assign(twin, { text: i.text, sent, ...(i.files ? { files: i.files } : {}), ...(i.skills ? { skills: i.skills } : {}), ...(i.steerPending ? { steerPending: true } : {}) });
+      if (twin && i.inputId && twin.kind === "user" && !twin.inputId) twin.inputId = i.inputId;
       return !twin;
     }
     // a row of Hermes' queue as the last read showed it (`q-<admission>`, or still waiting): this read says it again
@@ -1425,7 +1447,7 @@ export type Action =
   | { type: "send.failed"; bot: string; id: string; error: string }
   | { type: "send.retry"; bot: string; id: string }
   /** chat.send went through: the bot has the message (its "Read" mark). */
-  | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean }
+  | { type: "send.ok"; bot: string; id: string; now: number; paused?: boolean; inputId?: string }
   /** A chat's lost turns are now these (a folder chat after its Discard, which is not read again). */
   | { type: "chat.lost"; bot: string; lost: LostTurn[] }
   | { type: "event"; ev: BridgeEvent; now: number }
@@ -2177,11 +2199,16 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, replyTo: { ...state.replyTo, [a.bot]: a.chip } };
     case "chat.lost":
       return state.chats[a.bot] ? touchChat(state, a.bot, (c) => ({ ...c, lost: a.lost })) : state;
-    case "send.ok":
+    case "send.ok": {
+      // the input id the bridge sent it with: a split task card that quotes this message names it by that id
+      const stamped = a.inputId && state.chats[a.bot]
+        ? touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, inputId: a.inputId } : i))))
+        : state;
       // behind a turn Hermes lost: it waits in Hermes' queue (not read) until that turn is discarded
-      if (a.paused && state.chats[a.bot])
-        return touchChat(state, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, waiting: true } : i))));
-      return state.chats[a.bot] ? touchChat(state, a.bot, (c) => markRead(c, a.id, a.now)) : state;
+      if (a.paused && stamped.chats[a.bot])
+        return touchChat(stamped, a.bot, (c) => withItems(c, c.items.map((i) => (i.kind === "user" && i.id === a.id ? { ...i, waiting: true } : i))));
+      return stamped.chats[a.bot] ? touchChat(stamped, a.bot, (c) => markRead(c, a.id, a.now)) : stamped;
+    }
     case "send.retry":
       return touchChat(state, a.bot, (c) => ({
         ...withItems(c, c.items.map((i) => i.kind === "user" && i.id === a.id ?
@@ -3058,7 +3085,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           ...(attachment_ids.length ? { attachment_ids } : {}),
           queued: true,
         });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused });
+        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
         idleLater(bot, id);
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
@@ -3113,7 +3140,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         ...(chip ? { reply_to: chip.session_id } : {}),
         ...(attachment_ids.length ? { attachment_ids } : {}),
       });
-      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused });
+      dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
     } catch (e) {
       dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
     }
@@ -3803,7 +3830,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (chip) dispatch({ type: "reply.set", bot, chip: null });
       try {
         const r = await bridge.request("chat.send", chip ? { bot, text: wire, reply_to: chip.session_id } : { bot, text: wire });
-        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused });
+        dispatch({ type: "send.ok", bot, id, now: now(), paused: r?.paused, inputId: r?.input_id });
       } catch (e) {
         dispatch({ type: "send.failed", bot, id, error: errText(e) });
       }
@@ -4227,7 +4254,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
       try {
         const r = await bridge.request("chat.send", { bot, session: thread, text: text.trim() });
-        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused });
+        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
       }

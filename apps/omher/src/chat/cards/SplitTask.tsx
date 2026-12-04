@@ -16,18 +16,15 @@ import { koText } from "../parts/textLang";
 
 const fold = (s: string) => s.replace(/\s+/g, " ").trim();
 
-/** The person's message in `bot`'s main chat that `asked` quotes (the bridge clips it to one line), newest first. */
-export function askedMessageId(state: AppState, bot: string, asked: string): string | null {
-  const want = fold(asked);
-  if (!want) return null;
-  const cut = want.endsWith("…") ? want.slice(0, -1) : null;
+/** The person's message in `bot`'s main chat that the card quotes: the row whose id the bridge named (`askedId`,
+ *  Hermes' row id) or, before the main chat was read again, the one this app sent with that input id (`askedInput`).
+ *  Never matched by its words: the same request sent twice would move the link to the newer message. */
+export function askedMessageId(state: AppState, bot: string, item: SplitTaskItem): string | null {
+  if (!item.asked || (!item.askedId && !item.askedInput)) return null;
   const items = state.chats[bot]?.items ?? [];
-  for (let k = items.length - 1; k >= 0; k--) {
-    const i = items[k]!;
-    if (i.kind !== "user") continue;
-    for (const said of [i.text, i.sent ?? ""].map(fold)) if (said && (said === want || (cut && said.startsWith(cut)))) return i.id;
-  }
-  return null;
+  const byRow = item.askedId ? items.find((i) => i.kind === "user" && i.id === item.askedId) : undefined;
+  const byInput = item.askedInput ? items.find((i) => i.kind === "user" && i.inputId === item.askedInput) : undefined;
+  return (byRow ?? byInput)?.id ?? null;
 }
 
 export function SplitTaskCard({ bot, item }: { bot: Bot; item: SplitTaskItem }) {
@@ -38,7 +35,7 @@ export function SplitTaskCard({ bot, item }: { bot: Bot; item: SplitTaskItem }) 
   const name = owner?.display_name ?? to.bot;
   const row = to.session ? (s.threads[to.bot] ?? []).find((r) => r.thread === to.session) : undefined;
   const title = row?.title || fold(item.task.split("\n").find((l) => l.trim()) ?? "");
-  const mid = item.asked ? askedMessageId(s, to.bot, item.asked) : null;
+  const mid = askedMessageId(s, to.bot, item);
   const show = async () => {
     if (!mid) return;
     await s.openThread(to.bot, null);
