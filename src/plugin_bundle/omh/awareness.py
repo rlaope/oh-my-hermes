@@ -8131,7 +8131,7 @@ def _invoked_name_stops_or_asks(normalized: str) -> bool:
     (`invocation_cues.invoked_instruction`), so the hint calls nothing explicitly invoked either. dag-ulw reads its
     own sigil (`dag_ulw_cues`)."""
     text = normalized.strip()
-    match = re.match(r"^(?:\$|\./|/|@)([a-z0-9][a-z0-9_-]*)(?=\s)", text)
+    match = _SIGIL_INVOCATION_PATTERN.match(text)
     if not match:
         return False
     name = _canonical_workflow_by_display_name().get(match.group(1), match.group(1))
@@ -8140,20 +8140,47 @@ def _invoked_name_stops_or_asks(normalized: str) -> bool:
     return bool(invoked_instruction(name, text[match.end() :]))
 
 
+@lru_cache(maxsize=None)
+def _report_on_a_name_pattern(name: str) -> re.Pattern[str]:
+    """One name's opening pattern, compiled once per process.
+
+    A turn reads every name in `_workflow_names_a_message_may_open_with()` through a pattern built from that name.
+    Building them per call wrote more than the `re` module's own cache holds, so each turn evicted the previous
+    turn's patterns and compiled them all again.
+    """
+    return re.compile(rf"^{re.escape(name)}(?=\s)")
+
+
+@lru_cache(maxsize=None)
+def _direct_workflow_alias_pattern(alias: str) -> re.Pattern[str]:
+    """One alias's opening pattern, compiled once per process (see `_report_on_a_name_pattern`)."""
+    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}(?:\b|$)")
+
+
+@lru_cache(maxsize=None)
+def _invocation_alias_pattern(alias: str) -> re.Pattern[str]:
+    """One alias's whole-opening-token pattern, compiled once per process (see `_report_on_a_name_pattern`)."""
+    return re.compile(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}\b(?!-)")
+
+
+_SIGIL_INVOCATION_PATTERN = re.compile(r"^(?:\$|\./|/|@)([a-z0-9][a-z0-9_-]*)(?=\s)")
+
+
 def _opens_with_a_report_on_a_name(normalized: str) -> bool:
     """Whether the message opens with a workflow's bare name and reports on it or asks about it, the router's
     `bare_name_reports_or_asks` read on the hint's own names."""
     if reports_or_asks_after_the_name(normalized):
         return True  # dag-ulw's own reading, as the router's
+    text = normalized.strip()
     for name in _workflow_names_a_message_may_open_with():
-        match = re.match(rf"^{re.escape(name)}(?=\s)", normalized.strip())
+        match = _report_on_a_name_pattern(name).match(text)
         if match:
-            return name.replace(" ", "-") != "dag-ulw" and about_the_skill(name, normalized.strip()[match.end() :])
+            return name.replace(" ", "-") != "dag-ulw" and about_the_skill(name, text[match.end() :])
     return False
 
 
 def _starts_with_direct_workflow_alias(normalized: str, alias: str) -> bool:
-    match = re.match(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}(?:\b|$)", normalized)
+    match = _direct_workflow_alias_pattern(alias).match(normalized)
     return match is not None and not _bare_name_reports_or_asks(match, normalized, alias)
 
 
@@ -8176,7 +8203,7 @@ def _starts_with_invocation_alias(normalized: str, alias: str) -> bool:
     here while the router, whose alias lookup is keyed on the whole token,
     does not read it as an explicit invocation at all.
     """
-    match = re.match(rf"^(?P<verb>use\s+(?:omh\s+)?|run\s+)?{re.escape(alias)}\b(?!-)", normalized)
+    match = _invocation_alias_pattern(alias).match(normalized)
     return match is not None and not _bare_name_reports_or_asks(match, normalized, alias)
 
 
