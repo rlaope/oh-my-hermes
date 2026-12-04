@@ -4,6 +4,34 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: a DAG page lists the dag-ulw runs of every chat, and a chat's row shows its live run.** The pane
+  draws the focused chat's one graph in a side column, so a run of another chat, or a node's attempts and handoff,
+  had no place to be read. On a Desktop whose plugin SDK has the routes, sidebar nav and session row areas, the plugin
+  now adds a page with a rail entry named DAG. Its left column lists the runs of every chat, live ones first and then
+  the earlier ones, each a row with its state, title, chat, done/total and when. Beside it is the picked run: its
+  goal, state, counts, verdict and criteria, and the pane's own graph at the page's width. A picked node opens beside
+  the graph (under it in a narrow window) with its role, model and provider, every attempt with its outcome, times
+  and summary, the handle and wake time it is parked on, its handoff text (saying when it is cut or absent), the pull
+  requests it named and a button into the child's chat. Only an `https:` address without credentials is a link, and
+  it opens through the app's external-link call; any other address is plain text. A chat with a live run carries a
+  small done/total chip on its sidebar row that opens the page on that run, and the pane's DAG head links to the
+  page. The list and every row share one `/runs` read, every 5 seconds and every 2 while a run is moving, with no
+  timer while the window is hidden or nothing reads it. A Desktop without those SDK exports keeps the pane and the
+  status item as before. Checked under node against shimmed SDKs (all of the areas, no row area, no `host.navigate`):
+  what registers, the list's order, each empty, loading and error state, the node detail, a refused link, the chip,
+  the one poll and Esc inside the node's detail. The page reads two new read-only routes of the plugin's backend, `/api/plugins/omh/runs` (the
+  runs across chats, newest change first, bounded) and `/api/plugins/omh/run` (one run with its criteria, verdict,
+  nodes, attempts, parks, handoffs and links); a run or session name from the client is checked as one path
+  component, no link is followed, and a handoff is capped at 8 KB with its link targets made inert. A handoff is opened without
+  waiting, so a named pipe put where one goes is refused and does not hold the request. Also looked at in
+  the real app (Hermes `403e210`, a sandbox home with a made-up store): the page, the rail entry, the chip and a
+  picked node, in the redesigned shell light and dark at two window widths and in the classic shell dark. Not
+  checked: a keyboard-only pass, and a Desktop that has the OMH agent half loaded (the sandbox has the dashboard half
+  only). A node's card on the page shows no time or tokens, since `/run` carries no usage. The list is the 50 runs written
+  most recently: a paused run older than those is not listed and gets no chip, and the page says the list was cut. A chat whose id moved on
+  by compression may get no chip, since `/runs` names the session that owns the run and the row names the chat's
+  stored id. (`src/plugin_bundle/omh/desktop/plugin.js`, `src/plugin_bundle/omh/desktop_runs.py`,
+  `src/plugin_bundle/omh/dashboard/plugin_api.py`, `src/plugin_bundle/omh/handoff_text.py`)
 - **Hermes Desktop: a running subagent's row in the OMH pane no longer repeats the app's own.** While a subagent
   Hermes started itself runs, the app's composer lists it with its goal, a ticking clock, its transcript and its
   controls. The pane's AGENTS row beside it showed the same goal and a second clock, and cut the one thing the app
