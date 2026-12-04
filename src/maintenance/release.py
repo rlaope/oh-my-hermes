@@ -509,7 +509,9 @@ SKILL_INDEX_LINE_CHAR_LIMIT = 99
 # `ready`; the parameter is how the turn the armed watcher opens hands the node out at once. The call itself is said
 # in the settle that parks a node, not in the tool description. Measured by
 # per_turn_context.plugin_tool_schema_chars_by_tool() against the schema before this change. No headroom.
-PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65447
+# 65447 -> 65537: omh_ui advertises its standalone Chart (+90 to the existing tool description). Filtering is
+# local; no second tool or action schema. Measured by per_turn_context.plugin_tool_schema_chars_by_tool(). No headroom.
+PLUGIN_TOOL_SCHEMA_CHAR_LIMIT = 65537
 # PRE_LLM_CALL_CONTEXT_CHAR_LIMIT, PRE_LLM_CALL_CONTEXT_FALLBACK_CHAR_LIMIT: moved with
 # their history to src/plugin_bundle/omh/turn_budget.py; imported at the top of this file.
 # 340000 -> 349637: three capability-skill sections were added by the domain
