@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
+  ordered `{label, value}` points) docks after a successful call. Click a range, or press ←/→ on an empty draft, to
+  switch between the last 7, the last 14 and all points on a fixed scale; Ctrl+O zooms, and Esc, a sent prompt or a
+  `clarify` leaves a static snapshot of the selected range in the transcript. Range changes never contact Hermes.
+  During a turn Esc still interrupts on the first press and keeps the snapshot. (#3367 by @DanRioDev)
+
 - **TUI: `/queue` shows the inputs Hermes still holds after a gateway restart, and lets you clear them.** A restarted
   shared gateway can keep a turn it lost and the inputs queued behind it, and refuses a model switch or a session
   delete until that turn is settled; the TUI said "Nothing is queued" because its own queue was empty. `/queue` now
