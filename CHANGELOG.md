@@ -19,7 +19,9 @@ All notable changes will be documented here.
   the look are separate choices, as with the others; the navy, the white, the blue and its ink, the violet,
   the status inks and the line's red and yellow are from the desktop app's `raw.css` in NousResearch/hermes-agent
   (MIT, Copyright (c) 2025 Nous Research), and the rules, the selection and diff bands, the logo's in-between steps
-  and the light ground are OMH's own values set beside them. Looked at as rendered screens from the test
+  and the light ground are OMH's own values set beside them. Two of the theme's status colours are that shell's
+  moved a step: the warning amber is deeper, so the band behind a warning choice shows on a cream terminal, and
+  the done green is turned toward yellow, so an agent named in teal does not read as done. Looked at as rendered screens from the test
   terminal, dark and light; not run in a real terminal emulator here. (`src/omh/skins/omh-desktop.yaml`,
   `src/omh/skin_pack.py`, `src/tui/theme.py`, `src/tui/wallpaper.py`, `src/tui/launch_card.py`,
   `src/tui/launch_picker.py`)

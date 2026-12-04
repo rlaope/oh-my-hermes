@@ -297,10 +297,12 @@ LAUNCH_PALETTES: dict[str, tuple[LogoPalette, LogoPalette]] = {
     # navy; the rails the blue's ink, the edges a navy blue. On a light terminal, navy ink into the brand blue on a
     # faintly blue white. The navy (#0B0B24), the white (#F2F2F2), the blue's ink (#8585FF) and the brand blue
     # (#0000F2) are that shell's primitives (raw.css in NousResearch/hermes-agent's desktop app, MIT, Copyright (c)
-    # 2025 Nous Research); the sweep's other steps, the edges and the light ground are OMH's own.
+    # 2025 Nous Research); the sweep's other steps, the edges and the light ground are OMH's own. The dark edge and
+    # the sweep's last step are a saturated blue, not a greyer navy: moonlit is white into blue on navy as well, and
+    # with a greyer pair the two looks measured nearer than the floor the looks keep between them.
     "desktop-navy": (
-        LogoPalette("#F2F2F2", "#8585FF", "#3D3D8F",
-                    sweep=("#F2F2F2", "#C4C4FF", "#9D9DFF", "#8585FF", "#6464F7"), ground="#0B0B24"),
+        LogoPalette("#F2F2F2", "#8585FF", "#4444CC",
+                    sweep=("#F2F2F2", "#C4C4FF", "#9D9DFF", "#8585FF", "#5252F5"), ground="#0B0B24"),
         LogoPalette("#0B0B24", "#0000F2", "#9C9CCB",
                     sweep=("#0B0B24", "#111170", "#0000C4", "#0000F2", "#4747F5"), ground="#F1F1F9"),
     ),

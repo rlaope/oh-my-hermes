@@ -3,8 +3,11 @@
 # Copyright (c) 2025 Nous Research; the MIT terms:
 # https://github.com/NousResearch/hermes-agent/blob/main/LICENSE): the elevated navy (#0D0D1E), the white ink
 # (#F2F2F2), the brand blue's ink on navy (#8585FF), the violet ink (#B79CFF), the green (#3FD68A), orange
-# (#FF9A52) and danger (#FF7373) inks, and the amber (#F2C230). Every other value is OMH's own, set beside those: the rule,
-# menu and selection blues, the two greys (#9696A0 is the white ink at 60% over that shell's canvas navy), the diff
+# (#FF9A52) and danger (#FF7373) inks, and the amber (#F2C230, the status bar's warning). Every other value is OMH's
+# own, set beside those: ui_warn (that amber a step deeper, #EBB61A, so that the band behind a warning choice still
+# shows on a cream terminal), ui_ok (that green turned ten degrees toward yellow, #59D66E, so that an agent named in
+# teal does not read as done; the status bar, strings and diffs keep the shell's green), the rule, menu and selection
+# blues, the two greys (#9696A0 is the white ink at 60% over that shell's canvas navy), the diff
 # bands and the logo's steps from white to blue.
 # Inherit terminal background and foreground; OMH renders against its reported surface.
 name: omh-desktop
@@ -18,9 +21,9 @@ colors:
   banner_text: "#F2F2F2"
   ui_accent: "#8585FF"
   ui_label: "#B79CFF"
-  ui_ok: "#3FD68A"
+  ui_ok: "#59D66E"
   ui_error: "#FF7373"
-  ui_warn: "#F2C230"
+  ui_warn: "#EBB61A"
   ui_tool: "#8585FF"
   ui_thinking: "#9696A0"
   prompt: "#F2F2F2"
