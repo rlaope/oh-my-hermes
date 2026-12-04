@@ -785,7 +785,10 @@ class SessionPicker:
         if status and not extra_status:
             head = f" Partial ·{head}" if self.partial else f"{head} · {status}"
         frame = picker_frame((Span(head, theme.heading),), len(entries), highlighted, row_line,
-                             " No matching sessions" if self.query else " No sessions in this view",
+                             " No matching sessions" if self.query else
+                             # an incremental page can come back empty while older history remains
+                             " None on this page yet · Ctrl+G loads older" if self.next_page else
+                             " No sessions in this view",
                              self.title if renamed is not None else self.query, width, theme,
                              max_rows - int(headers) - int(extra_status),
                              heading=lambda number: not isinstance(entries[number], SessionRow),

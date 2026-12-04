@@ -342,6 +342,16 @@ class ProfileSessionsTests(unittest.TestCase):
     def test_stdio_gateway_omits_incremental_flag(self) -> None:
         self.open_picker(shared=False)
 
+    def test_empty_incremental_page_points_to_older_history(self) -> None:
+        picker = SessionPicker([], current="cur", profiles=())  # the `/sessions` picker, which sends `incremental`
+        picker.add_older([], "older")
+        text = "\n".join(map(line_text, picker.lines(80, DEFAULT_THEME, 10, 450)))
+        self.assertIn("Ctrl+G loads older", text)
+        self.assertNotIn("No sessions in this view", text)
+        picker.add_older([], "")
+        text = "\n".join(map(line_text, picker.lines(80, DEFAULT_THEME, 10, 450)))
+        self.assertIn("No sessions in this view", text)
+
     def test_enter_loads_older_pages_and_uses_gateway_lineage(self) -> None:
         with closing(create_store(self.named)) as db:
             insert(db, "local-tip", "Selected session")

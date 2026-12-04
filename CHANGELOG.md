@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/sessions` on a shared gateway answers in about a second instead of 20.** The attach adapter kept asking
+  Hermes for 200-row stored pages until one picker page was full, and empty or background rows were dropped only
+  after each page, so sparse history meant about 40 owner pages per reply. The picker now asks for an incremental
+  page: at most two stored owner pages per reply, with the cursor kept, so Ctrl+G still reaches older history (an
+  empty page says so instead of "No sessions"). Enter on a local session gives the resume check four seconds, then
+  opens the read-only transcript; a late reply no longer switches the session. The flag stays in the OMH adapter
+  and never reaches Hermes. (#3379 by @DanRioDev)
+
 - **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
   pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
   pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
