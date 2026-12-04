@@ -2837,6 +2837,8 @@ export const PANE_CSS = `
 .omh-agent-route{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .omh-agent-state{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .omh-agent-figure{white-space:nowrap;text-align:right}
+.omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}
+.omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}
 .omh-pane-dv-outside{margin-top:8px}
 .omh-pane-tip.tooltip-bubble{max-width:min(18rem,calc(100vw - 1.5rem));padding:8px 10px;border:1px solid var(--omh-edge);border-radius:8px;background:var(--ui-bg-elevated,var(--background));color:var(--ui-text-primary);font-size:11px;font-weight:400;line-height:1.45;box-shadow:0 8px 24px color-mix(in srgb,var(--background) 70%,transparent)}
 .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--ui-bg-elevated,var(--background))}
@@ -5172,7 +5174,12 @@ function DagSection({ payload, state, named, picked, onPick, onOpen, receivedAt 
 
 const ROUTE_TONE = { route: 'tertiary', 'route-fallback': 'warn', maestro: 'tertiary', kanban: 'tertiary' }
 
-function RouteRow({ row, extraSeconds }) {
+// A subagent Hermes started itself (`native`) is also the host's to show: while it runs, the composer lists it with
+// its goal, a ticking clock, its transcript and its controls. Its row here leads with what the host does not say:
+// the route it went out on, in full (it wraps, where every other row cuts it), and its tokens where a second clock
+// would tick beside the host's (its time, where Hermes has counted no token for it yet). A finished one has left the
+// composer's list, so its row keeps its time. The hover card has every figure either way.
+function RouteRow({ row, extraSeconds, native }) {
   const id = (safeText(row.task_id) || safeText(row.role)).slice(0, 8)
   const title = longText(row.action) || id || t('untitled')
   const route = routeIdentity(row)
@@ -5198,14 +5205,14 @@ function RouteRow({ row, extraSeconds }) {
   }
   return withTip(
     card,
-    node('div', { className: 'omh-agent', 'data-lane': route.kind }, [
+    node('div', { className: 'omh-agent', 'data-lane': route.kind, 'data-native': native ? 'true' : undefined }, [
       span(`omh-agent-glyph ${toneClass(mark.tone)}`, mark.spinning ? jsx(GlyphSpinner, { spinner: 'braille', ariaLabel: t('spinnerLabel') }) : mark.glyph),
       span('omh-agent-title', collapsePaths(title)),
       span('omh-agent-id omh-pane-mono', id),
       node('div', { className: 'omh-agent-sub' }, [
         span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, route.text),
         span(`omh-agent-state ${toneClass(figures.stateTone)}`, figures.state),
-        span('omh-agent-figure omh-pane-mono', figures.elapsed)
+        span('omh-agent-figure omh-pane-mono', (native && isRunningRow(row) && figures.tokens) || figures.elapsed)
       ])
     ])
   )
@@ -5235,7 +5242,7 @@ function AgentsSection({ payload, state, receivedAt }) {
     empty: subagents.length || routes.length ? null : { title: summary || t('agentsEmpty') },
     children: [
       ...subagents.map(function (row, index) {
-        return jsx(RouteRow, { row, extraSeconds }, `sub-${safeText(row.task_id)}-${index}`)
+        return jsx(RouteRow, { row, extraSeconds, native: true }, `sub-${safeText(row.task_id)}-${index}`)
       }),
       exceeds(past, 0) ? div('omh-pane-more', t('subagentsMore', { count: past }), 'subs-past') : null,
       ...routes.map(function (row, index) {

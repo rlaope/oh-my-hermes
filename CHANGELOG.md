@@ -4,6 +4,14 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: a running subagent's row in the OMH pane no longer repeats the app's own.** While a subagent
+  Hermes started itself runs, the app's composer lists it with its goal, a ticking clock, its transcript and its
+  controls. The pane's AGENTS row beside it showed the same goal and a second clock, and cut the one thing the app
+  does not show, the route: at the side panel's 282px it read `category:unspecified-high(claude-sonn…`. A native
+  subagent's row now writes its route in full (it wraps) and, while it runs, its tokens where the clock was (its
+  time, while it has no token count); a finished one, which the app's composer no longer lists, keeps its time. Rows OMH dispatched (Maestro, Kanban) are unchanged,
+  and the hover card still has every figure. Checked in the real app with a fixture of one running and one finished
+  subagent, in the redesigned shell, light and dark. (`src/plugin_bundle/omh/desktop/plugin.js`)
 - **Hermes Desktop: the OMH pane reads as one of the redesigned shell's own panes.** Hermes Desktop's redesign
   (2026-12-03, on by default) put the pane in its right side panel still in the classic look: a plum and peach palette
   inside a navy shell, its own font, boxed cards with coloured edges and an animated ring on a running node; and at

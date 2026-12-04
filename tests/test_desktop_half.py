@@ -211,7 +211,7 @@ const structures = (node, out = []) => {
   if (!node || typeof node !== 'object') return out
   if (Array.isArray(node)) { node.forEach(child => structures(child, out)); return out }
   const props = node.props || {}
-  if (props.className) out.push({ className: props.className, text: text(node).join(''), state: props['data-state'], done: props['data-done'], live: props['data-live'], style: props.style, tab: props.tabIndex,
+  if (props.className) out.push({ className: props.className, text: text(node).join(''), state: props['data-state'], done: props['data-done'], live: props['data-live'], native: props['data-native'], style: props.style, tab: props.tabIndex,
     cells: (Array.isArray(props.children) ? props.children : [props.children]).filter(child => child && child.props).map(child => ({ className: child.props.className, text: text(child).join('') })) })
   return structures(props.children, out)
 }
@@ -784,6 +784,9 @@ for _name, _data in {
     "failed_lane": {**ESTABLISHED_PAYLOAD, "delegation_graph": FAILED_GRAPH, "subagents": {"rows": [RUNNING_ROW]}},
     "failed_without_running": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"}, "delegation_graph": STUCK_AND_FAILED_GRAPH, "subagents": {"rows": []}},
     "failed_row": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"}, "subagents": {"rows": [{**RUNNING_ROW, "state": "failed"}, {**RUNNING_ROW, "task_id": "b2", "state": "blocked"}]}},
+    # A running native row Hermes has counted no token for yet, beside one it has.
+    "uncounted_row": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"},
+                      "subagents": {"rows": [{key: value for key, value in RUNNING_ROW.items() if key != "tokens"}, {**RUNNING_ROW, "task_id": "c3"}]}},
 }.items():
     SCENARIOS[_name] = {**SCENARIOS["open_with_payload"], "data": _data}
 # The same live graph with the drawing the backend sends for it (`plugin_api.delegation_drawing`), an error
@@ -1856,9 +1859,12 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
         self.assertEqual(sections["AGENTS"], [
             "2 subagents · ● 1", "2",
-            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "4m 2s",
+            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
             "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
         ])
+        # A running subagent is in the host's composer with its own ticking clock, so its row here says its tokens
+        # there; a finished one, gone from the host's list, keeps its time. The header's clock is the turn's.
+        self.assertNotIn("4m 2s", sections["AGENTS"])
         # Structured blocks replace the legacy lines; the row now carries the short id itself
         # (glyph, title, id, route, state, time), so the ids are no longer hidden.
         for line in ESTABLISHED_PAYLOAD["display"]["widget_lines"] + ESTABLISHED_PAYLOAD["display"]["todo_lines"]:
@@ -2278,6 +2284,29 @@ class DesktopPluginNodeTests(unittest.TestCase):
         rules = [rule for rule in css.split("}") if "gradient" in rule]
         self.assertTrue(rules)
         self.assertTrue(all(".omh-pane-dv-card" in rule or ".omh-pane-dv-tl-" in rule for rule in rules), rules)
+
+    def test_a_native_subagent_s_route_wraps_and_a_dispatched_route_s_does_not(self) -> None:
+        # The route is what the host does not show for its own subagents, and at the side panel's width it was the
+        # part cut ("category:unspecified-high(claude-sonn…"). Rows OMH dispatched keep their one fixed line.
+        report = self._drive()
+        rows = [node for node in report["renders"]["open_with_payload"]["structure"] if node["className"] == "omh-agent"]
+        self.assertEqual([row.get("native") for row in rows], ["true", "true"])
+        routes = [node for node in report["renders"]["maestro_and_board"]["structure"] if node["className"] == "omh-agent"]
+        self.assertTrue(routes)
+        self.assertTrue(all(row.get("native") is None for row in routes), routes)
+        # A dispatched route that runs keeps its clock: nothing in the app ticks one for it.
+        figures = [node["cells"][2]["text"] for node in report["renders"]["maestro_and_board"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertTrue(figures)
+        self.assertTrue(all(re.fullmatch(r"(?:\d+h )?(?:\d+m )?\d+[sm]", figure) for figure in figures), figures)
+        # A running native row with no token count yet has no figure to trade its clock for, and keeps it; a
+        # failed or blocked one is not in the composer's live list, and keeps its time too.
+        uncounted = [node["cells"][2]["text"] for node in report["renders"]["uncounted_row"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertEqual(uncounted, ["4m 2s", "12.3k tok"])
+        settled = [node["cells"][2]["text"] for node in report["renders"]["failed_row"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertEqual(settled, ["4m 2s", "4m 2s"])
+        css = report["style"]["css"]
+        self.assertIn(".omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}", css)
+        self.assertIn(".omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}", css)
 
     def test_route_and_state_are_separate_fixed_grid_cells(self) -> None:
         report = self._drive()
