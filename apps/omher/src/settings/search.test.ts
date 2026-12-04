@@ -235,7 +235,9 @@ describe("Settings search: the registry covers every labelled row", () => {
   it("covers the keyboard rows through SHORTCUTS, not one by one", () => {
     const general = between(slot, "function GeneralPage(");
     expect(general).toContain("{SHORTCUTS.map(([keys, what]) => (");
-    expect(general).toContain("<Row key={keys} title={t(what)}>");
+    // the key is the row's own i18n name: on macOS two rows show the same keys (`⌘K`), and React warns about a
+    // duplicate key when the shown keys are the key
+    expect(general).toContain("<Row key={what} title={t(what)}>");
   });
 
   it("a labelled row the registry lacks fails the check", () => {
