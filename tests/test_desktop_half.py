@@ -399,6 +399,7 @@ for (const dispose of disposers) dispose()
 const tableShape = table => Object.fromEntries(Object.entries(table).map(([key, value]) => [key, typeof value === 'string' ? [...value.matchAll(/\{(\w+)\}/g)].map(hit => hit[1]).sort() : typeof value]))
 const report = {
   tables: { en: tableShape(mod.EN), ko: tableShape(mod.KO), zh: tableShape(mod.ZH) },
+  englishTable: mod.EN,
   plugin: { id: plugin.id, name: plugin.name, description: plugin.description, defaultEnabled: plugin.defaultEnabled },
   contributions: contributions.map(c => ({ id: c.id, area: c.area, title: c.title, order: c.order, data: c.data })),
   renders,
@@ -443,6 +444,49 @@ for (const name of koreanScenarios) {
   report.korean[name] = { byId, tips: [...globalThis.__omh.tips] }
 }
 for (const dispose of koDisposers) dispose()
+// The same pane in the redesigned shell: a translator that merges the wording layer `register` is handed second
+// over the bundles, the way the app's plugin i18n does there (`createPluginI18n`), on an English host.
+const portalContributions = []
+const portalDisposers = []
+let registeredWith = null
+plugin.register({
+  ...ctx,
+  register: c => { portalContributions.push(c); return () => {} },
+  registerMany: cs => { cs.forEach(c => portalContributions.push(c)); return () => {} },
+  onDispose: fn => { portalDisposers.push(fn) },
+  i18n: {
+    register(bundles, wording) { this.bundles = bundles; this.wording = wording; registeredWith = wording; return () => {} },
+    t(key, vars) {
+      const layer = (this.wording && this.wording.redesign && this.wording.redesign.en) || {}
+      const value = layer[key] ?? this.bundles.en[key] ?? key
+      return typeof value === 'function' ? value(vars) : value
+    },
+    onLocaleChange: () => () => {}
+  }
+})
+report.redesign = {
+  layers: registeredWith && registeredWith.redesign ? Object.keys(registeredWith.redesign).sort() : null,
+  wording: Object.fromEntries(Object.entries(mod.REDESIGN_WORDING).map(([locale, table]) => [locale, tableShape(table)])),
+  english: mod.REDESIGN_WORDING.en,
+  renders: {}
+}
+for (const name of ['no_todo_declared', 'global_idle']) {
+  const scenario = scenarios[name]
+  globalThis.__omh.gateway = scenario.gateway
+  globalThis.__omh.busy = false
+  globalThis.__omh.stored = scenario.stored
+  globalThis.__omh.query = { data: scenario.data, error: null }
+  globalThis.__omh.usage = scenario.usage || null
+  globalThis.__omh.focused = scenario.focused || ''
+  globalThis.__omh.context = { data: scenario.breakdown, error: null }
+  globalThis.__omh.stats = { data: scenario.stats, error: null }
+  globalThis.__omh.tips = []
+  replay(scenario)
+  const byId = {}
+  for (const c of portalContributions) byId[c.id] = text(c.render())
+  report.redesign.renders[name] = byId
+}
+for (const dispose of portalDisposers) dispose()
 process.stdout.write(`${JSON.stringify(report)}\n`, () => process.exit(0))
 """
 
@@ -1587,6 +1631,90 @@ class DesktopPluginFileTests(unittest.TestCase):
         self.assertEqual(struck, [".omh-pane-item[data-state=done] .omh-pane-item-label"])
 
 
+    def _rules(self) -> list[tuple[str, str]]:
+        start = self.source.index("export const PANE_CSS = `")
+        css = self.source[start : self.source.index("`", start + len("export const PANE_CSS = `"))]
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S).replace("\\n", "\n")
+        return [(selector.strip(), body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
+
+    def test_the_redesigned_shell_s_roles_are_read_only_under_that_shell_s_gate(self) -> None:
+        # Hermes Desktop's redesign defines `--portal-*` under `:root[data-shell='portal']` alone; a classic window
+        # has none of them, so a rule that read one there would lose its colour. Every use sits behind the gate.
+        gate = ":root[data-shell='portal']"
+        gated = [(selector, body) for selector, body in self._rules() if selector.startswith(gate)]
+        self.assertTrue(gated)
+        for selector, body in self._rules():
+            if "--portal-" in body:
+                with self.subTest(selector=selector):
+                    self.assertTrue(selector.startswith(gate), selector)
+        for selector, _body in gated:
+            with self.subTest(selector=selector):
+                # the gate reaches only the plugin's own classes, never the app's
+                self.assertTrue(re.search(r"\.omh-(pane|bar|agent)", selector), selector)
+
+    def test_in_the_redesigned_shell_the_pane_takes_that_shell_s_fonts_edges_and_radii(self) -> None:
+        gate = ":root[data-shell='portal']"
+        rules = dict(self._rules())
+        roles = rules[f"{gate} :is(.omh-pane,.omh-bar,.omh-pane-tip)"]
+        for declaration in (
+            "--omh-edge:var(--portal-stroke-hairline)",
+            "--omh-mono:var(--portal-font-mono)",
+            "--omh-r-pill:var(--portal-radius-chip)",
+            "--omh-r-card:var(--portal-radius-card)",
+            "--omh-row-hover:var(--portal-surface-row-hover)",
+        ):
+            with self.subTest(declaration=declaration):
+                self.assertIn(declaration, roles)
+        self.assertEqual(rules[f"{gate} .omh-pane"], "font-family:var(--portal-font-body)")
+        # A running node keeps a plain edge there: the redesign animates no border.
+        ring = f"{gate} :is(.omh-pane-dv-card[data-state=running],.omh-pane-dv-card[data-state=dispatched])::before"
+        self.assertEqual(rules[ring], "content:none")
+        # The classic look keeps its own values for the same roles, so nothing moves in that shell.
+        classic = rules[".omh-pane,.omh-bar,.omh-pane-tip"]
+        for declaration in ("--omh-r-pill:999px", "--omh-r-card:8px", "--omh-mono:'JetBrains Mono',"):
+            with self.subTest(declaration=declaration):
+                self.assertIn(declaration, classic)
+
+    def test_a_gated_rule_does_not_fill_a_node_card_at_rest(self) -> None:
+        # A gated rule outranks every base rule, the card's own `:hover` included: a resting fill set under the gate
+        # took the hover feedback off every DAG node in the redesigned shell (review of the portal look). The shell's
+        # bridge already hands the base rule its card surface through `--ui-bg-card`.
+        for selector, body in self._rules():
+            if not selector.startswith(":root[data-shell='portal']") or ".omh-pane-dv-card" not in selector:
+                continue
+            if ":hover" in selector:
+                continue
+            self.assertNotRegex(body, r"(?:^|;)background(?:-color)?:", selector)
+
+    def test_no_radius_of_a_box_is_a_literal(self) -> None:
+        # A corner the pane wrote as a bare length is a role (pill, card, row, control, node), so each shell rounds
+        # it its own way. Bars, swatches and marks under 4px stay literal: they are drawing, not boxes. A corner
+        # that reads a host token with a fallback (the segmented control, the pick menu and its options, the node
+        # detail) and the tooltip bubble are not covered here: the redesigned shell overrides each by selector.
+        for selector, body in self._rules():
+            for radius in re.findall(r"border-radius:([^;}]+)", body):
+                if radius.endswith("px") and float(radius[:-2]) >= 4 and "tip" not in selector:
+                    self.fail(f"{selector}: border-radius:{radius}")
+
+    def test_a_pane_under_300px_lays_its_rows_out_for_that_width(self) -> None:
+        # The redesigned shell's side panel is 282px, narrower than the 320px the pane asks for. Measured there: a
+        # model name was cut to one letter beside the scope switch, the stats table's model column to "c…", the
+        # split's labels mid-word, and the graph stacked in one column. The pane is its own container, so the rule
+        # follows the pane's width in either shell.
+        self.assertIn("container-type:inline-size", self.source)
+        css = self.source[self.source.index("@container (max-width:300px){") :]
+        narrow = css[: css.index("}}") + 1]
+        for rule in (
+            ".omh-pane-section{flex-wrap:wrap}",
+            ".omh-pane-dv-mrow .omh-pane-dv-cell:first-child{grid-column:1/-1}",
+            ".omh-pane-tok-split{grid-template-columns:minmax(0,1fr) auto}",
+            ".omh-pane-dv-card{min-width:100px}",
+        ):
+            self.assertIn(rule, narrow)
+        # Nothing shell-specific in it: a classic pane dragged that narrow gets the same layout.
+        self.assertNotIn("--portal-", narrow)
+
+
 # Every pane draws these five sections, in this order, whatever the payload says (owner, 2026-11-10).
 SECTION_LABELS = ("USAGE", "CATCHES", "PLAN", "DAG", "AGENTS")
 KOREAN_SECTION_LABELS = ("사용량", "잡아낸 실수", "계획", "DAG", "에이전트")
@@ -1692,7 +1820,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
             report["contributions"],
             [
                 {"id": "status", "area": "statusBar.right", "order": 130},
-                {"id": "hud", "area": "panes", "title": "omh", "data": {"placement": "right", "width": "320px"}},
+                {"id": "hud", "area": "panes", "title": "OMH", "data": {"placement": "right", "width": "320px"}},
             ],
         )
 
@@ -1916,6 +2044,46 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertTrue(any("oh-my-hermes" in tip and "2.0.5" in tip for tip in self._tip_texts(renders["no_todo_declared"])))
         self.assertNotIn("v2.0.5", renders["no_todo_declared"]["byId"]["hud"])
         self.assertEqual(self._drive()["formatters"]["scopeLabel"], ["this session", "all sessions"])
+
+    def test_the_redesigned_shell_says_chat_where_the_classic_one_says_session(self) -> None:
+        # Hermes Desktop's redesign words Sessions as Chats; the plugin hands the host a layer of only the strings
+        # whose words differ, and the host merges it in that shell (classic reads the tables verbatim, above).
+        redesign = self._drive()["redesign"]
+        self.assertEqual(redesign["layers"], ["en", "zh"])
+        for name, scope in (("no_todo_declared", "this chat"), ("global_idle", "all chats")):
+            with self.subTest(name=name):
+                self.assertEqual(redesign["renders"][name]["hud"][:3], ["OMH", "idle", scope])
+        self.assertTrue(redesign["english"])
+        for key, text in redesign["english"].items():
+            with self.subTest(key=key):
+                self.assertNotIn("session", text.lower())
+
+    def test_every_chinese_string_that_names_a_session_is_reworded(self) -> None:
+        # The Chinese table says 会话 where the redesigned app says 对话. One string was left behind in the first
+        # layer (review of the portal look): the layer covers each of them, and holds none itself.
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        start = source.index("export const REDESIGN_WORDING = {")
+        layer = source[start : source.index("\n}\n", start)]
+        chinese = layer[layer.index("  zh: {") :]
+        self.assertNotIn("会话", chinese)
+        named = re.findall(r"^  (\w+): \"[^\"\n]*会话[^\"\n]*\",?$", source, flags=re.M)
+        self.assertGreaterEqual(len(named), 8)
+        for key in named:
+            with self.subTest(key=key):
+                self.assertRegex(chinese, rf"\n    {key}: ")
+
+    def test_a_reworded_string_keeps_its_key_and_its_placeholders(self) -> None:
+        # A layer key no table has would never be read, and one that drops a placeholder would print a brace.
+        report = self._drive()
+        english = report["tables"]["en"]
+        for locale, table in report["redesign"]["wording"].items():
+            self.assertIn(locale, report["tables"])
+            for key, shape in table.items():
+                with self.subTest(locale=locale, key=key):
+                    self.assertEqual(shape, english[key])
+        # every English string that names a session is reworded: the layer cannot fall behind the table
+        named = {key for key, text in self._drive()["englishTable"].items() if isinstance(text, str) and "session" in text.lower()}
+        self.assertEqual(named, set(report["redesign"]["english"]))
 
     def test_real_reader_payload_keeps_historical_runs_idle_but_fresh_runs_active(self) -> None:
         renders = self._drive()["renders"]

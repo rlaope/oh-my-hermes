@@ -4,6 +4,18 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: the OMH pane reads as one of the redesigned shell's own panes.** Hermes Desktop's redesign
+  (2026-12-03, on by default) put the pane in its right side panel still in the classic look: a plum and peach palette
+  inside a navy shell, its own font, boxed cards with coloured edges and an animated ring on a running node; and at
+  the panel's 282px a model name was cut to one letter and the DAG stacked in one column. Under that shell the pane
+  now takes the shell's own roles: its body and mono fonts, hairlines, ink for labels, its one blue for what runs,
+  its status colours, radius by role, fills where the classic look draws a box, a plain edge on a running node, and a
+  neutral edge on a finished one. A pane under 300px wraps a section's controls under its title, gives the stats
+  table's model its own line, lists the token split in one column and keeps two nodes of a layer side by side. The
+  classic shell reads as before. Where the redesign says Chats the pane says chat (a wording layer handed to the
+  app's plugin i18n, English and Chinese), and the pane's tab is titled OMH. Checked in the real app (Electron, built
+  from Hermes `403e210`) in both shells, light and dark; only the plugin door is used, no host file is touched.
+  (`src/plugin_bundle/omh/desktop/plugin.js`)
 - **omher: you can see at a glance whether a bot is working, finished or stuck, and clicking things no longer makes
   lists jump or flash.** A finished turn leaves `✓ 4m 12s` (or a red `! failed` / `! stopped`) on its sidebar or thread
   row until that chat is opened (at most 30 minutes), and the open chat shows "Done" for a moment. A turn with no news

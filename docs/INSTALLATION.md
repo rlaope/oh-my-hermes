@@ -2437,7 +2437,9 @@ the bundle carries its files, and `plugin_enabled` for local Hermes config;
 neither check proves Desktop copied, enabled or mounted the half. Rescan in
 Desktop (Capabilities -> Plugins -> Rescan, or restart the app), inspect the
 Plugins page, and verify the pane/backend in that runtime before reporting
-it ready. The pane always draws the same five sections in the same order, each
+it ready. In Desktop's redesigned shell the pane is a tab of the right side panel
+and takes that shell's fonts, hairlines and colours; in the classic shell it keeps
+its own look. The pane always draws the same five sections in the same order, each
 with an empty line when it has nothing to say: USAGE (the focused chat's
 figures: what Hermes recorded for the chat, or the gateway's live
 `session.stats` counters where they count more, or the status bar's stream
