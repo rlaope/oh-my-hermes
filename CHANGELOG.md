@@ -515,6 +515,22 @@ All notable changes will be documented here.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
   `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
 
+- **omher: the first frames of a launch say nothing they cannot know, and Stop no longer looks like Cancel.** The
+  chat pane drew "Hermes has no bot yet" for the frames between the bridge opening and `bots.list` answering and then
+  took it back (30–86 ms in every one of 18 runs, 0 after); it now draws nothing until the list is in. The Details
+  panel no longer says "No routines" or counts 0 for the frames before `routines.list` answers for a newly selected
+  bot. The bot list stayed at the first-run hint's height (74.3 px) for 22 ms after its rows arrived, cutting three
+  of them off, and the sidebar's lower half then moved 136 px to catch up; the split now applies in the frame the
+  rows arrive, so nothing is cut. The theme and the look attributes are set on `<html>` before the first paint
+  instead of one at a time 30 ms apart, and Settings opens with no console errors (3 per run before, 0 after). In
+  Settings › Keyboard two rows show `⌘K` on macOS and React warned about the duplicate key on every open (18 of 18
+  runs, 0 after). Closing a running session's confirm gives Stop the danger red the approval card's Deny uses, at
+  the same height, radius and size as Cancel.
+  (`apps/omher/index.html`, `apps/omher/src/chat/Chat.tsx`, `apps/omher/src/state/store.ts`,
+  `apps/omher/src/sidebar/autoSplit.ts`, `apps/omher/src/elsewhere/Details.slot.tsx`,
+  `apps/omher/src/settings/Settings.slot.tsx`, `apps/omher/src/sessions/SessionsSection.tsx`,
+  `apps/omher/src/sessions/sessions.css`, `apps/omher/e2e/boot-render.spec.ts`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
