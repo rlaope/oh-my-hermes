@@ -1585,13 +1585,22 @@ class Adapter:
         return self.sessions.get(session_id) if isinstance(session_id, str) else None
 
     def _event(self, frame: dict[str, Any]) -> list[Action]:
-        params = frame.get("params") if isinstance(frame.get("params"), dict) else {}
+        raw_params = frame.get("params")
+        params = raw_params if isinstance(raw_params, dict) else {}
         kind = params.get("type")
         session_id = params.get("session_id")
-        payload = params.get("payload") if isinstance(params.get("payload"), dict) else {}
+        raw_payload = params.get("payload")
+        payload = raw_payload if isinstance(raw_payload, dict) else {}
+        generation = params.get("execution_generation", payload.get("execution_generation"))
+        # Settling a queue row emits a completion with its admission id but no turn generation
+        # (`SessionAuthority._settle_cancelled`). The pending fanout already retired the row; the
+        # completion must not end the turn running ahead of it.
+        if (kind == "message.complete" and not _whole(generation) and isinstance(payload.get("admission_id"), str)
+                and payload.get("outcome") in ("cancelled", "steered")):
+            return []
         if self._stale(session_id, kind, params, payload):
             return []
-        self._note_generation(session_id, params.get("execution_generation", payload.get("execution_generation")))
+        self._note_generation(session_id, generation)
         if kind in ("approval.request", "clarify.request") and isinstance(session_id, str):
             request = self._ask(session_id, {**payload, "kind": kind.split(".")[0]})
             return [request] if request is not None else []
