@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
 import { RestartAction, RestartLine } from "../../sidebar/RestartLine";
 import type { Bot } from "../../lib/protocol";
 import { answerSlot, answerSoFar, askOpen, selectTimeline, turnHasActivity, useStore, type TimelineItem } from "../../state/store";
@@ -6,7 +6,7 @@ import { slots } from "../../features";
 import { dayLabel, hhmm, sameDay } from "../../app/time";
 import { Bubble } from "./Bubble";
 import type { MessageItem } from "../../state/store";
-import { quoteFor } from "./answers";
+import { lastItem, quoteFor } from "./answers";
 import { LiveFace, TypingRow, awaitingFirstToken } from "./Typing";
 import { liveFaceRow } from "./liveFace";
 import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
@@ -74,11 +74,11 @@ export function Timeline({
   const lastTop = useRef(0);
   const lastBot = useRef<string | null>(null);
   // the person's last message, when the chat can take it back (a SESSIONS agent's own rewind)
-  const lastUser = onEditLast ? [...items].reverse().find((i) => i.kind === "user") : undefined;
+  const lastUser = onEditLast ? lastItem(items, (i) => i.kind === "user") : undefined;
   // taking it back rewinds the conversation only: when its turn changed files, the Edit control says they stay
   const lastUserAt = lastUser ? items.indexOf(lastUser) : -1;
   // the person's last message that went out: it carries the messenger-style "Read" mark
-  const lastSent = [...items].reverse().find((i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
+  const lastSent = lastItem(items, (i) => i.kind === "user" && (!i.held || i.autoSteer) && !i.error && !i.steerUnknown)?.id;
   // the way back: the Jump to bottom pill and the pinned own message (TimelineJump.tsx)
   const nav = useTimelineNav(ref, items, bot.name, pinned);
   const keptFiles =
@@ -139,14 +139,16 @@ export function Timeline({
   }, [bot.name, items]);
 
   // a quote's click: the message it answers, brought into view and lit for a moment
-  const showMessage = (id: string) => {
+  // Stable: the bubbles are memoized on `onQuote`, so a new function on every render made every answer bubble (and
+  // the Markdown under it) render again on every streamed token of another answer.
+  const showMessage = useCallback((id: string) => {
     const el = ref.current?.querySelector<HTMLElement>(`[data-item="${CSS.escape(id)}"]`);
     if (!el) return;
     el.scrollIntoView({ block: "center", behavior: "smooth" });
     el.classList.remove("lit");
     void el.offsetWidth;
     el.classList.add("lit");
-  };
+  }, []);
 
   const render = (it: TimelineItem, prev?: TimelineItem, at = -1): ReactNode => {
     switch (it.kind) {

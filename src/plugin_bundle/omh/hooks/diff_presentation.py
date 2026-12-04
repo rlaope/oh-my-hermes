@@ -57,6 +57,12 @@ _PAINTED_PREFIXES = ("+", "-")
 
 def _cell_width(text: str) -> int:
     """Terminal cell width with the same wide ranges the HUD widget uses."""
+    # Every wide range starts at U+1100, so an ASCII line is one cell per
+    # character. A diff is nearly all ASCII, and this is the hot loop of the
+    # whole transform: it ran once per line for the band, again for the
+    # painted widths, and a third time when padding was written.
+    if text.isascii():
+        return len(text)
     width = 0
     for char in text:
         code = ord(char)
@@ -113,20 +119,20 @@ def _affordable_band(widths: list[int], band: int, budget: int) -> int:
 def pad_diff_lines(text: str) -> str:
     """Pad painted diff lines to the widest band the budget allows, in cells."""
     lines = text.splitlines()
-    band = min(
-        MAX_BAND_CELLS,
-        max((_cell_width(line) for line in lines), default=0),
-    )
+    # Measured once per line and reused for the band, the painted widths and
+    # the padding written below; the answer is the same number each time.
+    widths = [_cell_width(line) for line in lines]
+    band = min(MAX_BAND_CELLS, max(widths, default=0))
     painted_widths = [
-        _cell_width(line) for line in lines if line.startswith(_PAINTED_PREFIXES)
+        width for line, width in zip(lines, widths) if line.startswith(_PAINTED_PREFIXES)
     ]
     budget = int(len(text) * MAX_BAND_PADDING_RATIO)
     if _padding_cells(painted_widths, band) > budget:
         band = _affordable_band(painted_widths, band, budget)
     padded = []
-    for line in lines:
+    for line, width in zip(lines, widths):
         if line.startswith(_PAINTED_PREFIXES):
-            gap = band - _cell_width(line)
+            gap = band - width
             padded.append(line + " " * gap if gap > 0 else line)
         else:
             padded.append(line)

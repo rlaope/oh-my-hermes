@@ -121,7 +121,7 @@ import time
 from typing import Any
 
 from ..plugin_bundle.omh.hud_text import compact_count, elapsed_text
-from .a2ui_surface import surface_rows
+from .a2ui_surface import surface_chart, surface_rows
 from .dag_block import DagBlock, rows as dag_rows
 from .diff_view import DIFF_FILE, FILE_ARROW, DiffLine, diff_rows, parse_inline_diff
 from .escapes import strip_escapes
@@ -153,6 +153,7 @@ from .markdown import (
 from .style import NO_COLOR, Line, Span, Style, fill, media_mark
 from .slash import slash_spans, slash_token_ranges
 from .theme import TOOL_FAMILIES, Theme, agent_style, kind_style, on_band
+from .ui_chart import ChartSnapshot, ChartView
 from .width import cell_width, cluster_width, clusters, line_width, truncate, truncate_left, truncate_line
 
 TOOL_GENERATING = "generating"
@@ -462,6 +463,7 @@ class ToolRow:
     # `omh_ui` start arguments wait here until a successful tool.complete accepts them.
     pending_surface: object = None
     surface: object = None
+    chart_call: bool = False
 
     def diff_lines(self, hold: bool = False) -> tuple[DiffLine, ...]:
         """The diff colour-stripped and classified, its file names relative to `diff_root`.
@@ -494,7 +496,7 @@ class ToolGroup:
 
 Block = (
     UserBlock | AssistantBlock | ThinkingBlock | ToolGroup | NoticeBlock | CommandBlock | TurnSummaryBlock | SteerBlock
-    | DagBlock | AgentDoneBlock
+    | DagBlock | AgentDoneBlock | ChartSnapshot
 )
 
 
@@ -1599,7 +1601,7 @@ def _runs_with(tool: ToolRow, before: ToolRow) -> bool:
     call keeps its row and says why."""
     return (tool.name == before.name and not _folds(tool)
             and all(call.status in FOLDED_STATUSES and not call.answers and not call.inline_diff
-                    and call.recalled_at is None and call.surface is None for call in (tool, before)))
+                    and call.recalled_at is None and call.surface is None and not call.chart_call for call in (tool, before)))
 
 
 def _units(tools: list[ToolRow], fold: bool = True) -> list[list[ToolRow]]:
@@ -1695,7 +1697,7 @@ def _tool_rows(
             if expanded and tool.summary and tool.summary not in tool.output[:1]:  # a failure's line is said once
                 summary_first, summary_rest = _output_leads(theme)
                 own.extend(wrap_prefixed((Span(tool.summary, theme.faint),), summary_first, summary_rest, inner))
-            if tool.surface is not None:  # a panel the tree check refuses draws nothing; its `✗` says why
+            if tool.surface is not None:  # live charts have already moved from the tool row into the dock
                 own.extend(surface_rows(tool.surface, inner, theme) or ())
             lines = tool.diff_lines(hold=not group.done) if tool.inline_diff else ()
             if lines:  # a diff keeps its own bands
@@ -1738,6 +1740,8 @@ def block_rows(
         return dag_rows(block, width, theme)
     if isinstance(block, AgentDoneBlock):
         return _agent_done_rows(block, width, theme)
+    if isinstance(block, ChartSnapshot):
+        return block.chart.lines(width, theme, block.count, preview=block.count if expanded else 7)
     return _tool_rows(block, width, theme, expanded, now, glint)
 
 
@@ -1754,6 +1758,7 @@ class Transcript:
         self.cwd = ""  # the session's working directory; paths inside it are shown relative to it
         self.model = ""  # the session's model, named on the header of each reply begun under it
         self.blocks: list[Block] = []
+        self.chart_view: ChartView | None = None
         self.activity = ""  # spinner / wait text from thinking.delta; "" when none
         self.status = ""  # the last status.update text of the running turn; "" when none
         self.moa = ""  # a MoA turn's progress (`MoA: refs 2/3`), added to the working row; "" when none
@@ -2180,7 +2185,7 @@ class Transcript:
 
     def _close_live(self) -> None:
         last = self.blocks[-1] if self.blocks else None
-        if last is None or last.done:
+        if last is None or isinstance(last, ChartSnapshot) or last.done:
             return
         last.done = True
         if isinstance(last, ThinkingBlock):
@@ -2297,6 +2302,7 @@ class Transcript:
     # ── event handlers ──
 
     def _on_message_start(self, payload: dict[str, Any]) -> None:
+        self.freeze_chart()
         self._close_live()
         self._turn_start = len(self.blocks)
         self._steered = False
@@ -2454,6 +2460,10 @@ class Transcript:
             else:
                 row.surface = None
             row.pending_surface = None
+            if row.surface is not None and (chart := surface_chart(row.surface)) is not None:
+                self.freeze_chart()
+                self.chart_view = ChartView(chart)
+                row.chart_call, row.surface = True, None
         now = self._clock()
         waited = self.waited_within(row.started_at, now) if row.started_at is not None else 0.0
         row.duration_s = _duration(payload, row, now, waited)
@@ -2785,6 +2795,12 @@ class Transcript:
             elif folded and block is folded[0]:
                 drawn.append((spaced, [_held_more_row(folded, width, theme, more=bool(whole))]))
         return drawn
+
+    def freeze_chart(self) -> None:
+        """Move the selected range to the transcript once, without splitting a live block."""
+        view, self.chart_view = self.chart_view, None
+        if view is not None:
+            self.add_aside(ChartSnapshot(view.chart, view.count))
 
     def shown_blocks(self) -> list[Block]:
         """Every block the transcript holds, in order: its blocks, then those held under the live block until its

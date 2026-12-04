@@ -39,6 +39,7 @@ SUMMARIES = {
     "aurora": "emerald and teal into violet · a box per section",
     "ember": "amber through orange to crimson · one box in two columns",
     "kanagawa-wave": "indigo, spring teal and violet over sumi-ink · rules, no side edges",
+    "desktop-navy": "Hermes Desktop's white and electric blue over navy · rules, no side edges",
 }
 SWATCH = "■"
 

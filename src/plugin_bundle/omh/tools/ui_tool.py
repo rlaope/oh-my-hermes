@@ -1,6 +1,6 @@
 """omh_ui: a read-only A2UI Basic Catalog v1.0 panel, drawn by the OMH TUI from the call's own arguments.
 
-Display only. Asking the person stays with `clarify`: no Button, form field, action or data binding here,
+The chart range is local to OMH. Asking the person stays with `clarify`: no action or data binding here,
 so the panel carries no authority. `surface_tree` is the one validator: the handler answers the model with
 its reason (so a bad tree is corrected on the next call) and the TUI draws only what it accepts.
 Requires `display.tool_progress` != `"off"` in Hermes, since plugin tools are outside `_TOOL_LIFECYCLE_UI_TOOLS`.
@@ -14,12 +14,16 @@ KINDS = ("Card", "Column", "Divider", "List", "Row", "Text")
 MAX_COMPONENTS = 64
 MAX_DEPTH = 8
 MAX_TEXT = 4000
+MAX_CHART_POINTS = 30
+MAX_CHART_LABEL = 80
+MAX_CHART_VALUE = 10**12
 
 OMH_UI_SCHEMA = {
     "name": "omh_ui",
     "description": (
         "Show a read-only panel in the OMH terminal built from A2UI Basic Catalog v1.0 components: "
-        "Card, Column, Divider, List, Row, Text. Display only; ask with clarify. Other clients show the call only."
+        "Card, Column, Divider, List, Row, Text. OMH extension: a root Chart with title and 1-30 points "
+        "[{label: string, value: nonnegative number}], oldest first. Filter ranges locally. Ask with clarify."
     ),
     "parameters": {
         "type": "object",
@@ -52,6 +56,23 @@ def children(record: dict[str, Any]) -> list[str]:
     return [str(kid) for kid in kids]
 
 
+def _chart_problem(record: dict[str, Any]) -> str:
+    title, points = record.get("title"), record.get("points")
+    if not isinstance(title, str) or not title.strip() or len(title) > MAX_CHART_LABEL:
+        return f"title must have 1-{MAX_CHART_LABEL} characters"
+    if not isinstance(points, list) or not 0 < len(points) <= MAX_CHART_POINTS:
+        return f"points must be a list of 1-{MAX_CHART_POINTS} records"
+    for index, point in enumerate(points):
+        if not isinstance(point, dict) or point.keys() != {"label", "value"}:
+            return f"points/{index}: expected label and value"
+        label, value = point["label"], point["value"]
+        if not isinstance(label, str) or not label.strip() or len(label) > MAX_CHART_LABEL:
+            return f"points/{index}/label: expected 1-{MAX_CHART_LABEL} characters"
+        if type(value) not in (int, float) or not 0 <= value <= MAX_CHART_VALUE:
+            return f"points/{index}/value: expected a finite number from 0 to {MAX_CHART_VALUE}"
+    return ""
+
+
 def surface_tree(components: object) -> dict[str, dict[str, Any]] | str:
     """The records by id when they form one tree from "root" in the supported subset, else why not."""
     if not isinstance(components, list) or not 0 < len(components) <= MAX_COMPONENTS:
@@ -60,8 +81,13 @@ def surface_tree(components: object) -> dict[str, dict[str, Any]] | str:
     for index, record in enumerate(components):
         if not isinstance(record, dict) or not isinstance(record.get("id"), str) or record["id"] in tree:
             return f"/components/{index}: needs a unique string id"
-        if record.get("component") not in KINDS:
-            return f"/components/{index}/component: use one of {', '.join(KINDS)}"
+        if record.get("component") == "Chart":
+            if len(components) != 1 or record["id"] != "root":
+                return "Chart must be the sole root component"
+            if problem := _chart_problem(record):
+                return f"/components/{index}/{problem}"
+        elif record.get("component") not in KINDS:
+            return f"/components/{index}/component: use one of {', '.join(KINDS)} or a standalone Chart"
         text = record.get("text")
         if record["component"] == "Text" and (not isinstance(text, str) or len(text) > MAX_TEXT):
             return f"/components/{index}/text: a string of at most {MAX_TEXT} characters"
