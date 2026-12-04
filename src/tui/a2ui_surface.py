@@ -14,9 +14,28 @@ from .dag_evidence import _inert_links
 from .markdown import clean_text, render_markdown
 from .style import Line, Span
 from .theme import Theme
+from .ui_chart import Chart
 from .width import line_width, truncate_line
 
 ROW_GAP = 2
+
+
+def surface_chart(components: object) -> Chart | None:
+    """A validated `omh_ui` Chart, with titles and labels rendered as literal text."""
+    if not (isinstance(components, list) and len(components) == 1 and isinstance(components[0], dict)
+            and components[0].get("component") == "Chart"):
+        return None
+    tree = surface_tree(components)
+    return None if isinstance(tree, str) else _chart(tree["root"])
+
+
+def _chart(record: dict[str, Any]) -> Chart:
+    def label(text: str, fallback: str) -> str:
+        return _inert_links(clean_text(text)).encode("utf-8", "replace").decode().strip() or fallback
+
+    return Chart(label(record["title"], "Chart"), tuple(
+        (label(point["label"], "—"), point["value"]) for point in record["points"]
+    ))
 
 
 def _pad(line: Line, width: int) -> Line:
@@ -30,6 +49,8 @@ def _rows(tree: dict[str, dict[str, Any]], key: str, width: int, theme: Theme) -
     if kind == "Text":
         text = "\n".join(clean_text(line) for line in record["text"].split("\n"))
         return render_markdown(_inert_links(text), width, theme)
+    if kind == "Chart":
+        return _chart(record).lines(width, theme, 7)
     if kind == "Divider":
         return [(Span("─" * width, theme.rule),)]
     if kind == "Column":

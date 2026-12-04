@@ -117,7 +117,25 @@ conversations through the shared-gateway child when a continuation is offered),
 `session.transcript` (after Enter on a row Hermes lists as not resumable, a read
 that writes nothing). The gateway child sends `session.title` and `session.delete`
 to a shared gateway as the owner's revision-fenced `session.mutate rename` and
-`delete`, reading the revision first with `session.resume`. When no turn runs,
+`delete`, reading the revision first with `session.resume`. On a shared gateway,
+`/queue` also shows the queued and lost inputs from the owner's `pending` array
+in a resume or `session.info`, separately from the terminal's local queue.
+`/queue cancel N` sends Hermes' `prompt.cancel` for the numbered admission the
+person saw; `/queue discard N` sends `prompt.resolve_unknown` for a lost turn,
+including that admission's execution generation. No call is sent for a stale
+selection, across a replay gap before a fresh list, or to the legacy stdio
+gateway. The owner retires the admission and publishes the updated list; a
+completion for a cancelled queue row does not end the running turn. A cancel
+that reaches Hermes just after it started that input interrupts that same
+input, and the TUI then says the change was not confirmed. Discarding
+a lost turn never replays it, but Hermes may run another input already queued
+behind it. OMH keeps new prompts in the composer while a lost turn holds the
+queue and does not auto-continue a session with recoverable pending inputs. The
+session picker and model switch tell the person to use `/queue` if a lost turn
+blocks the operation; recovery does not delete a session, retry the model
+switch, or bypass Hermes' mutation checks. The local queue and Hermes' list are
+numbered separately, each from 1; a number in `/queue cancel N` or
+`/queue discard N` is always Hermes' list. When no turn runs,
 it sends a steer Hermes refused as an ordinary prompt. It also immediately sends
 the decline frame for a request it cannot show (a vault unlock or save-login prompt, a terminal,
 preview or window read, a preview action, a tour, a display sudo install, a
@@ -357,6 +375,20 @@ beyond the call's `✗` row, and the model gets the reason back. Because
 suppresses its `tool.start` and successful `tool.complete` events when
 `display.tool_progress` is `"off"`, so rendering the panel requires tool
 progress to be enabled (not `"off"`).
+
+Chart is an OMH extension, not an A2UI Basic Catalog component.
+The tool accepts a standalone `Chart` with `id: "root"`, a `title`, and 1–30
+`points` of `{label, value}`, oldest first, with finite nonnegative values.
+A successful chart docks automatically above the composer. Click a range or
+use ←/→ with an empty draft to switch between the last 7, last 14, and all
+points (duplicate ranges are skipped). The scale stays fixed across ranges.
+Ctrl+O opens the full chart; Esc returns to the dock. When the dock is short on
+space, it keeps the title and zoom shortcut if a row fits, but range controls
+are available only in zoom. If a new chart arrives while zoomed, the previous
+chart keeps its selected range in a snapshot and the pager closes. Esc in the
+dock, sending a prompt, or a `clarify` request also leaves one static snapshot
+of the selected range (showing up to seven bars). Filtering never contacts
+Hermes. Charts are not restored from saved history.
 
 Two keys in the agent list, and in the tree on the highlighted node's
 child, act on that agent, and only on the person's keypress: `x` interrupts it

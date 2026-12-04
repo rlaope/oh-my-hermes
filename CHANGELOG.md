@@ -4,6 +4,27 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
+  ordered `{label, value}` points) docks after a successful call. Click a range, or press ←/→ on an empty draft, to
+  switch between the last 7, the last 14 and all points on a fixed scale; Ctrl+O zooms, and Esc, a sent prompt or a
+  `clarify` leaves a static snapshot of the selected range in the transcript. Range changes never contact Hermes.
+  During a turn Esc still interrupts on the first press and keeps the snapshot. (#3367 by @DanRioDev)
+
+- **TUI: `/queue` shows the inputs Hermes still holds after a gateway restart, and lets you clear them.** A restarted
+  shared gateway can keep a turn it lost and the inputs queued behind it, and refuses a model switch or a session
+  delete until that turn is settled; the TUI said "Nothing is queued" because its own queue was empty. `/queue` now
+  lists what Hermes holds under **Held by Hermes**, apart from the lines queued in this terminal (each list has its
+  own numbers; a number in a command is always Hermes' list). `/queue cancel N` cancels a queued input and
+  `/queue discard N` settles a lost turn without sending its text again; discarding can start the inputs behind it,
+  so cancel the unwanted ones first. A command acts on the entry that was listed, never on whatever now has that
+  number, and after a missed stretch of events `/queue` has to be run again first. While a lost turn holds the
+  session, a new prompt stays in the draft, a line queued here is not sent, and the session does not continue by
+  itself. A refused `/model` switch or delete says to run `/queue`; nothing is retried for you. The legacy stdio
+  gateway keeps only its local queue and says so. Not addressed: a prompt of your own that Hermes queued with no turn
+  running ahead of it, then cancelled, can leave the TUI showing a turn as pending until the session is reopened.
+  Checked against Hermes `403e210`'s own code and by tests; not run against a live gateway restart here. (#3380 by
+  @TyphooN-) (`src/tui/pending_queue.py`, `src/tui/app.py`, `src/tui/gateway_contract.py`,
+  `src/tui/attach/gateway_attach.py`)
 - **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
   pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
   pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
@@ -499,6 +520,36 @@ All notable changes will be documented here.
   person started stays on any port, and a closed listener leaves within 20 seconds.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
   `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
+
+- **omher: the subagent card says what each subagent is doing, and shows it moving.** A row's title is a short one
+  made from the task ("PR #3357 · 리뷰로 확인된 결함 4건" instead of the task's first sentence cut mid-word), and its
+  current step reads in plain words ("Reading bridge code", "Checking the e2e test") with the raw step, the whole
+  task and the answer one click away. Each row has its own time, its model and when it was last heard from; one
+  nothing moved for three minutes reads "no news", dashed and still, instead of looking busy. A segmented bar under
+  the head fills as subagents return, running rows carry the live ring and a slow light, a returned row's check pops
+  in, and all of it stops under reduced motion. "Open as chat" is an icon on hover, the card hangs from its turn's
+  line, and a sidebar thread row shows its title as a tooltip only when the row cuts it, so it no longer floats over
+  the card beside the sidebar. (`apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src/chat/activity/subagentView.ts`, `apps/omher/src/chat/activity/activity.css`,
+  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/e2e/subagents.spec.ts`)
+
+- **Tool hooks: a long terminal command and a long diff no longer pay a lexer pass and three width passes.**
+  `_names_grant_change` tokenized a whole command with `shlex` and then asked `_names_store` about every
+  token, so a 50 KB heredoc body -- thousands of `echo`, `&&` and argument tokens -- spent about 80% of
+  `pre_tool_call` in the lexer (48,240 `shlex.read_token` calls per 8 calls). `pad_diff_lines` measured
+  every line's cell width three times (band, painted widths, padding), which was 20,072 `_cell_width`
+  calls and 972,272 `ord` calls per 8 diffs. Both now carry a necessary-condition mark first: a command
+  whose text, with the quotes and backslashes the lexer takes off, holds no store name, grant group or
+  glob mark is refused no path at all and never reaches the lexer, and a token without such a mark is
+  never measured; a line is measured once and the width is reused. A mark that is present is judged by
+  the same code as before, so no refusal changed. `pre_tool_call` on a 50 KB heredoc: 12.787 -> 3.261 ms
+  median (p99 13.721 -> 3.750), on 5 KB 2.048 -> 1.008 ms, on 500 KB 105.147 -> 11.704 ms; a 50 KB diff
+  through `transform_tool_result`: 4.893 -> 2.868 ms median, on 500 KB 22.325 -> 2.763 ms. Measured in
+  alternating base/head/head/base rounds of 15 calls each in fresh processes. 3,042 commands and 95 diff
+  texts, including the quoting spellings `pr_deliv''ery` and `capability''-policy`, answer identically on
+  both sides (0 differences across 15 outputs).
+  (`src/plugin_bundle/omh/pr_delivery_gate.py`, `src/plugin_bundle/omh/hooks/diff_presentation.py`,
+  `tests/test_tool_hook_large_input.py`)
 
 - **A route hint no longer recompiles its whole pattern set on every turn.** The opening-name read
   (`_opens_with_a_report_on_a_name`) built a regex per workflow name, `_starts_with_direct_workflow_alias` and
