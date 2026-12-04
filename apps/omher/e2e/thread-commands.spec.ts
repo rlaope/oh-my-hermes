@@ -61,3 +61,39 @@ test("`$` in a thread lists the bot's skills; a token sent there goes out as /sk
   await expect.poll(async () => (await calls("chat.send")).at(-1)).toMatchObject({ bot: "kami", session: thread, text: "/plan fix this now" });
   expect((await calls("skills.list")).map((c) => c.bot)).toEqual(["kami"]);
 });
+
+/** A `$plan` and a pasted file together: Hermes takes no files with a slash command, so the box says so and nothing goes out. */
+async function skillWithFile(page: Page) {
+  const box = page.getByTestId("composer");
+  const rows = await page.getByTestId("bubble-user").count();
+  await box.pressSequentially("fix this $plan");
+  await expect(page.getByTestId("skill-picker")).toBeVisible();
+  await page.keyboard.press("Enter");
+  await box.evaluate((el) => {
+    const d = new DataTransfer();
+    d.items.add(new File(["clip"], "pasted.png", { type: "image/png" }));
+    el.dispatchEvent(new ClipboardEvent("paste", { clipboardData: d, bubbles: true, cancelable: true }));
+  });
+  await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+  await box.press("Enter");
+  await expect(page.getByTestId("attach-error")).toHaveText(/skill cannot run with a file/);
+  // the message and the file stay in the box; no row, no attach, no send
+  await expect(box).toHaveValue("fix this $plan ");
+  await expect(page.getByTestId("attach-chip")).toHaveCount(1);
+  expect(await calls("chat.attach")).toEqual([]);
+  expect(await calls("chat.send")).toEqual([]);
+  await expect(page.getByTestId("bubble-user")).toHaveCount(rows);
+}
+
+test("a $skill with a file in a thread is stopped in the box, nothing is attached or sent", async ({ page }) => {
+  await openThread(page);
+  await skillWithFile(page);
+});
+
+test("a $skill with a file in the bot's main chat is stopped the same way", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByTestId("bot-kami")).toHaveAttribute("aria-current", "true");
+  await expect(page.getByTestId("composer")).toBeEnabled();
+  await page.getByTestId("composer").click();
+  await skillWithFile(page);
+});

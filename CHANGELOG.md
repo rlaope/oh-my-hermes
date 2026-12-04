@@ -7,8 +7,10 @@ All notable changes will be documented here.
 - **omher: `/` and `$` work in a bot's thread.** A thread's message box never turned on the command and skill menus, so
   typing `/` or `$` showed nothing, and a `$skill` sent from a thread went out as typed instead of as `/skill`. The thread
   box now offers the bot's commands and skills, and sends a `$skill` as `/skill` to the thread's own session, as the main
-  chat does (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/parts/Composer.tsx`,
-  `apps/omher/src/state/store.ts`).
+  chat does. A `$skill` sent together with a file is stopped in the box with a short message and keeps the text and the
+  file, in a thread and in the main chat alike, because Hermes takes no files with a slash command and refused the send
+  (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/parts/Composer.tsx`, `apps/omher/src/state/store.ts`,
+  `apps/omher/src/i18n`).
 
 ## 5.0.3 - 2026-12-04
 

@@ -3074,7 +3074,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           const results: AttachResult[] = [];
           for (const f of p.files) results.push(await bridge.request("chat.attach", { ...to, kind: f.attach, name: f.name, data_base64: await f.read() }));
           attachment_ids = results.map((r) => r.attachment_id).filter((aid): aid is string => !!aid);
-          wire = toWire(promptText(p.text, results), skillNames.get(bot) ?? []);
+          wire = toWire(promptText(p.text, results), skillNames.get(to.bot) ?? []);
         }
         // queued: when Hermes is still busy (its own next turn: a steer it took during the final answer, or one held
         // through a compression), this waits behind it in Hermes' FIFO instead of steering or interrupting it

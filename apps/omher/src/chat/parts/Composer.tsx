@@ -73,7 +73,7 @@ export function Composer({
   onClearReply?: () => void;
   /** Placeholder while `offline` (default: "<bot> is offline"). */
   offlineText?: string;
-  /** Offer the bot's skills on `$` (a bot's main chat). */
+  /** Offer the bot's skills on `$` and Hermes' commands on `/` (a bot's main chat or one of its threads). */
   skills?: boolean;
   /** The bot whose skills and commands the `$` and `/` menus list, when `bot.name` is a chat key (a thread's `fold:`
    *  key) and not the bot's own name: skills and commands belong to the bot, not to one of its threads. */
@@ -368,6 +368,9 @@ export function Composer({
       });
       return;
     }
+    // a `$skill` goes out as `/skill`, and Hermes takes no files with a slash command: say so here, before anything
+    // is attached or sent (the main chat, a thread and a held message all start from this box)
+    if (good.length && onSendFiles && tokens.length) return setErr(t("cmp.skillFiles"));
     if (!good.length || !onSendFiles) {
       onSend(text);
       edit("");

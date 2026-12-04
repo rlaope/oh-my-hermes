@@ -8,10 +8,12 @@ import { threadKey } from "../threads/types";
 
 function fixture(opts: { failAttach?: boolean } = {}) {
   const calls: { op: string; params: any }[] = [];
+  let status: ((s: BridgeStatus) => void) | null = null;
+  let emit: (e: BridgeEvent) => void = () => {};
   const bridge: BridgeLike = {
-    connect: async () => {},
-    onAny: (_h: (e: BridgeEvent) => void) => () => {},
-    onStatus: (_h: (s: BridgeStatus) => void) => () => {},
+    connect: async () => status?.("open"),
+    onAny: (h: (e: BridgeEvent) => void) => ((emit = h), () => {}),
+    onStatus: (h: (s: BridgeStatus) => void) => ((status = h), () => {}),
     request: (async (op: string, params: any) => {
       calls.push({ op, params });
       if (op === "hello") return { bridge: "mock", version: "test", hermes: { home: "/scratch" } };
@@ -29,7 +31,7 @@ function fixture(opts: { failAttach?: boolean } = {}) {
     }) as BridgeLike["request"],
   };
   const store = createStore(bridge);
-  return { store, calls: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
+  return { store, emit: (e: BridgeEvent) => emit(e), calls: (op: string) => calls.filter((c) => c.op === op).map((c) => c.params) };
 }
 const settle = (ms = 60) => new Promise((r) => setTimeout(r, ms));
 const png: OutFile = { name: "pasted", size: 24, kind: "image", attach: "image", url: null, read: async () => "iVBORw0KGgo=" };
@@ -87,4 +89,23 @@ it("a $skill typed in a thread goes out as /skill to that thread's session, the 
   expect(f.calls("chat.send").at(-1)).toEqual({ bot: "kami", session: "th1", text: "/plan fix this now" });
   const row = f.store.getState().chats[threadKey("kami", "th1")]?.items.find((i) => i.kind === "user");
   expect(row && row.kind === "user" && [row.text, row.sent, row.skills]).toEqual(["fix this $plan now", "/plan fix this now", ["plan"]]);
+});
+
+it("a $skill held behind a thread's running turn, with a file, goes out as /skill like the row records it", async () => {
+  const f = fixture();
+  await f.store.actions.init();
+  await settle();
+  await f.store.actions.newThread("kami");
+  await f.store.actions.skills("kami");
+  f.emit({ event: "turn.start", bot: "kami", session: "th1" } as BridgeEvent);
+  await settle();
+  await f.store.actions.threadSendWithFiles("kami", "th1", "fix this $plan now", [png]);
+  expect(f.calls("chat.send")).toEqual([]); // held behind the turn
+  f.emit({ event: "turn.end", bot: "kami", session: "th1", outcome: "done" } as BridgeEvent);
+  await settle();
+  const sent = f.calls("chat.send").at(-1);
+  const row = f.store.getState().chats[threadKey("kami", "th1")]?.items.find((i) => i.kind === "user");
+  expect(sent).toMatchObject({ bot: "kami", session: "th1", attachment_ids: ["aid-1"] });
+  expect(row && row.kind === "user" && row.sent).toBe(sent.text);
+  expect(sent.text.startsWith("/plan fix this now")).toBe(true);
 });

@@ -2599,6 +2599,7 @@ export const en = {
   "thread.cmdList": "New thread command",
   "thread.cmdHint": "New thread with {name}",
   "thread.cmdFiles": "Files cannot start a thread. Send ./thread first, then add them in the thread.",
+  "cmp.skillFiles": "A skill cannot run with a file. Send the skill without the file, or remove the $skill.",
   "thread.newWith": "New thread with {name}",
   // tasks (sidebar Tasks row and page)
   "tasks.title": "Tasks",
