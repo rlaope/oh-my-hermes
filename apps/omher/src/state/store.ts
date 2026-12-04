@@ -1043,17 +1043,8 @@ function newTurn(chat: Chat, bot: string, now: number, status = ""): [Chat, Turn
 function patchTurn(chat: Chat, fn: (t: Turn) => Turn): Chat {
   if (!chat.turn) return chat;
   const turn = fn(chat.turn);
-  // The running turn's activity row is the only row a turn's own change touches. While the answer is still being
-  // written there is no such row, so nothing in `items` changes and the array stays the very one it was: what reads
-  // it by identity (the timeline's scroll and observer effects, its rows' memo) does not redo its work on every
-  // streamed token.
-  let changed = false;
-  const items = chat.items.map((i) => {
-    if (i.kind !== "activity" || i.id !== turn.id) return i;
-    changed = true;
-    return { ...i, turn };
-  });
-  return { ...withItems(chat, changed ? items : chat.items), turn };
+  const items = chat.items.map((i) => (i.kind === "activity" && i.id === turn.id ? { ...i, turn } : i));
+  return { ...withItems(chat, items), turn };
 }
 
 /** Applies `fn` to the turn of activity item `id`, wherever it is (the running turn, the last one, or older). */

@@ -504,19 +504,16 @@ All notable changes will be documented here.
   the host's own `process_manage` result and the token, never by the words of a reply.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/BotMessages.tsx`,
   `src/plugin_bundle/omh/remote_wait_nudge.py`)
-- **omher: a long chat no longer redraws its whole timeline on every streamed token.** With 2,000 messages open, one
-  token of a new answer cost about 83 ms in WebKit (the worst 1.3 s) and 120 of 120 frames ran over 50 ms. Every
-  token made `patchTurn` a new `items` array even though no row changed, so the timeline's scroll effect and its
-  `ResizeObserver` effect ran again (a `querySelectorAll` over every row and thousands of `observe` calls), three
-  `[...items].reverse()` searches copied the whole conversation, and an inline `onQuote` made every answer bubble
-  (and the Markdown under it) render again. A token now keeps `items` as it was while no row of the running turn
-  changed, `onQuote` is stable, and the three backwards searches read the array in place. WebKit, 120 tokens, two
-  rounds: 26/26 → 19/19 ms at 500 messages, 43/44 → 33/32 ms at 1,000, 83/83 → 60/58 ms at 2,000 (worst
-  1,307/1,364 → 143/130 ms, frames over 50 ms 120/122 → 50/50); Chromium at 2,000: 102.7 → 100.1 ms, p95
-  235.2 → 192.8 ms, frames over 100 ms 40 → 23. What a chat shows is unchanged: the same rows are taken and the
-  same bubbles render with the same props.
-  (`apps/omher/src/state/store.ts`, `apps/omher/src/chat/parts/Timeline.tsx`,
-  `apps/omher/src/chat/parts/TimelineJump.tsx`, `apps/omher/src/chat/parts/answers.ts`)
+- **omher: a long chat no longer redraws every answer bubble on every streamed token.** With 2,000 messages open, one
+  token of a new answer cost about 83 ms in WebKit (the worst 1.3 s) and 121 of 120-odd frames ran over 50 ms. The
+  timeline passed an inline `onQuote` to every bubble, which broke the answer bubbles' `memo`, so each token rendered
+  every answer bubble and the Markdown under it again; three `[...items].reverse()` searches also copied the whole
+  conversation on every render. `onQuote` is now stable and the three backwards searches read the array in place.
+  WebKit, 2,000 messages, 120 tokens, base/head/head/base: token latency 83/83 → 58/60 ms, worst 1,273/1,271 →
+  130/142 ms, frames over 50 ms 122/121 → 48/45, React fibers rendered per commit 12,366 → 10,867. What a chat shows
+  is unchanged: the same rows are taken and the same bubbles render with the same props.
+  (`apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/chat/parts/TimelineJump.tsx`,
+  `apps/omher/src/chat/parts/answers.ts`)
 
 - **omher: Plans says where each plan came from, quiet helpers are not failures, port chips drop agent ports.** The
   Plans list opens on "This chat" and "All" shows every plan with an origin chip (main chat, thread title,
