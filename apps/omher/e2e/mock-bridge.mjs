@@ -3705,7 +3705,28 @@ function scriptFailMany(bot) {
   schedule(bot, steps);
 }
 
+// `/delegate many`: a fan-out of eight subagents with no dag. Five return quickly, one fails while the rest still run
+// (the head says so at once), one keeps running and one waits queued: the card opens the failed, queued and running
+// ones and folds the five done into "+5 done".
+function scriptDelegateMany(bot) {
+  const deleg = `deleg_${Math.random().toString(16).slice(2, 10)}`;
+  const models = ["claude-opus-5-5", "gpt-6.1-sol", "gemini-3-pro", "claude-sonnet-5"];
+  const kids = Array.from({ length: 8 }, (_, i) => ({ id: `sm-${i}-${(0x1000 + i).toString(16)}`, goal: `Check part ${i + 1} of the release notes`, model: models[i % models.length] }));
+  const sub = (k, i, state, extra = {}) => ev(bot, "subagent", { id: k.id, index: i, count: kids.length, goal: k.goal, model: k.model, state, ...(state === "queued" ? {} : { delegation: deleg }), ...extra });
+  schedule(bot, [
+    [80, () => ev(bot, "tool.start", { tool_id: "dm1", name: "delegate_task", detail: `${kids[0].goal} (+7 more)` })],
+    [120, () => kids.forEach((k, i) => sub(k, i, "queued"))],
+    [160, () => kids.slice(0, 7).forEach((k, i) => sub(k, i, "running", { tool: "terminal", step: `check part${i + 1}` }))],
+    [220, () => ev(bot, "tool.end", { tool_id: "dm1", name: "delegate_task", ok: true, ms: 140 })],
+    [300, () => kids.slice(0, 5).forEach((k, i) => sub(k, i, "done", { summary: `Part ${i + 1} reads fine.`, seconds: 0.2 }))],
+    [340, () => sub(kids[5], 5, "failed", { summary: "Part 6 links a page that is gone.", seconds: 0.2 })],
+    [500, () => say(bot, "Eight subagents are on it.")],
+    [600, () => endTurn(bot, "done")],
+  ]);
+}
+
 function scriptDelegate(bot) {
+  if (/\bmany\b/.test(turns[bot]?.text ?? "")) return scriptDelegateMany(bot);
   const dag = [
     { run: "codex-coexist-live", node: "t3-doctor" },
     { run: "codex-coexist-live", node: "t5-verify" },

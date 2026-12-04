@@ -86,6 +86,36 @@ test("a failed subagent reads failed in red, and the card says how many failed",
   expect(red).toBe(danger);
 });
 
+test("eight subagents: failed, queued and running stay open, the five done fold into '+5 done'; the head counts the failure while it runs", async ({ page }) => {
+  await send(page, "/delegate many parts");
+  const card = page.getByTestId("fanout-card");
+  await expect(card).toHaveAttribute("data-state", "running");
+  // a failure says so in the head before the fan-out is over
+  await expect(card.getByTestId("fanout-summary")).toHaveText(/^Running · 6 of 8 done · \d+s · 1 failed$/);
+  const rows = card.getByTestId("subagent-row");
+  await expect(rows).toHaveCount(3);
+  await expect(rows.nth(0)).toHaveAttribute("data-state", "failed");
+  expect(await rows.evaluateAll((r) => r.map((e) => e.getAttribute("data-state")))).toEqual(["failed", "running", "queued"]);
+  const more = card.getByTestId("fanout-more");
+  await expect(more).toHaveText("+5 done");
+  await expect(more).toHaveAttribute("aria-expanded", "false");
+  await more.click();
+  await expect(rows).toHaveCount(8);
+  await expect(more).toHaveText("Fold done");
+  await more.click();
+  await expect(rows).toHaveCount(3);
+  // the model behind each mark is named in its hover text
+  await expect(rows.nth(0).getByTestId("subagent-mark")).toHaveAttribute("title", /Hermes · /);
+  await expect(rows.nth(0).getByTestId("subagent-goal")).toHaveAttribute("title", /Check part 6 of the release notes · .+/);
+});
+
+test("two subagents are never folded", async ({ page }) => {
+  await send(page, "/delegate two lookups");
+  const card = page.getByTestId("fanout-card");
+  await expect(card.getByTestId("subagent-row")).toHaveCount(2);
+  await expect(card.getByTestId("fanout-more")).toHaveCount(0);
+});
+
 test("the card's link names the plan as Plans does and opens that run there", async ({ page }) => {
   await send(page, "/delegate two lookups");
   const open = page.getByTestId("fanout-card").getByTestId("fanout-open");
