@@ -546,6 +546,173 @@ def _read_jsonl(path: Path) -> list[dict[str, Any]]:
     return records
 
 
+def _run_id_needles(run_ids: set[str]) -> list[str] | None:
+    """The verbatim substrings a journal row carries for each wanted `run_id`.
+
+    ``None`` means "no safe substring exists", and the caller reads the whole
+    file instead. A run id whose JSON encoding contains a backslash or a quote
+    is not found verbatim in the encoded row, so filtering on it would drop
+    rows `_read_jsonl` keeps. Every id OMH writes is a plain token, so the
+    common case keeps the filter.
+    """
+    needles: list[str] = []
+    for run_id in run_ids:
+        if not run_id:
+            continue
+        encoded = json.dumps(run_id)
+        inner = encoded[1:-1] if encoded.startswith('"') and encoded.endswith('"') else ""
+        if not inner or "\\" in inner or '"' in inner:
+            return None
+        needles.append(inner)
+    return needles or None
+
+
+_JSONL_SCAN_CHUNK_BYTES = 1 << 20
+
+
+def _matching_jsonl_rows(chunk: bytes, needles: list[bytes]) -> list[dict[str, Any]]:
+    """The parsed rows of one `\\n`-terminated chunk that contain any needle."""
+    positions: set[int] = set()
+    for needle in needles:
+        start = 0
+        while True:
+            found = chunk.find(needle, start)
+            if found == -1:
+                break
+            positions.add(found)
+            start = found + 1
+    if not positions:
+        return []
+    rows: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for position in sorted(positions):
+        line_start = chunk.rfind(b"\n", 0, position) + 1
+        if line_start in seen:
+            continue
+        seen.add(line_start)
+        line_end = chunk.find(b"\n", line_start)
+        line = chunk[line_start : line_end if line_end != -1 else len(chunk)]
+        if not line.strip():
+            continue
+        try:
+            data = json.loads(line)
+        except (ValueError, RecursionError):
+            continue
+        if isinstance(data, dict):
+            rows.append(data)
+    return rows
+
+
+def _read_jsonl_for_runs(path: Path, run_ids: set[str]) -> list[dict[str, Any]]:
+    """`_read_jsonl`, keeping only the rows whose `run_id` is one of `run_ids`.
+
+    A caller that projects a bounded set of runs never reads the other rows'
+    contents, and a journal that grows for every run made that parse the whole
+    file's cost on every call. The filter is a byte substring test against the
+    encoded row, so the rows it drops are the rows whose parsed `run_id` could
+    not have matched; the rows it keeps go through the same `json.loads` and
+    the same `dict` test `_read_jsonl` applies, in the same file order.
+
+    One difference from `_read_jsonl` is deliberate: a row that is not valid
+    UTF-8 is skipped rather than raising out of the whole read. `_read_json`
+    already treats an undecodable file as a read failure that returns `{}`,
+    and a single corrupt line taking down the status projection of every run
+    is not a behaviour worth preserving.
+    """
+    if not run_ids:
+        return []
+    needles = _run_id_needles(run_ids)
+    if needles is None:
+        return _read_jsonl(path)
+    encoded = [needle.encode("utf-8") for needle in needles]
+    try:
+        handle = path.open("rb")
+    except OSError:
+        return []
+    records: list[dict[str, Any]] = []
+    pending = b""
+    with handle:
+        while True:
+            block = handle.read(_JSONL_SCAN_CHUNK_BYTES)
+            if not block:
+                break
+            if pending:
+                block = pending + block
+                pending = b""
+            cut = block.rfind(b"\n")
+            if cut == -1:
+                pending = block
+                continue
+            pending = block[cut + 1 :]
+            records.extend(_matching_jsonl_rows(block[: cut + 1], encoded))
+        if pending:
+            records.extend(_matching_jsonl_rows(pending + b"\n", encoded))
+    return records
+
+
+def _iter_jsonl_lines_reversed(path: Path, chunk_size: int = 65_536):
+    """Yield a JSONL file's lines newest first, reading back only as far as asked.
+
+    The writers (`append_jsonl_locked`, `append_progress_event`) encode each row
+    with `json.dumps(...)` and end it with a single `"\\n"`, so a row holds no
+    other line break and splitting on `b"\\n"` yields exactly the lines
+    `str.splitlines()` yields for these files.
+    """
+    try:
+        handle = path.open("rb")
+    except OSError:
+        return
+    with handle:
+        handle.seek(0, os.SEEK_END)
+        position = handle.tell()
+        pending = b""
+        while position > 0:
+            size = min(chunk_size, position)
+            position -= size
+            handle.seek(position)
+            block = handle.read(size)
+            if pending:
+                block = block + pending
+                pending = b""
+            parts = block.split(b"\n")
+            pending = parts[0]
+            for line in reversed(parts[1:]):
+                yield line
+        if pending:
+            yield pending
+
+
+def _last_valid_jsonl_row(
+    path: Path,
+    validator: Callable[..., bool],
+    *validator_args: Any,
+    canonical: Callable[[Any], Any] | None = None,
+) -> dict[str, Any]:
+    """The last row of a JSONL file that `validator` accepts, found from the end.
+
+    `_read_jsonl` followed by `matching[-1]` answers the same row: both take
+    the last row in file order that parses as a `dict`, passes through
+    `canonical` when one is given, and satisfies the validator. This reads only
+    back to that row instead of parsing the whole file. `canonical` is a
+    per-row rewrite (`canonical_progress_record` depends on nothing but the row
+    it is given), so applying it here matches applying it to every row.
+    """
+    for raw in _iter_jsonl_lines_reversed(path):
+        if not raw.strip():
+            continue
+        try:
+            data = json.loads(raw)
+        except (ValueError, RecursionError):
+            continue
+        if not isinstance(data, dict):
+            continue
+        if canonical is not None:
+            data = canonical(data)
+        if isinstance(data, dict) and validator(data, *validator_args):
+            return data
+    return {}
+
+
 def _read_hud_jsonl(path: Path, *, root: Path | None = None) -> list[dict[str, Any]]:
     text = _read_hud_text(path, root=root)
     if text is None:
@@ -3396,14 +3563,23 @@ def read_omh_status(omh_home: str | Path | None = None, limit: int = 5) -> dict[
     runs_dir = runtime_dir / "runs"
     state = _read_json(runtime_dir / "state.json")
     journal_dir = runtime_dir / "journal"
-    journal_events_by_run = _group_rows_by_run_id(_read_jsonl(journal_dir / EVENTS_FILE))
-    receipts_by_run = _group_rows_by_run_id(
-        _read_jsonl(journal_dir / EXTERNAL_EFFECT_RECEIPT_STORE_NAME)
-    )
-    runs: list[dict[str, Any]] = []
+    # The runs are chosen first so the journal is read for their ids alone: a
+    # caller projecting at most `limit` runs never needs another run's rows,
+    # and a journal that grows with every run made this parse all of them on
+    # every call (`_read_jsonl_for_runs`).
+    selected: list[tuple[Path, dict[str, Any], str]] = []
     for run_json in sorted(_child_files(runs_dir, RUN_FILE), reverse=True)[:safe_limit]:
         run = _read_json(run_json)
-        run_id = str(run.get("run_id", run_json.parent.name))
+        selected.append((run_json, run, str(run.get("run_id", run_json.parent.name))))
+    wanted = {run_id for _path, _run, run_id in selected if run_id}
+    journal_events_by_run = _group_rows_by_run_id(
+        _read_jsonl_for_runs(journal_dir / EVENTS_FILE, wanted)
+    )
+    receipts_by_run = _group_rows_by_run_id(
+        _read_jsonl_for_runs(journal_dir / EXTERNAL_EFFECT_RECEIPT_STORE_NAME, wanted)
+    )
+    runs: list[dict[str, Any]] = []
+    for run_json, run, run_id in selected:
         runs.append(
             _summarize_run(
                 run_json.parent,
@@ -3610,16 +3786,38 @@ def _progress_bindings(
                 # A copy: the projection replaces the item's `binding` with its own projected copy.
                 items.append(dict(held_item[1]))
                 continue
-        events = jsonl_reader(progress_dir / EVENTS_FILE)
-        reports = jsonl_reader(progress_dir / EXECUTOR_PROGRESS_REPORTS_FILE)
         binding_id = str(binding.get("binding_id", ""))
         instance_id = str(binding.get("instance_id", ""))
-        matching_events = [event for event in events if _valid_progress_event(event, binding_id, instance_id)]
-        matching_reports = [report for report in reports if _valid_progress_report(report, binding_id, instance_id)]
+        if hud_safe:
+            events = jsonl_reader(progress_dir / EVENTS_FILE)
+            reports = jsonl_reader(progress_dir / EXECUTOR_PROGRESS_REPORTS_FILE)
+            matching_events = [event for event in events if _valid_progress_event(event, binding_id, instance_id)]
+            matching_reports = [report for report in reports if _valid_progress_report(report, binding_id, instance_id)]
+            latest_event = matching_events[-1] if matching_events else {}
+            latest_report = matching_reports[-1] if matching_reports else {}
+        else:
+            # The projection keeps one row per log, so it reads back to that row
+            # instead of parsing both files whole (`_last_valid_jsonl_row`). The
+            # HUD reader stays on `_read_hud_text`, whose byte cap already bounds
+            # its parse.
+            latest_event = _last_valid_jsonl_row(
+                progress_dir / EVENTS_FILE,
+                _valid_progress_event,
+                binding_id,
+                instance_id,
+                canonical=canonical_progress_record,
+            )
+            latest_report = _last_valid_jsonl_row(
+                progress_dir / EXECUTOR_PROGRESS_REPORTS_FILE,
+                _valid_progress_report,
+                binding_id,
+                instance_id,
+                canonical=canonical_progress_record,
+            )
         item = {
             "binding": binding,
-            "latest_event": matching_events[-1] if matching_events else {},
-            "latest_report": matching_reports[-1] if matching_reports else {},
+            "latest_event": latest_event,
+            "latest_report": latest_report,
         }
         if key is not None:
             seen_items[progress_dir] = (key, item)

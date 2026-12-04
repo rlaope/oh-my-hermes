@@ -589,6 +589,22 @@ All notable changes will be documented here.
   against 187.2/195.4 ms) are dominated by per-character matching, which this change does not touch.
   (`src/plugin_bundle/omh/awareness.py`, `src/plugin_bundle/omh/domain_signals.py`)
 
+- **omh: a turn's read of the runtime journal and the executor-progress logs no longer parses state it never uses.**
+  `read_omh_status` projects at most `limit` runs and still parsed every row of `runtime/journal/events.jsonl` and
+  `external_effect_receipts.jsonl`, and the progress projection kept one row per log and parsed both logs whole to take
+  the newest matching row, so the cost of a turn's read grew with every run and every turn the state kept. The journal
+  is now scanned in 1 MB chunks and only the rows whose encoded `run_id` is one of the selected runs are parsed
+  (`_read_jsonl_for_runs`; a run id that is not a plain token falls back to the whole read), and the progress projection
+  takes the last valid row from the tail of the file (`_last_valid_jsonl_row`), leaving the HUD path's existing
+  `MAX_HUD_METADATA_BYTES` bound alone. On a synthesized `OMH_HOME` measured in fresh processes, alternating base and
+  head twice: `read_omh_status` median at a 10 MB journal 54.1 → 26.6 ms and 58.3 → 18.1 ms, at 100 MB 798 → 276 ms
+  and 859 → 181 ms; the worst `read_omh_activity` at 5 MB of progress events per binding 1073.7 → 4.7 ms and
+  1146.3 → 4.5 ms. A 0 MB journal is unchanged (0.96 → 1.01 ms). Bytes read are unchanged; the cost removed is the
+  parse. The projection is identical: eight synthesized state variants (journal sizes, progress sizes, run counts, an
+  empty home) dumped `read_omh_status` at limits 1/3/5/20 and `read_omh_activity` at limit 3 and compared base against
+  head with zero differences. (`src/plugin_bundle/omh/runtime_reader.py`,
+  `tests/test_runtime_reader_bounded_state_read.py`, `tests/test_runtime_reader_history_scaling.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
