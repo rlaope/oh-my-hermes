@@ -4,6 +4,36 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
+  pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
+  pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
+  thing on screen while the graph sat two screens down. Under the redesigned shell's gate they now draw text on the
+  panel's own surface: sentence-case labels in the app's face, figures in the same face with tabular digits (a link's address and
+  the graph's arrows stay mono), no filled card, pill or emoji tile, and three inks (the app's text, its brand for what runs now, its error ink for
+  what failed; done, waiting and parked are shades of the text). The sections come in the order DAG, agents, plan,
+  caught, usage. Usage starts folded to one line with its tokens and cost in the header, the DAG's figures and stats
+  start off (the View menu turns them on; each shell keeps its own View choices, so one shell's defaults are never
+  read as the other's choice), node cards drop their token bars, and the run's
+  line says its counts in words (`name: 1 running, 2 failed`). An agent row drops its id (the hover card keeps it).
+  In either shell: a model's name is led by the mark of the company behind it (Claude, OpenAI, Gemini, DeepSeek,
+  Grok, Kimi, GLM, Qwen, Mistral, Llama, and Ollama or OpenRouter by provider) on agent rows, node cards, the stats
+  rows and the page's model fact, drawn in the text's colour. The mark is read from the model on record, never from an assignee's or a lane's
+  name, it is decoration beside a full model name and is named for assistive tech only where the name is cut
+  short, and nothing is drawn for a model with no known mark;
+  on the DAG page a node's detail draws no row for a fact nobody recorded; and a chat row's chip leads with the
+  failed count in the error ink when the run has failed nodes, and names it for assistive tech. The marks are Lobe
+  Icons' static SVG paths (MIT), the ones omher already draws. Apart from those three, the classic shell's pane
+  keeps the OMH TUI's order and look: every rule of the redesign sits behind the shell's gate, member by member. Looked at in the real app (Hermes `403e210`, a sandbox home with
+  a made-up store), redesigned shell, dark and light: the pane, the page with a node open, the chat list. The pane
+  for that store is about 1.8 window heights where it was about 2.5. An independent review found seven gated rules whose second selector had no gate and so restyled the classic
+  shell; they are gated now and a test splits every selector list. Not checked: the classic shell in the app after
+  that fix, a model mark other than Claude's in the app (the store has Claude models only; the rules and the paths
+  are tested), Korean and Chinese wording in the redesigned
+  shell (the shell's own section names are English only), a keyboard-only pass, and the pane's order under a real
+  shell switch without a reload. Not done, from the two critiques this followed: a named list of the failed and
+  parked nodes with their reasons at the top of the pane, a retry or copy-error action (OMH has no such call from
+  Desktop), a mark of its own for a parked node on the pane's card, and chat titles in the page's list.
+  (`src/plugin_bundle/omh/desktop/plugin.js`)
 - **Hermes Desktop: the pane and the DAG page read a dag-ulw run again the moment `omh_dag` writes it.** Both showed
   a change at their next poll, up to 2 seconds late while a run moved and up to 5 at rest. After a call that changed a
   run's record, `omh_dag` now makes one in-process call into Hermes' plugin event API
