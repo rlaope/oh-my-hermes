@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **omher: `/` and `$` work in a bot's thread.** A thread's message box never turned on the command and skill menus, so
+  typing `/` or `$` showed nothing, and a `$skill` sent from a thread went out as typed instead of as `/skill`. The thread
+  box now offers the bot's commands and skills, and sends a `$skill` as `/skill` to the thread's own session, as the main
+  chat does (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/parts/Composer.tsx`,
+  `apps/omher/src/state/store.ts`).
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30

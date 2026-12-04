@@ -91,6 +91,9 @@ export function ThreadChat({ bot, thread }: { bot: Bot; thread: string }) {
           voice={bot}
           running={!!chat?.turn}
           asking={selectAsks(s).some((a) => a.bot === key)}
+          // `$skill` and `/command` menus, as in the bot's main chat: they are the bot's, listed under its own name
+          skills
+          skillsOf={bot.name}
           history={promptsOf(chat?.items)}
           offline={bot.status === "offline" || away}
           offlineText={away ? t("chat.connecting") : undefined}

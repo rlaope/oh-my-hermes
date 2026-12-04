@@ -49,6 +49,7 @@ export function Composer({
   onClearReply,
   offlineText,
   skills: skillsOn = false,
+  skillsOf,
   plugins: pluginsOn = false,
   commands,
   tools,
@@ -74,6 +75,9 @@ export function Composer({
   offlineText?: string;
   /** Offer the bot's skills on `$` (a bot's main chat). */
   skills?: boolean;
+  /** The bot whose skills and commands the `$` and `/` menus list, when `bot.name` is a chat key (a thread's `fold:`
+   *  key) and not the bot's own name: skills and commands belong to the bot, not to one of its threads. */
+  skillsOf?: string;
   /** List the bot's plugins in the + menu (a bot's main chat). */
   plugins?: boolean;
   /** An agent's own commands and skills, listed when the box starts with `/` (or `$`); none = no menu. */
@@ -139,16 +143,17 @@ export function Composer({
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const placeCaret = useRef<number | null>(null);
+  const skillBot = skillsOf ?? bot.name;
   const wantSkills = skillsOn && (/(^|\s)\$/.test(text) || /^\/[\w-]*$/.test(text));
   const loadSkills = store.skills;
   useEffect(() => {
     if (!wantSkills || skills) return;
     let live = true;
-    void loadSkills(bot.name).then((list) => live && setSkills(list));
+    void loadSkills(skillBot).then((list) => live && setSkills(list));
     return () => {
       live = false;
     };
-  }, [wantSkills, skills, loadSkills, bot.name]);
+  }, [wantSkills, skills, loadSkills, skillBot]);
   const names = useMemo(() => (skills ?? []).map((s) => s.name), [skills]);
   const threadCmd = onNewThread ? threadCommand(text) : null;
   const tokens = useMemo(() => {
@@ -182,11 +187,11 @@ export function Composer({
   useEffect(() => {
     if (!wantSlashes || slash) return;
     let live = true;
-    void loadSlashes(bot.name).then((rows) => live && setSlash(parseCommands(rows)));
+    void loadSlashes(skillBot).then((rows) => live && setSlash(parseCommands(rows)));
     return () => {
       live = false;
     };
-  }, [wantSlashes, slash, loadSlashes, bot.name]);
+  }, [wantSlashes, slash, loadSlashes, skillBot]);
   const menu = commands ?? (slash?.length ? slash : undefined);
 
   // an agent's own commands: `/` or `$` at the start of the box opens them; typing narrows the list

@@ -4244,16 +4244,19 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       const key = threadRoute(bot, thread);
       const id = `local-${++localSeq}`;
       const t = text.trim();
+      // a `$skill` token goes out as `/skill`, as in the main chat; the bubble keeps the text as typed
+      const wire = toWire(t, skillNames.get(bot) ?? []);
+      const skills = tokenNames(t, bot);
       // /usage and /status during the thread's turn: at once, nothing queued (runNow)
       if (runNow(key, bot, t, thread)) return;
       // typed while the thread's turn runs: the same steer queue as the main chat (held, sent in order)
-      if (holdIfBusy(key, id, { text: t, wire: t }, { type: "local.user", bot: key, id, text: t, now: now() })) return;
-      dispatch({ type: "local.user", bot: key, id, text: t, now: now() });
+      if (holdIfBusy(key, id, { text: t, wire }, { type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills })) return;
+      dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: wire, skills });
       const row = (state.threads[bot] ?? []).find((r) => r.thread === thread);
       // the row reads the first words at once; Hermes' own title replaces them when it lands
       if (row && !row.title) dispatch({ type: "thread.upsert", bot, row: { ...row, title: firstWords(text), last: now() / 1000 } });
       try {
-        const r = await bridge.request("chat.send", { bot, session: thread, text: text.trim() });
+        const r = await bridge.request("chat.send", { bot, session: thread, text: wire });
         dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
       } catch (e) {
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });

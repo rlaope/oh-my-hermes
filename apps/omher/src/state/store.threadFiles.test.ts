@@ -20,6 +20,7 @@ function fixture(opts: { failAttach?: boolean } = {}) {
       if (op === "chat.open") return { session_id: "s-kami", messages: [], running: false, lost: [], model: "m", provider: "p", reasoning: "high" };
       if (op === "thread.create")
         return { thread: "th1", title: "", cwd: "/w", started_at: 1, running: false, needs: false, message_count: 0, model: "m", provider: "p", reasoning: "" };
+      if (op === "skills.list") return { skills: [{ name: "plan", description: "" }] };
       if (op === "chat.attach") {
         if (opts.failAttach) throw { code: "attach_failed", message: "unsupported image" };
         return { kind: params.kind, name: params.name, text: "[User attached image: upload_1.png]", ref_text: "", attachment_id: "aid-1" };
@@ -74,4 +75,16 @@ it("no files is a plain thread send", async () => {
   await f.store.actions.threadSendWithFiles("kami", "th1", "hi", []);
   expect(f.calls("chat.attach")).toEqual([]);
   expect(f.calls("chat.send").at(-1)).toEqual({ bot: "kami", session: "th1", text: "hi" });
+});
+
+it("a $skill typed in a thread goes out as /skill to that thread's session, the bubble as typed", async () => {
+  const f = fixture();
+  await f.store.actions.init();
+  await settle();
+  await f.store.actions.newThread("kami");
+  await f.store.actions.skills("kami"); // the composer reads the bot's skills when a `$` is typed
+  await f.store.actions.threadSend("kami", "th1", "fix this $plan now");
+  expect(f.calls("chat.send").at(-1)).toEqual({ bot: "kami", session: "th1", text: "/plan fix this now" });
+  const row = f.store.getState().chats[threadKey("kami", "th1")]?.items.find((i) => i.kind === "user");
+  expect(row && row.kind === "user" && [row.text, row.sent, row.skills]).toEqual(["fix this $plan now", "/plan fix this now", ["plan"]]);
 });
