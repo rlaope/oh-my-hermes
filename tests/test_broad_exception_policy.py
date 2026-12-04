@@ -861,6 +861,15 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
         "without leaking search content.",
     ),
     ClassifiedSite(
+        "src/plugin_bundle/omh/desktop_events.py",
+        "send_dag_changed",
+        INTENTIONAL,
+        "Hermes' `broadcast_plugin_event` is called after `omh_dag` has written the run's record and built its "
+        "answer; the event only tells a Desktop pane to read the run again. A raise from it is logged by class "
+        "name at debug and the answer is returned unchanged: letting it escape would turn a recorded settle into "
+        "a failed tool call the model may repeat. ImportError (a Hermes without the API) is caught apart, by name.",
+    ),
+    ClassifiedSite(
         "src/plugin_bundle/omh/tools/dag_tool.py",
         "_single_query_session",
         INTENTIONAL,
@@ -1200,8 +1209,10 @@ CLASSIFIED_SITES: tuple[ClassifiedSite, ...] = (
 # failure is counted by type and the refusal is still returned, never a raise that would let the call run).
 # 120 -> 122 / 109 -> 111: the Desktop DAG page's `plugin_api.runs_payload` and `plugin_api.run_payload` (a
 # reader failure is a record with `error` under the route's schema, as `hud_payload` answers one).
-EXPECTED_HANDLER_COUNT = 122
-EXPECTED_ANCHOR_COUNT = 111
+# 122 -> 123 / 111 -> 112: `desktop_events.send_dag_changed`, the `dag.changed` event to the Desktop pane after
+# `omh_dag` wrote a run (a failure is logged by class name at debug; the written run's answer is unchanged).
+EXPECTED_HANDLER_COUNT = 123
+EXPECTED_ANCHOR_COUNT = 112
 
 
 class DerivedSite(NamedTuple):

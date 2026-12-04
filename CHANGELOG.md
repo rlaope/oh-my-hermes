@@ -4,6 +4,30 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **Hermes Desktop: the pane and the DAG page read a dag-ulw run again the moment `omh_dag` writes it.** Both showed
+  a change at their next poll, up to 2 seconds late while a run moved and up to 5 at rest. After a call that changed a
+  run's record, `omh_dag` now makes one in-process call into Hermes' plugin event API
+  (`hermes_cli.plugin_events.broadcast_plugin_event`), which Hermes delivers as `plugin.omh.dag.changed` to the
+  Desktop windows connected to that process. The payload is three identifiers (session key, run id, session id) and
+  the Desktop half does not read it: on the event it reads `/hud`, `/runs` and the picked run's `/run` again, as it
+  would at a tick. Once one event has arrived in a window, the page's two reads fall back from every 2 or 5 seconds
+  to every 15; the pane's `/hud` keeps its interval, since usage and agent rows change without an `omh_dag` call. An
+  event that lands while the list is being read is followed by one more read, and a hidden window reads nothing (its
+  queries are marked old and read when it is shown). OMH opens no connection and starts no thread or timer for this.
+  The call is made only in a process that already runs Hermes' gateway server: in `hermes chat`, cron or a
+  messaging gateway Hermes' API would import that server to deliver, with the side effects of that import, for an
+  event no window there could receive. A Hermes without the event API, a chat driven from such a process, a pause
+  or resume from the OMH TUI and a child that ends before the head settles it send nothing, and the timers cover
+  them. Hermes writes the event to each window in turn and can wait up to its own write timeout (10 seconds) for
+  each when its event loop is stalled, so an `omh_dag` answer can be late by that much there; OMH adds no thread to
+  avoid it. Checked under node (the listener, the stale read, the
+  hidden window's list and queries, an SDK without the shared query client) and in the real app (Hermes `403e210`, a sandbox home):
+  with the event sent from inside the backend process by a harness-only route, an edit to a run file showed on the
+  page in about 45 ms and in the pane in about 90 ms, and without the event the page had not shown it after 5
+  seconds. Not checked: `omh_dag` itself sending the event in a live agent turn in Desktop (the sandbox runs no real
+  model turn; the tool's side is covered by `tests/test_desktop_dag_events.py`), and the turn-isolation child's relay.
+  (`src/plugin_bundle/omh/desktop_events.py`, `src/plugin_bundle/omh/tools/dag_tool.py`,
+  `src/plugin_bundle/omh/desktop/plugin.js`)
 - **Hermes Desktop: a DAG page lists the dag-ulw runs of every chat, and a chat's row shows its live run.** The pane
   draws the focused chat's one graph in a side column, so a run of another chat, or a node's attempts and handoff,
   had no place to be read. On a Desktop whose plugin SDK has the routes, sidebar nav and session row areas, the plugin

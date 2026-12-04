@@ -110,6 +110,11 @@ export const POLL_MS = 5000
 // While the focused chat's turn runs, the plan and the lanes move by the
 // second; at rest the floor is enough.
 export const BUSY_POLL_MS = 2000
+// The event `omh_dag` sends through Hermes' plugin event API after a call that wrote a run's record.
+export const DAG_CHANGED_EVENT = 'plugin.omh.dag.changed'
+// How often the DAG page's reads look again once that event has been seen arriving in this window.
+export const PUSHED_POLL_MS = 15000
+let pushSeen = false
 export const STYLE_ID = 'omh-desktop-pane-style'
 export const PANE_WIDTH = '320px'
 // The TUI's plan window: eight items anchored just before the first
@@ -1185,6 +1190,13 @@ export function t(key, vars, locale) {
 
 export function pollInterval(busy) {
   return busy ? BUSY_POLL_MS : POLL_MS
+}
+
+// The page's reads hold only dag runs, and `omh_dag` says when it wrote one. Once one such event has reached this
+// window the event is what moves the page, and its timer is the floor under a run written from a process with no
+// Desktop window (a chat on another channel) or a child that ended before the head settled it.
+export function pagePollInterval(busy) {
+  return pushSeen ? PUSHED_POLL_MS : pollInterval(busy)
 }
 
 export function scopeLabel(sessionId) {
@@ -6042,6 +6054,8 @@ const runsFeed = { data: null, error: null }
 const runsListeners = new Set()
 let runsTimer = null
 let runsReading = false
+// An event arrived while a read was out: that read may predate the write, so one more follows it at once.
+let runsStale = false
 // Moves when the plugin is disposed, so an answer still in flight is dropped.
 let runsEpoch = 0
 
@@ -6070,8 +6084,15 @@ function readRuns() {
   const after = function () {
     if (epoch !== runsEpoch) return
     runsReading = false
+    if (runsStale) {
+      runsStale = false
+      if (runsTimer === null) {
+        readRuns()
+        return
+      }
+    }
     if (runsListeners.size && !windowHidden() && runsTimer === null) {
-      runsTimer = setTimeout(readRuns, pollInterval(runsBusy(runsFeed.data)))
+      runsTimer = setTimeout(readRuns, pagePollInterval(runsBusy(runsFeed.data)))
     }
   }
   if (!rest || host.state.gateway.get() !== 'open') {
@@ -6092,6 +6113,29 @@ function readRuns() {
       }
     )
     .then(after)
+}
+
+// `omh_dag` wrote a run: every read that shows one looks again now, not at its next tick. The pane's and the status
+// item's `/hud` and the picked run's `/run` are the host's queries, so the host's client is told they are stale (it
+// reads the mounted ones again and leaves the rest for their next mount); the list is this module's own feed. The
+// event's payload names the run, and nothing here trusts it: each read asks the backend as it always did.
+export function onDagChanged() {
+  pushSeen = true
+  const client = sdk.queryClient
+  if (client && typeof client.invalidateQueries === 'function') {
+    // A hidden window marks what it holds as old and reads nothing: its timers are stopped, and it reads when shown.
+    const refetchType = windowHidden() ? 'none' : 'active'
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'hud'], refetchType })
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'run'], refetchType })
+  }
+  // Nobody reads the list, or the window is hidden: the next reader's first read, or the window's return, is fresh.
+  if (!runsListeners.size || windowHidden()) return
+  if (runsReading) {
+    runsStale = true
+    return
+  }
+  if (runsTimer !== null) clearTimeout(runsTimer)
+  readRuns()
 }
 
 function onWindowVisibility() {
@@ -6185,7 +6229,7 @@ function useRun(key, run, moving) {
     queryFn: function () {
       return fetchRun(key, run)
     },
-    refetchInterval: pollInterval(moving),
+    refetchInterval: pagePollInterval(moving),
     enabled: gateway === 'open' && !!key && !!run,
     // The last answer stays up across a refetch of the same run; another run's is never shown under this one.
     placeholderData: function (previous, before) {
@@ -6623,6 +6667,8 @@ export default {
           }
         })
       })
+      // On a Hermes without the plugin event API nothing sends this, and the timers stay as they are.
+      ctx.onEvent(DAG_CHANGED_EVENT, onDagChanged)
     }
     ctx.onDispose(function () {
       removeStyle()
@@ -6636,6 +6682,8 @@ export default {
       pageReachable = false
       runsEpoch += 1
       runsReading = false
+      runsStale = false
+      pushSeen = false
       runsListeners.clear()
       stopRuns()
       Object.assign(runsFeed, { data: null, error: null })

@@ -2451,7 +2451,11 @@ address is a link, opened through the app's external-link call) and a button
 into the child's chat. A chat with a live run shows that run's done/total on
 its row, and pressing the chip opens the page on that run; the pane's DAG head
 links to the page too. The list and the rows share one read, every 5 seconds
-and every 2 while a run is moving, and none while the window is hidden. The pane always draws the same five sections in the same order, each
+and every 2 while a run is moving, and none while the window is hidden. On a
+Hermes with the plugin event API, `omh_dag` tells the connected Desktop windows
+when it wrote a run (`plugin.omh.dag.changed`, identifiers only), and the pane
+and the page read again at once; after the first such event the page's own
+timer is every 15 seconds. The pane always draws the same five sections in the same order, each
 with an empty line when it has nothing to say: USAGE (the focused chat's
 figures: what Hermes recorded for the chat, or the gateway's live
 `session.stats` counters where they count more, or the status bar's stream
