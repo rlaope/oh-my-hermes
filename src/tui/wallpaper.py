@@ -36,7 +36,9 @@ ribbons of scattered tiles whose tops wave; ember a flame flickering through
 three frames in a warm glow, with embers rising; gold a sun in a breathing
 glow, sparkles for rays, and motes; violet pastel jellyfish drifting, their
 bells pulsing; graphite a cloud raining into a puddle whose ripples spread;
-kanagawa-wave an ocean swell of two rolling bands, sea spray rising off it.
+kanagawa-wave an ocean swell of two rolling bands, sea spray rising off it;
+desktop-navy one thin line from blue through red to yellow, a light going
+along it, and no motif.
 The motifs sit low on the right (`BAND`, `RIGHT`), where the launch card and
 a working session's rows leave the screen blank.
 
@@ -87,6 +89,13 @@ AURA_TILE = 2  # an aura's tile, in pixels a side: the aura is a mosaic of squar
 UNDER_DARK = 0.7
 AURORA_FROM = 0.35  # aurora: the share of the width its curtains start at, wider than the other motifs
 AURORA_LEAST = 0.5  # aurora: the dimmest a curtain's column gets, so every column of it shows  # on a dark ground, how far toward black the shade every colour is mixed from sits
+# desktop-navy: the two colours Hermes Desktop's composer edge runs to from its brand blue (raw.css's spectrum red and
+# spectrum yellow), where along the line the red sits (portal-composer.css: 84.135%), the share of the width the line
+# starts at, and the seconds its light takes over the line's own length.
+SPECTRUM_EDGE = ("#AA1515", "#DDD61C")
+SPECTRUM_RED_AT = 0.84
+SPECTRUM_FROM = 0.4
+SPECTRUM_LIGHT_SECONDS = 5.0  # at 6 the line stood still for over a second on an 80-column screen
 TWO_CLOUD_CELLS = 4000  # moonlit: a screen of this many cells has room for a second cloud beside the moon
 BIG_COLS, BIG_ROWS, BIG_SCALE = 140, 40, 2  # a screen this big draws the motifs' art pixels two pixels square
 
@@ -639,10 +648,32 @@ def _kanagawa_wave(canvas: _Canvas, palette: LogoPalette, seconds: float) -> Non
               stops[1], seconds, 122)
 
 
+def _desktop_navy(canvas: _Canvas, palette: LogoPalette, seconds: float) -> None:
+    """Hermes Desktop's composer edge, low on the right: one line half a cell thick that runs from the look's blue
+    through red to yellow (`SPECTRUM_EDGE`), fading in from its left end, with a light going along it. Nothing else
+    is drawn: that shell's own ambience is this one line."""
+    blue = palette.label  # the look's blue: the brand blue's ink on navy, the brand blue itself on a light ground
+    red, yellow = SPECTRUM_EDGE
+    _top, bottom = canvas.band()
+    left, right = int(canvas.cols * SPECTRUM_FROM), canvas.cols - 3
+    wide = right - left
+    line = (bottom // 2) * 2 - 1  # a cell's bottom pixel, so the line is `▄` and never a full cell
+    reach = 0.14  # how far along the line the light shows either side of its middle
+    head = (seconds / SPECTRUM_LIGHT_SECONDS) % (1 + 2 * reach) - reach  # from just off one end to just off the other
+    for x in range(left, right):
+        share = (x - left) / wide
+        if share < SPECTRUM_RED_AT:
+            colour = blend(blue, red, share / SPECTRUM_RED_AT)
+        else:
+            colour = blend(red, yellow, (share - SPECTRUM_RED_AT) / (1 - SPECTRUM_RED_AT))
+        near = max(0.0, 1 - abs(share - head) / reach)
+        canvas.dot(line, x, canvas.tone(colour, min(1.0, share / 0.12) * (0.7 + 0.3 * near)))
+
+
 SCENES: dict[str, Callable[[_Canvas, LogoPalette, float], None]] = {
     "violet": _violet, "gold": _gold, "graphite": _graphite,
     "sakura": _sakura, "moonlit": _moonlit, "aurora": _aurora, "ember": _ember,
-    "kanagawa-wave": _kanagawa_wave,
+    "kanagawa-wave": _kanagawa_wave, "desktop-navy": _desktop_navy,
 }
 
 
