@@ -1,4 +1,5 @@
 import "./chat.css";
+import { useEffect, useState } from "react";
 import { selectAsks, useStore } from "../state/store";
 import { Header } from "./parts/Header";
 import { Timeline } from "./parts/Timeline";
@@ -13,17 +14,29 @@ import { t } from "../i18n";
 import { ThreadChat } from "../threads/ThreadChat";
 import { useServerMode } from "../app/remote";
 
+/** How long the chat pane stays blank waiting for the first bot list before it says where things stand. */
+export const BOTS_GRACE_MS = 1000;
+
 /** The selected bot's one main chat: header, timeline, composer. */
 export function Chat() {
   const s = useStore();
   // on a server (rule 47) a file of this computer is never sent: no +, drop or paste, one quiet line instead
   const remote = useServerMode().mode === "remote";
+  // The bot list is late: past this the pane says where things stand again (a bridge that never opens, a hello or a
+  // bots.list that failed or never answers), so a launch that goes wrong is never a blank pane.
+  const [late, setLate] = useState(false);
+  useEffect(() => {
+    if (s.botsRead) return;
+    const h = setTimeout(() => setLate(true), BOTS_GRACE_MS);
+    return () => clearTimeout(h);
+  }, [s.botsRead]);
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   if (!bot) {
-    // The bot list is still out (`bots.list`): nothing here. Every line this pane can show would be wrong for the
-    // frames before the list is back: "Hermes has no bot yet" while the bots are on their way, "Connecting to
-    // Hermes…" after the bridge is already open.
-    if (!s.botsRead) return null;
+    // The bot list is still out (`bots.list`): nothing here for a moment. Every line this pane can show would be
+    // wrong for the frames before the list is back: "Hermes has no bot yet" while the bots are on their way,
+    // "Connecting to Hermes…" after the bridge is already open. A launch that failed (lastError) or a list later than
+    // BOTS_GRACE_MS gets its line back.
+    if (!s.botsRead && !s.lastError && !late) return null;
     // no bot at all: one line that says Hermes has none yet and where to connect one (the + menu), no command
     const none = s.conn === "open" && s.bots.length === 0;
     return (

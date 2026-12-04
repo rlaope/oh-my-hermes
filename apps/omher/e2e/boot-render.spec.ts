@@ -44,6 +44,35 @@ test("the chat pane says nothing while the bot list is still out", async ({ page
   expect(await page.evaluate(() => (window as unknown as { __empty: string[] }).__empty)).toEqual([]);
 });
 
+test("a launch whose hello fails is not a blank chat pane", async ({ page }) => {
+  // the pane draws nothing only while the bot list is on its way: a hello that fails before bots.list leaves a line
+  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op === "hello") ws.send(JSON.stringify({ id: msg.id, ok: false, error: { code: "boom", message: "hello failed" } }));
+      else server.send(raw);
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-empty")).toBeVisible({ timeout: 5000 });
+  expect((await page.getByTestId("chat-empty").textContent())?.trim()).not.toBe("");
+});
+
+test("a bot list that never answers is not a blank chat pane for long", async ({ page }) => {
+  await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
+    const server = ws.connectToServer();
+    ws.onMessage((raw) => {
+      const msg = JSON.parse(String(raw));
+      if (msg.op !== "bots.list") server.send(raw); // bots.list is swallowed: no answer ever
+    });
+    server.onMessage((raw) => ws.send(raw));
+  });
+  await page.goto("/");
+  await expect(page.getByTestId("chat-empty")).toBeVisible({ timeout: 5000 });
+});
+
 test("switching bots does not say 'No routines' while the new bot's list is out", async ({ page }) => {
   await page.routeWebSocket(/127\.0\.0\.1/, (ws) => {
     const server = ws.connectToServer();
