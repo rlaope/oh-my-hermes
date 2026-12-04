@@ -221,11 +221,12 @@ class ChartTests(unittest.TestCase):
                 app._on_input(Key(ESCAPE))
                 self.assertIsNone(app.pager)
                 self.assertEqual(app.transcript.chart_view.count, 14)
-                app._on_input(Key(ESCAPE))
+                self.assertEqual(client.calls, [])  # ranges, zoom and leaving zoom stay local
+                app._on_input(Key(ESCAPE))  # a turn runs: this Esc stops it, as it does with no chart docked
                 self.assertIsNone(app.transcript.chart_view)
                 self.assertIn("14 of 18 points", "\n".join(drawn(app)))
                 self.assertEqual(app.composer.text, "draft")
-                self.assertEqual(client.calls, [])
+                self.assertEqual([method for method, _ in client.calls], ["session.interrupt"])
                 self.assertEqual(client.answers, [])
 
     def test_short_dock_keeps_zoom_but_not_hidden_range_keys(self):
@@ -318,6 +319,17 @@ class ChartTests(unittest.TestCase):
         snapshots = [block for block in app.transcript.shown_blocks() if isinstance(block, ChartSnapshot)]
         self.assertEqual([(block.chart.title, block.count) for block in snapshots],
                          [("Deploy latency", 14), ("Second chart", 18)])
+
+    def test_escape_during_a_turn_still_interrupts_and_keeps_the_chart_snapshot(self):
+        app, client = make_app(busy=True)
+        deliver_chart(app, chart())
+        app._on_input(Key(LEFT))
+        drawn(app)
+        app._on_input(Key(ESCAPE))
+        self.assertEqual([method for method, _ in client.calls], ["session.interrupt"])
+        self.assertIsNone(app.transcript.chart_view)
+        snapshots = [block for block in app.transcript.shown_blocks() if isinstance(block, ChartSnapshot)]
+        self.assertEqual([(block.chart.title, block.count) for block in snapshots], [("Deploy latency", 14)])
 
 
 if __name__ == "__main__":

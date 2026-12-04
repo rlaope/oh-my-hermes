@@ -5974,8 +5974,9 @@ class App(ModesMixin, AgentViewMixin):
             return True
         if self._chart_dock() is not None:
             self._screen_transcript().freeze_chart()
-            self.escape_armed = None
-            return True
+            if not self._busy():  # during a turn the same press still does what it does with no chart docked
+                self.escape_armed = None
+                return True
         if self.viewing is not None or self.view_opening is not None:
             self._leave_view()  # back to main; stopping main's turn is Esc's on the main screen only
             return True

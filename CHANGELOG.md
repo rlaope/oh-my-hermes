@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
+  ordered `{label, value}` points) docks after a successful call. Click a range, or press ←/→ on an empty draft, to
+  switch between the last 7, the last 14 and all points on a fixed scale; Ctrl+O zooms, and Esc, a sent prompt or a
+  `clarify` leaves a static snapshot of the selected range in the transcript. Range changes never contact Hermes.
+  During a turn Esc still interrupts on the first press and keeps the snapshot. (#3367 by @DanRioDev)
+
 - **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
   pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
   pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
