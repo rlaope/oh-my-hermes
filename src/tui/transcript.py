@@ -660,7 +660,7 @@ def _decoded_result(result: object) -> object:
             return result
         try:
             value, _end = _JSON.raw_decode(text)
-        except ValueError:
+        except (ValueError, RecursionError):
             return result
         if isinstance(value, dict):
             return value
@@ -682,7 +682,7 @@ def tool_result_status(result: object) -> str:
         return TOOL_OK
     if (
         result.get("status") == "blocked" or result.get("approved") is False or result.get("user_consent") is False
-        or result.get("outcome") in UNANSWERED_OUTCOMES
+        or (isinstance(result.get("outcome"), str) and result["outcome"] in UNANSWERED_OUTCOMES)
     ):
         return TOOL_DENIED
     if result.get("error") or result.get("success") is False or result.get("status") == "error":
@@ -691,6 +691,10 @@ def tool_result_status(result: object) -> str:
     if isinstance(exit_code, int) and not isinstance(exit_code, bool) and exit_code != 0:
         return TOOL_ERROR
     return TOOL_OK
+
+
+def _ui_shown(result: object, status: str) -> bool:
+    return status == TOOL_OK and isinstance(result, dict) and result.get("shown") is True
 
 
 def _recall(name: str, result: object) -> dict[str, Any] | None:
@@ -2131,17 +2135,23 @@ class Transcript:
 
     def add_recorded_tools(self, messages: list[dict[str, Any]]) -> None:
         """A resumed session's tool calls (its history's `role: tool` messages) as one settled group, each drawn as a
-        live call is (`● name(args)`) with a dim mark, since the record keeps no outcome, and an edit's diff under
-        it where Hermes kept the one it showed live (`display_metadata.tool_result_metadata.inline_diff`)."""
+        live call is (`● name(args)`) with a dim mark. Restore a kept edit diff or an accepted `omh_ui` surface
+        under its call. Historical surfaces, including charts, have no live controls."""
         rows = []
         for message in messages:
             metadata = message.get("display_metadata")
             shown = metadata.get("tool_result_metadata") if isinstance(metadata, dict) else None
             diff = as_text(shown.get("inline_diff")) if isinstance(shown, dict) else ""
-            name, args = _first_line(as_text(message.get("name"))) or "tool", self._display_args(_args_summary(message))
-            row = ToolRow(as_text(message.get("tool_call_id")), name, args, TOOL_RECORDED,
-                          script=_heredoc_summary(message))
-            row.inline_diff, row.diff_root = diff.encode("utf-8", "surrogatepass"), self.cwd
+            name = _first_line(as_text(message.get("name"))) or "tool"
+            row = ToolRow(as_text(message.get("tool_call_id")), name, "", TOOL_RECORDED)
+            if name == UI_TOOL:
+                result, args = _decoded_result(message.get("content")), message.get("args")
+                if _ui_shown(result, tool_result_status(result)) and isinstance(args, dict):
+                    row.surface = args.get("components")
+            else:
+                row.args_summary = self._display_args(_args_summary(message))
+                row.script = _heredoc_summary(message)
+                row.inline_diff, row.diff_root = diff.encode("utf-8", "surrogatepass"), self.cwd
             rows.append(row)
         if rows:
             self._append(ToolGroup(rows, done=True))
@@ -2481,8 +2491,7 @@ class Transcript:
             # A valid input may still fail to run. Draw only a panel the handler accepted.
             args = payload.get("args")
             row.args_summary = ""
-            shown = isinstance(result, dict) and result.get("shown") is True
-            if row.status == TOOL_OK and shown:
+            if _ui_shown(result, row.status):
                 row.surface = args.get("components") if isinstance(args, dict) else row.pending_surface
             else:
                 row.surface = None
