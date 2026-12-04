@@ -102,7 +102,10 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
 function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChild }) {
   const s = useStore();
   const away: Away[] = s.elsewhere[bot.name] ?? [];
-  const routines: Routine[] = s.routines[bot.name] ?? [];
+  // Undefined until `routines.list` has answered for this bot: the panel then says nothing about routines, instead of
+  // "No routines" and a count of 0 for the frames before the list is back (it read as a flash on every bot switch).
+  const known: Routine[] | undefined = s.routines[bot.name];
+  const routines: Routine[] = known ?? [];
   const chat = s.chats[bot.name];
   const now = useNow(open && away.some((a) => a.running));
   const [all, setAll] = useState(false);
@@ -242,9 +245,9 @@ function DetailsTab({ bot, open, head }: { bot: Bot; open: boolean; head: JSXChi
         </div>
         <div className="ew-sec" data-testid="routines-sec">
           {tr("pn.routines")}
-          <span>{routines.length}</span>
+          {known && <span>{routines.length}</span>}
         </div>
-        {routines.length === 0 ? (
+        {!known ? null : routines.length === 0 ? (
           <div className="ew-empty">{tr("pn.noRoutines")}</div>
         ) : (
           <ul className="ew-sess" data-testid="routine-list">

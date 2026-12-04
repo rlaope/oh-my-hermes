@@ -20,6 +20,10 @@ export function Chat() {
   const remote = useServerMode().mode === "remote";
   const bot = s.bots.find((b) => b.name === s.selectedBot) ?? null;
   if (!bot) {
+    // The bot list is still out (`bots.list`): nothing here. Every line this pane can show would be wrong for the
+    // frames before the list is back: "Hermes has no bot yet" while the bots are on their way, "Connecting to
+    // Hermes…" after the bridge is already open.
+    if (!s.botsRead) return null;
     // no bot at all: one line that says Hermes has none yet and where to connect one (the + menu), no command
     const none = s.conn === "open" && s.bots.length === 0;
     return (
