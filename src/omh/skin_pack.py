@@ -58,6 +58,7 @@ SKIN_THEMES: tuple[SkinTheme, ...] = (
     SkinTheme("crimson", "omh-crimson", "omh-crimson.yaml", "Ember red-orange on deep crimson."),
     SkinTheme("mono", "omh-mono", "omh-mono.yaml", "Neutral grayscale with white accents."),
     SkinTheme("kanagawa", "omh-kanagawa", "omh-kanagawa.yaml", "Kanagawa Wave: indigo, warm ivory, muted blue and violet."),
+    SkinTheme("desktop", "omh-desktop", "omh-desktop.yaml", "Hermes Desktop: white and electric blue on deep navy."),
 )
 
 # The short-name column of `omh theme`'s list and picker: the longest name, so every summary starts in one column.

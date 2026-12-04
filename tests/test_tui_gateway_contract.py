@@ -162,6 +162,7 @@ class ClientMethodTests(unittest.TestCase):
     def test_only_the_calls_a_session_does_without_are_optional(self) -> None:
         optional = {"commands.catalog", "config.get", "image.render", "model.options", "session.list", "skills.reload",
                     "session.title", "session.delete",  # these two only rename or delete a picker row
+                    "prompt.cancel", "prompt.resolve_unknown",  # explicit edits of gateway-held queue rows
                     "session.transcript"}  # only reads a picker row Hermes lists as not resumable
         self.assertEqual(contract.OPTIONAL_METHODS, optional)
         self.assertEqual(contract.CLIENT_METHODS["session.transcript"],
@@ -169,6 +170,19 @@ class ClientMethodTests(unittest.TestCase):
         self.assertEqual(contract.CLIENT_METHODS["session.title"], {"session_id", "title"})
         self.assertEqual(contract.CLIENT_METHODS["session.delete"], {"session_id"})
         self.assertLessEqual(contract.OPTIONAL_METHODS, set(contract.CLIENT_METHODS))
+
+    def test_pending_queue_controls_need_an_admission_and_only_discard_takes_a_generation(self) -> None:
+        target = {"session_id": "live-1", "admission_id": "adm-1"}
+        lost = {**target, "execution_generation": 4}
+        self.assertEqual(contract.call_problem("prompt.cancel", target), "")
+        self.assertEqual(contract.call_problem("prompt.resolve_unknown", lost), "")
+        self.assertIn("execution_generation", contract.call_problem("prompt.cancel", lost))
+        self.assertIn("admission_id", contract.call_problem("prompt.cancel", {"session_id": "live-1"}))
+        self.assertIn("execution_generation", contract.call_problem("prompt.resolve_unknown", target))
+        for invalid in (True, 0, -1, "4", 4.0):
+            with self.subTest(invalid=invalid):
+                self.assertIn("execution_generation", contract.call_problem(
+                    "prompt.resolve_unknown", {**lost, "execution_generation": invalid}))
 
     def test_image_render_is_declared_with_its_five_keys_and_is_optional(self) -> None:
         self.assertEqual(

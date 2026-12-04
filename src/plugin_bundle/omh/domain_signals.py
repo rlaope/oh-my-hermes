@@ -542,12 +542,25 @@ def specialist_domain_operator_override(
     return None
 
 
+@lru_cache(maxsize=None)
+def _bounded_cue_phrase_pattern(phrase: str) -> re.Pattern[str]:
+    """One cue's bounded pattern, compiled once per process.
+
+    A message is read against every cue of every skill, and a turn builds more patterns than the `re` module's own
+    cache holds, so a per-call `re.compile` here evicted the previous turn's patterns and compiled them again.
+    """
+    pattern = re.escape(phrase).replace(r"\ ", r"[\s_-]+")
+    return re.compile(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])")
+
+
+_CUE_PHRASE_WORD_SHAPE = re.compile(r"[a-z0-9 '’]+")
+
+
 def _contains_cue_phrase(message: str, cue: str) -> bool:
     text = _fold_for_match(message)
     phrase = _fold_for_match(cue)
-    if re.fullmatch(r"[a-z0-9 '’]+", phrase):
-        pattern = re.escape(phrase).replace(r"\ ", r"[\s_-]+")
-        return re.search(rf"(?<![a-z0-9]){pattern}(?![a-z0-9])", text) is not None
+    if _CUE_PHRASE_WORD_SHAPE.fullmatch(phrase):
+        return _bounded_cue_phrase_pattern(phrase).search(text) is not None
     return phrase in text or _compact(phrase) in _compact(text)
 
 

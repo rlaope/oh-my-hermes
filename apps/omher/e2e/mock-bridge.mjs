@@ -700,7 +700,10 @@ let asked;
 let threadHistory = new Map(); // thread id -> its messages (as thread.open returns them)
 let prStates = new Map(); // "<owner>/<repo>#<n>" -> {state, checks, head?} (what `gh` would say; mock.prs)
 let threadsShown = new Set(); // bots whose threads the app read (thread.list): their main-chat turns carry the note
-let lastAsked = {}; // bot -> the person's last main-chat message (the bridge's split_asked: quoted on split tasks)
+// bot -> the person's input the running main-chat turn answers (the bridge's split_asked): {text, id?, input?}, the
+// message that started the turn or a steer Hermes took; quoted on the split tasks that turn opens
+let lastAsked = {};
+let askedWaiting = {}; // bot -> the person's messages queued behind a running main-chat turn, in order
 // The bridge's split task text (split_task_text / split_task_shown): the task reaches its thread marked as the bot's.
 const SPLIT_HEAD = "[omher split]";
 const SPLIT_ASKED = "[omher] Handed over from the main chat. The user's own words there: ";
@@ -713,10 +716,18 @@ function splitShown(text) {
   const task = (at >= 0 && asked ? body.slice(0, at) : body).trim();
   return task ? { task, ...(asked ? { asked } : {}) } : null;
 }
-/** A thread's saved row as the bridge reads it back (chat_messages): a split task is the bot's `split_task` row. */
-const threadRow = (m) => {
-  const task = m.role === "user" ? splitShown(m.text) : null;
-  return task ? { id: m.id, role: "user", text: "", ts: m.ts, kind: "split_task", split_task: task } : m;
+/** A thread's saved rows as the bridge reads them back (chat_messages): only in a thread the bot opened (omher's
+ *  record, `f.split`) is its first user row the bot's `split_task` card, with the ids that record holds; anywhere
+ *  else the same words stay the person's message. */
+const threadRows = (rows, f) => {
+  const first = f?.split ? rows.find((m) => m.role === "user") : undefined;
+  return rows.map((m) => {
+    const task = m === first ? splitShown(m.text) : null;
+    if (!task) return m;
+    const a = f.asked ?? {};
+    const extra = { ...(a.id ? { asked_id: a.id } : {}), ...(a.input ? { asked_input: a.input } : {}), ...(f.parent ? { parent: f.parent } : {}) };
+    return { id: m.id, role: "user", text: "", ts: m.ts, kind: "split_task", split_task: { ...task, ...extra } };
+  });
 };
 let answers = {}; // bot -> recorded answers for its next main-chat turns (mock.answer)
 let botDeliveries = new Map(); // rule 59: delivery id -> { from, to, message, expecting, card (its history row) }
@@ -1171,6 +1182,7 @@ function reset() {
   prStates = new Map();
   threadsShown = new Set();
   lastAsked = {};
+  askedWaiting = {};
   answers = {};
   botDeliveries = new Map();
   folders = new Map(); // folder chat id -> { bot, cwd, open }; a thread also has thread, title, started, archived
@@ -1800,8 +1812,8 @@ const OPS = {
         // as Hermes' session.list: the session's first user message; the bridge takes the split head off it
         ...(() => {
           const first = threadHistory.get(thread)?.find((m) => m.role === "user")?.text ?? "";
-          const split = first.startsWith(SPLIT_HEAD);
-          return { preview: split ? first.slice(SPLIT_HEAD.length).trim().slice(0, 120) : first, split: split || !!f.split };
+          // omher's record says the bot opened it; the words of the row never do
+          return { preview: f.split && first.startsWith(SPLIT_HEAD) ? first.slice(SPLIT_HEAD.length).trim().slice(0, 120) : first, split: !!f.split };
         })() }))
       .sort((x, y) => y.started_at - x.started_at);
     return { threads };
@@ -1818,8 +1830,8 @@ const OPS = {
     const f = needThread(p, b);
     const key = folderTurnKey(b.name, p.thread);
     return { thread: p.thread, session_id: p.thread, title: f.title, cwd: f.cwd,
-      messages: [...(threadHistory.get(p.thread) ?? []).map(threadRow), ...(lostQueue.get(key) ?? []).map((q) => ({ id: q.id, role: "user", text: q.text, ts: q.ts, queued: true }))],
-      split: !!f.split || (threadHistory.get(p.thread) ?? []).some((m) => m.role === "user" && splitShown(m.text)),
+      messages: [...threadRows(threadHistory.get(p.thread) ?? [], f), ...(lostQueue.get(key) ?? []).map((q) => ({ id: q.id, role: "user", text: q.text, ts: q.ts, queued: true }))],
+      split: !!f.split,
       lost: lostTurns.get(key) ?? [],
       running: Boolean(turns[key]), ...threadModel(b.name, f) };
   },
@@ -1896,7 +1908,6 @@ const OPS = {
         `use your own messaging tool or \`hermes send --to ${seed.target}\`.`;
     }
     if (p.reply_to === undefined && peerAsk(text)) submitted = `${text.trimEnd()}\n\n${PEER_HINT}`;
-    if (p.session === undefined && !text.trimStart().startsWith("/")) lastAsked[b.name] = text.trim();
     submits.push({ bot: b.name, session_id: `main-${b.name}`, text: submitted, ...(p.session !== undefined ? { session: p.session } : threadsShown.has(b.name) ? { hint: true } : {}) });
     const input_id = nextId("input");
     if (p.session !== undefined) {
@@ -1929,9 +1940,17 @@ const OPS = {
       lostQueue.set(b.name, q);
       return { input_id, paused: true };
     }
-    history[b.name].push({ id: nextId("u"), role: "user", text, ts: now(), ...(reply_to ? { reply_to } : {}) });
-    if (turns[b.name]) (queues[b.name] ??= []).push(text);
-    else startTurn(b.name, text);
+    const rowId = nextId("u");
+    history[b.name].push({ id: rowId, role: "user", text, ts: now(), ...(reply_to ? { reply_to } : {}) });
+    // the bridge's split_asked: the words, Hermes' row id and the input id, for the turn that answers this message
+    const said = !text.trimStart().startsWith("/") ? { text: text.trim(), id: rowId, input: input_id } : null;
+    if (turns[b.name]) {
+      (queues[b.name] ??= []).push(text);
+      (askedWaiting[b.name] ??= []).push(said);
+    } else {
+      lastAsked[b.name] = said;
+      startTurn(b.name, text);
+    }
     return { input_id };
   },
   // Hermes' session.steer on the main chat or a folder chat / thread the bridge made (any other id: not_found):
@@ -1942,6 +1961,8 @@ const OPS = {
     const key = p.session !== undefined ? (needFolder(p, b), folderTurnKey(b.name, p.session)) : b.name;
     if (!turns[key] || steerMode.get(b.name) === "reject") return { status: "rejected" };
     steers.push({ bot: b.name, text, ...(p.session !== undefined ? { session: p.session } : {}) });
+    // a steer Hermes took in the main chat: the threads that turn opens from now quote its words (no saved row yet)
+    if (p.session === undefined) lastAsked[b.name] = { text: text.trim() };
     return { status: "queued" };
   },
   // a /usage or /status typed mid-turn: its answer at once, as a note beside the running turn (rule 48)
@@ -3365,6 +3386,7 @@ function endTurn(bot, outcome, { drop = false, quiet = false } = {}) {
   ev(bot, "bot.status", { status: bots[bot]?.status, running: false });
   const next = queues[bot]?.shift();
   const [, session] = bot.split("\u0000");
+  if (next !== undefined && session === undefined && bots[bot]) lastAsked[bot] = askedWaiting[bot]?.shift() ?? null;
   if (next !== undefined) setTimeout(() => startTurn(bot, next, session !== undefined ? folders.get(session) : undefined), 50);
 }
 
@@ -3493,10 +3515,13 @@ function scriptRecorded(bot, text) {
         }
         // as the bridge's _split_effects: the task goes first (marked as the bot's, with the person's words), then
         // thread.split; past three blocks a turn opens nothing more and says so (thread.split_failed stage limit)
-        const asked = lastAsked[bot] ?? "";
+        const said = lastAsked[bot] ?? null;
+        const asked = said?.text ?? "";
         creates.forEach((c, n) => {
           if (n >= 3) return ev(bot, "thread.split_failed", { title: c.title, message: id, stage: "limit", error: "" });
           const made = OPS["thread.create.now"]({ bot, title: c.title, key: `split-${id}-${n}`, split: true });
+          // omher's record of the thread: the message its task quotes and the main chat it came from
+          Object.assign(folders.get(made.thread), { asked: said ? { id: said.id, input: said.input } : {}, parent: `main-${bot}` });
           OPS["chat.send"]({ bot, session: made.thread, text: splitText(c.task, asked) });
           ev(bot, "thread.split", { thread: made.thread, title: made.title || c.title, message: id, task: c.task, ...(asked ? { asked } : {}) });
         });
@@ -3705,7 +3730,28 @@ function scriptFailMany(bot) {
   schedule(bot, steps);
 }
 
+// `/delegate many`: a fan-out of eight subagents with no dag. Five return quickly, one fails while the rest still run
+// (the head says so at once), one keeps running and one waits queued: the card opens the failed, queued and running
+// ones and folds the five done into "+5 done".
+function scriptDelegateMany(bot) {
+  const deleg = `deleg_${Math.random().toString(16).slice(2, 10)}`;
+  const models = ["claude-opus-5-5", "gpt-6.1-sol", "gemini-3-pro", "claude-sonnet-5"];
+  const kids = Array.from({ length: 8 }, (_, i) => ({ id: `sm-${i}-${(0x1000 + i).toString(16)}`, goal: `Check part ${i + 1} of the release notes`, model: models[i % models.length] }));
+  const sub = (k, i, state, extra = {}) => ev(bot, "subagent", { id: k.id, index: i, count: kids.length, goal: k.goal, model: k.model, state, ...(state === "queued" ? {} : { delegation: deleg }), ...extra });
+  schedule(bot, [
+    [80, () => ev(bot, "tool.start", { tool_id: "dm1", name: "delegate_task", detail: `${kids[0].goal} (+7 more)` })],
+    [120, () => kids.forEach((k, i) => sub(k, i, "queued"))],
+    [160, () => kids.slice(0, 7).forEach((k, i) => sub(k, i, "running", { tool: "terminal", step: `check part${i + 1}` }))],
+    [220, () => ev(bot, "tool.end", { tool_id: "dm1", name: "delegate_task", ok: true, ms: 140 })],
+    [300, () => kids.slice(0, 5).forEach((k, i) => sub(k, i, "done", { summary: `Part ${i + 1} reads fine.`, seconds: 0.2 }))],
+    [340, () => sub(kids[5], 5, "failed", { summary: "Part 6 links a page that is gone.", seconds: 0.2 })],
+    [500, () => say(bot, "Eight subagents are on it.")],
+    [600, () => endTurn(bot, "done")],
+  ]);
+}
+
 function scriptDelegate(bot) {
+  if (/\bmany\b/.test(turns[bot]?.text ?? "")) return scriptDelegateMany(bot);
   const dag = [
     { run: "codex-coexist-live", node: "t3-doctor" },
     { run: "codex-coexist-live", node: "t5-verify" },

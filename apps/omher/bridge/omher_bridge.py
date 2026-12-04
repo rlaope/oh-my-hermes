@@ -60,7 +60,7 @@ try:
 except ImportError:
     msvcrt = None
 
-VERSION = "1.2.6"
+VERSION = "1.2.7"
 BOT_CHAT_TITLE = "Bot Chat"
 FOLDER_CHAT_PREFIX = "omher · "
 MAX_FOLDER_CHATS = 16
@@ -2875,6 +2875,11 @@ def run_summary(run: dict) -> dict:
                      "failed": states.count("failed") + states.count("blocked") - fixed}
     if fixed:
         out["counts"]["repaired"] = fixed
+    # which running nodes are quiet, and since when: a helper going quiet or writing again moves no time and no count,
+    # so without this an open graph would not read the run again
+    quiet = {n["id"]: n["quiet"] for n in run["nodes"] if n["state"] == "running" and n.get("quiet") is not None}
+    if quiet:
+        out["quiet"] = quiet
     return out
 
 
@@ -5182,7 +5187,8 @@ SUMMARY_MAX = 600       # chars of a helper's final summary sent to the UI
 DELEG_LIMIT = 40        # newest delegation folders read per bot
 LOG_HEAD = 2048         # bytes read from the top of a task log (goal, started)
 LOG_TAIL = 6144         # bytes read from its end (the `final` lines)
-STALE_AFTER = 3600.0    # a "running" task whose log has not moved for this long has stopped reporting
+QUIET_AFTER = 600.0     # a "running" task whose log has not moved for this long is quiet (`quiet`: its last log time)
+STALE_AFTER = 3600.0    # ... and for this long has stopped reporting: a fan-out whose every helper is so is not live
 QUIET_RUN = 86400.0     # a "running" dag run whose record has not changed for this long, with no helper log moving
                         # (STALE_AFTER), is no longer live: `stale` (nothing settled it; omher never does either)
 ROUTE_FRESH = 900.0     # OMH's own window: a route record older than this no longer describes a dispatch
@@ -5345,10 +5351,11 @@ class Delegations:
             self._cache[str(folder)] = (stamp, d)
         out = json.loads(json.dumps(d))
         for task in out["tasks"]:
-            if task["status"] == "running" and now - task.pop("_mtime") > STALE_AFTER:
-                task["status"] = "stalled"
-                task.setdefault("error", "No log update for over an hour; the helper stopped reporting.")
-            task.pop("_mtime", None)
+            # a helper whose log has not moved for QUIET_AFTER is quiet, not failed: nothing settled it, and the page
+            # says when it last wrote (its own words, in the person's language)
+            mtime = task.pop("_mtime", None)
+            if task["status"] == "running" and mtime is not None and now - mtime > QUIET_AFTER:
+                task["quiet"] = round(mtime, 3)
         return out
 
     def list(self, profile_dir: Path, now: float | None = None) -> list[dict]:
@@ -5362,6 +5369,107 @@ class Delegations:
             return []
         folders.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         return [d for d in (self._one(f, now) for f in folders[:DELEG_LIMIT]) if d is not None]
+
+
+ORIGIN_TITLE_MAX = 80   # chars of a parent session's title sent to the UI
+
+
+def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[str]) -> tuple[dict[str, str], dict[str, dict]]:
+    """Where each run came from, from the profile's state.db opened read-only: ({delegation id: parent session id},
+    {session id: {source, title}}). A delegation's parent is the `parent_session_id` Hermes keeps for it in
+    `async_delegations`, else the parent of a child session `resumable_subagents` names for it; a subagent parent is
+    followed up to the session that is not one. Only ids, sources and titles are read; nothing is written."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not db.is_file() or not (delegations or sessions):
+        return {}, {}
+    parents: dict[str, str] = {}
+    facts: dict[str, dict] = {}
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            if delegations:
+                marks = ",".join("?" * len(delegations))
+                try:
+                    for did, sid in con.execute(f"SELECT delegation_id, parent_session_id FROM async_delegations"
+                                                f" WHERE delegation_id IN ({marks})", delegations):
+                        if isinstance(sid, str) and sid:
+                            parents[did] = sid
+                except sqlite3.Error:
+                    pass
+                left = [d for d in delegations if d not in parents]
+                if left:
+                    marks = ",".join("?" * len(left))
+                    try:
+                        for did, sid in con.execute(
+                                "SELECT json_extract(r.record_json, '$.delegation_id'), s.parent_session_id"
+                                " FROM resumable_subagents r JOIN sessions s"
+                                " ON s.id = json_extract(r.record_json, '$.session_id')"
+                                f" WHERE json_extract(r.record_json, '$.delegation_id') IN ({marks})", left):
+                            if isinstance(sid, str) and sid:
+                                parents.setdefault(did, sid)
+                    except sqlite3.Error:
+                        pass
+            want = set(parents.values()) | set(sessions)
+            for _ in range(5):  # a child's child: up to the session that is no subagent
+                todo = [i for i in want if i not in facts]
+                if not todo:
+                    break
+                marks = ",".join("?" * len(todo))
+                up: dict[str, str] = {}
+                for sid, source, title, parent in con.execute(
+                        f"SELECT id, source, title, parent_session_id FROM sessions WHERE id IN ({marks})", todo):
+                    facts[sid] = {"source": str(source or ""), "title": title if isinstance(title, str) else ""}
+                    if facts[sid]["source"] == "subagent" and isinstance(parent, str) and parent:
+                        facts[sid]["up"] = parent
+                        up[sid] = parent
+                for sid in todo:
+                    facts.setdefault(sid, {})
+                want = set(up.values())
+            # a conversation Hermes compressed is several sessions (thread_lineage): compression carries the title to
+            # the newest and clears it on the ones before, so a run started before it has an untitled parent. Each
+            # origin session gets its conversation's ids and the title one of them still carries.
+            for sid, f in list(facts.items()):
+                if not f.get("source") or f.get("up"):
+                    continue
+                ids = thread_lineage(con, sid)
+                if len(ids) < 2:
+                    continue
+                f["lineage"] = ids
+                if not f["title"]:
+                    marks = ",".join("?" * len(ids))
+                    titles = dict(con.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})", ids).fetchall())
+                    f["title"] = next((t for i in ids if isinstance(t := titles.get(i), str) and t), "")
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}, {}
+    return parents, facts
+
+
+def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
+    """A run's origin for the UI: `{session, kind}` with kind `main` (the bot's own chat), `thread` (one of its
+    omher threads, with `title`), `auto` (a cron run) or `other` (another channel: `source` and `title`). A session
+    Hermes' compression made one conversation with others also carries `lineage`: every id of that conversation, so
+    the run matches the chat on screen whichever of them the app holds."""
+    seen = 0
+    while facts.get(session, {}).get("up") and seen < 5:
+        session, seen = facts[session]["up"], seen + 1
+    f = facts.get(session)
+    if not f or not f.get("source"):
+        return None
+    source, title = f["source"].lower(), " ".join(f["title"].split())
+    if title.startswith(THREAD_PREFIX.strip()) and source in LOCAL_SOURCES:
+        out = {"session": session, "kind": "thread", "title": _clip(thread_name(f["title"]), ORIGIN_TITLE_MAX)}
+    elif source in LOCAL_SOURCES and title == BOT_CHAT_TITLE:
+        out = {"session": session, "kind": "main"}
+    elif source == "cron":
+        out = {"session": session, "kind": "auto", "title": _clip(title, ORIGIN_TITLE_MAX)}
+    else:
+        out = {"session": session, "kind": "other", "source": _clip(source, 32), "title": _clip(title, ORIGIN_TITLE_MAX)}
+    if f.get("lineage"):
+        out["lineage"] = list(f["lineage"])
+    return out
 
 
 def attach_routes(delegs: list[dict], records: list[dict], sessions: set[str]) -> list[dict]:
@@ -5395,7 +5503,7 @@ def _task_node(t: dict, d: dict) -> dict:
     return out
 
 
-def delegation_to_run(d: dict, bot: str) -> dict:
+def delegation_to_run(d: dict, bot: str, now: float | None = None) -> dict:
     """One delegate_task fan-out as a one-layer AgentRun (src/lib/runs.ts `fromDelegation` is the same mapping)."""
     nodes = []
     for t in d["tasks"]:
@@ -5410,6 +5518,8 @@ def delegation_to_run(d: dict, bot: str) -> dict:
             att["reason"] = t.get("error") or t.get("summary")
         node = {"id": f"task-{t['index']}", "label": t["goal"] or f"Task {t['index'] + 1}", "deps": [], "layer": 0,
                 "state": state, "attempts": [att]}
+        if state == "running" and t.get("quiet") is not None:
+            node["quiet"] = t["quiet"]
         node.update(_task_node(t, d))
         if "started" in att:
             node["started"] = att["started"]
@@ -5426,6 +5536,15 @@ def delegation_to_run(d: dict, bot: str) -> dict:
                                                    + [n.get("started", 0.0) for n in nodes])}
     if run_state != "running" and d.get("ended") is not None:
         run["ended"] = d["ended"]
+    # every helper still out has not written for STALE_AFTER: not live (the same `stale` a quiet dag run gets), last
+    # heard at its newest log
+    now = time.time() if now is None else now
+    out = [n.get("quiet") for n in nodes if n["state"] == "running"]
+    if run_state == "running" and out and all(q is not None and now - q > STALE_AFTER for q in out):
+        run["stale"] = True
+        run["updated"] = max([run["updated"], *out])
+    if d.get("origin"):
+        run["origin"] = d["origin"]
     return run
 
 
@@ -5514,6 +5633,9 @@ def attach_delegations(run: dict, delegs: list[dict]) -> dict:
             continue
         for k, v in _task_node(*last).items():
             node.setdefault(k, v)
+        # a running node whose latest helper's log went quiet says when it last wrote (as a fan-out's node does)
+        if node.get("state") == "running" and last[0].get("quiet") is not None:
+            node["quiet"] = last[0]["quiet"]
     return run
 
 
@@ -5529,7 +5651,8 @@ def mark_stale(run: dict, path: Path | None, delegs: list[dict], now: float) -> 
     except OSError:
         pass
     name = run["id"].rsplit("/", 1)[-1]
-    reporting = any(t.get("dag", {}).get("run") == name and t["status"] == "running" for d in delegs for t in d["tasks"])
+    reporting = any(t.get("dag", {}).get("run") == name and t["status"] == "running"
+                    and (t.get("quiet") is None or now - t["quiet"] <= STALE_AFTER) for d in delegs for t in d["tasks"])
     if now - changed > QUIET_RUN and not reporting:
         run["stale"] = True
     return run
@@ -5587,11 +5710,22 @@ class DagRuns:
         records = load_route_records(home)
         delegs = attach_routes(self.delegations.list(profile_dir, now=now), records, mine)
         table = route_table(records, mine)
+        dags = self._dag(bot, profile_dir, mine)
+        parents, facts = read_run_origins(profile_dir, [d["id"] for d in delegs],
+                                          [str(rec.get("session_id")) for _, rec, _ in dags if rec.get("session_id")])
+        for d in delegs:
+            origin = origin_of(parents[d["id"]], facts) if d["id"] in parents else None
+            if origin:
+                d["origin"] = origin
+        for _, rec, run in dags:
+            origin = origin_of(str(rec.get("session_id") or ""), facts)
+            if origin:
+                run["origin"] = origin
         out = [(path, rec, mark_stale(attach_planned(attach_delegations(run, delegs), table), path, delegs, now))
-               for path, rec, run in self._dag(bot, profile_dir, mine)]
+               for path, rec, run in dags]
         for d in delegs:
             if d["tasks"] and not any(t.get("dag") for t in d["tasks"]):
-                out.append((None, None, delegation_to_run(d, bot)))
+                out.append((None, None, delegation_to_run(d, bot, now)))
         return out
 
     def _dag(self, bot: str, profile_dir: Path, mine: set[str]):
@@ -8285,10 +8419,18 @@ def read_session_facts(profile_dir: Path, ids: list[str]) -> dict[str, dict]:
         try:
             origins = con.execute(f"SELECT id, origin_json FROM sessions WHERE id IN ({marks})", ids).fetchall()
             try:
+                # One session's newest answer is found by walking that session's rows newest first and stopping at
+                # the first assistant row with text (idx_messages_session_id on (session_id, id)), so a session
+                # costs its few newest rows instead of every row it ever saved. The old `MAX(id) ... GROUP BY
+                # session_id` could not stop early: role and content live in the row, so the same index had to read
+                # every row of each session to see them. The ids still come from `messages` itself, so a row whose
+                # session is gone is answered as before.
                 replies = con.execute(
                     "SELECT m.session_id, m.content, m.timestamp FROM messages m JOIN ("
-                    "SELECT session_id, MAX(id) AS mid FROM messages WHERE role = 'assistant' AND content IS NOT NULL"
-                    f" AND TRIM(content) <> '' AND session_id IN ({marks}) GROUP BY session_id) x ON m.id = x.mid",
+                    "SELECT d.sid AS sid, (SELECT m2.id FROM messages m2 WHERE m2.session_id = d.sid"
+                    " AND m2.role = 'assistant' AND m2.content IS NOT NULL AND TRIM(m2.content) <> ''"
+                    " ORDER BY m2.id DESC LIMIT 1) AS mid FROM (SELECT DISTINCT session_id AS sid FROM messages"
+                    f" WHERE session_id IN ({marks})) d) x ON m.id = x.mid",
                     ids).fetchall()
             except sqlite3.Error:
                 replies = []
@@ -9177,8 +9319,10 @@ def user_row_shown(text: str, display_kind=None, watch_names: set[str] | frozens
 
 def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), running: bool = False,
                   main: bool = False, bots: dict[str, str] | None = None, senders: dict[str, str] | None = None,
-                  acked: dict[str, str] | None = None, sent: dict[str, str] | None = None) -> list[dict]:
-    """`watch_names`: the channel watches delivering into this chat; their delivered row is hidden and the answer
+                  acked: dict[str, str] | None = None, sent: dict[str, str] | None = None,
+                  split: dict | None = None) -> list[dict]:
+    """``split``: omher's record of a thread the bot opened (`record_split_thread`); only then is the thread's first
+    user row, when it is the task text, the bot's `split_task` card. `watch_names`: the channel watches delivering into this chat; their delivered row is hidden and the answer
     after it tagged `watch`. Any other automation's row stays a normal row. `running`: see `_turn_answers`. ``main``:
     the bot's main chat, whose answers may hold ```omher-thread``` blocks (shown without them). Rule 59: a
     `message_agent` call is a `bot_ask` card (``bots``: this computer's bots, profile -> display name, which its target
@@ -9193,6 +9337,8 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
     cards, wakes, asks = _bot_rows(rows, bots or {}, {} if acked is None else acked, {} if sent is None else sent)
     silent = _silent_wakes(rows, answers)
     hushed = set(silent.values())
+    first = next((i for i, r in enumerate(rows) if isinstance(r, dict) and r.get("role") == "user"
+                  and r.get("display_kind") != "hidden"), None) if split is not None and not main else None
     watch = None  # an automation's delivered result: its inbound row is not shown, the answer after it carries `watch`
     for i, row in enumerate(rows):
         if not isinstance(row, dict) or row.get("role") not in ("user", "assistant"):
@@ -9230,11 +9376,11 @@ def chat_messages(rows, watch_names: set[str] | frozenset[str] = frozenset(), ru
             continue
         reply = None
         steered = False
-        task = split_task_shown(text) if row["role"] == "user" and not main else None
+        task = split_task_shown(text) if i == first else None
         if task is not None:  # the task the bot handed over from its main chat: the bot's, never the person's
             watch = None
             out.append({"id": str(rid) if rid is not None else f"m{i}", "role": "user", "text": "", "ts": ts,
-                        "kind": "split_task", "split_task": task})
+                        "kind": "split_task", "split_task": {**task, **split_extras(split)}})
             continue
         if row["role"] == "user":
             text, reply, steered, name = user_row_shown(text, row.get("display_kind"), watch_names)
@@ -9310,7 +9456,7 @@ def _started_unsaved(snap: dict, row: dict, text: str) -> bool:
 
 
 def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset(),
-                  seen: dict[str, float] | None = None, split_rows: bool = False
+                  seen: dict[str, float] | None = None, split: dict | None = None
                   ) -> tuple[dict[str, int], list[dict], list[dict]]:
     """The chat's admissions Hermes has not finished, from a ``session.resume`` snapshot or a ``session.info`` event
     (``pending``): ``lost`` (admission id -> execution generation) are turns Hermes lost across a restart of its
@@ -9324,7 +9470,9 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
     ``queued`` also carries the person's message of the turn that just started (``started``) when the transcript
     does not hold it yet (``_started_unsaved``), as a user row ``s-<admission>``, not marked queued (it is being
     read): Hermes writes a turn's user row to the transcript only at the turn's first flush (its first tool call or
-    its end), so a chat read in between (Ctrl+R, a reconnect) had that message nowhere."""
+    its end), so a chat read in between (Ctrl+R, a reconnect) had that message nowhere. ``split``: omher's record of a
+    thread the bot opened; the admission Hermes holds under the input id the task went with is its `split_task` card.
+    """
     lost: dict[str, int] = {}
     shown_lost: list[dict] = []
     queued: list[dict] = []
@@ -9337,11 +9485,11 @@ def pending_turns(snap: dict, watch_names: set[str] | frozenset[str] = frozenset
         if not isinstance(aid, str) or not aid:
             continue
         raw = row.get("text") if isinstance(row.get("text"), str) else ""
-        task = split_task_shown(raw) if split_rows else None
+        task = split_task_shown(raw) if split is not None and row.get("input_id") == split.get("input") else None
         if task is not None and status in ("started", "queued") and _started_unsaved(snap, row, str(raw).strip()):
             keep.add(aid)  # a handed-over task Hermes has not saved yet: its card, as `chat_messages` shows it
             queued.append({"id": f"s-{aid}", "role": "user", "text": "", "ts": seen.setdefault(aid, now),
-                           "kind": "split_task", "split_task": task})
+                           "kind": "split_task", "split_task": {**task, **split_extras(split)}})
             continue
         text, reply, _, name = user_row_shown(raw, None, watch_names)
         text = text.strip()
@@ -10060,6 +10208,102 @@ def folder_chat_ids(omher_home: Path, profile: str) -> set[str]:
     return {r["stored"] for r in read_folder_chats(omher_home) if r["profile"] == profile}
 
 
+# A thread the bot opened from its main chat (```omher-thread```) is known by omher's own record, never by the words
+# of a row: the bridge adds one entry to `split-threads.json` in omher's folder once it sent the task there (the bot's
+# profile, the thread's stored id, the input id the task went with, the main chat's stored id and the main-chat
+# message the task quotes: its input id and, once Hermes saved it, its row id). A person who types the task head into
+# a thread keeps their own message. Written as `folder-chats.json` is (its lock, a new 600 temp file replaced over it,
+# the newest SPLIT_THREADS_MAX entries within the reader's limit), read without following a link.
+
+SPLIT_THREADS_FILE = "split-threads.json"
+SPLIT_THREADS_MAX = 512
+_SPLIT_THREADS_BYTES = 256 * 1024
+_SPLIT_THREAD_KEYS = ("profile", "stored", "input", "parent", "asked_input", "asked_row")
+
+
+def _split_thread_row(r) -> bool:
+    """The one shape a split thread record has, for the reader and the writer alike."""
+    return (isinstance(r, dict) and all(isinstance(r.get(k), str) and r.get(k) for k in ("profile", "stored", "input"))
+            and all(isinstance(r[k], str) for k in _SPLIT_THREAD_KEYS if k in r))
+
+
+def read_split_threads(omher_home: Path) -> list[dict]:
+    """The split thread records, oldest first; [] when there is no file, it is a link or not a plain file, too big or
+    not the shape this bridge writes."""
+    path = Path(omher_home) / SPLIT_THREADS_FILE
+    if Path(omher_home).is_symlink():
+        return []
+    if not hasattr(os, "O_NOFOLLOW") and path.is_symlink():
+        return []  # Windows has no O_NOFOLLOW: refuse a link to the record before opening it
+    try:
+        fd = os.open(path, os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0))
+    except OSError:
+        return []
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            return []
+        raw = b""
+        while len(raw) <= _SPLIT_THREADS_BYTES:
+            part = os.read(fd, _SPLIT_THREADS_BYTES + 1 - len(raw))
+            if not part:
+                break
+            raw += part
+    except OSError:
+        return []
+    finally:
+        os.close(fd)
+    if len(raw) > _SPLIT_THREADS_BYTES:
+        return []
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except (UnicodeDecodeError, ValueError):
+        return []
+    rows = data.get("threads") if isinstance(data, dict) else None
+    return [r for r in rows if _split_thread_row(r)] if isinstance(rows, list) else []
+
+
+def record_split_thread(omher_home: Path, rec: dict) -> None:
+    """Add or update the record of one split thread (by profile and stored id), atomically and under the folder chat
+    record's lock. Raises OSError when it cannot be written, leaving the old file as it was."""
+    home = Path(omher_home)
+    row = {k: rec[k] for k in _SPLIT_THREAD_KEYS if isinstance(rec.get(k), str) and rec.get(k)}
+    made = rec.get("created_at")
+    row["created_at"] = made if isinstance(made, (int, float)) and not isinstance(made, bool) else time.time()
+    if not _split_thread_row(row):
+        raise OSError("not a split thread record")
+    home.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if home.is_symlink():
+        raise OSError("omher's folder is a link")
+    with _folder_chats_locked(home):
+        rows = [r for r in read_split_threads(home) if (r["profile"], r["stored"]) != (row["profile"], row["stored"])]
+        rows = [*rows, row][-SPLIT_THREADS_MAX:]
+        data = (json.dumps({"version": 1, "threads": rows}) + "\n").encode("utf-8")
+        while len(data) > _SPLIT_THREADS_BYTES and len(rows) > 1:
+            rows = rows[1:]
+            data = (json.dumps({"version": 1, "threads": rows}) + "\n").encode("utf-8")
+        if len(data) > _SPLIT_THREADS_BYTES:
+            raise OSError(f"split thread records do not fit {_SPLIT_THREADS_BYTES} bytes; the record is unchanged")
+        tmp = home / f".{SPLIT_THREADS_FILE}.{uuid.uuid4().hex[:8]}.tmp"
+        try:
+            _write_new(tmp, data)
+            os.replace(tmp, home / SPLIT_THREADS_FILE)
+        finally:
+            with contextlib.suppress(OSError):
+                tmp.unlink()
+
+
+def split_thread_records(omher_home: Path, profile: str) -> dict[str, dict]:
+    """This bot's split thread records, by the thread's stored id."""
+    return {r["stored"]: r for r in read_split_threads(omher_home) if r["profile"] == profile}
+
+
+def split_extras(rec: dict) -> dict:
+    """What a split task's card carries from omher's record: the main-chat message it quotes (Hermes' row id and the
+    input id it was sent with) and the main chat's stored id. Only what the record holds; no guess."""
+    pairs = (("asked_id", "asked_row"), ("asked_input", "asked_input"), ("parent", "parent"))
+    return {k: rec[v] for k, v in pairs if isinstance(rec.get(v), str) and rec[v]}
+
+
 # ---------------------------------------------------------------- one Hermes gateway connection
 
 class FolderChat:
@@ -10142,8 +10386,19 @@ class Conn:
         self.split_marks: dict[tuple[str, int], int] = {}
         self.split_keys: set[str] = set()
         self.split_over: set[str] = set()  # blocks past SPLIT_MAX this turn, each reported once (stage limit)
-        self.split_asked = ""  # the person's last main-chat message as typed: the `asked` of the threads it opens
-        self.hint_sig: tuple | None = None  # the open threads the last full threads note listed (None: send it)
+        # the person's input the main-chat turn answers now, as {text, input?, slot?, row?}: the message that started
+        # the turn, then the one steer Hermes took at the turn's last tool result (slot n: the turn's n-th steer row;
+        # None: unknown); None when the words are not known for sure (an automation's turn, an uncertain steer, two
+        # steers taken at once): the threads it opens quote nothing rather than the wrong words
+        self.split_asked: dict | None = None
+        self.split_fresh = False  # split_asked was sent while no turn ran: the next turn to start is its own
+        self.split_waiting: dict[str, dict] = {}  # admission id -> a message Hermes queued behind a running turn
+        self.split_steers: list[dict | None] = []  # steers Hermes took (None: uncertain), read at the next tool result
+        self.split_slot = 0  # steer rows of this turn so far (-1: after an uncertain steer, rows cannot be matched)
+        self.split_turn: list[dict] = []  # the inputs this turn answered: their Hermes row ids come at its end
+        self.split_threads: dict[str, dict] = {}  # thread stored id -> omher's record of it (`record_split_thread`)
+        self.split_rows: dict[str, dict] = {}  # thread stored id -> the input it quotes, still without its row id
+        self.hint_sig: tuple | None = None  # (main id, open threads) of the last full note Hermes took (None: send it)
         self.split_route: tuple[str, dict] | None = None
         self.split_tag = ""
         self.split_n = 0
@@ -10193,6 +10448,7 @@ class Bridge:
         # the one briefing job omher sets up itself (BOUNDARY rule 24): after the first bots.list, once per run
         self.brief_setup = brief_setup
         self.omher_home = Path(omher_home) if omher_home else Path.home() / ".omher"
+        self._split_lock = asyncio.Lock()  # one write of omher's split thread record at a time (`_record_split`)
         self.brief_runner = brief_runner
         self._brief_started = False
         self.home = Path(hermes_home) if hermes_home else default_hermes_home()
@@ -10762,6 +11018,7 @@ class Bridge:
         if chat is None:
             conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
             conn.split_over = set()
+            conn.split_steers = []
         t.prompts.clear()
         t.asked.clear()
         t.batches.clear()
@@ -10829,6 +11086,13 @@ class Bridge:
                 if chat is None:  # a new turn (also after a dropped one that never ended): its own blocks only
                     conn.split_said, conn.split_keys, conn.split_route, conn.split_tag, conn.split_n = "", set(), None, "", 0
                     conn.split_over = set()
+                    # the person's words this turn answers: the message Hermes queued for this admission, or the one
+                    # sent while no turn ran; any other turn (an automation's) quotes nothing
+                    asked = conn.split_waiting.pop(aid, None) if isinstance(aid, str) else None
+                    if asked is None and conn.split_fresh:
+                        asked = conn.split_asked
+                    conn.split_asked, conn.split_fresh, conn.split_steers, conn.split_slot = asked, False, [], 0
+                    conn.split_turn = [asked] if asked else []
             await self._begin_turn(conn, chat)
         elif typ == "session.info" and isinstance(p.get("pending"), list):
             # Hermes says what of this chat is still pending on every change: a lost turn discarded elsewhere (its
@@ -10886,6 +11150,8 @@ class Bridge:
                 if skill:
                     await out("skill", name=skill)
         elif typ == "tool.complete":
+            if chat is None and conn.split_steers:
+                self._split_steered(conn)
             dur = p.get("duration_s")
             tool_id = str(p.get("tool_id") or p.get("tool_call_id") or "")
             tool = str(p.get("name") or p.get("tool_name") or "tool")
@@ -10969,6 +11235,7 @@ class Bridge:
             mid = turn.get("final_assistant_row_id") or p.get("admission_id") or uuid.uuid4().hex
             status = p.get("status")
             if chat is None:
+                self._split_rows_of(conn, turn)
                 said = raw if isinstance(raw, str) else conn.split_said
                 conn.split_said = ""
                 if status not in ("interrupted", "error") and "omher-thread" in said:
@@ -11392,19 +11659,21 @@ class Bridge:
                 text = f"{text.rstrip()}\n\n{blocks}"
         if not command and peer_hint_wanted(text):
             text = f"{text.rstrip()}\n\n{PEER_HINT}"
-        if chat is None and not command:
-            conn.split_asked = p["text"].strip()  # the person's words, quoted on the threads this turn opens
         if chat is None and command:
             conn.hint_sig = None  # `/new` and the like: the next message may reach a session that saw no note
+        note = None  # the full note's (main id, open threads), kept only once Hermes took the message
         if chat is None and conn.threads_shown and not command:
             rows = self._hint_rows(conn)
-            sig = thread_hint_sig(rows)
+            sig = (main, thread_hint_sig(rows))
             if sig != conn.hint_sig:
-                conn.hint_sig = sig
+                note = sig
                 text = f"{text.rstrip()}\n\n{thread_hint(rows)}"
             else:
                 text = f"{text.rstrip()}\n\n{THREAD_HINT_SHORT}"
         input_id = str(uuid.uuid4())
+        # the person's words, quoted on the threads the turn answering them opens (`split_asked`)
+        asked = {"text": p["text"].strip(), "input": input_id} if chat is None and not command else None
+        waits = conn.in_turn  # a turn runs: Hermes queues this one, and its own turn starts later
         await self._probe_clarify_batch(conn)
         queued = p.get("queued") is True
         goal = command and GOAL_COMMAND.match(text.lstrip()) is not None
@@ -11413,7 +11682,24 @@ class Bridge:
             text = kick
         attachments = _take_staged_attachments(conn, main, attachment_ids)
         if text:
-            await self._submit(conn, main, text, input_id, queued, attachments=attachments)
+            before = (conn.split_asked, conn.split_fresh)
+            if asked is not None and not waits:  # set before the submit: the turn's start can beat its reply
+                conn.split_asked, conn.split_fresh = asked, True
+            try:
+                res = await self._submit(conn, main, text, input_id, queued, attachments=attachments)
+            except Exception:
+                if asked is not None and conn.split_asked is asked:
+                    conn.split_asked, conn.split_fresh = before
+                raise
+            res = res if isinstance(res, dict) else {}
+            if note is not None:
+                conn.hint_sig = note
+            if asked is not None and type(res.get("user_row_id")) is int:
+                asked["row"] = str(res["user_row_id"])
+            if asked is not None and waits and isinstance(res.get("admission_id"), str):
+                conn.split_waiting[res["admission_id"]] = asked
+                while len(conn.split_waiting) > 32:
+                    conn.split_waiting.pop(next(iter(conn.split_waiting)))
         if chat is not None and chat.kind == "thread" and not chat.title:
             await self._name_thread(conn, chat, p["text"])
         # behind a turn Hermes lost in a restart: Hermes keeps it in its queue and runs it only after that turn is
@@ -11613,21 +11899,26 @@ class Bridge:
         main, chat = await self._target(conn, p)
         # Mark before the RPC awaits: message.complete can beat its reply, but its receipt still settles the steer.
         (chat or conn).steered = True
+        # the main chat's threads opened after Hermes took a steer quote its words (`_split_steered`)
+        took = conn.split_steers if chat is None else []
         try:
             res = await self._call(conn, "session.steer", session_id=main, text=text,
                                    execution_generation=await self._generation(conn, main, chat))
         except Exception as e:
             if not _named(e, "GatewayRPCError"):
+                took.append(None)  # no answer: Hermes may have taken it
                 raise
             return {"status": "rejected"}
         res = res if isinstance(res, dict) else {}
         status = res.get("status")
         if status == "queued":
+            took.append({"text": text.strip()})
             return {"status": "queued"}
         # canonical gateway: a live agent's plain 'rejected' may follow delivery; only delivered: false is safe.
         # The older tui_gateway reply has no execution_generation and answers 'rejected' only when idle.
         if status == "rejected" and (res.get("delivered") is False or "execution_generation" not in res):
             return {"status": "rejected"}
+        took.append(None)
         return {"status": "uncertain"}
 
     async def op_approval_respond(self, p) -> dict:
@@ -11997,6 +12288,9 @@ class Bridge:
         # folder chats share the prefix: the ones attached now and every one folder.open recorded are left out
         folder_ids = {f.stored_id for f in conn.folders.values() if f.kind == "folder"}
         folder_ids |= await asyncio.to_thread(folder_chat_ids, self.omher_home, conn.name)
+        # the threads the bot opened: omher's own record (a thread made in this run is in it already)
+        conn.split_threads = {**await asyncio.to_thread(split_thread_records, self.omher_home, conn.name),
+                              **conn.split_threads}
         for r in rows:
             if not isinstance(r, dict) or not isinstance(r.get("title"), str) or not r["title"].startswith(THREAD_PREFIX):
                 continue
@@ -12005,7 +12299,10 @@ class Bridge:
                 continue
             conn.threads[sid] = r
             live = conn.folders.get(sid)
-            preview, split = split_preview(r.get("preview"))  # Hermes' preview is the first user row: the task's head
+            split = sid in conn.split_threads
+            preview = r.get("preview") if isinstance(r.get("preview"), str) else ""
+            if split:  # Hermes' preview is the first user row: the task, its head taken off
+                preview = split_preview(preview)[0]
             out[sid] = {"thread": sid, "title": live.title if live and live.title else thread_name(r["title"]),
                         "cwd": live.cwd if live and live.cwd else "", "started_at": float(r.get("started_at") or 0),
                         "running": bool(live and live.in_turn), "needs": bool(live and (live.prompts or live.batches)),
@@ -12078,9 +12375,14 @@ class Bridge:
             if type(snap.get("revision")) is int:
                 chat.revision = snap["revision"]
             chat.in_turn = running
-            chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split_rows=True)
-            messages = chat_messages(snap.get("messages"), running=running) + waiting
-            chat.split = chat.split or any(m.get("kind") == "split_task" for m in messages)
+            rec = conn.split_threads.get(tid)
+            if rec is None:  # a thread this run did not open: omher's record says whether the bot opened it
+                rec = (await asyncio.to_thread(split_thread_records, self.omher_home, conn.name)).get(tid)
+                if rec is not None:
+                    conn.split_threads[tid] = rec
+            chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen, split=rec)
+            messages = chat_messages(snap.get("messages"), running=running, split=rec) + waiting
+            chat.split = chat.split or rec is not None
             result = {"thread": tid, "session_id": tid, "title": chat.title, "cwd": chat.cwd,
                       "messages": messages, "running": running, "split": chat.split,
                       "lost": lost, **self._thread_model(conn, info)}
@@ -12130,7 +12432,9 @@ class Bridge:
         rows: dict[str, dict] = {}
         for tid, r in conn.threads.items():
             if tid not in conn.main_ids:
-                rows[tid] = {"thread": tid, "title": thread_name(r.get("title") or ""), "last": split_preview(r.get("preview"))[0],
+                last = r.get("preview") if isinstance(r.get("preview"), str) else ""
+                rows[tid] = {"thread": tid, "title": thread_name(r.get("title") or ""),
+                             "last": split_preview(last)[0] if tid in conn.split_threads else last,
                              "at": float(r.get("last_active") or r.get("started_at") or 0)}
         for f in conn.folders.values():
             if f.kind == "thread":
@@ -12195,8 +12499,49 @@ class Bridge:
         if fresh:
             self._spawn(self._split_effects(conn, aid, fresh, None, conn.split_asked))
 
+    def _split_steered(self, conn: Conn) -> None:
+        """The steers Hermes took joined the main-chat turn at this tool result: what the turn answers from here on.
+        One certain steer: its words (and its place among the turn's steer rows); none certain or two at once: none."""
+        took, conn.split_steers = conn.split_steers, []
+        for one in took:
+            conn.split_slot = conn.split_slot + 1 if one is not None and conn.split_slot >= 0 else -1
+        one = took[0] if len(took) == 1 else None
+        conn.split_asked = {"text": one["text"], "slot": conn.split_slot if conn.split_slot > 0 else None} if one else None
+        if conn.split_asked:
+            conn.split_turn.append(conn.split_asked)
+
+    def _split_rows_of(self, conn: Conn, turn: dict) -> None:
+        """At the turn's end Hermes names the user rows it saved (the prompt, then each steer, in order): each input
+        this turn answered gets its row id, and so does the record of every thread that quotes it."""
+        ids = turn.get("user_row_ids") if isinstance(turn.get("user_row_ids"), list) else []
+        for asked in conn.split_turn:
+            slot = asked.get("slot", 0)
+            if slot is None or "row" in asked:
+                continue
+            row = ids[slot] if slot < len(ids) else (turn.get("user_row_id") if slot == 0 else None)
+            if type(row) is int:
+                asked["row"] = str(row)
+        for tid, asked in list(conn.split_rows.items()):
+            if asked.get("row") or any(asked is a for a in conn.split_turn):
+                conn.split_rows.pop(tid)
+            if asked.get("row") and tid in conn.split_threads:
+                conn.split_threads[tid]["asked_row"] = asked["row"]
+                self._spawn(self._record_split(conn, tid))
+
+    async def _record_split(self, conn: Conn, tid: str) -> None:
+        """Write omher's record of split thread ``tid`` as this bridge holds it now (one write at a time, so the
+        last one written is the newest)."""
+        async with self._split_lock:
+            rec = conn.split_threads.get(tid)
+            if rec is None:
+                return
+            try:
+                await asyncio.to_thread(record_split_thread, self.omher_home, dict(rec))
+            except OSError as e:  # the thread works; after a restart its task reads as a plain message
+                log.error("split thread %s NOT recorded in %s: %s", tid, self.omher_home / SPLIT_THREADS_FILE, e)
+
     async def _split_effects(self, conn: Conn, mid: str, creates: list[dict], route: dict | None,
-                             asked: str = "") -> None:
+                             asked: dict | None = None) -> None:
         """What a main-chat answer's blocks do. Each ``omher-thread`` block: a thread made for it, its task sent
         there, and one `thread.split` event (the app's link line). A route block to an open thread: one
         `thread.route` event (the app's "Send this to …?" card); nothing is sent until the person presses Send there.
@@ -12215,7 +12560,7 @@ class Bridge:
                 await self.emit("thread.route", conn.name, thread=route["thread"], title=title, message=mid)
             return
         tag = uuid.uuid5(uuid.NAMESPACE_URL, f"omher-split:{conn.name}:{mid}").hex[:20]
-        said = _one_line(asked, SPLIT_ASKED_MAX)
+        said = _one_line(asked["text"], SPLIT_ASKED_MAX) if asked else ""
         for n, block in enumerate(creates):
             stage, tid, title, err = "create", "", block["title"], ""
             try:
@@ -12226,8 +12571,17 @@ class Bridge:
                 if chat is not None:
                     chat.split = True
                 stage = "send"
-                await self.op_chat_send({"bot": conn.name, "session": tid, "text": split_task_text(block["task"], said)})
+                sent = await self.op_chat_send({"bot": conn.name, "session": tid,
+                                                "text": split_task_text(block["task"], said)})
                 stage = ""
+                # omher's record: this thread is the bot's, its task went with this input id (never the row's words)
+                conn.split_threads[tid] = {
+                    "profile": conn.name, "stored": tid, "input": str(sent.get("input_id") or ""),
+                    "parent": conn.main_stored or "", "created_at": time.time(),
+                    **({"asked_input": asked["input"]} if asked and asked.get("input") else {}),
+                    **({"asked_row": asked["row"]} if asked and asked.get("row") else {})}
+                if asked and not asked.get("row"):
+                    conn.split_rows[tid] = asked
             except Exception as e:
                 log.exception("opening a thread from the bot's answer failed")
                 err = mask_secrets(_one_line(str(e) or type(e).__name__, 200))
@@ -12237,6 +12591,8 @@ class Bridge:
             if stage:
                 await self.emit("thread.split_failed", conn.name, title=block["title"], message=mid, stage=stage,
                                 error=err, **({"thread": tid} if tid else {}))
+            elif tid in conn.split_threads:
+                await self._record_split(conn, tid)
 
     async def op_thread_remove(self, p) -> dict:
         """Take a thread out of the bot's list: interrupt it when it runs, withdraw the asks it holds, then archive it
@@ -12880,7 +13236,14 @@ class Bridge:
 
     async def op_runs_list(self, p) -> dict:
         bot = self._bot(p.get("bot"))
-        return {"runs": await asyncio.to_thread(self.runs.list, bot["name"], bot["path"])}
+        runs = await asyncio.to_thread(self.runs.list, bot["name"], bot["path"])
+        conn = self.conns.get(bot["name"])
+        main = conn.main_ids if conn is not None else set()
+        for r in runs:  # the bot's own chat as this bridge attached it (any session of its compression), whatever its title says now
+            o = r.get("origin") or {}
+            if main & set(o.get("lineage") or [o.get("session")]):
+                r["origin"] = {k: v for k, v in o.items() if k in ("session", "lineage")} | {"kind": "main"}
+        return {"runs": runs}
 
     async def op_runs_get(self, p) -> dict:
         run = p.get("run")

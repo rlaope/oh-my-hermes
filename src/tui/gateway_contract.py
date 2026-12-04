@@ -46,10 +46,10 @@ DRIFT_ERROR_CODES = frozenset({PARAM_REJECTED, METHOD_NOT_FOUND})
 # METHOD_NOT_FOUND, the TUI keeps the label row, and the session goes on. `session.title` and `session.delete` only
 # rename or delete a row of the session picker: a Hermes without them says so on the row. `session.transcript` only
 # reads a picker row Hermes lists as not resumable (another runtime holds it open): a Hermes without it says so in a
-# notice, and no stock Hermes lists such a row.
+# notice, and no stock Hermes lists such a row. The two queue controls only act on a pending row Hermes showed.
 OPTIONAL_METHODS = frozenset({
-    "commands.catalog", "config.get", "image.render", "model.options", "session.delete", "session.list",
-    "session.title", "session.transcript", "skills.reload",
+    "commands.catalog", "config.get", "image.render", "model.options", "prompt.cancel", "prompt.resolve_unknown",
+    "session.delete", "session.list", "session.title", "session.transcript", "skills.reload",
 })
 
 # Methods the TUI calls, with the only keys it ever sends. Sending a key outside
@@ -105,6 +105,10 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # A rewind (Esc Esc, /rewind) adds both truncation keys; see `call_problem`. Hermes refuses a truncation
     # without `confirm_truncate` (4029) and an ordinal one on a durable session (4004).
     "prompt.submit": frozenset({"session_id", "text", "queued", "truncate_before_row_id", "confirm_truncate"}),
+    # Shared gateway only. `/queue cancel N` and `/queue discard N` address the admission Hermes listed,
+    # with a generation fence for the lost execution. Neither sends the text again.
+    "prompt.cancel": frozenset({"session_id", "admission_id"}),
+    "prompt.resolve_unknown": frozenset({"session_id", "admission_id", "execution_generation"}),
     # The durable display transcript with row ids: what the rewind picker lists and redraws from.
     "session.history": frozenset({"session_id"}),
     # Read-only history of a session no runtime holds open (`owner_runtime: "other"`, `resumable: false`): the
@@ -477,6 +481,15 @@ def call_problem(method: str, params: dict[str, object]) -> str:
         row_id = params.get("truncate_before_row_id")
         if not isinstance(row_id, int) or isinstance(row_id, bool) or params.get("confirm_truncate") is not True:
             return "prompt.submit truncates only with an int truncate_before_row_id and confirm_truncate true"
+        return ""
+    if method in ("prompt.cancel", "prompt.resolve_unknown"):
+        session_id, admission_id = params.get("session_id"), params.get("admission_id")
+        if not (isinstance(session_id, str) and session_id.strip() and isinstance(admission_id, str)
+                and admission_id.strip()):
+            return f"{method} needs a nonempty session_id and admission_id"
+        generation = params.get("execution_generation")
+        if method == "prompt.resolve_unknown" and (type(generation) is not int or generation < 1):
+            return "prompt.resolve_unknown needs the lost turn's execution_generation"
         return ""
     if method == "session.resume" and "lazy" in params:
         session_id = params.get("session_id")

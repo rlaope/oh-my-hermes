@@ -32,6 +32,17 @@ describe("what the shell sends", () => {
     expect(cleanPorts({ port: 1 })).toEqual([]);
   });
 
+  it("keeps a loopback-only port in the dynamic range (a person's `vite --port 55001`); a port number hides nothing", () => {
+    const got = cleanPorts([
+      { port: 55001, wide: false, name: "vite" },
+      { port: 49152, wide: false, name: "x" },
+      { port: 50000, wide: true, name: "python3" },
+      { port: 55000, wide: false, name: "vite" },
+      { port: 55000, wide: true, name: "vite" },
+    ]);
+    expect(got).toEqual([p(49152, "x"), p(50000, "python3", true), p(55000, "vite", true), p(55001, "vite")]);
+  });
+
   it("shows two chips and counts the rest", () => {
     const ports = [p(3000), p(3001), p(5173), p(8080), p(9229)];
     expect(chipsOf(ports)).toEqual({ shown: [p(3000), p(3001)], more: 3 });

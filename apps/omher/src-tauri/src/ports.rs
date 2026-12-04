@@ -9,9 +9,12 @@
 //!   on stdin, in its own process group, stopped with all it started after [`RUN_TIMEOUT`], its output read up to
 //!   [`OUT_MAX`] (a line cut at that end is dropped). One run at a time for the whole app; the answer is shared by
 //!   every row. It runs when the processes of the asked terminals changed or a stop was asked, and [`AGAIN`] after
-//!   that; while they stay the same it does not run at all.
-//! - **Keeping.** A socket is kept only when its pid is in an asked terminal's process tree ([`crate::fg::session_tree`]);
-//!   everything else is dropped as it is parsed. Of a kept one only the port, whether other computers can reach it,
+//!   that; while they stay the same it runs again only every [`REREAD`] (a program that closes its listener and runs
+//!   on changes no process, and its chip must not stay).
+//! - **Keeping.** A socket is kept only when its pid is in an asked terminal's process tree ([`crate::fg::session_tree`])
+//!   and is not an agent CLI's own ([`crate::fg::agent_port`]: the agent, or a node/python helper it started directly,
+//!   such as an MCP server; a shell it started and a dev server under that shell stay); everything else is dropped as
+//!   it is parsed. Of a kept one only the port, whether other computers can reach it,
 //!   and the executable's base name ([`NAME_MAX`] characters) leave the shell; the pid stays here.
 //! - **Stopping.** On the person's confirm the page names the row, the port and the program; the tree is walked and
 //!   the tool run again, and only the one process that is in that tree, holds that port now and has that name gets
@@ -33,6 +36,9 @@ pub const OUT_MAX: u64 = 1024 * 1024;
 /// After the processes of the asked terminals change, the tool runs at once and again this long after the change
 /// (kasaterm's 2 s for a port that opens late, and its 10 s slow look), then not again until they change.
 pub const AGAIN: [Duration; 2] = [Duration::from_secs(2), Duration::from_secs(10)];
+/// While the processes stay the same the tool still runs this long after its last run: a listener closed by a process
+/// that runs on (`:5427` after its server stopped) leaves no chip behind for longer than this.
+pub const REREAD: Duration = Duration::from_secs(20);
 /// Characters of a program's name kept.
 pub const NAME_MAX: usize = 64;
 /// Rows one ask may name.
@@ -321,11 +327,16 @@ fn name_for(s: &Sock, name_of: &dyn Fn(u32) -> Option<String>) -> Option<String>
     name_of(s.pid).as_deref().and_then(clean_name).or_else(|| s.name.clone())
 }
 
-/// The sockets of `socks` whose pid is in `all` (the asked trees), each named, one per (pid, port), reachable when any
-/// of that pid's sockets on that port is. Every other socket is dropped here.
-fn keep(socks: Vec<Sock>, all: &HashSet<u32>, name_of: &dyn Fn(u32) -> Option<String>) -> Vec<Sock> {
+/// The sockets of `socks` whose pid is in `all` (the asked trees) and that `agent` does not call an agent CLI's own,
+/// each named, one per (pid, port), reachable when any of that pid's sockets on that port is. Every other socket is
+/// dropped here. `agent` is asked once per pid.
+fn keep(socks: Vec<Sock>, all: &HashSet<u32>, name_of: &dyn Fn(u32) -> Option<String>, agent: &dyn Fn(u32) -> bool) -> Vec<Sock> {
     let mut kept: Vec<Sock> = Vec::new();
+    let mut agents: std::collections::HashMap<u32, bool> = std::collections::HashMap::new();
     for s in socks.into_iter().filter(|s| all.contains(&s.pid)) {
+        if *agents.entry(s.pid).or_insert_with(|| agent(s.pid)) {
+            continue;
+        }
         if let Some(k) = kept.iter_mut().find(|k| k.pid == s.pid && k.port == s.port) {
             k.wide |= s.wide;
             continue;
@@ -357,6 +368,8 @@ struct Memo {
     print: u64,
     /// When the tool is due: at a change, and [`AGAIN`] after it.
     due: Vec<Instant>,
+    /// When the tool last ran (for [`REREAD`]).
+    ran: Option<Instant>,
     /// What the last run kept (only the asked trees' sockets).
     kept: Vec<Sock>,
 }
@@ -387,11 +400,11 @@ fn print_of(trees: &[(u32, Vec<u32>)]) -> u64 {
 
 /// The ports of each asked row (`ptys`, by `tree_of`: its terminal's process tree, `None` once it ended).
 pub fn rows(ptys: &[u32], tree_of: &dyn Fn(u32) -> Option<Vec<u32>>) -> Vec<RowPorts> {
-    rows_with(shared(), ptys, tree_of, Instant::now(), &read_now, &crate::fg::exe_name)
+    rows_with(shared(), ptys, tree_of, Instant::now(), &read_now, &crate::fg::exe_name, &crate::fg::agent_port)
 }
 
-/// [`rows`] with the memo, the time, the tool's run and the name read passed in (a test's stand in).
-fn rows_with(sh: &Shared, ptys: &[u32], tree_of: &dyn Fn(u32) -> Option<Vec<u32>>, now: Instant, read: &dyn Fn() -> Option<Vec<Sock>>, name_of: &dyn Fn(u32) -> Option<String>) -> Vec<RowPorts> {
+/// [`rows`] with the memo, the time, the tool's run, the name read and the agent check passed in (a test's stand in).
+fn rows_with(sh: &Shared, ptys: &[u32], tree_of: &dyn Fn(u32) -> Option<Vec<u32>>, now: Instant, read: &dyn Fn() -> Option<Vec<Sock>>, name_of: &dyn Fn(u32) -> Option<String>, agent: &dyn Fn(u32) -> bool) -> Vec<RowPorts> {
     let mut seen = HashSet::new();
     let trees: Vec<(u32, Vec<u32>)> = ptys.iter().copied().filter(|p| seen.insert(*p)).take(ASKS_MAX).filter_map(|p| tree_of(p).map(|t| (p, t))).collect();
     if trees.is_empty() {
@@ -404,16 +417,17 @@ fn rows_with(sh: &Shared, ptys: &[u32], tree_of: &dyn Fn(u32) -> Option<Vec<u32>
             m.print = print;
             m.due = vec![now, now + AGAIN[0], now + AGAIN[1]];
         }
-        m.due.first().is_some_and(|d| *d <= now)
+        m.due.first().is_some_and(|d| *d <= now) || m.ran.is_some_and(|r| now.saturating_duration_since(r) >= REREAD)
     };
     // one run at a time: an ask while one runs takes the last answer
     if due {
         if let Ok(_run) = sh.run.try_lock() {
             let all: HashSet<u32> = trees.iter().flat_map(|(_, t)| t.iter().copied()).collect();
             // a failed run shows nothing rather than an old guess
-            let kept = read().map(|socks| keep(socks, &all, name_of)).unwrap_or_default();
+            let kept = read().map(|socks| keep(socks, &all, name_of, agent)).unwrap_or_default();
             let mut m = sh.memo.lock().unwrap_or_else(PoisonError::into_inner);
             m.due.retain(|d| *d > now);
+            m.ran = Some(now);
             m.kept = kept;
         }
     }
@@ -671,7 +685,7 @@ mod tests {
         let socks = parse_lsof(LSOF_OUT.as_bytes());
         // the trees asked: row 1 runs a shell (4100) with node and Python under it; row 2 runs vite
         let all: HashSet<u32> = [4100, 4101, 4102, 4103].into();
-        let kept = keep(socks, &all, &names);
+        let kept = keep(socks, &all, &names, &|_| false);
         // postgres (4104) is in no asked tree: dropped as it is read
         assert!(kept.iter().all(|s| s.pid != 4104), "{kept:?}");
         // the executable's name over the tool's; the tool's when the executable cannot be read
@@ -686,20 +700,20 @@ mod tests {
         // a tree that holds none of them shows none
         assert_eq!(ports_of(&kept, &[9999]), vec![]);
         // a process whose name cannot be read at all is left out
-        let nameless = keep(vec![sock(4107, 6000, true, None)], &[4107].into(), &names);
+        let nameless = keep(vec![sock(4107, 6000, true, None)], &[4107].into(), &names, &|_| false);
         assert_eq!(nameless, vec![]);
     }
 
     #[test]
     fn one_port_held_by_several_processes_is_named_by_the_nearest() {
         let socks = parse_ss(SS_OUT.as_bytes());
-        let kept = keep(socks, &[5100, 5102, 5103].into(), &|_| None);
+        let kept = keep(socks, &[5100, 5102, 5103].into(), &|_| None, &|_| false);
         // gunicorn's master (nearer the shell) and its worker share 8080: one chip
         assert_eq!(ports_of(&kept, &[5100, 5102, 5103]), vec![Port { port: 8080, wide: true, name: "gunicorn".into() }]);
     }
 
     #[test]
-    fn the_tool_runs_on_a_change_then_after_2_and_10_seconds_then_not() {
+    fn the_tool_runs_on_a_change_then_after_2_and_10_seconds_then_every_20() {
         let sh = Shared::default();
         let runs = std::cell::Cell::new(0);
         let read = || {
@@ -710,27 +724,82 @@ mod tests {
         let tree_of = |p: u32| (p == 1).then(|| tree.borrow().clone());
         let t0 = Instant::now();
         let at = |s: u64| t0 + Duration::from_millis(s);
-        let got = rows_with(&sh, &[1, 2], &tree_of, at(0), &read, &|_| None);
+        let got = rows_with(&sh, &[1, 2], &tree_of, at(0), &read, &|_| None, &|_| false);
         assert_eq!(runs.get(), 1);
         // the row's port; the other process's sshd is never kept; a pty with no terminal is not answered
         assert_eq!(got, vec![RowPorts { pty: 1, ports: vec![Port { port: 3000, wide: false, name: "node".into() }] }]);
         assert!(sh.memo.lock().unwrap().kept.iter().all(|s| s.pid != 99));
-        // nothing changed: asks in between take the answer without a run, until 2 s and 10 s after the change
-        for (ms, want) in [(500, 1), (1_900, 1), (2_000, 2), (2_100, 2), (9_000, 2), (10_000, 3), (30_000, 3), (120_000, 3)] {
-            rows_with(&sh, &[1], &tree_of, at(ms), &read, &|_| None);
+        // nothing changed: asks in between take the answer without a run, until 2 s and 10 s after the change, then
+        // once every REREAD (20 s) after the last run
+        for (ms, want) in [(500, 1), (1_900, 1), (2_000, 2), (2_100, 2), (9_000, 2), (10_000, 3), (29_900, 3), (30_000, 4), (49_000, 4), (50_000, 5)] {
+            rows_with(&sh, &[1], &tree_of, at(ms), &read, &|_| None, &|_| false);
             assert_eq!(runs.get(), want, "at {ms} ms");
         }
         // a new process in the tree: at once, then 2 s and 10 s later again
         tree.borrow_mut().push(12);
-        rows_with(&sh, &[1], &tree_of, at(130_000), &read, &|_| None);
-        assert_eq!(runs.get(), 4);
-        rows_with(&sh, &[1], &tree_of, at(131_000), &read, &|_| None);
-        assert_eq!(runs.get(), 4);
-        rows_with(&sh, &[1], &tree_of, at(132_000), &read, &|_| None);
-        assert_eq!(runs.get(), 5);
+        rows_with(&sh, &[1], &tree_of, at(55_000), &read, &|_| None, &|_| false);
+        assert_eq!(runs.get(), 6);
+        rows_with(&sh, &[1], &tree_of, at(56_000), &read, &|_| None, &|_| false);
+        assert_eq!(runs.get(), 6);
+        rows_with(&sh, &[1], &tree_of, at(57_000), &read, &|_| None, &|_| false);
+        assert_eq!(runs.get(), 7);
         // no row asked: nothing runs and nothing is answered
-        assert_eq!(rows_with(&sh, &[], &tree_of, at(200_000), &read, &|_| None), vec![]);
-        assert_eq!(runs.get(), 5);
+        assert_eq!(rows_with(&sh, &[], &tree_of, at(200_000), &read, &|_| None, &|_| false), vec![]);
+        assert_eq!(runs.get(), 7);
+    }
+
+    /// The `:5427` case: the same process closes its listener and runs on, so the tree's fingerprint never changes. The
+    /// chip leaves at the next REREAD run, not never.
+    #[test]
+    fn a_listener_closed_by_a_process_that_runs_on_leaves_within_20_seconds() {
+        let sh = Shared::default();
+        let open = std::cell::Cell::new(true);
+        let read = || Some(if open.get() { vec![sock(11, 5427, false, Some("node"))] } else { vec![] });
+        let tree_of = |_: u32| Some(vec![10, 11]);
+        let t0 = Instant::now();
+        let at = |ms: u64| t0 + Duration::from_millis(ms);
+        let ports = |ms| rows_with(&sh, &[1], &tree_of, at(ms), &read, &|_| None, &|_| false)[0].ports.iter().map(|p| p.port).collect::<Vec<_>>();
+        assert_eq!(ports(0), vec![5427]);
+        assert_eq!(ports(10_000), vec![5427]);
+        open.set(false);
+        assert_eq!(ports(15_000), vec![5427], "the memo answers between runs");
+        assert_eq!(ports(30_000), Vec::<u16>::new(), "gone at the REREAD run");
+    }
+
+    /// What a row shows of its tree's sockets: an agent CLI's own port (the agent, such as claude's inner `:61138`,
+    /// or a helper it started directly) is left out; a dev server the person (or an agent's shell) started stays on
+    /// any port, a loopback-only one in the dynamic range (`vite --host 127.0.0.1 --port 55001`) included.
+    #[test]
+    fn agent_cli_ports_are_hidden_dev_servers_stay_on_any_port() {
+        // 30 the shell; 31 claude (agent); 32 an MCP server node claude started; 33 `npm run dev` node under a shell
+        // claude's Bash tool started; 34 a person's vite; 35 a python on a high port bound to all interfaces
+        let socks = vec![
+            sock(31, 61138, false, Some("claude")),
+            sock(31, 3456, false, Some("claude")),
+            sock(32, 3845, false, Some("node")),
+            sock(33, 3000, false, Some("node")),
+            sock(34, 5173, false, Some("vite")),
+            sock(34, 55001, false, Some("vite")),
+            sock(35, 50000, true, Some("python3")),
+        ];
+        let all: HashSet<u32> = (30..=35).collect();
+        let agent = |p: u32| matches!(p, 31 | 32);
+        let kept = keep(socks, &all, &|_| None, &agent);
+        let mut got: Vec<(u32, u16)> = kept.iter().map(|s| (s.pid, s.port)).collect();
+        got.sort_unstable();
+        // claude's 61138 goes by ownership alone; the person's vite keeps its loopback 55001
+        assert_eq!(got, vec![(33, 3000), (34, 5173), (34, 55001), (35, 50000)]);
+        // a port number alone hides nothing: a loopback port at the dynamic range's start stays when no agent holds it
+        let edge = keep(vec![sock(40, 49151, false, Some("x")), sock(40, 49152, false, Some("x"))], &[40].into(), &|_| None, &|_| false);
+        assert_eq!(edge.iter().map(|s| s.port).collect::<Vec<_>>(), vec![49151, 49152]);
+        // the agent check is asked once per pid however many sockets it has
+        let asked = std::cell::Cell::new(0);
+        let count = |_: u32| {
+            asked.set(asked.get() + 1);
+            false
+        };
+        keep(vec![sock(50, 3000, false, Some("a")), sock(50, 3001, false, Some("a")), sock(50, 3001, true, Some("a"))], &[50].into(), &|_| None, &count);
+        assert_eq!(asked.get(), 1);
     }
 
     #[test]
@@ -738,19 +807,19 @@ mod tests {
         let sh = Shared::default();
         let tree_of = |_: u32| Some(vec![10, 11]);
         let t0 = Instant::now();
-        rows_with(&sh, &[1], &tree_of, t0, &|| Some(vec![sock(11, 3000, false, Some("node"))]), &|_| None);
+        rows_with(&sh, &[1], &tree_of, t0, &|| Some(vec![sock(11, 3000, false, Some("node"))]), &|_| None, &|_| false);
         // a run under way (a stop's, or another ask's): this ask takes the last answer and starts none
         let held = sh.run.lock().unwrap();
         let ran = std::cell::Cell::new(false);
         let got = rows_with(&sh, &[1], &tree_of, t0 + AGAIN[0], &|| {
             ran.set(true);
             None
-        }, &|_| None);
+        }, &|_| None, &|_| false);
         assert!(!ran.get());
         assert_eq!(got[0].ports.len(), 1);
         drop(held);
         // the run that fails leaves nothing shown, not the old answer
-        let got = rows_with(&sh, &[1], &tree_of, t0 + AGAIN[0], &|| None, &|_| None);
+        let got = rows_with(&sh, &[1], &tree_of, t0 + AGAIN[0], &|| None, &|_| None, &|_| false);
         assert_eq!(got[0].ports, vec![]);
     }
 
@@ -840,7 +909,8 @@ mod tests {
     #[test]
     fn a_real_listener_is_listed_for_its_own_tree_and_stopped_only_while_it_holds_the_port() {
         use std::io::{BufRead, BufReader, Write};
-        let script = "import socket,sys,time\ns=socket.socket()\ns.bind(('127.0.0.1',0))\ns.listen()\nprint(s.getsockname()[1],flush=True)\nsys.stdin.readline()\ns.close()\nprint('closed',flush=True)\ntime.sleep(60)\n";
+        // a free port of its own range, away from the ports other tests bind
+        let script = "import socket,sys,time\ns=socket.socket()\nfor p in range(41000,42000):\n  try:\n    s.bind(('127.0.0.1',p));break\n  except OSError:\n    pass\ns.listen()\nprint(s.getsockname()[1],flush=True)\nsys.stdin.readline()\ns.close()\nprint('closed',flush=True)\ntime.sleep(60)\n";
         let listen = || {
             let mut c = Command::new("/usr/bin/python3").args(["-c", script]).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
             let mut out = BufReader::new(c.stdout.take().unwrap());
@@ -862,7 +932,7 @@ mod tests {
         let tree_of = |pty: u32| walked(pty).map(|t| t.into_iter().map(|(p, _)| p).collect::<Vec<_>>());
         let name = crate::fg::exe_name(a_pid).expect("python's name");
         let sh = Shared::default();
-        let got = rows_with(&sh, &[1, 2, 3], &tree_of, Instant::now(), &read_now, &crate::fg::exe_name);
+        let got = rows_with(&sh, &[1, 2, 3], &tree_of, Instant::now(), &read_now, &crate::fg::exe_name, &crate::fg::agent_port);
         let row = |pty: u32| got.iter().find(|r| r.pty == pty).unwrap().ports.clone();
         assert_eq!(row(1), vec![Port { port: a_port, wide: false, name: name.clone() }]);
         assert_eq!(row(2), vec![], "another terminal's tree lists none of it");

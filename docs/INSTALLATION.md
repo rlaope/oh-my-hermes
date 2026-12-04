@@ -1123,7 +1123,8 @@ wake pipe on real Windows pipes.
   blossom clusters and falling petals; aurora deep teal with ribbons of
   scattered tiles; ember a dark warm brown with a flame flickering in a
   warm glow and rising embers; kanagawa-wave deep sumi-ink with rolling ocean
-  swell ribbons and sea spray sparkles; gold a sun in a breathing glow; violet
+  swell ribbons and sea spray sparkles; desktop-navy Hermes Desktop's navy with
+  one thin line that runs from blue through red to yellow, as under that app's composer, and a light going along it; gold a sun in a breathing glow; violet
   pastel jellyfish with pulsing bells; graphite a cloud raining into a
   rippling puddle. A terminal with a
   light background gets each look's pale ground instead.
@@ -1549,7 +1550,7 @@ Esc closes it):
 | Ctrl+R, Ctrl+D | In the `/sessions` list, rename or delete the highlighted session: Ctrl+R makes the search box (the list's last row on a short terminal) its title (Enter renames it, Esc cancels, an empty title is refused); Ctrl+D asks on the row and a second Ctrl+D deletes it, any other key keeps it; the session you are in is not deleted, and what Hermes refuses is said on the row |
 | ↑ / ↓, Enter, Esc, ←, q, Ctrl+C | In the agent list, move, show the highlighted agent's session on the main screen (its log where Hermes cannot show it; on main, back to main's session), or go back; any other key does nothing there |
 | x, s | In the agent list, on an agent: x twice interrupts it; s steers it with the next line you send (Esc cancels) |
-| ↑ / ↓ or a click, Enter, Esc | In the `/theme` picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave) on the logo, the card and the chrome, keep it, or put the one in use back; `/theme <look>` keeps one at once |
+| ↑ / ↓ or a click, Enter, Esc | In the `/theme` picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave, desktop-navy) on the logo, the card and the chrome, keep it, or put the one in use back; `/theme <look>` keeps one at once |
 | Click | On a row of the agent list, shows that agent's session as Enter does (on main, leaves the list and goes back to main's session) |
 | Enter, Esc | In a subagent's session on the main screen, Enter sends what you typed to that agent (a steer while it runs; after it ended, a turn that continues it where Hermes can); Esc goes back to main; slash commands, `!` lines and images stay in the composer |
 | ← / →, q or Esc | In an agent's log, show the agent before or after, or go back; the pager's keys scroll it |
@@ -1917,6 +1918,18 @@ command prints opens a pager; a pager opens only when you ask for one
 (`/history`, `/keys`, `/logs`, `/dag`, `/bots`, an agent's log), and output that arrives while
 one is open is in the transcript when you leave it.
 
+If Hermes paused a session after losing a turn in a gateway restart, open it and
+run `/queue`. The section **Held by Hermes** shows which prompts are queued and
+which turn was lost. Use `/queue cancel N` for any queued input you don't want
+to run, then `/queue discard N` for the lost turn, using the numbers shown for
+those entries (lines queued in this terminal are listed apart, with their own
+numbers, and are edited with the Up key). A cancel that arrives just as Hermes
+starts that input stops it. Discarding does not replay the lost turn, but it can
+let the remaining queued inputs run. New prompts stay in your draft while the
+queue is paused. Retry a blocked `/model` switch after settling the lost turn.
+To delete the session, clear its pending inputs, switch away, then use Ctrl+D
+twice on its row in `/sessions`.
+
 Slash commands the OMH TUI runs itself: `/help` (which also lists, in Hermes'
 words, any skill whose name a built-in command takes, such as Hermes' own
 `plan`, and which runs as `/skill <name>`; that is no notice at the start),
@@ -2194,15 +2207,17 @@ The OMH TUI opens with the theme `omh theme use` saved under the OMH home
 (see [TUI Themes](#tui-themes)); `/theme <name>` switches the open session only.
 
 A fresh session's launch draws the block logo, the banner's title and a
-launch card in one of nine launch looks: `spectrum` (the logo swept through
+launch card in one of ten launch looks: `spectrum` (the logo swept through
 the tool kind hues, a box per section, soft violet labels and rails, the
 default), `violet` (one box),
 `gold` (one box in two columns), `graphite` (grey and white with turquoise
 hyphens, a rule above and below), `sakura` (pastel pink, sky blue and cream,
 one box), `moonlit` (moonlight yellow and silver over navy, a rule above and
 below), `aurora` (emerald and teal into violet, a box per section), `ember`
-(amber through orange to crimson, one box in two columns) or `kanagawa-wave`
-(indigo, spring teal and violet over sumi-ink, rules without side edges). The look also
+(amber through orange to crimson, one box in two columns), `kanagawa-wave`
+(indigo, spring teal and violet over sumi-ink, rules without side edges) or
+`desktop-navy` (Hermes Desktop's white and electric blue over its navy, rules
+without side edges). The look also
 tints the chrome: the composer's rules and the frames drawn like them take
 its card-edge colour, and a tool call's rail and the working row's spinner
 its label colour (a failed or denied call's rail stays red), as do a sent
@@ -4138,7 +4153,7 @@ same write.
 
 ### TUI Themes
 
-OMH ships five palettes for the OMH TUI. They are part of the package, so
+OMH ships six palettes for the OMH TUI. They are part of the package, so
 switching is instant and offline, and nothing is installed into Hermes.
 
 | Theme | Skin name | Look |
@@ -4148,6 +4163,7 @@ switching is instant and offline, and nothing is installed into Hermes.
 | `crimson` | `omh-crimson` | Ember red-orange on deep crimson. |
 | `mono` | `omh-mono` | Neutral grayscale with white accents. |
 | `kanagawa` | `omh-kanagawa` | Kanagawa Wave: indigo, warm ivory, muted blue and violet. |
+| `desktop` | `omh-desktop` | Hermes Desktop: white and electric blue on deep navy. |
 
 ```sh
 omh theme                    # arrow-key picker with a live colour preview

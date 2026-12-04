@@ -39,15 +39,22 @@ class RuntimeReaderHistoryScalingTests(unittest.TestCase):
         parse_count = 0
         real_loads = json.loads
 
-        def counting_loads(value: str, *args: object, **kwargs: object) -> object:
+        def counting_loads(
+            value: str | bytes | bytearray, *args: object, **kwargs: object
+        ) -> object:
             nonlocal parse_count
-            if f'"scale":"{marker}"' in value:
+            text = value.decode("utf-8") if isinstance(value, (bytes, bytearray)) else value
+            if f'"scale":"{marker}"' in text:
                 parse_count += 1
             return real_loads(value, *args, **kwargs)
 
         with (
             patch.object(runtime_reader.json, "loads", side_effect=counting_loads),
-            patch.object(runtime_reader, "_read_jsonl", wraps=runtime_reader._read_jsonl) as read_jsonl,
+            patch.object(
+                runtime_reader,
+                "_read_jsonl_for_runs",
+                wraps=runtime_reader._read_jsonl_for_runs,
+            ) as read_jsonl,
             patch.object(
                 runtime_reader,
                 "_group_rows_by_run_id",
@@ -102,10 +109,12 @@ class RuntimeReaderHistoryScalingTests(unittest.TestCase):
             )
 
         receipt_path = journal_path.with_name(runtime_reader.EXTERNAL_EFFECT_RECEIPT_STORE_NAME)
-        self.assertEqual(parse_count, 5_000)
+        # Only the selected runs' rows are parsed: the filter drops the other
+        # 4,995 rows without decoding them.
+        self.assertEqual(parse_count, len(selected))
         self.assertEqual(sum(call.args[0] == journal_path for call in jsonl_calls), 1)
         self.assertEqual(sum(call.args[0] == receipt_path for call in jsonl_calls), 1)
-        self.assertEqual(sorted(len(call.args[0]) for call in group_calls), [0, 5_000])
+        self.assertEqual(sorted(len(call.args[0]) for call in group_calls), [0, len(selected)])
         self.assertEqual(sum(len(call.kwargs["journal_events"]) for call in summarize_calls), len(selected))
         self.assertEqual([run["journal_event_count"] for run in status["runs"]], [1] * len(selected))
 
@@ -155,10 +164,12 @@ class RuntimeReaderHistoryScalingTests(unittest.TestCase):
             )
 
         journal_path = receipt_path.with_name("events.jsonl")
-        self.assertEqual(parse_count, 50_000)
+        # Only the selected runs' receipts are parsed; the other 49,995 rows
+        # are filtered out without being decoded.
+        self.assertEqual(parse_count, len(selected))
         self.assertEqual(sum(call.args[0] == journal_path for call in jsonl_calls), 1)
         self.assertEqual(sum(call.args[0] == receipt_path for call in jsonl_calls), 1)
-        self.assertEqual(sorted(len(call.args[0]) for call in group_calls), [0, 50_000])
+        self.assertEqual(sorted(len(call.args[0]) for call in group_calls), [0, len(selected)])
         self.assertEqual(sum(len(call.kwargs["external_effect_receipts"]) for call in summarize_calls), len(selected))
         self.assertTrue(all(run["ci_observed"] for run in status["runs"]))
 

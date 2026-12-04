@@ -146,7 +146,7 @@ SHORTCUTS: tuple[tuple[str, str], ...] = (
                                         "session), or go back; any other key does nothing there"),
     ("x, s", "In the agent list, on an agent: x twice interrupts it; s steers it with the next line you send "
              "(Esc cancels)"),
-    ("↑ / ↓ or a click, Enter, Esc", "In the /theme picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave) on the logo, the card and the chrome, keep it, or put the one in use back; /theme <look> keeps one at once"),
+    ("↑ / ↓ or a click, Enter, Esc", "In the /theme picker, preview a launch look (spectrum, violet, gold, graphite, sakura, moonlit, aurora, ember, kanagawa-wave, desktop-navy) on the logo, the card and the chrome, keep it, or put the one in use back; /theme <look> keeps one at once"),
     ("Click", "On a row of the agent list, shows that agent's session as Enter does (on main, leaves the list "
               "and goes back to main's session)"),
     ("Enter, Esc", "In a subagent's session on the main screen, Enter sends what you typed to that agent (a steer "
