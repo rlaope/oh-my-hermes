@@ -125,14 +125,17 @@ person saw; `/queue discard N` sends `prompt.resolve_unknown` for a lost turn,
 including that admission's execution generation. No call is sent for a stale
 selection, across a replay gap before a fresh list, or to the legacy stdio
 gateway. The owner retires the admission and publishes the updated list; a
-completion for a cancelled queue row does not end the running turn. Discarding
+completion for a cancelled queue row does not end the running turn. A cancel
+that reaches Hermes just after it started that input interrupts that same
+input, and the TUI then says the change was not confirmed. Discarding
 a lost turn never replays it, but Hermes may run another input already queued
 behind it. OMH keeps new prompts in the composer while a lost turn holds the
 queue and does not auto-continue a session with recoverable pending inputs. The
 session picker and model switch tell the person to use `/queue` if a lost turn
 blocks the operation; recovery does not delete a session, retry the model
-switch, or bypass Hermes' mutation checks.
-When no turn runs,
+switch, or bypass Hermes' mutation checks. The local queue and Hermes' list are
+numbered separately, each from 1; a number in `/queue cancel N` or
+`/queue discard N` is always Hermes' list. When no turn runs,
 it sends a steer Hermes refused as an ordinary prompt. It also immediately sends
 the decline frame for a request it cannot show (a vault unlock or save-login prompt, a terminal,
 preview or window read, a preview action, a tour, a display sudo install, a

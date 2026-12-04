@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import unittest
-from unittest.mock import Mock
+from unittest.mock import patch
 
 from test_tui_modes import SID, answer, make_app, notices, type_text
+from omh.tui.app import App
 from omh.tui.gateway import Event
 from omh.tui.keys import CHAR, ENTER, Key
 from omh.tui.session_picker import SessionPicker, SessionRow
@@ -84,11 +85,68 @@ class PendingQueueTests(unittest.TestCase):
         self.assertFalse(self.app.turn_pending)
 
     def test_resume_does_not_schedule_auto_continue_while_the_owner_has_pending_work(self) -> None:
+        """Mutation: drop `pending_queue.rows` from `_auto_continue_held`: a `continue` is armed behind Hermes' own
+        queue. The session has work a resume would go on with, so only the pending rows hold it; without them the
+        same call arms it."""
+        with patch.object(App, "_resume_evidence", return_value="Hermes interrupted its last turn"):
+            for pending in ((LOST, FOLLOWER), (FOLLOWER,)):
+                with self.subTest(pending=[row["admission_id"] for row in pending]):
+                    self.resume(*pending)
+                    self.app._offer_resume_continue({})
+                    self.assertIsNone(self.app.auto_continue)
+            self.resume()
+            self.app._offer_resume_continue({})
+            self.assertIsNotNone(self.app.auto_continue, "nothing pending: the same resume goes on by itself")
+        self.assertEqual(self.client.calls, [])
+
+    def test_a_line_queued_in_this_terminal_is_not_sent_while_a_lost_turn_holds_the_session(self) -> None:
+        """Mutation: drop `pending_queue.paused` from `_drain_queue`: a local line goes into the paused session."""
+        self.resume()
+        self.app.turn_pending = True  # a turn runs, so Enter queues the line here
+        self.send("a line queued here")
+        self.assertEqual(len(self.app.queued), 1)
+        self.app.turn_pending = False
+        self.update(LOST)
+        self.app._drain_queue()
+        self.assertEqual(self.client.named("prompt.submit"), [])
+        self.assertEqual(len(self.app.queued), 1)
+        self.update()  # the lost turn was settled
+        self.app._drain_queue()
+        self.assertEqual([call["text"] for call in self.client.named("prompt.submit")], ["a line queued here"])
+
+    def test_cancel_is_for_a_queued_input_and_discard_for_a_lost_turn(self) -> None:
+        """Mutation: drop the verb check: `/queue cancel` on the lost turn sends `prompt.cancel` for it."""
         self.resume(LOST, FOLLOWER)
-        self.app.read_waiting_run = Mock()
-        self.app._offer_resume_continue({})
-        self.app.read_waiting_run.assert_not_called()
-        self.assertIsNone(self.app.auto_continue)
+        self.send("/queue")
+        self.send("/queue cancel 1")
+        self.send("/queue discard 2")
+        self.assertEqual(self.client.calls, [])
+        self.assertEqual(notices(self.app)[-2:], ["Use cancel for queued input and discard for a lost turn."] * 2)
+
+    def test_a_second_change_waits_for_the_answer_to_the_first(self) -> None:
+        """Mutation: drop the in-flight check: a discard goes out while the cancel before it is unanswered."""
+        self.resume(LOST, FOLLOWER)
+        self.send("/queue")
+        self.send("/queue cancel 2")
+        self.send("/queue discard 1")
+        self.assertEqual([method for method, _ in self.client.calls], ["prompt.cancel"])
+        answer(self.app, self.client, {"admission_id": "later", "ref": {"session_id": SID},
+                                      "status": "terminal", "outcome": "cancelled"})
+        # what the second command said is shown under its own echo, once the first one's answer is in
+        self.assertEqual(notices(self.app)[-2:], ["Queued input cancelled.",
+                                                  "Hermes has not answered the previous queue change yet."])
+        self.assertEqual([method for method, _ in self.client.calls], ["prompt.cancel"])
+
+    def test_a_number_that_names_no_listed_row_sends_nothing(self) -> None:
+        self.resume(LOST, FOLLOWER)
+        self.send("/queue")
+        for words in ("/queue cancel 0", "/queue cancel -1", "/queue cancel abc", "/queue cancel", "/queue remove 2",
+                      "/queue cancel 2 1", "/queue cancel 2.0"):
+            with self.subTest(words=words):
+                self.send(words)
+                self.assertEqual(notices(self.app)[-1], "Usage: /queue, /queue cancel N, or /queue discard N.")
+        self.send("/queue cancel 3")
+        self.assertIn("Run /queue again", notices(self.app)[-1])
         self.assertEqual(self.client.calls, [])
 
     def test_info_without_pending_and_info_for_another_session_leave_the_list_intact(self) -> None:
@@ -119,6 +177,24 @@ class PendingQueueTests(unittest.TestCase):
         self.assertEqual(notices(self.app)[-1], "Nothing is queued.")
         self.send("/queue discard 1")
         self.assertEqual(self.client.calls, [])
+        # it says why, not that a selection went stale: this gateway never lists such a row
+        self.assertIn("shared Hermes gateway", notices(self.app)[-1])
+        self.assertNotIn("Run /queue again", notices(self.app)[-1])
+
+    def test_the_two_lists_say_which_one_a_number_names(self) -> None:
+        """Both lists count from 1. Mutation: drop the header's words: `/queue cancel 1` reads as the local line 1."""
+        self.resume(FOLLOWER)
+        self.app.turn_pending = True
+        self.send("a line queued here")
+        self.send("/queue")
+        shown = notices(self.app)[-1].splitlines()
+        self.assertEqual(shown[0], "Queued in this terminal (sent one at a time as each turn ends):")
+        self.assertEqual(shown[1], "1. a line queued here")
+        self.assertEqual(shown[2], "Held by Hermes (its own numbers; /queue cancel and /queue discard act on this list only):")
+        self.assertEqual(shown[3], "1. [queued] queued input  (/queue cancel 1)")
+        self.send("/queue cancel 1")
+        self.assertEqual(self.client.calls, [("prompt.cancel", {"session_id": SID, "admission_id": "later"})])
+        self.assertEqual(len(self.app.queued), 1, "the local line is untouched")
 
     def test_delete_refusal_points_to_queue_recovery_instead_of_retrying(self) -> None:
         self.resume()

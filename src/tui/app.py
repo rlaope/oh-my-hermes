@@ -841,6 +841,10 @@ QUEUE_ROWS = 3
 QUEUE_EDIT_HINT = "Queued · ↑ to edit"
 QUEUE_HELD_HINT = "Held · ↑ to edit"
 PAUSED_QUEUE_NOTICE = "Hermes paused this session after a lost turn. Run /queue to see how to recover it."
+QUEUE_CONTROLS_SHARED_ONLY = (
+    "/queue cancel and /queue discard act on inputs a shared Hermes gateway holds. This session has none: "
+    "edit a line queued here with ↑."
+)
 SEND_NOW_HINT = "Queued · {key} to send now · ↑ to edit"
 # The Hermes commands whose reply may be a template that marks its values (`OUTPUT_MARKED`): /title answers from
 # `gateway/slash_commands_session.py::_handle_title_command` (Hermes bf0203a794, :976-996), whose lines
@@ -9509,7 +9513,8 @@ class App(ModesMixin, AgentViewMixin):
         if self.pending_queue.rows and not self.pending_queue.current:
             rows.append("Hermes has not refreshed its queue. Run /queue again after reconnecting.")
         if pending:
-            rows.append("Held by Hermes (numbered separately):")
+            # Both lists count from 1, and only this one takes a number: a local line is edited with ↑.
+            rows.append("Held by Hermes (its own numbers; /queue cancel and /queue discard act on this list only):")
             for number, line in enumerate(pending, start=1):
                 label, verb = ("lost in restart", "discard") if line.lost else ("queued", "cancel")
                 rows.append(f"{number}. [{label}] {line.text}  (/queue {verb} {number})")
@@ -9522,12 +9527,14 @@ class App(ModesMixin, AgentViewMixin):
         if matched is None:
             self.transcript.add_notice("Usage: /queue, /queue cancel N, or /queue discard N.", NOTICE_WARN)
             return
+        if not self.shared_gateway:  # the legacy stdio gateway lists no pending input, so there is nothing to select
+            self.transcript.add_notice(QUEUE_CONTROLS_SHARED_ONLY, NOTICE_WARN)
+            return
         queue, sid = self.pending_queue, self.sid
         verb, number = matched.groups()
         index = int(number) - 1
         line = queue.listed[index] if index < len(queue.listed) else None
-        if (not self.shared_gateway or not sid or self._switching() or not queue.current
-                or line is None or line not in queue.rows):
+        if not sid or self._switching() or not queue.current or line is None or line not in queue.rows:
             self.transcript.add_notice("That Hermes queue entry is no longer selected. Run /queue again.", NOTICE_WARN)
             return
         if line.lost != (verb == "discard"):
