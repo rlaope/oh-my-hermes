@@ -1,0 +1,127 @@
+{
+  "summary": {
+    "label": "ci",
+    "engine": "chromium",
+    "scenario": "park",
+    "n": 8,
+    "mb": 1,
+    "secs": 4,
+    "runs": 1,
+    "load": "90.7",
+    "measuredOn": "Playwright browser + vite dev + mock host (not the Tauri window)",
+    "heapOpenMB": {
+      "median": 15.7,
+      "min": 15.7,
+      "max": 15.7
+    },
+    "heapFillMB": {
+      "median": 24.3,
+      "min": 24.3,
+      "max": 24.3
+    },
+    "bufMB": {
+      "median": 66,
+      "min": 66,
+      "max": 66
+    },
+    "bufParkMB": {
+      "median": 8.7,
+      "min": 8.7,
+      "max": 8.7
+    },
+    "snapMB": {
+      "median": 4,
+      "min": 4,
+      "max": 4
+    },
+    "heapParkMB": {
+      "median": 18.3,
+      "min": 18.3,
+      "max": 18.3
+    },
+    "parked": {
+      "median": 7,
+      "min": 7,
+      "max": 7
+    },
+    "parkMs": {
+      "median": 1069,
+      "min": 1069,
+      "max": 1069
+    },
+    "terms": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "lines": {
+      "median": 40328,
+      "min": 40328,
+      "max": 40328
+    },
+    "renders": null,
+    "rendersHidden": null,
+    "selHidden": null,
+    "domMutations": null,
+    "nodes": {
+      "median": 585,
+      "min": 585,
+      "max": 585
+    },
+    "canvases": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "updates": null,
+    "scriptMs": {
+      "median": 211,
+      "min": 211,
+      "max": 211
+    },
+    "taskMs": {
+      "median": 621,
+      "min": 621,
+      "max": 621
+    },
+    "layoutMs": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "styleMs": {
+      "median": 2,
+      "min": 2,
+      "max": 2
+    },
+    "layouts": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "longFrames": null,
+    "maxGapMs": null
+  },
+  "runs": [
+    {
+      "run": 1,
+      "heapOpenMB": 15.7,
+      "heapFillMB": 24.3,
+      "bufMB": 66,
+      "terms": 8,
+      "lines": 40328,
+      "nodes": 585,
+      "canvases": 0,
+      "bufParkMB": 8.7,
+      "snapMB": 4,
+      "parked": 7,
+      "parkMs": 1069,
+      "heapParkMB": 18.3,
+      "scriptMs": 211,
+      "taskMs": 621,
+      "layoutMs": 0,
+      "styleMs": 2,
+      "layouts": 0
+    }
+  ]
+}

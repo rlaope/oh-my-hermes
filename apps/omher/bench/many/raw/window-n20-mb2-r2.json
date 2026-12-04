@@ -1,0 +1,2163 @@
+{
+  "meta": {
+    "label": "n20-mb2",
+    "n": 20,
+    "mb": 2,
+    "secs": 8,
+    "hold": 5000,
+    "commit": "7b5a8de82",
+    "macos": "26.6.2",
+    "cpu": "Apple M4 Pro",
+    "memGB": 48,
+    "measuredOn": "the debug Tauri app window (WKWebView), real PTYs, mock bridge; ps every 500 ms"
+  },
+  "run": 2,
+  "load": [
+    "24.0",
+    "40.9",
+    "29.5"
+  ],
+  "phases": {
+    "idle": {
+      "samples": 10,
+      "appRssMB": 152.2,
+      "appCpu": 2.2,
+      "webkitRssMB": 343.2,
+      "webkitCpu": 11.7,
+      "shellsRssMB": 0,
+      "shellsCpu": 0,
+      "totalRssMB": 495.4,
+      "uiRssMB": 495.4,
+      "uiCpu": 13.9
+    },
+    "opened": {
+      "samples": 10,
+      "appRssMB": 155.8,
+      "appCpu": 1.8,
+      "webkitRssMB": 452.2,
+      "webkitCpu": 2.4,
+      "shellsRssMB": 63.3,
+      "shellsCpu": 0,
+      "totalRssMB": 671.3,
+      "uiRssMB": 608,
+      "uiCpu": 4.2
+    },
+    "filled": {
+      "samples": 9,
+      "appRssMB": 198.2,
+      "appCpu": 2.3,
+      "webkitRssMB": 866.7,
+      "webkitCpu": 2.1,
+      "shellsRssMB": 69.7,
+      "shellsCpu": 0,
+      "totalRssMB": 1134.6,
+      "uiRssMB": 1064.9,
+      "uiCpu": 4.4
+    },
+    "bg": {
+      "samples": 15,
+      "appRssMB": 198.4,
+      "appCpu": 13,
+      "webkitRssMB": 872.9,
+      "webkitCpu": 23.1,
+      "shellsRssMB": 137.6,
+      "shellsCpu": 1.1,
+      "totalRssMB": 1208.9,
+      "uiRssMB": 1071.3,
+      "uiCpu": 36.1
+    },
+    "parked": {
+      "samples": 9,
+      "appRssMB": 204.3,
+      "appCpu": 3.2,
+      "webkitRssMB": 1597.6,
+      "webkitCpu": 7.1,
+      "shellsRssMB": 70.4,
+      "shellsCpu": 0,
+      "totalRssMB": 1872.3,
+      "uiRssMB": 1801.9,
+      "uiCpu": 10.3
+    }
+  },
+  "page": {
+    "ready": {
+      "phase": "ready",
+      "t": 1796273955339,
+      "opts": {
+        "n": 20,
+        "mb": 2,
+        "secs": 8,
+        "park": true,
+        "hold": 5000,
+        "dir": "/Users/khope@sionic.ai/.hermes/profiles/kami/cache/scratch/omher-window-work-HuamJs"
+      },
+      "ua": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko)"
+    },
+    "open-start": {
+      "phase": "open-start",
+      "t": 1796273960375
+    },
+    "opened": {
+      "phase": "opened",
+      "t": 1796273963004,
+      "terms": 20
+    },
+    "fill-start": {
+      "phase": "fill-start",
+      "t": 1796273968008
+    },
+    "filled": {
+      "phase": "filled",
+      "t": 1796273969190,
+      "fillMs": 1177,
+      "done": 20,
+      "bufMB": 152.1
+    },
+    "bg-start": {
+      "phase": "bg-start",
+      "t": 1796273974192
+    },
+    "bg-end": {
+      "phase": "bg-end",
+      "t": 1796273982695,
+      "updates": 0,
+      "selHidden": 0
+    },
+    "park-start": {
+      "phase": "park-start",
+      "t": 1796273987697
+    },
+    "parked": {
+      "phase": "parked",
+      "t": 1796273988500,
+      "parked": 19,
+      "parkMs": 800,
+      "bufParkMB": 8.6,
+      "snapMB": 11.5
+    },
+    "done": {
+      "phase": "done",
+      "t": 1796273993507,
+      "ids": 20
+    }
+  },
+  "webkitNames": [
+    "com.apple.WebKit.GPU",
+    "com.apple.WebKit.Networking",
+    "com.apple.WebKit.WebContent"
+  ],
+  "samples": [
+    {
+      "t": 1796273954314,
+      "app": {
+        "rssMB": 3.5,
+        "cpuS": 0,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "webkitNames": []
+    },
+    {
+      "t": 1796273954879,
+      "app": {
+        "rssMB": 136.6,
+        "cpuS": 0.24,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 143.5,
+        "cpuS": 0.43,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 106.4,
+        "cpuS": 0.09,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273955418,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.34,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 345.8,
+        "cpuS": 1.42,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 2
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.09,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273955958,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.35,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 344.4,
+        "cpuS": 1.62,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.09,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273956505,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.36,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343,
+        "cpuS": 1.89,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.09,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273957048,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.37,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343,
+        "cpuS": 1.9,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.09,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273957595,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.38,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343.2,
+        "cpuS": 1.93,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.09,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273958138,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.39,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343.2,
+        "cpuS": 1.94,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.09,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273958686,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.4,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343.2,
+        "cpuS": 1.96,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273959258,
+      "app": {
+        "rssMB": 152.2,
+        "cpuS": 0.42,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343.2,
+        "cpuS": 1.97,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273959809,
+      "app": {
+        "rssMB": 152.1,
+        "cpuS": 0.43,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343.4,
+        "cpuS": 1.98,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273960355,
+      "app": {
+        "rssMB": 152.1,
+        "cpuS": 0.45,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 343.2,
+        "cpuS": 2,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 0,
+        "cpuS": 0,
+        "procs": 0
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273960905,
+      "app": {
+        "rssMB": 152.7,
+        "cpuS": 0.48,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 380.5,
+        "cpuS": 2.31,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 3.2,
+        "cpuS": 0.01,
+        "procs": 2
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273961446,
+      "app": {
+        "rssMB": 153.3,
+        "cpuS": 0.55,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 423.7,
+        "cpuS": 2.86,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 19,
+        "cpuS": 0.06,
+        "procs": 6
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273961985,
+      "app": {
+        "rssMB": 154.7,
+        "cpuS": 0.62,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 443,
+        "cpuS": 3.38,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 34.8,
+        "cpuS": 0.11,
+        "procs": 11
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273962527,
+      "app": {
+        "rssMB": 155.2,
+        "cpuS": 0.69,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 446.5,
+        "cpuS": 3.91,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 50.6,
+        "cpuS": 0.16,
+        "procs": 16
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273963067,
+      "app": {
+        "rssMB": 155.8,
+        "cpuS": 0.75,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.1,
+        "cpuS": 4.37,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 107.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273963611,
+      "app": {
+        "rssMB": 155.8,
+        "cpuS": 0.76,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.2,
+        "cpuS": 4.41,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273964158,
+      "app": {
+        "rssMB": 155.8,
+        "cpuS": 0.77,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.2,
+        "cpuS": 4.41,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273964704,
+      "app": {
+        "rssMB": 155.8,
+        "cpuS": 0.78,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.2,
+        "cpuS": 4.42,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273965251,
+      "app": {
+        "rssMB": 155.7,
+        "cpuS": 0.79,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.2,
+        "cpuS": 4.43,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273965797,
+      "app": {
+        "rssMB": 155.8,
+        "cpuS": 0.81,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.2,
+        "cpuS": 4.44,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273966345,
+      "app": {
+        "rssMB": 155.8,
+        "cpuS": 0.82,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.2,
+        "cpuS": 4.45,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273966893,
+      "app": {
+        "rssMB": 155.8,
+        "cpuS": 0.82,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452,
+        "cpuS": 4.47,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273967433,
+      "app": {
+        "rssMB": 155.7,
+        "cpuS": 0.84,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.1,
+        "cpuS": 4.48,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273967981,
+      "app": {
+        "rssMB": 155.7,
+        "cpuS": 0.84,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 452.1,
+        "cpuS": 4.49,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 63.3,
+        "cpuS": 0.2,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273968592,
+      "app": {
+        "rssMB": 187.8,
+        "cpuS": 1.76,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 649.2,
+        "cpuS": 4.97,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 138.5,
+        "cpuS": 3.29,
+        "procs": 40
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273969133,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.3,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 869,
+        "cpuS": 5.57,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273969681,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.32,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.9,
+        "cpuS": 5.62,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273970230,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.33,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 867,
+        "cpuS": 5.64,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273970774,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.36,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 867,
+        "cpuS": 5.65,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273971322,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.37,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.9,
+        "cpuS": 5.66,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273971870,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.38,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.6,
+        "cpuS": 5.67,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273972417,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.39,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.6,
+        "cpuS": 5.69,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.4,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273972963,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.4,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.7,
+        "cpuS": 5.7,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273973503,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.41,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.7,
+        "cpuS": 5.71,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273974053,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.42,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.7,
+        "cpuS": 5.71,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 69.7,
+        "cpuS": 0.31,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273974601,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.5,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 866.8,
+        "cpuS": 5.77,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.3,
+        "cpuS": 0.4,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273975144,
+      "app": {
+        "rssMB": 198.2,
+        "cpuS": 2.57,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 867,
+        "cpuS": 5.88,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.3,
+        "cpuS": 0.4,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273975689,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 2.64,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 869.5,
+        "cpuS": 6.04,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.3,
+        "cpuS": 0.4,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273976231,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 2.7,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 870.2,
+        "cpuS": 6.17,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.3,
+        "cpuS": 0.41,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273976777,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 2.79,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 871,
+        "cpuS": 6.3,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.3,
+        "cpuS": 0.41,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273977318,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 2.85,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 871.8,
+        "cpuS": 6.42,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.4,
+        "cpuS": 0.41,
+        "procs": 40
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273977862,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 2.92,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 872.7,
+        "cpuS": 6.54,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.6,
+        "cpuS": 0.41,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273978406,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 872.9,
+        "cpuS": 6.69,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.6,
+        "cpuS": 0.41,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273978952,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.07,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 873.2,
+        "cpuS": 6.79,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.7,
+        "cpuS": 0.41,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273979496,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.14,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 873.6,
+        "cpuS": 6.94,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.9,
+        "cpuS": 0.41,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273980043,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.22,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 873.9,
+        "cpuS": 7.06,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.9,
+        "cpuS": 0.42,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273980588,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.29,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 874.3,
+        "cpuS": 7.2,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.9,
+        "cpuS": 0.44,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273981130,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.36,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 874.7,
+        "cpuS": 7.3,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.9,
+        "cpuS": 0.45,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273981672,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.43,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 875.5,
+        "cpuS": 7.43,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.9,
+        "cpuS": 0.48,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273982212,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.49,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 876.1,
+        "cpuS": 7.53,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.9,
+        "cpuS": 0.48,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273982754,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.57,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 876.9,
+        "cpuS": 7.65,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 137.9,
+        "cpuS": 0.49,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273983301,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.64,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 877.7,
+        "cpuS": 7.78,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 138.1,
+        "cpuS": 0.53,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273983846,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.71,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 878.4,
+        "cpuS": 7.89,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 138.2,
+        "cpuS": 0.54,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273984394,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.79,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 879.2,
+        "cpuS": 8.03,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 138.2,
+        "cpuS": 0.57,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273984941,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.88,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 879.8,
+        "cpuS": 8.16,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 138.2,
+        "cpuS": 0.58,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273985492,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 3.96,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 880.5,
+        "cpuS": 8.29,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 138.2,
+        "cpuS": 0.58,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273986060,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 4.07,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 881.4,
+        "cpuS": 8.42,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 138.2,
+        "cpuS": 0.58,
+        "procs": 39
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273986606,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 4.14,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 894,
+        "cpuS": 8.62,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 77.5,
+        "cpuS": 0.41,
+        "procs": 22
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273987152,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 4.19,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 894.3,
+        "cpuS": 8.71,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273987694,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 4.2,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 894.3,
+        "cpuS": 8.72,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273988240,
+      "app": {
+        "rssMB": 198.4,
+        "cpuS": 4.21,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1526.9,
+        "cpuS": 9.03,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273988783,
+      "app": {
+        "rssMB": 204.3,
+        "cpuS": 4.27,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1597.6,
+        "cpuS": 9.41,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273989330,
+      "app": {
+        "rssMB": 204.3,
+        "cpuS": 4.29,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1597.6,
+        "cpuS": 9.44,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273989870,
+      "app": {
+        "rssMB": 204.3,
+        "cpuS": 4.3,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1597.6,
+        "cpuS": 9.46,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273990413,
+      "app": {
+        "rssMB": 204.3,
+        "cpuS": 4.32,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1597.6,
+        "cpuS": 9.48,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273990960,
+      "app": {
+        "rssMB": 204.3,
+        "cpuS": 4.34,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1597.6,
+        "cpuS": 9.53,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273991504,
+      "app": {
+        "rssMB": 204.3,
+        "cpuS": 4.37,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1597.5,
+        "cpuS": 9.57,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273992051,
+      "app": {
+        "rssMB": 204.3,
+        "cpuS": 4.38,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1597.5,
+        "cpuS": 9.61,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273992592,
+      "app": {
+        "rssMB": 204.4,
+        "cpuS": 4.4,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1598.4,
+        "cpuS": 9.71,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    },
+    {
+      "t": 1796273993139,
+      "app": {
+        "rssMB": 204.4,
+        "cpuS": 4.41,
+        "procs": 1
+      },
+      "webkit": {
+        "rssMB": 1598.4,
+        "cpuS": 9.72,
+        "procs": 3
+      },
+      "shells": {
+        "rssMB": 70.4,
+        "cpuS": 0.39,
+        "procs": 20
+      },
+      "bridge": {
+        "rssMB": 108.5,
+        "cpuS": 0.1,
+        "procs": 2
+      },
+      "webkitNames": [
+        "com.apple.WebKit.GPU",
+        "com.apple.WebKit.Networking",
+        "com.apple.WebKit.WebContent"
+      ]
+    }
+  ]
+}

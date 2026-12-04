@@ -1,5 +1,5 @@
-// After omher's own installer ends well (the sidebar "!" popover, or the first-run screen that installs Hermes and
-// oh-my-hermes), the app shows a bot's chat with one quiet line above the composer, once: pressing it puts a
+// After omher's own oh-my-hermes install ends well (the sidebar "!" popover: Hermes was there, oh-my-hermes was not),
+// the app shows a bot's chat with one quiet line above the composer, once: pressing it puts a
 // model-setup request in the composer (the bot's own `/…model-setup` command from `skills.list`, then one sentence
 // in the app's language). Nothing is sent; the person reads it, may edit it and presses Enter. The line is offered
 // only when the bot's skills really hold that command (asked again for about a minute); else it says only that the
@@ -16,6 +16,10 @@
 // Kept on this computer under PROMPT_KEY: "pending" from the install's success until the person presses the action
 // or the x, then "done" for good. A person who had oh-my-hermes all along, or installed it outside omher, never has
 // "pending", so never sees the line.
+//
+// The first-run screen's install (Hermes was missing) offers no line (khope, 2026-12-03: "non-developer first run
+// starts at the bot's chat"): it only lands in the default bot's chat, where the connect block asks for an AI account
+// and `ready.ts` picks the first model after sign-in.
 import { useSyncExternalStore } from "react";
 import type { PluginRow, Skill } from "../lib/protocol";
 import { getStore } from "../state/store";
@@ -36,9 +40,6 @@ export interface PromptState {
   command: string | null;
   /** With `ready`: the bot's running gateway has not loaded the oh-my-hermes plugin yet. */
   restart: boolean;
-  /** "default": the first-run screen installed Hermes, so the check waits for the default bot (the installer's own
-   *  profile is the new person's bot); null: the bot in view. */
-  want: "default" | null;
 }
 
 /** Waits before each `skills.list` read: one at once, then again for about a minute. */
@@ -93,7 +94,7 @@ export function createOmhPrompt(deps: PromptDeps) {
       /* no storage: it holds for this run */
     }
   };
-  let state: PromptState = { phase: read() === "pending" ? "pending" : "off", bot: null, command: null, restart: false, want: null };
+  let state: PromptState = { phase: read() === "pending" ? "pending" : "off", bot: null, command: null, restart: false };
   let run = 0;
   const fns = new Set<() => void>();
   const set = (p: Partial<PromptState>) => {
@@ -101,21 +102,24 @@ export function createOmhPrompt(deps: PromptDeps) {
     for (const f of [...fns]) f();
   };
 
-  /** The installer ended well: offer the line once (never again after it was pressed or closed). `want` "default":
-   *  Hermes itself was just installed, so the person lands in the default bot's chat. */
-  const installed = (want: "default" | null = null) => {
+  /** The installer ended well: offer the line once (never again after it was pressed or closed). */
+  const installed = () => {
     if (read() === "done") return;
     write("pending");
     run += 1;
-    set({ phase: "pending", bot: null, command: null, restart: false, want });
-    deps.showChat(want);
+    set({ phase: "pending", bot: null, command: null, restart: false });
+    deps.showChat(null);
   };
+
+  /** The first-run screen installed Hermes: land in the default bot's chat (the installer's own profile is the new
+   *  person's bot) and offer no line; nothing is kept. */
+  const firstRun = () => deps.showChat("default");
 
   /** Ask `bot`'s skills for the command, again for about a minute; the line or the restart line follows. */
   const check = async (bot: string) => {
     if (state.phase !== "pending") return;
     const mine = ++run;
-    set({ phase: "checking", bot, want: null });
+    set({ phase: "checking", bot });
     for (const ms of deps.delays ?? CHECK_DELAYS) {
       if (ms) await deps.sleep(ms);
       if (run !== mine) return;
@@ -155,6 +159,7 @@ export function createOmhPrompt(deps: PromptDeps) {
       };
     },
     installed,
+    firstRun,
     check,
     finish,
     used,
@@ -189,9 +194,14 @@ export function getOmhPrompt(): OmhPrompt {
   return single;
 }
 
-/** The installer's success path calls this (addOmh.ts; BridgeGate.tsx with "default", Hermes was just installed). */
-export function omhInstalled(want: "default" | null = null): void {
-  getOmhPrompt().installed(want);
+/** The oh-my-hermes installer's success path calls this (addOmh.ts). */
+export function omhInstalled(): void {
+  getOmhPrompt().installed();
+}
+
+/** The first-run screen's success path (BridgeGate.tsx: Hermes was just installed): the default bot's chat, no line. */
+export function hermesInstalled(): void {
+  getOmhPrompt().firstRun();
 }
 
 export function useOmhPrompt(): PromptState {

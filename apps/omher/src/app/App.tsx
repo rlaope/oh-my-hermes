@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo } from "react";
 import "../theme/tokens.css";
 import "../theme/base.css";
+import "../theme/hermes.css";
 import "./app.css";
 import { getStore, useStore } from "../state/store";
 import { MentionContext, type Mentions } from "../chat/parts/Mention";

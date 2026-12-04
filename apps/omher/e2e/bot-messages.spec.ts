@@ -154,6 +154,31 @@ test("an ordinary background process that finished is one quiet line, live and f
   await expect(page.getByTestId("process-done-line")).toHaveText("A background process failed with code 2");
 });
 
+test("completion turns that said nothing new fold into one quiet line, live and from history", async ({ page }) => {
+  const bubbles = await page.getByTestId("bubble-bot").count();
+  const rows = await page.locator("[data-testid=activity]").count();
+  await mock("mock.processDone", { bot: "default", state: "ok", exit: 0, quiet: true });
+  const line = page.getByTestId("process-done-line");
+  await expect(line).toHaveAttribute("data-quiet", "");
+  await expect(line).toHaveText("Background task ended · already reported");
+  await mock("mock.processDone", { bot: "default", state: "failed", exit: 1, quiet: true });
+  await expect(line).toHaveCount(1);
+  await expect(line).toHaveAttribute("data-times", "2");
+  await expect(line).toHaveText("2 background tasks ended · already reported");
+  // no bubble, no "[SILENT]" and no worked-for row for either turn
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(bubbles);
+  await expect(page.locator("[data-testid=activity]")).toHaveCount(rows);
+  await expect(page.getByText("[SILENT]")).toHaveCount(0);
+  await page.getByTestId("process-done-toggle").click();
+  await expect(page.getByTestId("process-done-detail")).toHaveText("A background process failed with code 1");
+  await shot(page, "background-process-quiet");
+  await page.reload();
+  await openBot(page, "default");
+  await expect(page.getByTestId("process-done-line")).toHaveCount(1);
+  await expect(page.getByTestId("process-done-line")).toHaveAttribute("data-times", "2");
+  await expect(page.getByTestId("bubble-bot")).toHaveCount(bubbles);
+});
+
 test("a refused send says so with Hermes' reason, and a send no reply can wake says that, live and from history", async ({ page }) => {
   await mock("mock.botAsk", { bot: "default", to: "omh-tui", message: MESSAGE, refused: "runtime_unavailable" });
   const card = page.getByTestId("bot-ask");

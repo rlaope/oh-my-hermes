@@ -355,16 +355,20 @@ test("a person with oh-my-hermes from the start never sees it", async ({ page })
   expect(ops).not.toContain("skills.list"); // nothing asked for it
 });
 
-test("the first-run screen's install (Hermes was missing) brings the same line", async ({ page }) => {
+// Reversal (khope, 2026-12-03: "non-developer first run starts at the bot's chat"): this test used to pin that the
+// first-run install brings the model-setup line. Now that path shows no line; the chat's connect block and ready.ts
+// lead to a working model. The popover install (Hermes present, oh-my-hermes missing) keeps the line (tests above).
+test("the first-run screen's install (Hermes was missing) lands in the default bot's chat with no model-setup line", async ({ page }) => {
   await mock("mock.skills", { add: [MODEL_SETUP] });
   await open(page, { gate: "missing" });
   await expect(page.getByTestId("setup-screen")).toBeVisible();
   await page.getByTestId("setup-install").click();
   // Hermes was just installed: the installer's own default profile is the person's bot, and the app lands there
   await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
-  await expect(page.getByTestId("omh-prompt")).toBeVisible();
-  await page.getByTestId("omh-prompt-fill").click();
-  await expect(page.getByTestId("composer")).toHaveValue(`/omh-model-setup ${ASK.en}`);
+  await page.waitForTimeout(800);
+  await expect(page.getByTestId("omh-prompt")).toHaveCount(0);
+  await expect(page.getByTestId("omh-prompt-restart")).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem("omher.omhPrompt"))).toBeNull();
   expect((await sends()).length).toBe(0);
 });
 

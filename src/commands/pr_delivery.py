@@ -39,6 +39,8 @@ from ..plugin_bundle.omh import pr_delivery
 from .common import _paths, _print_json, _wants_json
 
 CHANGE_SCHEMA_VERSION = "omh_pr_delivery_grant_change/v1"
+# How many opened-PR and refusal rows `show` carries, newest first.
+RECENT_LIMIT = 20
 # Hermes sets this for every command its terminal tool runs
 # (`tools/environments/local.py` copies the session's context variables into
 # the child's environment). A person's own shell does not have it.
@@ -175,6 +177,9 @@ def cmd_pr_delivery_show(args: argparse.Namespace) -> int:
     payload = dict(pr_delivery.read_grant(paths.omh_home, paths.hermes_home))
     payload["profile"] = _profile(paths)
     payload["scope_if_on"] = list(pr_delivery.ALLOWED_ACTIONS)
+    recent = pr_delivery.read_recent(paths.omh_home, paths.hermes_home, limit=RECENT_LIMIT)
+    payload["recent_opened"] = recent["opened"]
+    payload["recent_blocked"] = recent["blocked"]
     if _wants_json(args):
         _print_json(payload)
         return 0
@@ -183,6 +188,8 @@ def cmd_pr_delivery_show(args: argparse.Namespace) -> int:
         print(f"  Branch prefix: {payload['branch_prefix']}  (turned on {payload['granted_at']})")
     else:
         print(f"  Reason: {payload['reason']}")
+    print(f"  Recently opened PRs: {len(recent['opened'])} (newest {RECENT_LIMIT} shown with --json)")
+    print(f"  Recently refused commands: {len(recent['blocked'])} (newest {RECENT_LIMIT} shown with --json)")
     _print_scope(on=payload["state"] == "on")
     print(f"  Change it: {pr_delivery.TURN_ON_COMMAND} | {pr_delivery.TURN_OFF_COMMAND}")
     return 0

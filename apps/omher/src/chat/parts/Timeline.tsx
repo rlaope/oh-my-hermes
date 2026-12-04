@@ -13,15 +13,19 @@ import { ActivityFallback, CardFallback, RoutineFallback } from "./fallbacks";
 import { PluginAddedCard, RoutineAddedCard } from "../../pages/ChatCards";
 import { ThreadLinkLine, ThreadRouteCard } from "../cards/ThreadNotes";
 import { BotAskCard, BotInBubble, BotReplyLine, ProcessDoneLine } from "../cards/BotMessages";
+import { SplitTaskCard } from "../cards/SplitTask";
 import { BriefNotice, WatchLine } from "../../routines/WatchLine";
 import { t } from "../../i18n";
 import { Avatar } from "../../ui";
 import { useBotReady } from "../connect/ready";
 import { isMac } from "../../app/shortcuts";
 import { JumpPill, PinnedOwn, useTimelineNav } from "./TimelineJump";
+import { NowLine } from "./NowLine";
 
 /** A time label goes in when the day changes, or after a quiet gap within the same day. */
 const GAP = 30 * 60;
+// how long a click inside the timeline pauses the stick-to-bottom pull while what it opened is drawn
+const HOLD_MS = 1000;
 
 function divider(prev: TimelineItem | undefined, cur: TimelineItem): string | null {
   if (!prev || !sameDay(prev.ts, cur.ts)) return dayLabel(cur.ts);
@@ -80,11 +84,40 @@ export function Timeline({
   const keptFiles =
     lastUserAt >= 0 && items.slice(lastUserAt + 1).some((i) => i.kind === "activity" && i.turn.steps.some((st) => st.diff?.length));
 
+  // What the person just clicked open or shut ("Worked for …", a step, a card's details, a raw/plain switch): for a
+  // moment the stick-to-bottom pull leaves the view alone while rows change size, and when rows ABOVE the clicked
+  // control grow or shrink the view follows by that much, so the control stays under the pointer. A scroll that moves
+  // nothing above it (a diff bringing itself into view: DiffView) is left as it is.
+  // `missed`: new content arrived below while the hold paused the pull; the hold's end catches up with it
+  const held = useRef<{ el: HTMLElement; off: number; top: number; until: number; missed: boolean } | null>(null);
+  const keepHeld = () => {
+    const h = held.current;
+    const box = ref.current;
+    if (!h || !box) return false;
+    if (!h.el.isConnected || performance.now() > h.until) {
+      held.current = null;
+      return false;
+    }
+    const top = h.el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    const off = top + box.scrollTop;
+    const grew = off - h.off;
+    const drift = top - h.top;
+    // only the part of the drift the rows above caused
+    if (Math.abs(grew) >= 1 && Math.abs(drift) >= 1 && Math.sign(grew) === Math.sign(drift)) box.scrollTop += Math.sign(drift) * Math.min(Math.abs(drift), Math.abs(grew));
+    h.top = h.el.getBoundingClientRect().top - box.getBoundingClientRect().top;
+    h.off = h.top + box.scrollTop;
+    return true;
+  };
+
   // Stick to the bottom unless the person scrolled up; jump to the bottom on bot switch.
   useLayoutEffect(() => {
     const el = ref.current;
     if (!el) return;
-    if (lastBot.current !== bot.name || pinned.current) el.scrollTop = el.scrollHeight;
+    if (lastBot.current !== bot.name) {
+      held.current = null;
+      el.scrollTop = el.scrollHeight;
+    } else if (keepHeld()) held.current!.missed = true;
+    else if (pinned.current) el.scrollTop = el.scrollHeight;
     lastBot.current = bot.name;
     nav.measure();
   }, [bot.name, items, writing, typing, nav.measure]);
@@ -93,8 +126,12 @@ export function Timeline({
   useEffect(() => {
     const el = ref.current;
     if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver(() => {
-      if (pinned.current) el.scrollTop = el.scrollHeight;
+    const ro = new ResizeObserver((rows) => {
+      const h = held.current;
+      if (keepHeld()) {
+        // a row other than the clicked one grew (the answer, a file loading): the pull it missed comes at the hold's end
+        if (rows.some((r) => !r.target.contains(h!.el))) h!.missed = true;
+      } else if (pinned.current) el.scrollTop = el.scrollHeight;
     });
     // and each turn's activity: a fan-out card grows after its turn ended, as its subagents report back
     for (const row of el.querySelectorAll(".row-assistant, .row-activity")) ro.observe(row);
@@ -205,6 +242,8 @@ export function Timeline({
         return <BotInBubble bot={bot} item={it} />;
       case "processDone":
         return <ProcessDoneLine item={it} />;
+      case "splitTask":
+        return <SplitTaskCard bot={bot} item={it} />;
     }
   };
 
@@ -248,6 +287,35 @@ export function Timeline({
       // focusable by a click, so End / ⌘↓ (Ctrl+End off macOS) can take the view back to the bottom, and Alt+ArrowUp /
       // Alt+ArrowDown move between the person's own messages (in the composer those keys recall earlier prompts)
       tabIndex={-1}
+      onClickCapture={(e) => {
+        const el = ref.current;
+        const x = (e.target as HTMLElement).closest<HTMLElement>("[aria-expanded], [aria-pressed]");
+        if (!el || !x || !el.contains(x)) return;
+        const top = x.getBoundingClientRect().top - el.getBoundingClientRect().top;
+        const hold = { el: x, top, off: top + el.scrollTop, until: performance.now() + HOLD_MS, missed: false };
+        held.current = hold;
+        const row = x.closest<HTMLElement>(".row") ?? x;
+        // the hold ends: a person still at the bottom catches up with what streamed in meanwhile
+        setTimeout(() => {
+          if (held.current !== hold) return;
+          held.current = null;
+          if (hold.missed && pinned.current) el.scrollTop = el.scrollHeight;
+          nav.measure();
+        }, HOLD_MS);
+        // once the rows are drawn: opened details that reach below the view let go of the bottom (the pill shows);
+        // a small change at the bottom, or rows below the clicked one growing (a streaming answer), keep sticking there.
+        // Only the person scrolling up (onScroll) lets go otherwise.
+        requestAnimationFrame(() =>
+          requestAnimationFrame(() => {
+            const was = pinned.current;
+            const ownBelow = row.getBoundingClientRect().bottom - el.getBoundingClientRect().bottom >= 40;
+            pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < 40 || (was && !ownBelow);
+            lastTop.current = el.scrollTop;
+            if (was !== pinned.current) nav.letGo(!pinned.current);
+            nav.measure();
+          }),
+        );
+      }}
       onKeyDown={(e) => {
         const tgt = e.target as HTMLElement;
         if (tgt.closest("input, textarea, select, [contenteditable]")) return;
@@ -264,6 +332,13 @@ export function Timeline({
       }}
       onScroll={(e) => {
         const el = e.currentTarget;
+        // the person (or a scroll of the page's own) moved the view while a click holds: that move is theirs, so the
+        // hold measures from here on
+        const h = held.current;
+        if (h?.el.isConnected) {
+          h.top = h.el.getBoundingClientRect().top - el.getBoundingClientRect().top;
+          h.off = h.top + el.scrollTop;
+        }
         const was = pinned.current;
         // only the person scrolling up lets go of the bottom: a reflow (the side panel opening narrows the column)
         // also fires scroll, with the bottom moved away but the position not moved up
@@ -274,6 +349,8 @@ export function Timeline({
         nav.measure();
       }}
     >
+      {/* what the bot is doing while the live line is out of view; it stacks above the pinned own message (nowline.css) */}
+      <NowLine chatKey={bot.name} scroller={ref} onJump={nav.jump} />
       <PinnedOwn nav={nav} />
       {!chat?.loaded && items.length === 0 && <div className="day">{t("tl.loading")}</div>}
       {chat?.openError && (

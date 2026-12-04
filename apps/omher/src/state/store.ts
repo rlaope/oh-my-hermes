@@ -16,6 +16,7 @@ import { getDraft } from "../app/drafts";
 import { remoteOnly } from "../app/remote";
 import { openModelPicker } from "../lib/modelPickerEvent";
 import { moveInSidebar } from "./order";
+import { setPagePalette } from "../theme/pagePalette";
 import { lang, LANG_KEY, readLang, setLang, t as tr, type Key, type Lang } from "../i18n";
 import type {
   PlatformsRead,
@@ -75,6 +76,7 @@ import type {
 import type { AgentRunSummary, CliAgent, NodePr, RunDetail } from "../lib/runs";
 import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
+import { doneOf, sleptFor, type LastDone } from "./workStatus";
 
 export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
 
@@ -394,9 +396,13 @@ export type BotInItem = {
   expectsReply: boolean;
   expecting?: string;
 };
-/** Background processes of the bot finished (rule 59): one quiet line, never a command or an output. */
-export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number } & ProcessDone;
-const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone"]);
+/** Background processes of the bot finished (rule 59): one quiet line, never a command or an output. `quiet`: the
+ *  turn it opened said nothing new (already reported); `times`: that many such lines in a row, folded into this one. */
+export type ProcessDoneItem = { kind: "processDone"; id: string; ts: number; times?: number } & ProcessDone;
+/** A thread's first row when the bot opened it from its main chat: the task it handed over (the bot's, drawn as its
+ *  card on the left, never the person's bubble) and the person's own words there (`asked`). */
+export type SplitTaskItem = { kind: "splitTask"; id: string; ts: number; task: string; asked?: string };
+const TEAMMATE_KINDS: ReadonlySet<ChatItem["kind"]> = new Set(["botAsk", "botReply", "botIn", "processDone", "splitTask"]);
 
 export type ChatItem =
   | MessageItem
@@ -414,7 +420,8 @@ export type ChatItem =
   | BotAskItem
   | BotReplyItem
   | BotInItem
-  | ProcessDoneItem;
+  | ProcessDoneItem
+  | SplitTaskItem;
 export type TimelineItem = ChatItem;
 
 /** The chat key of the bot a teammate message names (`ref`, a profile as the bridge that read it knows it), when that
@@ -490,6 +497,8 @@ function teammateItem(m: Msg): ChatItem | null {
   }
   if (m.kind === "bot_in" && m.bot_in) return botInItem(m.id, m.ts, m.bot_in);
   if (m.kind === "process_done" && m.process_done) return processDoneItem(m.id, m.ts, m.process_done);
+  if (m.kind === "split_task" && m.split_task?.task)
+    return { kind: "splitTask", id: m.id, ts: m.ts, task: m.split_task.task, ...(m.split_task.asked ? { asked: m.split_task.asked } : {}) };
   return null;
 }
 
@@ -502,7 +511,46 @@ function processDoneItem(id: string, ts: number, d: ProcessDone): ProcessDoneIte
     ...(typeof d.exit === "number" ? { exit: d.exit } : {}),
     ...(d.subagent ? { subagent: true } : {}),
     ...(typeof d.count === "number" && d.count > 1 ? { count: d.count, failed: typeof d.failed === "number" ? d.failed : 0 } : {}),
+    ...(d.quiet ? { quiet: true } : {}),
   };
+}
+
+/** Runs of background completions whose turns said nothing new, folded: each run is its first line, `times` long, with
+ *  the newest end state. Anything between two of them (a message, a turn that worked) ends the run. */
+export function foldQuietWakes(items: ChatItem[]): ChatItem[] {
+  let out: ChatItem[] | null = null;
+  for (let k = 0; k < items.length; k++) {
+    const it = items[k];
+    const acc: ChatItem[] = out ?? items.slice(0, k);
+    const prev = acc[acc.length - 1];
+    if (it.kind === "processDone" && it.quiet && prev?.kind === "processDone" && prev.quiet) {
+      const { id: _i, ts: _t, times: _n, ...latest } = it;
+      acc[acc.length - 1] = { ...prev, ...latest, id: prev.id, ts: prev.ts, times: (prev.times ?? 1) + (it.times ?? 1) };
+      out = acc;
+    } else if (out) out.push(it);
+  }
+  return out ?? items;
+}
+
+/** A turn a background completion opened ended saying nothing new (`turn.end` quiet): its line reads already
+ *  reported, the turn's activity row goes when it did no work, and a run of such lines folds into one. */
+function quietWake(c: Chat, turnId: string, worked: boolean): Chat {
+  const at = c.items.findIndex((i) => i.kind === "activity" && i.id === turnId);
+  if (at < 0) return c;
+  let line = -1;
+  for (let k = at - 1; k >= 0; k--) {
+    const i = c.items[k];
+    if (i.kind === "processDone") {
+      line = k;
+      break;
+    }
+    if (i.kind !== "botReply") break;
+  }
+  if (line < 0) return c;
+  const items = c.items
+    .map((i, k) => (k === line && i.kind === "processDone" ? { ...i, quiet: true } : i))
+    .filter((_, k) => worked || k !== at);
+  return withItems(c, foldQuietWakes(items));
 }
 
 function botInItem(id: string, ts: number, b: BotIncoming): BotInItem {
@@ -571,6 +619,13 @@ export interface Chat {
    *  arrival order across all chats: at most SHOTS_KEPT here and SHOTS_TOTAL in all, in memory only, so a reopened
    *  chat's steps have none. */
   shots?: { id: string; url: string; n: number }[];
+  /** How the last turn ended, for the done mark (workStatus.ts): unset for a quick reply with no steps. */
+  lastDone?: LastDone;
+  /** When the running turn last heard any bridge event (ms), for stall detection (workStatus.ts `isStalled`). */
+  lastEventAt?: number;
+  /** The running turn was found on a read (a reconnect), so which step runs is not known: not quiet until its first
+   *  event. */
+  stepsUnknown?: boolean;
 }
 
 /** The composer's "Reply there" chip: a thread elsewhere the next message points the bot at. */
@@ -583,8 +638,9 @@ export interface ReplyChip {
 }
 
 export type Theme = "system" | "dark" | "light";
-/** Colour set for bubbles, links and the accent points (send, badges, live dots). The logo never changes. */
-export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose";
+/** Colour set for bubbles, links and the accent points (send, badges, live dots). The logo never changes.
+ *  "hermes" is the one set that also changes the surfaces, the text and the corners (theme/tokens.css). */
+export type Palette = "omh" | "graphite" | "ocean" | "forest" | "sunset" | "rose" | "hermes";
 /** soft = both sides in tinted bubbles (default); solid = your bubble in the accent colour; open = the bot
  *  writes on the page and only your messages are bubbles. */
 export type BubbleStyle = "soft" | "solid" | "open";
@@ -597,7 +653,7 @@ export interface Look {
   /** The Plans panel's blobs in the empty room under a short plan (runs/PanelBlobs.tsx). On unless turned off. */
   blobs: boolean;
 }
-export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose"];
+export const PALETTES: Palette[] = ["omh", "graphite", "ocean", "forest", "sunset", "rose", "hermes"];
 export interface Ui {
   panelOpen: boolean;
   panelTab: PanelTabId;
@@ -694,6 +750,8 @@ export const THINKING = "Thinking…";
 /** A held message sent whose turn has not started after this long (a command Hermes answered with no turn) no
  *  longer holds the steer queue. */
 export const PENDING_TURN_MS = 15_000;
+/** `pendingTurn` of a thread the bot just opened (`split:<thread>`): its task's turn is on its way. */
+const SPLIT_WAIT = "split:";
 /** Steer errors that are a clear refusal (the gateway answered no): the row is sent normally after the turn. Any
  *  other error (disconnected, bot_offline, timeout, internal) leaves it unknown: Hermes may have taken it. */
 const STEER_REFUSED = new Set(["gateway_error", "bad_request"]);
@@ -811,7 +869,14 @@ const emptyChat = (): Chat => ({
 
 const DEFAULT_LOOK: Look = { palette: "omh", bubbles: "soft", text: "small", blobs: true };
 
+/** The stored look; the colour set it names is in force from here on (a terminal's theme reads it). */
 function readLook(): Look {
+  const look = storedLook();
+  setPagePalette(look.palette);
+  return look;
+}
+
+function storedLook(): Look {
   try {
     const raw = typeof localStorage !== "undefined" ? localStorage.getItem("omher.look") : null;
     const v = raw ? (JSON.parse(raw) as Partial<Look>) : {};
@@ -1059,8 +1124,11 @@ function withSubagent(chat: Chat, ev: EventOf<"subagent">, now: number): Chat {
 
 /** Closes the running turn (if any) and moves it to lastTurn. A step still open when the person stopped the turn
  *  reads as stopped, not as finished. */
-function endTurn(chat: Chat, now: number, outcome: NonNullable<Turn["outcome"]>, error?: string): Chat {
+function endTurn(chat: Chat, now: number, outcome: NonNullable<Turn["outcome"]>, error?: string, mark = true): Chat {
   if (!chat.turn) return chat;
+  // the done mark (workStatus.ts): a quick reply with no steps leaves none, and clears an older one; a turn this app
+  // stopped seeing (the bridge dropped) leaves the old mark as it was
+  const lastDone = mark ? doneOf(chat.turn, now, outcome) : chat.lastDone;
   const stop = outcome === "interrupted";
   const patched = patchTurn(chat, (t) => ({
     ...t,
@@ -1069,7 +1137,7 @@ function endTurn(chat: Chat, now: number, outcome: NonNullable<Turn["outcome"]>,
     ...(error ? { error } : {}),
     steps: t.steps.map((s) => (s.endedAt ? s : { ...s, endedAt: now, ...(stop ? { ok: false, stopped: true } : {}) })),
   }));
-  return { ...patched, lastTurn: patched.turn, turn: null };
+  return { ...patched, lastTurn: patched.turn, turn: null, lastDone, lastEventAt: undefined, stepsUnknown: undefined };
 }
 
 /** The end of a step the person stopped, reported after its turn was over (Codex's command ran on): the stopped
@@ -1262,7 +1330,7 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     return i.ts >= lastServerTs;
   });
   let next: Chat = {
-    ...withItems(chat, mergeByTs(serverAll, keep)),
+    ...withItems(chat, foldQuietWakes(mergeByTs(serverAll, keep))),
     model: res.model,
     provider: res.provider,
     reasoning: res.reasoning,
@@ -1274,7 +1342,11 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
     lost: res.lost ?? [],
   };
   if (res.running && !next.turn && !((next.lastTurn?.endedAt ?? -Infinity) >= since)) {
-    next = newTurn(next, bot, now, WORKING)[0];
+    // a turn found running on a read (a reconnect, a reopen). Only when the turn the outage cut off had a tool step
+    // still running (stopped by the drop) may that tool still run: then it is not quiet until its first event. A silent
+    // model turn keeps its quiet clock, from the reopen, so a stuck model still reads as quiet.
+    const toolCut = !!next.lastTurn?.connLost && next.lastTurn.steps.some((st) => st.stopped && !st.late);
+    next = { ...newTurn(next, bot, now, WORKING)[0], ...(toolCut ? { stepsUnknown: true } : {}) };
   } else if (!res.running && next.turn && next.turn.startedAt < since) {
     next = endTurn(next, now, "done");
   }
@@ -1312,6 +1384,9 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
       connLost: undefined,
       steps: x.steps.map((s) => (s.stopped && s.endedAt === x.endedAt ? { ...s, ok: undefined, stopped: undefined } : s)),
     }));
+    // its done mark, as a normal end leaves it: ended when the answer was written (else when the outage cut it)
+    const end = answer.ts * 1000 >= cut.startedAt ? answer.ts * 1000 : (cut.endedAt ?? now);
+    next = { ...next, lastDone: doneOf(cut, end, "done") };
   }
   return next;
 }
@@ -1320,6 +1395,8 @@ function applyOpened(chat: Chat, opened: ChatOpenResult, now: number, bot: strin
 
 export type Action =
   | { type: "conn"; status: BridgeStatus; now?: number }
+  /** The machine woke from sleep: each running turn's quiet clock starts at `now` (silence while asleep is not news). */
+  | { type: "woke"; now: number }
   | { type: "chat.failed"; bot: string; message: string }
   | { type: "hello"; hello: HelloResult }
   | { type: "error"; message: string | null }
@@ -1402,6 +1479,8 @@ export type Action =
   | { type: "ui.thread"; bot: string; thread: string | null }
   /** A link line or a route card under the main-chat answer `message` of `bot` (once per id). */
   | { type: "thread.note"; bot: string; message: string; item: ThreadLinkItem | ThreadRouteItem }
+  /** A thread the bot opened: its task's turn is on its way (`pendingTurn` = `id`), so a message typed there waits. */
+  | { type: "thread.splitWait"; bot: string; id: string }
   /** The person answered a route card. */
   | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string; openError?: string };
 
@@ -1808,6 +1887,14 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
     case "turn.end":
       return touchChat(state, bot, (c) => {
         let base = c;
+        // rule 59: a turn a background completion opened ended on Hermes' silence token (`quiet`): what it streamed was
+        // that token, so nothing is kept, and its line says already reported
+        if (ev.quiet && ev.outcome === "done" && c.turn) {
+          const turn = c.turn;
+          const worked = turnHasActivity(turn) || c.items.some((i) => i.kind === "assistant" && i.ts * 1000 >= turn.startedAt);
+          const hushed = quietWake(patchTurn(c, (t) => ({ ...t, streaming: "", cut: undefined })), turn.id, worked);
+          return { ...endTurn(hushed, now, "done"), lastTurn: worked ? hushed.turn : c.lastTurn, early: null, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        }
         // A done turn that streamed text but never sent the final message: keep what was said.
         // Only what came after the latest tool call: the text before it was commentary on that call, not the answer.
         const said = c.turn ? hideSplitBlocks(c.turn.streaming.slice(c.turn.cut ?? 0).trim()) : "";
@@ -1923,8 +2010,46 @@ function reduceEvent(state: AppState, ev: BridgeEvent, now: number): AppState {
   }
 }
 
+/** Bridge events that say a running turn is alive (stall detection): anything the turn itself does or asks. */
+const LIVE_EVENTS = new Set<string>([
+  "turn.start", "status", "thinking", "tool.start", "tool.end", "tool.diff", "tool.shot", "subagent", "skill", "delta",
+  "progress", "message", "approval.request", "clarify.request", "prompt.expired", "plan", "command.output", "steer.leftover",
+]);
+
+/** The chat on screen has seen its last end: no done mark on its row (opening a chat clears its mark). */
+function seeOpen(state: AppState): AppState {
+  const key = state.ui.view === "chat" ? openChatKey(state) : sessionChatShown(state);
+  const c = key ? state.chats[key] : undefined;
+  if (!key || !c?.lastDone || c.lastDone.seen) return state;
+  return { ...state, chats: { ...state.chats, [key]: { ...c, lastDone: { ...c.lastDone, seen: true } } } };
+}
+
 export function reduce(state: AppState, a: Action): AppState {
+  const next = reduceAction(state, a);
+  if (next === state) return state;
+  // a running turn heard from (or the person answered its ask, so it waited on them until now): its quiet clock
+  // starts again
+  let key: string | null = null;
+  let at = 0;
+  if (a.type === "event" && LIVE_EVENTS.has(a.ev.event)) {
+    const k = a.ev.session ? folderKey(a.ev.bot, a.ev.session) : a.ev.bot;
+    // only news counts: an event the chat ignored (a replayed delta of a sealed segment) says nothing new. Thinking is
+    // a live heartbeat (Hermes sends a bare one per thinking/reasoning delta) and always counts, text or not
+    const said = a.ev.event === "thinking";
+    if (said || next.chats[k] !== state.chats[k]) [key, at] = [k, a.now];
+  } else if (a.type === "approval.resolved" || a.type === "clarify.resolved") [key, at] = [a.bot, Date.now()];
+  const c = key ? next.chats[key] : undefined;
+  const heard = key && c?.turn ? { ...next, chats: { ...next.chats, [key]: { ...c, lastEventAt: at, stepsUnknown: undefined } } } : next;
+  return seeOpen(heard);
+}
+
+function reduceAction(state: AppState, a: Action): AppState {
   switch (a.type) {
+    case "woke": {
+      let chats: AppState["chats"] | null = null;
+      for (const [k, c] of Object.entries(state.chats)) if (c.turn && (c.lastEventAt ?? 0) < a.now) (chats ??= { ...state.chats })[k] = { ...c, lastEventAt: a.now };
+      return chats ? { ...state, chats } : state;
+    }
     case "conn": {
       if (a.status === "open" || a.status === state.conn) return { ...state, conn: a.status };
       // The bridge went away: whatever was running is no longer observed. End live turns as interrupted
@@ -1936,7 +2061,7 @@ export function reduce(state: AppState, a: Action): AppState {
       for (const [b, c] of Object.entries(state.chats)) {
         const observed = b.startsWith("agent:") ? c : settleSteers(c, { unknown: true });
         const ended =
-          observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost")) : observed;
+          observed.turn && !b.startsWith("agent:") ? endTurn(patchTurn(observed, (x) => ({ ...x, connLost: true })), t, "interrupted", tr("live.lost"), false) : observed;
         // what Hermes runs is not known until the chat is read again: the steer queue waits for that. A bot's thread
         // is read again too (rereadThreads), after thread.list: what it holds waits for that read like the main chat
         const { bot: owner, session } = chatTarget(b, botNames(state));
@@ -1969,7 +2094,9 @@ export function reduce(state: AppState, a: Action): AppState {
       const rows = a.threads.map((r) => {
         const old = had.get(r.thread);
         // a re-list keeps what the app already learned: the name, the last activity, and the folder thread.open gave
-        return old ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined } : r;
+        return old
+          ? { ...r, title: r.title || old.title, cwd: r.cwd || old.cwd, last: Math.max(old.last ?? 0, r.last ?? 0) || undefined, split: r.split || old.split }
+          : r;
       });
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
@@ -1979,6 +2106,8 @@ export function reduce(state: AppState, a: Action): AppState {
       const rows = i < 0 ? [a.row, ...list] : list.map((r, j) => (j === i ? { ...r, ...a.row, title: a.row.title || r.title } : r));
       return { ...state, threads: { ...state.threads, [a.bot]: rows } };
     }
+    case "thread.splitWait":
+      return touchChat(state, a.bot, (c) => (c.turn || c.pendingTurn ? c : { ...c, pendingTurn: a.id }));
     case "thread.note":
       return touchChat(state, a.bot, (c) => {
         if (c.items.some((i) => i.id === a.item.id)) return c;
@@ -2782,6 +2911,8 @@ export interface Store {
   subscribe(fn: () => void): () => void;
   dispatch(a: Action): void;
   actions: Actions;
+  /** Stops the store's own timers (the sleep sampler `init` starts); a store dropped after `init` calls this. */
+  dispose(): void;
 }
 
 function lastUserReplied(state: AppState, bot: string): boolean {
@@ -2857,6 +2988,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   let localSeq = 0;
   let snapshot: (AppState & Actions) | null = null;
   let started = false;
+  let wakeTimer: ReturnType<typeof setInterval> | null = null;
   let markResumed: () => void = () => {};
   const resumed = new Promise<void>((r) => (markResumed = r));
   const eventFns = new Set<(ev: BridgeEvent) => void>();
@@ -3035,7 +3167,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const c = state.chats[key];
     // only behind rows that are themselves being steered in: never ahead of one that waits
     const ahead = (c?.queue ?? []).every((q) => c?.items.some((i) => i.kind === "user" && i.id === q && i.autoSteer));
-    const steer = !!c?.turn && !c.stale && !p.files?.length && !p.reply_to && !p.wire.trimStart().startsWith("/") && ahead;
+    // a thread the bot just opened: its task's turn is on its way (SPLIT_WAIT), so this is steered into that turn too
+    const steer = !!(c?.turn || c?.pendingTurn?.startsWith(SPLIT_WAIT)) && !c?.stale && !p.files?.length && !p.reply_to && !p.wire.trimStart().startsWith("/") && ahead;
     dispatch({ ...row, held: true, ...(steer ? { steer } : {}) });
     steerNext(key);
     rereadStale(key);
@@ -3501,6 +3634,16 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (started) return;
       started = true;
       let opened = false;
+      // a sleep of the machine: the wall clock jumped ahead of the monotonic one between two checks
+      if (typeof performance !== "undefined") {
+        let wall = Date.now();
+        let mono = performance.now();
+        wakeTimer = setInterval(() => {
+          const [w, m] = [Date.now(), performance.now()];
+          if (sleptFor(w - wall, m - mono)) dispatch({ type: "woke", now: now() });
+          [wall, mono] = [w, m];
+        }, 15_000);
+      }
       bridge.onStatus((status) => {
         dispatch({ type: "conn", status, now: now() });
         if (status === "open") {
@@ -3517,6 +3660,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
               held.set(row.id, { bot: key, text: row.text, wire: row.sent ?? row.text });
           }
         }
+        // a thread's turn started: a message held for it while it was on its way (a split thread) is steered in now
+        if (ev.event === "turn.start" && ev.session) steerNext(folderKey(ev.bot, ev.session));
         // a removed thread's late events (its turn's end) leave no blank chat behind
         if (ev.session && goneThreads.has(folderKey(ev.bot, ev.session))) dispatch({ type: "chat.forget", bot: folderKey(ev.bot, ev.session) });
         for (const l of [...bridgeListeners]) l(ev);
@@ -3547,14 +3692,22 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
             // the bot opened a thread from its answer: the row at once (the list re-read confirms it), a link line
             const known = (state.threads[tev.bot] ?? []).find((r) => r.thread === tev.thread);
             const row: ThreadRow = known
-              ? { ...known, title: known.title || tev.title, last: now() / 1000 }
-              : { thread: tev.thread, title: tev.title, cwd: "", started_at: now() / 1000, running: false, needs: false, message_count: 0, last: now() / 1000 };
+              ? { ...known, title: known.title || tev.title, last: now() / 1000, split: true }
+              : { thread: tev.thread, title: tev.title, cwd: "", started_at: now() / 1000, running: false, needs: false, message_count: 0, last: now() / 1000, split: true };
             dispatch({ type: "thread.upsert", bot: tev.bot, row });
-            threadRoute(tev.bot, tev.thread);
+            const key = threadRoute(tev.bot, tev.thread);
+            // its task already went to Hermes (the bridge says so only after that send): until that turn starts here,
+            // what the person types in the thread is held and then steered into it, never sent ahead of the task
+            const c = state.chats[key];
+            if (!c?.turn && !c?.lastTurn && !c?.pendingTurn) {
+              dispatch({ type: "thread.splitWait", bot: key, id: `${SPLIT_WAIT}${tev.thread}` });
+              idleLater(key, `${SPLIT_WAIT}${tev.thread}`);
+            }
             dispatch({ type: "thread.note", bot: tev.bot, message: tev.message, item: { kind: "threadLink", id: `split-${tev.thread}`, ts: now() / 1000, bot: tev.bot, thread: tev.thread, title: tev.title } });
           } else if (tev.event === "thread.split_failed") {
             // a block the bot wrote opened no thread (or its task never reached it): the main chat says so
-            const key = tev.stage === "send" ? "thread.splitSendFailed" : "thread.splitFailed";
+            // past the turn's three threads (`limit`): the block opened nothing, and the line names it
+            const key = tev.stage === "send" ? "thread.splitSendFailed" : tev.stage === "limit" ? "thread.splitLimit" : "thread.splitFailed";
             dispatch({ type: "system.note", bot: tev.bot, text: tr(key, { title: tev.title, error: tev.error }), now: now() });
           } else if (tev.event === "thread.route") {
             // the bot thinks the person's last message belongs in an open thread: ask, move nothing
@@ -3878,6 +4031,8 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       dispatch({ type: "ui.theme", theme });
     },
     setLook(look) {
+      // before the listeners hear of it: one that draws a terminal in the same tick reads the new set
+      if (look.palette) setPagePalette(look.palette);
       dispatch({ type: "ui.look", look });
       try {
         if (typeof localStorage !== "undefined") localStorage.setItem("omher.look", JSON.stringify(state.ui.look));
@@ -4154,6 +4309,10 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     },
     dispatch,
     actions,
+    dispose() {
+      if (wakeTimer !== null) clearInterval(wakeTimer);
+      wakeTimer = null;
+    },
   };
 }
 

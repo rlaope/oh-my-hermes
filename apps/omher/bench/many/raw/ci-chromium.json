@@ -1,0 +1,138 @@
+{
+  "summary": {
+    "label": "ci",
+    "engine": "chromium",
+    "scenario": "bg",
+    "n": 8,
+    "mb": 1,
+    "secs": 4,
+    "runs": 1,
+    "load": "9.6",
+    "measuredOn": "Playwright browser + vite dev + mock host (not the Tauri window)",
+    "heapOpenMB": {
+      "median": 15.3,
+      "min": 15.3,
+      "max": 15.3
+    },
+    "heapFillMB": {
+      "median": 23.6,
+      "min": 23.6,
+      "max": 23.6
+    },
+    "bufMB": {
+      "median": 66,
+      "min": 66,
+      "max": 66
+    },
+    "bufParkMB": null,
+    "snapMB": null,
+    "heapParkMB": null,
+    "parked": null,
+    "parkMs": null,
+    "terms": {
+      "median": 8,
+      "min": 8,
+      "max": 8
+    },
+    "lines": {
+      "median": 40328,
+      "min": 40328,
+      "max": 40328
+    },
+    "renders": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "rendersHidden": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "selHidden": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "domMutations": {
+      "median": 167,
+      "min": 167,
+      "max": 167
+    },
+    "nodes": {
+      "median": 569,
+      "min": 569,
+      "max": 569
+    },
+    "canvases": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "updates": {
+      "median": 0,
+      "min": 0,
+      "max": 0
+    },
+    "scriptMs": {
+      "median": 98,
+      "min": 98,
+      "max": 98
+    },
+    "taskMs": {
+      "median": 230,
+      "min": 230,
+      "max": 230
+    },
+    "layoutMs": {
+      "median": 14,
+      "min": 14,
+      "max": 14
+    },
+    "styleMs": {
+      "median": 27,
+      "min": 27,
+      "max": 27
+    },
+    "layouts": {
+      "median": 17,
+      "min": 17,
+      "max": 17
+    },
+    "longFrames": {
+      "median": 42,
+      "min": 42,
+      "max": 42
+    },
+    "maxGapMs": {
+      "median": 83,
+      "min": 83,
+      "max": 83
+    }
+  },
+  "runs": [
+    {
+      "run": 1,
+      "heapOpenMB": 15.3,
+      "heapFillMB": 23.6,
+      "bufMB": 66,
+      "terms": 8,
+      "lines": 40328,
+      "nodes": 569,
+      "canvases": 0,
+      "updates": 0,
+      "renders": 0,
+      "rendersHidden": 0,
+      "selHidden": 0,
+      "domMutations": 167,
+      "ticks": 40,
+      "longFrames": 42,
+      "maxGapMs": 83,
+      "scriptMs": 98,
+      "taskMs": 230,
+      "layoutMs": 14,
+      "styleMs": 27,
+      "layouts": 17
+    }
+  ]
+}

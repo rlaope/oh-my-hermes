@@ -177,7 +177,7 @@ test("panel shows the 6 latest sessions, running first, and Show all for the res
       if (ops.get(msg.id) === "elsewhere.list" && msg.ok && msg.result.sessions.length) {
         const t = msg.result.sessions[0].last_active;
         for (let i = 0; i < 6; i++)
-          msg.result.sessions.push({ id: `cron-${i}`, source: "cron", label: `superagent-observe run ${i + 1}`, title: "",
+          msg.result.sessions.push({ id: `cron-${i}`, source: "cron", label: `watch run ${i + 1}`, title: "",
             started_at: t - 9000 - i * 3600, last_active: t - 8000 - i * 3600, message_count: 2, running: false, url: null, place: null });
         ws.send(JSON.stringify(msg));
         return;
