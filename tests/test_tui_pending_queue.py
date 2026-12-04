@@ -111,6 +111,7 @@ class PendingQueueTests(unittest.TestCase):
         self.assertEqual(self.client.named("prompt.submit"), [])
         self.assertEqual(len(self.app.queued), 1)
         self.update()  # the lost turn was settled
+        # Called by hand: nothing drains by itself when the pause clears. The next turn's end does, or the person.
         self.app._drain_queue()
         self.assertEqual([call["text"] for call in self.client.named("prompt.submit")], ["a line queued here"])
 
