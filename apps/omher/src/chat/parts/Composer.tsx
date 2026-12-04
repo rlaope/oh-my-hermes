@@ -49,6 +49,7 @@ export function Composer({
   onClearReply,
   offlineText,
   skills: skillsOn = false,
+  skillsOf,
   plugins: pluginsOn = false,
   commands,
   tools,
@@ -72,8 +73,11 @@ export function Composer({
   onClearReply?: () => void;
   /** Placeholder while `offline` (default: "<bot> is offline"). */
   offlineText?: string;
-  /** Offer the bot's skills on `$` (a bot's main chat). */
+  /** Offer the bot's skills on `$` and Hermes' commands on `/` (a bot's main chat or one of its threads). */
   skills?: boolean;
+  /** The bot whose skills and commands the `$` and `/` menus list, when `bot.name` is a chat key (a thread's `fold:`
+   *  key) and not the bot's own name: skills and commands belong to the bot, not to one of its threads. */
+  skillsOf?: string;
   /** List the bot's plugins in the + menu (a bot's main chat). */
   plugins?: boolean;
   /** An agent's own commands and skills, listed when the box starts with `/` (or `$`); none = no menu. */
@@ -117,6 +121,7 @@ export function Composer({
    *  text is the person's own again, so the walk ends and a later ArrowUp keeps this text as the draft. */
   const edit = (next: string) => {
     recall.current = null;
+    setErr(null); // a refusal shown under the box (a skill or ./thread with a file) is about the old text
     setText(next);
   };
 
@@ -139,16 +144,17 @@ export function Composer({
   const [dismissed, setDismissed] = useState<string | null>(null);
   const [active, setActive] = useState<number | null>(null);
   const placeCaret = useRef<number | null>(null);
+  const skillBot = skillsOf ?? bot.name;
   const wantSkills = skillsOn && (/(^|\s)\$/.test(text) || /^\/[\w-]*$/.test(text));
   const loadSkills = store.skills;
   useEffect(() => {
     if (!wantSkills || skills) return;
     let live = true;
-    void loadSkills(bot.name).then((list) => live && setSkills(list));
+    void loadSkills(skillBot).then((list) => live && setSkills(list));
     return () => {
       live = false;
     };
-  }, [wantSkills, skills, loadSkills, bot.name]);
+  }, [wantSkills, skills, loadSkills, skillBot]);
   const names = useMemo(() => (skills ?? []).map((s) => s.name), [skills]);
   const threadCmd = onNewThread ? threadCommand(text) : null;
   const tokens = useMemo(() => {
@@ -182,11 +188,11 @@ export function Composer({
   useEffect(() => {
     if (!wantSlashes || slash) return;
     let live = true;
-    void loadSlashes(bot.name).then((rows) => live && setSlash(parseCommands(rows)));
+    void loadSlashes(skillBot).then((rows) => live && setSlash(parseCommands(rows)));
     return () => {
       live = false;
     };
-  }, [wantSlashes, slash, loadSlashes, bot.name]);
+  }, [wantSlashes, slash, loadSlashes, skillBot]);
   const menu = commands ?? (slash?.length ? slash : undefined);
 
   // an agent's own commands: `/` or `$` at the start of the box opens them; typing narrows the list
@@ -320,12 +326,14 @@ export function Composer({
     ref.current?.focus();
   }, []);
 
-  const remove = (id: string) =>
+  const remove = (id: string) => {
+    setErr(null); // the file a refusal named may be the one that goes
     setChips((cur) => {
       const gone = cur.find((c) => c.id === id);
       if (gone?.url) URL.revokeObjectURL(gone.url);
       return cur.filter((c) => c.id !== id);
     });
+  };
 
   // Unsent chips let go of their local copies when the composer goes; sent ones live on in the bubble.
   const latest = useRef(chips);
@@ -363,7 +371,11 @@ export function Composer({
       });
       return;
     }
+    // a `$skill` goes out as `/skill`, and Hermes takes no files with a slash command: say so here, before anything
+    // is attached or sent (the main chat, a thread and a held message all start from this box)
+    if (good.length && onSendFiles && tokens.length) return setErr(t("cmp.skillFiles"));
     if (!good.length || !onSendFiles) {
+      setErr(null);
       onSend(text);
       edit("");
       return;

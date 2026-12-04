@@ -12,6 +12,25 @@ All notable changes will be documented here.
   opens the read-only transcript; a late reply no longer switches the session. The flag stays in the OMH adapter
   and never reaches Hermes. (#3379 by @DanRioDev)
 
+- **omher: `/` and `$` work in a bot's thread.** A thread's message box never turned on the command and skill menus, so
+  typing `/` or `$` showed nothing, and a `$skill` sent from a thread went out as typed instead of as `/skill`. The
+  thread box now offers the bot's commands and skills, and sends a `$skill` as `/skill` to the thread's own session, as
+  the main chat does. A `$skill` sent together with a file is stopped in the box with a short message and keeps the text
+  and the file, in a thread and in the main chat alike, because Hermes takes no files with a slash command and refused
+  the send (`apps/omher/src/threads/ThreadChat.tsx`, `apps/omher/src/chat/parts/Composer.tsx`,
+  `apps/omher/src/state/store.ts`, `apps/omher/src/i18n`).
+
+- **omher: a long chat no longer redraws every answer bubble on every streamed token.** With 2,000 messages open, one
+  token of a new answer cost about 83 ms in WebKit (the worst 1.3 s) and 121 of 120-odd frames ran over 50 ms. The
+  timeline passed an inline `onQuote` to every bubble, which broke the answer bubbles' `memo`, so each token rendered
+  every answer bubble and the Markdown under it again; three `[...items].reverse()` searches also copied the whole
+  conversation on every render. `onQuote` is now stable and the three backwards searches read the array in place.
+  WebKit, 2,000 messages, 120 tokens, base/head/head/base: token latency 83/83 → 58/60 ms, worst 1,273/1,271 →
+  130/142 ms, frames over 50 ms 122/121 → 48/45, React fibers rendered per commit 12,366 → 10,867. What a chat shows
+  is unchanged: the same rows are taken and the same bubbles render with the same props.
+  (`apps/omher/src/chat/parts/Timeline.tsx`, `apps/omher/src/chat/parts/TimelineJump.tsx`,
+  `apps/omher/src/chat/parts/answers.ts`)
+
 ## 5.0.3 - 2026-12-04
 
 - **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
