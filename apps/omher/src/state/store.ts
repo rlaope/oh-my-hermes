@@ -165,6 +165,8 @@ export interface SubagentRow {
   seconds?: number;
   startedAt: number; // ms
   endedAt?: number; // ms
+  /** When its last event came (ms): a row still out that nothing moved for a while reads as quiet. */
+  lastAt?: number;
 }
 
 /** One fan-out of a turn: the children of one delegate_task call. */
@@ -1104,6 +1106,7 @@ function withSubagent(chat: Chat, ev: EventOf<"subagent">, now: number): Chat {
     const ended = SUB_DONE.includes(ev.state);
     const row: SubagentRow = {
       ...(old ?? { id: ev.id, startedAt: now }),
+      lastAt: now,
       index: ev.index,
       goal: ev.goal || old?.goal || "",
       state: old && subagentEnded(old) && !ended ? old.state : ev.state,

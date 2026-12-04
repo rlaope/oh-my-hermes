@@ -4,6 +4,21 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/queue` shows the inputs Hermes still holds after a gateway restart, and lets you clear them.** A restarted
+  shared gateway can keep a turn it lost and the inputs queued behind it, and refuses a model switch or a session
+  delete until that turn is settled; the TUI said "Nothing is queued" because its own queue was empty. `/queue` now
+  lists what Hermes holds under **Held by Hermes**, apart from the lines queued in this terminal (each list has its
+  own numbers; a number in a command is always Hermes' list). `/queue cancel N` cancels a queued input and
+  `/queue discard N` settles a lost turn without sending its text again; discarding can start the inputs behind it,
+  so cancel the unwanted ones first. A command acts on the entry that was listed, never on whatever now has that
+  number, and after a missed stretch of events `/queue` has to be run again first. While a lost turn holds the
+  session, a new prompt stays in the draft, a line queued here is not sent, and the session does not continue by
+  itself. A refused `/model` switch or delete says to run `/queue`; nothing is retried for you. The legacy stdio
+  gateway keeps only its local queue and says so. Not addressed: a prompt of your own that Hermes queued with no turn
+  running ahead of it, then cancelled, can leave the TUI showing a turn as pending until the session is reopened.
+  Checked against Hermes `403e210`'s own code and by tests; not run against a live gateway restart here. (#3380 by
+  @TyphooN-) (`src/tui/pending_queue.py`, `src/tui/app.py`, `src/tui/gateway_contract.py`,
+  `src/tui/attach/gateway_attach.py`)
 - **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
   pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
   pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
@@ -499,6 +514,18 @@ All notable changes will be documented here.
   person started stays on any port, and a closed listener leaves within 20 seconds.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
   `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
+
+- **omher: the subagent card says what each subagent is doing, and shows it moving.** A row's title is a short one
+  made from the task ("PR #3357 · 리뷰로 확인된 결함 4건" instead of the task's first sentence cut mid-word), and its
+  current step reads in plain words ("Reading bridge code", "Checking the e2e test") with the raw step, the whole
+  task and the answer one click away. Each row has its own time, its model and when it was last heard from; one
+  nothing moved for three minutes reads "no news", dashed and still, instead of looking busy. A segmented bar under
+  the head fills as subagents return, running rows carry the live ring and a slow light, a returned row's check pops
+  in, and all of it stops under reduced motion. "Open as chat" is an icon on hover, the card hangs from its turn's
+  line, and a sidebar thread row shows its title as a tooltip only when the row cuts it, so it no longer floats over
+  the card beside the sidebar. (`apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src/chat/activity/subagentView.ts`, `apps/omher/src/chat/activity/activity.css`,
+  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/e2e/subagents.spec.ts`)
 
 - **Tool hooks: a long terminal command and a long diff no longer pay a lexer pass and three width passes.**
   `_names_grant_change` tokenized a whole command with `shlex` and then asked `_names_store` about every
