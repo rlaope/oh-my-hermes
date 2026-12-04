@@ -158,7 +158,12 @@ export function ThreadTree({ bot, id, all, onAll }: { bot: string; id: string; a
               className="th-open"
               onClick={() => void s.openThread(bot, r.thread)}
               aria-label={unread > 0 ? `${label} · ${t("thread.unread", { n: unread })}` : label}
-              title={title}
+              // the whole title as a tooltip only when the row cuts it: a tooltip repeating what is on screen floats over
+              // the chat beside the sidebar for nothing
+              onMouseEnter={(e) => {
+                const el = e.currentTarget.querySelector<HTMLElement>(".th-title");
+                e.currentTarget.title = el && el.scrollWidth > el.clientWidth ? title : "";
+              }}
               data-testid="thread-open"
             >
               <span className="th-ic" data-testid="thread-icon">
