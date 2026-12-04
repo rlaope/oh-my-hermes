@@ -2875,6 +2875,11 @@ def run_summary(run: dict) -> dict:
                      "failed": states.count("failed") + states.count("blocked") - fixed}
     if fixed:
         out["counts"]["repaired"] = fixed
+    # which running nodes are quiet, and since when: a helper going quiet or writing again moves no time and no count,
+    # so without this an open graph would not read the run again
+    quiet = {n["id"]: n["quiet"] for n in run["nodes"] if n["state"] == "running" and n.get("quiet") is not None}
+    if quiet:
+        out["quiet"] = quiet
     return out
 
 
@@ -5182,7 +5187,8 @@ SUMMARY_MAX = 600       # chars of a helper's final summary sent to the UI
 DELEG_LIMIT = 40        # newest delegation folders read per bot
 LOG_HEAD = 2048         # bytes read from the top of a task log (goal, started)
 LOG_TAIL = 6144         # bytes read from its end (the `final` lines)
-STALE_AFTER = 3600.0    # a "running" task whose log has not moved for this long has stopped reporting
+QUIET_AFTER = 600.0     # a "running" task whose log has not moved for this long is quiet (`quiet`: its last log time)
+STALE_AFTER = 3600.0    # ... and for this long has stopped reporting: a fan-out whose every helper is so is not live
 QUIET_RUN = 86400.0     # a "running" dag run whose record has not changed for this long, with no helper log moving
                         # (STALE_AFTER), is no longer live: `stale` (nothing settled it; omher never does either)
 ROUTE_FRESH = 900.0     # OMH's own window: a route record older than this no longer describes a dispatch
@@ -5345,10 +5351,11 @@ class Delegations:
             self._cache[str(folder)] = (stamp, d)
         out = json.loads(json.dumps(d))
         for task in out["tasks"]:
-            if task["status"] == "running" and now - task.pop("_mtime") > STALE_AFTER:
-                task["status"] = "stalled"
-                task.setdefault("error", "No log update for over an hour; the helper stopped reporting.")
-            task.pop("_mtime", None)
+            # a helper whose log has not moved for QUIET_AFTER is quiet, not failed: nothing settled it, and the page
+            # says when it last wrote (its own words, in the person's language)
+            mtime = task.pop("_mtime", None)
+            if task["status"] == "running" and mtime is not None and now - mtime > QUIET_AFTER:
+                task["quiet"] = round(mtime, 3)
         return out
 
     def list(self, profile_dir: Path, now: float | None = None) -> list[dict]:
@@ -5362,6 +5369,107 @@ class Delegations:
             return []
         folders.sort(key=lambda p: p.stat().st_mtime, reverse=True)
         return [d for d in (self._one(f, now) for f in folders[:DELEG_LIMIT]) if d is not None]
+
+
+ORIGIN_TITLE_MAX = 80   # chars of a parent session's title sent to the UI
+
+
+def read_run_origins(profile_dir: Path, delegations: list[str], sessions: list[str]) -> tuple[dict[str, str], dict[str, dict]]:
+    """Where each run came from, from the profile's state.db opened read-only: ({delegation id: parent session id},
+    {session id: {source, title}}). A delegation's parent is the `parent_session_id` Hermes keeps for it in
+    `async_delegations`, else the parent of a child session `resumable_subagents` names for it; a subagent parent is
+    followed up to the session that is not one. Only ids, sources and titles are read; nothing is written."""
+    import sqlite3
+    db = profile_dir / "state.db"
+    if not db.is_file() or not (delegations or sessions):
+        return {}, {}
+    parents: dict[str, str] = {}
+    facts: dict[str, dict] = {}
+    try:
+        con = sqlite3.connect(ro_uri(db), uri=True, timeout=1.0)
+        try:
+            if delegations:
+                marks = ",".join("?" * len(delegations))
+                try:
+                    for did, sid in con.execute(f"SELECT delegation_id, parent_session_id FROM async_delegations"
+                                                f" WHERE delegation_id IN ({marks})", delegations):
+                        if isinstance(sid, str) and sid:
+                            parents[did] = sid
+                except sqlite3.Error:
+                    pass
+                left = [d for d in delegations if d not in parents]
+                if left:
+                    marks = ",".join("?" * len(left))
+                    try:
+                        for did, sid in con.execute(
+                                "SELECT json_extract(r.record_json, '$.delegation_id'), s.parent_session_id"
+                                " FROM resumable_subagents r JOIN sessions s"
+                                " ON s.id = json_extract(r.record_json, '$.session_id')"
+                                f" WHERE json_extract(r.record_json, '$.delegation_id') IN ({marks})", left):
+                            if isinstance(sid, str) and sid:
+                                parents.setdefault(did, sid)
+                    except sqlite3.Error:
+                        pass
+            want = set(parents.values()) | set(sessions)
+            for _ in range(5):  # a child's child: up to the session that is no subagent
+                todo = [i for i in want if i not in facts]
+                if not todo:
+                    break
+                marks = ",".join("?" * len(todo))
+                up: dict[str, str] = {}
+                for sid, source, title, parent in con.execute(
+                        f"SELECT id, source, title, parent_session_id FROM sessions WHERE id IN ({marks})", todo):
+                    facts[sid] = {"source": str(source or ""), "title": title if isinstance(title, str) else ""}
+                    if facts[sid]["source"] == "subagent" and isinstance(parent, str) and parent:
+                        facts[sid]["up"] = parent
+                        up[sid] = parent
+                for sid in todo:
+                    facts.setdefault(sid, {})
+                want = set(up.values())
+            # a conversation Hermes compressed is several sessions (thread_lineage): compression carries the title to
+            # the newest and clears it on the ones before, so a run started before it has an untitled parent. Each
+            # origin session gets its conversation's ids and the title one of them still carries.
+            for sid, f in list(facts.items()):
+                if not f.get("source") or f.get("up"):
+                    continue
+                ids = thread_lineage(con, sid)
+                if len(ids) < 2:
+                    continue
+                f["lineage"] = ids
+                if not f["title"]:
+                    marks = ",".join("?" * len(ids))
+                    titles = dict(con.execute(f"SELECT id, title FROM sessions WHERE id IN ({marks})", ids).fetchall())
+                    f["title"] = next((t for i in ids if isinstance(t := titles.get(i), str) and t), "")
+        finally:
+            con.close()
+    except sqlite3.Error:
+        return {}, {}
+    return parents, facts
+
+
+def origin_of(session: str, facts: dict[str, dict]) -> dict | None:
+    """A run's origin for the UI: `{session, kind}` with kind `main` (the bot's own chat), `thread` (one of its
+    omher threads, with `title`), `auto` (a cron run) or `other` (another channel: `source` and `title`). A session
+    Hermes' compression made one conversation with others also carries `lineage`: every id of that conversation, so
+    the run matches the chat on screen whichever of them the app holds."""
+    seen = 0
+    while facts.get(session, {}).get("up") and seen < 5:
+        session, seen = facts[session]["up"], seen + 1
+    f = facts.get(session)
+    if not f or not f.get("source"):
+        return None
+    source, title = f["source"].lower(), " ".join(f["title"].split())
+    if title.startswith(THREAD_PREFIX.strip()) and source in LOCAL_SOURCES:
+        out = {"session": session, "kind": "thread", "title": _clip(thread_name(f["title"]), ORIGIN_TITLE_MAX)}
+    elif source in LOCAL_SOURCES and title == BOT_CHAT_TITLE:
+        out = {"session": session, "kind": "main"}
+    elif source == "cron":
+        out = {"session": session, "kind": "auto", "title": _clip(title, ORIGIN_TITLE_MAX)}
+    else:
+        out = {"session": session, "kind": "other", "source": _clip(source, 32), "title": _clip(title, ORIGIN_TITLE_MAX)}
+    if f.get("lineage"):
+        out["lineage"] = list(f["lineage"])
+    return out
 
 
 def attach_routes(delegs: list[dict], records: list[dict], sessions: set[str]) -> list[dict]:
@@ -5395,7 +5503,7 @@ def _task_node(t: dict, d: dict) -> dict:
     return out
 
 
-def delegation_to_run(d: dict, bot: str) -> dict:
+def delegation_to_run(d: dict, bot: str, now: float | None = None) -> dict:
     """One delegate_task fan-out as a one-layer AgentRun (src/lib/runs.ts `fromDelegation` is the same mapping)."""
     nodes = []
     for t in d["tasks"]:
@@ -5410,6 +5518,8 @@ def delegation_to_run(d: dict, bot: str) -> dict:
             att["reason"] = t.get("error") or t.get("summary")
         node = {"id": f"task-{t['index']}", "label": t["goal"] or f"Task {t['index'] + 1}", "deps": [], "layer": 0,
                 "state": state, "attempts": [att]}
+        if state == "running" and t.get("quiet") is not None:
+            node["quiet"] = t["quiet"]
         node.update(_task_node(t, d))
         if "started" in att:
             node["started"] = att["started"]
@@ -5426,6 +5536,15 @@ def delegation_to_run(d: dict, bot: str) -> dict:
                                                    + [n.get("started", 0.0) for n in nodes])}
     if run_state != "running" and d.get("ended") is not None:
         run["ended"] = d["ended"]
+    # every helper still out has not written for STALE_AFTER: not live (the same `stale` a quiet dag run gets), last
+    # heard at its newest log
+    now = time.time() if now is None else now
+    out = [n.get("quiet") for n in nodes if n["state"] == "running"]
+    if run_state == "running" and out and all(q is not None and now - q > STALE_AFTER for q in out):
+        run["stale"] = True
+        run["updated"] = max([run["updated"], *out])
+    if d.get("origin"):
+        run["origin"] = d["origin"]
     return run
 
 
@@ -5514,6 +5633,9 @@ def attach_delegations(run: dict, delegs: list[dict]) -> dict:
             continue
         for k, v in _task_node(*last).items():
             node.setdefault(k, v)
+        # a running node whose latest helper's log went quiet says when it last wrote (as a fan-out's node does)
+        if node.get("state") == "running" and last[0].get("quiet") is not None:
+            node["quiet"] = last[0]["quiet"]
     return run
 
 
@@ -5529,7 +5651,8 @@ def mark_stale(run: dict, path: Path | None, delegs: list[dict], now: float) -> 
     except OSError:
         pass
     name = run["id"].rsplit("/", 1)[-1]
-    reporting = any(t.get("dag", {}).get("run") == name and t["status"] == "running" for d in delegs for t in d["tasks"])
+    reporting = any(t.get("dag", {}).get("run") == name and t["status"] == "running"
+                    and (t.get("quiet") is None or now - t["quiet"] <= STALE_AFTER) for d in delegs for t in d["tasks"])
     if now - changed > QUIET_RUN and not reporting:
         run["stale"] = True
     return run
@@ -5587,11 +5710,22 @@ class DagRuns:
         records = load_route_records(home)
         delegs = attach_routes(self.delegations.list(profile_dir, now=now), records, mine)
         table = route_table(records, mine)
+        dags = self._dag(bot, profile_dir, mine)
+        parents, facts = read_run_origins(profile_dir, [d["id"] for d in delegs],
+                                          [str(rec.get("session_id")) for _, rec, _ in dags if rec.get("session_id")])
+        for d in delegs:
+            origin = origin_of(parents[d["id"]], facts) if d["id"] in parents else None
+            if origin:
+                d["origin"] = origin
+        for _, rec, run in dags:
+            origin = origin_of(str(rec.get("session_id") or ""), facts)
+            if origin:
+                run["origin"] = origin
         out = [(path, rec, mark_stale(attach_planned(attach_delegations(run, delegs), table), path, delegs, now))
-               for path, rec, run in self._dag(bot, profile_dir, mine)]
+               for path, rec, run in dags]
         for d in delegs:
             if d["tasks"] and not any(t.get("dag") for t in d["tasks"]):
-                out.append((None, None, delegation_to_run(d, bot)))
+                out.append((None, None, delegation_to_run(d, bot, now)))
         return out
 
     def _dag(self, bot: str, profile_dir: Path, mine: set[str]):
@@ -12888,7 +13022,14 @@ class Bridge:
 
     async def op_runs_list(self, p) -> dict:
         bot = self._bot(p.get("bot"))
-        return {"runs": await asyncio.to_thread(self.runs.list, bot["name"], bot["path"])}
+        runs = await asyncio.to_thread(self.runs.list, bot["name"], bot["path"])
+        conn = self.conns.get(bot["name"])
+        main = conn.main_ids if conn is not None else set()
+        for r in runs:  # the bot's own chat as this bridge attached it (any session of its compression), whatever its title says now
+            o = r.get("origin") or {}
+            if main & set(o.get("lineage") or [o.get("session")]):
+                r["origin"] = {k: v for k, v in o.items() if k in ("session", "lineage")} | {"kind": "main"}
+        return {"runs": runs}
 
     async def op_runs_get(self, p) -> dict:
         run = p.get("run")

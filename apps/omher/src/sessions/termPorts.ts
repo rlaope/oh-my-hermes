@@ -37,7 +37,8 @@ const NAME_MAX = 64;
 export const portUrl = (port: number): string => `http://localhost:${port}`;
 
 /** The ports the shell sent for a row, each kept only with its shape (a port 1-65535, a name of at most 64
- *  characters with no control character), one per port, by port. */
+ *  characters with no control character), one per port, by port. Which ports are an agent CLI's own is the shell's
+ *  call (ports.rs, by the process that holds it); a port number alone hides nothing. */
 export function cleanPorts(v: unknown): TermPort[] {
   if (!Array.isArray(v)) return [];
   const out: TermPort[] = [];
@@ -47,7 +48,11 @@ export function cleanPorts(v: unknown): TermPort[] {
     if (typeof port !== "number" || !Number.isInteger(port) || port < 1 || port > 65_535) continue;
     // eslint-disable-next-line no-control-regex
     if (typeof name !== "string" || !name || name.length > NAME_MAX || /[\u0000-\u001f\u007f-\u009f]/.test(name)) continue;
-    if (out.some((o) => o.port === port)) continue;
+    const prev = out.find((o) => o.port === port);
+    if (prev) {
+      prev.wide ||= wide === true;
+      continue;
+    }
     out.push({ port, wide: wide === true, name });
   }
   return out.sort((a, b) => a.port - b.port);

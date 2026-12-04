@@ -490,6 +490,16 @@ All notable changes will be documented here.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/BotMessages.tsx`,
   `src/plugin_bundle/omh/remote_wait_nudge.py`)
 
+- **omher: Plans says where each plan came from, quiet helpers are not failures, port chips drop agent ports.** The
+  Plans list opens on "This chat" and "All" shows every plan with an origin chip (main chat, thread title,
+  automation, other channel), read-only from the parent session Hermes keeps in `state.db`. A helper whose log has
+  not moved reads grey "Last log 23m ago" instead of a red failure. A large subagent fan-out folds its finished rows
+  into "+N done" and counts failures while it runs; the CLI agents' runs are re-read while one is live. Terminal port
+  chips no longer show an agent CLI's own ports (the agent, or a helper it started directly), while a server the
+  person started stays on any port, and a closed listener leaves within 20 seconds.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
+
 - **omher: a place's last answer is found without opening every row that place ever saved.** `elsewhere.list` asks for
   the newest answer of each place it shows, and `read_session_facts` answered with `MAX(id) ... GROUP BY session_id`.
   That cannot stop early: `role` and `content` live in the row, not in `idx_messages_session_id` on `(session_id, id)`,
@@ -500,9 +510,10 @@ All notable changes will be documented here.
   state.db (2,145 sessions, 111,884 messages) and on a 10x copy (4.0 GB, 21,450 sessions, 1,118,840 messages) the
   reply dict was identical for every id set measured, and the row each session answers with matched for all 2,145 and
   all 21,450 sessions. Per request, 7 calls each, two rounds of base, head, head, base: the 20 sessions with the most
-  messages on the real copy 10.9-11.3 ms -> 1.5-1.6 ms and on the 10x copy 9.6-9.7 ms -> 1.3-1.4 ms; the 60 largest on
-  the real copy 24.4-24.5 ms -> 3.1-3.3 ms and on the 10x copy 22.3-23.8 ms -> 2.8-2.9 ms; the 20 newest by activity
-  (what the panel lists today) 1.0-1.1 ms -> 0.54 ms on the real copy and 5.6-5.9 ms -> 1.05-1.06 ms on the 10x copy.
+  messages on the real copy 10.9-11.6 ms -> 1.5-1.6 ms and on the 10x copy 9.6-9.9 ms -> 1.3-1.4 ms; the 60 largest on
+  the real copy 24.4-25.6 ms -> 3.1-3.3 ms and on the 10x copy 22.3-23.8 ms -> 2.8-2.9 ms; the 20 newest by activity
+  (what the panel lists today) 1.0-1.1 ms -> 0.54-0.57 ms on the real copy and 5.6-6.1 ms -> 1.03-1.06 ms on the 10x
+  copy, measured before and again after the branch merged `origin/main`.
   A session whose id is not in `sessions` is still answered, because the ids come from `messages` itself.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/bridge/tests/test_session_facts.py`)
 

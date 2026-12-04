@@ -137,6 +137,48 @@
 .rn-count {
   margin-left: auto;
 }
+/* where a plan was started (under All): a quiet outlined word, never a colour of its own */
+.rn-origin {
+  flex: none;
+  max-width: 34%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-sm);
+  font-size: 10.5px;
+  line-height: 16px;
+  color: var(--muted);
+}
+/* This chat / All: two plain words, the chosen one in ink */
+.rn-scope {
+  display: flex;
+  gap: 2px;
+  margin: -2px 4px 8px;
+}
+.rn-scope button {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--r-sm);
+  font-size: 11.5px;
+  color: var(--muted);
+}
+.rn-scope button:hover {
+  color: var(--ink);
+}
+.rn-scope button.on {
+  color: var(--ink);
+  background: var(--hover, rgba(127, 127, 127, 0.12));
+}
+.rn-scope-n {
+  font-size: 10.5px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
 .rn-more {
   display: block;
   margin: -6px 4px 12px;
