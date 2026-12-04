@@ -552,6 +552,9 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
         "solar-pro4": (0.30, 1.20, 0.06),
         "minimax-m3": (0.30, 1.20, 0.06),
         "minimax-m3.1-flash": (0.15, 0.60, 0.015),
+        # Catalog sync, 2026-12-04: MiniMax-M4 publishes its own cache rate,
+        # 0.05 against 0.80 (platform.minimax.io/docs/pricing/overview).
+        "minimax-m4": (0.80, 3.10, 0.05),
         # Corrected the same day (the old figures were GLM-4.x rates and a
         # halved ballpark of them); the tier carries its base's rate.
         "glm-5.2": (1.4, 4.4, 0.26),
@@ -644,6 +647,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             ("MiniMax-M3", "minimax-m3"),
             ("minimax/MiniMax-M3", "minimax-m3"),
             ("MiniMax-M3.1-Flash", "minimax-m3.1-flash"),
+            ("MiniMax-M4", "minimax-m4"),
         ):
             with self.subTest(served=served):
                 self.assertNotIn(served, hermes_delegation_module.APPROX_PRICE_PER_MTOK)
@@ -693,6 +697,7 @@ class MixtureCategoryProjectionTest(unittest.TestCase):
             "solar-pro-4-contributor",
             "minimax-m3",
             "minimax-m3.1-flash",
+            "minimax-m4",
         ):
             with self.subTest(model_id=model_id):
                 self.assertNotIn(model_id, hermes_delegation_module.HERMES_MIXTURE_ALIAS_PROVIDER_FAMILIES)
