@@ -62,7 +62,7 @@ class SyntaxColourTests(unittest.TestCase):
         self.assertEqual(style_of("other", added).fg, THEME.diff_add.fg)
 
     def test_every_coloured_span_on_a_band_reads_there(self) -> None:
-        for name in ("omh", "amber", "crimson", "kanagawa", "mono"):
+        for name in ("omh", "amber", "crimson", "kanagawa", "desktop", "mono"):
             for background in (None, "#FFFFFF"):
                 theme = theme_named(name, background) if background else theme_named(name)
                 rows = self.rows("x.py", '+def f(x=1):  # note "q"', '-    return "s"  # gone', theme=theme)

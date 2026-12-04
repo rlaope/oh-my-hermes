@@ -194,7 +194,8 @@ TOOL_FAMILIES = {
 # block logo's colouring and the card's three colours, on a dark background and on a light one (the same hues at a
 # lower OKLCH lightness, rather than the dark set mixed toward black, which greys a tint out). They are OMH's own:
 # the skin's `banner_*` keys, which Hermes' own banner reads, stay as the skin file has them.
-LAUNCH_PRESETS = ("spectrum", "violet", "gold", "graphite", "sakura", "moonlit", "aurora", "ember", "kanagawa-wave")
+LAUNCH_PRESETS = ("spectrum", "violet", "gold", "graphite", "sakura", "moonlit", "aurora", "ember", "kanagawa-wave",
+                  "desktop-navy")
 DEFAULT_LAUNCH = LAUNCH_PRESETS[0]
 # The roles a launch look owns beyond the logo and the card (`with_launch_look`): the composer's rules and every frame
 # in `rule` (its card-edge colour), a tool call's rail and the working row's spinner (`accent`, its label colour), a
@@ -291,6 +292,17 @@ LAUNCH_PALETTES: dict[str, tuple[LogoPalette, LogoPalette]] = {
                     sweep=("#7AA89F", "#7E9CD8", "#957FB8", "#E46876"), ground="#1F1F28"),
         LogoPalette("#4D699B", "#624C83", "#716E61",
                     sweep=("#4E736B", "#4D699B", "#624C83", "#C84053"), ground="#F2ECBC"),
+    ),
+    # Hermes Desktop's redesigned shell: its white ink sweeping into the brand blue across the logo, on its canvas
+    # navy; the rails the blue's ink, the edges a navy blue. On a light terminal, navy ink into the brand blue on a
+    # faintly blue white. The navy (#0B0B24), the white (#F2F2F2), the blue's ink (#8585FF) and the brand blue
+    # (#0000F2) are that shell's primitives (raw.css in NousResearch/hermes-agent's desktop app, MIT, Copyright (c)
+    # 2025 Nous Research); the sweep's other steps, the edges and the light ground are OMH's own.
+    "desktop-navy": (
+        LogoPalette("#F2F2F2", "#8585FF", "#3D3D8F",
+                    sweep=("#F2F2F2", "#C4C4FF", "#9D9DFF", "#8585FF", "#6464F7"), ground="#0B0B24"),
+        LogoPalette("#0B0B24", "#0000F2", "#9C9CCB",
+                    sweep=("#0B0B24", "#111170", "#0000C4", "#0000F2", "#4747F5"), ground="#F1F1F9"),
     ),
 }
 # A sent prompt's band: the launch look's card-edge colour moved this far toward the background (on a dark one, on a

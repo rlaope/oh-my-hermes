@@ -1,0 +1,90 @@
+# Hermes Desktop's colours. The named primitives are from its redesigned shell's token file
+# (apps/desktop/src/app/redesign/tokens/raw.css in NousResearch/hermes-agent, MIT License,
+# Copyright (c) 2025 Nous Research; the MIT terms:
+# https://github.com/NousResearch/hermes-agent/blob/main/LICENSE): the elevated navy (#0D0D1E), the white ink
+# (#F2F2F2), the brand blue's ink on navy (#8585FF), the violet ink (#B79CFF), the green (#3FD68A), orange
+# (#FF9A52) and danger (#FF7373) inks, and the amber (#F2C230). Every other value is OMH's own, set beside those: the rule,
+# menu and selection blues, the two greys (#9696A0 is the white ink at 60% over that shell's canvas navy), the diff
+# bands and the logo's steps from white to blue.
+# Inherit terminal background and foreground; OMH renders against its reported surface.
+name: omh-desktop
+description: OH-MY-HERMES — Hermes Desktop: white and electric blue on deep navy
+
+colors:
+  banner_border: "#4A4A8C"
+  banner_title: "#8585FF"
+  banner_accent: "#B79CFF"
+  banner_dim: "#9696A0"
+  banner_text: "#F2F2F2"
+  ui_accent: "#8585FF"
+  ui_label: "#B79CFF"
+  ui_ok: "#3FD68A"
+  ui_error: "#FF7373"
+  ui_warn: "#F2C230"
+  ui_tool: "#8585FF"
+  ui_thinking: "#9696A0"
+  prompt: "#F2F2F2"
+  input_rule: "#4A4A8C"
+  response_border: "#8585FF"
+  status_bar_bg: "#0D0D1E"
+  status_bar_text: "#F2F2F2"
+  status_bar_strong: "#8585FF"
+  status_bar_dim: "#9696A0"
+  status_bar_good: "#3FD68A"
+  status_bar_warn: "#F2C230"
+  status_bar_bad: "#FF9A52"
+  status_bar_critical: "#FF7373"
+  session_label: "#B79CFF"
+  session_border: "#4A4A8C"
+  completion_menu_bg: "#0D0D1E"
+  completion_menu_current_bg: "#1C1C66"
+  selection_bg: "#26267A"
+  voice_status_bg: "#0D0D1E"
+  syntax_string: "#3FD68A"
+  syntax_number: "#FF9A52"
+  syntax_keyword: "#8585FF"
+  syntax_comment: "#8A8A9C"
+  diff_removed: "#3A1522"
+  diff_removed_word: "#FF7373"
+  diff_added: "#0F3326"
+  diff_added_word: "#3FD68A"
+
+spinner:
+  waiting_faces:
+    - "(◆)"
+    - "(≋)"
+    - "(∿)"
+    - "(◇)"
+  thinking_faces:
+    - "(◆)"
+    - "(◇)"
+    - "(≋)"
+    - "(⌁)"
+  thinking_verbs:
+    - "orchestrating"
+    - "routing skills"
+    - "weighing evidence"
+    - "preparing handoffs"
+    - "sequencing agents"
+    - "charting workflows"
+  wings:
+    - ["⟪◆", "◆⟫"]
+    - ["⟪≋", "≋⟫"]
+
+branding:
+  agent_name: "OH-MY-HERMES"
+  welcome: "Welcome to OH-MY-HERMES! Type your message or /help for commands."
+  goodbye: "Goodbye! ◆"
+  response_label: " ◆ OMH "
+  prompt_symbol: "❯"
+  help_header: "(◆) Commands"
+
+tool_prefix: "│"
+
+banner_logo: |-
+  [bold #F2F2F2] ██████╗ ██╗  ██╗      ███╗   ███╗██╗   ██╗      ██╗  ██╗███████╗██████╗ ███╗   ███╗███████╗███████╗[/]
+  [bold #CFCFFF]██╔═══██╗██║  ██║      ████╗ ████║╚██╗ ██╔╝      ██║  ██║██╔════╝██╔══██╗████╗ ████║██╔════╝██╔════╝[/]
+  [#ABABFF]██║   ██║███████║█████╗██╔████╔██║ ╚████╔╝ █████╗███████║█████╗  ██████╔╝██╔████╔██║█████╗  ███████╗[/]
+  [#8585FF]██║   ██║██╔══██║╚════╝██║╚██╔╝██║  ╚██╔╝  ╚════╝██╔══██║██╔══╝  ██╔══██╗██║╚██╔╝██║██╔══╝  ╚════██║[/]
+  [#6A6AF5]╚██████╔╝██║  ██║      ██║ ╚═╝ ██║   ██║         ██║  ██║███████╗██║  ██║██║ ╚═╝ ██║███████╗███████║[/]
+  [#5757E6] ╚═════╝ ╚═╝  ╚═╝      ╚═╝     ╚═╝   ╚═╝         ╚═╝  ╚═╝╚══════╝╚═╝  ╚═╝╚═╝     ╚═╝╚══════╝╚══════╝[/]

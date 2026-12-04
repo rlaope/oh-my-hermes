@@ -4,6 +4,20 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: a Hermes Desktop theme and launch look.** `omh theme use desktop` (or `/theme desktop`) colours the TUI
+  like Hermes Desktop's redesigned shell: white text, the brand blue's ink for accents, navy-blue rules, and its
+  green, amber, orange and red status inks. `/theme desktop-navy` selects the matching launch look: the logo sweeps from
+  white into blue, the card is drawn with rules and no side edges, and with the living wallpaper on the screen sits
+  on the shell's navy (`#0B0B24`) with one thin line low on the right that runs from blue through red to yellow, as
+  under that app's composer, and a light going along it. On a light
+  terminal the look is navy ink into the brand blue on a faintly blue white. The theme and
+  the look are separate choices, as with the others; the navy, the white, the blue and its ink, the violet,
+  the status inks and the line's red and yellow are from the desktop app's `raw.css` in NousResearch/hermes-agent
+  (MIT, Copyright (c) 2025 Nous Research), and the rules, the selection and diff bands, the logo's in-between steps
+  and the light ground are OMH's own values set beside them. Looked at as rendered screens from the test
+  terminal, dark and light; not run in a real terminal emulator here. (`src/omh/skins/omh-desktop.yaml`,
+  `src/omh/skin_pack.py`, `src/tui/theme.py`, `src/tui/wallpaper.py`, `src/tui/launch_card.py`,
+  `src/tui/launch_picker.py`)
 - **TUI: `/queue` shows the inputs Hermes still holds after a gateway restart, and lets you clear them.** A restarted
   shared gateway can keep a turn it lost and the inputs queued behind it, and refuses a model switch or a session
   delete until that turn is settled; the TUI said "Nothing is queued" because its own queue was empty. `/queue` now
