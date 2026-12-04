@@ -490,6 +490,24 @@ All notable changes will be documented here.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/BotMessages.tsx`,
   `src/plugin_bundle/omh/remote_wait_nudge.py`)
 
+- **A route hint no longer recompiles its whole pattern set on every turn.** The opening-name read
+  (`_opens_with_a_report_on_a_name`) built a regex per workflow name, `_starts_with_direct_workflow_alias` and
+  `_starts_with_invocation_alias` one per alias, and `domain_signals._contains_cue_phrase` one per cue, on every
+  call. One turn writes 541 to 643 distinct patterns, more than the `re` module's own cache holds, so each turn
+  evicted the previous turn's and compiled them all again -- inside `pre_llm_call`, which holds the GIL, and on a
+  19-character message as much as on a 26,000-character one. Each pattern is now compiled once per process
+  (`lru_cache`), and the module-level patterns are compiled at import. Every decision is byte-identical: base and
+  head agree on all 2,082 and 2,083 messages of the routing corpus, the profile's real messages and synthetic long
+  ones (full hint payload, per-rule suppression under four flag combinations, three domain-signal reads), 0 diffs in
+  two alternating runs. Measured in new processes, same input, base/head alternating twice, load averages 1.74 1.64
+  2.03: a 19-character message 8.7 ms to 0.8 ms (both rounds), a 40,563-character pasted traceback 19.8/19.3 ms to
+  11.0/11.5 ms, a 24,000-character request 100.1/102.5 ms to 91.9/94.2 ms, a 25,800-character request 132.5/135.1 ms
+  to 123.6/127.8 ms, a 10,000-character request unchanged (92.9/89.8 ms against 91.4/92.5 ms). Over the whole
+  corpus the median first call fell from 7.95/7.98 ms to 0.75 ms and the 90th percentile from 10.35/10.74 ms to
+  3.57/3.55 ms; the 99th percentile (21.44/22.14 ms against 28.18/29.55 ms) and the longest messages (181.4/190.9 ms
+  against 187.2/195.4 ms) are dominated by per-character matching, which this change does not touch.
+  (`src/plugin_bundle/omh/awareness.py`, `src/plugin_bundle/omh/domain_signals.py`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
