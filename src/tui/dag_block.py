@@ -46,6 +46,7 @@ from .width import truncate_line
 DAG_TOOL = "omh_dag"
 END = "end"  # the title an end moment opens with
 END_STATES = ("done", "stopped", "cancelled")
+SAVED_PREFIX = "Saved DAG snapshot"
 # The goal verdicts an end title adds (`dag_run.VERDICTS`, held equal by tests/test_dag_transcript.py).
 VERDICTS = ("verified", "unverified", "verify_failed")
 INDENT = "  "
@@ -57,6 +58,25 @@ class DagBlock:
     graph: Mapping[str, Any]
     done: bool = True
     added: tuple[str, ...] = ()  # the dag node ids a repair or an extend added: the boxes a condensed print draws
+    saved: bool = False  # True for a labeled saved snapshot restored on resume / /switch
+    run_id: str = ""
+    owner_session_id: str = ""
+
+
+def saved_title(graph: Mapping[str, Any], run_id: str = "") -> str:
+    """Honest saved-state label for a restored replay snapshot (never `plan` or `end`)."""
+    run = str(graph.get("dag_run") or run_id or "").strip()
+    state = str(graph.get("dag_state") or graph.get("status") or "").strip()
+    parts = [SAVED_PREFIX]
+    if run:
+        parts.append(run)
+    if state:
+        parts.append(state)
+    return " · ".join(parts)
+
+
+def _header_label(block: DagBlock) -> str:
+    return f"{INDENT}{block.title}" if block.saved else f"{INDENT}dag-ulw {block.title}"
 
 
 def moment(payload: Mapping[str, Any], ended: set[tuple[str, int]]) -> tuple[str, str, list[str]] | None:
@@ -125,7 +145,7 @@ def rows(block: DagBlock, width: int, theme: Theme) -> list[Line]:
 
     if _lane_count(block.graph) > SMALL_GRAPH_LANES:
         return _condensed(block, width, theme)
-    lines = [truncate_line((Span(f"{INDENT}dag-ulw {block.title}", theme.muted),), width)]
+    lines = [truncate_line((Span(_header_label(block), theme.muted),), width)]
     drawn = _box_view(block.graph, max(8, width - len(INDENT)), UNICODE, sections=0)
     if drawn is not None:
         return lines + [truncate_line((Span(INDENT), *dag_line(row, 1, theme)), width) for row in drawn.lines]
@@ -215,8 +235,8 @@ def _condensed(block: DagBlock, width: int, theme: Theme) -> list[Line]:
 
     graph = block.graph
     lanes = _lanes(graph)
-    ended = block.title.startswith(END)
-    lines = [truncate_line((Span(f"{INDENT}dag-ulw {block.title}", theme.muted),), width),
+    ended = (not block.saved) and block.title.startswith(END)
+    lines = [truncate_line((Span(_header_label(block), theme.muted),), width),
              truncate_line((Span(INDENT), Span(_whole_tally(graph) if ended else header_text(graph),
                                                dag_style("header", theme))), width)]
     if ended:

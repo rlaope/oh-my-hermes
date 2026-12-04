@@ -113,7 +113,7 @@ Nothing here is written to disk.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field, replace
 import json
 import re
@@ -464,6 +464,7 @@ class ToolRow:
     pending_surface: object = None
     surface: object = None
     chart_call: bool = False
+    anchor_id: str = ""
 
     def diff_lines(self, hold: bool = False) -> tuple[DiffLine, ...]:
         """The diff colour-stripped and classified, its file names relative to `diff_root`.
@@ -2129,22 +2130,93 @@ class Transcript:
         if text.strip() and not is_interrupt_sentinel(text):  # Hermes persists its cancellation sentinel as the reply
             self._append(AssistantBlock(text, done=True, model=None))
 
-    def add_recorded_tools(self, messages: list[dict[str, Any]]) -> None:
+    def add_recorded_tools(
+        self,
+        messages: list[dict[str, Any]],
+        anchor_ids: Sequence[str] | None = None,
+    ) -> None:
         """A resumed session's tool calls (its history's `role: tool` messages) as one settled group, each drawn as a
         live call is (`● name(args)`) with a dim mark, since the record keeps no outcome, and an edit's diff under
         it where Hermes kept the one it showed live (`display_metadata.tool_result_metadata.inline_diff`)."""
         rows = []
-        for message in messages:
+        for idx, message in enumerate(messages):
             metadata = message.get("display_metadata")
             shown = metadata.get("tool_result_metadata") if isinstance(metadata, dict) else None
             diff = as_text(shown.get("inline_diff")) if isinstance(shown, dict) else ""
             name, args = _first_line(as_text(message.get("name"))) or "tool", self._display_args(_args_summary(message))
-            row = ToolRow(as_text(message.get("tool_call_id")), name, args, TOOL_RECORDED,
-                          script=_heredoc_summary(message))
+            tool_id = as_text(message.get("tool_call_id"))
+            anchor_id = anchor_ids[idx] if anchor_ids is not None and idx < len(anchor_ids) else tool_id
+            row = ToolRow(tool_id, name, args, TOOL_RECORDED,
+                          script=_heredoc_summary(message), anchor_id=anchor_id)
             row.inline_diff, row.diff_root = diff.encode("utf-8", "surrogatepass"), self.cwd
             rows.append(row)
         if rows:
             self._append(ToolGroup(rows, done=True))
+
+    def insert_saved_dag_blocks(self, items: Sequence[tuple[str, DagBlock]]) -> int:
+        """Insert labeled saved `DagBlock`s after each item's latest retained eligible `ToolGroup`.
+
+        Deduplicates by exact `(owner_session_id, run_id)` against both existing
+        transcript `DagBlock`s (live or saved) and earlier items in the batch,
+        keeping the latest entry. Returns the number of blocks inserted.
+        """
+        if not items:
+            return 0
+
+        def _identity(block: DagBlock) -> tuple[str, str]:
+            run_id = block.run_id or str(block.graph.get("dag_run") or "")
+            owner_id = block.owner_session_id or str(block.graph.get("owner_session_id") or "")
+            return (owner_id, run_id)
+
+        def _same_run(existing: tuple[str, str], candidate: tuple[str, str]) -> bool:
+            ex_owner, ex_run = existing
+            ca_owner, ca_run = candidate
+            if not ex_run or not ca_run or ex_run != ca_run:
+                return False
+            if ex_owner and ca_owner:
+                return ex_owner == ca_owner
+            return True
+
+        existing_ids = [
+            _identity(block)
+            for block in (*self.blocks, *self._held)
+            if isinstance(block, DagBlock)
+        ]
+
+        # Deduplicate incoming items by exact run, keeping the latest anchor/block.
+        deduped: list[tuple[str, DagBlock]] = []
+        for anchor_id, block in items:
+            cand_id = _identity(block)
+            deduped = [(aid, blk) for aid, blk in deduped if not _same_run(_identity(blk), cand_id)]
+            deduped.append((anchor_id, block))
+
+        inserted = 0
+        for anchor_id, block in deduped:
+            cand_id = _identity(block)
+            if any(_same_run(ex_id, cand_id) for ex_id in existing_ids):
+                continue
+            target_idx = -1
+            for idx, existing in enumerate(self.blocks):
+                if isinstance(existing, ToolGroup) and any(
+                    (row.anchor_id or row.tool_id) == anchor_id for row in existing.tools
+                ):
+                    target_idx = idx
+            if target_idx < 0:
+                continue
+            insert_at = target_idx + 1
+            while insert_at < len(self.blocks) and isinstance(self.blocks[insert_at], DagBlock):
+                insert_at += 1
+            self.blocks.insert(insert_at, block)
+            if insert_at <= self._turn_start:
+                self._turn_start += 1
+            existing_ids.append(cand_id)
+            inserted += 1
+
+        if inserted:
+            self._version += 1
+            self._live_held = None
+            self._measured = None
+        return inserted
 
     def tool_running(self) -> bool:
         """Whether a tool of the live turn has started and not reported yet: Hermes sends nothing until it does."""

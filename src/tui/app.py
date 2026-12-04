@@ -239,6 +239,13 @@ from .model_picker import KEYS as MODEL_PICKER_KEYS
 from .model_picker import PICK as MODEL_PICK
 from .model_picker import ModelPicker, model_rows, read_recent, record_recent, typed_switch_value
 from . import dag_block
+from .dag_history import DagHistoryContext, context_valid
+from .dag_resume_reader import (
+    DagResumeAnchor,
+    DagResumeReader,
+    DagResumeSnapshot,
+    extract_eligible_dag_call,
+)
 from .dag_tree import TreeState
 from .turn_ends import TURN_DONE, TURN_INTERRUPTED, TURN_OPEN, TURN_STOPPED, read_turn_end, record_turn_end
 from .panels import (
@@ -1414,6 +1421,17 @@ class PollerLike(Protocol):
     def take(self) -> HudSnapshot | None: ...
     def refresh(self) -> int: ...
     def watch_tokens(self, session_ids: Sequence[str]) -> None: ...
+
+
+@dataclass
+class _DagResumeFence:
+    """Replay and authority fence for an in-flight or deferred saved-DAG resume batch."""
+
+    context: DagHistoryContext
+    generation: int
+    transcript: Transcript
+    authority_epoch: object
+    deferred: DagResumeSnapshot | None = None
 
 
 @dataclass(frozen=True)
@@ -2659,6 +2677,9 @@ class App(ModesMixin, AgentViewMixin):
         self.make_board_reader: Callable[..., BoardReader] | None = None  # `bot_board.BoardReader` when None
         self.dag_history_reader: DagHistoryReader | None = None
         self.make_dag_history_reader: Callable[..., DagHistoryReader] | None = None
+        self.dag_resume_reader: DagResumeReader | None = None
+        self.make_dag_resume_reader: Callable[..., DagResumeReader] | None = None
+        self.dag_resume_pending: _DagResumeFence | None = None
         self.session_cwd = ""
         self.diff_reader: Any = None
         self.make_diff_reader: Callable[..., Any] | None = None
@@ -3041,19 +3062,28 @@ class App(ModesMixin, AgentViewMixin):
             return
         transcript = into if into is not None else self.transcript
         tools: list[dict[str, Any]] = []
-        for message in messages:
+        tool_anchors: list[str] = []
+        anchors: list[DagResumeAnchor] = []
+        for msg_idx, message in enumerate(messages):
             if not isinstance(message, dict):
                 continue
             role = message.get("role")
             if role == "tool":
                 tools.append(message)
+                anchor_id = as_text(message.get("tool_call_id")) or f"msg-{msg_idx}"
+                tool_anchors.append(anchor_id)
+                if into is None:
+                    anchor = extract_eligible_dag_call(message, anchor_id=anchor_id)
+                    if anchor is not None:
+                        anchors.append(anchor)
                 continue
             text = as_text(message.get("text"))
             if role not in ("user", "assistant") or not text.strip():
                 continue
             if tools:
-                transcript.add_recorded_tools(tools)
+                transcript.add_recorded_tools(tools, anchor_ids=tool_anchors)
                 tools = []
+                tool_anchors = []
             machine = machine_row_line(message) if role == "user" else ""
             if machine:
                 transcript.add_aside(NoticeBlock(machine, one_line=True))
@@ -3066,9 +3096,10 @@ class App(ModesMixin, AgentViewMixin):
             else:
                 transcript.add_assistant(text)
         if tools:
-            transcript.add_recorded_tools(tools)
+            transcript.add_recorded_tools(tools, anchor_ids=tool_anchors)
         if into is None:
             self.transcript.retake_tail(self.size[0], self.theme, REDRAW_TAIL_ROWS)
+            self._schedule_dag_resume(anchors)
 
     def _take_settings(self, result: dict[str, Any]) -> None:
         """`config.get`'s answer: the effort its config sets, shown until the session says its own (Hermes sends it
@@ -3222,6 +3253,7 @@ class App(ModesMixin, AgentViewMixin):
             self.opened_ids = [*self.opened_ids, self.stored_id][-OPENED_IDS_KEPT:]
         left, self.stored_id = self.stored_id, stored
         self._stop_dag_history_reader()
+        self._cancel_dag_resume()
         self._invalidate_diff_pager("session changed")
         self._record_live(left)
         self._forget_waits()  # the waits and their end line were the session being left
@@ -3405,6 +3437,7 @@ class App(ModesMixin, AgentViewMixin):
         self._take_hud()
         self._take_board()
         self._take_dag_history()
+        self._take_dag_resume()
         self._take_diff()
         self._take_profile_sessions()
         self._take_update_check()
@@ -3570,6 +3603,8 @@ class App(ModesMixin, AgentViewMixin):
                     self.board_reader.close()
                 if self.dag_history_reader is not None:
                     self.dag_history_reader.close()
+                if self.dag_resume_reader is not None:
+                    self.dag_resume_reader.close()
                 if self.diff_reader is not None:
                     self.diff_reader.close()
             finally:
@@ -6624,6 +6659,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _restart_transcript(self, messages: list[dict[str, Any]]) -> None:
         """A fresh transcript holding `messages` as a resumed session's history is drawn."""
+        self._cancel_dag_resume()
         cwd = self.transcript.cwd
         self.transcript = Transcript(self.clock, omher_media=supports_omher_media(self.environ))
         self.transcript.cwd = cwd
@@ -6652,6 +6688,7 @@ class App(ModesMixin, AgentViewMixin):
         reason = (as_text(error.get("message")) or "refused").strip().rstrip(".")
         data = error.get("data")
         cut = isinstance(data, dict) and data.get("rewound") is True
+        self._cancel_dag_resume()
         self.transcript = kept
         self._full_redraw()
         self._release_staged()
@@ -8633,6 +8670,7 @@ class App(ModesMixin, AgentViewMixin):
             if stable:
                 self.region.flush_above(stable, self.size[0], self.size[1])
         self.transcript = Transcript(self.clock, under_output=self.transcript.taken_any, omher_media=supports_omher_media(self.environ))
+        self._cancel_dag_resume()
         if left:
             self.transcript.add_notice(SIDE_ANSWERS_LEFT_NOTICE.format(tasks=", ".join(left), session=old), NOTICE_WARN)
             for task in left:
@@ -9746,6 +9784,87 @@ class App(ModesMixin, AgentViewMixin):
     def _stop_dag_history_reader(self) -> None:
         if self.dag_history_reader is not None:
             self.dag_history_reader.stop()
+
+    def _dag_resume_context(self) -> DagHistoryContext:
+        return DagHistoryContext(
+            omh_home=self.environ.get("OMH_HOME") or "",
+            hermes_home=self.environ.get("HERMES_HOME") or "",
+            session_id=self.stored_id,
+        )
+
+    def _cancel_dag_resume(self) -> None:
+        self.dag_resume_pending = None
+        if self.dag_resume_reader is not None:
+            self.dag_resume_reader.cancel()
+
+    def _schedule_dag_resume(self, anchors: list[DagResumeAnchor]) -> None:
+        self._cancel_dag_resume()
+        if not anchors or self.viewing is not None:
+            return
+        ctx = self._dag_resume_context()
+        if not context_valid(ctx):
+            return
+        if self.dag_resume_reader is None:
+            self.dag_resume_reader = (self.make_dag_resume_reader or DagResumeReader)(clock=self.wall_clock)
+        generation = self.dag_resume_reader.request(ctx, anchors, wake=self._wake_loop)
+        if generation <= 0:
+            return
+        self.dag_resume_pending = _DagResumeFence(
+            context=ctx,
+            generation=generation,
+            transcript=self.transcript,
+            authority_epoch=self.authority_epoch,
+        )
+
+    def _take_dag_resume(self) -> None:
+        pending = self.dag_resume_pending
+        reader = self.dag_resume_reader
+        if pending is None or reader is None:
+            return
+        if (
+            self.viewing is not None
+            or pending.transcript is not self.transcript
+            or pending.authority_epoch != self.authority_epoch
+            or pending.context != self._dag_resume_context()
+        ):
+            self._cancel_dag_resume()
+            return
+        snapshot = pending.deferred
+        if snapshot is None:
+            snapshot = reader.take(expected_context=pending.context, min_generation=pending.generation)
+            if snapshot is None or snapshot.generation != pending.generation:
+                return
+            pending.deferred = snapshot
+        if self.pager is not None or self._busy():
+            return
+        self.dag_resume_pending = None
+        if snapshot.status != "ok" or not snapshot.items:
+            return
+        to_insert: list[tuple[str, dag_block.DagBlock]] = []
+        for item in snapshot.items:
+            if item.status != "ok" or item.graph is None:
+                continue
+            run_id = item.resolved_pin.run_id if item.resolved_pin is not None else item.anchor.run_id
+            owner_id = (
+                item.resolved_pin.owner_session_id
+                if item.resolved_pin is not None
+                else item.anchor.owner_session_id
+            )
+            title = dag_block.saved_title(item.graph, run_id=run_id)
+            block = dag_block.DagBlock(
+                title,
+                item.graph,
+                done=True,
+                saved=True,
+                run_id=run_id,
+                owner_session_id=owner_id,
+            )
+            to_insert.append((item.anchor.anchor_id, block))
+        if not to_insert:
+            return
+        if self.transcript.insert_saved_dag_blocks(to_insert):
+            self._full_redraw()
+            self.dirty = True
 
     def _stop_diff_reader(self) -> None:
         if self.diff_reader is not None:
