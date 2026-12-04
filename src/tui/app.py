@@ -418,6 +418,7 @@ if TYPE_CHECKING:
     from .bot_board import BoardReader, Gateway
     from .dag_history import DagHistoryReader
     from . import profile_sessions
+    from .session_seen_store import SessionSeenStore
 
 # While the key decoder holds bytes (a lone ESC, half a sequence, an open paste), the loop reads with this
 # timeout, and an empty read settles what is held only once input has been quiet for `FLUSH_SILENCE_SECONDS`:
@@ -2573,6 +2574,11 @@ class App(ModesMixin, AgentViewMixin):
         self.profile_inventory: profile_sessions.Inventory | None = None
         self.profile_read: tuple[SessionPicker, Future[profile_sessions.Inventory]] | None = None
         self.profile_history: tuple[SessionPicker, SessionRow, Future[dict[str, Any]]] | None = None
+        self.seen_store: SessionSeenStore | None = None
+        self._seen_store_closed = False
+        self.last_seen_ack: Future[bool] | None = None
+        self._pending_transcript_acks: list[tuple[str, str, Any, profile_sessions.RenderedRowProof]] = []
+        self._requested_session_ids: dict[tuple[str, str], str] = {}
         self.sent_now: list[SentNow] = []  # sent-now steers Hermes took and the turn has not read yet
         self.cut_in: CutIn | None = None  # a prompt with images sent now: it goes once the turn it stopped ends
         self.command_cut_in = False  # the send-now key stopped the turn for the queued command at the queue's head
@@ -2872,7 +2878,13 @@ class App(ModesMixin, AgentViewMixin):
         self._load_launch_look()
         self.card_state = CARD_NONE if resume else CARD_LIVE
         if resume:
-            self._draw_history(result.get("messages"))
+            proofs: list[tuple[Any, profile_sessions.RenderedRowProof]] = []
+            self._draw_history(result.get("messages"), out_proofs=proofs)
+            if (proofs and not result.get("hydrating") and not result.get("messages_omitted")
+                    and self._gateway_provenance_ok(result, profile=self.launch_profile, session_id=self.stored_id, resume=True)):
+                self._requested_session_ids[(self.launch_profile, self.stored_id)] = resume
+                for block, proof in proofs:
+                    self._pending_transcript_acks.append((self.launch_profile, self.stored_id, block, proof))
             self._notice_paused_queue()
         relaunched = self.environ.get(UPDATED_ENV) in (UPDATED_PLAIN, UPDATED_PLAN)
         # After an update the gateway's old code is said once, as the line that names `/gateway restart`: the launch
@@ -2921,6 +2933,151 @@ class App(ModesMixin, AgentViewMixin):
     def _omh_home(self) -> Path | None:
         home = self.environ.get("OMH_HOME") or ""
         return Path(home) if home else None
+
+    def _seen_store(self) -> SessionSeenStore | None:
+        from .session_seen_store import SessionSeenStore, seen_db_path
+
+        if self._seen_store_closed:
+            return None
+        db_path = seen_db_path(self._omh_home())
+        if db_path is None:
+            return None
+        if self.seen_store is None or self.seen_store.path != db_path:
+            if self.seen_store is not None:
+                self.seen_store.close(wait=True)
+            self.seen_store = SessionSeenStore(db_path)
+        return self.seen_store
+
+    def _gateway_provenance_ok(
+        self,
+        result: Mapping[str, Any] | None = None,
+        *,
+        profile: str,
+        session_id: str,
+        resume: bool = False,
+    ) -> bool:
+        if any((self.environ.get(key) or "").strip() for key in contract.STRIPPED_GATEWAY_ENV):
+            return False
+        if not profile or not session_id or not self.launch_profile or profile != self.launch_profile:
+            return False
+        if result is not None:
+            info = result.get("info")
+            if resume:
+                if not isinstance(info, Mapping):
+                    return False
+                info_profile = as_text(info.get("profile_name")).strip()
+                if not info_profile or info_profile != profile:
+                    return False
+            else:
+                if result.get("subagent_id"):
+                    return False
+                if isinstance(info, Mapping):
+                    info_profile = as_text(info.get("profile_name")).strip()
+                    if info_profile and info_profile != profile:
+                        return False
+            res_profile = as_text(result.get("profile")).strip()
+            if res_profile and res_profile != profile:
+                return False
+            if resume:
+                stored_sid = as_text(result.get("stored_session_id")).strip()
+                if stored_sid:
+                    res_sid = stored_sid
+                else:
+                    resumed_sid = as_text(result.get("resumed")).strip()
+                    key_sid = as_text(result.get("session_key")).strip()
+                    if resumed_sid and key_sid and key_sid != resumed_sid:
+                        return False
+                    res_sid = resumed_sid or key_sid
+            else:
+                res_sid = as_text(result.get("session_id")).strip()
+            if not res_sid or res_sid != session_id:
+                return False
+        return True
+
+    def _ack_rendered_rows(
+        self,
+        *,
+        profile: str,
+        session_id: str,
+        row_ids: Sequence[int],
+        row_proofs: Sequence[profile_sessions.RenderedRowProof] | None = None,
+        require_active_home: bool = True,
+        expected_identity: tuple[int, int] | None = None,
+        requested_session_id: str | None = None,
+    ) -> Future[bool] | None:
+        from . import profile_sessions
+
+        store = self._seen_store()
+        if store is None or not profile or not session_id or not row_ids:
+            return None
+        ids = tuple(row_ids)
+        proofs = tuple(row_proofs) if row_proofs is not None else None
+        environ = dict(self.environ)
+
+        def _run_ack() -> bool:
+            if requested_session_id and requested_session_id != session_id:
+                try:
+                    home = next((entry for name, entry in profile_sessions._homes(environ) if name == profile), None)
+                    if home is None:
+                        return False
+                    with profile_sessions._store(home) as (db, _identity):
+                        cols = profile_sessions._columns(db, "sessions")
+                        receipt_ids = bool(
+                            "chat_id" in cols
+                            and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='state_meta'").fetchone()
+                        )
+                        lineage = profile_sessions._session_lineage(db, session_id, receipt_ids=receipt_ids) or {session_id}
+                        if (requested_session_id not in lineage
+                                and db.execute("SELECT 1 FROM sessions WHERE id = ? LIMIT 1", (requested_session_id,)).fetchone() is not None):
+                            return False
+                except OSError:
+                    return False
+            return profile_sessions.ack_rendered_rows(
+                environ,
+                profile=profile,
+                session_id=session_id,
+                row_ids=ids,
+                row_proofs=proofs,
+                require_active_home=require_active_home,
+                expected_identity=expected_identity,
+                seen_store=store,
+            )
+
+        future = store.submit(_run_ack, wake=self._wake_loop)
+        if future is not None:
+            self.last_seen_ack = future
+        return future
+
+    def _flush_pending_transcript_acks(self, cols: int, rows: int) -> None:
+        if (not self._pending_transcript_acks or self.pager is not None
+                or self._screen_transcript() is not self.transcript or cols <= 0 or rows <= 0):
+            return
+        pending = self._pending_transcript_acks
+        self._pending_transcript_acks = []
+        taken_ids = {id(block) for block in self.transcript.last_taken_blocks}
+        painted_ids = self.transcript.painted_block_ids
+        live_ids = {id(block) for block in self.transcript.blocks[self.transcript._cursor :]}
+        grouped: dict[tuple[str, str], list[profile_sessions.RenderedRowProof]] = {}
+        remaining: list[tuple[str, str, object, profile_sessions.RenderedRowProof]] = []
+        for profile, session_id, block, proof in pending:
+            if profile != self.launch_profile or session_id != self.stored_id:
+                continue
+            if isinstance(block, (UserBlock, AssistantBlock)) and block.text != proof.text:
+                continue
+            block_id = id(block)
+            if block_id in taken_ids or (proof.role == "user" and block_id in painted_ids):
+                grouped.setdefault((profile, session_id), []).append(proof)
+            elif block_id in live_ids:
+                remaining.append((profile, session_id, block, proof))
+        self._pending_transcript_acks = remaining
+        for (profile, session_id), proofs in grouped.items():
+            self._ack_rendered_rows(
+                profile=profile,
+                session_id=session_id,
+                row_ids=[proof.row_id for proof in proofs],
+                row_proofs=proofs,
+                requested_session_id=self._requested_session_ids.get((profile, session_id)),
+            )
 
     def _load_launch_look(self) -> None:
         """The launch look saved under the OMH home; a name OMH does not have is said once, and spectrum used."""
@@ -3028,7 +3185,13 @@ class App(ModesMixin, AgentViewMixin):
                 params = entry.get("params")
                 self._on_server_request(ServerRequest(entry["id"], entry["method"], params if isinstance(params, dict) else {}))
 
-    def _draw_history(self, messages: object, into: Transcript | None = None) -> None:
+    def _draw_history(
+        self,
+        messages: object,
+        into: Transcript | None = None,
+        *,
+        out_proofs: list[tuple[Any, profile_sessions.RenderedRowProof]] | None = None,
+    ) -> list[int]:
         """A resumed session's earlier turns as transcript blocks: prompts, replies, and each tool call one row as
         a live call draws it (`Transcript.add_recorded_tools`); the calls between two messages with words are one
         group, with no row between them. A user row Hermes wrote itself (`machine_row_line`) is one dim row, not
@@ -3038,9 +3201,12 @@ class App(ModesMixin, AgentViewMixin):
         another transcript (a subagent view's) after what it holds, printing nothing, and leaves main's image count.
         """
         if not isinstance(messages, list):
-            return
+            return []
+        from . import profile_sessions
+
         transcript = into if into is not None else self.transcript
         tools: list[dict[str, Any]] = []
+        rendered_ids: list[int] = []
         for message in messages:
             if not isinstance(message, dict):
                 continue
@@ -3065,10 +3231,25 @@ class App(ModesMixin, AgentViewMixin):
                 self.image_count = max([self.image_count, *map(int, IMAGE_LABEL_NUMBERS.findall(text))])
             else:
                 transcript.add_assistant(text)
+            if into is None:
+                rid = message.get("row_id")
+                if isinstance(rid, int) and not isinstance(rid, bool) and rid > 0:
+                    rendered_ids.append(rid)
+                    if out_proofs is not None and transcript.blocks:
+                        out_proofs.append((
+                            transcript.blocks[-1],
+                            profile_sessions.RenderedRowProof(
+                                row_id=rid,
+                                role=role,
+                                text=text,
+                                display_kind=as_text(message.get("display_kind")),
+                            ),
+                        ))
         if tools:
             transcript.add_recorded_tools(tools)
         if into is None:
             self.transcript.retake_tail(self.size[0], self.theme, REDRAW_TAIL_ROWS)
+        return rendered_ids
 
     def _take_settings(self, result: dict[str, Any]) -> None:
         """`config.get`'s answer: the effort its config sets, shown until the session says its own (Hermes sends it
@@ -3210,7 +3391,10 @@ class App(ModesMixin, AgentViewMixin):
         self._take_session_state(info if isinstance(info, dict) else {})
         self._take_skills(info if isinstance(info, dict) else {})
         self._take_title(info if isinstance(info, dict) else {})
-        self._adopt_stored(as_text(result.get("stored_session_id")) or fallback_stored)
+        stored = as_text(result.get("stored_session_id"))
+        if not stored and fallback_stored:
+            stored = as_text(result.get("resumed")) or as_text(result.get("session_key"))
+        self._adopt_stored(stored or fallback_stored)
         self.turn_ours = self.auto_continue_out = False  # about the session being left; a reconnect carries its own
         if self.auto_continue is not None and self.auto_continue[0] != (self.stored_id or self.sid):
             self._hold_auto_continue(AUTO_CONTINUE_LEFT)  # `/new`, `/resume`, a new stored id: not that turn's session
@@ -3572,6 +3756,10 @@ class App(ModesMixin, AgentViewMixin):
                     self.dag_history_reader.close()
                 if self.diff_reader is not None:
                     self.diff_reader.close()
+                self._seen_store_closed = True
+                self._pending_transcript_acks.clear()
+                if self.seen_store is not None:
+                    self.seen_store.close(wait=True)
             finally:
                 try:
                     if self.sid:  # the gateway may outlive the TUI by its close grace, or longer
@@ -4729,6 +4917,53 @@ class App(ModesMixin, AgentViewMixin):
                 self._alert_turn_end(seconds)
                 self._turn_ended(failed=isinstance(payload, Mapping) and as_text(payload.get("status")) == "error",
                                  steer_next=steer_next)
+                assistant_block = self.transcript.last_completed_assistant
+                self.transcript.last_completed_assistant = None
+                persisted = payload.get("persisted_turn") if isinstance(payload, Mapping) else None
+                complete_status = as_text(payload.get("status")) if isinstance(payload, Mapping) else ""
+                if (isinstance(persisted, Mapping) and persisted.get("complete") is True
+                        and (not complete_status or complete_status == "complete")
+                        and not (isinstance(payload, Mapping) and (payload.get("partial") or payload.get("paused")))
+                        and assistant_block is not None and assistant_block.done and assistant_block.text.strip()
+                        and self._gateway_provenance_ok(profile=self.launch_profile, session_id=self.stored_id)):
+                    final_rid = persisted.get("final_assistant_row_id")
+                    if isinstance(final_rid, int) and not isinstance(final_rid, bool) and final_rid > 0:
+                        from . import profile_sessions
+
+                        row_ids = persisted.get("row_ids")
+                        if (isinstance(row_ids, list) and len(row_ids) == 2
+                                and row_ids[1] == final_rid
+                                and isinstance(row_ids[0], int) and not isinstance(row_ids[0], bool) and row_ids[0] > 0):
+                            blocks = self.transcript.blocks
+                            end_idx = next(
+                                (i for i in range(len(blocks) - 1, -1, -1) if blocks[i] is assistant_block),
+                                len(blocks),
+                            )
+                            for b in reversed(blocks[:end_idx]):
+                                if isinstance(b, AssistantBlock):
+                                    break
+                                if isinstance(b, UserBlock) and not b.recorded:
+                                    self._pending_transcript_acks.append((
+                                        self.launch_profile,
+                                        self.stored_id,
+                                        b,
+                                        profile_sessions.RenderedRowProof(
+                                            row_id=row_ids[0],
+                                            role="user",
+                                            text=b.text,
+                                        ),
+                                    ))
+                                    break
+                        self._pending_transcript_acks.append((
+                            self.launch_profile,
+                            self.stored_id,
+                            assistant_block,
+                            profile_sessions.RenderedRowProof(
+                                row_id=final_rid,
+                                role="assistant",
+                                text=assistant_block.text,
+                            ),
+                        ))
 
     def _dag_moment(self, payload: Mapping[str, Any]) -> None:
         """An `omh_dag` call that defined, repaired, extended or ended a run prints the run's graph (`dag_block`)."""
@@ -6624,6 +6859,7 @@ class App(ModesMixin, AgentViewMixin):
 
     def _restart_transcript(self, messages: list[dict[str, Any]]) -> None:
         """A fresh transcript holding `messages` as a resumed session's history is drawn."""
+        self._pending_transcript_acks.clear()
         cwd = self.transcript.cwd
         self.transcript = Transcript(self.clock, omher_media=supports_omher_media(self.environ))
         self.transcript.cwd = cwd
@@ -6652,6 +6888,7 @@ class App(ModesMixin, AgentViewMixin):
         reason = (as_text(error.get("message")) or "refused").strip().rstrip(".")
         data = error.get("data")
         cut = isinstance(data, dict) and data.get("rewound") is True
+        self._pending_transcript_acks.clear()
         self.transcript = kept
         self._full_redraw()
         self._release_staged()
@@ -8632,6 +8869,7 @@ class App(ModesMixin, AgentViewMixin):
             stable = self.transcript.take_stable_lines(self.size[0], self.theme, live_rows=self.size[1])
             if stable:
                 self.region.flush_above(stable, self.size[0], self.size[1])
+        self._pending_transcript_acks.clear()
         self.transcript = Transcript(self.clock, under_output=self.transcript.taken_any, omher_media=supports_omher_media(self.environ))
         if left:
             self.transcript.add_notice(SIDE_ANSWERS_LEFT_NOTICE.format(tasks=", ".join(left), session=old), NOTICE_WARN)
@@ -9015,8 +9253,11 @@ class App(ModesMixin, AgentViewMixin):
         )
 
     def _show_session_history(self, row: SessionRow, result: dict[str, Any], *, local: bool = False) -> None:
+        from . import profile_sessions
+
         messages = result.get(contract.TRANSCRIPT_ROWS)
         lines: list[Line] = []
+        tracked_rows: list[tuple[int, int, profile_sessions.RenderedRowProof | None]] = []
         for message in messages if isinstance(messages, list) else []:
             if not isinstance(message, dict):
                 continue
@@ -9030,10 +9271,29 @@ class App(ModesMixin, AgentViewMixin):
             if content:
                 if lines:
                     lines.append(())
+                start_line = len(lines)
                 lines.append((Span(f"{role}: ", Style(bold=True)), Span(content[0])))
                 lines.extend((Span(line),) for line in content[1:])
-                if message.get(contract.TRANSCRIPT_ROW_TRUNCATED) is True:
+                truncated = message.get(contract.TRANSCRIPT_ROW_TRUNCATED) is True
+                if truncated:
                     lines.append((Span(TRANSCRIPT_ROW_CUT),))
+                end_line = len(lines)
+                row_kind = message.get("row_kind")
+                if (local or row_kind in (None, "", "message")) and role in ("user", "assistant"):
+                    rid = message.get("row_id")
+                    if not truncated and isinstance(rid, int) and not isinstance(rid, bool) and rid > 0:
+                        tracked_rows.append((
+                            start_line,
+                            end_line,
+                            profile_sessions.RenderedRowProof(
+                                row_id=rid,
+                                role=role,
+                                text="\n".join(content),
+                                display_kind=as_text(message.get("display_kind")),
+                            ),
+                        ))
+                    else:
+                        tracked_rows.append((start_line, end_line, None))
         if local and result.get("older"):
             lines.append((Span("Newest transcript page shown; older history remains in the local profile."),))
         elif result.get(contract.TRANSCRIPT_NEXT_CURSOR):
@@ -9041,10 +9301,70 @@ class App(ModesMixin, AgentViewMixin):
         if not lines:
             self.transcript.add_aside(NoticeBlock(f"No messages stored for {row.label}."))
             return
+        shift = 0
         if local and self.launch_profile and row.profile != self.launch_profile and PROFILE_NAME.fullmatch(row.profile):
             lines[:0] = [(Span(f"To try resuming in this profile, open `omh -p {row.profile}` and use /sessions."),), ()]
+            shift = 2
+        if shift:
+            tracked_rows = [(s + shift, e + shift, proof) for s, e, proof in tracked_rows]
+
         profile = f"{row.profile} · " if local else ""
-        self._open_pager(f"Read-only · {profile}{row.label}", lines)
+        pager = Pager(f"Read-only · {profile}{row.label}", lines)
+        if any(proof is not None for _s, _e, proof in tracked_rows):
+            ack_profile = ""
+            ack_sid = ""
+            ack_require_active = True
+            ack_identity: tuple[int, int] | None = None
+            can_ack = False
+            if local:
+                store_identity = result.get("store_identity")
+                sid = as_text(result.get("session_id"))
+                local_profile = as_text(result.get("profile")) or row.profile
+                if local_profile and sid and isinstance(store_identity, tuple) and len(store_identity) == 2:
+                    ack_profile = local_profile
+                    ack_sid = sid
+                    ack_require_active = False
+                    ack_identity = store_identity
+                    can_ack = True
+            else:
+                gateway_profile = row.profile or self.launch_profile
+                if self._gateway_provenance_ok(result, profile=gateway_profile, session_id=row.id):
+                    ack_profile = gateway_profile
+                    ack_sid = row.id
+                    ack_require_active = True
+                    can_ack = True
+            if can_ack:
+                painted_lines: set[int] = set()
+                acked_indices: set[int] = set()
+
+                def _on_pager_paint(top: int, end: int, cols: int) -> None:
+                    if self.pager is not pager or cols <= 0 or end <= top:
+                        return
+                    for line_idx in range(max(0, top), min(len(lines), end)):
+                        if line_width(lines[line_idx]) <= cols:
+                            painted_lines.add(line_idx)
+                    newly_acked: list[profile_sessions.RenderedRowProof] = []
+                    for idx, (s, e, proof) in enumerate(tracked_rows):
+                        if proof is None:
+                            break
+                        if not all(line_idx in painted_lines for line_idx in range(s, e)):
+                            break
+                        if idx not in acked_indices:
+                            acked_indices.add(idx)
+                            newly_acked.append(proof)
+                    if newly_acked:
+                        self._ack_rendered_rows(
+                            profile=ack_profile,
+                            session_id=ack_sid,
+                            row_ids=[proof.row_id for proof in newly_acked],
+                            row_proofs=newly_acked,
+                            require_active_home=ack_require_active,
+                            expected_identity=ack_identity,
+                        )
+
+                pager.on_paint = _on_pager_paint
+
+        self._show_pager(pager)
 
     def _edit_session(self, picker: SessionPicker, action: PickerAction) -> None:
         """A rename (`session.title`) or a delete (`session.delete`) the person asked for in the session picker, on
@@ -9148,7 +9468,14 @@ class App(ModesMixin, AgentViewMixin):
             self._carry_switch_held()  # what was sent meanwhile goes in the session it is in
             return
         declined = self._enter_session(result, fallback_stored=target)
-        self._draw_history(result.get("messages"))
+        proofs: list[tuple[Any, profile_sessions.RenderedRowProof]] = []
+        self._draw_history(result.get("messages"), out_proofs=proofs)
+        if (proofs and not result.get("hydrating") and not result.get("messages_omitted")
+                and self._gateway_provenance_ok(result, profile=self.launch_profile, session_id=self.stored_id, resume=True)):
+            if target:
+                self._requested_session_ids[(self.launch_profile, self.stored_id)] = target
+            for block, proof in proofs:
+                self._pending_transcript_acks.append((self.launch_profile, self.stored_id, block, proof))
         self._notice_declined(declined)
         self._notice_paused_queue()
         self.banner_record = self._banner_record(result, resumed=self.stored_id)
@@ -10956,7 +11283,14 @@ class App(ModesMixin, AgentViewMixin):
             self.chart_clickable = None
             self._set_mouse(True, drag=True)  # the alternate screen has no scrollback to take: the pager scrolls itself
             self._refresh_agent_log()
-            self.terminal.write(self.pager.frame(*self.size, self.theme, self._erase_ground()))
+            pager = self.pager
+            if pager is not None:
+                rendered = pager.frame(*self.size, self.theme, self._erase_ground())
+                if rendered:
+                    self.terminal.write(rendered)
+                    if self.pager is pager and pager.on_paint is not None and pager.last_viewport is not None:
+                        top, end, painted_cols = pager.last_viewport
+                        pager.on_paint(top, end, painted_cols)
             return
         stable = self._screen_transcript().take_stable_lines(cols, self.theme, live_rows=self.size[1])
         head: list[Line] = []
@@ -11090,6 +11424,7 @@ class App(ModesMixin, AgentViewMixin):
         self._keep_selection_true(stable, frame.lines)
         self.region.render(frame.lines, frame.cursor, cols, flush=stable, screen_rows=rows, ambient=self._ambient(),
                            ambient_above=True, marks=self._selection_marks(), lower=lower)
+        self._flush_pending_transcript_acks(cols, rows)
         self.ambient_at = self.clock()
         self.frame_budget = frame.budget
         self.frame_tall = tall
