@@ -1951,6 +1951,13 @@ APPROX_PRICE_PER_MTOK: dict[str, tuple[float, float]] = {
     # not serve them. Recognition-only, in no shipped chain.
     "minimax-m3": (0.30, 1.20),
     "minimax-m3.1-flash": (0.15, 0.60),
+    # MiniMax-M4 (released 2026-12-03, platform.minimax.io/docs/release-notes/models;
+    # list price platform.minimax.io/docs/pricing/overview, read 2026-12-04):
+    # 0.80/3.10 with cache read 0.05 (APPROX_CACHE_READ_RATIO), one card at any
+    # prompt length up to its 1M context; the priority tier bills 1.5x. Served
+    # as `MiniMax-M4`; the casefolded key matches. No provider row, for the
+    # reason above. Recognition-only, in no shipped chain.
+    "minimax-m4": (0.80, 3.10),
     # Amazon Bedrock list price for Amazon Ergo-1.0 (released 2026-12-01;
     # docs.aws.amazon.com/bedrock/latest/userguide/model-card-amazon-ergo-1-0.html
     # and aws.amazon.com/products/ergo/pricing, read 2026-12-02), on-demand
@@ -2119,6 +2126,9 @@ APPROX_CACHE_READ_RATIO: dict[str, float] = {
     # cards (platform.minimax.io/docs/guides/pricing-paygo, read 2026-10-28).
     "solar-pro4": 0.2,
     "minimax-m3": 0.2,
+    # MiniMax-M4 cache read 0.05 against 0.80 (platform.minimax.io/docs/pricing/overview,
+    # read 2026-12-04).
+    "minimax-m4": 0.0625,
     # Solar Pro 4 Contributor cached input 0.018 against 0.09 (the same
     # console.upstage.ai/docs/models/solar-pro-4 card, read 2026-11-26).
     "solar-pro-4-contributor": 0.2,
