@@ -288,16 +288,47 @@
   }
 }
 
-/* fan-out card: one per delegate_task, one row per subagent. No fill, a 1px line, 6px corners. */
+/* fan-out card: one per delegate_task, one row per subagent. A 1px line, 8px corners; while it runs the line takes a
+   breath of the accent and a soft glow (dark only), and each running row carries a slow light sweep. Everything that
+   moves stops under prefers-reduced-motion (end of this block). */
 .sa-card {
   margin: 4px 0 2px;
   /* the approval card's width (cards.css .card): a subagent's ask under its card ends at the same right edge. In a
      narrow column (the side panel open) it may take the whole column, up to 520px, rather than cut its goals */
-  max-width: max(76%, min(100%, 520px));
+  max-width: max(76%, min(100%, 560px));
   border: 1px solid var(--line-soft);
-  border-radius: 6px;
-  padding: 6px 10px 7px;
+  border-radius: 8px;
+  padding: 8px 10px 8px;
   font-size: 12px;
+  transition:
+    border-color 0.6s ease,
+    box-shadow 0.6s ease;
+}
+/* under the turn's line: the card hangs from that line's mark by a thin elbow, so it reads as that turn's work */
+.act > .sa-card {
+  position: relative;
+  margin-left: 18px;
+}
+.act > .sa-card::before {
+  content: "";
+  position: absolute;
+  left: -13px;
+  top: -6px;
+  width: 9px;
+  height: 20px;
+  border-left: 1px solid var(--line-strong);
+  border-bottom: 1px solid var(--line-strong);
+  border-bottom-left-radius: 6px;
+}
+.sa-card[data-state="running"] {
+  border-color: color-mix(in srgb, var(--a2) 24%, var(--line-soft));
+  box-shadow: 0 0 28px -14px color-mix(in srgb, var(--a2) 55%, transparent);
+}
+[data-theme="light"] .sa-card[data-state="running"] {
+  box-shadow: none;
+}
+.sa-card[data-failed] {
+  border-color: color-mix(in srgb, var(--danger) 30%, var(--line-soft));
 }
 .sa-head {
   display: flex;
@@ -329,6 +360,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 /* the plan's name gives way first (the summary and its time stay whole), cut with "…"; the tooltip names it */
 .sa-open {
@@ -338,25 +370,103 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   color: var(--muted);
-  font-family: var(--mono);
   font-size: 11px;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-  text-decoration-color: var(--line);
+  padding: 1px 6px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  transition:
+    color 0.15s,
+    border-color 0.15s;
 }
 .sa-open:hover {
   color: var(--ink);
+  border-color: var(--line-strong);
 }
+/* the failure count in the card's head, while it runs too */
+.sa-nfail {
+  color: var(--danger);
+}
+.sa-nquiet {
+  color: var(--muted);
+}
+
+/* how far it got: one segment per subagent. Waiting to start: the track; running: a faint accent with a light that
+   sweeps along it; back: the segment fills from the left in its colour */
+.sa-bar {
+  display: flex;
+  gap: 3px;
+  height: 3px;
+  margin: 6px 0 2px;
+}
+.sa-seg {
+  position: relative;
+  flex: 1;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line);
+  transition: background-color 0.4s ease;
+}
+.sa-seg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 0.55s cubic-bezier(0.2, 0.7, 0.2, 1);
+}
+.sa-seg.done::after,
+.sa-seg.failed::after,
+.sa-seg.cancelled::after {
+  transform: scaleX(1);
+}
+.sa-seg.done::after {
+  background: var(--ok);
+}
+.sa-seg.failed::after {
+  background: var(--danger);
+}
+.sa-seg.cancelled::after {
+  background: var(--quiet);
+}
+.sa-seg.running {
+  background: color-mix(in srgb, var(--a2) 26%, var(--line));
+}
+.sa-seg.running::after {
+  inset: 0 auto 0 0;
+  width: 45%;
+  transform: none;
+  background: linear-gradient(90deg, transparent, var(--a3), var(--a2), transparent);
+  animation: sa-sweep 1.5s ease-in-out infinite;
+}
+.sa-seg.waiting {
+  background: var(--needs);
+}
+/* quiet: still and dashed, so it does not read as busy */
+.sa-seg.quiet {
+  background: repeating-linear-gradient(90deg, var(--line-strong) 0 4px, transparent 4px 7px);
+}
+.sa-seg.stopped {
+  background: var(--line-strong);
+}
+@keyframes sa-sweep {
+  from {
+    transform: translateX(-110%);
+  }
+  to {
+    transform: translateX(240%);
+  }
+}
+
 .sa-rows {
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  margin-top: 5px;
+  gap: 2px;
+  margin-top: 4px;
 }
 /* "+N done": the finished rows of a large fan-out, folded; one quiet line that opens them */
 .sa-more {
   align-self: flex-start;
-  margin-left: 21px;
+  margin-left: 29px;
   padding: 0 4px;
   border-radius: var(--r-sm);
   font-size: 11.5px;
@@ -365,38 +475,155 @@
 .sa-more:hover {
   color: var(--ink);
 }
-/* the failure count in the card's head, while it runs too */
-.sa-nfail {
-  color: var(--danger);
-}
 .sa-row {
+  position: relative;
   display: flex;
   align-items: flex-start;
-  gap: 7px;
+  gap: 9px;
   min-width: 0;
+  margin: 0 -6px;
+  padding: 5px 6px;
+  border-radius: 6px;
+  animation: sa-in 0.32s ease both;
+  transition:
+    background-color 0.3s ease,
+    opacity 0.4s ease;
 }
-.sa-mark {
+.sa-row:hover {
+  background: var(--hover);
+}
+/* a running row: a faint accent wash from its face, and a slow light passing over it */
+.sa-row.s-running,
+.sa-row.s-thinking {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--a2) 8%, transparent), transparent 65%);
+}
+.sa-row.s-running::before,
+.sa-row.s-thinking::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent 35%, color-mix(in srgb, var(--ink) 6%, transparent) 50%, transparent 65%);
+  background-size: 260% 100%;
+  animation: sa-shimmer 3.2s linear infinite;
+}
+.sa-row.s-quiet {
+  opacity: 0.78;
+}
+.sa-row.s-quiet .sa-face {
+  filter: grayscale(0.7);
+}
+.sa-row.s-failed {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--danger) 8%, transparent), transparent 65%);
+}
+@keyframes sa-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+}
+@keyframes sa-shimmer {
+  from {
+    background-position: 130% 0;
+  }
+  to {
+    background-position: -30% 0;
+  }
+}
+
+/* who works: the harness mark, 20px, with the model's maker on its lower right corner and, once back, a check (or a
+   cross) on its lower left; a running one wears the live ring */
+.sa-face {
+  position: relative;
   flex: none;
   display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  min-width: 14px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  margin-top: 1px;
   color: var(--muted);
 }
+.sa-face .hn-mk img {
+  border-radius: 5px;
+}
+.sa-face-m {
+  position: absolute;
+  right: -4px;
+  bottom: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  background: var(--bg);
+  box-shadow: 0 0 0 1px var(--line);
+}
+.sa-face-end {
+  position: absolute;
+  left: -4px;
+  bottom: -4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--bg);
+  background: var(--ok);
+  box-shadow: 0 0 0 1.5px var(--bg);
+}
+.sa-face-end.failed {
+  background: var(--danger);
+}
+.sa-face-end.cancelled {
+  background: var(--quiet);
+}
+/* it came back while you watched: the check pops in, and the row gives off one soft flash */
+.sa-row.fresh .sa-face-end {
+  animation: sa-pop 0.5s cubic-bezier(0.3, 1.5, 0.5, 1) both;
+}
+.sa-row.fresh.s-done {
+  animation: sa-flash 1.2s ease-out both;
+}
+@keyframes sa-pop {
+  from {
+    transform: scale(0.2);
+    opacity: 0;
+  }
+}
+@keyframes sa-flash {
+  from {
+    background-color: color-mix(in srgb, var(--ok) 14%, transparent);
+  }
+  to {
+    background-color: transparent;
+  }
+}
+
 .sa-main {
   flex: 1;
   min-width: 0;
   display: flex;
   flex-direction: column;
 }
-.sa-top {
+.sa-topw {
   display: flex;
-  align-items: baseline;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.sa-top {
+  flex: 1;
+  display: flex;
+  align-items: center;
   gap: 8px;
   min-width: 0;
-  line-height: 18px;
-  /* a quiet row button: no box, no fill; it opens the subagent's steps and answer */
+  line-height: 20px;
+  /* a quiet row button: no box, no fill; it opens the subagent's task, steps and answer */
   padding: 0;
   border: 0;
   background: none;
@@ -413,14 +640,201 @@
   outline-offset: 2px;
   border-radius: 4px;
 }
+.sa-top:not(:disabled):hover .sa-goal {
+  color: var(--ink);
+}
+.sa-goal {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: var(--body);
+  transition: color 0.15s;
+}
+/* its state: a small tinted tag; quiet is dashed and colourless, so it never reads as busy */
+.sa-st {
+  flex: none;
+  padding: 0 6px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  line-height: 17px;
+  font-size: 11px;
+  color: var(--muted);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+}
+/* running: the ring and the light on the row already say it; the word stays for screen readers only, so the title
+   keeps its room */
+.sa-st.running,
+.sa-st.thinking,
+.sa-st.done {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  padding: 0;
+  border: 0;
+}
+.sa-st.done {
+  color: var(--ok);
+  background: color-mix(in srgb, var(--ok) 12%, transparent);
+}
+.sa-st.failed {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 12%, transparent);
+}
+.sa-st.cancelled,
+.sa-st.stopped,
+.sa-st.queued {
+  color: var(--quiet);
+}
+.sa-st.quiet {
+  color: var(--muted);
+  background: none;
+  border-color: var(--line-strong);
+  border-style: dashed;
+}
+/* its approval or question waits on the person: the sidebar's amber for a waiting session */
+.sa-st.waiting {
+  color: var(--needs-text);
+  background: color-mix(in srgb, var(--needs) 14%, transparent);
+}
+.sa-t {
+  flex: none;
+  min-width: 34px;
+  text-align: right;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+.sa-chev {
+  display: inline-flex;
+  color: var(--quiet);
+  flex: none;
+  transition: transform 0.2s;
+}
+.sa-row.open .sa-top .sa-chev,
+.sa-edit.open .sa-chev {
+  transform: rotate(90deg);
+}
+/* "Open as chat": an icon over the row's right end, shown on hover or focus (its name is the tooltip); it takes no
+   room from the title */
+.sa-topw {
+  position: relative;
+}
+.sa-chat {
+  position: absolute;
+  right: 0;
+  top: 0;
+  background: var(--bg) !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 20px;
+  padding: 0;
+  border: 0;
+  border-radius: 5px;
+  background: none;
+  color: var(--quiet);
+  cursor: pointer;
+  opacity: 0;
+  transition:
+    opacity 0.15s,
+    color 0.15s,
+    background-color 0.15s;
+}
+.sa-row:hover .sa-chat,
+.sa-chat:focus-visible {
+  opacity: 1;
+}
+.sa-chat:hover {
+  color: var(--ink);
+  background: color-mix(in srgb, var(--ink) 7%, transparent);
+}
+/* what it does now, in words (a new step slides in), and when it was last heard from */
+.sa-line {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 16px;
+}
+.sa-doing {
+  flex: 1;
+  min-width: 0;
+}
+.sa-doing .ui-tick,
+.sa-doing .ui-tick-t {
+  line-height: 16px;
+}
+.sa-line code {
+  font-family: var(--mono);
+  font-size: 11px;
+  background: none;
+  padding: 0;
+  color: var(--body);
+}
+.sa-line-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.sa-heard {
+  flex: none;
+  font-size: 11px;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+/* the model, named beside the time it was last heard from */
+.sa-who {
+  margin-right: 8px;
+  color: var(--muted);
+}
+.sa-who::after {
+  content: "·";
+  margin-left: 8px;
+  color: var(--quiet);
+}
+.sa-row.s-quiet .sa-heard {
+  color: var(--muted);
+}
+/* an opened row: the whole task, the raw recent steps, the answer, the model */
 .sa-det {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  margin-top: 2px;
+  gap: 8px;
+  margin-top: 4px;
   font-size: 11.5px;
   line-height: 16px;
   color: var(--muted);
+  animation: sa-in 0.22s ease both;
+}
+.sa-sec {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.sa-sec-h {
+  font-size: 10.5px;
+  color: var(--quiet);
+}
+.sa-task {
+  color: var(--body);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sa-model {
+  font-size: 10.5px;
+  color: var(--quiet);
 }
 .sa-step code {
   font-family: var(--mono);
@@ -449,77 +863,40 @@
 .sa-edit:hover code {
   color: var(--ink);
 }
-.sa-chev {
-  display: inline-flex;
-  color: var(--quiet);
-  flex: none;
-  transition: transform 0.2s;
-}
-.sa-edit.open .sa-chev {
-  transform: rotate(90deg);
-}
 .sa-ans {
   color: var(--body);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.sa-goal {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--body);
+.sa-chatw {
+  margin-top: 8px;
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
 }
-.sa-st {
-  flex: none;
-  color: var(--muted);
-  font-size: 11.5px;
-}
-.sa-st.running,
-.sa-st.thinking {
-  color: var(--ink);
-}
-.sa-st.done {
-  color: var(--ok);
-}
-.sa-st.failed {
-  color: var(--danger);
-}
-.sa-st.cancelled,
-.sa-st.stopped,
-.sa-st.queued {
-  color: var(--quiet);
-}
-/* its approval or question waits on the person: the sidebar's amber for a waiting session */
-.sa-st.waiting {
-  color: var(--needs-text);
-}
-.sa-t {
-  flex: none;
-  min-width: 34px;
-  text-align: right;
-  color: var(--muted);
-  font-size: 11.5px;
-  font-variant-numeric: tabular-nums;
-}
-.sa-line {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--muted);
-  font-size: 11.5px;
-  line-height: 16px;
-}
-.sa-line code {
-  font-family: var(--mono);
-  font-size: 11px;
-  background: none;
-  padding: 0;
-  color: var(--body);
-}
-.sa-line.result {
-  color: var(--muted);
+/* still: no sweep, shimmer, pop, flash, fill or fade; the states stay told by colour and words */
+@media (prefers-reduced-motion: reduce) {
+  .sa-card,
+  .sa-row,
+  .sa-seg,
+  .sa-seg::after,
+  .sa-chat,
+  .sa-det {
+    animation: none !important;
+    transition: none !important;
+  }
+  .sa-row.s-running::before,
+  .sa-row.s-thinking::before {
+    display: none;
+  }
+  .sa-seg.running::after {
+    inset: 0;
+    width: auto;
+    background: color-mix(in srgb, var(--a2) 60%, transparent);
+  }
+  .sa-row.fresh .sa-face-end,
+  .sa-row.fresh.s-done {
+    animation: none !important;
+  }
 }
 
 /* an opened step: a read-only session's input, then its result, or a failed step's error (mono, capped, own
@@ -624,25 +1001,4 @@
 .act-tx-more:hover {
   color: var(--body);
   text-decoration: underline;
-}
-
-/* a subagent row's "Open as chat": quiet text, it opens the child's own chat under the card */
-.sa-chat {
-  align-self: flex-start;
-  padding: 0;
-  border: 0;
-  background: none;
-  font: inherit;
-  font-size: 11px;
-  color: var(--muted);
-  cursor: pointer;
-}
-.sa-chat:hover {
-  color: var(--body);
-  text-decoration: underline;
-}
-.sa-chatw {
-  margin-top: 8px;
-  border-top: 1px solid var(--line);
-  padding-top: 8px;
 }
