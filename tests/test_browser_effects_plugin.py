@@ -19,7 +19,7 @@ from omh.workflows.browser_adapter import digest
 from omh.workflows.browser_effect_attempts_contract import approval_scope, OPERATIONS
 from omh.plugin_bundle.omh.egress_attempt_receipts import AttemptStore
 from omh.workflows.browser_effect_attempts_store import EffectBindingStore
-from _module_patch import patch_modules
+from _module_patch import patch_module_stubs
 
 
 class PluginAdapter(EffectAdapter):
@@ -47,7 +47,7 @@ class BrowserEffectsPluginTests(unittest.TestCase):
         self.host = self.stack.enter_context(host_session())
         self.event = SimpleNamespace(_approval_session_id=ContextVar('session', default='owner'),
             _approval_tool_call_id=ContextVar('event', default='event-1'))
-        self.stack.enter_context(patch_modules({'tools.approval_context': self.event}))
+        self.stack.enter_context(patch_module_stubs({'tools.approval_context': self.event}))
         self.adapter = PluginAdapter(self.home)
         self.ctx = HostContext(self.home, self.adapter)
         self.approvals = {}

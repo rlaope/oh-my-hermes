@@ -109,14 +109,72 @@ class ModulePatchTests(unittest.TestCase):
                 __import__(f"{PACKAGE}.absent")
         self.assertNotIn(f"{PACKAGE}.absent", sys.modules)
 
+    def test_patch_module_stubs_restores_only_named_entries_and_keeps_unrelated_imports(self) -> None:
+        from types import ModuleType
+        from _module_patch import patch_module_stubs
+
+        existing = ModuleType("_module_patch_probe_existing")
+        replacement = ModuleType("_module_patch_probe_existing")
+        added_child = ModuleType(f"{PACKAGE}.added")
+        popped_child = ModuleType(f"{PACKAGE}.popped")
+        parent = sys.modules[PACKAGE]
+        sys.modules["_module_patch_probe_existing"] = existing
+        try:
+            with patch_module_stubs(
+                {
+                    "_module_patch_probe_existing": replacement,
+                    "_module_patch_probe_added": ModuleType("_module_patch_probe_added"),
+                    f"{PACKAGE}.added": added_child,
+                    f"{PACKAGE}.popped": popped_child,
+                    f"{PACKAGE}.absent": None,
+                }
+            ):
+                setattr(parent, "added", added_child)
+                sys.modules.pop(f"{PACKAGE}.popped", None)
+                self.assertIs(sys.modules["_module_patch_probe_existing"], replacement)
+                self.assertIn("_module_patch_probe_added", sys.modules)
+                with self.assertRaises(ImportError):
+                    __import__(f"{PACKAGE}.absent")
+                __import__(f"{PACKAGE}.tool")
+            self.assertIs(sys.modules["_module_patch_probe_existing"], existing)
+            self.assertNotIn("_module_patch_probe_added", sys.modules)
+            self.assertNotIn(f"{PACKAGE}.added", sys.modules)
+            self.assertFalse(hasattr(parent, "added"))
+            self.assertNotIn(f"{PACKAGE}.popped", sys.modules)
+            self.assertNotIn(f"{PACKAGE}.absent", sys.modules)
+            self.assertIn(f"{PACKAGE}.planner", sys.modules)
+            self.assertIn(f"{PACKAGE}.tool", sys.modules)
+            self.assertTrue(self._patch_reaches_the_tool())
+        finally:
+            sys.modules.pop("_module_patch_probe_existing", None)
+
+    def test_patch_module_stubs_start_stop_nested_and_exception_restore(self) -> None:
+        from types import ModuleType
+        from _module_patch import patch_module_stubs
+
+        first = ModuleType("_module_patch_probe_host")
+        second = ModuleType("_module_patch_probe_host")
+        patcher = patch_module_stubs({"_module_patch_probe_host": first})
+        patcher.start()
+        try:
+            self.assertIs(sys.modules["_module_patch_probe_host"], first)
+            with self.assertRaises(RuntimeError):
+                with patch_module_stubs({"_module_patch_probe_host": second}):
+                    self.assertIs(sys.modules["_module_patch_probe_host"], second)
+                    raise RuntimeError("boom")
+            self.assertIs(sys.modules["_module_patch_probe_host"], first)
+        finally:
+            patcher.stop()
+        self.assertNotIn("_module_patch_probe_host", sys.modules)
+
     def test_every_sys_modules_patch_in_the_suite_goes_through_patch_modules(self) -> None:
         self.assertEqual(
             plain_sys_modules_patches(),
             [],
-            "patch sys.modules with `from _module_patch import patch_modules`, not "
-            "mock.patch.dict: the plain patch drops what the block imported but leaves "
-            "the parent package's attribute, and the next test to import that module "
-            "gets two copies of it (see tests/_module_patch.py).",
+            "patch sys.modules with `from _module_patch import patch_modules` or "
+            "`patch_module_stubs`, not mock.patch.dict: the plain patch drops what "
+            "the block imported but leaves the parent package's attribute, and the "
+            "next test to import that module gets two copies of it (see tests/_module_patch.py).",
         )
 
 
