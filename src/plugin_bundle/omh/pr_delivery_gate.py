@@ -957,19 +957,53 @@ def _names_store(token: str, near_store: bool = False) -> bool:
     return any(_glob_names_store(part, parts[i - 1] if i else "", near_store) for i, part in enumerate(parts))
 
 
+# The mark every true answer below needs somewhere in the command's text, and
+# the mark a token needs before `_names_store` can answer true for it. A
+# command that carries neither is refused no path at all: `_names_store`'s
+# first three tests all spell the store's name, and `_glob_names_store`
+# returns False on a part with no glob mark in it. So the whole lexer pass
+# over a long script body -- thousands of `echo`, `&&` and argument tokens --
+# is skipped, and the token pass only measures the tokens that could match.
+# A necessary condition, never a different answer: what carries a mark is
+# still judged by the code below, unchanged.
+#
+# The text mark is read on the command with its quotes and backslashes taken
+# off, because that is the text the lexer hands down: `pr_deliv''ery` and
+# `pr\_delivery` are the store's name to `shlex` and to the token pass below,
+# and a mark read on the raw text would let the early exit answer false for
+# them.
+_GRANT_TEXT_MARK: Final = re.compile(r"pr_delivery|pr-delivery|capability-policy|[*?\[{]")
+_STORE_TOKEN_MARK: Final = re.compile(r"pr_delivery|[*?\[{]")
+_LEXER_MARKS: Final = re.compile(r"""['"\\]""")
+
+
+def _may_name_store(token: str) -> bool:
+    """Whether `_names_store` can answer true for this token at all."""
+    lowered = token.lower()
+    return (
+        _STORE_DIR in lowered
+        or _STORE_PATH.search(lowered) is not None
+        or _STORE_TOKEN_MARK.search(lowered) is not None
+    )
+
+
 def _names_grant_change(command: str, depth: int = 0) -> bool:
     """Whether a command line would change the grant or touch its store."""
     command = _join_continuations(command)
     folded = command.replace("\\", "/").lower()
     if "pr_delivery/" in folded or _STORE_PATH.search(folded):
         return True  # a store path in any spelling, a Windows one included, which the lexer would unescape
+    if _GRANT_TEXT_MARK.search(_LEXER_MARKS.sub("", command.lower())) is None:
+        return False  # no path below can answer true without one of these marks
     tokens = _tokens(command)
     if not tokens:
         lowered = command.lower()
         return _GRANT_COMMAND in lowered or "pr_delivery" in lowered
     # `cd ~/.omh/runtime && rm -rf *`, `cd ~/.omh && rm -rf */*`: a bare glob there still names the store.
     near_store = any(word in folded for word in _NEAR_STORE_WORDS)
-    if any(_names_store(token, near_store) for token in tokens):  # redirection targets included
+    # Redirection targets included. `_may_name_store` only drops tokens whose
+    # answer is False either way; a token it keeps is judged as before.
+    if any(_names_store(token, near_store) for token in tokens if _may_name_store(token)):
         return True
     for segment in _segments(tokens):
         lowered = [token.lower() for token in segment]

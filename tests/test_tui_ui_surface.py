@@ -4,15 +4,19 @@ import unittest
 
 from _local_package import load_local_package
 from _tui_lines import lines_text
+from test_tui_modes import drawn, make_app, type_text
 
 load_local_package()
 
 from omh.plugin_bundle.omh.tools.ui_tool import omh_ui_handler, surface_tree  # noqa: E402
 from omh.tui.a2ui_surface import surface_rows  # noqa: E402
-from omh.tui.gateway import Event  # noqa: E402
+from omh.tui.app import Notification  # noqa: E402
+from omh.tui.gateway import Event, ServerRequest  # noqa: E402
+from omh.tui.keys import BUTTON_LEFT, CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Mouse  # noqa: E402
+from omh.tui.width import line_width  # noqa: E402
 from omh.tui.theme import DEFAULT_THEME as THEME  # noqa: E402
 from omh.tui.transcript import TOOL_ERROR, TOOL_OK, Transcript, block_rows  # noqa: E402
-from omh.tui.width import line_width  # noqa: E402
+from omh.tui.ui_chart import ChartPager, ChartSnapshot  # noqa: E402
 
 PANEL = [
     {"id": "root", "component": "Card", "child": "body"},
@@ -150,6 +154,182 @@ class UiSurfaceTests(unittest.TestCase):
             rows = surface_rows(empty_containers, width, THEME)
             self.assertIsNotNone(rows)
             self.assertTrue(all(line_width(row) <= width for row in rows))
+
+
+def chart(*, title="Deploy latency", points=None):
+    if points is None:
+        points = [{"label": f"Day {i:02}", "value": i} for i in range(1, 19)]
+    return [{"id": "root", "component": "Chart", "title": title, "points": points}]
+
+
+def deliver_chart(app, components, *, sid=None, tool_id="chart", result=None):
+    sid = app.sid if sid is None else sid
+    app._on_event(Event("tool.start", sid, {"tool_id": tool_id, "name": "omh_ui", "args": {"components": components}}))
+    app._on_event(Event("tool.complete", sid, {"tool_id": tool_id, "name": "omh_ui",
+                                              "result": result if result is not None else {"shown": True}}))
+
+
+class ChartTests(unittest.TestCase):
+    def test_invalid_payloads_do_not_draw(self):
+        bad_points = [[], [{"label": "x", "value": 1}] * 31, [{"label": "", "value": 1}],
+                      [{"label": "x" * 81, "value": 1}], [{"label": "x", "value": 1, "action": "click"}]]
+        bad_points += [[{"label": "x", "value": value}] for value in (True, "2", -1, 10**12 + 1,
+                                                                       float("inf"), float("nan"))]
+        for components in [*(chart(points=points) for points in bad_points), chart(title=" "),
+                           [{**chart()[0], "id": "other"}], [*PANEL, {**chart()[0], "id": "nested"}]]:
+            with self.subTest(components=components):
+                self.assertIn("error", json.loads(omh_ui_handler({"components": components})))
+                self.assertIsNone(surface_rows(components, 80, THEME))
+
+    def test_snapshot_labels_are_inert_and_fit_narrow_columns_even_at_zero(self):
+        components = chart(title="[Latency](https://hidden/(x))", points=[
+            {"label": "界界\x1b[31m界", "value": 0}, {"label": "[Zero](https://hidden)", "value": 0.0}])
+        rows = surface_rows(components, 20, THEME)
+        text = "\n".join(lines_text(rows))
+        self.assertIn("Latency", text)
+        self.assertIn("Zero", text)
+        for forbidden in ("https://", "\x1b", "█"):
+            self.assertNotIn(forbidden, text)
+        self.assertTrue(all(line_width(row) <= 20 for row in rows))
+
+    def test_chart_filters_in_place_and_closes_without_a_gateway_call(self):
+        for cols, rows in ((80, 24), (120, 40)):
+            with self.subTest(cols=cols, rows=rows):
+                app, client = make_app(busy=True, cols=cols, rows=rows)
+                app.adopt_cursor_row(1)  # mouse reports need a known physical origin
+                deliver_chart(app, chart())
+                screen = "\n".join(drawn(app))
+                self.assertIn("18 of 18 points · scale 0–18", screen)
+                self.assertEqual(screen.count("Deploy latency"), 1)
+                self.assertIsNone(app.pager)
+                app._on_input(Key(LEFT))
+                self.assertIn("14 of 18 points · scale 0–18", "\n".join(drawn(app)))
+                type_text(app, "draft")
+                app._on_input(Key(LEFT))
+                self.assertEqual(app.composer.caret, 4)
+                self.assertEqual(app.transcript.chart_view.count, 14)
+                view, above, hits = app.chart_clickable
+                last = app.region.last_row(rows)
+                app._on_input(Mouse(BUTTON_LEFT, hits[0].start + 2, last - above + 1))
+                self.assertEqual(view.count, 7)
+                app._on_input(Key(CHAR, "o", ctrl=True))
+                short = "\n".join(drawn(app))
+                self.assertIn("7 of 18 points · scale 0–18", short)
+                self.assertNotIn("Day 11", short)
+                self.assertIn("Day 12", short)
+                app._on_input(Key(RIGHT))
+                app._on_input(Key(ESCAPE))
+                self.assertIsNone(app.pager)
+                self.assertEqual(app.transcript.chart_view.count, 14)
+                self.assertEqual(client.calls, [])  # ranges, zoom and leaving zoom stay local
+                app._on_input(Key(ESCAPE))  # a turn runs: this Esc stops it, as it does with no chart docked
+                self.assertIsNone(app.transcript.chart_view)
+                self.assertIn("14 of 18 points", "\n".join(drawn(app)))
+                self.assertEqual(app.composer.text, "draft")
+                self.assertEqual([method for method, _ in client.calls], ["session.interrupt"])
+                self.assertEqual(client.answers, [])
+
+    def test_short_dock_keeps_zoom_but_not_hidden_range_keys(self):
+        for rows, with_notice in ((8, False), (11, False), (12, True)):
+            with self.subTest(rows=rows, with_notice=with_notice):
+                app, client = make_app(rows=rows)
+                if with_notice:
+                    app._on_event(Event("notification.show", app.sid, {"text": "A competing notification"}))
+                deliver_chart(app, chart())
+                screen = "\n".join(drawn(app))
+                self.assertIn("Deploy latency", screen)
+                self.assertNotIn("[All]", screen)
+                self.assertNotIn("← → range", screen)
+                self.assertIsNone(app.chart_clickable)
+                if with_notice:
+                    self.assertIn("A competing notification", screen)
+                app._on_input(Key(LEFT))
+                self.assertEqual(app.transcript.chart_view.count, 18)
+                app._on_input(Key(CHAR, "o", ctrl=True))
+                self.assertIsInstance(app.pager, ChartPager)
+                app._on_input(Key(LEFT))
+                self.assertEqual(app.transcript.chart_view.count, 14)
+                self.assertEqual(client.calls, [])
+
+    def test_no_chart_slot_means_no_chart_shortcuts(self):
+        app, _ = make_app(rows=8)
+        app._on_event(Event("notification.show", app.sid, {"text": "Gateway notice"}))
+        app.copy_note = Notification("Copied", "info", "copy")
+        deliver_chart(app, chart())
+        screen = "\n".join(drawn(app))
+        for text in ("Gateway notice", "Copied"):
+            self.assertIn(text, screen)
+        for text in ("Deploy latency", "^O zoom", "← → range"):
+            self.assertNotIn(text, screen)
+        app._on_input(Key(LEFT))
+        app._on_input(Key(ESCAPE))
+        self.assertEqual(app.transcript.chart_view.count, 18)
+        app._on_input(Key(CHAR, "o", ctrl=True))
+        self.assertNotIsInstance(app.pager, ChartPager)
+
+    def test_replacing_a_zoomed_chart_exits_zoom_and_keeps_its_selected_range(self):
+        for input_before_redraw in (False, True):
+            with self.subTest(input_before_redraw=input_before_redraw):
+                app, client = make_app()
+                deliver_chart(app, chart())
+                app._on_input(Key(CHAR, "o", ctrl=True))
+                self.assertIsInstance(app.pager, ChartPager)
+                app._on_input(Key(LEFT))
+                deliver_chart(app, chart(title="Refused"), tool_id="failed", result={"error": "refused"})
+                self.assertIsInstance(app.pager, ChartPager)
+                deliver_chart(app, chart(title="Second chart"), tool_id="second")
+                if input_before_redraw:
+                    app._on_input(Key(LEFT))
+                self.assertIn("Second chart", "\n".join(drawn(app)))
+                self.assertIsNone(app.pager)
+                self.assertEqual(app.transcript.chart_view.count, 18)
+                app._on_input(Key(LEFT))
+                self.assertEqual(app.transcript.chart_view.count, 14)
+                snapshots = [block for block in app.transcript.shown_blocks() if isinstance(block, ChartSnapshot)]
+                self.assertEqual([(block.chart.title, block.count) for block in snapshots], [("Deploy latency", 14)])
+                self.assertEqual(client.calls, [])
+
+    def test_chart_stays_in_its_session_and_yields_to_clarify(self):
+        app, client = make_app()
+        deliver_chart(app, chart(title="Outside"), sid="other-session")
+        self.assertIsNone(app.transcript.chart_view)
+        deliver_chart(app, chart())
+        deliver_chart(app, chart(title="Failed"), tool_id="failed", result={"error": "refused"})
+        self.assertEqual(app.transcript.chart_view.chart.title, "Deploy latency")
+        app._on_input(Key(CHAR, "o", ctrl=True))
+        self.assertIsNotNone(app.pager)
+        app._on_server_request(ServerRequest("q", "clarify", {
+            "questions": [{"qid": "q0", "question": "Which?", "choices": ["red", "blue"]}],
+        }))
+        self.assertIsNone(app.pager)
+        self.assertIsNone(app.transcript.chart_view)
+        self.assertEqual(app.slot.method, "clarify")
+        self.assertEqual(client.calls, [])
+        self.assertEqual(client.answers, [])
+
+    def test_replacing_or_sending_freezes_the_selected_chart(self):
+        app, client = make_app()
+        deliver_chart(app, chart())
+        app._on_input(Key(LEFT))
+        deliver_chart(app, chart(title="Second chart"), tool_id="second")
+        self.assertEqual(app.transcript.chart_view.chart.title, "Second chart")
+        type_text(app, "next question")
+        app._on_input(Key(ENTER))
+        self.assertIsNone(app.transcript.chart_view)
+        snapshots = [block for block in app.transcript.shown_blocks() if isinstance(block, ChartSnapshot)]
+        self.assertEqual([(block.chart.title, block.count) for block in snapshots],
+                         [("Deploy latency", 14), ("Second chart", 18)])
+
+    def test_escape_during_a_turn_still_interrupts_and_keeps_the_chart_snapshot(self):
+        app, client = make_app(busy=True)
+        deliver_chart(app, chart())
+        app._on_input(Key(LEFT))
+        drawn(app)
+        app._on_input(Key(ESCAPE))
+        self.assertEqual([method for method, _ in client.calls], ["session.interrupt"])
+        self.assertIsNone(app.transcript.chart_view)
+        snapshots = [block for block in app.transcript.shown_blocks() if isinstance(block, ChartSnapshot)]
+        self.assertEqual([(block.chart.title, block.count) for block in snapshots], [("Deploy latency", 14)])
 
 
 if __name__ == "__main__":

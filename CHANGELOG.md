@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
+  ordered `{label, value}` points) docks after a successful call. Click a range, or press ←/→ on an empty draft, to
+  switch between the last 7, the last 14 and all points on a fixed scale; Ctrl+O zooms, and Esc, a sent prompt or a
+  `clarify` leaves a static snapshot of the selected range in the transcript. Range changes never contact Hermes.
+  During a turn Esc still interrupts on the first press and keeps the snapshot. (#3367 by @DanRioDev)
 - **TUI: a Hermes Desktop theme and launch look.** `omh theme use desktop` (or `/theme desktop`) colours the TUI
   like Hermes Desktop's redesigned shell: white text, the brand blue's ink for accents, navy-blue rules, and its
   green, amber, orange and red status inks. `/theme desktop-navy` selects the matching launch look: the logo sweeps from
@@ -540,6 +545,24 @@ All notable changes will be documented here.
   the card beside the sidebar. (`apps/omher/src/chat/activity/Subagents.tsx`,
   `apps/omher/src/chat/activity/subagentView.ts`, `apps/omher/src/chat/activity/activity.css`,
   `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/e2e/subagents.spec.ts`)
+
+- **Tool hooks: a long terminal command and a long diff no longer pay a lexer pass and three width passes.**
+  `_names_grant_change` tokenized a whole command with `shlex` and then asked `_names_store` about every
+  token, so a 50 KB heredoc body -- thousands of `echo`, `&&` and argument tokens -- spent about 80% of
+  `pre_tool_call` in the lexer (48,240 `shlex.read_token` calls per 8 calls). `pad_diff_lines` measured
+  every line's cell width three times (band, painted widths, padding), which was 20,072 `_cell_width`
+  calls and 972,272 `ord` calls per 8 diffs. Both now carry a necessary-condition mark first: a command
+  whose text, with the quotes and backslashes the lexer takes off, holds no store name, grant group or
+  glob mark is refused no path at all and never reaches the lexer, and a token without such a mark is
+  never measured; a line is measured once and the width is reused. A mark that is present is judged by
+  the same code as before, so no refusal changed. `pre_tool_call` on a 50 KB heredoc: 12.787 -> 3.261 ms
+  median (p99 13.721 -> 3.750), on 5 KB 2.048 -> 1.008 ms, on 500 KB 105.147 -> 11.704 ms; a 50 KB diff
+  through `transform_tool_result`: 4.893 -> 2.868 ms median, on 500 KB 22.325 -> 2.763 ms. Measured in
+  alternating base/head/head/base rounds of 15 calls each in fresh processes. 3,042 commands and 95 diff
+  texts, including the quoting spellings `pr_deliv''ery` and `capability''-policy`, answer identically on
+  both sides (0 differences across 15 outputs).
+  (`src/plugin_bundle/omh/pr_delivery_gate.py`, `src/plugin_bundle/omh/hooks/diff_presentation.py`,
+  `tests/test_tool_hook_large_input.py`)
 
 ## 5.0.2 - 2026-12-01
 
