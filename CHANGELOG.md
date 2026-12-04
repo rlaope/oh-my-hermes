@@ -4,6 +4,42 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `omh_ui` can show a bar chart docked above the composer.** A standalone `Chart` (a title and 1-30
+  ordered `{label, value}` points) docks after a successful call. Click a range, or press ←/→ on an empty draft, to
+  switch between the last 7, the last 14 and all points on a fixed scale; Ctrl+O zooms, and Esc, a sent prompt or a
+  `clarify` leaves a static snapshot of the selected range in the transcript. Range changes never contact Hermes.
+  During a turn Esc still interrupts on the first press and keeps the snapshot. (#3367 by @DanRioDev)
+- **TUI: a Hermes Desktop theme and launch look.** `omh theme use desktop` (or `/theme desktop`) colours the TUI
+  like Hermes Desktop's redesigned shell: white text, the brand blue's ink for accents, navy-blue rules, and its
+  green, amber, orange and red status inks. `/theme desktop-navy` selects the matching launch look: the logo sweeps from
+  white into blue, the card is drawn with rules and no side edges, and with the living wallpaper on the screen sits
+  on the shell's navy (`#0B0B24`) with one thin line low on the right that runs from blue through red to yellow, as
+  under that app's composer, and a light going along it. On a light
+  terminal the look is navy ink into the brand blue on a faintly blue white. The theme and
+  the look are separate choices, as with the others; the navy, the white, the blue and its ink, the violet,
+  the status inks and the line's red and yellow are from the desktop app's `raw.css` in NousResearch/hermes-agent
+  (MIT, Copyright (c) 2025 Nous Research), and the rules, the selection and diff bands, the logo's in-between steps
+  and the light ground are OMH's own values set beside them. Two of the theme's status colours are that shell's
+  moved a step: the warning amber is deeper, so the band behind a warning choice shows on a cream terminal, and
+  the done green is turned toward yellow, so an agent named in teal does not read as done. Looked at as rendered screens from the test
+  terminal, dark and light; not run in a real terminal emulator here. (`src/omh/skins/omh-desktop.yaml`,
+  `src/omh/skin_pack.py`, `src/tui/theme.py`, `src/tui/wallpaper.py`, `src/tui/launch_card.py`,
+  `src/tui/launch_picker.py`)
+- **TUI: `/queue` shows the inputs Hermes still holds after a gateway restart, and lets you clear them.** A restarted
+  shared gateway can keep a turn it lost and the inputs queued behind it, and refuses a model switch or a session
+  delete until that turn is settled; the TUI said "Nothing is queued" because its own queue was empty. `/queue` now
+  lists what Hermes holds under **Held by Hermes**, apart from the lines queued in this terminal (each list has its
+  own numbers; a number in a command is always Hermes' list). `/queue cancel N` cancels a queued input and
+  `/queue discard N` settles a lost turn without sending its text again; discarding can start the inputs behind it,
+  so cancel the unwanted ones first. A command acts on the entry that was listed, never on whatever now has that
+  number, and after a missed stretch of events `/queue` has to be run again first. While a lost turn holds the
+  session, a new prompt stays in the draft, a line queued here is not sent, and the session does not continue by
+  itself. A refused `/model` switch or delete says to run `/queue`; nothing is retried for you. The legacy stdio
+  gateway keeps only its local queue and says so. Not addressed: a prompt of your own that Hermes queued with no turn
+  running ahead of it, then cancelled, can leave the TUI showing a turn as pending until the session is reopened.
+  Checked against Hermes `403e210`'s own code and by tests; not run against a live gateway restart here. (#3380 by
+  @TyphooN-) (`src/tui/pending_queue.py`, `src/tui/app.py`, `src/tui/gateway_contract.py`,
+  `src/tui/attach/gateway_attach.py`)
 - **Hermes Desktop: in the redesigned shell the OMH pane reads as part of the app, and leads with the run.** The
   pane and the DAG page there looked like a dashboard pasted into the app: tracked all-caps mono labels, tinted
   pills, emoji tiles, a filled card around each section, a hue for every state, and a token count as the first
@@ -444,7 +480,12 @@ All notable changes will be documented here.
   message typed in the fresh thread is steered into the task's turn, never sent ahead of it. The main chat's
   "→ thread" lines show the thread's live state and last line, a 4th block in one turn says it was not opened
   (3-thread limit), and the full "[omher] Open threads" note rides a main-chat message only when the open threads
-  changed (otherwise one 199-character line keeps the block rules). (`apps/omher/bridge/omher_bridge.py`,
+  changed (otherwise one 199-character line keeps the block rules). Whether a thread is the bot's now comes from
+  omher's own record (`~/.omher/split-threads.json`: the thread, the input id its task went with, the main-chat
+  message it quotes), never from the words, so a message you type starting with `[omher split]` stays yours; a
+  thread opened after a steer quotes that steer (or nothing when Hermes' answer was uncertain), "You asked" links only
+  to the exact message it quotes, the unsaved task card no longer stays beside the saved one, and a refused send
+  keeps the full threads note for the retry. (`apps/omher/bridge/omher_bridge.py`,
   `apps/omher/src/chat/cards/SplitTask.tsx`, `apps/omher/src/chat/cards/ThreadNotes.tsx`,
   `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/e2e/mock-bridge.mjs`)
 
@@ -499,6 +540,54 @@ All notable changes will be documented here.
   person started stays on any port, and a closed listener leaves within 20 seconds.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
   `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
+
+- **omher: the subagent card says what each subagent is doing, and shows it moving.** A row's title is a short one
+  made from the task ("PR #3357 · 리뷰로 확인된 결함 4건" instead of the task's first sentence cut mid-word), and its
+  current step reads in plain words ("Reading bridge code", "Checking the e2e test") with the raw step, the whole
+  task and the answer one click away. Each row has its own time, its model and when it was last heard from; one
+  nothing moved for three minutes reads "no news", dashed and still, instead of looking busy. A segmented bar under
+  the head fills as subagents return, running rows carry the live ring and a slow light, a returned row's check pops
+  in, and all of it stops under reduced motion. "Open as chat" is an icon on hover, the card hangs from its turn's
+  line, and a sidebar thread row shows its title as a tooltip only when the row cuts it, so it no longer floats over
+  the card beside the sidebar. (`apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src/chat/activity/subagentView.ts`, `apps/omher/src/chat/activity/activity.css`,
+  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/e2e/subagents.spec.ts`)
+
+- **Tool hooks: a long terminal command and a long diff no longer pay a lexer pass and three width passes.**
+  `_names_grant_change` tokenized a whole command with `shlex` and then asked `_names_store` about every
+  token, so a 50 KB heredoc body -- thousands of `echo`, `&&` and argument tokens -- spent about 80% of
+  `pre_tool_call` in the lexer (48,240 `shlex.read_token` calls per 8 calls). `pad_diff_lines` measured
+  every line's cell width three times (band, painted widths, padding), which was 20,072 `_cell_width`
+  calls and 972,272 `ord` calls per 8 diffs. Both now carry a necessary-condition mark first: a command
+  whose text, with the quotes and backslashes the lexer takes off, holds no store name, grant group or
+  glob mark is refused no path at all and never reaches the lexer, and a token without such a mark is
+  never measured; a line is measured once and the width is reused. A mark that is present is judged by
+  the same code as before, so no refusal changed. `pre_tool_call` on a 50 KB heredoc: 12.787 -> 3.261 ms
+  median (p99 13.721 -> 3.750), on 5 KB 2.048 -> 1.008 ms, on 500 KB 105.147 -> 11.704 ms; a 50 KB diff
+  through `transform_tool_result`: 4.893 -> 2.868 ms median, on 500 KB 22.325 -> 2.763 ms. Measured in
+  alternating base/head/head/base rounds of 15 calls each in fresh processes. 3,042 commands and 95 diff
+  texts, including the quoting spellings `pr_deliv''ery` and `capability''-policy`, answer identically on
+  both sides (0 differences across 15 outputs).
+  (`src/plugin_bundle/omh/pr_delivery_gate.py`, `src/plugin_bundle/omh/hooks/diff_presentation.py`,
+  `tests/test_tool_hook_large_input.py`)
+
+- **A route hint no longer recompiles its whole pattern set on every turn.** The opening-name read
+  (`_opens_with_a_report_on_a_name`) built a regex per workflow name, `_starts_with_direct_workflow_alias` and
+  `_starts_with_invocation_alias` one per alias, and `domain_signals._contains_cue_phrase` one per cue, on every
+  call. One turn writes 541 to 643 distinct patterns, more than the `re` module's own cache holds, so each turn
+  evicted the previous turn's and compiled them all again -- inside `pre_llm_call`, which holds the GIL, and on a
+  19-character message as much as on a 26,000-character one. Each pattern is now compiled once per process
+  (`lru_cache`), and the module-level patterns are compiled at import. Every decision is byte-identical: base and
+  head agree on all 2,082 and 2,083 messages of the routing corpus, the profile's real messages and synthetic long
+  ones (full hint payload, per-rule suppression under four flag combinations, three domain-signal reads), 0 diffs in
+  two alternating runs. Measured in new processes, same input, base/head alternating twice, load averages 1.74 1.64
+  2.03: a 19-character message 8.7 ms to 0.8 ms (both rounds), a 40,563-character pasted traceback 19.8/19.3 ms to
+  11.0/11.5 ms, a 24,000-character request 100.1/102.5 ms to 91.9/94.2 ms, a 25,800-character request 132.5/135.1 ms
+  to 123.6/127.8 ms, a 10,000-character request unchanged (92.9/89.8 ms against 91.4/92.5 ms). Over the whole
+  corpus the median first call fell from 7.95/7.98 ms to 0.75 ms and the 90th percentile from 10.35/10.74 ms to
+  3.57/3.55 ms; the 99th percentile (21.44/22.14 ms against 28.18/29.55 ms) and the longest messages (181.4/190.9 ms
+  against 187.2/195.4 ms) are dominated by per-character matching, which this change does not touch.
+  (`src/plugin_bundle/omh/awareness.py`, `src/plugin_bundle/omh/domain_signals.py`)
 
 - **omh: a turn's read of the runtime journal and the executor-progress logs no longer parses state it never uses.**
   `read_omh_status` projects at most `limit` runs and still parsed every row of `runtime/journal/events.jsonl` and

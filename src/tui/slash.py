@@ -109,7 +109,8 @@ COMMANDS: tuple[SlashCommand, ...] = (
     SlashCommand("export", LOCAL,
                  "Hermes' profile archive, not this transcript (`hermes profile export` on a shared gateway)"),
     SlashCommand("details", LOCAL, "Show or hide thinking and tool details", ("detail",)),
-    SlashCommand("queue", LOCAL, "Show messages waiting for the current turn", ("q",)),
+    SlashCommand("queue", LOCAL,
+                 "Show what waits; for inputs Hermes holds after a restart: /queue cancel N, /queue discard N", ("q",)),
     SlashCommand("steer", LOCAL, "Add a message to the running turn (/steer <text>; Ctrl+Enter where it is a key)",
                  ("s",), echo=False),
     SlashCommand("effort", LOCAL, "Set this session's reasoning effort (/effort <level>; Ctrl+T steps through it)"),
@@ -254,7 +255,7 @@ def parse_slash(text: str) -> SlashInvocation | None:
 RUNS_DURING_TURN = frozenset({
     "stop",  # Hermes' /stop: interrupts the running turn, which is what it is for
     "steer",  # puts text into the running turn (Ctrl+Enter's command)
-    "queue",  # lists what waits for the running turn
+    "queue",  # lists what waits and can cancel one of Hermes' pending inputs
     "btw",  # Hermes' side question over a snapshot of the conversation (`prompt.btw`): its history stays untouched
     "bg",  # Hermes' background prompt, run in a session of its own (`prompt.background`), not this one
     "help",  # prints the command list

@@ -1,13 +1,15 @@
 // The subagents of a fan-out in the chat: ONE card per delegate_task in the turn's activity, one row per subagent,
-// updating in place from Hermes' subagent events. Running: "Running · 1 of 2 done · 41s", the way Plans counts;
-// done: "Ran 2 subagents · 3m". Each row: the model's vendor mark, the goal in a few words, its state ("waiting" in
-// amber while its approval or question waits on the person), its current step or its result line, and its time. The
-// card's run name opens that run in Plans. Read-only: nothing here assigns, steers or stops a subagent.
+// updating in place from Hermes' subagent events. The head says how far it got ("Running · 1 of 2 done · 41s") over
+// a bar of one segment per subagent; done: "Ran 2 subagents · 3m". Each row: who works (the harness's mark with the
+// model maker on its corner, ringed while it runs), a short title for its task, its state and its own time; under it
+// what it is doing now in plain words ("Reading bridge code"), its model and when it was last heard from. A row that
+// went quiet for minutes says so instead of looking busy. A row opens to the whole task, its raw recent steps and its
+// answer. The card's run name opens that run in Plans. Read-only: nothing here assigns, steers or stops a subagent.
 // `SubagentLine` is the row alone, for any chat that shows subagents (SESSIONS too).
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { AppState, ChatItem, Fanout, SubagentRow } from "../../state/store";
 import { askOpen, botNames, chatTarget, getStore, subagentEnded, useStore } from "../../state/store";
-import { ChevronRight, ModelIcon, Spinner } from "../../ui";
+import { ChatIcon, ChevronRight, LiveRing, ModelIcon, Spinner, Ticker } from "../../ui";
 import { elapsed } from "../../app/time";
 import { useClock } from "../../app/clock";
 import { t } from "../../i18n";
@@ -17,6 +19,9 @@ import { DiffView } from "./Work";
 import { AgentChat } from "../../harness/AgentChat";
 import { HarnessMark } from "../../harness/HarnessMark";
 import { harness, harnessOf } from "../../harness/registry";
+import { doing, doingText, isQuiet, lastHeard, progress, shortTitle } from "./subagentView";
+
+export { fewWords } from "./subagentView";
 
 const STATE_KEY = {
   queued: "sub.queued",
@@ -26,15 +31,6 @@ const STATE_KEY = {
   failed: "sub.failed",
   cancelled: "sub.cancelled",
 } as const;
-
-/** The first words of a goal, cut at a word near `n` characters. */
-export function fewWords(goal: string, n = 60): string {
-  const s = goal.replace(/\s+/g, " ").trim();
-  if (s.length <= n) return s;
-  const cut = s.slice(0, n);
-  const sp = cut.lastIndexOf(" ");
-  return `${(sp > n * 0.6 ? cut.slice(0, sp) : cut).replace(/[\s,.;:]+$/, "")}…`;
-}
 
 /** A subagent's time: its own run time when it ended, else counted from when omher first heard of it. */
 export const rowMs = (s: SubagentRow, now: number) => (s.seconds !== undefined ? s.seconds * 1000 : (s.endedAt ?? now) - s.startedAt);
@@ -59,6 +55,9 @@ export function waitingSubs(items: ChatItem[] | undefined): Set<string> {
   return out;
 }
 
+/** "just now" under five seconds, else "12s ago". */
+const ago = (ms: number) => (ms < 5000 ? t("time.nowShort") : t("sub.heard", { t: elapsed(ms, true) }));
+
 export function SubagentLine({
   sub,
   now,
@@ -70,81 +69,142 @@ export function SubagentLine({
   now: number;
   live?: boolean;
   waiting?: boolean;
-  /** Open this subagent's session as a chat (src/harness/AgentChat); the row then carries a quiet "Open as chat". */
+  /** Open this subagent's session as a chat (src/harness/AgentChat); the row then carries a quiet chat button. */
   onChat?: () => void;
 }) {
   const ended = subagentEnded(sub);
   const [open, setOpen] = useState(false);
+  // a row that was out when it mounted and has ended since: its check pops once (never on a chat that reopens)
+  const wasOut = useRef(!ended);
+  const fresh = ended && wasOut.current;
+  const quiet = isQuiet(sub, now, live, waiting);
   // a turn that ended with the child still out and nothing more heard (the bridge dropped, the chat reopened); a
-  // child whose ask is open waits on the person, and runs again once it is answered
-  const state = !ended && !live ? "stopped" : !ended && waiting ? "waiting" : sub.state;
-  const line = ended ? sub.summary : sub.step;
-  // its name and its task: "general-purpose · Read a.txt first line"; either alone when the agent gives one
-  const title = [sub.name, fewWords(sub.goal)].filter(Boolean).join(" · ") || t("sub.untitled", { n: sub.index + 1 });
-  const canOpen = !!(sub.steps?.length || (ended && sub.summary));
+  // child whose ask is open waits on the person, and runs again once it is answered; one nothing moved for minutes
+  // is quiet (Hermes may still bring it back)
+  const state = !ended && !live ? "stopped" : !ended && waiting ? "waiting" : quiet ? "quiet" : sub.state;
+  const busy = !ended && live && !waiting && !quiet;
+  // its name and a short title for its task: "general-purpose · Read a.txt first line"; the whole task is in the
+  // opened row
+  const title = [sub.name, sub.goal ? shortTitle(sub.goal) : ""].filter(Boolean).join(" · ") || t("sub.untitled", { n: sub.index + 1 });
+  const what = !ended && sub.step ? doing(sub.tool, sub.step) : null;
+  const canOpen = !!(sub.goal || sub.steps?.length || (ended && sub.summary));
   // a CLI session's own subagent is that CLI's; anything else Hermes ran is a Hermes child on some model
   const who = harnessOf({ executor: sub.agent, model: sub.model ?? "hermes" });
+  const whoLabel = [harness(who.harness).label, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ");
+  const heard = now - lastHeard(sub);
   return (
-    <div className={`sa-row s-${state}${open ? " open" : ""}`} data-testid="subagent-row" data-state={state} data-sub={sub.id} data-agent={sub.agent}>
-      {/* who works: the harness's mark (Hermes for its own children), then a Hermes child's model maker, smaller */}
-      <span
-        className="sa-mark"
-        title={[harness(who.harness).label, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ")}
-        aria-label={[harness(who.harness).label, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ")}
-        role="img"
-        data-testid="subagent-mark"
-        data-harness={who.harness}
-      >
-        {who.harness === "hermes" ? (
-          <>
-            <HarnessMark id="hermes" size={12} />
+    <div
+      className={`sa-row s-${state}${open ? " open" : ""}${fresh ? " fresh" : ""}`}
+      data-testid="subagent-row"
+      data-state={state}
+      data-sub={sub.id}
+      data-agent={sub.agent}
+    >
+      {/* who works: the harness's mark (Hermes for its own children) with the model's maker on its corner, ringed
+          while it runs; a check (or a cross) once it is back */}
+      <span className="sa-face sa-mark" title={whoLabel} aria-label={whoLabel} role="img" data-testid="subagent-mark" data-harness={who.harness}>
+        <LiveRing on={busy} size={20} gap={2} seed={sub.id}>
+          <HarnessMark id={who.harness} size={20} />
+        </LiveRing>
+        {who.harness === "hermes" && sub.model && (
+          <span className="sa-face-m">
             <ModelIcon model={sub.model} size={10} />
-          </>
-        ) : (
-          <HarnessMark id={who.harness} size={12} />
+          </span>
+        )}
+        {ended && (
+          <span className={`sa-face-end ${sub.state}`} aria-hidden="true">
+            {sub.state === "done" ? "✓" : sub.state === "failed" ? "!" : "–"}
+          </span>
         )}
       </span>
       <span className="sa-main">
-        <button
-          type="button"
-          className="sa-top"
-          aria-expanded={canOpen ? open : undefined}
-          disabled={!canOpen}
-          onClick={() => setOpen((v) => !v)}
-          data-testid="subagent-open"
-        >
-          <span className="sa-goal" title={[sub.name, sub.goal, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ")} data-testid="subagent-goal">
-            {title}
-          </span>
-          <span className={`sa-st ${state}`} data-testid="subagent-state">
-            {state === "stopped" ? t("sub.stopped") : state === "waiting" ? t("sub.waiting") : t(STATE_KEY[sub.state])}
-          </span>
-          <span className="sa-t" data-testid="subagent-time">
-            {elapsed(rowMs(sub, now), live && !subagentEnded(sub))}
-          </span>
-        </button>
-        {onChat && (
-          <button type="button" className="sa-chat" onClick={onChat} data-testid="subagent-chat">
-            {t("harness.openChat")}
+        <span className="sa-topw">
+          <button
+            type="button"
+            className="sa-top"
+            aria-expanded={canOpen ? open : undefined}
+            disabled={!canOpen}
+            onClick={() => setOpen((v) => !v)}
+            data-testid="subagent-open"
+          >
+            <span className="sa-goal" data-testid="subagent-goal">
+              {title}
+            </span>
+            <span className={`sa-st ${state}`} data-testid="subagent-state">
+              {state === "stopped"
+                ? t("sub.stopped")
+                : state === "waiting"
+                ? t("sub.waiting")
+                : state === "quiet"
+                ? t("sub.quiet")
+                : t(STATE_KEY[sub.state])}
+            </span>
+            <span className="sa-t" data-testid="subagent-time">
+              {elapsed(rowMs(sub, now), live && !ended)}
+            </span>
+            {canOpen && (
+              <span className="sa-chev" aria-hidden="true">
+                <ChevronRight size={9} />
+              </span>
+            )}
           </button>
-        )}
-        {line && !open && (
-          <span className={`sa-line${ended ? " result" : ""}`} title={line} data-testid="subagent-line">
-            {!ended && sub.tool ? <code>{line}</code> : line}
+          {onChat && (
+            <button type="button" className="sa-chat" onClick={onChat} aria-label={t("harness.openChat")} title={t("harness.openChat")} data-testid="subagent-chat">
+              <ChatIcon size={13} />
+            </button>
+          )}
+        </span>
+        {!open && (ended ? sub.summary : sub.step) && (
+          <span className={`sa-line${ended ? " result" : ""}`} data-testid="subagent-line">
+            {ended ? (
+              <span className="sa-line-t">{sub.summary}</span>
+            ) : (
+              // what it does now, in words; a step that cannot be put better stays its own code. A new step slides in
+              <span className="sa-doing" data-testid="subagent-doing" data-raw={sub.step}>
+                <Ticker text={what ? doingText(what) : sub.step!}>{what ? doingText(what) : <code>{sub.step}</code>}</Ticker>
+              </span>
+            )}
+            {!ended && live && (
+              <span className="sa-heard" data-testid="subagent-heard">
+                {sub.model && <span className="sa-who">{modelName(sub.model)}</span>}
+                {ago(heard)}
+              </span>
+            )}
           </span>
         )}
         {open && (
           <span className="sa-det" data-testid="subagent-detail">
-            {sub.steps?.map((s, i) => (s.diff?.length ? <EditStep key={i} text={s.text} diff={s.diff} /> : (
-              <span key={i} className="sa-step" data-testid="subagent-step">
-                <code>{s.text}</code>
-              </span>
-            )))}
-            {ended && sub.summary && (
-              <span className="sa-ans" data-testid="subagent-answer">
-                {sub.summary}
+            {sub.goal && (
+              <span className="sa-sec">
+                <span className="sa-sec-h">{t("sub.task")}</span>
+                <span className="sa-task" data-testid="subagent-task">
+                  {sub.goal}
+                </span>
               </span>
             )}
+            {!!sub.steps?.length && (
+              <span className="sa-sec">
+                <span className="sa-sec-h">{t("sub.recent")}</span>
+                {sub.steps.map((s, i) =>
+                  s.diff?.length ? (
+                    <EditStep key={i} text={s.text} diff={s.diff} />
+                  ) : (
+                    <span key={i} className="sa-step" data-testid="subagent-step">
+                      <code>{s.text}</code>
+                    </span>
+                  ),
+                )}
+              </span>
+            )}
+            {ended && sub.summary && (
+              <span className="sa-sec">
+                <span className="sa-sec-h">{t("sub.result")}</span>
+                <span className="sa-ans" data-testid="subagent-answer">
+                  {sub.summary}
+                </span>
+              </span>
+            )}
+            {sub.model && <span className="sa-model">{modelName(sub.model)}</span>}
           </span>
         )}
       </span>
@@ -216,9 +276,11 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
   const ends = subs.map((s) => s.endedAt ?? s.startedAt + rowMs(s, now));
   const span = elapsed(Math.max((running ? now : Math.max(begun, ...ends)) - begun, ...subs.map((s) => rowMs(s, now))), running);
   const failed = subs.filter((s) => s.state === "failed").length;
+  const quiet = subs.filter((s) => isQuiet(s, now, live, waiting.has(s.id))).length;
   // every row still out waits on the person (its approval or question is open): the head says so, not "Running"
   const out = subs.filter((s) => !subagentEnded(s));
   const waits = running && out.length > 0 && out.length === total - done && out.every((s) => waiting.has(s.id));
+  const bar = progress(subs, total, waiting, now, live);
   const run = subs.find((s) => s.dag)?.dag?.run ?? null;
   const open = () => getStore().actions.openRun(run ?? (fan.delegation ? `delegate:${fan.delegation}` : null));
   // the plan's own title, as its header in Plans says it ("Codex coexistence (live)"); the run's short name until
@@ -232,7 +294,14 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
   const [unfold, setUnfold] = useState(false);
   const rows = foldRows(subs, waiting);
   return (
-    <div className="sa-card" data-testid="fanout-card" data-state={running ? "running" : "done"} data-waiting={waits || undefined} data-delegation={fan.delegation}>
+    <div
+      className="sa-card"
+      data-testid="fanout-card"
+      data-state={running ? "running" : "done"}
+      data-waiting={waits || undefined}
+      data-failed={failed > 0 || undefined}
+      data-delegation={fan.delegation}
+    >
       <div className="sa-head">
         {waits ? (
           <span className="sa-ic waiting" aria-hidden="true" />
@@ -253,13 +322,34 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
               {` · ${t("sub.nfailed", { n: failed })}`}
             </span>
           )}
+          {quiet > 0 && (
+            <span className="sa-nquiet" data-testid="fanout-quiet">
+              {` · ${t("sub.nquiet", { n: quiet })}`}
+            </span>
+          )}
         </span>
         {(run || fan.delegation) && (
-          <button type="button" className="sa-open" onClick={open} data-testid="fanout-open" data-run={run ?? undefined} title={t("plans.open", { name: run ?? t("plans.tab") })}>
+          <button type="button" className="sa-open" onClick={open} data-testid="fanout-open" data-run={run ?? undefined} title={run ? t("plans.open", { name: run }) : undefined}>
             {plan ?? t("plans.tab")}
           </button>
         )}
       </div>
+      {/* how far it got: one segment per subagent; a running one shimmers, a returned one fills */}
+      {total > 1 && (
+        <div
+          className="sa-bar"
+          role="progressbar"
+          aria-label={t("sub.progress", { n: total, done: bar.done })}
+          aria-valuemin={0}
+          aria-valuemax={total}
+          aria-valuenow={bar.done}
+          data-testid="fanout-bar"
+        >
+          {bar.segs.map((s, i) => (
+            <span key={i} className={`sa-seg ${s}`} data-seg={s} />
+          ))}
+        </div>
+      )}
       <div className="sa-rows">
         {(unfold ? [...rows.open, ...rows.folded] : rows.open).map((s) => (
           <SubagentLine key={s.id} sub={s} now={now} live={live} waiting={waiting.has(s.id)} onChat={owner ? () => setChat(chat?.id === s.id ? null : s) : undefined} />

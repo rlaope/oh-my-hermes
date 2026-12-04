@@ -666,7 +666,6 @@ class AgentViewMixin:
         # Counted up from the region's last row, the view's last.
         self.clickable = {budget.agents - 1 - index: (Hit(0, cols, row_id),)
                           for index, row_id in enumerate(shown)}
-        self._take_main_mouse(bool(self.clickable))
 
     def _list_available(self) -> bool:
         """Whether the agent list can be shown: agents to list, a terminal with room for the agent view (the info
