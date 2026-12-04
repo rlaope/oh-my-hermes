@@ -884,6 +884,70 @@ pub fn exe_name(pid: u32) -> Option<String> {
     win::image(pid).map(|(path, _)| file_name(&path).to_string()).filter(|s| !s.is_empty())
 }
 
+/// Whether a listening socket of process `pid` is an agent CLI's own (rule 61 hides those): `pid` is an agent by the
+/// allow-list match ([`agent_for_process`]: its program, or the script its interpreter runs), or it is an interpreter
+/// that is not a shell (node, bun, deno, python: an MCP server, a helper) started directly by an agent. A shell the
+/// agent started, and whatever runs under that shell (a dev server the agent's Bash tool started), is not.
+pub fn held_by_agent(pid: u32, is_agent: &dyn Fn(u32) -> bool, exe_of: &dyn Fn(u32) -> Option<String>, parent_of: &dyn Fn(u32) -> Option<u32>) -> bool {
+    if is_agent(pid) {
+        return true;
+    }
+    let helper = exe_of(pid).is_some_and(|e| {
+        let n = stem(file_name(&e));
+        is_interpreter(n) && !shell_by_name(n)
+    });
+    helper && parent_of(pid).is_some_and(|p| p > 1 && is_agent(p))
+}
+
+/// [`held_by_agent`] over the live process table.
+pub fn agent_port(pid: u32) -> bool {
+    held_by_agent(pid, &is_agent_process, &exe_name, &parent_of)
+}
+
+/// Whether process `pid` is an agent CLI ([`agent_for_process`] over its program and, for an interpreter, its argv).
+#[cfg(unix)]
+fn is_agent_process(pid: u32) -> bool {
+    let mut buf = [0u8; 4096];
+    let Some(n) = program_path(pid, &mut buf) else { return false };
+    let exe = String::from_utf8_lossy(&buf[..n]).into_owned();
+    if agent_for_exe(&exe).is_some() {
+        return true;
+    }
+    if !is_interpreter(stem(file_name(&exe))) {
+        return false;
+    }
+    let mut raw = Vec::new();
+    if !argv_bytes(pid, &mut raw) {
+        return false;
+    }
+    let argv: Vec<String> = raw.split(|b| *b == 0).map(|a| String::from_utf8_lossy(a).into_owned()).collect();
+    let argv: Vec<&str> = argv.iter().map(String::as_str).collect();
+    agent_for_process(&exe, &argv, real_path).is_some()
+}
+
+/// Windows reads no command line here (as [`Probe::agent`]): only a native agent CLI is found.
+#[cfg(windows)]
+fn is_agent_process(pid: u32) -> bool {
+    win::image(pid).is_some_and(|(path, _)| agent_for_exe(&path).is_some())
+}
+
+/// Process `pid`'s parent, when it can be read.
+#[cfg(target_os = "macos")]
+fn parent_of(pid: u32) -> Option<u32> {
+    Some(parent_pid(pid)).filter(|p| *p > 0)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    stat.rsplit_once(')')?.1.split_whitespace().nth(1)?.parse::<u32>().ok().filter(|p| *p > 0)
+}
+
+#[cfg(windows)]
+fn parent_of(pid: u32) -> Option<u32> {
+    win::processes().into_iter().find(|(p, _)| *p == pid).map(|(_, parent)| parent).filter(|p| *p > 0)
+}
+
 // ---------------------------------------------------------------------------------------------
 // The conversation a Shell terminal's Claude Code runs (rule 11)
 // ---------------------------------------------------------------------------------------------
@@ -1167,6 +1231,28 @@ fn open_paths(pid: u32) -> Vec<std::path::PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Rule 61's agent check for a listening process: the agent itself and an interpreter helper (node, python) it
+    /// started directly are the agent's; a shell it started, and a dev server under that shell, are not; neither is a
+    /// process whose parent is not an agent.
+    #[test]
+    fn a_port_is_an_agents_own_only_for_the_agent_and_its_direct_helpers() {
+        // 1 launchd; 10 a shell; 11 claude; 12 node MCP server under claude; 13 zsh claude's Bash tool started;
+        // 14 node dev server under 13; 15 python under the person's shell; 16 codex (native)
+        let exe = |p: u32| Some(match p { 10 | 13 => "/bin/zsh", 11 => "/Users/me/.local/share/claude/versions/2.1.3", 12 | 14 => "/usr/local/bin/node", 15 => "/usr/bin/python3", 16 => "/opt/homebrew/bin/codex", _ => "/sbin/launchd" }.to_string());
+        let parent = |p: u32| Some(match p { 11 | 15 => 10, 12 | 13 => 11, 14 => 13, 16 => 10, _ => 1 });
+        let is_agent = |p: u32| exe(p).and_then(|e| agent_for_exe(&e)).is_some();
+        let held = |p: u32| held_by_agent(p, &is_agent, &exe, &parent);
+        assert!(held(11), "claude itself");
+        assert!(held(16), "codex itself");
+        assert!(held(12), "an MCP server node claude started");
+        assert!(!held(13), "a shell claude's Bash tool started");
+        assert!(!held(14), "a dev server under that shell");
+        assert!(!held(15), "a python the person started");
+        assert!(!held(10));
+        // a parent that cannot be read is no agent
+        assert!(!held_by_agent(12, &is_agent, &exe, &|_| None));
+    }
 
     /// A terminal's whole tree (rule 61): its program and everything under it, nearest first, capped, and on Windows
     /// without a process created before the one it names as its parent (a reused pid) or anything under that one.

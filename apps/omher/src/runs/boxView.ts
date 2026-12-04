@@ -29,7 +29,7 @@
 // above the first node that waits on it; a dependency on a failed node that has repairs is an edge from those
 // repairs, which is what the dependent waits on; a duration reads as everywhere else in the app (`span`).
 import type { AgentRun, RunNode } from "../lib/runs";
-import { cliName, firstUnitOf, isRepaired, lengthOf, nodeModel, type CliAgent, type NodePr } from "../lib/runs";
+import { cliName, firstUnitOf, isRepaired, lengthOf, nodeModel, span, type CliAgent, type NodePr } from "../lib/runs";
 import { prLabel } from "./pr";
 import { t } from "../i18n";
 import { markFor } from "../ui/ModelIcon";
@@ -206,13 +206,15 @@ export interface Status {
 }
 const satisfied = (n: RunNode, all: RunNode[]) => n.state === "done" || isRepaired(n, all);
 
-/** The status line's icon, word and colour. A dag node that is out with no helper seen yet is "Handed out". */
-export function statusOf(n: RunNode, run: Pick<AgentRun, "kind" | "nodes">): Status {
+/** The status line's icon, word and colour. A dag node that is out with no helper seen yet is "Handed out". A running
+ *  helper whose log went quiet reads grey "Last log 23m ago" (`nowS`: the clock; without it the word alone). */
+export function statusOf(n: RunNode, run: Pick<AgentRun, "kind" | "nodes">, nowS?: number): Status {
   const timed = n.started !== undefined;
   switch (n.state) {
     case "done":
       return { icon: "check", word: t("graph.finished"), timed, note: "", tone: "done" };
     case "running":
+      if (n.quiet !== undefined) return { icon: "pause", word: t("graph.quiet", { t: span(Math.max(0, (nowS ?? n.quiet) - n.quiet)) }), timed: false, note: "", tone: "waiting" };
       return run.kind !== "dag" || n.model || n.executor
         ? { icon: "dot", word: t("graph.running"), timed, note: "", tone: "running" }
         : { icon: "dashed", word: t("graph.handed"), timed: false, note: "", tone: "out" };
@@ -390,7 +392,7 @@ export function boxText(
   measure: Measure = estimate,
   bot?: { model: string; provider: string },
 ): BoxText {
-  const st = statusOf(n, run);
+  const st = statusOf(n, run, nowS);
   const f = factsOf(n, run, bot);
   const fl = factLines(f, inner, measure);
   const w = (s: string) => measure(s, "text");
