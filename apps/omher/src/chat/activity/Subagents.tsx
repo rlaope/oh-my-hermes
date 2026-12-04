@@ -39,6 +39,19 @@ export function fewWords(goal: string, n = 60): string {
 /** A subagent's time: its own run time when it ended, else counted from when omher first heard of it. */
 export const rowMs = (s: SubagentRow, now: number) => (s.seconds !== undefined ? s.seconds * 1000 : (s.endedAt ?? now) - s.startedAt);
 
+/** Past this many subagents a card folds its finished rows into "+N done" (the rest stay on screen). */
+export const FOLD_OVER = 6;
+
+/** The rows a card draws open and the finished ones it folds: up to FOLD_OVER all open, in their order; past it the
+ *  failed first, then the ones waiting on the person, then the ones still out, and every row that finished well
+ *  (done, or cancelled) folded, in their order. */
+export function foldRows(subs: SubagentRow[], waiting: Set<string>, max = FOLD_OVER): { open: SubagentRow[]; folded: SubagentRow[] } {
+  if (subs.length <= max) return { open: subs, folded: [] };
+  const rank = (s: SubagentRow) => (s.state === "failed" ? 0 : waiting.has(s.id) ? 1 : !subagentEnded(s) ? 2 : 3);
+  const open = subs.filter((s) => rank(s) < 3).sort((a, b) => rank(a) - rank(b));
+  return { open, folded: subs.filter((s) => rank(s) === 3) };
+}
+
 /** The subagents whose approval or question is open in `items` (an ask that names its subagent). */
 export function waitingSubs(items: ChatItem[] | undefined): Set<string> {
   const out = new Set<string>();
@@ -74,7 +87,14 @@ export function SubagentLine({
   return (
     <div className={`sa-row s-${state}${open ? " open" : ""}`} data-testid="subagent-row" data-state={state} data-sub={sub.id} data-agent={sub.agent}>
       {/* who works: the harness's mark (Hermes for its own children), then a Hermes child's model maker, smaller */}
-      <span className="sa-mark" title={[harness(who.harness).label, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ")} data-harness={who.harness}>
+      <span
+        className="sa-mark"
+        title={[harness(who.harness).label, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ")}
+        aria-label={[harness(who.harness).label, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ")}
+        role="img"
+        data-testid="subagent-mark"
+        data-harness={who.harness}
+      >
         {who.harness === "hermes" ? (
           <>
             <HarnessMark id="hermes" size={12} />
@@ -93,7 +113,7 @@ export function SubagentLine({
           onClick={() => setOpen((v) => !v)}
           data-testid="subagent-open"
         >
-          <span className="sa-goal" title={[sub.name, sub.goal].filter(Boolean).join(" · ")} data-testid="subagent-goal">
+          <span className="sa-goal" title={[sub.name, sub.goal, sub.model ? modelName(sub.model) : ""].filter(Boolean).join(" · ")} data-testid="subagent-goal">
             {title}
           </span>
           <span className={`sa-st ${state}`} data-testid="subagent-state">
@@ -208,6 +228,9 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
   const plan = run ? runs?.find((r) => runName(r.id) === run)?.title || run : null;
   // one subagent's own session, opened in place under the card as a chat (Kami › that subagent › …)
   const [chat, setChat] = useState<SubagentRow | null>(null);
+  // many subagents: the ones that need a look stay open, the finished ones fold into "+N done"
+  const [unfold, setUnfold] = useState(false);
+  const rows = foldRows(subs, waiting);
   return (
     <div className="sa-card" data-testid="fanout-card" data-state={running ? "running" : "done"} data-waiting={waits || undefined} data-delegation={fan.delegation}>
       <div className="sa-head">
@@ -223,7 +246,13 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
             ? t("sub.waitingDone", { n: total, done, t: span })
             : running
             ? t("sub.runningDone", { n: total, done, t: span })
-            : t(total === 1 ? "sub.ran1" : "sub.ranN", { n: total, t: span }) + (failed ? ` · ${t("sub.nfailed", { n: failed })}` : "")}
+            : t(total === 1 ? "sub.ran1" : "sub.ranN", { n: total, t: span })}
+          {/* a failure says so at once, not only once every subagent is back */}
+          {failed > 0 && (
+            <span className="sa-nfail" data-testid="fanout-failed">
+              {` · ${t("sub.nfailed", { n: failed })}`}
+            </span>
+          )}
         </span>
         {(run || fan.delegation) && (
           <button type="button" className="sa-open" onClick={open} data-testid="fanout-open" data-run={run ?? undefined} title={t("plans.open", { name: run ?? t("plans.tab") })}>
@@ -232,9 +261,14 @@ export function FanoutCard({ fan, live, bot }: { fan: Fanout; live: boolean; bot
         )}
       </div>
       <div className="sa-rows">
-        {subs.map((s) => (
+        {(unfold ? [...rows.open, ...rows.folded] : rows.open).map((s) => (
           <SubagentLine key={s.id} sub={s} now={now} live={live} waiting={waiting.has(s.id)} onChat={owner ? () => setChat(chat?.id === s.id ? null : s) : undefined} />
         ))}
+        {rows.folded.length > 0 && (
+          <button type="button" className="sa-more" aria-expanded={unfold} onClick={() => setUnfold((v) => !v)} data-testid="fanout-more">
+            {unfold ? t("sub.lessDone") : t("sub.moreDone", { n: rows.folded.length })}
+          </button>
+        )}
       </div>
       {chat && <SubagentChat chat={bot} sub={chat} />}
     </div>

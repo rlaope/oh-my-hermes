@@ -490,6 +490,16 @@ All notable changes will be documented here.
   (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/state/store.ts`, `apps/omher/src/chat/cards/BotMessages.tsx`,
   `src/plugin_bundle/omh/remote_wait_nudge.py`)
 
+- **omher: Plans says where each plan came from, quiet helpers are not failures, port chips drop agent ports.** The
+  Plans list opens on "This chat" and "All" shows every plan with an origin chip (main chat, thread title,
+  automation, other channel), read-only from the parent session Hermes keeps in `state.db`. A helper whose log has
+  not moved reads grey "Last log 23m ago" instead of a red failure. A large subagent fan-out folds its finished rows
+  into "+N done" and counts failures while it runs; the CLI agents' runs are re-read while one is live. Terminal port
+  chips no longer show an agent CLI's own ports (the agent, or a helper it started directly), while a server the
+  person started stays on any port, and a closed listener leaves within 20 seconds.
+  (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`, `apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
+
 - **omh: a turn's read of the runtime journal and the executor-progress logs no longer parses state it never uses.**
   `read_omh_status` projects at most `limit` runs and still parsed every row of `runtime/journal/events.jsonl` and
   `external_effect_receipts.jsonl`, and the progress projection kept one row per log and parsed both logs whole to take
