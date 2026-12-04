@@ -194,6 +194,13 @@ class ClientMethodTests(unittest.TestCase):
         self.assertEqual(contract.call_problem("image.render", params), "")
         self.assertIn("session_id", contract.call_problem("image.render", {**params, "session_id": "live-1"}))
 
+    def test_session_list_incremental_is_true_and_not_combined_with_title(self) -> None:
+        self.assertEqual(contract.call_problem("session.list", {"limit": 100, "incremental": True}), "")
+        self.assertNotEqual(contract.call_problem("session.list", {"limit": 100, "incremental": False}), "")
+        self.assertNotEqual(contract.call_problem("session.list", {"limit": 100, "incremental": 1}), "")
+        self.assertNotEqual(contract.call_problem("session.list", {"title": "x", "incremental": True}), "")
+        self.assertNotEqual(contract.call_problem("session.list", {"page": "tok", "incremental": True}), "")
+
     def test_drift_errors_are_param_rejection_and_unknown_method_only(self) -> None:
         self.assertTrue(contract.is_drift_error({"code": 4000, "message": "extra fields"}))
         self.assertTrue(contract.is_drift_error({"code": -32601, "message": "unknown method"}))
