@@ -227,8 +227,10 @@ export interface Msg {
   bot_in?: BotIncoming;
   process_done?: ProcessDone;
   /** A thread's first row when the bot opened it from its main chat (`split_task`): the task it handed over and the
-   *  person's own words there (`asked`, when the bridge knew them). Never the person's message. */
-  split_task?: { task: string; asked?: string };
+   *  person's own words there (`asked`, when the bridge knew them). Never the person's message. From omher's own
+   *  record of that thread: the main-chat message `asked` quotes (`asked_id`: Hermes' row id there; `asked_input`: the
+   *  input id it was sent with) and the main chat's stored id (`parent`). No id known: the card links to nothing. */
+  split_task?: { task: string; asked?: string; asked_id?: string; asked_input?: string; parent?: string };
 }
 
 /** A bot's `message_agent` call (rule 59): whom it is to as the bot wrote it, the bot of this computer that is when it

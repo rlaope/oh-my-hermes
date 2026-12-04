@@ -465,7 +465,12 @@ All notable changes will be documented here.
   message typed in the fresh thread is steered into the task's turn, never sent ahead of it. The main chat's
   "→ thread" lines show the thread's live state and last line, a 4th block in one turn says it was not opened
   (3-thread limit), and the full "[omher] Open threads" note rides a main-chat message only when the open threads
-  changed (otherwise one 199-character line keeps the block rules). (`apps/omher/bridge/omher_bridge.py`,
+  changed (otherwise one 199-character line keeps the block rules). Whether a thread is the bot's now comes from
+  omher's own record (`~/.omher/split-threads.json`: the thread, the input id its task went with, the main-chat
+  message it quotes), never from the words, so a message you type starting with `[omher split]` stays yours; a
+  thread opened after a steer quotes that steer (or nothing when Hermes' answer was uncertain), "You asked" links only
+  to the exact message it quotes, the unsaved task card no longer stays beside the saved one, and a refused send
+  keeps the full threads note for the retry. (`apps/omher/bridge/omher_bridge.py`,
   `apps/omher/src/chat/cards/SplitTask.tsx`, `apps/omher/src/chat/cards/ThreadNotes.tsx`,
   `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/src/state/store.ts`, `apps/omher/e2e/mock-bridge.mjs`)
 
