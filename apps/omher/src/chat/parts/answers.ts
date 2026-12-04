@@ -1,5 +1,12 @@
 import type { MessageItem, TimelineItem } from "../../state/store";
 
+/** The last item of `items` that `ok` accepts. Reads the array backwards instead of `[...items].reverse().find(...)`:
+ *  that copies the whole conversation on every render, and a long chat renders on every streamed token. */
+export function lastItem<T>(items: T[], ok: (i: T) => unknown): T | undefined {
+  for (let n = items.length - 1; n >= 0; n--) if (ok(items[n])) return items[n];
+  return undefined;
+}
+
 /** What a bot answer at `at` (an index into the timeline, or its length for the answer still being written)
  *  replies to: the person's messages since the bot last spoke,
  *  oldest first. A send that failed, that Stop threw away, that
