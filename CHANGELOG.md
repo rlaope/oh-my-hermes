@@ -131,6 +131,18 @@ All notable changes will be documented here.
   within 20 seconds. (`apps/omher/bridge/omher_bridge.py`, `apps/omher/src/runs/RunsTab.tsx`,
   `apps/omher/src/chat/activity/Subagents.tsx`, `apps/omher/src-tauri/src/ports.rs`, `apps/omher/e2e/runs-origin.spec.ts`)
 
+- **omher: the subagent card says what each subagent is doing, and shows it moving.** A row's title is a short one
+  made from the task ("PR #3357 · 리뷰로 확인된 결함 4건" instead of the task's first sentence cut mid-word), and its
+  current step reads in plain words ("Reading bridge code", "Checking the e2e test") with the raw step, the whole
+  task and the answer one click away. Each row has its own time, its model and when it was last heard from; one
+  nothing moved for three minutes reads "no news", dashed and still, instead of looking busy. A segmented bar under
+  the head fills as subagents return, running rows carry the live ring and a slow light, a returned row's check pops
+  in, and all of it stops under reduced motion. "Open as chat" is an icon on hover, the card hangs from its turn's
+  line, and a sidebar thread row shows its title as a tooltip only when the row cuts it, so it no longer floats over
+  the card beside the sidebar. (`apps/omher/src/chat/activity/Subagents.tsx`,
+  `apps/omher/src/chat/activity/subagentView.ts`, `apps/omher/src/chat/activity/activity.css`,
+  `apps/omher/src/threads/ThreadTree.tsx`, `apps/omher/e2e/subagents.spec.ts`)
+
 ## 5.0.2 - 2026-12-01
 
 - **Memory: turns Hermes has not reviewed are saved before a messenger session can be released.** Hermes reviews
