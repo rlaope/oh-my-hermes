@@ -1811,7 +1811,6 @@ class Transcript:
         self._cursor_lines = 0  # source lines of blocks[_cursor] already taken (assistant text)
         self._cursor_state = MarkdownState()  # markdown state after those lines
         self.last_taken_blocks: tuple[Block, ...] = ()
-        self.last_taken_spans: dict[int, tuple[int, int]] = {}
         self.painted_block_ids: set[int] = set()
         self.last_completed_assistant: AssistantBlock | None = None
         self.generation: int = 0
@@ -2267,6 +2266,8 @@ class Transcript:
         if drop > 0:
             if drop > self._cursor:  # offscreen: blocks never taken go too, and the take starts over after them
                 self._cursor, self._cursor_lines, self._cursor_state = drop, 0, MarkdownState()
+            if self.painted_block_ids:
+                self.painted_block_ids.difference_update(id(b) for b in self.blocks[:drop])
             del self.blocks[:drop]
             self._cursor -= drop
             self._turn_start = max(self._turn_start - drop, 0)
@@ -2555,7 +2556,6 @@ class Transcript:
         """
         taken: list[Line] = []
         taken_blocks: list[Block] = []
-        taken_spans: dict[int, tuple[int, int]] = {}
         start = (self._cursor, self._cursor_lines)
         measured, self._measured = self._measured, None
         held = measured[3] if measured and measured[:2] == (self._version, width) and measured[2] is theme else []
@@ -2576,7 +2576,6 @@ class Transcript:
             if isinstance(block, UserBlock) and block.waiting and not final:
                 break  # it and what follows stay live until its previews answer (`stop_waiting`); at exit it goes
             rendered = False
-            block_start = len(taken)
             if isinstance(block, AssistantBlock) and not (block.done and index < len(held)):
                 had_prior = self._cursor_lines > 0
                 chunk = self._take_assistant(block, width, theme, final, live_rows)
@@ -2592,7 +2591,6 @@ class Transcript:
                 break
             if rendered:
                 taken_blocks.append(block)
-                taken_spans[id(block)] = (block_start, len(taken))
             self._cursor += 1
             self._cursor_lines = 0
             self._cursor_state = MarkdownState()
@@ -2600,7 +2598,6 @@ class Transcript:
             self._version += 1
         self._drop_past_cap()
         self.last_taken_blocks = tuple(taken_blocks)
-        self.last_taken_spans = taken_spans
         if taken_blocks and width > 0 and (live_rows is None or live_rows > 0):
             self.painted_block_ids.update(id(b) for b in taken_blocks)
         return taken
@@ -2660,10 +2657,13 @@ class Transcript:
         self._taken_any = False
         self._left_out = 0
         self.last_taken_blocks = ()
-        self.last_taken_spans = {}
         self.painted_block_ids.clear()
         self.generation += 1
         self._version += 1
+
+    def live_block_ids(self) -> frozenset[int]:
+        """IDs of blocks not yet fully taken into the terminal scrollback."""
+        return frozenset(id(b) for b in self.blocks[self._cursor :])
 
     @property
     def taken_any(self) -> bool:

@@ -24,13 +24,16 @@ import sqlite3
 import stat
 import threading
 import time
-from typing import Any, TypeVar
+from typing import Any, TypeGuard, TypeVar
 
+from ..plugin_bundle.omh import sqlite_readonly
+from .bot_board import _no_connection_open
 from .history import history_path
 
 DEFAULT_DB_NAME = "tui_session_seen.db"
 _BUSY_TIMEOUT_MS = 2000
 _SQLITE_TIMEOUT_S = 2.0
+_SQLITE_INT_MAX = (1 << 63) - 1
 _T = TypeVar("_T")
 
 _REQUIRED_RECEIPT_COLUMNS = frozenset({
@@ -46,37 +49,50 @@ _REQUIRED_RECEIPT_COLUMNS = frozenset({
     "seen_display_identity",
     "seen_at",
 })
+_REQUIRED_ALIAS_COLUMNS = frozenset({
+    "os_user",
+    "authority_root",
+    "profile",
+    "store_dev",
+    "store_ino",
+    "alias_id",
+    "conversation_id",
+})
 
-_SCHEMA_SQL = """
-CREATE TABLE IF NOT EXISTS seen_receipts (
-    os_user TEXT NOT NULL,
-    authority_root TEXT NOT NULL,
-    profile TEXT NOT NULL,
-    store_dev INTEGER NOT NULL,
-    store_ino INTEGER NOT NULL,
-    conversation_id TEXT NOT NULL,
-    seen_row_id INTEGER NOT NULL,
-    seen_first_id INTEGER NOT NULL,
-    seen_message_uid TEXT NOT NULL,
-    seen_display_identity BLOB NOT NULL,
-    seen_at REAL NOT NULL,
-    PRIMARY KEY (os_user, authority_root, profile, store_dev, store_ino, conversation_id)
-) WITHOUT ROWID;
-
-CREATE TABLE IF NOT EXISTS seen_aliases (
-    os_user TEXT NOT NULL,
-    authority_root TEXT NOT NULL,
-    profile TEXT NOT NULL,
-    store_dev INTEGER NOT NULL,
-    store_ino INTEGER NOT NULL,
-    alias_id TEXT NOT NULL,
-    conversation_id TEXT NOT NULL,
-    PRIMARY KEY (os_user, authority_root, profile, store_dev, store_ino, alias_id)
-) WITHOUT ROWID;
-
-CREATE INDEX IF NOT EXISTS idx_seen_aliases_conv
-    ON seen_aliases (os_user, authority_root, profile, store_dev, store_ino, conversation_id);
-"""
+_SCHEMA_STATEMENTS = (
+    """
+    CREATE TABLE IF NOT EXISTS seen_receipts (
+        os_user TEXT NOT NULL,
+        authority_root TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        store_dev TEXT NOT NULL,
+        store_ino TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        seen_row_id INTEGER NOT NULL,
+        seen_first_id INTEGER NOT NULL,
+        seen_message_uid TEXT NOT NULL,
+        seen_display_identity BLOB NOT NULL,
+        seen_at REAL NOT NULL,
+        PRIMARY KEY (os_user, authority_root, profile, store_dev, store_ino, conversation_id)
+    ) WITHOUT ROWID
+    """,
+    """
+    CREATE TABLE IF NOT EXISTS seen_aliases (
+        os_user TEXT NOT NULL,
+        authority_root TEXT NOT NULL,
+        profile TEXT NOT NULL,
+        store_dev TEXT NOT NULL,
+        store_ino TEXT NOT NULL,
+        alias_id TEXT NOT NULL,
+        conversation_id TEXT NOT NULL,
+        PRIMARY KEY (os_user, authority_root, profile, store_dev, store_ino, alias_id)
+    ) WITHOUT ROWID
+    """,
+    """
+    CREATE INDEX IF NOT EXISTS idx_seen_aliases_conv
+        ON seen_aliases (os_user, authority_root, profile, store_dev, store_ino, conversation_id)
+    """,
+)
 
 DisplayIdentity = bytes | str
 
@@ -116,8 +132,16 @@ class SeenScope:
     store_ino: int
 
 
-def _is_int(value: object) -> bool:
+def _is_int(value: object) -> TypeGuard[int]:
     return isinstance(value, int) and not isinstance(value, bool)
+
+
+def _is_valid_store_identity(store_dev: object, store_ino: object) -> bool:
+    return _is_int(store_dev) and _is_int(store_ino) and store_ino >= 0
+
+
+def _encode_store_id(value: int) -> str:
+    return str(value)
 
 
 def is_valid_display_identity(value: object) -> bool:
@@ -137,9 +161,9 @@ def display_identity_matches(left: object, right: object) -> bool:
 def valid_watermark(watermark: SeenWatermark | None) -> SeenWatermark | None:
     if not isinstance(watermark, SeenWatermark):
         return None
-    if not _is_int(watermark.row_id) or watermark.row_id <= 0:
+    if not _is_int(watermark.row_id) or not (1 <= watermark.row_id <= _SQLITE_INT_MAX):
         return None
-    if not _is_int(watermark.first_id) or watermark.first_id <= 0:
+    if not _is_int(watermark.first_id) or not (1 <= watermark.first_id <= _SQLITE_INT_MAX):
         return None
     if not isinstance(watermark.message_uid, str) or not watermark.message_uid.strip():
         return None
@@ -216,8 +240,7 @@ def _safe_regular_target(path: Path, *, create_parent: bool) -> bool:
 
 def _connect_rw(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(
-        f"file:{path}?mode=rwc",
-        uri=True,
+        path,
         timeout=_SQLITE_TIMEOUT_S,
         isolation_level=None,
     )
@@ -228,22 +251,35 @@ def _connect_rw(path: Path) -> sqlite3.Connection:
 
 
 def _connect_ro(path: Path) -> sqlite3.Connection:
-    conn = sqlite3.connect(
-        f"file:{path}?mode=ro",
-        uri=True,
+    conn = sqlite_readonly.connect_readonly(
+        path,
         timeout=_SQLITE_TIMEOUT_S,
-        isolation_level=None,
+        immutable=_no_connection_open(path),
     )
+    conn.isolation_level = None
     conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
     return conn
 
 
+def _table_column_types(conn: sqlite3.Connection, table: str) -> dict[str, str]:
+    info = conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {str(row[1]): str(row[2] or "").strip().upper() for row in info}
+
+
 def _has_current_schema(conn: sqlite3.Connection) -> bool:
-    info = conn.execute("PRAGMA table_info(seen_receipts)").fetchall()
-    col_types = {str(row[1]): str(row[2] or "").strip().upper() for row in info}
+    receipt_cols = _table_column_types(conn, "seen_receipts")
+    if not (
+        _REQUIRED_RECEIPT_COLUMNS.issubset(receipt_cols)
+        and receipt_cols.get("store_dev") == "TEXT"
+        and receipt_cols.get("store_ino") == "TEXT"
+        and receipt_cols.get("seen_display_identity") == "BLOB"
+    ):
+        return False
+    alias_cols = _table_column_types(conn, "seen_aliases")
     return (
-        _REQUIRED_RECEIPT_COLUMNS.issubset(col_types)
-        and col_types.get("seen_display_identity") == "BLOB"
+        _REQUIRED_ALIAS_COLUMNS.issubset(alias_cols)
+        and alias_cols.get("store_dev") == "TEXT"
+        and alias_cols.get("store_ino") == "TEXT"
     )
 
 
@@ -253,10 +289,14 @@ def _receipt_from_row(row: tuple[Any, ...]) -> SeenReceipt:
         raw_ident = bytes(raw_ident)
     if not is_valid_display_identity(raw_ident):
         raise ValueError("invalid seen_display_identity")
+    store_dev = int(row[1])
+    store_ino = int(row[2])
+    if store_ino < 0:
+        raise ValueError("invalid store_ino")
     return SeenReceipt(
         conversation_id=str(row[0]),
-        store_dev=int(row[1]),
-        store_ino=int(row[2]),
+        store_dev=store_dev,
+        store_ino=store_ino,
         row_id=int(row[3]),
         first_id=int(row[4]),
         message_uid=str(row[5]),
@@ -273,7 +313,6 @@ class SessionSeenStore:
         self._lock = threading.Lock()
         self._executor: ThreadPoolExecutor | None = None
         self._closed = False
-        self._schema_ready = False
 
     @property
     def path(self) -> Path | None:
@@ -288,15 +327,12 @@ class SessionSeenStore:
             executor.shutdown(wait=wait)
 
     def _ensure_schema(self, conn: sqlite3.Connection) -> None:
-        if self._schema_ready:
+        if _has_current_schema(conn):
             return
-        existing = conn.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='seen_receipts'"
-        ).fetchone()
-        if existing and not _has_current_schema(conn):
-            conn.executescript("DROP TABLE IF EXISTS seen_aliases; DROP TABLE IF EXISTS seen_receipts;")
-        conn.executescript(_SCHEMA_SQL)
-        self._schema_ready = True
+        conn.execute("DROP TABLE IF EXISTS seen_aliases")
+        conn.execute("DROP TABLE IF EXISTS seen_receipts")
+        for stmt in _SCHEMA_STATEMENTS:
+            conn.execute(stmt)
 
     def read_receipts_for_store(
         self,
@@ -310,8 +346,10 @@ class SessionSeenStore:
         """Bulk-read receipts for one `(os_user, authority_root, profile, store_dev, store_ino)`."""
         if self._path is None or not candidates_by_key:
             return {}
-        if not _is_int(store_dev) or not _is_int(store_ino):
+        if not _is_valid_store_identity(store_dev, store_ino):
             return {}
+        dev_text = _encode_store_id(store_dev)
+        ino_text = _encode_store_id(store_ino)
         norm_profile = normalize_profile(profile)
         entries: list[tuple[_T, list[str]]] = []
         for key, candidates in candidates_by_key.items():
@@ -338,7 +376,7 @@ class SessionSeenStore:
                         " WHERE os_user = ? AND authority_root = ? AND profile = ?"
                         " AND store_dev = ? AND store_ino = ?"
                         " AND alias_id IN (SELECT value FROM json_each(?))",
-                        (os_user, authority_root, norm_profile, store_dev, store_ino, ids_json),
+                        (os_user, authority_root, norm_profile, dev_text, ino_text, ids_json),
                     ):
                         alias_to_conv[str(alias_id)] = str(conv_id)
 
@@ -351,7 +389,7 @@ class SessionSeenStore:
                         " WHERE os_user = ? AND authority_root = ? AND profile = ?"
                         " AND store_dev = ? AND store_ino = ?"
                         " AND conversation_id IN (SELECT value FROM json_each(?))",
-                        (os_user, authority_root, norm_profile, store_dev, store_ino, json.dumps(conv_ids)),
+                        (os_user, authority_root, norm_profile, dev_text, ino_text, json.dumps(conv_ids)),
                     ):
                         receipt = _receipt_from_row(row)
                         receipts_by_conv[receipt.conversation_id] = receipt
@@ -366,9 +404,10 @@ class SessionSeenStore:
                         if best is not None:
                             out[key] = best
                 finally:
-                    conn.execute("ROLLBACK")
+                    if conn.in_transaction:
+                        conn.rollback()
             return out
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, sqlite3.Error, ValueError, OverflowError):
             return {}
 
     def ack(
@@ -386,8 +425,10 @@ class SessionSeenStore:
         parsed = valid_watermark(watermark)
         if parsed is None:
             return False
-        if not _is_int(scope.store_dev) or not _is_int(scope.store_ino):
+        if not _is_valid_store_identity(scope.store_dev, scope.store_ino):
             return False
+        dev_text = _encode_store_id(scope.store_dev)
+        ino_text = _encode_store_id(scope.store_ino)
         profile = normalize_profile(scope.profile)
         stamp = float(time.time() if seen_at is None else seen_at)
         all_ids = sorted({
@@ -402,7 +443,6 @@ class SessionSeenStore:
             with self._lock:
                 created = not self._path.exists()
                 with closing(_connect_rw(self._path)) as conn:
-                    self._ensure_schema(conn)
                     if created:
                         try:
                             os.chmod(self._path, 0o600)
@@ -410,6 +450,7 @@ class SessionSeenStore:
                             pass
                     conn.execute("BEGIN IMMEDIATE")
                     try:
+                        self._ensure_schema(conn)
                         matched_convs = {
                             str(row[0])
                             for row in conn.execute(
@@ -417,7 +458,7 @@ class SessionSeenStore:
                                 " WHERE os_user = ? AND authority_root = ? AND profile = ?"
                                 " AND store_dev = ? AND store_ino = ?"
                                 " AND alias_id IN (SELECT value FROM json_each(?))",
-                                (scope.os_user, scope.authority_root, profile, scope.store_dev, scope.store_ino, ids_json),
+                                (scope.os_user, scope.authority_root, profile, dev_text, ino_text, ids_json),
                             )
                         }
                         matched_convs.update(
@@ -427,7 +468,7 @@ class SessionSeenStore:
                                 " WHERE os_user = ? AND authority_root = ? AND profile = ?"
                                 " AND store_dev = ? AND store_ino = ?"
                                 " AND conversation_id IN (SELECT value FROM json_each(?))",
-                                (scope.os_user, scope.authority_root, profile, scope.store_dev, scope.store_ino, ids_json),
+                                (scope.os_user, scope.authority_root, profile, dev_text, ino_text, ids_json),
                             )
                         )
                         existing_rows: list[SeenReceipt] = []
@@ -445,8 +486,8 @@ class SessionSeenStore:
                                         scope.os_user,
                                         scope.authority_root,
                                         profile,
-                                        scope.store_dev,
-                                        scope.store_ino,
+                                        dev_text,
+                                        ino_text,
                                         json.dumps(sorted(matched_convs)),
                                     ),
                                 )
@@ -468,8 +509,8 @@ class SessionSeenStore:
                                     scope.os_user,
                                     scope.authority_root,
                                     profile,
-                                    scope.store_dev,
-                                    scope.store_ino,
+                                    dev_text,
+                                    ino_text,
                                     stale_json,
                                 ),
                             )
@@ -478,7 +519,7 @@ class SessionSeenStore:
                                 " WHERE os_user = ? AND authority_root = ? AND profile = ?"
                                 " AND store_dev = ? AND store_ino = ?"
                                 " AND conversation_id IN (SELECT value FROM json_each(?))",
-                                (scope.os_user, scope.authority_root, profile, scope.store_dev, scope.store_ino, stale_json),
+                                (scope.os_user, scope.authority_root, profile, dev_text, ino_text, stale_json),
                             )
 
                         if best_existing is None or parsed.first_id > best_existing.first_id:
@@ -499,8 +540,8 @@ class SessionSeenStore:
                                     scope.os_user,
                                     scope.authority_root,
                                     profile,
-                                    scope.store_dev,
-                                    scope.store_ino,
+                                    dev_text,
+                                    ino_text,
                                     canonical_id,
                                     parsed.row_id,
                                     parsed.first_id,
@@ -521,8 +562,8 @@ class SessionSeenStore:
                                     scope.os_user,
                                     scope.authority_root,
                                     profile,
-                                    scope.store_dev,
-                                    scope.store_ino,
+                                    dev_text,
+                                    ino_text,
                                     alias_id,
                                     canonical_id,
                                 )
@@ -534,7 +575,7 @@ class SessionSeenStore:
                         if conn.in_transaction:
                             conn.rollback()
             return True
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, sqlite3.Error, ValueError, OverflowError):
             return False
 
     def submit(

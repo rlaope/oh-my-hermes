@@ -117,6 +117,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import sqlite3
 import stat
 import sys
 import time
@@ -3015,8 +3016,8 @@ class App(ModesMixin, AgentViewMixin):
         environ = dict(self.environ)
 
         def _run_ack() -> bool:
-            if requested_session_id and requested_session_id != session_id:
-                try:
+            try:
+                if requested_session_id and requested_session_id != session_id:
                     home = next((entry for name, entry in profile_sessions._homes(environ) if name == profile), None)
                     if home is None:
                         return False
@@ -3030,18 +3031,18 @@ class App(ModesMixin, AgentViewMixin):
                         if (requested_session_id not in lineage
                                 and db.execute("SELECT 1 FROM sessions WHERE id = ? LIMIT 1", (requested_session_id,)).fetchone() is not None):
                             return False
-                except OSError:
-                    return False
-            return profile_sessions.ack_rendered_rows(
-                environ,
-                profile=profile,
-                session_id=session_id,
-                row_ids=ids,
-                row_proofs=proofs,
-                require_active_home=require_active_home,
-                expected_identity=expected_identity,
-                seen_store=store,
-            )
+                return profile_sessions.ack_rendered_rows(
+                    environ,
+                    profile=profile,
+                    session_id=session_id,
+                    row_ids=ids,
+                    row_proofs=proofs,
+                    require_active_home=require_active_home,
+                    expected_identity=expected_identity,
+                    seen_store=store,
+                )
+            except (OSError, sqlite3.Error, ValueError, OverflowError):
+                return False
 
         future = store.submit(_run_ack, wake=self._wake_loop)
         if future is not None:
@@ -3056,7 +3057,7 @@ class App(ModesMixin, AgentViewMixin):
         self._pending_transcript_acks = []
         taken_ids = {id(block) for block in self.transcript.last_taken_blocks}
         painted_ids = self.transcript.painted_block_ids
-        live_ids = {id(block) for block in self.transcript.blocks[self.transcript._cursor :]}
+        live_ids = self.transcript.live_block_ids()
         grouped: dict[tuple[str, str], list[profile_sessions.RenderedRowProof]] = {}
         remaining: list[tuple[str, str, object, profile_sessions.RenderedRowProof]] = []
         for profile, session_id, block, proof in pending:

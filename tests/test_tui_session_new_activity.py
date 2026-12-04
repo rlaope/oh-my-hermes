@@ -2,12 +2,14 @@
 
 from contextlib import closing
 import hashlib
+import os
 from pathlib import Path
 import shutil
 import sqlite3
 from tempfile import TemporaryDirectory
 import threading
 import unittest
+from unittest import mock
 
 from _tui_lines import line_text
 from test_tui_modes import make_app
@@ -23,6 +25,7 @@ from omh.tui.session_seen_store import (
     seen_db_path,
 )
 from omh.tui.theme import DEFAULT_THEME
+from omh.tui.transcript import BLOCK_CAP, Transcript
 from omh.tui.width import line_width
 
 STOCK_SCHEMA_SQL = """
@@ -1248,3 +1251,229 @@ class SessionNewActivityTests(unittest.TestCase):
             )
         )
         self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s1").unseen)
+
+    def test_c1_waiting_user_block_stays_in_live_block_ids_and_eviction_clears_painted_ids(self) -> None:
+        transcript = Transcript()
+        waiting = transcript.add_user("pending prompt", waiting=True)
+        transcript.take_stable_lines(80, DEFAULT_THEME)
+        self.assertIn(id(waiting), transcript.live_block_ids())
+        self.assertNotIn(id(waiting), transcript.painted_block_ids)
+
+        transcript.stop_waiting(waiting)
+        transcript.take_stable_lines(80, DEFAULT_THEME)
+        self.assertNotIn(id(waiting), transcript.live_block_ids())
+        self.assertIn(id(waiting), transcript.painted_block_ids)
+
+        for idx in range(BLOCK_CAP + 5):
+            transcript.add_user(f"msg-{idx}")
+        transcript.take_stable_lines(80, DEFAULT_THEME)
+        self.assertEqual(len(transcript.blocks), BLOCK_CAP)
+        self.assertNotIn(id(waiting), transcript.painted_block_ids)
+
+    def test_c2_odd_home_paths_and_idle_read_creates_no_sidecars(self) -> None:
+        odd_names = ("a#b", "50%41") if os.name == "nt" else ("a#b", "a?b", "50%41")
+        with TemporaryDirectory(dir=Path.cwd(), prefix=".test-odd-home-") as temp_dir:
+            base = Path(temp_dir)
+            decoy_dir = base / "50A"
+            decoy_dir.mkdir(parents=True, exist_ok=True)
+            for name in odd_names:
+                hermes_home = base / name / ".hermes"
+                omh_home = base / name / ".omh"
+                state_db = hermes_home / "state.db"
+                with closing(create_stock_store(state_db)) as db:
+                    insert_session(db, "s1", f"Odd-{name}")
+                    insert_message(db, "s1", "assistant", "hello", msg_id=1, timestamp=101)
+                    db.commit()
+                odd_env = {
+                    "HERMES_HOME": str(hermes_home),
+                    "OMH_HOME": str(omh_home),
+                    "USER": "tester",
+                }
+                self.assertTrue(
+                    ack_rendered_rows(
+                        odd_env,
+                        profile="default",
+                        session_id="s1",
+                        row_ids=[1],
+                        row_proofs=[RenderedRowProof(row_id=1, role="assistant", text="hello")],
+                    )
+                )
+                seen_db = seen_db_path(omh_home)
+                assert seen_db is not None
+                self.assertTrue(seen_db.exists())
+                self.assertEqual(list(decoy_dir.iterdir()), [])
+                self.assertFalse((base / "a").exists())
+                for suffix in ("-wal", "-shm", "-journal"):
+                    self.assertFalse(seen_db.with_name(seen_db.name + suffix).exists())
+                    self.assertFalse(state_db.with_name(state_db.name + suffix).exists())
+
+                inv = Inventory.read(odd_env)
+                self.assertFalse(self._row_for(inv, "default", "s1").unseen)
+                for suffix in ("-wal", "-shm", "-journal"):
+                    self.assertFalse(seen_db.with_name(seen_db.name + suffix).exists())
+                    self.assertFalse(state_db.with_name(state_db.name + suffix).exists())
+
+    def test_c3_128bit_store_dev_ino_negative_dev_zero_and_oversized_watermark(self) -> None:
+        seen_db = seen_db_path(self.omh_home)
+        assert seen_db is not None
+        store = SessionSeenStore(seen_db)
+        try:
+            ino_a = (1 << 127) + 1
+            ino_b = (1 << 127) + 2
+            wm1 = SeenWatermark(row_id=1, first_id=1, message_uid="u1", display_identity=b"id1")
+            wm2 = SeenWatermark(row_id=2, first_id=2, message_uid="u2", display_identity=b"id2")
+
+            self.assertTrue(store.ack(SeenScope("tester", "/auth", "default", -1, ino_a), "s1", wm1, lineage=("alias1",)))
+            self.assertTrue(store.ack(SeenScope("tester", "/auth", "default", -1, ino_b), "s1", wm2, lineage=("alias1",)))
+            self.assertTrue(store.ack(SeenScope("tester", "/auth", "default", 1 << 63, 1 << 64), "s2", wm1))
+            self.assertTrue(store.ack(SeenScope("tester", "/auth", "default", 0, 0), "s3", wm1))
+
+            got_a = store.read_receipts_for_store("tester", "/auth", "default", -1, ino_a, {"k": ["alias1"]})
+            got_b = store.read_receipts_for_store("tester", "/auth", "default", -1, ino_b, {"k": ["alias1"]})
+            got_64 = store.read_receipts_for_store("tester", "/auth", "default", 1 << 63, 1 << 64, {"k": ["s2"]})
+            got_zero = store.read_receipts_for_store("tester", "/auth", "default", 0, 0, {"k": ["s3"]})
+
+            self.assertEqual(got_a["k"].first_id, 1)
+            self.assertEqual(got_a["k"].store_dev, -1)
+            self.assertEqual(got_a["k"].store_ino, ino_a)
+            self.assertEqual(got_b["k"].first_id, 2)
+            self.assertEqual(got_b["k"].store_ino, ino_b)
+            self.assertEqual(got_64["k"].store_dev, 1 << 63)
+            self.assertEqual(got_64["k"].store_ino, 1 << 64)
+            self.assertEqual(got_zero["k"].store_dev, 0)
+            self.assertEqual(got_zero["k"].store_ino, 0)
+
+            # Oversized row_id / first_id and negative store_ino must fail closed.
+            self.assertFalse(
+                store.ack(
+                    SeenScope("tester", "/auth", "default", 1, 2),
+                    "s4",
+                    SeenWatermark(row_id=1 << 63, first_id=1, message_uid="u4", display_identity=b"id4"),
+                )
+            )
+            self.assertFalse(
+                store.ack(
+                    SeenScope("tester", "/auth", "default", 1, 2),
+                    "s4",
+                    SeenWatermark(row_id=1, first_id=1 << 63, message_uid="u4", display_identity=b"id4"),
+                )
+            )
+            self.assertFalse(store.ack(SeenScope("tester", "/auth", "default", 1, -1), "s4", wm1))
+            self.assertEqual(store.read_receipts_for_store("tester", "/auth", "default", 1, -1, {"k": ["s4"]}), {})
+        finally:
+            store.close(wait=True)
+
+        # End-to-end Inventory.read + ack_rendered_rows with mocked 128-bit Windows lstat.
+        with closing(create_stock_store(self.default_db)) as db:
+            insert_session(db, "s-win", "Windows128")
+            insert_message(db, "s-win", "assistant", "hi", msg_id=1, timestamp=101)
+            db.commit()
+
+        real_lstat = Path.lstat
+
+        def fake_lstat(path_self: Path):
+            st = real_lstat(path_self)
+            if path_self == self.default_db:
+                return os.stat_result((
+                    st.st_mode,
+                    (1 << 127) + 1,
+                    -7,
+                    st.st_nlink,
+                    st.st_uid,
+                    st.st_gid,
+                    st.st_size,
+                    st.st_atime,
+                    st.st_mtime,
+                    st.st_ctime,
+                ))
+            return st
+
+        with mock.patch.object(Path, "lstat", fake_lstat):
+            self.assertTrue(
+                ack_rendered_rows(
+                    self.env,
+                    profile="default",
+                    session_id="s-win",
+                    row_ids=[1],
+                    row_proofs=[RenderedRowProof(row_id=1, role="assistant", text="hi")],
+                )
+            )
+            self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-win").unseen)
+
+    def test_c4_atomic_schema_rebuild_db_deletion_and_run_ack_error_isolation(self) -> None:
+        seen_db = seen_db_path(self.omh_home)
+        assert seen_db is not None
+        seen_db.parent.mkdir(parents=True, exist_ok=True)
+        wm = SeenWatermark(row_id=1, first_id=1, message_uid="u1", display_identity=b"id1")
+        ino_128 = (1 << 127) + 1
+        scope = SeenScope("tester", "/auth", "default", 1, ino_128)
+
+        # 1. Legacy INTEGER schema on both tables -> read fails closed, ack atomically rebuilds to TEXT.
+        with closing(sqlite3.connect(seen_db)) as raw:
+            raw.executescript(
+                """
+                CREATE TABLE seen_receipts (
+                    os_user TEXT NOT NULL, authority_root TEXT NOT NULL, profile TEXT NOT NULL,
+                    store_dev INTEGER NOT NULL, store_ino INTEGER NOT NULL, conversation_id TEXT NOT NULL,
+                    seen_row_id INTEGER NOT NULL, seen_first_id INTEGER NOT NULL, seen_message_uid TEXT NOT NULL,
+                    seen_display_identity BLOB NOT NULL, seen_at REAL NOT NULL,
+                    PRIMARY KEY (os_user, authority_root, profile, store_dev, store_ino, conversation_id)
+                ) WITHOUT ROWID;
+                CREATE TABLE seen_aliases (
+                    os_user TEXT NOT NULL, authority_root TEXT NOT NULL, profile TEXT NOT NULL,
+                    store_dev INTEGER NOT NULL, store_ino INTEGER NOT NULL, alias_id TEXT NOT NULL,
+                    conversation_id TEXT NOT NULL,
+                    PRIMARY KEY (os_user, authority_root, profile, store_dev, store_ino, alias_id)
+                ) WITHOUT ROWID;
+                """
+            )
+
+        store = SessionSeenStore(seen_db)
+        try:
+            self.assertEqual(store.read_receipts_for_store("tester", "/auth", "default", 1, ino_128, {"k": ["s1"]}), {})
+            self.assertTrue(store.ack(scope, "s1", wm, lineage=("a1",)))
+            self.assertEqual(store.read_receipts_for_store("tester", "/auth", "default", 1, ino_128, {"k": ["a1"]})["k"].first_id, 1)
+
+            # 2. Half-migrated DB (seen_receipts TEXT, seen_aliases INTEGER) -> read fails closed, ack rebuilds both.
+            with closing(sqlite3.connect(seen_db)) as raw:
+                raw.execute("DROP TABLE seen_aliases")
+                raw.execute(
+                    """
+                    CREATE TABLE seen_aliases (
+                        os_user TEXT NOT NULL, authority_root TEXT NOT NULL, profile TEXT NOT NULL,
+                        store_dev INTEGER NOT NULL, store_ino INTEGER NOT NULL, alias_id TEXT NOT NULL,
+                        conversation_id TEXT NOT NULL,
+                        PRIMARY KEY (os_user, authority_root, profile, store_dev, store_ino, alias_id)
+                    ) WITHOUT ROWID
+                    """
+                )
+                raw.commit()
+            self.assertEqual(store.read_receipts_for_store("tester", "/auth", "default", 1, ino_128, {"k": ["a1"]}), {})
+            self.assertTrue(store.ack(scope, "s1", wm, lineage=("a1",)))
+            with closing(sqlite3.connect(seen_db)) as raw:
+                alias_types = {r[1]: str(r[2]).upper() for r in raw.execute("PRAGMA table_info(seen_aliases)")}
+            self.assertEqual(alias_types["store_dev"], "TEXT")
+            self.assertEqual(alias_types["store_ino"], "TEXT")
+
+            # 3. Deleting tui_session_seen.db under a live store recovers cleanly on next ack.
+            seen_db.unlink()
+            self.assertTrue(store.ack(scope, "s2", wm, lineage=("a2",)))
+            self.assertEqual(store.read_receipts_for_store("tester", "/auth", "default", 1, ino_128, {"k": ["a2"]})["k"].first_id, 1)
+        finally:
+            store.close(wait=True)
+
+        # 4. sqlite3.OperationalError inside App._ack_rendered_rows._run_ack returns False, never raises.
+        app, _ = self._make_app()
+        try:
+            with mock.patch("omh.tui.profile_sessions._store", side_effect=sqlite3.OperationalError("database is locked")):
+                future = app._ack_rendered_rows(
+                    profile="default",
+                    session_id="s1",
+                    row_ids=[1],
+                    row_proofs=[RenderedRowProof(row_id=1, role="assistant", text="hi")],
+                    requested_session_id="req-other",
+                )
+                assert future is not None
+                self.assertFalse(future.result(timeout=5.0))
+        finally:
+            app.seen_store.close(wait=True)

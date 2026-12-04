@@ -337,7 +337,7 @@ class Inventory:
                     WHERE session_id = ? AND role IN ('user', 'assistant') AND content IS NOT NULL
                     ORDER BY timestamp DESC, id DESC LIMIT ?
                     """, (_TEXT_LIMIT, _TEXT_LIMIT, sid, _PAGE_LIMIT + 1)).fetchall()
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, sqlite3.Error, ValueError, OverflowError):
             return {"problem": "Local session history unavailable"}
         return {"rows": [{"role": role, "text": text, "truncated": bool(cut)}
                          for role, text, cut in reversed(rows[:_PAGE_LIMIT])], "older": len(rows) > _PAGE_LIMIT}
@@ -688,7 +688,7 @@ def ack_rendered_rows(
                         chosen = max_proved
                 if chosen is None:
                     return False
-        except (OSError, sqlite3.Error, ValueError):
+        except (OSError, sqlite3.Error, ValueError, OverflowError):
             return False
 
         return store.ack(scope, session_id, chosen, lineage=lineage)
