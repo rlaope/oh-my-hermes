@@ -688,7 +688,12 @@ PATH_MODULE_LOAD_ALLOWLIST: dict[str, str] = {
         "whose `__path__` is the bundle root; the one route passes no root at all and takes the "
         "default, `Path(__file__).resolve().parent.parent`, the installed bundle this file ships "
         "in. `delegation_drawing` then reaches `delegation_view` with a static "
-        "`from omh_desktop_bundle import delegation_view`, through that same package's `__path__`. "
+        "`from omh_desktop_bundle import delegation_view`, through that same package's `__path__`, "
+        "and `hud_payload` reaches `delegation_graph` the same way. The DAG page's two routes, "
+        "`runs_payload` and `run_payload`, reach `desktop_runs` and `runtime_paths` with a static "
+        "`from omh_desktop_bundle import desktop_runs, runtime_paths` after the same `load_reader`; "
+        "`desktop_runs` loads nothing by path, and the run `key` and `run` id a client names are "
+        "checked as single path components and kept under the dag root before any path is opened. "
         "Everything the load reaches is a sibling of this file, which `_source_modules()` "
         "already parses under `src/plugin_bundle/omh/`."
     ),
@@ -1606,6 +1611,28 @@ class NoNetworkClientInSource(unittest.TestCase):
         self.assertEqual(imports, {"http.client", "socket"})
         self.assertEqual({p for p, tree in modules.items()
                           if p != path and _imports_module_named(tree, _module_stem(path))}, {"src/tui/app.py"})
+
+    def test_desktop_dag_event_import_surface_and_owner(self) -> None:
+        """The `dag.changed` event: one in-process call into Hermes' plugin event API, owned by `omh_dag` alone.
+
+        `docs/IMPLEMENTATION-BOUNDARIES.md` (Desktop pane run events) states it. Hermes, not OMH, delivers the
+        event to the Desktop windows attached to its own process; OMH opens no connection for it.
+        """
+        modules = dict(_source_modules())
+        path = "src/plugin_bundle/omh/desktop_events.py"
+        callers = {(p, names) for p, tree in modules.items()
+                   for module, names, _lineno in _imported_modules(tree) if module == "hermes_cli.plugin_events"}
+        self.assertEqual(callers, {(path, ("broadcast_plugin_event",))})
+        # `sys` is read for `sys.modules` alone: the call is made only where Hermes' gateway server is loaded.
+        self.assertEqual({module for module, _names, _lineno in _imported_modules(modules[path])},
+                         {"__future__", "logging", "sys", "hermes_cli.plugin_events"})
+        owner = "src/plugin_bundle/omh/tools/dag_tool.py"
+        self.assertEqual({p for p, tree in modules.items()
+                          if p != path and _imports_module_named(tree, _module_stem(path))},
+                         {owner})
+        sends = [call for call in ast.walk(modules[owner]) if isinstance(call, ast.Call)
+                 and isinstance(call.func, ast.Name) and call.func.id == "send_dag_changed"]
+        self.assertEqual(len(sends), 1, "the tool sends from one place: after the call that wrote the record")
 
     def test_urllib_request_is_imported_only_for_path_parsing(self) -> None:
         for relative_path, tree in _source_modules():

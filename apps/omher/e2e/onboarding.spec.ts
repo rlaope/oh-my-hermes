@@ -1,9 +1,15 @@
-// First run (no `omher.onboarded` in localStorage, a fresh install): there is no first-run panel. The sidebar lists
-// one bot, the default profile. An empty chat shows just the chat (its timeline and composer), a chat with history
-// shows its history, and the empty Sessions section stays one New session row with its hint in the tooltip.
-import { expect, test } from "@playwright/test";
+// First run with no Hermes on this computer: the default bot's face, one greeting, two plain steps (Get ready with
+// Install; Connect an AI account, next in the chat), and Details (closed) holding the command, the full output and the
+// way to a server over SSH. A person who never used a terminal reaches the bot's chat by pressing buttons, and a
+// failed install is named in one sentence with Try again. `window.__OMHER_GATE__` stands in for the Tauri shell: it
+// reports Hermes missing and plays scripted installer runs (one plan per Install press, the last one repeats).
+import { expect, test, type Page } from "@playwright/test";
+import { mkdirSync } from "node:fs";
+import { join } from "node:path";
 
 const MOCK = Number(process.env.OMHER_MOCK_PORT || 5308);
+const SHOTS = process.env.OMHER_SHOTS || "";
+const CMD = "curl -fsSL https://raw.githubusercontent.com/rlaope/oh-my-hermes/main/install.sh | OMH_WITH_DESKTOP=0 sh -s -- omher";
 
 test.use({ storageState: { cookies: [], origins: [] }, colorScheme: "dark" });
 
@@ -24,25 +30,211 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-// chat-mode CLI sessions replaced by bot threads (2026-11-16: terminals kept)
-test.skip("first run: an empty chat shows just the chat, with no first-run panel over it", async ({ page }) => {
-  await page.addInitScript(() => localStorage.removeItem("omher.sessions.recent"));
-  await mock("mock.clearHistory", { bot: "friren" });
+type Plan = { exit: number | null; lines: string[]; holdMs?: number };
+
+const OK: Plan = { exit: 0, lines: ["OMH installer", "[hermes] Install Hermes Agent with its official installer (non-interactive)", "[ok] Hermes Agent", "[ok] done"] };
+const OFFLINE: Plan = {
+  exit: 1,
+  lines: [
+    "OMH installer",
+    "[hermes] Install Hermes Agent with its official installer (non-interactive)",
+    "curl: (6) Could not resolve host: raw.githubusercontent.com",
+    "[failed] Could not download https://hermes-agent.nousresearch.com/install.sh",
+  ],
+};
+
+/** Hermes missing until a run exits 0; each Install press plays the next plan (the last one repeats). */
+async function stub(page: Page, plans: Plan[]) {
+  await page.addInitScript(
+    ({ plans, cmd }) => {
+      const w = window as unknown as Record<string, unknown>;
+      let installed = false;
+      let n = 0;
+      const calls: string[] = [];
+      w.__installCalls = calls;
+      w.__OMHER_GATE__ = {
+        status: async () => (installed ? { state: "ready" } : { state: "failed", error: "Hermes not found: install Hermes Agent first", missing: "hermes" }),
+        retry: async () => {},
+        installCommand: async () => cmd,
+        install: async (onEvent: (e: unknown) => void) => {
+          const plan = plans[Math.min(n++, plans.length - 1)];
+          calls.push("install");
+          for (const text of plan.lines) {
+            onEvent({ kind: "line", text });
+            await new Promise((r) => setTimeout(r, 20));
+          }
+          if (plan.holdMs) await new Promise((r) => setTimeout(r, plan.holdMs));
+          onEvent({ kind: "exit", code: plan.exit });
+          if (plan.exit === 0) installed = true;
+          return plan.exit;
+        },
+      };
+    },
+    { plans, cmd: CMD },
+  );
+}
+
+/** With OMHER_SHOTS set: the screen as it is now, dark and light. */
+async function shot(page: Page, name: string) {
+  if (!SHOTS) return;
+  mkdirSync(SHOTS, { recursive: true });
+  for (const theme of ["dark", "light"] as const) {
+    await page.evaluate((th) => (document.documentElement.dataset.theme = th), theme);
+    await page.screenshot({ path: join(SHOTS, `firstrun-${name}-${theme}.png`), animations: "disabled" });
+  }
+  await page.evaluate(() => (document.documentElement.dataset.theme = "dark"));
+}
+
+test("Hermes missing: the face, the greeting and two steps, with no shell text until Details opens", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stub(page, [OK]);
   await page.goto("/");
-  // a fresh install starts with the default bot alone; its chat has history
-  await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
-  expect(await page.locator(".bot-list button.bot").count()).toBe(1);
-  await expect(page.getByTestId("timeline")).toContainText("Hi, I'm Hermes.");
-  await expect(page.getByTestId("session-none")).toHaveText("New session");
-  await expect(page.getByTestId("session-start")).toHaveAttribute("title", /^Run a coding agent in a folder, as a chat\./);
-  // another bot comes in from + in one click; its empty chat is just the chat
-  await page.getByRole("button", { name: "Add a bot" }).click();
-  await page.getByTestId("addbot-tab-here").click();
-  await page.getByTestId("addbot-friren").getByRole("button", { name: "Add" }).click();
-  await expect(page.getByTestId("bot-friren")).toHaveAttribute("aria-current", "true");
-  const pane = page.locator('[data-pane="friren"]');
-  await expect(pane.getByTestId("composer")).toBeVisible();
-  // nothing of the old panel: no cards, no buttons, no language row, no ×
-  for (const id of ["onboarding", "onb-bots", "onb-sessions", "onb-omh", "onb-lang", "onb-dismiss"]) await expect(page.getByTestId(id)).toHaveCount(0);
-  await expect(pane.locator(".onb, .onb-card")).toHaveCount(0);
+  const screen = page.getByTestId("setup-screen");
+  await expect(screen).toBeVisible();
+  await expect(page.getByTestId("setup-face")).toBeVisible();
+  await expect(page.getByTestId("setup-head")).toHaveText("Hi. Let’s get your first bot ready.");
+  await expect(page.getByTestId("setup-step-ready")).toContainText("Get ready");
+  await expect(page.getByTestId("setup-step-connect")).toContainText("Connect an AI account");
+  await expect(page.getByTestId("setup-step-connect")).toContainText("Next, in the chat.");
+  await expect(page.getByTestId("setup-install")).toBeFocused();
+  // nothing a terminal person would type is in view: no curl, no pipe, no command box, no SSH form
+  expect(await screen.innerText()).not.toMatch(/curl|\| *sh|install\.sh|ssh /i);
+  for (const id of ["setup-command", "setup-copy", "setup-log", "gate-choice-remote", "remote-host"]) await expect(page.getByTestId(id)).toHaveCount(0);
+  await expect(page.getByTestId("setup-details-toggle")).toHaveAttribute("aria-expanded", "false");
+  await shot(page, "first");
+  // Details holds the command with Copy, and the way to a server
+  await page.getByTestId("setup-details-toggle").click();
+  await expect(page.getByTestId("setup-details-toggle")).toHaveAttribute("aria-expanded", "true");
+  await expect(page.getByTestId("setup-command")).toHaveText(CMD);
+  await expect(page.getByTestId("setup-copy")).toBeVisible();
+  await expect(screen).toContainText("curl");
+  await expect(page.getByTestId("gate-choice-remote")).toHaveText("Use Hermes on a server (SSH)");
 });
+
+test("install succeeds: a thin progress line and the newest output line, then the default bot's chat", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await mock("mock.ready", { bot: "default", ok: false });
+  await stub(page, [{ ...OK, holdMs: 1200 }]);
+  await page.goto("/");
+  await page.getByTestId("setup-install").click();
+  await expect(page.getByTestId("setup-install")).toHaveText("Installing…");
+  await expect(page.getByTestId("setup-progress")).toBeVisible();
+  await expect(page.getByTestId("setup-latest")).toHaveText("[ok] done");
+  // the full output stays under Details
+  await expect(page.getByTestId("setup-log")).toHaveCount(0);
+  await shot(page, "running");
+  await expect(page.getByTestId("setup-screen")).toHaveCount(0, { timeout: 5000 });
+  await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
+  // step 2 happens here: the chat asks for an AI account
+  await expect(page.getByTestId("connect-block")).toHaveAttribute("data-bot", "default");
+});
+
+test("while installing, the step line never shows curl or a shell command before Details", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  const RAW: Plan = {
+    exit: 0,
+    holdMs: 1500,
+    lines: [
+      "OMH installer",
+      "[hermes] Install Hermes Agent with its official installer (non-interactive)",
+      "curl -fsSL https://hermes-agent.nousresearch.com/install.sh | bash",
+      "curl: (28) Operation timed out after 3000 milliseconds",
+    ],
+  };
+  await stub(page, [RAW]);
+  await page.goto("/");
+  await page.getByTestId("setup-install").click();
+  await expect(page.getByTestId("setup-install")).toHaveText("Installing…");
+  await expect(page.getByTestId("setup-latest")).toHaveText("[hermes] Install Hermes Agent with its official installer (non-interactive)");
+  expect(await page.getByTestId("setup-screen").innerText()).not.toMatch(/curl|\| *(ba)?sh|install\.sh|ssh /i);
+  await expect(page.getByTestId("setup-log")).toHaveCount(0);
+});
+
+test("install fails offline: one network sentence and Try again; the second attempt succeeds", async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await stub(page, [OFFLINE, OK]);
+  await page.goto("/");
+  await page.getByTestId("setup-install").click();
+  const failed = page.getByTestId("setup-failed");
+  await expect(failed).toHaveText("Couldn’t reach the internet. Check your connection and try again.");
+  await expect(failed).toHaveAttribute("data-kind", "network");
+  await expect(page.getByTestId("setup-head")).toHaveText("Install didn’t finish");
+  await expect(page.getByTestId("setup-install")).toHaveText("Try again");
+  await expect(page.getByTestId("setup-install")).toBeFocused();
+  // the curl line itself is not in view until Details opens
+  expect(await page.getByTestId("setup-screen").innerText()).not.toContain("curl");
+  await shot(page, "failed");
+  await page.getByTestId("setup-details-toggle").click();
+  await expect(page.getByTestId("setup-log")).toContainText("Could not resolve host");
+  await page.getByTestId("setup-install").click();
+  await expect(page.getByTestId("setup-screen")).toHaveCount(0, { timeout: 5000 });
+  await expect(page.getByTestId("bot-default")).toHaveAttribute("aria-current", "true");
+  expect(await page.evaluate(() => (window as unknown as { __installCalls: string[] }).__installCalls)).toEqual(["install", "install"]);
+});
+
+for (const [name, plan, text] of [
+  ["permission", { exit: 1, lines: ["mkdir: /usr/local/bin: Permission denied"] }, "This computer didn’t let the install write its files. Details shows where it stopped."],
+  ["interrupted", { exit: 143, lines: ["[hermes] Install Hermes Agent"] }, "The install was stopped before it finished."],
+  ["unknown", { exit: 2, lines: ["[failed] Install OMH package"] }, "Install stopped (code 2). Details shows why."],
+] as const) {
+  test(`a ${name} failure says so in one sentence`, async ({ page }) => {
+    await stub(page, [{ exit: plan.exit, lines: [...plan.lines] }]);
+    await page.goto("/");
+    await page.getByTestId("setup-install").click();
+    await expect(page.getByTestId("setup-failed")).toHaveText(text);
+    await expect(page.getByTestId("setup-failed")).toHaveAttribute("data-kind", name);
+    await expect(page.getByTestId("setup-install")).toHaveText("Try again");
+  });
+}
+
+test("Details holds the SSH choice; its form opens and the way back returns to the steps", async ({ page }) => {
+  await stub(page, [OK]);
+  await page.goto("/");
+  await page.getByTestId("setup-details-toggle").click();
+  await page.getByTestId("gate-choices").getByTestId("gate-choice-remote").click();
+  await expect(page.getByTestId("setup-head")).toHaveText("Use Hermes on a server");
+  await expect(page.getByTestId("remote-host")).toBeFocused();
+  await expect(page.getByTestId("setup-install")).toHaveCount(0);
+  await page.getByTestId("gate-choice-install").click();
+  await expect(page.getByTestId("setup-install")).toBeVisible();
+  await expect(page.getByTestId("setup-steps")).toBeVisible();
+});
+
+test("the face breathes slowly, and stands still under reduced motion", async ({ page }) => {
+  await stub(page, [{ ...OK, holdMs: 2000 }]);
+  await page.goto("/");
+  const face = page.getByTestId("setup-face");
+  expect(await face.evaluate((el) => getComputedStyle(el).animationName)).toBe("gate-breathe");
+  expect(await face.evaluate((el) => getComputedStyle(el).animationDuration)).toBe("3s");
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  expect(await face.evaluate((el) => getComputedStyle(el).animationName)).toBe("none");
+  // the running line stands still too
+  await page.getByTestId("setup-install").click();
+  await expect(page.getByTestId("setup-progress")).toBeVisible();
+  expect(await page.getByTestId("setup-progress").evaluate((el) => getComputedStyle(el, "::after").animationName)).toBe("none");
+});
+
+for (const width of [1024, 1440]) {
+  test(`at ${width}px nothing on the first screen overlaps, with Details open after a failure`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 800 });
+    await stub(page, [OFFLINE]);
+    await page.goto("/");
+    await page.getByTestId("setup-install").click();
+    await expect(page.getByTestId("setup-failed")).toBeVisible();
+    await page.getByTestId("setup-details-toggle").click();
+    await expect(page.getByTestId("setup-log")).toBeVisible();
+    const boxes = await page.evaluate(() => {
+      const ids = ["setup-face", "setup-head", "setup-step-ready", "setup-step-connect", "setup-details-toggle", "setup-command", "setup-log", "gate-choices"];
+      return ids.map((id) => {
+        const r = document.querySelector(`[data-testid="${id}"]`)!.getBoundingClientRect();
+        return { id, top: r.top, bottom: r.bottom, left: r.left, right: r.right };
+      });
+    });
+    for (const b of boxes) {
+      expect(b.left, b.id).toBeGreaterThanOrEqual(0);
+      expect(b.right, b.id).toBeLessThanOrEqual(width);
+    }
+    // stacked top to bottom, each below the one before
+    for (let i = 1; i < boxes.length; i++) expect(boxes[i].top, `${boxes[i].id} under ${boxes[i - 1].id}`).toBeGreaterThanOrEqual(boxes[i - 1].bottom - 0.5);
+  });
+}

@@ -1,6 +1,7 @@
 {
   "name": "omher",
   "private": true,
+  "license": "MIT",
   "version": "1.2.6",
   "type": "module",
   "scripts": {
@@ -9,6 +10,8 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest run",
     "e2e": "playwright test",
+    "protocol:schema": "node scripts/protocol-schema.mjs",
+    "protocol:bless": "node scripts/protocol-schema.mjs --bless",
     "tauri": "tauri"
   },
   "dependencies": {

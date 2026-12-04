@@ -24,8 +24,12 @@ export function overall(st: ComputerStatus | null): "ready" | "notReady" | "unkn
   return st.ready ? "ready" : "notReady";
 }
 
-/** A macOS grant in words: granted, missing, or not known. */
-export const grantKey = (v: boolean | null): Key => (v === true ? "cu.granted" : v === false ? "cu.notGranted" : "cu.notKnown");
+/** A macOS grant in words: granted, missing, or still being checked. The driver says `unknown` (null here) while no
+ *  CuaDriver daemon runs, rather than read the terminal's grants: that is not "Not granted", and Grant access stays
+ *  offered (driverActions). */
+export const grantKey = (v: boolean | null): Key => (v === true ? "cu.granted" : v === false ? "cu.notGranted" : "cu.checking");
+/** A grant's colour: granted ok, missing warn, not known yet muted. */
+export const grantTone = (v: boolean | null): "ok" | "warn" | "skip" => (v === true ? "ok" : v === false ? "warn" : "skip");
 
 /** A driver check's state as Hermes wrote it, in one place for its word and its colour. A state not listed keeps
  *  Hermes' own word and no colour. */

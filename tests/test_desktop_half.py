@@ -30,7 +30,7 @@ from _standalone_bundle import bundle_dir
 from omh.install.plugin_pack import install_plugin_bundle
 from omh.maintenance.doctor import DESKTOP_HALF_FILES, doctor_ok, run_doctor
 from omh.paths import resolve_paths
-from omh.plugin_bundle.omh import runtime_paths, runtime_reader, subagent_graph
+from omh.plugin_bundle.omh import delegation_graph, runtime_paths, runtime_reader, subagent_graph
 from omh.plugin_bundle.omh.dashboard import plugin_api
 from _module_patch import patch_modules
 from _delegation_graphs import nested, owner_mock, parallel
@@ -211,7 +211,7 @@ const structures = (node, out = []) => {
   if (!node || typeof node !== 'object') return out
   if (Array.isArray(node)) { node.forEach(child => structures(child, out)); return out }
   const props = node.props || {}
-  if (props.className) out.push({ className: props.className, text: text(node).join(''), state: props['data-state'], done: props['data-done'], live: props['data-live'], style: props.style, tab: props.tabIndex,
+  if (props.className) out.push({ className: props.className, text: text(node).join(''), state: props['data-state'], done: props['data-done'], live: props['data-live'], native: props['data-native'], style: props.style, tab: props.tabIndex,
     cells: (Array.isArray(props.children) ? props.children : [props.children]).filter(child => child && child.props).map(child => ({ className: child.props.className, text: text(child).join('') })) })
   return structures(props.children, out)
 }
@@ -321,6 +321,23 @@ for (const [name, scenario] of Object.entries(scenarios)) {
 const formatterCases = JSON.parse(readFileSync(formatterCasesPath, 'utf8'))
 const formatters = {}
 const local = {
+  // A model's mark as it is drawn: the element, which mark, its name for assistive tech and how many paths it has.
+  markOf: (model, provider) => {
+    const drawn = mod.ModelMark({ model, provider })
+    if (!drawn) return null
+    const paths = [].concat(drawn.props.children)
+    return { type: drawn.type, mark: drawn.props['data-mark'], label: drawn.props['aria-label'], role: drawn.props.role,
+      hidden: drawn.props['aria-hidden'], rule: drawn.props.fillRule, fill: drawn.props.fill, paths: paths.length }
+  },
+  namedMarkOf: (model, provider) => {
+    const drawn = mod.ModelMark({ model, provider, named: true })
+    return drawn ? { label: drawn.props['aria-label'], role: drawn.props.role, hidden: drawn.props['aria-hidden'] } : null
+  },
+  // A formatter called as the redesigned shell reads: the root carries that shell's mark for the length of the call.
+  underRedesign: (name, ...args) => {
+    document.documentElement = { getAttribute: key => (key === 'data-shell' ? 'portal' : null) }
+    try { return mod[name](...args) } finally { delete document.documentElement }
+  },
   // The events of one window, in order, folded into a fresh clock: which of them ended a wait, and the waits kept.
   ttftWaits: events => {
     const clock = mod.newTurnClock()
@@ -399,6 +416,7 @@ for (const dispose of disposers) dispose()
 const tableShape = table => Object.fromEntries(Object.entries(table).map(([key, value]) => [key, typeof value === 'string' ? [...value.matchAll(/\{(\w+)\}/g)].map(hit => hit[1]).sort() : typeof value]))
 const report = {
   tables: { en: tableShape(mod.EN), ko: tableShape(mod.KO), zh: tableShape(mod.ZH) },
+  englishTable: mod.EN,
   plugin: { id: plugin.id, name: plugin.name, description: plugin.description, defaultEnabled: plugin.defaultEnabled },
   contributions: contributions.map(c => ({ id: c.id, area: c.area, title: c.title, order: c.order, data: c.data })),
   renders,
@@ -443,6 +461,49 @@ for (const name of koreanScenarios) {
   report.korean[name] = { byId, tips: [...globalThis.__omh.tips] }
 }
 for (const dispose of koDisposers) dispose()
+// The same pane in the redesigned shell: a translator that merges the wording layer `register` is handed second
+// over the bundles, the way the app's plugin i18n does there (`createPluginI18n`), on an English host.
+const portalContributions = []
+const portalDisposers = []
+let registeredWith = null
+plugin.register({
+  ...ctx,
+  register: c => { portalContributions.push(c); return () => {} },
+  registerMany: cs => { cs.forEach(c => portalContributions.push(c)); return () => {} },
+  onDispose: fn => { portalDisposers.push(fn) },
+  i18n: {
+    register(bundles, wording) { this.bundles = bundles; this.wording = wording; registeredWith = wording; return () => {} },
+    t(key, vars) {
+      const layer = (this.wording && this.wording.redesign && this.wording.redesign.en) || {}
+      const value = layer[key] ?? this.bundles.en[key] ?? key
+      return typeof value === 'function' ? value(vars) : value
+    },
+    onLocaleChange: () => () => {}
+  }
+})
+report.redesign = {
+  layers: registeredWith && registeredWith.redesign ? Object.keys(registeredWith.redesign).sort() : null,
+  wording: Object.fromEntries(Object.entries(mod.REDESIGN_WORDING).map(([locale, table]) => [locale, tableShape(table)])),
+  english: mod.REDESIGN_WORDING.en,
+  renders: {}
+}
+for (const name of ['no_todo_declared', 'global_idle']) {
+  const scenario = scenarios[name]
+  globalThis.__omh.gateway = scenario.gateway
+  globalThis.__omh.busy = false
+  globalThis.__omh.stored = scenario.stored
+  globalThis.__omh.query = { data: scenario.data, error: null }
+  globalThis.__omh.usage = scenario.usage || null
+  globalThis.__omh.focused = scenario.focused || ''
+  globalThis.__omh.context = { data: scenario.breakdown, error: null }
+  globalThis.__omh.stats = { data: scenario.stats, error: null }
+  globalThis.__omh.tips = []
+  replay(scenario)
+  const byId = {}
+  for (const c of portalContributions) byId[c.id] = text(c.render())
+  report.redesign.renders[name] = byId
+}
+for (const dispose of portalDisposers) dispose()
 process.stdout.write(`${JSON.stringify(report)}\n`, () => process.exit(0))
 """
 
@@ -740,6 +801,9 @@ for _name, _data in {
     "failed_lane": {**ESTABLISHED_PAYLOAD, "delegation_graph": FAILED_GRAPH, "subagents": {"rows": [RUNNING_ROW]}},
     "failed_without_running": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"}, "delegation_graph": STUCK_AND_FAILED_GRAPH, "subagents": {"rows": []}},
     "failed_row": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"}, "subagents": {"rows": [{**RUNNING_ROW, "state": "failed"}, {**RUNNING_ROW, "task_id": "b2", "state": "blocked"}]}},
+    # A running native row Hermes has counted no token for yet, beside one it has.
+    "uncounted_row": {**ESTABLISHED_PAYLOAD, "todo": {"status": "absent"},
+                      "subagents": {"rows": [{key: value for key, value in RUNNING_ROW.items() if key != "tokens"}, {**RUNNING_ROW, "task_id": "c3"}]}},
 }.items():
     SCENARIOS[_name] = {**SCENARIOS["open_with_payload"], "data": _data}
 # The same live graph with the drawing the backend sends for it (`plugin_api.delegation_drawing`), an error
@@ -1024,6 +1088,28 @@ IMPLIED_EDGES_GRAPH = {
 
 # The TUI examples from the widget's own grammar, one call each; the report
 # carries the answers in this order.
+# omher's cases (`apps/omher/src/ui/modelIcon.test.ts`), plus a bare alias as a Maestro row carries it.
+MODEL_MARK_CASES = [
+    ("Opus 5.5", "claude-proxy", "claude"),
+    ("claude-sonnet-5-5", "", "claude"),
+    ("anthropic/claude-opus-5-5", "og", "claude"),
+    ("gpt-6.1-sol", "openai", "openai"),
+    ("x-ai/grok-4.7", "openrouter", "grok"),
+    ("z-ai/glm-5.3-ultrafast", "og", "zhipu"),
+    ("deepseek/deepseek-v4.1-flash-ultrafast", "og", "deepseek"),
+    ("moonshotai/kimi-k3-ultrafast", "og", "kimi"),
+    ("gemini-3-pro", "", "gemini"),
+    ("qwen3-coder", "", "qwen"),
+    ("llama-4-maverick", "ollama", "meta"),
+    ("mistral-large", "", "mistral"),
+    ("opus", "", "claude"),
+    ("some-local-model", "ollama", "ollama"),
+    ("mystery-7b", "openrouter OpenRouter", "openrouter"),
+    ("mystery-7b", "og", ""),
+    ("mock-model", "", ""),
+    ("", "", ""),
+]
+
 FORMATTER_CASES = {
     "pollInterval": [[True], [False]],
     "hudPath": [[None, ""], ["s 1"], [None, None], ["s", "r 1"], ["s", "", "1,4"]],
@@ -1063,7 +1149,22 @@ FORMATTER_CASES = {
     "elidedEdges": [[ELIDED_DAG_GRAPH]],
     "outsideLanes": [[OUTSIDE_DAG_GRAPH]],
     "sharedOpenKeys": [["s1", "1,2"]],
-    "dagViewOptions": [[None], [{"fold": "closed", "figures": False, "implied": True}], [{"fold": "sideways", "compact": "yes"}]],
+    "dagViewOptions": [[None], [{"fold": "closed", "figures": False, "implied": True}], [{"fold": "sideways", "compact": "yes"}],
+                       [None, True], [{"figures": True, "stats": True, "compact": False}, True]],
+    "sectionOrder": [[False], [True]],
+    "modelMarkId": [[model, provider] for model, provider, _mark in MODEL_MARK_CASES],
+    "markOf": [["claude-sonnet-5-5", ""], ["gpt-6.1-sol", ""], ["mock-model", ""], ["", ""]],
+    "namedMarkOf": [["anthropic/claude-haiku-5-5", ""]],
+    "underRedesign": [["redesignedShell"], ["subagentSummary", {"active": True, "subagents": {"rows": [RUNNING_ROW, {**RUNNING_ROW, "task_id": "other"}], "hidden_rows": 0}}],
+                      ["delegationView", {"delegation_graph": SETTLED_GRAPH}]],
+    "redesignedShell": [[]],
+    "subagentSummary": [[{"active": True, "subagents": {"rows": [RUNNING_ROW, {**RUNNING_ROW, "task_id": "other"}], "hidden_rows": 0}}]],
+    "dagViewStore": [[False], [True]],
+    "runChipLabel": [[{"title": "CSV export", "word": "running", "counts": {"done": 2, "total": 8, "failed": 2}}],
+                     [{"title": "Billing", "word": "running", "counts": {"done": 1, "total": 4, "failed": 0}}]],
+    "startsOpen": [["usage", False], ["usage", True], ["dag", True], ["plan", True]],
+    "joinParts": [[["a", "", "b"], False], [["a", "", "b"], True], [[], True]],
+    "runChipParts": [[{"done": 2, "total": 8, "failed": 2}], [{"done": 1, "total": 4, "failed": 0}]],
     "dagModel": [
         [DAG_GRAPH],
         [FANOUT_GRAPH],
@@ -1082,6 +1183,9 @@ FORMATTER_CASES = {
     ],
     "t": [["dgLayerFold", {"layer": 1, "count": 1}], ["dgLayerFold", {"layer": 1, "count": 2}], ["stateIdle", {}, "ko"]],
     "foldLabels": [[[{"state": "done"}] * 4, {"start": 3, "earlier": 3, "later": 1}]],
+    "verdictReasons": [[["verify_failed:contract", "criteria_unmet:docs", "verify_failed"], "verify_failed"],
+                       [["verify_failed:contract"], "unverified"], [["verify_failed:contract"]], [None, "verify_failed"],
+                       [["verification_misses:batch,index,profile", "criteria_unobserved:c1"], "unverified"]],
     "agentTally": [[{**SCENARIOS["graph_and_other"]["data"], "subagents": {"rows": [RUNNING_ROW], "hidden_rows": 1, "hidden_in_graph": 9}}]],
     "tokenCountText": [[77000], [184800], [999950], [999], [0], [-1]],
     "latencyText": [[None], [0], [12], [999], [1000], [1130], [2500], [-5]],
@@ -1587,6 +1691,108 @@ class DesktopPluginFileTests(unittest.TestCase):
         self.assertEqual(struck, [".omh-pane-item[data-state=done] .omh-pane-item-label"])
 
 
+    def _rules(self) -> list[tuple[str, str]]:
+        start = self.source.index("export const PANE_CSS = `")
+        css = self.source[start : self.source.index("`", start + len("export const PANE_CSS = `"))]
+        css = re.sub(r"/\*.*?\*/", "", css, flags=re.S).replace("\\n", "\n")
+        return [(selector.strip(), body) for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css)]
+
+    def test_the_redesigned_shell_s_roles_are_read_only_under_that_shell_s_gate(self) -> None:
+        # Hermes Desktop's redesign defines `--portal-*` under `:root[data-shell='portal']` alone; a classic window
+        # has none of them, so a rule that read one there would lose its colour. Every use sits behind the gate.
+        gate = ":root[data-shell='portal']"
+        gated = [(selector, body) for selector, body in self._rules() if selector.startswith(gate)]
+        self.assertTrue(gated)
+        for selector, body in self._rules():
+            if "--portal-" in body:
+                with self.subTest(selector=selector):
+                    self.assertTrue(selector.startswith(gate), selector)
+        for selector, _body in gated:
+            with self.subTest(selector=selector):
+                # the gate reaches only the plugin's own classes, never the app's
+                self.assertTrue(re.search(r"\.omh-(pane|bar|agent)", selector), selector)
+                # Mutation: write a gated rule as `gate .a,.a[x]{...}`: the member after the comma has no gate, so
+                # it restyles the classic shell with roles that shell does not define.
+                for member in self._members(selector):
+                    self.assertTrue(member.startswith(gate), f"ungated member {member!r} of {selector!r}")
+
+    @staticmethod
+    def _members(selector: str) -> list[str]:
+        """A selector list's members: split at the commas outside any parentheses."""
+        members, depth, start = [], 0, 0
+        for at, char in enumerate(selector):
+            depth += (char == "(") - (char == ")")
+            if char == "," and depth == 0:
+                members.append(selector[start:at].strip())
+                start = at + 1
+        return [*members, selector[start:].strip()]
+
+    def test_a_selector_list_is_split_at_its_top_level_commas_only(self) -> None:
+        self.assertEqual(self._members("g :is(.a,.b) .c,.d[x=y]"), ["g :is(.a,.b) .c", ".d[x=y]"])
+
+    def test_in_the_redesigned_shell_the_pane_takes_that_shell_s_fonts_edges_and_radii(self) -> None:
+        gate = ":root[data-shell='portal']"
+        rules = dict(self._rules())
+        roles = rules[f"{gate} :is(.omh-pane,.omh-bar,.omh-pane-tip)"]
+        for declaration in (
+            "--omh-edge:var(--portal-stroke-hairline)",
+            "--omh-mono:var(--portal-font-mono)",
+            "--omh-r-pill:var(--portal-radius-chip)",
+            "--omh-r-card:var(--portal-radius-card)",
+            "--omh-row-hover:var(--portal-surface-row-hover)",
+        ):
+            with self.subTest(declaration=declaration):
+                self.assertIn(declaration, roles)
+        self.assertEqual(rules[f"{gate} .omh-pane"], "font-family:var(--portal-font-body)")
+        # A running node keeps a plain edge there: the redesign animates no border.
+        ring = f"{gate} :is(.omh-pane-dv-card[data-state=running],.omh-pane-dv-card[data-state=dispatched])::before"
+        self.assertEqual(rules[ring], "content:none")
+        # The classic look keeps its own values for the same roles, so nothing moves in that shell.
+        classic = rules[".omh-pane,.omh-bar,.omh-pane-tip"]
+        for declaration in ("--omh-r-pill:999px", "--omh-r-card:8px", "--omh-mono:'JetBrains Mono',"):
+            with self.subTest(declaration=declaration):
+                self.assertIn(declaration, classic)
+
+    def test_a_gated_rule_does_not_fill_a_node_card_at_rest(self) -> None:
+        # A gated rule outranks every base rule, the card's own `:hover` included: a resting fill set under the gate
+        # took the hover feedback off every DAG node in the redesigned shell (review of the portal look). The shell's
+        # bridge already hands the base rule its card surface through `--ui-bg-card`.
+        for selector, body in self._rules():
+            if not selector.startswith(":root[data-shell='portal']") or ".omh-pane-dv-card" not in selector:
+                continue
+            if ":hover" in selector:
+                continue
+            self.assertNotRegex(body, r"(?:^|;)background(?:-color)?:", selector)
+
+    def test_no_radius_of_a_box_is_a_literal(self) -> None:
+        # A corner the pane wrote as a bare length is a role (pill, card, row, control, node), so each shell rounds
+        # it its own way. Bars, swatches and marks under 4px stay literal: they are drawing, not boxes. A corner
+        # that reads a host token with a fallback (the segmented control, the pick menu and its options, the node
+        # detail) and the tooltip bubble are not covered here: the redesigned shell overrides each by selector.
+        for selector, body in self._rules():
+            for radius in re.findall(r"border-radius:([^;}]+)", body):
+                if radius.endswith("px") and float(radius[:-2]) >= 4 and "tip" not in selector:
+                    self.fail(f"{selector}: border-radius:{radius}")
+
+    def test_a_pane_under_300px_lays_its_rows_out_for_that_width(self) -> None:
+        # The redesigned shell's side panel is 282px, narrower than the 320px the pane asks for. Measured there: a
+        # model name was cut to one letter beside the scope switch, the stats table's model column to "c…", the
+        # split's labels mid-word, and the graph stacked in one column. The pane is its own container, so the rule
+        # follows the pane's width in either shell.
+        self.assertIn("container-type:inline-size", self.source)
+        css = self.source[self.source.index("@container (max-width:300px){") :]
+        narrow = css[: css.index("}}") + 1]
+        for rule in (
+            ".omh-pane-section{flex-wrap:wrap}",
+            ".omh-pane-dv-mrow .omh-pane-dv-cell:first-child{grid-column:1/-1}",
+            ".omh-pane-tok-split{grid-template-columns:minmax(0,1fr) auto}",
+            ".omh-pane-dv-card{min-width:100px}",
+        ):
+            self.assertIn(rule, narrow)
+        # Nothing shell-specific in it: a classic pane dragged that narrow gets the same layout.
+        self.assertNotIn("--portal-", narrow)
+
+
 # Every pane draws these five sections, in this order, whatever the payload says (owner, 2026-11-10).
 SECTION_LABELS = ("USAGE", "CATCHES", "PLAN", "DAG", "AGENTS")
 KOREAN_SECTION_LABELS = ("사용량", "잡아낸 실수", "계획", "DAG", "에이전트")
@@ -1692,7 +1898,7 @@ class DesktopPluginNodeTests(unittest.TestCase):
             report["contributions"],
             [
                 {"id": "status", "area": "statusBar.right", "order": 130},
-                {"id": "hud", "area": "panes", "title": "omh", "data": {"placement": "right", "width": "320px"}},
+                {"id": "hud", "area": "panes", "title": "OMH", "data": {"placement": "right", "width": "320px"}},
             ],
         )
 
@@ -1728,9 +1934,12 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(sections["DAG"], ["No DAG in this session", "A delegated workflow draws its graph here."])
         self.assertEqual(sections["AGENTS"], [
             "2 subagents · ● 1", "2",
-            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "4m 2s",
+            "⠋", "Implement the parser at …/utils/duration.py", "a1b2c3d4", "inherit(claude-opus-5:high)", "12.3k tok",
             "✓", "Write tests for parse_duration", "e5f6a7b8", "category:architect(claude-fable-5-1:xhigh)", "2h 01m",
         ])
+        # A running subagent is in the host's composer with its own ticking clock, so its row here says its tokens
+        # there; a finished one, gone from the host's list, keeps its time. The header's clock is the turn's.
+        self.assertNotIn("4m 2s", sections["AGENTS"])
         # Structured blocks replace the legacy lines; the row now carries the short id itself
         # (glyph, title, id, route, state, time), so the ids are no longer hidden.
         for line in ESTABLISHED_PAYLOAD["display"]["widget_lines"] + ESTABLISHED_PAYLOAD["display"]["todo_lines"]:
@@ -1916,6 +2125,48 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertTrue(any("oh-my-hermes" in tip and "2.0.5" in tip for tip in self._tip_texts(renders["no_todo_declared"])))
         self.assertNotIn("v2.0.5", renders["no_todo_declared"]["byId"]["hud"])
         self.assertEqual(self._drive()["formatters"]["scopeLabel"], ["this session", "all sessions"])
+
+    def test_the_redesigned_shell_says_chat_where_the_classic_one_says_session(self) -> None:
+        # Hermes Desktop's redesign words Sessions as Chats; the plugin hands the host a layer of only the strings
+        # whose words differ, and the host merges it in that shell (classic reads the tables verbatim, above).
+        redesign = self._drive()["redesign"]
+        self.assertEqual(redesign["layers"], ["en", "zh"])
+        for name, scope in (("no_todo_declared", "this chat"), ("global_idle", "all chats")):
+            with self.subTest(name=name):
+                self.assertEqual(redesign["renders"][name]["hud"][:3], ["OMH", "idle", scope])
+        self.assertTrue(redesign["english"])
+        for key, text in redesign["english"].items():
+            with self.subTest(key=key):
+                self.assertNotIn("session", text.lower())
+
+    def test_every_chinese_string_that_names_a_session_is_reworded(self) -> None:
+        # The Chinese table says 会话 where the redesigned app says 对话. One string was left behind in the first
+        # layer (review of the portal look): the layer covers each of them, and holds none itself.
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        start = source.index("export const REDESIGN_WORDING = {")
+        layer = source[start : source.index("\n}\n", start)]
+        chinese = layer[layer.index("  zh: {") :]
+        self.assertNotIn("会话", chinese)
+        named = re.findall(r"^  (\w+): \"[^\"\n]*会话[^\"\n]*\",?$", source, flags=re.M)
+        self.assertGreaterEqual(len(named), 8)
+        for key in named:
+            with self.subTest(key=key):
+                self.assertRegex(chinese, rf"\n    {key}: ")
+
+    def test_a_reworded_string_keeps_its_key_and_its_placeholders(self) -> None:
+        # A layer key no table has would never be read, and one that drops a placeholder would print a brace.
+        report = self._drive()
+        english = report["tables"]["en"]
+        for locale, table in report["redesign"]["wording"].items():
+            self.assertIn(locale, report["tables"])
+            for key, shape in table.items():
+                with self.subTest(locale=locale, key=key):
+                    self.assertEqual(shape, english[key])
+        # every English string that names a session is reworded: the layer cannot fall behind the table. The layer
+        # also holds that shell's section names (sentence case, as its own pages write theirs).
+        named = {key for key, text in self._drive()["englishTable"].items() if isinstance(text, str) and "session" in text.lower()}
+        own = {"sectionUsage", "sectionCatches", "sectionPlan", "sectionAgents", "planNoteWaiting", "pgSummary"}
+        self.assertEqual(set(report["redesign"]["english"]), named | own)
 
     def test_real_reader_payload_keeps_historical_runs_idle_but_fresh_runs_active(self) -> None:
         renders = self._drive()["renders"]
@@ -2110,6 +2361,29 @@ class DesktopPluginNodeTests(unittest.TestCase):
         rules = [rule for rule in css.split("}") if "gradient" in rule]
         self.assertTrue(rules)
         self.assertTrue(all(".omh-pane-dv-card" in rule or ".omh-pane-dv-tl-" in rule for rule in rules), rules)
+
+    def test_a_native_subagent_s_route_wraps_and_a_dispatched_route_s_does_not(self) -> None:
+        # The route is what the host does not show for its own subagents, and at the side panel's width it was the
+        # part cut ("category:unspecified-high(claude-sonn…"). Rows OMH dispatched keep their one fixed line.
+        report = self._drive()
+        rows = [node for node in report["renders"]["open_with_payload"]["structure"] if node["className"] == "omh-agent"]
+        self.assertEqual([row.get("native") for row in rows], ["true", "true"])
+        routes = [node for node in report["renders"]["maestro_and_board"]["structure"] if node["className"] == "omh-agent"]
+        self.assertTrue(routes)
+        self.assertTrue(all(row.get("native") is None for row in routes), routes)
+        # A dispatched route that runs keeps its clock: nothing in the app ticks one for it.
+        figures = [node["cells"][2]["text"] for node in report["renders"]["maestro_and_board"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertTrue(figures)
+        self.assertTrue(all(re.fullmatch(r"(?:\d+h )?(?:\d+m )?\d+[sm]", figure) for figure in figures), figures)
+        # A running native row with no token count yet has no figure to trade its clock for, and keeps it; a
+        # failed or blocked one is not in the composer's live list, and keeps its time too.
+        uncounted = [node["cells"][2]["text"] for node in report["renders"]["uncounted_row"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertEqual(uncounted, ["4m 2s", "12.3k tok"])
+        settled = [node["cells"][2]["text"] for node in report["renders"]["failed_row"]["structure"] if node["className"] == "omh-agent-sub"]
+        self.assertEqual(settled, ["4m 2s", "4m 2s"])
+        css = report["style"]["css"]
+        self.assertIn(".omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}", css)
+        self.assertIn(".omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}", css)
 
     def test_route_and_state_are_separate_fixed_grid_cells(self) -> None:
         report = self._drive()
@@ -2429,8 +2703,136 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(middle, ["d:r:a>layer:1", "d:r:b>layer:1", "layer:1>d:r:chk"])
         self.assertEqual(none, ["d:r:a>d:r:sum", "d:r:b>d:r:sum", "d:r:sum>d:r:chk"])
 
+    def test_the_redesigned_shell_s_pane_leads_with_the_run_and_ends_with_the_cost(self) -> None:
+        """Mutation: keep the TUI's order in the redesigned shell: usage is the first screen and the graph the third."""
+        formatters = self._drive()["formatters"]
+        classic, redesigned = formatters["sectionOrder"]
+        self.assertEqual(classic, ["usage", "catches", "plan", "dag", "agents"])
+        self.assertEqual(redesigned, ["dag", "agents", "plan", "catches", "usage"])
+        self.assertEqual(sorted(classic), sorted(redesigned), "the same five sections either way")
+        # usage alone starts folded there, and only until the person opens it
+        self.assertEqual(formatters["startsOpen"], [True, False, True, True])
+        # under node there is no document, so the module reads the classic shell
+        self.assertIn("root.getAttribute('data-shell') === 'portal'", PLUGIN_JS.read_text(encoding="utf-8"))
+
+    def test_the_shell_is_read_off_the_root_and_changes_the_words_of_a_line(self) -> None:
+        """Mutation: read the shell once at import, or keep the glyph tally there: the redesigned pane says `● 1`."""
+        formatters = self._drive()["formatters"]
+        shell, subagents, view = formatters["underRedesign"]
+        self.assertTrue(shell)
+        self.assertEqual(formatters["redesignedShell"], [False], "no root mark, no redesigned shell")
+        classic = formatters["subagentSummary"][0]
+        self.assertIn(" · ", classic)
+        self.assertIn("●", classic)
+        self.assertNotIn("·", subagents)
+        self.assertNotIn("●", subagents)
+        self.assertIn(", 2 running", subagents)
+        # the run's line: its name, a colon, the counts in words; the classic line keeps the TUI's marks
+        plain = formatters["delegationView"][2]["summary"]
+        self.assertNotEqual(view["summary"], plain)
+        self.assertNotIn("·", view["summary"])
+        self.assertTrue(view["summary"].startswith(plain.split(" · ")[0]))
+
+    def test_each_shell_keeps_its_own_view_choices(self) -> None:
+        """Mutation: one store for both: a switch flipped in one shell writes that shell's defaults for the rest, and
+        the other shell reads them as chosen."""
+        self.assertEqual(self._drive()["formatters"]["dagViewStore"], ["omh-pane-dag-view", "omh-pane-dag-view-portal"])
+
+    def test_the_chip_s_name_says_the_failed_count_in_words(self) -> None:
+        failed, clean = self._drive()["formatters"]["runChipLabel"]
+        self.assertEqual(failed, "DAG CSV export · running: open in the DAG page, 2 failed, 2/8")
+        self.assertEqual(clean, "DAG Billing · running: open in the DAG page, 1/4")
+
+    def test_a_model_gets_the_mark_of_the_company_behind_it(self) -> None:
+        """Mutation: match the provider before the model: a Claude model served through OpenRouter shows the
+        router's mark. Or draw a dot for an unknown model: every unknown row gains a mark that says nothing."""
+        got = self._drive()["formatters"]["modelMarkId"]
+        for (model, provider, want), mark in zip(MODEL_MARK_CASES, got, strict=True):
+            with self.subTest(model=model, provider=provider):
+                self.assertEqual(mark, want)
+        claude, routed, unknown, empty = self._drive()["formatters"]["markOf"]
+        self.assertEqual((claude["type"], claude["mark"], claude["fill"]), ("svg", "claude", "currentColor"))
+        # beside a full model name the mark is not read aloud; it is named where the name is cut to its last part
+        self.assertEqual((claude["hidden"], claude.get("role"), claude.get("label")), ("true", None, None))
+        self.assertEqual(self._drive()["formatters"]["namedMarkOf"], [{"label": "Claude", "role": "img"}])
+        # each mark keeps the fill rule its source names
+        self.assertEqual((claude["rule"], routed["mark"], routed["rule"]), ("nonzero", "openai", "evenodd"))
+        self.assertEqual((unknown, empty), (None, None))
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        # Mutation: fall back to the route's text: an assignee named after one company gets its mark whatever it runs.
+        self.assertIn("jsx(ModelMark, { model: row.model }, 'mark')", source)
+        self.assertNotIn("|| route.text }", source)
+        self.assertIn(".omh-pane-dv-card[data-marked=true] .omh-pane-dv-title{padding-right:16px}", source)
+
+    def test_the_marks_are_omher_s_paths_whole_and_carry_no_colour_of_their_own(self) -> None:
+        """Mutation: retype or trim a path: the mark is a shape nobody knows. Both tables come from the same Lobe
+        Icons files, and this holds the plugin's copy to omher's, path by path."""
+        omher = (Path(__file__).resolve().parents[1] / "apps" / "omher" / "src" / "ui" / "modelMarks.ts").read_text(encoding="utf-8")
+        entries = re.findall(r'^  "([a-z0-9-]+)": \{\n    "title": "([^"]+)",\n    "viewBox": "0 0 24 24",\n    "body": "(.*)"\n  \}',
+                             omher, flags=re.M)
+        self.assertEqual(len(entries), 12)
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        table = source[source.index("export const MODEL_MARKS = {"):source.index("const MODEL_MARK_RULES")]
+        for name, title, body in entries:
+            with self.subTest(mark=name):
+                paths = re.findall(r'<path[^>]*\sd=\\"([^"\\]+)\\"', body)
+                self.assertTrue(paths)
+                rules = set(re.findall(r'fill-rule=\\"(\w+)\\"', body))
+                self.assertLessEqual(len(rules), 1, "one fill rule a mark")
+                block = re.search(rf"^  {name}: \{{ title: '{re.escape(title)}', (?:rule: '(\w+)', )?d: \[\n(.*?)\n  \] \}}", table,
+                                  flags=re.M | re.S)
+                self.assertIsNotNone(block, name)
+                self.assertEqual(re.findall(r"^    '([^']+)',?$", block.group(2), flags=re.M), paths)
+                self.assertEqual({block.group(1)} - {None}, rules, "the source's fill rule, or none where it names none")
+        # Mutation: add a mark omher does not have: nothing above compares its paths. The two tables name the same marks.
+        self.assertEqual(re.findall(r"^  ([a-z0-9]+): \{ title: ", table, flags=re.M), [name for name, _title, _body in entries])
+        self.assertNotRegex(table, r"#[0-9a-fA-F]{3,8}\b|gradient|fill")
+        # every mark a rule can name is in the table
+        rules = source[source.index("const MODEL_MARK_RULES"):source.index("export function modelMarkId")]
+        self.assertLessEqual(set(re.findall(r", '([a-z]+)'\]", rules)), {name for name, _title, _body in entries})
+        self.assertIn(".omh-pane-mark{display:inline-block;flex:none;width:12px;height:12px;", source)
+
+    def test_a_line_s_parts_are_joined_by_a_comma_in_the_redesigned_shell(self) -> None:
+        dotted, comma, empty = self._drive()["formatters"]["joinParts"]
+        self.assertEqual((dotted, comma, empty), ("a · b", "a, b", ""))
+
+    def test_a_chat_row_s_chip_leads_with_what_failed(self) -> None:
+        """Mutation: draw done/total alone: a chat with two failed nodes reads like one that is on its way."""
+        failed, clean = self._drive()["formatters"]["runChipParts"]
+        self.assertEqual(failed, [{"failed": True, "text": "▲2"}, {"failed": False, "text": "2/8"}])
+        self.assertEqual(clean, [{"failed": False, "text": "1/4"}])
+        css = PLUGIN_JS.read_text(encoding="utf-8")
+        self.assertIn(".omh-bar-run-bad{margin-right:5px;color:var(--omh-bad)}", css)
+
+    def test_the_redesigned_shell_draws_no_pill_tile_or_tracked_label_in_the_pane(self) -> None:
+        """Mutation: bring back a fill, the emoji tile or the tracked caps: the pane reads as a dashboard pasted into
+        the app. Each rule is under the redesigned shell's gate, so the classic shell keeps the TUI's look."""
+        css = PLUGIN_JS.read_text(encoding="utf-8")
+        gate = ":root[data-shell='portal'] "
+        for rule in (
+            ".omh-pane-brand{display:none}",
+            ".omh-pane-catch-icon{display:none}",
+            ".omh-pane-notice{padding:0;border-radius:0;background:none}",
+            ".omh-agent .omh-agent-key{display:none}",
+            ".omh-pane-dv-card .omh-pane-dv-stack{display:none}",
+            ".omh-pane-dv-fact-l{font-size:11.5px;text-transform:none;letter-spacing:0;color:var(--portal-text-tertiary)}",
+            ":is(.omh-pane,.omh-bar,.omh-pane-tip) .omh-pane-mono{font-family:inherit;font-variant-numeric:tabular-nums}",
+        ):
+            with self.subTest(rule=rule):
+                self.assertIn(gate + rule, css)
+        quiet = [line for line in css.splitlines() if line.startswith(gate)]
+        self.assertFalse([line for line in quiet if "text-transform:uppercase" in line or "letter-spacing:." in line])
+        # done, waiting and parked are shades of ink there: no green and no yellow
+        variables = next(line for line in quiet if "--omh-run:" in line)
+        self.assertIn("--omh-ok:var(--portal-text-tertiary);--omh-warn:var(--portal-text-secondary);", variables)
+
     def test_the_dag_view_options_default_and_survive_a_bad_store(self) -> None:
-        defaults, chosen, bad = self._drive()["formatters"]["dagViewOptions"]
+        defaults, chosen, bad, quiet, quiet_chosen = self._drive()["formatters"]["dagViewOptions"]
+        # Mutation: start the figures and stats on in the redesigned shell: the pane opens on tokens and cost twice,
+        # above the graph, for someone who came to see what failed.
+        self.assertEqual(quiet, {"fold": "auto", "figures": False, "stats": False, "implied": False, "compact": True})
+        self.assertEqual(quiet_chosen, {"fold": "auto", "figures": True, "stats": True, "implied": False, "compact": False},
+                         "what the person turned on in the View menu is kept")
         self.assertEqual(defaults, {"fold": "auto", "figures": True, "stats": True, "implied": False, "compact": False})
         self.assertEqual(chosen, {"fold": "closed", "figures": False, "stats": True, "implied": True, "compact": False})
         self.assertEqual(bad, defaults, "an unknown mode or a stray value reads as the default")
@@ -2775,6 +3177,874 @@ class DesktopPluginNodeTests(unittest.TestCase):
         self.assertEqual(report["renders"]["open_with_payload"]["refetchInterval"], 5000)
         self.assertEqual(report["englishFallback"], "2 running")
         self.assertEqual(report["formatters"]["t"][2], "유휴")
+
+
+# What the newer hosts' SDK adds over `SDK_SHIM`: the routes and sidebar nav areas, the session row areas, and the two
+# host calls the page uses. The page harness builds its hosts from these, so a host that lacks one is a shim without it.
+PAGE_SDK_AREAS = r"""
+export const ROUTES_AREA = 'routes'
+export const SIDEBAR_NAV_AREA = 'sidebar.nav'
+"""
+PAGE_SDK_ROWS = r"""
+export const SESSION_ROW_AREAS = { leading: 'sessionRow.leading', trailing: 'sessionRow.trailing' }
+"""
+PAGE_SDK_NAVIGATE = r"""
+host.navigate = path => { globalThis.__omh.navigated.push(path) }
+host.openSession = id => {
+  globalThis.__omh.sessions.push(id)
+  return globalThis.__omh.refuseOpen ? Promise.reject(new Error('Session open was superseded')) : Promise.resolve()
+}
+"""
+# The host's shared query client, the door a plugin tells "these reads are stale" through from outside a component.
+PAGE_SDK_CLIENT = r"""
+export const queryClient = { invalidateQueries: filter => { globalThis.__omh.invalidated.push(filter.queryKey); (globalThis.__omh.refetched ||= []).push(filter.refetchType) } }
+"""
+PAGE_HOSTS = {
+    "full": PAGE_SDK_AREAS + PAGE_SDK_ROWS + PAGE_SDK_NAVIGATE + PAGE_SDK_CLIENT,
+    "no_rows": PAGE_SDK_AREAS + PAGE_SDK_NAVIGATE,
+    "no_navigate": PAGE_SDK_AREAS + PAGE_SDK_ROWS,
+}
+
+# Drives the DAG page, the chat rows' chip and the pane's link the way `HARNESS` drives the pane: each host's plugin
+# copy registered against a recording context, the page rendered under each state of the runs feed and of the run
+# query, the node detail under each picked node, and the feed's one poll with the timers recorded.
+PAGE_HARNESS = r"""
+import { readFileSync } from 'node:fs'
+import { pathToFileURL } from 'node:url'
+const [casesPath, ...pluginPaths] = process.argv.slice(2)
+const cases = JSON.parse(readFileSync(casesPath, 'utf8'))
+globalThis.__omh = {
+  gateway: 'open', stored: null, model: '', usage: null, focused: '', breakdown: undefined, requests: [],
+  query: { data: undefined, error: null }, lastQuery: null, context: { data: undefined, error: null }, contextQuery: null,
+  stats: { data: undefined, error: null }, statsQuery: null,
+  revealed: [], notified: [], tips: [], dots: [], badges: [], navigated: [], sessions: []
+}
+const windowListeners = []
+globalThis.document = {
+  visibilityState: 'visible',
+  head: { append: () => {} },
+  getElementById: () => null,
+  createElement: tag => ({ tagName: tag.toUpperCase(), id: '', textContent: '', remove() {} }),
+  addEventListener: (type, fn) => { windowListeners.push([type, fn]) },
+  removeEventListener: (type, fn) => {
+    const at = windowListeners.findIndex(entry => entry[0] === type && entry[1] === fn)
+    if (at !== -1) windowListeners.splice(at, 1)
+  }
+}
+const text = node =>
+  node === null || node === undefined || node === false
+    ? []
+    : Array.isArray(node)
+      ? node.flatMap(text)
+      : typeof node === 'string'
+        ? [node]
+        : typeof node === 'object'
+          ? text(node.props && node.props.children)
+          : [String(node)]
+const walk = (node, out = []) => {
+  if (!node || typeof node !== 'object') return out
+  if (Array.isArray(node)) { node.forEach(child => walk(child, out)); return out }
+  out.push(node)
+  return walk(node.props && node.props.children, out)
+}
+const classed = (tree, name) => walk(tree).filter(node => node.props && typeof node.props.className === 'string' && node.props.className.split(' ').includes(name))
+const said = (tree, name) => classed(tree, name).map(node => text(node).join(' '))
+const flush = () => new Promise(resolve => setImmediate(resolve))
+
+// The list's last cell counts from now: the clock stands still at the moment the cases name.
+Date.now = () => cases.now * 1000
+
+const hosts = {}
+for (const pluginPath of pluginPaths) {
+  const name = pluginPath.replace(/^.*plugin-/, '').replace(/\.mjs$/, '')
+  const mod = await import(pathToFileURL(pluginPath).href)
+  const contributions = []
+  const disposers = []
+  const restCalls = []
+  const external = []
+  const answers = { runs: cases.runs }
+  const events = []
+  mod.default.register({
+    source: 'plugin:omh',
+    rest: path => { restCalls.push(path); return Promise.resolve(path === '/runs' ? answers.runs : {}) },
+    register: c => { contributions.push(c); return () => {} },
+    registerMany: cs => { cs.forEach(c => contributions.push(c)); return () => {} },
+    onDispose: fn => { disposers.push(fn) },
+    onEvent: (type, fn) => { events.push([type, fn]); return () => {} },
+    socket: () => () => {},
+    os: { openExternal: url => { external.push(url); return Promise.resolve(true) } }
+  })
+  hosts[name] = { mod, contributions, disposers, restCalls, external, answers, events }
+}
+const byId = (host, id) => host.contributions.find(c => c.id === id)
+const report = {
+  hosts: Object.fromEntries(Object.entries(hosts).map(([name, host]) => [name, host.contributions.map(c => ({
+    id: c.id, area: c.area, render: typeof c.render,
+    data: c.data ? Object.fromEntries(Object.entries(c.data).map(([key, value]) => [key, typeof value === 'function' ? 'function' : value])) : undefined
+  }))]))
+}
+
+const { mod, restCalls, external, answers } = hosts.full
+const page = byId(hosts.full, 'dag')
+const row = byId(hosts.full, 'dag-row')
+const pane = byId(hosts.full, 'hud')
+
+// The list's order, and which run each kind of ask lands on.
+const model = mod.runsModel(cases.runs)
+const named = entry => (entry ? entry.run : null)
+report.model = {
+  live: model.live.map(named),
+  earlier: model.earlier.map(named),
+  truncated: model.truncated,
+  picks: Object.fromEntries(Object.entries(cases.picks).map(([name, want]) => [name, named(mod.pickedRun(model, want))])),
+  none: mod.pickedRun(mod.runsModel({ runs: [] }), {}),
+  busy: [mod.runsBusy(cases.runs), mod.runsBusy(cases.quietRuns), mod.runsBusy(null)],
+  when: cases.when.map(([raw, now]) => mod.runWhen(mod.runEntry(raw), now))
+}
+report.nodeView = mod.RUN_NODE_VIEW
+report.links = cases.links.map(value => mod.safeLink(value))
+report.handoffText = mod.handoffText(cases.handoffRaw)
+report.runPath = mod.runPath(cases.pick.key, cases.pick.run)
+
+// The list column under each state of the feed.
+const listOf = () => {
+  const tree = page.render()
+  return {
+    lines: said(tree, 'omh-pane-page-line'),
+    empty: said(tree, 'omh-pane-empty'),
+    captions: said(tree, 'omh-pane-page-cap'),
+    rows: classed(tree, 'omh-pane-page-run').map(node => ({ run: node.props['data-run'], current: node.props['aria-current'] === 'true', text: text(node) })),
+    sub: said(tree, 'omh-pane-page-sub'),
+    title: said(tree, 'omh-pane-page-title'),
+    root: tree.props.className,
+    query: globalThis.__omh.lastQuery ? { enabled: globalThis.__omh.lastQuery.enabled, queryKey: globalThis.__omh.lastQuery.queryKey } : null
+  }
+}
+report.list = {}
+globalThis.__omh.stored = cases.focused
+report.list.pending = listOf()
+globalThis.__omh.gateway = 'closed'
+report.list.gatewayClosed = listOf()
+globalThis.__omh.gateway = 'open'
+mod.noteRuns(null, new Error('fetch failed'))
+report.list.transportFailure = listOf()
+mod.noteRuns({ error: 'RuntimeError: store gone', schema_version: 'omh_desktop_runs/v1' }, null)
+report.list.backendError = listOf()
+mod.noteRuns({ runs: [], truncated: false, schema_version: 'omh_desktop_runs/v1' }, null)
+report.list.empty = listOf()
+mod.noteRuns(cases.runs, null)
+report.list.listed = listOf()
+// A read that fails after one that answered keeps the list and says so.
+mod.noteRuns(null, new Error('socket hang up'))
+report.list.staleNotice = listOf().lines
+mod.noteRuns(cases.runs, null)
+
+// The picked run and each node's detail.
+const mainOf = async () => {
+  restCalls.length = 0
+  globalThis.__omh.lastQuery = null
+  const tree = page.render()
+  const query = globalThis.__omh.lastQuery
+  await query.queryFn()
+  const sentinel = { previous: true }
+  return {
+    tree,
+    report: {
+      name: said(tree, 'omh-pane-page-name'),
+      state: said(tree, 'omh-pane-page-state'),
+      meta: classed(tree, 'omh-pane-page-meta').flatMap(node => text(node)),
+      goal: said(tree, 'omh-pane-page-goal'),
+      verdict: classed(tree, 'omh-pane-page-verdict').flatMap(node => text(node)),
+      criteria: classed(tree, 'omh-pane-page-crit').map(node => text(node)),
+      cards: classed(tree, 'omh-pane-dv-card').map(node => ({ lane: node.props['data-lane'], state: node.props['data-state'], picked: node.props['aria-pressed'] === true, text: text(node) })),
+      work: classed(tree, 'omh-pane-page-work').map(node => node.props['data-node']),
+      notes: said(tree, 'omh-pane-page-note'),
+      lines: said(tree, 'omh-pane-page-line'),
+      empty: said(tree, 'omh-pane-empty'),
+      paneDetail: classed(tree, 'omh-pane-dv-detail').length,
+      runHead: classed(tree, 'omh-pane-dv-runhead').length,
+      stats: classed(tree, 'omh-pane-dv-stats').length,
+      foldBar: classed(tree, 'omh-pane-dv-modes').length,
+      current: classed(tree, 'omh-pane-page-run').filter(node => node.props['aria-current'] === 'true').map(node => node.props['data-run']),
+      query: {
+        queryKey: query.queryKey,
+        refetchInterval: query.refetchInterval,
+        enabled: query.enabled,
+        restCalls: [...restCalls],
+        keepsSameRun: query.placeholderData(sentinel, { queryKey: query.queryKey }) === sentinel,
+        dropsOtherRun: query.placeholderData(sentinel, { queryKey: [...query.queryKey.slice(0, 3), 'another'] }) === undefined
+      }
+    }
+  }
+}
+const nodeOf = tree => {
+  const seat = classed(tree, 'omh-pane-page-node')[0]
+  if (!seat) return null
+  return {
+    id: seat.props['data-node'],
+    badge: said(seat, 'omh-pane-dv-badge'),
+    name: said(seat, 'omh-pane-dv-name'),
+    facts: classed(seat, 'omh-pane-dv-fact').map(node => text(node)),
+    captions: classed(seat, 'omh-pane-page-cap').map(node => text(node)),
+    attempts: classed(seat, 'omh-pane-page-att').map(node => text(node)),
+    handoff: classed(seat, 'omh-pane-page-handoff').map(node => ({ type: node.type, text: text(node).join('') })),
+    notes: said(seat, 'omh-pane-page-note'),
+    links: classed(seat, 'omh-pane-page-link').map(node => ({ type: node.type, text: text(node).join(''), press: typeof node.props.onClick })),
+    actions: said(seat, 'omh-pane-page-act')
+  }
+}
+const press = node => node.props.onClick({ stopPropagation() { globalThis.__omh.stopped = (globalThis.__omh.stopped || 0) + 1 }, preventDefault() {} })
+
+report.main = {}
+report.nodes = {}
+globalThis.__omh.query = { data: undefined, error: null }
+mod.setPagePick({})
+report.main.pending = (await mainOf()).report
+globalThis.__omh.query = { data: undefined, error: new Error('fetch failed') }
+report.main.transportFailure = (await mainOf()).report
+globalThis.__omh.query = { data: { error: 'unknown run', schema_version: 'omh_desktop_run/v1' }, error: null }
+report.main.backendError = (await mainOf()).report
+globalThis.__omh.query = { data: cases.detail, error: null, dataUpdatedAt: 1000 }
+report.main.noNode = (await mainOf()).report
+for (const id of cases.nodeIds) {
+  mod.setPagePick({ ...cases.pick, node: id })
+  const drawn = await mainOf()
+  report.nodes[id] = nodeOf(drawn.tree)
+  if (id === cases.linkNode) {
+    report.main.withNode = drawn.report
+    external.length = 0
+    classed(drawn.tree, 'omh-pane-page-link').filter(node => typeof node.props.onClick === 'function').forEach(press)
+    report.opened = [...external]
+    globalThis.__omh.sessions = []
+    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    await flush()
+    report.childOpened = { sessions: [...globalThis.__omh.sessions], notified: [...globalThis.__omh.notified] }
+    // An open the host refuses is said, not dropped.
+    globalThis.__omh.refuseOpen = true
+    classed(drawn.tree, 'omh-pane-page-act').forEach(press)
+    await flush()
+    globalThis.__omh.refuseOpen = false
+    report.childRefused = [...globalThis.__omh.notified]
+    // Pressing the open card again closes the detail.
+    press(classed(drawn.tree, 'omh-pane-dv-card').find(node => node.props['data-lane'] === id))
+    report.afterClose = nodeOf((await mainOf()).tree)
+    // Esc with the focus inside the sheet closes it too; another key does not.
+    mod.setPagePick({ ...cases.pick, node: id })
+    const key = async name => {
+      classed((await mainOf()).tree, 'omh-pane-page-node')[0].props.onKeyDown({ key: name, stopPropagation() {} })
+      return nodeOf((await mainOf()).tree)
+    }
+    report.afterEnter = !!(await key('Enter'))
+    report.afterEscape = await key('Escape')
+  }
+}
+// A picked run that is not moving is read at the floor.
+mod.setPagePick(cases.settledPick)
+report.main.settled = (await mainOf()).report.query
+// A row pressed in the list picks its run.
+press(classed(page.render(), 'omh-pane-page-run').find(node => node.props['data-run'] === cases.pick.run))
+report.main.afterRowPress = (await mainOf()).report.current
+
+// The chat rows' chip.
+const chipOf = sessionId => {
+  const tree = row.data.render({ sessionId })
+  const chips = classed(tree, 'omh-bar-run')
+  return chips.length ? { text: text(tree), className: chips[0].props.className, type: chips[0].type, role: chips[0].props.role, tab: chips[0].props.tabIndex } : tree
+}
+report.chips = Object.fromEntries(Object.entries(cases.chipSessions).map(([name, sessionId]) => [name, chipOf(sessionId)]))
+mod.setPagePick({})
+globalThis.__omh.navigated = []
+globalThis.__omh.stopped = 0
+press(classed(row.data.render({ sessionId: cases.chipSessions.paused }), 'omh-bar-run')[0])
+report.chipPress = { navigated: [...globalThis.__omh.navigated], stopped: globalThis.__omh.stopped, current: (await mainOf()).report.current }
+mod.noteRuns({ error: 'RuntimeError: store gone' }, null)
+report.chipOnError = chipOf(cases.chipSessions.running)
+mod.noteRuns(cases.runs, null)
+
+// The pane's link to the page, and the same pane on a host that cannot navigate.
+const linkOf = host => {
+  globalThis.__omh.query = { data: cases.pane, error: null }
+  return classed(byId(host, 'hud').render(), 'omh-pane-dag-open')
+}
+globalThis.__omh.stored = cases.chipSessions.paused
+mod.setPagePick({})
+globalThis.__omh.navigated = []
+const link = linkOf(hosts.full)
+report.paneLink = { count: link.length, label: link.map(node => node.props['aria-label']), text: link.map(node => text(node).join('')) }
+press(link[0])
+globalThis.__omh.query = { data: undefined, error: null }
+report.paneLink.navigated = [...globalThis.__omh.navigated]
+report.paneLink.current = (await mainOf()).report.current
+report.paneLinkWithoutNavigate = linkOf(hosts.no_navigate).length
+
+// The feed's one poll: the timers are recorded, never run.
+const timers = []
+const cleared = []
+const realSetTimeout = globalThis.setTimeout
+const realClearTimeout = globalThis.clearTimeout
+globalThis.setTimeout = (fn, ms) => { timers.push({ fn, ms }); return timers.length }
+globalThis.clearTimeout = id => { cleared.push(id) }
+const heard = [0, 0, 0]
+const poll = {}
+restCalls.length = 0
+document.visibilityState = 'hidden'
+const leaves = heard.map((count, at) => mod.subscribeRuns(() => { heard[at] += 1 }))
+await flush()
+poll.hidden = { reads: [...restCalls], timers: timers.length, listening: windowListeners.map(entry => entry[0]) }
+document.visibilityState = 'visible'
+windowListeners.forEach(entry => entry[1]())
+await flush()
+poll.shown = { reads: [...restCalls], timers: timers.map(timer => timer.ms), heard: [...heard] }
+// A reader that joins between two reads starts none of its own.
+leaves.push(mod.subscribeRuns(() => {}))
+await flush()
+poll.joined = { reads: restCalls.length, timers: timers.length }
+answers.runs = cases.quietRuns
+timers[timers.length - 1].fn()
+await flush()
+poll.nextTick = { reads: [...restCalls], timers: timers.map(timer => timer.ms), heard: [...heard] }
+document.visibilityState = 'hidden'
+windowListeners.forEach(entry => entry[1]())
+poll.hiddenAgain = { cleared: cleared.length, timers: timers.length }
+globalThis.__omh.gateway = 'closed'
+document.visibilityState = 'visible'
+windowListeners.forEach(entry => entry[1]())
+await flush()
+poll.gatewayClosed = { reads: restCalls.length, timers: timers.map(timer => timer.ms) }
+globalThis.__omh.gateway = 'open'
+leaves.forEach(leave => leave())
+poll.left = { listening: windowListeners.length }
+
+// The push: `omh_dag`'s event, as the host hands it to the listener the plugin registered.
+const push = {}
+const dagEvents = host => host.events.filter(entry => entry[0] === 'plugin.omh.dag.changed')
+const fire = host => dagEvents(host).forEach(entry => entry[1]({ type: entry[0], session_id: '', payload: { session_key: 'k', run: 'feat', session_id: 's' } }))
+push.listeners = Object.fromEntries(Object.entries(hosts).map(([name, host]) => [name, dagEvents(host).length]))
+push.name = mod.DAG_CHANGED_EVENT
+push.before = [mod.pagePollInterval(true), mod.pagePollInterval(false)]
+restCalls.length = 0
+timers.length = 0
+cleared.length = 0
+globalThis.__omh.invalidated = []
+globalThis.__omh.refetched = []
+answers.runs = cases.runs
+// Nobody reads the list: the host's queries are told, and the feed reads nothing.
+fire(hosts.full)
+await flush()
+push.noReader = { reads: [...restCalls], invalidated: [...globalThis.__omh.invalidated], timers: timers.length, refetch: [...globalThis.__omh.refetched] }
+push.after = [mod.pagePollInterval(true), mod.pagePollInterval(false)]
+// A reader waiting on its timer: the timer is dropped and the list is read now.
+const leavePush = mod.subscribeRuns(() => {})
+await flush()
+push.waiting = { reads: restCalls.length, timers: timers.map(timer => timer.ms) }
+fire(hosts.full)
+// the read is asked for on the next microtask, not at the tick
+await Promise.resolve()
+push.fired = { reads: restCalls.length, cleared: cleared.length }
+// A second event while that read is out: one more read follows it, then the timer.
+fire(hosts.full)
+await Promise.resolve()
+push.inFlight = restCalls.length
+await flush()
+push.settled = { reads: restCalls.length, timers: timers.map(timer => timer.ms), cleared: cleared.length }
+// A hidden window reads nothing for an event; it reads when it is shown again.
+document.visibilityState = 'hidden'
+windowListeners.forEach(entry => entry[1]())
+globalThis.__omh.refetched = []
+fire(hosts.full)
+await flush()
+push.hidden = restCalls.length
+push.hiddenRefetch = [...globalThis.__omh.refetched]
+document.visibilityState = 'visible'
+leavePush()
+// A host whose SDK has no shared client: the event is taken without one.
+globalThis.__omh.invalidated = []
+try { fire(hosts.no_navigate); push.withoutClient = { invalidated: globalThis.__omh.invalidated.length, after: hosts.no_navigate.mod.pagePollInterval(true) } }
+catch (error) { push.withoutClient = String(error) }
+report.push = push
+globalThis.setTimeout = realSetTimeout
+globalThis.clearTimeout = realClearTimeout
+report.poll = poll
+
+for (const host of Object.values(hosts)) for (const dispose of host.disposers) dispose()
+// Disposed: the feed and the pick are gone with the registration.
+report.afterDispose = said(page.render(), 'omh-pane-page-line')
+process.stdout.write(`${JSON.stringify(report)}\n`, () => process.exit(0))
+"""
+
+PAGE_KEY_A = "chat-a-0123456789abcdef"
+PAGE_KEY_B = "chat-b-fedcba9876543210"
+PAGE_KEY_C = "chat-c-00112233445566ff"
+PAGE_SESSION_A = "20261201_090000_aaaa1111"
+PAGE_SESSION_B = "20261202_100000_bbbb2222"
+PAGE_SESSION_C = "20261203_110000_cccc3333"
+
+
+def _page_run(key: str, run: str, state: str, session: str, *, done: int = 0, total: int = 2, **extra: object) -> dict:
+    """One `/runs` entry in `desktop_runs._summary`'s shape."""
+    live = state in ("running", "paused", "needs_repair")
+    return {
+        "key": key,
+        "run": run,
+        "title": f"Run {run}",
+        "goal": "",
+        "state": state,
+        "counts": {"total": total, "done": done, "running": 0, "out": 0, "failed": 0, "parked": 0, "waiting": total - done},
+        "started": 1_000.0,
+        "updated": 2_000.0,
+        "ended": None if live or state == "unavailable" else 2_000.0,
+        "session": session,
+        **extra,
+    }
+
+
+# Newest change first, as the backend sends them: an earlier run leads, so the page's own order is what is tested.
+PAGE_RUNS = {
+    "schema_version": "omh_desktop_runs/v1",
+    "truncated": True,
+    "runs": [
+        _page_run(PAGE_KEY_A, "old-done", "done", PAGE_SESSION_A, done=2, verdict="verified"),
+        _page_run(
+            PAGE_KEY_B, "feat", "running", PAGE_SESSION_B, done=1, total=4, goal="Ship the feature",
+            counts={"total": 4, "done": 1, "running": 0, "out": 0, "failed": 0, "parked": 1, "waiting": 2},
+        ),
+        _page_run(PAGE_KEY_A, "paused-one", "paused", PAGE_SESSION_A),
+        _page_run(PAGE_KEY_C, "stopped-one", "stopped", PAGE_SESSION_C),
+        _page_run(PAGE_KEY_B, "gone", "unavailable", PAGE_SESSION_B),
+    ],
+}
+PAGE_QUIET_RUNS = {
+    "schema_version": "omh_desktop_runs/v1",
+    "truncated": False,
+    "runs": [run for run in PAGE_RUNS["runs"] if run["state"] != "running"],
+}
+_NO_HANDOFF = {"text": "", "truncated": False, "present": False}
+
+
+def _page_node(node: str, state: str, **fields: object) -> dict:
+    """One `/run` node in `desktop_runs._node`'s shape."""
+    return {
+        "id": node, "label": node, "deps": [], "layer": 0, "state": state, "role": "build", "origin": "define", "category": "",
+        "model": None, "provider": None, "child_session": None, "attempts": [], "handoff": _NO_HANDOFF, "links": [],
+        **fields,
+    }
+
+
+# The mixed run of tests/test_desktop_runs_api.py (`RunDetailTests._mixed_run`), with a judged criterion, a node an
+# older repair group left behind, and three addresses no page may open beside the two it may.
+PAGE_DETAIL = {
+    "schema_version": "omh_desktop_run/v1",
+    "run": {
+        **PAGE_RUNS["runs"][1],
+        "criteria": [
+            {"id": "api", "text": "The export API returns CSV", "verdict": "met"},
+            {"id": "docs", "text": "The docs name it", "verdict": "unmet"},
+            {"id": "perf", "text": "It answers in a second"},
+        ],
+        "verdict": "unverified",
+        "verdict_reasons": ["criteria_unmet:docs", "verification_open:v"],
+    },
+    "nodes": [
+        _page_node(
+            "a", "parked",
+            attempts=[
+                {"n": 1, "state": "parked", "started": 1_000.0, "ended": 1_000.0, "summary": "",
+                 "parked": {"handle": "ci:run-1", "wake_at": 1_010.0, "wake_asked": 1_060.0}},
+                {"n": 2, "state": "parked", "started": 1_010.0, "ended": 1_010.0, "summary": "",
+                 "parked": {"handle": "ci:run-2", "wake_at": 4_600.0, "wake_asked": None}},
+            ],
+            handoff={"text": "partial report", "truncated": True, "present": True},
+            parked={"handle": "ci:run-2", "wake_at": 4_600.0, "wake_asked": None, "parks_left": 1},
+        ),
+        _page_node(
+            "c", "accepted", label="Write C", category="quick", model="openai/gpt-x", provider="openrouter",
+            child_session="20261202_100500_child001", route="quick", route_why="head",
+            attempts=[{"n": 1, "state": "accepted", "started": 1_000.0, "ended": 1_500.0,
+                       "summary": "opened https://github.com/acme/app/pull/42"}],
+            handoff={"text": "Done.\n  the PR and docs\n", "truncated": False, "present": True},
+            links=[
+                {"url": "https://github.com/acme/app/pull/42", "kind": "pull_request"},
+                {"url": "https://gitlab.com/group/sub/app/-/merge_requests/7", "kind": "merge_request"},
+                {"url": "http://github.com/acme/app/pull/43", "kind": "pull_request"},
+                {"url": "javascript:alert(1)//github.com/acme/app/pull/44", "kind": "pull_request"},
+                {"url": "https://github.com@evil.example/acme/app/pull/45", "kind": "pull_request"},
+            ],
+        ),
+        _page_node("b", "waiting", deps=["a"], layer=1),
+        _page_node("v", "waiting", deps=["b", "c"], layer=2, role="verify"),
+        _page_node("old", "superseded", deps=["c"], layer=1, origin="repair:c"),
+    ],
+}
+PAGE_CASES = {
+    "runs": PAGE_RUNS,
+    "quietRuns": PAGE_QUIET_RUNS,
+    "detail": PAGE_DETAIL,
+    "focused": PAGE_SESSION_B,
+    # ten minutes after the earlier runs ended, twenty-six after the live ones started
+    "now": 2_600.0,
+    "pick": {"key": PAGE_KEY_B, "run": "feat"},
+    "settledPick": {"key": PAGE_KEY_A, "run": "old-done"},
+    "nodeIds": ["c", "a", "b"],
+    "linkNode": "c",
+    "picks": {
+        "default": {},
+        "by_key": {"key": PAGE_KEY_C, "run": "stopped-one"},
+        "by_session_and_run": {"session": PAGE_SESSION_A, "run": "old-done"},
+        "by_session": {"session": PAGE_SESSION_A},
+        "unlisted": {"key": PAGE_KEY_C, "run": "nope"},
+    },
+    "when": [
+        [PAGE_RUNS["runs"][1], 1_000.0 + 12 * 60 + 5],
+        [PAGE_RUNS["runs"][0], 2_000.0 + 3 * 3600],
+        [{**PAGE_RUNS["runs"][4], "updated": 2_000.0}, 2_000.0 + 2 * 86400],
+    ],
+    "links": [
+        "https://github.com/acme/app/pull/42",
+        "http://github.com/acme/app/pull/43",
+        "javascript:alert(1)",
+        "https://user:secret@github.com/acme/app/pull/46",
+        "file:///etc/passwd",
+        "not a url",
+        None,
+    ],
+    "handoffRaw": "line one\r\n\x1b[31mred\x1b[0m \u202eevil\x07\ttab\u2066!",
+    "chipSessions": {"running": PAGE_SESSION_B, "paused": PAGE_SESSION_A, "stopped": PAGE_SESSION_C, "unknown": "20261204_120000_dddd4444", "none": ""},
+    "pane": ESTABLISHED_PAYLOAD,
+}
+
+
+@unittest.skipUnless(NODE, "node is not installed; the page harness needs it")
+class DesktopDagPageNodeTests(unittest.TestCase):
+    """The DAG page, the chat rows' chip and the pane's link, driven under node against hosts whose SDK has the
+    newer areas, all of them or some."""
+
+    _report: dict | None = None
+
+    @classmethod
+    def _drive(cls) -> dict:
+        if cls._report is not None:
+            return cls._report
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "react.mjs").write_text(REACT_SHIM, encoding="utf-8")
+            (root / "jsx-runtime.mjs").write_text(JSX_SHIM, encoding="utf-8")
+            plugins = []
+            for name, additions in PAGE_HOSTS.items():
+                (root / f"sdk-{name}.mjs").write_text(SDK_SHIM + additions, encoding="utf-8")
+                shim_urls = {
+                    "@hermes/plugin-sdk": (root / f"sdk-{name}.mjs").as_uri(),
+                    "react": (root / "react.mjs").as_uri(),
+                    "react/jsx-runtime": (root / "jsx-runtime.mjs").as_uri(),
+                }
+                plugin = root / f"plugin-{name}.mjs"
+                plugin.write_text(_rewrite_specifiers(PLUGIN_JS.read_text(encoding="utf-8"), shim_urls), encoding="utf-8")
+                plugins.append(str(plugin))
+            harness = root / "page-harness.mjs"
+            harness.write_text(PAGE_HARNESS, encoding="utf-8")
+            cases = root / "cases.json"
+            cases.write_text(json.dumps(PAGE_CASES), encoding="utf-8")
+            completed = subprocess.run(
+                [NODE, str(harness), str(cases), *plugins],
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                timeout=120,
+                cwd=str(root),
+                # the times a row and an attempt show are the local wall clock's
+                env={**os.environ, "TZ": "UTC"},
+            )
+        if completed.returncode != 0:
+            raise AssertionError(completed.stderr)
+        cls._report = json.loads(completed.stdout.strip().splitlines()[-1])
+        return cls._report
+
+    def test_the_page_its_rail_entry_and_the_chip_register_only_where_the_sdk_has_their_areas(self) -> None:
+        """Mutation: register the page unconditionally: `area: undefined` reaches a host that has no routes area.
+        The host with none of the areas is `DesktopPluginNodeTests`' own, which still gets the pane and the item."""
+        hosts = self._drive()["hosts"]
+        base = [("status", "statusBar.right"), ("hud", "panes")]
+        page = [("dag", "routes"), ("dag-nav", "sidebar.nav")]
+        self.assertEqual([(c["id"], c["area"]) for c in hosts["full"]], base + page + [("dag-row", "sessionRow.trailing")])
+        self.assertEqual([(c["id"], c["area"]) for c in hosts["no_rows"]], base + page)
+        # The chip opens the page, so a host that cannot navigate gets the page and its rail entry, and no chip.
+        self.assertEqual([(c["id"], c["area"]) for c in hosts["no_navigate"]], base + page)
+        by_id = {c["id"]: c for c in hosts["full"]}
+        self.assertEqual((by_id["dag"]["data"], by_id["dag"]["render"]), ({"path": "/omh-dag"}, "function"))
+        self.assertEqual(by_id["dag-nav"]["data"], {"path": "/omh-dag", "label": "DAG", "codicon": "git-merge"})
+        self.assertEqual(by_id["dag-row"]["data"], {"render": "function"})
+
+    def test_the_run_list_puts_live_runs_first_and_keeps_the_backend_s_order_within_each(self) -> None:
+        """Mutation: list the runs as sent: a finished run that changed last leads, above the one still running."""
+        model = self._drive()["model"]
+        self.assertEqual(model["live"], ["feat", "paused-one"])
+        self.assertEqual(model["earlier"], ["old-done", "stopped-one", "gone"], "a run whose ledger was pruned is not live")
+        self.assertTrue(model["truncated"])
+        listed = self._drive()["list"]["listed"]
+        self.assertEqual([row["run"] for row in listed["rows"]], ["feat", "paused-one", "old-done", "stopped-one", "gone"])
+        self.assertEqual(listed["captions"], ["Live 2", "Earlier 3"])
+        self.assertEqual(listed["sub"], ["2 live · 5 listed"])
+        self.assertEqual((listed["title"], listed["root"]), (["DAG"], "omh-pane omh-pane-page"))
+        # glyph, title, done/total, which chat, the state where the glyph does not say it, when
+        self.assertEqual(listed["rows"][0]["text"], ["●", "Run feat", "1/4", "this session", "26m"])
+        self.assertEqual(listed["rows"][1]["text"], ["○", "Run paused-one", "0/2", "session aaaa1111", "paused", "26m"])
+        self.assertEqual(listed["rows"][2]["text"], ["✓", "Run old-done", "2/2", "session aaaa1111", "10m ago"])
+        self.assertEqual(listed["rows"][3]["text"], ["▲", "Run stopped-one", "0/2", "session cccc3333", "stopped", "10m ago"])
+        # with nothing asked for, the first live run is the one shown
+        self.assertEqual([row["run"] for row in listed["rows"] if row["current"]], ["feat"])
+        self.assertEqual(model["when"], ["12m", "3h ago", "2d ago"])
+
+    def test_an_ask_lands_on_its_run_and_an_unlisted_one_on_the_first(self) -> None:
+        picks = self._drive()["model"]["picks"]
+        self.assertEqual(
+            picks,
+            {"default": "feat", "by_key": "stopped-one", "by_session_and_run": "old-done", "by_session": "paused-one",
+             "unlisted": "feat"},
+        )
+        self.assertIsNone(self._drive()["model"]["none"])
+
+    def test_the_list_says_one_plain_line_where_it_has_nothing_to_list(self) -> None:
+        """Mutation: draw the rows from a failed read, or nothing at all: the page reads as an empty store."""
+        states = self._drive()["list"]
+        self.assertEqual(states["pending"]["lines"], ["reading…"])
+        self.assertEqual(states["gatewayClosed"]["lines"], ["gateway closed"])
+        unavailable = "Not available: the OMH backend did not answer"
+        self.assertEqual(states["transportFailure"]["lines"], [unavailable, "OMH backend: fetch failed"])
+        self.assertEqual(states["backendError"]["lines"], [unavailable, "OMH backend: RuntimeError: store gone"])
+        self.assertEqual(states["empty"]["empty"], ["No DAG runs yet A dag-ulw run started in any session is listed here."])
+        for name in ("pending", "gatewayClosed", "transportFailure", "backendError", "empty"):
+            with self.subTest(name=name):
+                self.assertEqual((states[name]["rows"], states[name]["sub"]), ([], []))
+                # with no run to show, no run is asked for
+                self.assertFalse(states[name]["query"]["enabled"])
+        self.assertEqual(states["listed"]["lines"], ["The list is cut at its limit: older runs are not shown."])
+        self.assertEqual(states["staleNotice"], ["The list is cut at its limit: older runs are not shown.", "OMH backend: socket hang up"])
+
+    def test_the_picked_run_is_read_from_its_own_route_and_polled_as_the_pane_polls(self) -> None:
+        main = self._drive()["main"]
+        query = main["noNode"]["query"]
+        self.assertEqual(query["queryKey"], ["omh", "run", PAGE_KEY_B, "feat"])
+        self.assertEqual(query["restCalls"], [f"/run?key={PAGE_KEY_B}&run=feat"])
+        self.assertEqual(self._drive()["runPath"], f"/run?key={PAGE_KEY_B}&run=feat")
+        self.assertTrue(query["enabled"])
+        self.assertEqual(query["refetchInterval"], 2000, "a running run is read at the busy interval")
+        self.assertEqual(main["settled"]["refetchInterval"], 5000)
+        self.assertEqual(main["settled"]["queryKey"], ["omh", "run", PAGE_KEY_A, "old-done"])
+        self.assertTrue(query["keepsSameRun"])
+        self.assertTrue(query["dropsOtherRun"], "another run's answer is never shown under this one")
+        self.assertEqual(main["afterRowPress"], ["feat"])
+
+    def test_the_picked_run_shows_its_head_verdict_and_criteria_and_the_pane_s_own_graph(self) -> None:
+        """Mutation: draw a second graph for the page: the cards, layers and fold modes drift from the pane's."""
+        main = self._drive()["main"]["noNode"]
+        self.assertEqual((main["name"], main["state"], main["goal"]), (["Run feat"], ["● running"], ["Ship the feature"]))
+        self.assertEqual(main["meta"][:4], ["done 1/4", "1 parked", "2 waiting", "this session"])
+        self.assertEqual(main["meta"][4:], ["Started 1/1 00:16:40"])
+        self.assertEqual(main["verdict"], ["Verdict", "unverified", "criteria unmet: docs", "verification open: v"])
+        self.assertEqual(
+            main["criteria"],
+            [["✓", "api", "The export API returns CSV", "met"], ["✕", "docs", "The docs name it", "unmet"],
+             ["○", "perf", "It answers in a second", "not judged"]],
+        )
+        # The pane's cards, by the backend's states as `_DAG_VIEW` reads them; the superseded node is not one.
+        self.assertEqual([(card["lane"], card["state"]) for card in main["cards"]],
+                         [("a", "waiting"), ("c", "done"), ("b", "waiting"), ("v", "waiting")])
+        self.assertEqual(main["cards"][2]["text"], ["b", "○ Waits on 1 lane"])
+        self.assertEqual(main["foldBar"], 1, "the fold modes are the pane's")
+        # `/run` carries no usage, and the page has its own head and detail: the view draws none of its own.
+        self.assertEqual((main["runHead"], main["stats"], main["paneDetail"]), (0, 0, 0))
+        self.assertEqual(main["work"], ["false"])
+        self.assertEqual(main["notes"], ["1 superseded node not drawn", "Pick a node to read its attempts, handoff and links."])
+
+    def test_a_reason_does_not_repeat_the_verdict_s_own_word(self) -> None:
+        # Beside "verify failed", the reason read "verify failed: contract" (seen in the app); it says "contract".
+        # A reason of another kind keeps its head, and a bare repeat of the verdict says nothing.
+        reasons = DesktopPluginNodeTests._drive()["formatters"]["verdictReasons"]
+        self.assertEqual(reasons[0], ["contract", "criteria unmet: docs"])
+        self.assertEqual(reasons[1], ["verify failed: contract"])
+        self.assertEqual(reasons[2], ["verify failed: contract"])
+        self.assertEqual(reasons[3], [])
+        # the backend joins the ids with a bare comma ("batch,index,profile", seen in the app)
+        self.assertEqual(reasons[4], ["verification misses: batch, index, profile", "criteria unobserved: c1"])
+
+    def test_a_picked_node_s_detail_stays_in_view_and_the_pane_s_controls_keep_their_words(self) -> None:
+        # Seen in the app at the redesigned shell's page width: the detail opened under a graph taller than the
+        # window, so a click on a node showed nothing; and the page link squeezed the pane's View menu to "Vie".
+        css = PLUGIN_JS.read_text(encoding="utf-8")
+        node = re.search(r"\n\.omh-pane-page-node\{([^}]*)\}", css).group(1)
+        self.assertIn("position:sticky;bottom:0", node)
+        self.assertIn("overflow-y:auto", node)
+        self.assertIn("background:var(--background)", node)
+        wide = css[css.index("@container (min-width:880px){.omh-pane-page-work[data-node=true]") :]
+        self.assertIn("top:0;bottom:auto", wide[: wide.index("\n")])
+        self.assertIn(".omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}", css)
+        self.assertIn(".omh-pane-dag-open{flex:none;", css)
+
+    def test_a_run_that_cannot_be_read_says_so_under_its_head(self) -> None:
+        main = self._drive()["main"]
+        # the head comes from the list, so it stands while the run's own read is out or failed
+        for name in ("pending", "transportFailure", "backendError"):
+            with self.subTest(name=name):
+                self.assertEqual((main[name]["name"], main[name]["cards"]), (["Run feat"], []))
+        self.assertEqual(main["pending"]["empty"], [])
+        self.assertEqual(main["transportFailure"]["empty"], ["Not available: the OMH backend did not answer"])
+        self.assertEqual(main["backendError"]["empty"], ["This run cannot be shown unknown run"])
+
+    def test_the_node_detail_shows_attempts_handoff_links_and_the_way_into_the_child(self) -> None:
+        """Mutation: drop a block of the detail: the page shows no more than the pane's card did."""
+        report = self._drive()
+        node = report["nodes"]["c"]
+        self.assertEqual((node["id"], node["name"], node["badge"]), ("c", ["Write C"], ["✓ done · accepted"]))
+        # the model's own name, as the pane's rows write it; the provider has its own cell
+        self.assertEqual(node["facts"], [["Role", "build"], ["Model", "gpt-x"], ["Provider", "openrouter"], ["Route", "quick · head"]])
+        self.assertEqual(node["captions"], [["Attempts", "1"], ["Handoff"], ["Pull requests", "5"]])
+        self.assertEqual(node["attempts"], [["#1", "accepted", "1/1 00:16:40–1/1 00:25:00", "opened https://github.com/acme/app/pull/42"]])
+        # the handoff is preformatted text, its lines and indentation as written
+        self.assertEqual(node["handoff"], [{"type": "pre", "text": "Done.\n  the PR and docs\n"}])
+        self.assertEqual(node["notes"], [])
+        self.assertEqual(node["actions"], ["Open child session"])
+        self.assertEqual(report["childOpened"], {"sessions": ["20261202_100500_child001"], "notified": []})
+        self.assertEqual(
+            report["childRefused"],
+            [{"kind": "error", "message": "The child session did not open: Session open was superseded"}],
+        )
+        withNode = report["main"]["withNode"]
+        self.assertEqual(withNode["work"], ["true"])
+        self.assertEqual([card["lane"] for card in withNode["cards"] if card["picked"]], ["c"])
+        self.assertNotIn("Pick a node to read its attempts, handoff and links.", withNode["notes"])
+        self.assertIsNone(report["afterClose"], "pressing the open card again closes the detail")
+        # Mutation: leave Esc to the graph alone: the sheet's close tip names a key that does nothing inside it.
+        self.assertTrue(report["afterEnter"], "a key that is not Esc leaves the sheet open")
+        self.assertIsNone(report["afterEscape"], "Esc inside the sheet closes it")
+
+    def test_only_an_https_address_is_a_link_and_it_opens_through_the_host_s_door(self) -> None:
+        """Mutation: make every recorded address a link, or open one with `window.open`: text a child wrote would
+        run a script address or leave the app unchecked."""
+        report = self._drive()
+        links = report["nodes"]["c"]["links"]
+        self.assertEqual(
+            [(link["type"], link["text"], link["press"]) for link in links],
+            [
+                ("button", "github.com/acme/app/pull/42", "function"),
+                ("button", "gitlab.com/group/sub/app/-/merge_requests/7", "function"),
+                ("span", "http://github.com/acme/app/pull/43", "undefined"),
+                ("span", "javascript:alert(1)//github.com/acme/app/pull/44", "undefined"),
+                ("span", "https://github.com@evil.example/acme/app/pull/45", "undefined"),
+            ],
+        )
+        self.assertEqual(report["opened"], ["https://github.com/acme/app/pull/42", "https://gitlab.com/group/sub/app/-/merge_requests/7"])
+        self.assertEqual(
+            report["links"],
+            [{"href": "https://github.com/acme/app/pull/42", "label": "github.com/acme/app/pull/42"}, None, None, None, None, None, None],
+        )
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        self.assertNotIn("window.open", source)
+        self.assertNotIn("location.href", source)
+
+    def test_a_parked_node_shows_its_handle_its_wake_and_every_attempt(self) -> None:
+        node = self._drive()["nodes"]["a"]
+        self.assertEqual(node["badge"], ["○ waiting · parked"])
+        self.assertEqual(node["captions"], [["Attempts", "2"], ["Parked"], ["Handoff"]])
+        self.assertEqual(
+            node["attempts"],
+            [
+                ["#1", "parked", "1/1 00:16:40–1/1 00:16:40", "Waits on ci:run-1 · Wake 1/1 00:16:50 · Wake asked for 1/1 00:17:40"],
+                ["#2", "parked", "1/1 00:16:50–1/1 00:16:50", "Waits on ci:run-2 · Wake 1/1 01:16:40"],
+            ],
+        )
+        self.assertEqual(node["facts"][-3:], [["Waits on", "ci:run-2"], ["Wake", "1/1 01:16:40"], ["Parks left", "1"]])
+        self.assertEqual(node["handoff"], [{"type": "pre", "text": "partial report"}])
+        self.assertEqual(node["notes"], ["Cut: the handoff is longer than the part shown."])
+        self.assertEqual(node["actions"], [], "no child, so no way into one")
+
+    def test_a_node_not_handed_out_says_so_and_says_it_has_no_handoff(self) -> None:
+        node = self._drive()["nodes"]["b"]
+        self.assertEqual(node["attempts"], [])
+        self.assertEqual(node["handoff"], [])
+        self.assertEqual(
+            node["notes"],
+            ["Not handed out yet.", "No handoff to show: none was written yet, or the run keeps its handoffs on another machine."],
+        )
+        # Mutation: draw a dash for a fact nobody recorded: three rows to read that say nothing.
+        self.assertEqual(node["facts"], [["Role", "build"]])
+        self.assertEqual((node["links"], node["actions"]), ([], []))
+
+    def test_a_handoff_is_shown_as_text_without_escapes_or_reordering_controls(self) -> None:
+        self.assertEqual(self._drive()["handoffText"], "line one\nred evil\ttab!")
+
+    def test_a_node_state_is_drawn_as_every_other_view_draws_it(self) -> None:
+        """Mutation: map a derived state another way here: a parked node reads waiting in the pane and failed on
+        the page."""
+        self.assertEqual(
+            self._drive()["nodeView"],
+            {state: list(view) for state, view in delegation_graph._DAG_VIEW.items()},
+        )
+
+    def test_a_chat_row_draws_a_chip_only_for_a_live_run_and_the_chip_opens_the_page_on_it(self) -> None:
+        """Mutation: draw the chip for every listed run, or let its press reach the row: every chat that ever ran a
+        DAG carries a count, and a press opens the chat instead of the page."""
+        report = self._drive()
+        chips = report["chips"]
+        self.assertEqual(chips["running"]["text"], ["1/4"])
+        self.assertEqual(chips["paused"]["text"], ["0/2"])
+        self.assertEqual((chips["running"]["className"], chips["running"]["type"]), ("omh-bar omh-bar-run", "span"))
+        # the redesigned shell's row is one button: the chip is no button inside it and no tab stop of its own
+        self.assertEqual((chips["running"]["role"], chips["running"]["tab"]), ("button", -1))
+        for name in ("stopped", "unknown", "none"):
+            with self.subTest(name=name):
+                self.assertIsNone(chips[name], "a row with no live run draws nothing")
+        self.assertIsNone(report["chipOnError"], "a failed read vouches for no chip")
+        self.assertEqual(report["chipPress"], {"navigated": ["/omh-dag"], "stopped": 1, "current": ["paused-one"]})
+
+    def test_one_poll_feeds_every_reader_and_holds_no_timer_while_the_window_is_hidden(self) -> None:
+        """Mutation: poll per row, or keep the timer while hidden: a sidebar of rows is a read each on every tick,
+        and a minimized window keeps reading."""
+        poll = self._drive()["poll"]
+        self.assertEqual(poll["hidden"], {"reads": [], "timers": 0, "listening": ["visibilitychange"]})
+        # three readers, one read, one timer: at the busy interval while a run is moving
+        self.assertEqual(poll["shown"], {"reads": ["/runs"], "timers": [2000], "heard": [1, 1, 1]})
+        self.assertEqual(poll["joined"], {"reads": 1, "timers": 1}, "a reader that joins between reads starts none")
+        # the next tick is one read for all three, and the floor once nothing is moving
+        self.assertEqual(poll["nextTick"], {"reads": ["/runs", "/runs"], "timers": [2000, 5000], "heard": [2, 2, 2]})
+        self.assertEqual(poll["hiddenAgain"], {"cleared": 1, "timers": 2})
+        # a closed gateway is not asked; the feed looks again at the floor
+        self.assertEqual(poll["gatewayClosed"], {"reads": 2, "timers": [2000, 5000, 5000]})
+        self.assertEqual(poll["left"], {"listening": 0})
+        self.assertEqual(self._drive()["afterDispose"], ["reading…"])
+
+    def test_an_omh_dag_event_reads_everything_again_now_and_slows_the_page_s_timer(self) -> None:
+        """Mutation: wait for the next tick on an event, or drop one that lands while a read is out: the page shows
+        the run as it was before the write until the timer comes round."""
+        push = self._drive()["push"]
+        self.assertEqual(push["name"], "plugin.omh.dag.changed", "the wire name Hermes gives omh's `dag.changed`")
+        self.assertEqual(push["listeners"], {"full": 1, "no_rows": 1, "no_navigate": 1})
+        # before any event the page polls as the pane does; once one arrived its timer is the slow floor
+        self.assertEqual(push["before"], [2000, 5000])
+        self.assertEqual(push["after"], [15000, 15000])
+        # the pane's and the picked run's reads are the host's queries: told stale by key prefix, never by payload
+        self.assertEqual(push["noReader"], {"reads": [], "invalidated": [["omh", "hud"], ["omh", "run"]], "timers": 0,
+                                            "refetch": ["active", "active"]})
+        self.assertEqual(push["waiting"], {"reads": 1, "timers": [15000]})
+        self.assertEqual(push["fired"], {"reads": 2, "cleared": 1}, "the list is read at the event, not at the tick")
+        self.assertEqual(push["inFlight"], 2, "an event during a read starts no second read beside it")
+        self.assertEqual(push["settled"], {"reads": 3, "timers": [15000, 15000], "cleared": 1})
+        self.assertEqual(push["hidden"], 3)
+        # Mutation: leave the refetch mode out: a hidden window reads the pane and the run again at every event.
+        self.assertEqual(push["hiddenRefetch"], ["none", "none"], "a hidden window marks its queries old and reads none")
+        self.assertEqual(push["withoutClient"], {"invalidated": 0, "after": 15000})
+
+    def test_the_pane_links_to_the_page_only_where_the_page_can_be_opened(self) -> None:
+        report = self._drive()
+        link = report["paneLink"]
+        self.assertEqual((link["count"], link["label"]), (1, ["Open in DAG page"]))
+        # the pane knows its chat, so the page opens on that chat's run
+        self.assertEqual((link["navigated"], link["current"]), (["/omh-dag"], ["paused-one"]))
+        self.assertEqual(report["paneLinkWithoutNavigate"], 0)
+
+    def test_the_page_s_words_follow_the_redesigned_shell_s_wording(self) -> None:
+        source = PLUGIN_JS.read_text(encoding="utf-8")
+        wording = source[source.index("export const REDESIGN_WORDING") : source.index("const TABLES")]
+        self.assertIn("pgOpenChild: 'Open child chat'", wording)
+        self.assertIn("pgEmptyDescription: 'A dag-ulw run started in any chat is listed here.'", wording)
 
 
 class DoctorDesktopHalfTests(unittest.TestCase):

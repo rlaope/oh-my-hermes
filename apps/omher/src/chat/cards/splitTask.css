@@ -1,0 +1,81 @@
+/* the task a bot handed over to its thread (SplitTask.tsx): the bot's card on the left, not the person's bubble */
+.stk-card {
+  gap: 5px;
+  font-size: 13px;
+}
+.stk-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.stk-head .ui-av {
+  flex: none;
+}
+.stk-time {
+  font-variant-numeric: tabular-nums;
+}
+.stk-asked {
+  display: flex;
+  align-items: baseline;
+  gap: 5px;
+  min-width: 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.stk-asked-l {
+  flex: none;
+}
+.stk-asked-t {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--body);
+}
+.stk-link {
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 3px;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
+}
+.stk-link:hover,
+.stk-link:focus-visible {
+  color: var(--ink);
+  text-decoration-color: currentColor;
+}
+.stk-title {
+  margin: 0;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.stk-body {
+  /* inside the card: no bubble padding of its own (a global `.b` rule gives 18px 28px 32px) */
+  padding: 2px 0 0;
+  max-height: 420px;
+  overflow: auto;
+  color: var(--body);
+}
+.stk-more {
+  align-self: flex-start;
+  background: none;
+  border: 0;
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--muted);
+  cursor: pointer;
+}
+.stk-more:hover,
+.stk-more:focus-visible {
+  color: var(--ink);
+}

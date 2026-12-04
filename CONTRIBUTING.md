@@ -58,6 +58,55 @@ uv run python -P tools/benchmarks/tui_perf.py --compare ../other-checkout
 sessions. `tests/test_tui_perf_bench.py` runs every case at a tiny size so the
 output schema cannot rot; it asserts counts only, never wall-clock time.
 
+## Working on the omher desktop app
+
+omher is the desktop app in `apps/omher`. It is MIT licensed like the rest of the
+repo, and the Python setup above is not needed for it. What lives where:
+
+- `apps/omher/src` is the React UI.
+- `apps/omher/src-tauri/src` is the Rust shell (Tauri).
+- `apps/omher/bridge` is the Python bridge between the UI and the Hermes gateway.
+- `docs/OMHER-BOUNDARY.md` lists what the app may and may not do. Its pin test is
+  `tests/test_omher_boundary.py`.
+
+You need Node, pnpm and Rust. You do not need Hermes to see the UI. From
+`apps/omher`, run the mock bridge in one terminal and the UI in another:
+
+```sh
+pnpm install
+node e2e/mock-bridge.mjs --port 5308
+pnpm dev
+```
+
+`pnpm dev` connects to `ws://127.0.0.1:5308/?token=dev`, which is where the mock
+bridge listens. For the real app, which starts the real bridge and needs Hermes
+Agent installed, run `pnpm tauri dev`.
+
+A pull request that touches `apps/omher` must pass these gates:
+
+```sh
+# from apps/omher
+pnpm typecheck
+pnpm test
+(cd src-tauri && cargo test)
+uv run -q --no-project --python 3.12 --with 'websockets>=14' --with pyyaml --with 'ruamel.yaml>=0.18' \
+  python -m unittest discover -s bridge/tests
+pnpm e2e
+
+# from the repo root
+PYTHONPATH=src:tests uv run -q --python 3.12 python -m unittest tests.test_omher_boundary
+```
+
+The `omher` and `omher linux` workflows run the same checks on every pull
+request that touches `apps/omher`. They use no repository secrets, so a PR from
+a fork runs them like any other.
+
+A behaviour change moves code, the `docs/OMHER-BOUNDARY.md` rule and its pin test
+together, in one pull request. Add or change a rule only when the app's
+behaviour at that boundary changes. The full command list, including e2e shards
+and release builds, is in [apps/omher/README.md](apps/omher/README.md#develop).
+See the [UI–bridge protocol reference](docs/omher/api.md); after editing `src/lib/protocol.ts`, run `pnpm protocol:schema` from `apps/omher`.
+
 ## Private Identifier Guard
 
 The repo is public, so private names (internal hosts, codenames, people,

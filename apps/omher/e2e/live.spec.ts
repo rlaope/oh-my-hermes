@@ -187,12 +187,14 @@ test("time slot: a busy row counts its elapsed time, an open ask says waiting, a
     }),
   ]);
   expect(tc).toBe(muted);
-  // it ticks: 12s, then 1m
+  // it ticks to the second: 12s, then 1m 12s
   const s0 = Number((await time.textContent())!.replace("s", ""));
   await page.clock.runFor(12_000);
   await expect(time).toHaveText(`${s0 + 12}s`);
   await page.clock.runFor(60_000);
-  await expect(time).toHaveText("1m");
+  await expect(time).toHaveText(`1m ${String(s0 + 12).padStart(2, "0")}s`);
+  await page.clock.runFor(1_000);
+  await expect(time).toHaveText(`1m ${String(s0 + 13).padStart(2, "0")}s`);
 
   // an open ask: "waiting" in amber, no ring
   await emit(ev("friren", "approval.request", { request_id: "ap-t", title: "Run shell command", command: "ls", choices: ["once", "deny"] }));
@@ -213,9 +215,9 @@ test("time slot: a busy row counts its elapsed time, an open ask says waiting, a
   expect(wc).toBe("rgb(233, 162, 59)");
 
   await emit(ev("friren", "prompt.expired", { request_id: "ap-t", reason: "timeout" }));
-  await expect(time).toHaveText(/^\d+m$/);
+  await expect(time).toHaveText(/^\d+m \d\ds$/);
   await emit(ev("friren", "turn.end", { outcome: "done" }));
-  await expect(time).not.toHaveText(/^(\d+[smh]|waiting)$/);
+  await expect(time).not.toHaveText(/^(\d+[smh]( \d\ds)?|waiting)$/);
 });
 
 test("light: the ring keeps its 2.5px band and deeper stops with no glow; waiting stays a readable amber", async ({ page }) => {
@@ -422,7 +424,7 @@ for (const theme of ["dark", "light"] as const) {
     await expect(page.getByTestId("bot-friren").getByTestId("tick-text")).toHaveText("Reading gateway.log");
     // busy rows count their time, the row waiting on you says so
     await expect(page.getByTestId("bot-kami").getByTestId("bot-time")).toHaveText(/^1[23]s$/);
-    await expect(page.getByTestId("bot-friren").getByTestId("bot-time")).toHaveText("1m");
+    await expect(page.getByTestId("bot-friren").getByTestId("bot-time")).toHaveText(/^1m 0[56]s$/);
     await expect(page.getByTestId("bot-default").getByTestId("bot-time")).toHaveText("waiting");
     // the activity line stands in for the typing dots and carries the ringed face
     await expect(page.locator("[data-testid=activity][data-state=live]")).toBeVisible();

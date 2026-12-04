@@ -200,6 +200,25 @@ function processText(item: ProcessDoneItem): string {
 }
 
 export function ProcessDoneLine({ item }: { item: ProcessDoneItem }) {
+  const [open, setOpen] = useState(false);
+  if (item.quiet) {
+    // the turn it opened said nothing new (rule 59): one folded line, its end state only on a click
+    const times = item.times ?? 1;
+    return (
+      <div className="proc-quiet">
+        <div className="line sys" data-testid="process-done-line" data-quiet="" data-state={item.state || "unknown"} data-times={times}>
+          <button type="button" className="line-t proc-quiet-b" aria-expanded={open} data-testid="process-done-toggle" onClick={() => setOpen((v) => !v)}>
+            {times > 1 ? t("botmsg.procQuietMany", { n: times }) : t("botmsg.procQuiet")}
+          </button>
+        </div>
+        {open && (
+          <div className="proc-quiet-d" data-testid="process-done-detail">
+            {processText(item)}
+          </div>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="line sys" data-testid="process-done-line" data-state={item.state || "unknown"} data-count={item.count ?? 1}>
       <span className="line-t">{processText(item)}</span>

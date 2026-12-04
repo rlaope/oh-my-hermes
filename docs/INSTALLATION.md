@@ -2437,8 +2437,39 @@ the bundle carries its files, and `plugin_enabled` for local Hermes config;
 neither check proves Desktop copied, enabled or mounted the half. Rescan in
 Desktop (Capabilities -> Plugins -> Rescan, or restart the app), inspect the
 Plugins page, and verify the pane/backend in that runtime before reporting
-it ready. The pane always draws the same five sections in the same order, each
-with an empty line when it has nothing to say: USAGE (the focused chat's
+it ready. In Desktop's redesigned shell the pane is a tab of the right side panel
+and takes that shell's fonts, hairlines and colours; in the classic shell it keeps
+its own look. On a Desktop whose plugin SDK has the routes, sidebar nav and
+session row areas, the half also adds a DAG page (a rail entry named DAG) and a
+chip on chat rows; an older Desktop gets the pane and the status item alone.
+The page lists the dag-ulw runs of every chat, live ones first, from
+`/api/plugins/omh/runs`, and shows the picked run from `/api/plugins/omh/run`:
+its goal, state, counts, verdict and criteria, its graph as the pane draws it,
+and for a picked node its role, model and provider, every attempt, what it is
+parked on, its handoff text, the pull requests it named (only an `https:`
+address is a link, opened through the app's external-link call) and a button
+into the child's chat. A chat with a live run shows that run's done/total on
+its row, and pressing the chip opens the page on that run; the pane's DAG head
+links to the page too. The list and the rows share one read, every 5 seconds
+and every 2 while a run is moving, and none while the window is hidden. On a
+Hermes with the plugin event API, `omh_dag` tells the connected Desktop windows
+when it wrote a run (`plugin.omh.dag.changed`, identifiers only), and the pane
+and the page read again at once; after the first such event the page's own
+timer is every 15 seconds. The pane always draws the same five sections, each
+with an empty line when it has nothing to say. In the classic shell they come
+in the OMH TUI's order (usage, catches, plan, DAG, agents) and in its look. In
+the redesigned shell the order is DAG, agents, plan, caught, usage, so the run
+and what failed in it are the first screen and the cost the last line: usage
+starts folded to one line (tokens and cost) and the DAG's figures and stats
+start off until the View menu turns them on. There the pane is text on the
+panel's own surface, with sentence-case labels in the app's face, no filled
+card, pill or emoji tile, and three inks (the app's text, its brand for what
+runs now, its error ink for what failed). A chat row's chip leads with the
+failed count when the run has failed nodes. Each shell keeps its own View
+choices. In both shells a model's name is led by the mark of the company
+behind it where one is known (Lobe Icons' static SVG paths, MIT License,
+https://github.com/lobehub/lobe-icons), drawn in the text's colour. The
+sections: USAGE (the focused chat's
 figures: what Hermes recorded for the chat, or the gateway's live
 `session.stats` counters where they count more, or the status bar's stream
 where neither has any), CATCHES (what OMH caught earlier in the session), PLAN
@@ -2451,7 +2482,9 @@ name and time; hovering any part opens a card with its nodes, clocks, waits,
 idle time and layers; a
 subagent the run did not orchestrate is a row under Outside DAG, below the
 cards and out of their edges) and AGENTS (a row for each subagent the DAG does not draw, up to six and then
-a count of the rest, beside the routes OMH dispatched). Each section folds, and the folds are kept in the app's local
+a count of the rest, beside the routes OMH dispatched; a subagent Hermes started itself has its route written in
+full and, while it runs, its tokens where a dispatched route has its clock, since the app's composer already
+ticks one for it). Each section folds, and the folds are kept in the app's local
 storage. The DAG section follows the focused chat: a pane that names its chat
 does not draw a fanout whose record names another chat as its origin, draws
 one that names this chat as this chat's, and draws one with no recorded origin

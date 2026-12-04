@@ -345,5 +345,5 @@ executor 说自己完成了，与结果被检查过是两回事，而大多数�
 
 ## 许可证
 
-MIT，见 [LICENSE](LICENSE)。<br>
+MIT，见 [LICENSE](LICENSE)。 Kami 吉祥物以及 oh-my-hermes 和 omher 的标志是项目的品牌资产，不在 MIT 许可范围内；见 [Trademarks](apps/omher/THIRD_PARTY_NOTICES.md#trademarks)。<br>
 与[贡献者们](https://github.com/rlaope/oh-my-hermes/graphs/contributors)一起，作为 [Team Art & Engineering](https://rlaope.github.io/artengine-lab/) 的开源项目开发。

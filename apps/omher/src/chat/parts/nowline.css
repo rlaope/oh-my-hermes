@@ -1,0 +1,101 @@
+/* NowLine (NowLine.tsx): a 0-high sticky anchor at the top of the timeline's scroll box (the column's padding and gap
+   undone, as the pinned own message's anchor does), with the 28px bar hanging from it, so it never moves a message */
+.thread > .now-anchor {
+  position: sticky;
+  top: -18px;
+  height: 0;
+  margin-bottom: -18px;
+  z-index: 4;
+}
+.now-line {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 28px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 0 0 6px 6px;
+  border-bottom: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg) 92%, transparent);
+  backdrop-filter: blur(6px);
+  color: var(--body);
+  font-size: 12px;
+  line-height: 28px;
+  text-align: left;
+  cursor: pointer;
+}
+.now-line:hover {
+  color: var(--ink);
+}
+.now-line:focus-visible {
+  outline: 2px solid var(--line-strong);
+  outline-offset: -2px;
+}
+.now-t {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.now-t code {
+  font-size: 11px;
+}
+.now-el {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+.now-ic {
+  flex: none;
+  width: 11px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.now-ic.ok {
+  color: var(--ok-text);
+}
+/* waiting on the person (an approval or a question): the activity line's static amber dot */
+.now-ic.waiting {
+  width: 7px;
+  height: 7px;
+  margin: 0 2px;
+  border-radius: 50%;
+  background: var(--needs);
+}
+.now-ic.bad {
+  color: var(--danger);
+}
+/* quiet: the spinner's arc, still and dimmed (as the sidebar ring) */
+.now-ic.still {
+  height: 11px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--spin) 25%, transparent);
+  border-top-color: var(--spin);
+  opacity: 0.45;
+  box-sizing: border-box;
+}
+.now-line.quiet .now-t {
+  color: var(--muted);
+}
+/* shown, it takes the top of the column: the faded top edge is dropped (it would fade the bar), and the pinned own
+   message and its arrows hang right below it instead of under it */
+.thread:has(> .now-anchor > .now-line) {
+  mask-image: none;
+}
+.thread:has(> .now-anchor > .now-line) > .tl-anchor-top {
+  top: 10px;
+}
+/* the live ring's 7px centre (an empty box: the ring hangs 2px outside it, 11px in all, like the old spinner) */
+.now-ring-c {
+  display: block;
+  width: 7px;
+  height: 7px;
+}
+.now-line .ui-ring {
+  --ring-w: 2px;
+}

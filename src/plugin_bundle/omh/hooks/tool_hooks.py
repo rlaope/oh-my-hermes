@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from .. import runtime_paths
+from .. import pr_delivery, runtime_paths
 from ..delegation_ledger import observe_delegate_call
 from ..engagement_nudges import observe_engagement_outcome
 
+from collections import Counter
 from collections.abc import Mapping
 from datetime import datetime, timezone
 from typing import Protocol, runtime_checkable
@@ -132,6 +133,32 @@ def _rule_directive_or_recorded_fault(
             omh_home=omh_home,
         )
         return None
+
+
+# Failures of the PR delivery refusal record, by exception type. Diagnostics only.
+delivery_record_failures: Counter[str] = Counter()
+# The argument that carries what a refused call would have run, per tool.
+_REFUSED_TEXT_KEYS = ("command", "data", "code", "path")
+
+
+def _record_delivery_refusal(
+    tool_name: object, tool_input: object, directive: Mapping[str, object], session_id: str, omh_home: str,
+    hermes_home: str,
+) -> None:
+    """Write one row of the PR delivery gate's refusal record; never touches the refusal itself."""
+    try:
+        text = ""
+        if isinstance(tool_input, Mapping):
+            text = next((value for key in _REFUSED_TEXT_KEYS
+                         if isinstance(value := tool_input.get(key), str) and value), "")
+        if not pr_delivery.append_blocked(omh_home, hermes_home, tool_name=str(tool_name or ""), command=text,
+                                          reason=str(directive.get("message") or ""), session_id=session_id):
+            delivery_record_failures["write_failed"] += 1
+    except Exception as exc:  # noqa: BLE001 - classified in tests/test_broad_exception_policy.py
+        # The refusal is returned by the caller whatever happens here: a record
+        # that raised must not turn a block into a raise the host swallows as
+        # "no directive", which would run the refused call.
+        delivery_record_failures[type(exc).__name__] += 1
 
 
 def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
@@ -300,6 +327,7 @@ def pre_tool_call(**kwargs: object) -> dict[str, object] | None:
         task_id=kwargs.get("task_id"),
     )
     if delivery is not None:
+        _record_delivery_refusal(kwargs.get("tool_name"), tool_input, delivery, session_id, omh_home, hermes_home)
         return _route_gated(_veto_over_ask(delivery, pending_ask), **route_gate)
     # A dag-ulw node's child writing outside its node's write scope is refused
     # (`dag_scope_guard`): the scope was checked at define and never again.

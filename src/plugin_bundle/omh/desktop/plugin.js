@@ -34,6 +34,14 @@
 // panes: the yellow for words is the theme's yellow mixed toward the primary
 // text, and no word takes the faintest text token. No gradient, glow or band.
 //
+// The redesigned shell (Hermes Desktop 2026-12, `data-shell='portal'` on the
+// root) has its own roles, and under it the pane takes them instead of the
+// spectrum: the shell's fonts, hairlines, ink for labels and for what is
+// picked, its one blue for what runs, its status family, and radius by role.
+// The rules for it sit at the end of the stylesheet behind that gate, so a
+// classic window reads none of them. Its side panel is narrower than the
+// classic pane, so a pane under 300px lays its rows out for that width.
+//
 // Plain ESM, loaded uncompiled through the app's disk-plugin door: only
 // '@hermes/plugin-sdk', 'react' and 'react/jsx-runtime' resolve, and JSX
 // syntax is a SyntaxError there, so the tree is written with jsx()/jsxs().
@@ -67,6 +75,19 @@
 // upstream. A running lane's start is the pane's receive time less what the
 // reader counted, so it can sit a poll late. Where a figure would rest on a
 // lane with no clock or a cut graph, the pane says so or shows none.
+//
+// The DAG page (`/omh-dag`, a rail entry named DAG) is the same graph with the
+// room the pane lacks, on a host that has the routes and sidebar nav areas:
+// the dag-ulw runs of every chat from `/runs`, live ones first, and the picked
+// run from `/run` in full: its goal, counts, verdict and criteria, the graph
+// drawn by the pane's own view, and beside it the picked node's attempts,
+// park, handoff text and pull-request links. A chat row whose chat has a live
+// run carries a done/total chip that opens the page on that run, where the
+// host has the session row areas. One `/runs` poll for the window feeds the
+// page's list and every row's chip; it stops while the window is hidden or
+// nobody reads it. Each newer SDK export is read off the namespace import and
+// checked, so a host without one still registers the pane and the status item.
+import * as sdk from '@hermes/plugin-sdk'
 import {
   Badge,
   GlyphSpinner,
@@ -89,6 +110,11 @@ export const POLL_MS = 5000
 // While the focused chat's turn runs, the plan and the lanes move by the
 // second; at rest the floor is enough.
 export const BUSY_POLL_MS = 2000
+// The event `omh_dag` sends through Hermes' plugin event API after a call that wrote a run's record.
+export const DAG_CHANGED_EVENT = 'plugin.omh.dag.changed'
+// How often the DAG page's reads look again once that event has been seen arriving in this window.
+export const PUSHED_POLL_MS = 15000
+let pushSeen = false
 export const STYLE_ID = 'omh-desktop-pane-style'
 export const PANE_WIDTH = '320px'
 // The TUI's plan window: eight items anchored just before the first
@@ -100,11 +126,19 @@ export const PLAN_WINDOW_ROWS = 8
 export const SECTION_ORDER = ['usage', 'catches', 'plan', 'dag', 'agents']
 const FOLD_STORE = 'omh-pane-folds'
 const DAG_VIEW_STORE = 'omh-pane-dag-view'
+// The DAG page's contribution id and its route: one segment, as the host's routes area takes it.
+export const PAGE_ID = 'dag'
+export const PAGE_PATH = '/omh-dag'
 
 // Bound in register(); ctx.rest is scoped to this plugin's namespace.
 let rest = null
 // Bound in register() when the host offers ctx.i18n; the local table otherwise.
 let pluginI18n = null
+// Bound in register() when the host offers ctx.os.openExternal: the one door a pull-request link leaves the app by.
+let openExternal = null
+// True while the DAG page's route is registered and the host can navigate to it: the pane's link to the page and the
+// chat rows' chip are drawn only then.
+let pageReachable = false
 
 // Every comparison in the file goes through these two, so neither angle
 // bracket appears in it. NaN answers false, as the operators would.
@@ -148,6 +182,18 @@ function fetchHud(sessionId, dagRun, dagOpen) {
     return Promise.reject(new Error('omh plugin context is not registered'))
   }
   return rest(hudPath(sessionId, dagRun, dagOpen))
+}
+
+// One run in full, named as `/runs` listed it: its session key directory and its run id.
+export function runPath(key, run) {
+  return `/run?key=${encodeURIComponent(key)}&run=${encodeURIComponent(run)}`
+}
+
+function fetchRun(key, run) {
+  if (!rest) {
+    return Promise.reject(new Error('omh plugin context is not registered'))
+  }
+  return rest(runPath(key, run))
 }
 
 // A small JSON record in the app's local storage; an empty one where storage
@@ -443,6 +489,52 @@ export const EN = {
   figNodes: function (vars) {
     return plural(vars.count, 'node')
   },
+  wordParked: 'parked',
+  pgTitle: 'DAG',
+  pgSummary: '{live} live · {total} listed',
+  pgLive: 'Live',
+  pgEarlier: 'Earlier',
+  pgEmptyTitle: 'No DAG runs yet',
+  pgEmptyDescription: 'A dag-ulw run started in any session is listed here.',
+  pgTruncated: 'The list is cut at its limit: older runs are not shown.',
+  pgAgo: '{time} ago',
+  pgRunUnreadable: 'This run cannot be shown',
+  pgNoNodes: 'This run has no node to draw.',
+  pgGoal: 'Goal',
+  pgVerdict: 'Verdict',
+  pgVerdictVerified: 'verified',
+  pgVerdictUnverified: 'unverified',
+  pgVerdictVerifyFailed: 'verify failed',
+  pgCriteria: 'Criteria',
+  pgCriterionMet: 'met',
+  pgCriterionUnmet: 'unmet',
+  pgCriterionUnobserved: 'unobserved',
+  pgCriterionOpen: 'not judged',
+  pgSuperseded: function (vars) {
+    return `${plural(vars.count, 'superseded node')} not drawn`
+  },
+  pgNodeHint: 'Pick a node to read its attempts, handoff and links.',
+  pgRole: 'Role',
+  pgModel: 'Model',
+  pgProvider: 'Provider',
+  pgRoute: 'Route',
+  pgAttempts: 'Attempts',
+  pgAttemptNone: 'Not handed out yet.',
+  pgAttemptOpen: 'open',
+  pgParked: 'Parked',
+  pgParkHandle: 'Waits on',
+  pgParkWake: 'Wake',
+  pgParkAsked: 'Wake asked for',
+  pgParksLeft: 'Parks left',
+  pgHandoff: 'Handoff',
+  pgHandoffAbsent: 'No handoff to show: none was written yet, or the run keeps its handoffs on another machine.',
+  pgHandoffCut: 'Cut: the handoff is longer than the part shown.',
+  pgHandoffEmpty: 'The handoff is empty.',
+  pgLinks: 'Pull requests',
+  pgOpenChild: 'Open child session',
+  pgOpenChildFailed: 'The child session did not open: {message}',
+  pgOpenPage: 'Open in DAG page',
+  pgBadgeTip: 'DAG {title} · {state}: open in the DAG page',
 }
 
 export const KO = {
@@ -689,6 +781,50 @@ export const KO = {
   figCache: '캐시',
   figNodeTime: '노드 시간',
   figNodes: '노드 {count}개',
+  wordParked: '보류',
+  pgTitle: 'DAG',
+  pgSummary: '진행 중 {live} · 목록 {total}',
+  pgLive: '진행 중',
+  pgEarlier: '이전',
+  pgEmptyTitle: '아직 DAG 실행 없음',
+  pgEmptyDescription: '어느 세션에서든 시작한 dag-ulw 실행이 여기에 나열됩니다.',
+  pgTruncated: '목록이 한도에서 잘렸습니다. 더 오래된 실행은 표시되지 않습니다.',
+  pgAgo: '{time} 전',
+  pgRunUnreadable: '이 실행을 표시할 수 없습니다',
+  pgNoNodes: '이 실행에는 그릴 노드가 없습니다.',
+  pgGoal: '목표',
+  pgVerdict: '판정',
+  pgVerdictVerified: '검증됨',
+  pgVerdictUnverified: '검증 안 됨',
+  pgVerdictVerifyFailed: '검증 실패',
+  pgCriteria: '기준',
+  pgCriterionMet: '충족',
+  pgCriterionUnmet: '미충족',
+  pgCriterionUnobserved: '관찰 안 됨',
+  pgCriterionOpen: '판정 전',
+  pgSuperseded: '대체된 노드 {count}개는 그리지 않습니다',
+  pgNodeHint: '노드를 고르면 시도, 핸드오프, 링크를 볼 수 있습니다.',
+  pgRole: '역할',
+  pgModel: '모델',
+  pgProvider: '제공자',
+  pgRoute: '경로',
+  pgAttempts: '시도',
+  pgAttemptNone: '아직 넘기지 않았습니다.',
+  pgAttemptOpen: '진행 중',
+  pgParked: '보류',
+  pgParkHandle: '대기 대상',
+  pgParkWake: '깨울 시각',
+  pgParkAsked: '요청한 깨울 시각',
+  pgParksLeft: '남은 보류 횟수',
+  pgHandoff: '핸드오프',
+  pgHandoffAbsent: '표시할 핸드오프가 없습니다. 아직 쓰지 않았거나, 이 실행의 핸드오프가 다른 머신에 있습니다.',
+  pgHandoffCut: '잘림: 핸드오프가 표시된 부분보다 깁니다.',
+  pgHandoffEmpty: '핸드오프가 비어 있습니다.',
+  pgLinks: '풀 리퀘스트',
+  pgOpenChild: '자식 세션 열기',
+  pgOpenChildFailed: '자식 세션을 열지 못했습니다: {message}',
+  pgOpenPage: 'DAG 페이지에서 열기',
+  pgBadgeTip: 'DAG {title} · {state}: DAG 페이지에서 열기',
 }
 
 export const ZH = {
@@ -935,6 +1071,89 @@ export const ZH = {
   figCache: "cache",
   figNodeTime: "node 耗时",
   figNodes: "{count} 个 node",
+  wordParked: "挂起",
+  pgTitle: "DAG",
+  pgSummary: "进行中 {live} · 共列出 {total}",
+  pgLive: "进行中",
+  pgEarlier: "更早",
+  pgEmptyTitle: "还没有 DAG 运行",
+  pgEmptyDescription: "任何会话里启动的 dag-ulw 运行都会列在这里。",
+  pgTruncated: "列表已到上限：更早的运行没有显示。",
+  pgAgo: "{time} 前",
+  pgRunUnreadable: "无法显示这次运行",
+  pgNoNodes: "这次运行没有可画的 node。",
+  pgGoal: "目标",
+  pgVerdict: "判定",
+  pgVerdictVerified: "已验证",
+  pgVerdictUnverified: "未验证",
+  pgVerdictVerifyFailed: "验证失败",
+  pgCriteria: "标准",
+  pgCriterionMet: "满足",
+  pgCriterionUnmet: "未满足",
+  pgCriterionUnobserved: "未观察到",
+  pgCriterionOpen: "未判定",
+  pgSuperseded: "{count} 个被取代的 node 不画出",
+  pgNodeHint: "选一个 node 查看它的尝试、handoff 和链接。",
+  pgRole: "角色",
+  pgModel: "model",
+  pgProvider: "provider",
+  pgRoute: "route",
+  pgAttempts: "尝试",
+  pgAttemptNone: "还没有派出。",
+  pgAttemptOpen: "进行中",
+  pgParked: "挂起",
+  pgParkHandle: "等待",
+  pgParkWake: "唤醒时间",
+  pgParkAsked: "请求的唤醒时间",
+  pgParksLeft: "剩余挂起次数",
+  pgHandoff: "handoff",
+  pgHandoffAbsent: "没有可显示的 handoff：还没有写出，或这次运行的 handoff 在另一台机器上。",
+  pgHandoffCut: "已截断：handoff 比显示的部分更长。",
+  pgHandoffEmpty: "handoff 是空的。",
+  pgLinks: "Pull request",
+  pgOpenChild: "打开子会话",
+  pgOpenChildFailed: "子会话未能打开：{message}",
+  pgOpenPage: "在 DAG 页面打开",
+  pgBadgeTip: "DAG {title} · {state}：在 DAG 页面打开",
+}
+
+// The redesigned shell's wording (Hermes Desktop's DESIGN.md terminology: the classic shell says Sessions, the
+// redesign says Chats). Only the strings whose words differ; the host merges this over the tables above in that
+// shell and reads them verbatim in the classic one. The app ships no Korean, so Korean has no layer of its own.
+export const REDESIGN_WORDING = {
+  en: {
+    scopeSession: 'this chat',
+    scopeAll: 'all chats',
+    sectionUsage: 'Usage',
+    sectionCatches: 'Caught',
+    sectionPlan: 'Plan',
+    sectionAgents: 'Agents',
+    planNoteWaiting: '{reason}',
+    pgSummary: '{live} live, {total} listed',
+    dagPickLabel: 'Show another DAG of this chat',
+    dgModelTip: "model recorded for the child's chat",
+    dgSession: 'chat {tail}',
+    agentsEmpty: 'No subagents or routes in this chat',
+    catchesEmpty: 'Nothing caught in this chat',
+    dagEmptyTitle: 'No DAG in this chat',
+    pgEmptyDescription: 'A dag-ulw run started in any chat is listed here.',
+    pgOpenChild: 'Open child chat',
+    pgOpenChildFailed: 'The child chat did not open: {message}'
+  },
+  zh: {
+    scopeSession: "本对话",
+    scopeAll: "全部对话",
+    dagPickLabel: "查看本对话的其他 DAG",
+    dgNotStartedTip: "还没有子对话启动这个 node；Hermes 尚未记录 model",
+    dgModelTip: "子对话记录的 model",
+    dgSession: "chat {tail}",
+    agentsEmpty: "本对话没有 subagent 或 route",
+    catchesEmpty: "本对话没有拦截记录",
+    dagEmptyTitle: "本对话没有 DAG",
+    pgEmptyDescription: "任何对话里启动的 dag-ulw 运行都会列在这里。",
+    pgOpenChild: "打开子对话",
+    pgOpenChildFailed: "子对话未能打开：{message}"
+  }
 }
 
 const TABLES = { en: EN, ko: KO, zh: ZH }
@@ -975,8 +1194,140 @@ export function t(key, vars, locale) {
   return translate('en', key, vars)
 }
 
+// The mark of the company behind a model, drawn beside a model's name: Claude for `claude-sonnet-5-5`, OpenAI for a
+// `gpt-` model. The path data is the Lobe Icons static SVGs' (MIT License, https://github.com/lobehub/lobe-icons), the
+// same marks the omher app draws, each path kept whole with its fill rule (`rule`, where
+// the source names one; even-odd otherwise, as omher draws them) and drawn in the text's own colour, so a mark has no
+// colour of its own in either shell. `tests/test_desktop_half.py` holds the two tables to one another.
+export const MODEL_MARKS = {
+  claude: { title: 'Claude', rule: 'nonzero', d: [
+    'M4.709 15.955l4.72-2.647.08-.23-.08-.128H9.2l-.79-.048-2.698-.073-2.339-.097-2.266-.122-.571-.121L0 11.784l.055-.352.48-.321.686.06 1.52.103 2.278.158 1.652.097 2.449.255h.389l.055-.157-.134-.098-.103-.097-2.358-1.596-2.552-1.688-1.336-.972-.724-.491-.364-.462-.158-1.008.656-.722.881.06.225.061.893.686 1.908 1.476 2.491 1.833.365.304.145-.103.019-.073-.164-.274-1.355-2.446-1.446-2.49-.644-1.032-.17-.619a2.97 2.97 0 01-.104-.729L6.283.134 6.696 0l.996.134.42.364.62 1.414 1.002 2.229 1.555 3.03.456.898.243.832.091.255h.158V9.01l.128-1.706.237-2.095.23-2.695.08-.76.376-.91.747-.492.584.28.48.685-.067.444-.286 1.851-.559 2.903-.364 1.942h.212l.243-.242.985-1.306 1.652-2.064.73-.82.85-.904.547-.431h1.033l.76 1.129-.34 1.166-1.064 1.347-.881 1.142-1.264 1.7-.79 1.36.073.11.188-.02 2.856-.606 1.543-.28 1.841-.315.833.388.091.395-.328.807-1.969.486-2.309.462-3.439.813-.042.03.049.061 1.549.146.662.036h1.622l3.02.225.79.522.474.638-.079.485-1.215.62-1.64-.389-3.829-.91-1.312-.329h-.182v.11l1.093 1.068 2.006 1.81 2.509 2.33.127.578-.322.455-.34-.049-2.205-1.657-.851-.747-1.926-1.62h-.128v.17l.444.649 2.345 3.521.122 1.08-.17.353-.608.213-.668-.122-1.374-1.925-1.415-2.167-1.143-1.943-.14.08-.674 7.254-.316.37-.729.28-.607-.461-.322-.747.322-1.476.389-1.924.315-1.53.286-1.9.17-.632-.012-.042-.14.018-1.434 1.967-2.18 2.945-1.726 1.845-.414.164-.717-.37.067-.662.401-.589 2.388-3.036 1.44-1.882.93-1.086-.006-.158h-.055L4.132 18.56l-1.13.146-.487-.456.061-.746.231-.243 1.908-1.312-.006.006z'
+  ] },
+  openai: { title: 'OpenAI', d: [
+    'M9.205 8.658v-2.26c0-.19.072-.333.238-.428l4.543-2.616c.619-.357 1.356-.523 2.117-.523 2.854 0 4.662 2.212 4.662 4.566 0 .167 0 .357-.024.547l-4.71-2.759a.797.797 0 00-.856 0l-5.97 3.473zm10.609 8.8V12.06c0-.333-.143-.57-.429-.737l-5.97-3.473 1.95-1.118a.433.433 0 01.476 0l4.543 2.617c1.309.76 2.189 2.378 2.189 3.948 0 1.808-1.07 3.473-2.76 4.163zM7.802 12.703l-1.95-1.142c-.167-.095-.239-.238-.239-.428V5.899c0-2.545 1.95-4.472 4.591-4.472 1 0 1.927.333 2.712.928L8.23 5.067c-.285.166-.428.404-.428.737v6.898zM12 15.128l-2.795-1.57v-3.33L12 8.658l2.795 1.57v3.33L12 15.128zm1.796 7.23c-1 0-1.927-.332-2.712-.927l4.686-2.712c.285-.166.428-.404.428-.737v-6.898l1.974 1.142c.167.095.238.238.238.428v5.233c0 2.545-1.974 4.472-4.614 4.472zm-5.637-5.303l-4.544-2.617c-1.308-.761-2.188-2.378-2.188-3.948A4.482 4.482 0 014.21 6.327v5.423c0 .333.143.571.428.738l5.947 3.449-1.95 1.118a.432.432 0 01-.476 0zm-.262 3.9c-2.688 0-4.662-2.021-4.662-4.519 0-.19.024-.38.047-.57l4.686 2.71c.286.167.571.167.856 0l5.97-3.448v2.26c0 .19-.07.333-.237.428l-4.543 2.616c-.619.357-1.356.523-2.117.523zm5.899 2.83a5.947 5.947 0 005.827-4.756C22.287 18.339 24 15.84 24 13.296c0-1.665-.713-3.282-1.998-4.448.119-.5.19-.999.19-1.498 0-3.401-2.759-5.947-5.946-5.947-.642 0-1.26.095-1.88.31A5.962 5.962 0 0010.205 0a5.947 5.947 0 00-5.827 4.757C1.713 5.447 0 7.945 0 10.49c0 1.666.713 3.283 1.998 4.448-.119.5-.19 1-.19 1.499 0 3.401 2.759 5.946 5.946 5.946.642 0 1.26-.095 1.88-.309a5.96 5.96 0 004.162 1.713z'
+  ] },
+  gemini: { title: 'Gemini', d: [
+    'M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z',
+    'M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z',
+    'M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z',
+    'M20.616 10.835a14.147 14.147 0 01-4.45-3.001 14.111 14.111 0 01-3.678-6.452.503.503 0 00-.975 0 14.134 14.134 0 01-3.679 6.452 14.155 14.155 0 01-4.45 3.001c-.65.28-1.318.505-2.002.678a.502.502 0 000 .975c.684.172 1.35.397 2.002.677a14.147 14.147 0 014.45 3.001 14.112 14.112 0 013.679 6.453.502.502 0 00.975 0c.172-.685.397-1.351.677-2.003a14.145 14.145 0 013.001-4.45 14.113 14.113 0 016.453-3.678.503.503 0 000-.975 13.245 13.245 0 01-2.003-.678z'
+  ] },
+  deepseek: { title: 'DeepSeek', d: [
+    'M23.748 4.482c-.254-.124-.364.113-.512.234-.051.039-.094.09-.137.136-.372.397-.806.657-1.373.626-.829-.046-1.537.214-2.163.848-.133-.782-.575-1.248-1.247-1.548-.352-.156-.708-.311-.955-.65-.172-.241-.219-.51-.305-.774-.055-.16-.11-.323-.293-.35-.2-.031-.278.136-.356.276-.313.572-.434 1.202-.422 1.84.027 1.436.633 2.58 1.838 3.393.137.093.172.187.129.323-.082.28-.18.552-.266.833-.055.179-.137.217-.329.14a5.526 5.526 0 01-1.736-1.18c-.857-.828-1.631-1.742-2.597-2.458a11.365 11.365 0 00-.689-.471c-.985-.957.13-1.743.388-1.836.27-.098.093-.432-.779-.428-.872.004-1.67.295-2.687.684a3.055 3.055 0 01-.465.137 9.597 9.597 0 00-2.883-.102c-1.885.21-3.39 1.102-4.497 2.623C.082 8.606-.231 10.684.152 12.85c.403 2.284 1.569 4.175 3.36 5.653 1.858 1.533 3.997 2.284 6.438 2.14 1.482-.085 3.133-.284 4.994-1.86.47.234.962.327 1.78.397.63.059 1.236-.03 1.705-.128.735-.156.684-.837.419-.961-2.155-1.004-1.682-.595-2.113-.926 1.096-1.296 2.746-2.642 3.392-7.003.05-.347.007-.565 0-.845-.004-.17.035-.237.23-.256a4.173 4.173 0 001.545-.475c1.396-.763 1.96-2.015 2.093-3.517.02-.23-.004-.467-.247-.588zM11.581 18c-2.089-1.642-3.102-2.183-3.52-2.16-.392.024-.321.471-.235.763.09.288.207.486.371.739.114.167.192.416-.113.603-.673.416-1.842-.14-1.897-.167-1.361-.802-2.5-1.86-3.301-3.307-.774-1.393-1.224-2.887-1.298-4.482-.02-.386.093-.522.477-.592a4.696 4.696 0 011.529-.039c2.132.312 3.946 1.265 5.468 2.774.868.86 1.525 1.887 2.202 2.891.72 1.066 1.494 2.082 2.48 2.914.348.292.625.514.891.677-.802.09-2.14.11-3.054-.614zm1-6.44a.306.306 0 01.415-.287.302.302 0 01.2.288.306.306 0 01-.31.307.303.303 0 01-.304-.308zm3.11 1.596c-.2.081-.399.151-.59.16a1.245 1.245 0 01-.798-.254c-.274-.23-.47-.358-.552-.758a1.73 1.73 0 01.016-.588c.07-.327-.008-.537-.239-.727-.187-.156-.426-.199-.688-.199a.559.559 0 01-.254-.078c-.11-.054-.2-.19-.114-.358.028-.054.16-.186.192-.21.356-.202.767-.136 1.146.016.352.144.618.408 1.001.782.391.451.462.576.685.914.176.265.336.537.445.848.067.195-.019.354-.25.452z'
+  ] },
+  grok: { title: 'Grok', d: [
+    'M9.27 15.29l7.978-5.897c.391-.29.95-.177 1.137.272.98 2.369.542 5.215-1.41 7.169-1.951 1.954-4.667 2.382-7.149 1.406l-2.711 1.257c3.889 2.661 8.611 2.003 11.562-.953 2.341-2.344 3.066-5.539 2.388-8.42l.006.007c-.983-4.232.242-5.924 2.75-9.383.06-.082.12-.164.179-.248l-3.301 3.305v-.01L9.267 15.292M7.623 16.723c-2.792-2.67-2.31-6.801.071-9.184 1.761-1.763 4.647-2.483 7.166-1.425l2.705-1.25a7.808 7.808 0 00-1.829-1A8.975 8.975 0 005.984 5.83c-2.533 2.536-3.33 6.436-1.962 9.764 1.022 2.487-.653 4.246-2.34 6.022-.599.63-1.199 1.259-1.682 1.925l7.62-6.815'
+  ] },
+  kimi: { title: 'Kimi', d: [
+    'M21.846 0a1.923 1.923 0 110 3.846H20.15a.226.226 0 01-.227-.226V1.923C19.923.861 20.784 0 21.846 0z',
+    'M11.065 11.199l7.257-7.2c.137-.136.06-.41-.116-.41H14.3a.164.164 0 00-.117.051l-7.82 7.756c-.122.12-.302.013-.302-.179V3.82c0-.127-.083-.23-.185-.23H3.186c-.103 0-.186.103-.186.23V19.77c0 .128.083.23.186.23h2.69c.103 0 .186-.102.186-.23v-3.25c0-.069.025-.135.069-.178l2.424-2.406a.158.158 0 01.205-.023l6.484 4.772a7.677 7.677 0 003.453 1.283c.108.012.2-.095.2-.23v-3.06c0-.117-.07-.212-.164-.227a5.028 5.028 0 01-2.027-.807l-5.613-4.064c-.117-.078-.132-.279-.028-.381z'
+  ] },
+  zhipu: { title: 'GLM', rule: 'nonzero', d: [
+    'M11.991 23.503a.24.24 0 00-.244.248.24.24 0 00.244.249.24.24 0 00.245-.249.24.24 0 00-.22-.247l-.025-.001zM9.671 5.365a1.697 1.697 0 011.099 2.132l-.071.172-.016.04-.018.054c-.07.16-.104.32-.104.498-.035.71.47 1.279 1.186 1.314h.366c1.309.053 2.338 1.173 2.286 2.523-.052 1.332-1.152 2.38-2.478 2.327h-.174c-.715.018-1.274.64-1.239 1.368 0 .124.018.23.053.337.209.373.54.658.96.8.75.23 1.517-.125 1.9-.782l.018-.035c.402-.64 1.17-.96 1.92-.711.854.284 1.378 1.226 1.099 2.167a1.661 1.661 0 01-2.077 1.102 1.711 1.711 0 01-.907-.711l-.017-.035c-.2-.323-.463-.58-.851-.711l-.056-.018a1.646 1.646 0 00-1.954.746 1.66 1.66 0 01-1.065.764 1.677 1.677 0 01-1.989-1.279c-.209-.906.332-1.83 1.257-2.043a1.51 1.51 0 01.296-.035h.018c.68-.071 1.151-.622 1.116-1.333a1.307 1.307 0 00-.227-.693 2.515 2.515 0 01-.366-1.403 2.39 2.39 0 01.366-1.208c.14-.195.21-.444.227-.693.018-.71-.506-1.261-1.186-1.332l-.07-.018a1.43 1.43 0 01-.299-.07l-.05-.019a1.7 1.7 0 01-1.047-2.114 1.68 1.68 0 012.094-1.101zm-5.575 10.11c.26-.264.639-.367.994-.27.355.096.633.379.728.74.095.362-.007.748-.267 1.013-.402.41-1.053.41-1.455 0a1.062 1.062 0 010-1.482zm14.845-.294c.359-.09.738.024.992.297.254.274.344.665.237 1.025-.107.36-.396.634-.756.718-.551.128-1.1-.22-1.23-.781a1.05 1.05 0 01.757-1.26zm-.064-4.39c.314.32.49.753.49 1.206 0 .452-.176.886-.49 1.206-.315.32-.74.5-1.185.5-.444 0-.87-.18-1.184-.5a1.727 1.727 0 010-2.412 1.654 1.654 0 012.369 0zm-11.243.163c.364.484.447 1.128.218 1.691a1.665 1.665 0 01-2.188.923c-.855-.36-1.26-1.358-.907-2.228a1.68 1.68 0 011.33-1.038c.593-.08 1.183.169 1.547.652zm11.545-4.221c.368 0 .708.2.892.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.892.524c-.568 0-1.03-.47-1.03-1.048 0-.579.462-1.048 1.03-1.048zm-14.358 0c.368 0 .707.2.891.524.184.324.184.724 0 1.048a1.026 1.026 0 01-.891.524c-.569 0-1.03-.47-1.03-1.048 0-.579.461-1.048 1.03-1.048zm10.031-1.475c.925 0 1.675.764 1.675 1.706s-.75 1.705-1.675 1.705-1.674-.763-1.674-1.705c0-.942.75-1.706 1.674-1.706zm-2.626-.684c.362-.082.653-.356.761-.718a1.062 1.062 0 00-.238-1.028 1.017 1.017 0 00-.996-.294c-.547.14-.881.7-.752 1.257.13.558.675.907 1.225.783zm0 16.876c.359-.087.644-.36.75-.72a1.062 1.062 0 00-.237-1.019 1.018 1.018 0 00-.985-.301 1.037 1.037 0 00-.762.717c-.108.361-.017.754.239 1.028.245.263.606.377.953.305l.043-.01zM17.19 3.5a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64a.631.631 0 00-.628.64c0 .355.28.64.628.64zm-10.38 0a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64a.631.631 0 00-.628.64c0 .355.279.64.628.64zm-5.182 7.852a.631.631 0 00-.628.64c0 .354.28.639.628.639a.63.63 0 00.627-.606l.001-.034a.62.62 0 00-.628-.64zm5.182 9.13a.631.631 0 00-.628.64c0 .355.279.64.628.64a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm10.38.018a.631.631 0 00-.628.64c0 .355.28.64.628.64a.631.631 0 00.628-.64c0-.355-.279-.64-.628-.64zm5.182-9.148a.631.631 0 00-.628.64c0 .354.279.639.628.639a.631.631 0 00.628-.64c0-.355-.28-.64-.628-.64zm-.384-4.992a.24.24 0 00.244-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249c0 .142.122.249.244.249zM11.991.497a.24.24 0 00.245-.248A.24.24 0 0011.99 0a.24.24 0 00-.244.249c0 .133.108.236.223.247l.021.001zM2.011 6.36a.24.24 0 00.245-.249.24.24 0 00-.244-.249.24.24 0 00-.244.249.24.24 0 00.244.249zm0 11.263a.24.24 0 00-.243.248.24.24 0 00.244.249.24.24 0 00.244-.249.252.252 0 00-.244-.248zm19.995-.018a.24.24 0 00-.245.248.24.24 0 00.245.25.24.24 0 00.244-.25.252.252 0 00-.244-.248z'
+  ] },
+  qwen: { title: 'Qwen', d: [
+    'M19.713 2.825h-5.907c0-.251-.066-.503-.196-.728L12.819.728A1.46 1.46 0 0 0 11.559 0h-1.58c-.52 0-1 .275-1.26.728l-2.42 4.19a1.45 1.45 0 0 0 0 1.453l.791 1.37c.26.448.74.727 1.26.727h11.36c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-.79-1.37a1.46 1.46 0 0 0-1.26-.728zM.195 9.905l2.951 5.115a1.46 1.46 0 0 0-.531.531l-.791 1.37a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h4.84c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451L5.086 7.083a1.46 1.46 0 0 0-1.26-.728h-1.58c-.52 0-1 .276-1.26.728l-.79 1.37a1.45 1.45 0 0 0 0 1.452m15.888 13.367 2.951-5.115c.217.125.469.196.728.196h1.582c.52 0 1-.275 1.26-.728l.79-1.37a1.45 1.45 0 0 0 0-1.451l-2.42-4.191a1.46 1.46 0 0 0-1.259-.728h-1.582c-.52 0-1 .276-1.259.728l-5.678 9.838a1.45 1.45 0 0 0 0 1.452l.79 1.37c.26.448.74.727 1.26.727h1.582c.52 0 1-.275 1.26-.728z'
+  ] },
+  mistral: { title: 'Mistral', d: [
+    'M3.428 3.4h3.429v3.428H3.428V3.4zm13.714 0h3.43v3.428h-3.43V3.4z',
+    'M3.428 6.828h6.857v3.429H3.429V6.828zm10.286 0h6.857v3.429h-6.857V6.828z',
+    'M3.428 10.258h17.144v3.428H3.428v-3.428z',
+    'M3.428 13.686h3.429v3.428H3.428v-3.428zm6.858 0h3.429v3.428h-3.429v-3.428zm6.856 0h3.43v3.428h-3.43v-3.428z',
+    'M0 17.114h10.286v3.429H0v-3.429zm13.714 0H24v3.429H13.714v-3.429z'
+  ] },
+  meta: { title: 'Llama', d: [
+    'M6.897 4h-.024l-.031 2.615h.022c1.715 0 3.046 1.357 5.94 6.246l.175.297.012.02 1.62-2.438-.012-.019a48.763 48.763 0 00-1.098-1.716 28.01 28.01 0 00-1.175-1.629C10.413 4.932 8.812 4 6.896 4z',
+    'M6.873 4C4.95 4.01 3.247 5.258 2.02 7.17a4.352 4.352 0 00-.01.017l2.254 1.231.011-.017c.718-1.083 1.61-1.774 2.568-1.785h.021L6.896 4h-.023z',
+    'M2.019 7.17l-.011.017C1.2 8.447.598 9.995.274 11.664l-.005.022 2.534.6.004-.022c.27-1.467.786-2.828 1.456-3.845l.011-.017L2.02 7.17z',
+    'M2.807 12.264l-2.533-.6-.005.022c-.177.918-.267 1.851-.269 2.786v.023l2.598.233v-.023a12.591 12.591 0 01.21-2.44z',
+    'M2.677 15.537a5.462 5.462 0 01-.079-.813v-.022L0 14.468v.024a8.89 8.89 0 00.146 1.652l2.535-.585a4.106 4.106 0 01-.004-.022z',
+    'M3.27 16.89c-.284-.31-.484-.756-.589-1.328l-.004-.021-2.535.585.004.021c.192 1.01.568 1.85 1.106 2.487l.014.017 2.018-1.745a2.106 2.106 0 01-.015-.016z',
+    'M10.78 9.654c-1.528 2.35-2.454 3.825-2.454 3.825-2.035 3.2-2.739 3.917-3.871 3.917a1.545 1.545 0 01-1.186-.508l-2.017 1.744.014.017C2.01 19.518 3.058 20 4.356 20c1.963 0 3.374-.928 5.884-5.33l1.766-3.13a41.283 41.283 0 00-1.227-1.886z',
+    'M13.502 5.946l-.016.016c-.4.43-.786.908-1.16 1.416.378.483.768 1.024 1.175 1.63.48-.743.928-1.345 1.367-1.807l.016-.016-1.382-1.24z',
+    'M20.918 5.713C19.853 4.633 18.583 4 17.225 4c-1.432 0-2.637.787-3.723 1.944l-.016.016 1.382 1.24.016-.017c.715-.747 1.408-1.12 2.176-1.12.826 0 1.6.39 2.27 1.075l.015.016 1.589-1.425-.016-.016z',
+    'M23.998 14.125c-.06-3.467-1.27-6.566-3.064-8.396l-.016-.016-1.588 1.424.015.016c1.35 1.392 2.277 3.98 2.361 6.971v.023h2.292v-.022z',
+    'M23.998 14.15v-.023h-2.292v.022c.004.14.006.282.006.424 0 .815-.121 1.474-.368 1.95l-.011.022 1.708 1.782.013-.02c.62-.96.946-2.293.946-3.91 0-.083 0-.165-.002-.247z',
+    'M21.344 16.52l-.011.02c-.214.402-.519.67-.917.787l.778 2.462a3.493 3.493 0 00.438-.182 3.558 3.558 0 001.366-1.218l.044-.065.012-.02-1.71-1.784z',
+    'M19.92 17.393c-.262 0-.492-.039-.718-.14l-.798 2.522c.449.153.927.222 1.46.222.492 0 .943-.073 1.352-.215l-.78-2.462c-.167.05-.341.075-.517.073z',
+    'M18.323 16.534l-.014-.017-1.836 1.914.016.017c.637.682 1.246 1.105 1.937 1.337l.797-2.52c-.291-.125-.573-.353-.9-.731z',
+    'M18.309 16.515c-.55-.642-1.232-1.712-2.303-3.44l-1.396-2.336-.011-.02-1.62 2.438.012.02.989 1.668c.959 1.61 1.74 2.774 2.493 3.585l.016.016 1.834-1.914a2.353 2.353 0 01-.014-.017z'
+  ] },
+  ollama: { title: 'Ollama', d: [
+    'M7.905 1.09c.216.085.411.225.588.41.295.306.544.744.734 1.263.191.522.315 1.1.362 1.68a5.054 5.054 0 012.049-.636l.051-.004c.87-.07 1.73.087 2.48.474.101.053.2.11.297.17.05-.569.172-1.134.36-1.644.19-.52.439-.957.733-1.264a1.67 1.67 0 01.589-.41c.257-.1.53-.118.796-.042.401.114.745.368 1.016.737.248.337.434.769.561 1.287.23.934.27 2.163.115 3.645l.053.04.026.019c.757.576 1.284 1.397 1.563 2.35.435 1.487.216 3.155-.534 4.088l-.018.021.002.003c.417.762.67 1.567.724 2.4l.002.03c.064 1.065-.2 2.137-.814 3.19l-.007.01.01.024c.472 1.157.62 2.322.438 3.486l-.006.039a.651.651 0 01-.747.536.648.648 0 01-.54-.742c.167-1.033.01-2.069-.48-3.123a.643.643 0 01.04-.617l.004-.006c.604-.924.854-1.83.8-2.72-.046-.779-.325-1.544-.8-2.273a.644.644 0 01.18-.886l.009-.006c.243-.159.467-.565.58-1.12a4.229 4.229 0 00-.095-1.974c-.205-.7-.58-1.284-1.105-1.683-.595-.454-1.383-.673-2.38-.61a.653.653 0 01-.632-.371c-.314-.665-.772-1.141-1.343-1.436a3.288 3.288 0 00-1.772-.332c-1.245.099-2.343.801-2.67 1.686a.652.652 0 01-.61.425c-1.067.002-1.893.252-2.497.703-.522.39-.878.935-1.066 1.588a4.07 4.07 0 00-.068 1.886c.112.558.331 1.02.582 1.269l.008.007c.212.207.257.53.109.785-.36.622-.629 1.549-.673 2.44-.05 1.018.186 1.902.719 2.536l.016.019a.643.643 0 01.095.69c-.576 1.236-.753 2.252-.562 3.052a.652.652 0 01-1.269.298c-.243-1.018-.078-2.184.473-3.498l.014-.035-.008-.012a4.339 4.339 0 01-.598-1.309l-.005-.019a5.764 5.764 0 01-.177-1.785c.044-.91.278-1.842.622-2.59l.012-.026-.002-.002c-.293-.418-.51-.953-.63-1.545l-.005-.024a5.352 5.352 0 01.093-2.49c.262-.915.777-1.701 1.536-2.269.06-.045.123-.09.186-.132-.159-1.493-.119-2.73.112-3.67.127-.518.314-.95.562-1.287.27-.368.614-.622 1.015-.737.266-.076.54-.059.797.042zm4.116 9.09c.936 0 1.8.313 2.446.855.63.527 1.005 1.235 1.005 1.94 0 .888-.406 1.58-1.133 2.022-.62.375-1.451.557-2.403.557-1.009 0-1.871-.259-2.493-.734-.617-.47-.963-1.13-.963-1.845 0-.707.398-1.417 1.056-1.946.668-.537 1.55-.849 2.485-.849zm0 .896a3.07 3.07 0 00-1.916.65c-.461.37-.722.835-.722 1.25 0 .428.21.829.61 1.134.455.347 1.124.548 1.943.548.799 0 1.473-.147 1.932-.426.463-.28.7-.686.7-1.257 0-.423-.246-.89-.683-1.256-.484-.405-1.14-.643-1.864-.643zm.662 1.21l.004.004c.12.151.095.37-.056.49l-.292.23v.446a.375.375 0 01-.376.373.375.375 0 01-.376-.373v-.46l-.271-.218a.347.347 0 01-.052-.49.353.353 0 01.494-.051l.215.172.22-.174a.353.353 0 01.49.051zm-5.04-1.919c.478 0 .867.39.867.871a.87.87 0 01-.868.871.87.87 0 01-.867-.87.87.87 0 01.867-.872zm8.706 0c.48 0 .868.39.868.871a.87.87 0 01-.868.871.87.87 0 01-.867-.87.87.87 0 01.867-.872zM7.44 2.3l-.003.002a.659.659 0 00-.285.238l-.005.006c-.138.189-.258.467-.348.832-.17.692-.216 1.631-.124 2.782.43-.128.899-.208 1.404-.237l.01-.001.019-.034c.046-.082.095-.161.148-.239.123-.771.022-1.692-.253-2.444-.134-.364-.297-.65-.453-.813a.628.628 0 00-.107-.09L7.44 2.3zm9.174.04l-.002.001a.628.628 0 00-.107.09c-.156.163-.32.45-.453.814-.29.794-.387 1.776-.23 2.572l.058.097.008.014h.03a5.184 5.184 0 011.466.212c.086-1.124.038-2.043-.128-2.722-.09-.365-.21-.643-.349-.832l-.004-.006a.659.659 0 00-.285-.239h-.004z'
+  ] },
+  openrouter: { title: 'OpenRouter', d: [
+    'M18.654 3.87a5.087 5.087 0 110 10.174L23.7 19.09c.64.641.187 1.737-.72 1.737H8.48a8.479 8.479 0 010-16.958h10.175zM8.479 7.26a5.087 5.087 0 100 10.176 5.087 5.087 0 000-10.175z'
+  ] }
+}
+
+// Which mark a model gets: from its own name first, then from its provider. A route's other words (an assignee, a
+// lane) are never read: a profile named after one company can run another's model. The rules
+// are the omher app's. Empty: no known mark, and nothing is drawn.
+const MODEL_MARK_RULES = [
+  [/claude|opus|sonnet|haiku|fable|anthropic/i, 'claude'],
+  [/\bgpt|(^|[/\s-])o[1-9]\b|openai|codex|chatgpt/i, 'openai'],
+  [/gemini|gemma|google/i, 'gemini'],
+  [/deepseek/i, 'deepseek'],
+  [/grok|x-ai|\bxai\b/i, 'grok'],
+  [/kimi|moonshot/i, 'kimi'],
+  [/glm|zhipu|z-ai|\bzai\b/i, 'zhipu'],
+  [/qwen|qwq|alibaba/i, 'qwen'],
+  [/mistral|mixtral|codestral|magistral|devstral/i, 'mistral'],
+  [/llama|\bmeta\b/i, 'meta']
+]
+const PROVIDER_MARK_RULES = [
+  [/openrouter/i, 'openrouter'],
+  [/ollama/i, 'ollama'],
+  [/claude|anthropic/i, 'claude'],
+  [/openai|codex/i, 'openai'],
+  [/gemini|google/i, 'gemini'],
+  [/deepseek/i, 'deepseek'],
+  [/xai|x-ai|grok/i, 'grok']
+]
+export function modelMarkId(model, provider) {
+  const named = function (rules, text) {
+    const found = rules.find(function (rule) {
+      return rule[0].test(text)
+    })
+    return found ? found[1] : ''
+  }
+  return named(MODEL_MARK_RULES, safeText(model)) || named(PROVIDER_MARK_RULES, safeText(provider))
+}
+
+// Whether the app draws its redesigned shell: the mark on the root that the stylesheet's gate reads.
+export function redesignedShell() {
+  const root = typeof document !== 'undefined' && document ? document.documentElement : null
+  return !!root && typeof root.getAttribute === 'function' && root.getAttribute('data-shell') === 'portal'
+}
+
+// The order the pane draws its sections in. The classic shell keeps the OMH TUI's order. The redesigned shell's pane
+// sits beside a chat as one of its side panels, read at a glance by someone running agents: the run and what failed
+// in it come first, then who is working and the head's own plan, what OMH caught after them, and what it cost last.
+// What joins the parts of one line: the OMH TUI's middle dot in the classic shell, a comma in the redesigned one,
+// where a line is read as a sentence.
+export function joinParts(parts, redesigned) {
+  return parts.filter(Boolean).join(redesigned ? ', ' : ' · ')
+}
+
+export function sectionOrder(redesigned) {
+  return redesigned ? ['dag', 'agents', 'plan', 'catches', 'usage'] : ['usage', 'catches', 'plan', 'dag', 'agents']
+}
+
+// Whether a section the person never folded or opened starts open: every one, but the redesigned shell's usage, which
+// starts as its one line (tokens and cost in its header).
+export function startsOpen(id, redesigned) {
+  return !(redesigned && id === 'usage')
+}
+
 export function pollInterval(busy) {
   return busy ? BUSY_POLL_MS : POLL_MS
+}
+
+// The page's reads hold only dag runs, and `omh_dag` says when it wrote one. Once one such event has reached this
+// window the event is what moves the page, and its timer is the floor under a run written from a process with no
+// Desktop window (a chat on another channel) or a child that ended before the head settled it.
+export function pagePollInterval(busy) {
+  return pushSeen ? PUSHED_POLL_MS : pollInterval(busy)
 }
 
 export function scopeLabel(sessionId) {
@@ -1342,9 +1693,10 @@ export function subagentSummary(payload) {
   const tally = agentTally(payload)
   const parts = []
   if (tally.subagents.length) parts.push(t('subagentsSummary', { count: tally.subagents.length }))
-  if (exceeds(tally.subagentsRunning, 0)) parts.push(`● ${tally.subagentsRunning}`)
+  const quiet = redesignedShell()
+  if (exceeds(tally.subagentsRunning, 0)) parts.push(quiet ? t('stateRunning', { count: tally.subagentsRunning }) : `● ${tally.subagentsRunning}`)
   if (tally.hidden && !tally.routes.length) parts.push(t('subagentsMore', { count: tally.hidden }))
-  return parts.join(' · ')
+  return joinParts(parts, quiet)
 }
 
 // The badge row: the session-wide findings the TUI header draws, each only
@@ -1626,6 +1978,7 @@ export function delegationView(payload) {
   if (graph.counts_only) return countsOnlyView(graph)
   const lanes = runLanesOf(graph)
   if (!lanes.length) return null
+  const quiet = redesignedShell()
   const settled = dagRunSummary(graph)
   const tally = LANE_STATE_ORDER.filter(function (state) {
     return state !== 'done'
@@ -1642,15 +1995,17 @@ export function delegationView(payload) {
       return entry[1]
     })
     .map(function (entry) {
-      return `${LANE_GLYPHS[entry[0]]} ${entry[1]}`
+      return quiet ? t('dagStateCount', { count: entry[1], state: stateWord(entry[0]) }) : `${LANE_GLYPHS[entry[0]]} ${entry[1]}`
     })
   const unchecked = countOf(lanes, function (node) {
     return node.handoff_checked === false
   })
-  const tail = tally.join('  ')
+  const name = safeText(graph.name) || t('dagDefaultName')
+  const rest = [quiet ? tally.join(', ') : tally.join('  '), unchecked ? t('dagUnchecked', { count: unchecked }) : '']
   return {
     // The section is already labelled DAG and counts done/total, so the line is the run's name and what is not done.
-    summary: [safeText(graph.name) || t('dagDefaultName'), tail, unchecked ? t('dagUnchecked', { count: unchecked }) : ''].filter(Boolean).join(' · '),
+    // The redesigned shell says the counts in words: `name: 1 running, 2 failed`.
+    summary: quiet ? [name, joinParts(rest, true)].filter(Boolean).join(': ') : joinParts([name].concat(rest), false),
     settled: !!settled,
     done: countOf(lanes, function (node) {
       return node.state === 'done'
@@ -2515,6 +2870,319 @@ export function markedLanes(dag, mark) {
 }
 
 // ---------------------------------------------------------------------------
+// The DAG page's model: the runs `/runs` lists (`omh_desktop_runs/v1`) and one
+// run in full from `/run` (`omh_desktop_run/v1`), as `desktop_runs.py` builds
+// them. Nothing is worked out here that the backend did not send, beyond
+// putting live runs first, counting, and laying a run's nodes out as the graph
+// the pane's own view draws.
+// ---------------------------------------------------------------------------
+
+// A run that is not over: still moving, held by the person, or waiting on a repair. `unavailable` (its ledger was
+// pruned) is not one: nothing vouches that it moves.
+const LIVE_RUN_STATES = new Set(['running', 'paused', 'needs_repair'])
+// A run's state (`dag_run.run_state`) as the lane state whose glyph and colour its row takes.
+const RUN_STATE_LANES = { running: 'running', paused: 'waiting', needs_repair: 'stuck', stopped: 'failed', cancelled: 'interrupted', done: 'done' }
+// The backend's own cuts (`desktop_runs.GOAL_CHARS`, `SUMMARY_CHARS`), longer than `safeText` keeps.
+const GOAL_CHARS = 240
+const SUMMARY_CHARS = 200
+
+function stamp(value) {
+  return Number.isFinite(value) && exceeds(value, 0) ? value : null
+}
+
+function wholeCount(value) {
+  return Number.isInteger(value) && reaches(value, 0) ? value : 0
+}
+
+// One run as its row and the page's head read it.
+export function runEntry(raw) {
+  const counts = raw.counts && typeof raw.counts === 'object' ? raw.counts : {}
+  const state = safeText(raw.state)
+  const lane = own(RUN_STATE_LANES, state) ? RUN_STATE_LANES[state] : 'unknown'
+  const run = safeText(raw.run)
+  return {
+    key: safeText(raw.key),
+    run,
+    title: safeText(raw.title) || run,
+    goal: sanitizeText(raw.goal).slice(0, GOAL_CHARS),
+    state,
+    live: LIVE_RUN_STATES.has(state),
+    glyph: laneMark(lane).glyph,
+    tone: segmentTone(`status:${lane}`),
+    word: stateWord(state) || '?',
+    session: safeText(raw.session),
+    counts: {
+      total: wholeCount(counts.total),
+      done: wholeCount(counts.done),
+      running: wholeCount(counts.running),
+      out: wholeCount(counts.out),
+      failed: wholeCount(counts.failed),
+      parked: wholeCount(counts.parked),
+      waiting: wholeCount(counts.waiting)
+    },
+    started: stamp(raw.started),
+    updated: stamp(raw.updated),
+    ended: stamp(raw.ended),
+    verdict: safeText(raw.verdict)
+  }
+}
+
+// The list: live runs first, then the earlier ones, each group in the order the backend sent (newest change first).
+export function runsModel(payload) {
+  const entries = rows(payload && payload.runs)
+    .map(runEntry)
+    .filter(function (entry) {
+      return entry.key && entry.run
+    })
+  return {
+    live: entries.filter(function (entry) {
+      return entry.live
+    }),
+    earlier: entries.filter(function (entry) {
+      return !entry.live
+    }),
+    truncated: !!payload && payload.truncated === true
+  }
+}
+
+// Whether any listed run is moving now: the list is read faster while one is.
+export function runsBusy(payload) {
+  return rows(payload && payload.runs).some(function (item) {
+    return item.state === 'running'
+  })
+}
+
+// The run the page shows: the one asked for by session key and run id; else that chat's run of that id, or the first
+// of that chat's runs (a live one where it has any); else the first listed.
+export function pickedRun(model, want) {
+  const all = model.live.concat(model.earlier)
+  const asked = want || {}
+  const first = function (test) {
+    return all.find(test) || null
+  }
+  return (
+    (asked.key
+      ? first(function (entry) {
+          return entry.key === asked.key && entry.run === asked.run
+        })
+      : null) ||
+    (asked.session && asked.run
+      ? first(function (entry) {
+          return entry.session === asked.session && entry.run === asked.run
+        })
+      : null) ||
+    (asked.session
+      ? first(function (entry) {
+          return entry.session === asked.session
+        })
+      : null) ||
+    all[0] ||
+    null
+  )
+}
+
+// The newest live run of one chat, for its row's chip; null where the chat has none.
+export function liveRunOf(payload, sessionId) {
+  if (!sessionId) return null
+  const raw = rows(payload && payload.runs).find(function (item) {
+    return item.session === sessionId && LIVE_RUN_STATES.has(item.state)
+  })
+  return raw ? runEntry(raw) : null
+}
+
+// `4m`, `2h`, `3d`: how long ago, at the grain a list row needs.
+export function agoText(seconds) {
+  if (!Number.isFinite(seconds)) return ''
+  const past = Math.max(0, Math.floor(seconds))
+  if (exceeds(60, past)) return `${past}s`
+  if (exceeds(3600, past)) return `${Math.floor(past / 60)}m`
+  if (exceeds(86400, past)) return `${Math.floor(past / 3600)}h`
+  return `${Math.floor(past / 86400)}d`
+}
+
+// A row's last cell: how long a live run has been going, how long ago an earlier one ended (or last changed).
+export function runWhen(entry, now) {
+  if (entry.live) return entry.started === null ? '' : agoText(now - entry.started)
+  const at = entry.ended === null ? entry.updated : entry.ended
+  return at === null ? '' : t('pgAgo', { time: agoText(now - at) })
+}
+
+// A dag node's derived state (`dag_run.derive`) as the lane state its card is drawn in and the word beside it:
+// `delegation_graph._DAG_VIEW`, held equal by tests/test_desktop_half.py. A superseded node is not drawn.
+export const RUN_NODE_VIEW = {
+  accepted: ['done', 'accepted'],
+  repaired: ['done', 'repaired'],
+  carried: ['done', 'carried'],
+  failed: ['failed', 'failed'],
+  blocked: ['failed', 'blocked'],
+  handed_out: ['dispatched', 'handed out'],
+  running: ['running', 'running'],
+  returned: ['dispatched', 'returned'],
+  ready: ['waiting', 'ready'],
+  waiting: ['waiting', 'waiting'],
+  held: ['waiting', 'held'],
+  cancelled: ['interrupted', 'cancelled'],
+  interrupted: ['interrupted', 'stopped'],
+  parked: ['waiting', 'parked']
+}
+const SATISFIED_NODE_STATES = new Set(['accepted', 'repaired', 'carried'])
+// The run states in which a held node may still run by itself (`delegation_graph.DAG_OPEN_STATES`).
+const MOVING_RUN_STATES = new Set(['running', 'paused'])
+
+function nodeDeps(record) {
+  return (Array.isArray(record.deps) ? record.deps : []).map(safeText).filter(Boolean)
+}
+
+// One run's nodes in the delegation graph's shape, so `dagModel` lays them out and the pane's view draws them: a
+// lane a node, an edge a dependency. `/run` sends no usage and no child clock, so the cards carry neither. Null
+// where the answer holds no run.
+export function runGraph(detail) {
+  const run = detail && detail.run && typeof detail.run === 'object' ? detail.run : null
+  if (!run) return null
+  const records = rows(detail.nodes).filter(function (record) {
+    return safeText(record.id) && record.state !== 'superseded'
+  })
+  const stateOf = {}
+  records.forEach(function (record) {
+    stateOf[safeText(record.id)] = safeText(record.state)
+  })
+  const moving = MOVING_RUN_STATES.has(safeText(run.state))
+  const nodes = []
+  const edges = []
+  records.forEach(function (record) {
+    const id = safeText(record.id)
+    const raw = stateOf[id]
+    const view = own(RUN_NODE_VIEW, raw) ? RUN_NODE_VIEW[raw] : ['unknown', raw]
+    const deps = nodeDeps(record).filter(function (dep) {
+      return own(stateOf, dep)
+    })
+    const attempts = rows(record.attempts)
+    nodes.push({
+      id,
+      kind: 'lane',
+      title: safeText(record.label) || id,
+      // A held node of a run that is not moving will not run by itself (`delegation_graph._add_dag_nodes`).
+      state: raw === 'held' && !moving ? 'interrupted' : view[0],
+      status: view[1],
+      category: safeText(record.category),
+      model: safeText(record.model),
+      role: safeText(record.role),
+      dag_origin: safeText(record.origin),
+      waits_on:
+        raw === 'waiting'
+          ? countOf(deps, function (dep) {
+              return !SATISFIED_NODE_STATES.has(stateOf[dep])
+            })
+          : 0,
+      summary: attempts.length ? attempts[attempts.length - 1].summary : ''
+    })
+    deps.forEach(function (from) {
+      edges.push({ from, to: id, kind: 'depends_on' })
+    })
+  })
+  return { status: 'active', source: 'dag_run', name: safeText(run.title) || safeText(run.run), nodes, edges }
+}
+
+// The nodes of a run an older repair group left behind: the backend sends them, the graph does not draw them.
+export function supersededCount(detail) {
+  return countOf(rows(detail && detail.nodes), function (record) {
+    return record.state === 'superseded'
+  })
+}
+
+// C0 and C1 controls except tab and newline, and the bidi controls that reorder what a reader sees: the backend drops
+// them from a handoff (`desktop_runs._DROPPED`), and so does the page, whatever answered.
+const HANDOFF_CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g
+
+// A handoff as written, lines kept: text a child wrote, shown as text and never as markup.
+export function handoffText(value) {
+  return String(value ?? '')
+    .replace(ESCAPE_SEQUENCE, '')
+    .replace(HANDOFF_CONTROLS, '')
+}
+
+// An address the page may hand to the host's external-link door: one the URL parser reads as `https:` with no
+// credentials in it. `label` is its host and path, what the link shows. Null for anything else.
+export function safeLink(value) {
+  if (typeof value !== 'string') return null
+  try {
+    const url = new URL(value)
+    if (url.protocol !== 'https:' || url.username || url.password) return null
+    return { href: url.href, label: `${url.host}${url.pathname}` }
+  } catch (error) {
+    return null
+  }
+}
+
+function parkView(raw) {
+  const park = raw && typeof raw === 'object' ? raw : null
+  if (!park) return null
+  return {
+    handle: sanitizeText(park.handle).slice(0, 120),
+    wakeAt: stamp(park.wake_at),
+    wakeAsked: stamp(park.wake_asked),
+    parksLeft: Number.isInteger(park.parks_left) ? park.parks_left : null
+  }
+}
+
+// One node of a run as the page's detail reads it: every attempt, the park, the handoff and the links.
+export function runNodeView(record) {
+  const handoff = record.handoff && typeof record.handoff === 'object' ? record.handoff : {}
+  const id = safeText(record.id)
+  return {
+    id,
+    label: safeText(record.label) || id,
+    state: safeText(record.state),
+    role: safeText(record.role),
+    category: safeText(record.category),
+    model: safeText(record.model),
+    provider: safeText(record.provider),
+    route: safeText(record.route),
+    routeWhy: safeText(record.route_why),
+    childSession: safeText(record.child_session),
+    attempts: rows(record.attempts).map(function (attempt, index) {
+      return {
+        n: Number.isInteger(attempt.n) && exceeds(attempt.n, 0) ? attempt.n : index + 1,
+        state: safeText(attempt.state) || 'open',
+        started: stamp(attempt.started),
+        ended: stamp(attempt.ended),
+        summary: sanitizeText(attempt.summary).slice(0, SUMMARY_CHARS),
+        parked: parkView(attempt.parked)
+      }
+    }),
+    parked: parkView(record.parked),
+    handoff: { text: handoffText(handoff.text), truncated: handoff.truncated === true, present: handoff.present === true },
+    // A link is one only where it passes `safeLink`; anything else the backend sent is shown as plain text.
+    links: rows(record.links).map(function (link) {
+      return { text: sanitizeText(link.url).slice(0, SUMMARY_CHARS), kind: safeText(link.kind), link: safeLink(link.url) }
+    })
+  }
+}
+
+// The verdict's reason codes (`dag_run.goal_verdict`), each as words: `criteria_unmet:api,docs` reads
+// `criteria unmet: api,docs`.
+export function verdictReasons(raw, verdict) {
+  return (Array.isArray(raw) ? raw : [])
+    .map(function (code) {
+      const text = safeText(code)
+      const colon = text.indexOf(':')
+      if (colon === -1) return text === verdict ? '' : humanState(text)
+      // What follows the colon is a list of ids the backend joins with a bare comma: one space after each.
+      const named = text
+        .slice(colon + 1)
+        .split(',')
+        .map(function (part) {
+          return part.trim()
+        })
+        .filter(Boolean)
+        .join(', ')
+      // Beside the verdict's own word, a reason that opens with the same word says only what follows it.
+      return text.slice(0, colon) === verdict ? named : `${humanState(text.slice(0, colon))}: ${named}`
+    })
+    .filter(Boolean)
+}
+
+// ---------------------------------------------------------------------------
 // What the pane and the status item render from one poll: the payload when
 // the reader answered, otherwise the one state the surface must say. A
 // transport failure keeps the last payload on screen under a quiet notice.
@@ -2729,15 +3397,15 @@ export function graphNodeView(nodeRecord) {
 // two box-drawing cells meet and a border reads dotted.
 // ---------------------------------------------------------------------------
 
-const MONO = "'JetBrains Mono',var(--font-mono,var(--dt-font-mono,monospace))"
+const MONO = 'var(--omh-mono)'
 
 export const PANE_CSS = `
 .omh-pane{display:flex;flex-direction:column;height:100%;min-width:0;container-type:inline-size;font-family:var(--font-sans,var(--dt-font-sans,sans-serif));font-size:12px;line-height:1.4;color:var(--ui-text-primary)}
-.omh-pane,.omh-bar,.omh-pane-tip{--omh-text-readable:color-mix(in srgb,var(--ui-text-secondary),var(--ui-text-tertiary));--omh-warn:color-mix(in srgb,var(--ui-yellow) 72%,var(--ui-text-primary));--omh-edge:color-mix(in srgb,var(--ui-purple) 55%,var(--background));--omh-brand:color-mix(in srgb,color-mix(in srgb,var(--ui-red) 60%,var(--ui-purple)) 85%,var(--ui-text-primary));--omh-label:color-mix(in srgb,var(--ui-orange) 65%,var(--ui-text-primary));--omh-run:color-mix(in srgb,var(--ui-blue) 60%,var(--ui-text-primary));--omh-bad:color-mix(in srgb,var(--ui-red) 80%,var(--ui-text-primary));--omh-lilac:color-mix(in srgb,var(--ui-purple) 60%,var(--ui-text-primary));--omh-lime:color-mix(in srgb,color-mix(in srgb,var(--ui-green) 50%,var(--ui-yellow)) 75%,var(--ui-text-primary));--omh-row-hover:var(--ui-row-hover-background,var(--chrome-action-hover));--omh-row-active:var(--ui-row-active-background,var(--chrome-action-hover));--omh-mark:color-mix(in srgb,var(--ui-base) 50%,var(--background));--omh-ok:color-mix(in srgb,var(--ui-green) 75%,var(--ui-text-primary))}
+.omh-pane,.omh-bar,.omh-pane-tip{--omh-text-readable:color-mix(in srgb,var(--ui-text-secondary),var(--ui-text-tertiary));--omh-warn:color-mix(in srgb,var(--ui-yellow) 72%,var(--ui-text-primary));--omh-edge:color-mix(in srgb,var(--ui-purple) 55%,var(--background));--omh-brand:color-mix(in srgb,color-mix(in srgb,var(--ui-red) 60%,var(--ui-purple)) 85%,var(--ui-text-primary));--omh-label:color-mix(in srgb,var(--ui-orange) 65%,var(--ui-text-primary));--omh-run:color-mix(in srgb,var(--ui-blue) 60%,var(--ui-text-primary));--omh-bad:color-mix(in srgb,var(--ui-red) 80%,var(--ui-text-primary));--omh-lilac:color-mix(in srgb,var(--ui-purple) 60%,var(--ui-text-primary));--omh-lime:color-mix(in srgb,color-mix(in srgb,var(--ui-green) 50%,var(--ui-yellow)) 75%,var(--ui-text-primary));--omh-row-hover:var(--ui-row-hover-background,var(--chrome-action-hover));--omh-row-active:var(--ui-row-active-background,var(--chrome-action-hover));--omh-mark:color-mix(in srgb,var(--ui-base) 50%,var(--background));--omh-ok:color-mix(in srgb,var(--ui-green) 75%,var(--ui-text-primary));--omh-mono:'JetBrains Mono',var(--font-mono,var(--dt-font-mono,monospace));--omh-pick:var(--omh-brand);--omh-r-pill:999px;--omh-r-card:8px;--omh-r-row:6px;--omh-r-ctl:4px;--omh-r-node:var(--radius-sm,2px);--omh-box-edge:color-mix(in srgb,var(--omh-edge) 55%,transparent);--omh-box-fill:color-mix(in srgb,var(--omh-brand) 5%,var(--ui-bg-card,transparent))}
 .omh-pane-mono{font-family:${MONO};font-variant-numeric:tabular-nums}
 .omh-pane-head{display:flex;align-items:center;gap:8px;height:28px;padding:4px 10px 0;min-width:0}
 .omh-pane-brand{font-size:13px;font-weight:600;white-space:nowrap;color:var(--omh-brand)}
-.omh-pane-state{display:flex;align-items:center;gap:5px;min-width:0;margin-left:auto;padding:1px 8px;border-radius:999px;font-size:10.5px;font-weight:500;color:var(--ui-text-secondary);background:color-mix(in srgb,var(--ui-text-primary) 8%,transparent);white-space:nowrap}
+.omh-pane-state{display:flex;align-items:center;gap:5px;min-width:0;margin-left:auto;padding:1px 8px;border-radius:var(--omh-r-pill);font-size:10.5px;font-weight:500;color:var(--ui-text-secondary);background:color-mix(in srgb,var(--ui-text-primary) 8%,transparent);white-space:nowrap}
 .omh-pane-state[data-tone=accent]{color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 14%,transparent)}
 .omh-pane-state[data-tone=warn]{color:var(--omh-warn);background:color-mix(in srgb,var(--omh-warn) 14%,transparent)}
 .omh-pane-state[data-tone=error]{color:var(--omh-bad);background:color-mix(in srgb,var(--omh-bad) 12%,transparent)}
@@ -2749,7 +3417,7 @@ export const PANE_CSS = `
 .omh-pane-body{min-height:0;flex:1;overflow-y:auto;overscroll-behavior:contain;padding-bottom:12px}
 .omh-pane-sec{padding:2px 0 8px;border-top:1px solid var(--omh-edge)}
 .omh-pane-sec:first-child{border-top:0}
-.omh-pane-section{display:flex;align-items:center;gap:8px;min-height:24px;margin:2px 4px;padding:0 6px;min-width:0;max-width:640px;box-sizing:border-box;border-radius:4px}
+.omh-pane-section{display:flex;align-items:center;gap:8px;min-height:24px;margin:2px 4px;padding:0 6px;min-width:0;max-width:640px;box-sizing:border-box;border-radius:var(--omh-r-ctl)}
 .omh-pane-section:hover{background:var(--omh-row-hover)}
 .omh-pane-section-label{font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--omh-label);white-space:nowrap}
 .omh-pane-section-title{min-width:0;flex:1;color:var(--ui-text-secondary);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -2761,10 +3429,10 @@ export const PANE_CSS = `
 .omh-pane-phase{display:flex;align-items:center;gap:8px;margin:10px 0 3px;padding:0 2px;font-size:11px;font-weight:600;color:var(--omh-text-readable);min-width:0}
 .omh-pane-phase[data-current=true]{color:var(--ui-text-primary)}
 .omh-pane-phase-name{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.omh-pane-phase-count{margin-left:auto;padding:0 6px;border-radius:999px;font-size:10px;font-weight:500;line-height:16px;color:var(--ui-text-secondary);background:color-mix(in srgb,var(--ui-text-primary) 8%,transparent)}
+.omh-pane-phase-count{margin-left:auto;padding:0 6px;border-radius:var(--omh-r-pill);font-size:10px;font-weight:500;line-height:16px;color:var(--ui-text-secondary);background:color-mix(in srgb,var(--ui-text-primary) 8%,transparent)}
 .omh-pane-phase[data-current=true] .omh-pane-phase-count{color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 14%,transparent)}
 .omh-pane-phase-items,.omh-pane-plan-items{margin:0 -4px}
-.omh-pane-item{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr);gap:0 8px;align-items:start;min-width:0;padding:3px 6px;border-radius:6px;transition:background-color .15s}
+.omh-pane-item{position:relative;display:grid;grid-template-columns:14px minmax(0,1fr);gap:0 8px;align-items:start;min-width:0;padding:3px 6px;border-radius:var(--omh-r-row);transition:background-color .15s}
 .omh-pane-item:hover{background:var(--omh-row-hover)}
 .omh-pane-item[data-state=active]{background:color-mix(in srgb,var(--omh-run) 6%,transparent)}
 .omh-pane-item:not(:last-child)::after{content:'';position:absolute;left:12.5px;top:19px;bottom:-5px;width:1px;background:var(--ui-stroke-secondary,var(--ui-stroke-tertiary))}
@@ -2778,12 +3446,12 @@ export const PANE_CSS = `
 .omh-pane-item[data-state=active] .omh-pane-item-label{font-weight:600;color:var(--ui-text-primary)}
 .omh-pane-item[data-state=done] .omh-pane-item-label{color:var(--omh-text-readable);text-decoration:line-through;text-decoration-color:color-mix(in srgb,var(--omh-text-readable) 55%,transparent)}
 .omh-pane-item[data-state=skipped] .omh-pane-item-label{color:var(--omh-text-readable)}
-.omh-pane-item-note{display:block;width:fit-content;max-width:100%;box-sizing:border-box;margin:2px 0 1px;padding:0 6px;border-radius:4px;font-size:10.5px;line-height:17px;color:var(--omh-text-readable);background:color-mix(in srgb,var(--ui-text-primary) 6%,transparent);overflow-wrap:anywhere}
+.omh-pane-item-note{display:block;width:fit-content;max-width:100%;box-sizing:border-box;margin:2px 0 1px;padding:0 6px;border-radius:var(--omh-r-ctl);font-size:10.5px;line-height:17px;color:var(--omh-text-readable);background:color-mix(in srgb,var(--ui-text-primary) 6%,transparent);overflow-wrap:anywhere}
 .omh-pane-item-note.omh-pane-warn{background:color-mix(in srgb,var(--omh-warn) 13%,transparent)}
 .omh-pane-fold{margin:2px 0;padding:2px 0 2px 24px;font-size:11px;color:var(--omh-text-readable)}
-.omh-pane-catch{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 8px;align-items:center;margin:4px 0;padding:6px 8px;border-radius:8px;font-size:12px;line-height:1.4;color:var(--ui-text-primary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent);border:1px solid var(--ui-stroke-tertiary)}
+.omh-pane-catch{display:grid;grid-template-columns:22px minmax(0,1fr);gap:0 8px;align-items:center;margin:4px 0;padding:6px 8px;border-radius:var(--omh-r-card);font-size:12px;line-height:1.4;color:var(--ui-text-primary);background:color-mix(in srgb,var(--ui-text-primary) 4%,transparent);border:1px solid var(--ui-stroke-tertiary)}
 .omh-pane-catch[data-tone=warn]{background:color-mix(in srgb,var(--omh-warn) 6%,transparent);border-color:color-mix(in srgb,var(--omh-warn) 24%,transparent)}
-.omh-pane-catch-icon{display:grid;place-items:center;width:22px;height:22px;border-radius:6px;font-size:12px;line-height:1;background:color-mix(in srgb,var(--omh-run) 14%,transparent)}
+.omh-pane-catch-icon{display:grid;place-items:center;width:22px;height:22px;border-radius:var(--omh-r-row);font-size:12px;line-height:1;background:color-mix(in srgb,var(--omh-run) 14%,transparent)}
 .omh-pane-catch[data-tone=warn] .omh-pane-catch-icon{background:color-mix(in srgb,var(--omh-warn) 18%,transparent)}
 .omh-pane-catch-text{min-width:0;overflow-wrap:anywhere}
 .omh-pane-catch-text::first-letter{text-transform:uppercase}
@@ -2793,15 +3461,21 @@ export const PANE_CSS = `
 .omh-pane-run{padding:0 0 3px;color:var(--ui-text-secondary);overflow-wrap:anywhere}
 .omh-pane-more{padding:2px 0 0 20px;font-size:11px;color:var(--omh-text-readable)}
 .omh-pane-dv-more{align-self:center;font-size:11px;color:var(--omh-text-readable)}
-.omh-agent{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:2px 6px;align-items:baseline;min-width:0;margin:0 -6px;padding:4px 6px;border-radius:6px;transition:background-color .15s}
+.omh-agent{display:grid;grid-template-columns:14px minmax(0,1fr) auto;gap:2px 6px;align-items:baseline;min-width:0;margin:0 -6px;padding:4px 6px;border-radius:var(--omh-r-row);transition:background-color .15s}
 .omh-agent:hover{background:var(--omh-row-hover)}
 .omh-agent-glyph{text-align:center}
 .omh-agent-title{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;color:var(--ui-text-primary)}
+.omh-pane-mark{display:inline-block;flex:none;width:12px;height:12px;margin-right:5px;vertical-align:-2px;color:var(--omh-text-readable)}
+.omh-pane-dv-card{position:relative}
+.omh-pane-dv-card .omh-pane-mark{position:absolute;top:9px;right:9px;margin:0}
+.omh-pane-dv-card[data-marked=true] .omh-pane-dv-title{padding-right:16px}
 .omh-agent-id{font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
 .omh-agent-sub{grid-column:2/-1;display:grid;grid-template-columns:minmax(0,1fr) auto 52px;gap:0 6px;align-items:baseline;min-width:0;font-size:11px;color:var(--omh-text-readable)}
 .omh-agent-route{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .omh-agent-state{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .omh-agent-figure{white-space:nowrap;text-align:right}
+.omh-agent[data-native] .omh-agent-sub{grid-template-columns:minmax(0,1fr) auto auto}
+.omh-agent[data-native] .omh-agent-route{white-space:normal;overflow-wrap:anywhere}
 .omh-pane-dv-outside{margin-top:8px}
 .omh-pane-tip.tooltip-bubble{max-width:min(18rem,calc(100vw - 1.5rem));padding:8px 10px;border:1px solid var(--omh-edge);border-radius:8px;background:var(--ui-bg-elevated,var(--background));color:var(--ui-text-primary);font-size:11px;font-weight:400;line-height:1.45;box-shadow:0 8px 24px color-mix(in srgb,var(--background) 70%,transparent)}
 .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--ui-bg-elevated,var(--background))}
@@ -2824,7 +3498,7 @@ export const PANE_CSS = `
 .omh-pane-tip-rows + .omh-pane-tip-stack{padding-top:6px;border-top:1px solid color-mix(in srgb,var(--omh-edge) 70%,transparent)}
 .omh-pane-tip-stack .omh-pane-dv-stack{height:6px;margin:0;border-radius:2px}
 .omh-pane-tip-stack .omh-pane-dv-legend{flex:none;font-size:10px}
-.omh-pane-dv-runhead,.omh-pane-tok[data-size=big]{margin:2px 0 4px;padding:8px 10px;border:1px solid color-mix(in srgb,var(--omh-edge) 55%,transparent);border-radius:8px;background:color-mix(in srgb,var(--omh-brand) 5%,var(--ui-bg-card,transparent))}
+.omh-pane-dv-runhead,.omh-pane-tok[data-size=big]{margin:2px 0 4px;padding:8px 10px;border:1px solid var(--omh-box-edge);border-radius:var(--omh-r-card);background:var(--omh-box-fill)}
 .omh-pane-dv-runhead .omh-pane-run{padding:0 0 5px;font-size:13px;font-weight:600;color:var(--ui-text-primary)}
 .omh-pane-tok{min-width:0;cursor:default}
 .omh-pane-tok-top{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px}
@@ -2868,7 +3542,7 @@ export const PANE_CSS = `
 .omh-pane-dv-tl-body{display:flex;flex-direction:column;margin:2px 0 0 4px;padding:0 0 4px 10px;border-left:1px solid color-mix(in srgb,var(--omh-edge) 55%,transparent)}
 .omh-pane-dv-tl-group{display:flex;flex-direction:column;gap:1px;padding:3px 0;border-top:1px solid var(--omh-edge)}
 .omh-pane-dv-tl-group:first-child{border-top:0;padding-top:0}
-.omh-pane-dv-tl-lane{display:grid;grid-template-columns:22px 12px 7em minmax(0,1fr) 40px;column-gap:5px;align-items:center;width:100%;margin:0;padding:1px 0;border:0;border-radius:4px;background:none;font:inherit;font-size:11px;color:var(--ui-text-secondary);text-align:left;cursor:pointer}
+.omh-pane-dv-tl-lane{display:grid;grid-template-columns:22px 12px 7em minmax(0,1fr) 40px;column-gap:5px;align-items:center;width:100%;margin:0;padding:1px 0;border:0;border-radius:var(--omh-r-ctl);background:none;font:inherit;font-size:11px;color:var(--ui-text-secondary);text-align:left;cursor:pointer}
 .omh-pane-dv-tl-lane:hover,.omh-pane-dv-tl-lane:focus-visible{background:var(--ui-row-hover-background)}
 .omh-pane-dv-tl-lane[aria-pressed=true]{background:var(--ui-row-active-background);color:var(--ui-text-primary)}
 .omh-pane-dv-tl-lane .omh-pane-dv-tl-track{height:6px}
@@ -2879,7 +3553,7 @@ export const PANE_CSS = `
 .omh-pane-dv-orow{width:calc(100% + 12px);border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
 .omh-pane-dv-orow:hover{background:var(--ui-row-hover-background)}
 .omh-pane-dv-orow[aria-pressed=true]{background:var(--ui-row-active-background)}
-.omh-pane-notice{margin:6px 12px 8px;border-radius:6px;background:var(--chrome-action-hover);padding:6px 8px;font-size:11px;color:var(--omh-text-readable);overflow-wrap:anywhere}
+.omh-pane-notice{margin:6px 12px 8px;border-radius:var(--omh-r-row);background:var(--chrome-action-hover);padding:6px 8px;font-size:11px;color:var(--omh-text-readable);overflow-wrap:anywhere}
 .omh-pane-skeleton{height:10px;margin:6px 12px}
 .omh-pane-dv{min-width:0}
 @container (min-width:520px){.omh-pane-dv-facts{grid-template-columns:repeat(5,minmax(0,1fr))}}
@@ -2887,7 +3561,7 @@ export const PANE_CSS = `
 .omh-pane-dv-edges{position:absolute;left:0;top:0;z-index:0;overflow:visible;pointer-events:none}
 .omh-pane-dv-row{position:relative;z-index:1;display:flex;flex-wrap:wrap;justify-content:center;gap:44px 12px;margin-bottom:44px}
 .omh-pane-dv-row:last-child{margin-bottom:0}
-.omh-pane-dv-card{--dv-c:var(--omh-mark);box-sizing:border-box;flex:1 1 0;min-width:118px;max-width:300px;display:flex;flex-direction:column;gap:2px;margin:0;padding:7px 9px 8px;text-align:left;background:var(--ui-bg-card);border:1px solid var(--dv-c);border-radius:var(--radius-sm,2px);color:inherit;font:inherit;cursor:pointer;overflow:hidden;transition:opacity .15s,border-color .15s,background-color .15s}
+.omh-pane-dv-card{--dv-c:var(--omh-mark);box-sizing:border-box;flex:1 1 0;min-width:118px;max-width:300px;display:flex;flex-direction:column;gap:2px;margin:0;padding:7px 9px 8px;text-align:left;background:var(--ui-bg-card);border:1px solid var(--dv-c);border-radius:var(--omh-r-node);color:inherit;font:inherit;cursor:pointer;overflow:hidden;transition:opacity .15s,border-color .15s,background-color .15s}
 .omh-pane-dv-card:hover{background:color-mix(in srgb,var(--ui-bg-card),var(--ui-text-primary) 6%)}
 .omh-pane-dv-card:focus-visible{outline:2px solid var(--omh-brand);outline-offset:1px}
 .omh-pane-dv-card[data-state=running],.omh-pane-dv-card[data-state=dispatched]{position:relative;border:1.5px solid transparent}
@@ -2897,7 +3571,7 @@ export const PANE_CSS = `
 .omh-pane-dv-card[data-tone=accent]{--dv-c:var(--omh-run)}\n.omh-pane-dv-card[data-tone=ok]{--dv-c:var(--omh-ok)}
 .omh-pane-dv-card[data-tone=warn]{--dv-c:var(--omh-warn)}
 .omh-pane-dv-card[data-tone=error]{--dv-c:var(--omh-bad)}
-.omh-pane-dv-picked{border-color:var(--omh-brand);outline:1px solid var(--omh-brand)}
+.omh-pane-dv-picked{border-color:var(--omh-pick);outline:1px solid var(--omh-pick)}
 .omh-pane-dv-dim{opacity:.32}
 .omh-pane-dv-title{font-size:12px;font-weight:600;line-height:1.3;color:var(--ui-text-primary);display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;overflow-wrap:anywhere}
 .omh-pane-dv-line{font-family:${MONO};font-size:10.5px;line-height:1.35;color:var(--omh-text-readable);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
@@ -2918,7 +3592,7 @@ export const PANE_CSS = `
 .omh-pane-dv-edge[data-tone=done],.omh-pane-dv-tip[data-tone=done]{--dv-e:var(--omh-text-readable)}
 .omh-pane-dv-edge[data-tone=accent],.omh-pane-dv-tip[data-tone=accent]{--dv-e:var(--omh-run)}
 .omh-pane-dv-edge[data-tone=error],.omh-pane-dv-tip[data-tone=error]{--dv-e:var(--omh-bad)}
-.omh-pane-dv-edge[data-hot=true],.omh-pane-dv-tip[data-hot=true]{--dv-e:var(--omh-brand)}
+.omh-pane-dv-edge[data-hot=true],.omh-pane-dv-tip[data-hot=true]{--dv-e:var(--omh-pick)}
 .omh-pane-dv-edge[data-hot=true]{stroke-width:1.6}
 .omh-pane-dv-edge[data-hollow=true]{stroke-dasharray:4 3}
 .omh-pane-dv-edge[data-origin=true]{stroke-dasharray:2 3;opacity:.55}
@@ -2973,7 +3647,7 @@ export const PANE_CSS = `
 .omh-pane-dv-mrow{box-sizing:border-box;display:grid;grid-template-columns:minmax(0,1.5fr) 28px 54px minmax(60px,1fr) 56px;gap:0 8px;align-items:center;width:100%;margin:0;padding:4px 0;font-family:${MONO};font-size:11px;text-align:left;color:inherit;background:none;border:0;border-top:1px solid var(--ui-stroke-tertiary);transition:background-color .15s}
 button.omh-pane-dv-mrow{cursor:pointer}
 button.omh-pane-dv-mrow:hover{background:var(--chrome-action-hover)}
-.omh-pane-dv-mrow[data-on=true]{background:color-mix(in srgb,var(--omh-brand) 10%,transparent)}
+.omh-pane-dv-mrow[data-on=true]{background:color-mix(in srgb,var(--omh-pick) 10%,transparent)}
 .omh-pane-dv-mh{padding:0 0 3px;font-family:inherit;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--omh-text-readable);border-top:0}
 .omh-pane-dv-cell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .omh-pane-dv-num{text-align:right}
@@ -3009,11 +3683,12 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-sec[data-open=false]{padding-bottom:2px}
 .omh-pane-controls{display:inline-flex;align-items:center;gap:6px;flex:none;min-width:0;max-width:62%}
 .omh-pane-controls .omh-pane-pick{margin-left:0}
-.omh-pane-empty{display:flex;flex-direction:column;gap:1px;margin:2px 0;padding:7px 10px;border-radius:8px;font-size:11.5px;color:var(--omh-text-readable);background:color-mix(in srgb,var(--ui-text-primary) 3%,transparent)}
+.omh-pane-controls .omh-pane-pick~.omh-pane-pick{flex:none}
+.omh-pane-empty{display:flex;flex-direction:column;gap:1px;margin:2px 0;padding:7px 10px;border-radius:var(--omh-r-card);font-size:11.5px;color:var(--omh-text-readable);background:color-mix(in srgb,var(--ui-text-primary) 3%,transparent)}
 .omh-pane-empty-title{color:var(--ui-text-secondary)}
 .omh-pane-empty-quiet .omh-pane-empty-title{color:var(--omh-text-readable)}
 .omh-pane-menu-label{display:block;padding:6px 8px 2px;font-size:10px;text-transform:uppercase;letter-spacing:.06em;color:var(--omh-text-readable)}
-.omh-pane-opt-mark{display:inline-block;width:14px;color:var(--omh-brand)}
+.omh-pane-opt-mark{display:inline-block;width:14px;color:var(--omh-pick)}
 .omh-pane-seg-b:disabled{opacity:.45;cursor:default}
 .omh-pane-seg.omh-pane-dv-modes{display:flex;width:max-content;max-width:100%;margin:10px 0 4px}
 .omh-pane-dv-modes .omh-pane-seg-b{padding:2px 9px;font-size:11px}
@@ -3025,6 +3700,67 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-dv-layer-name{font-family:${MONO};font-size:11px;color:var(--ui-text-secondary);white-space:nowrap}
 .omh-pane-dv-tallies{display:flex;flex-wrap:wrap;gap:2px 8px;margin-left:auto;font-family:${MONO};font-size:10.5px}
 .omh-pane-dv-tally{white-space:nowrap}
+@container (max-width:300px){.omh-pane-section{flex-wrap:wrap}.omh-pane-section-toggle{flex-basis:14em}.omh-pane-controls{max-width:100%;margin-left:auto}.omh-pane-dv-card{min-width:100px}.omh-pane-dv-canvas{padding-right:22px}.omh-pane-dv-row{gap:44px 10px}.omh-pane-dv-mrow{grid-template-columns:28px 54px minmax(60px,1fr) 56px;row-gap:1px}.omh-pane-dv-mrow .omh-pane-dv-cell:first-child{grid-column:1/-1}.omh-pane-tok-split{grid-template-columns:minmax(0,1fr) auto}}
+/* The DAG page: the pane's root with a page's layout. A list column of rows, then the picked run; the node detail sits
+   beside the graph where the run's column is wide and under it where it is not. Its sizes are roles too. */
+.omh-pane-page{--omh-pg-pad:16px;--omh-pg-top:12px;--omh-pg-list:280px;--omh-pg-title-font:inherit;--omh-pg-title-size:15px;--omh-pg-title-weight:600}
+.omh-pane-page-head{flex:none;display:flex;align-items:baseline;gap:12px;min-width:0;padding:var(--omh-pg-top) var(--omh-pg-pad) 10px}
+.omh-pane-page-title{margin:0;font-family:var(--omh-pg-title-font);font-size:var(--omh-pg-title-size);font-weight:var(--omh-pg-title-weight);line-height:1.2;color:var(--ui-text-primary)}
+.omh-pane-page-sub{font-size:11px;color:var(--omh-text-readable);white-space:nowrap}
+.omh-pane-page-body{flex:1;min-height:0;display:grid;grid-template-columns:var(--omh-pg-list) minmax(0,1fr);border-top:1px solid var(--omh-edge)}
+.omh-pane-page-list{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;padding:4px 8px 16px;border-right:1px solid var(--omh-edge)}
+.omh-pane-page-main{min-width:0;min-height:0;overflow-y:auto;overscroll-behavior:contain;container-type:inline-size;padding:14px var(--omh-pg-pad) 0}
+.omh-pane-page-cap{display:flex;align-items:baseline;gap:8px;margin:12px 0 4px;font-size:10px;font-weight:600;text-transform:uppercase;letter-spacing:.08em;color:var(--omh-label)}
+.omh-pane-page-cap-n{margin-left:auto;font-weight:400;letter-spacing:0;text-transform:none;color:var(--omh-text-readable)}
+.omh-pane-page-list .omh-pane-page-cap{padding:0 6px}
+.omh-pane-page-run{width:100%;margin:0;border:0;background:none;font:inherit;color:inherit;text-align:left;cursor:pointer}
+.omh-pane-page-run[aria-current=true]{background:var(--omh-row-active)}
+.omh-pane-page-run:focus-visible{outline:2px solid var(--omh-pick);outline-offset:-2px}
+.omh-pane-page-line{margin:0;padding:6px;font-size:11.5px;color:var(--omh-text-readable);overflow-wrap:anywhere}
+.omh-pane-page-runhead{display:flex;flex-direction:column;gap:6px;min-width:0}
+.omh-pane-page-runline{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 12px;min-width:0}
+.omh-pane-page-name{min-width:0;margin:0;font-size:16px;font-weight:600;line-height:1.3;color:var(--ui-text-primary);overflow-wrap:anywhere}
+.omh-pane-page-state{font-family:${MONO};font-size:11px;font-weight:600;white-space:nowrap;color:var(--omh-text-readable)}
+.omh-pane-page-meta{display:flex;flex-wrap:wrap;gap:2px 12px;font-family:${MONO};font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-goal{margin:0;max-width:76ch;color:var(--ui-text-secondary);overflow-wrap:anywhere}
+.omh-pane-page-sec{min-width:0;margin-top:14px}
+.omh-pane-page-sec .omh-pane-page-cap{margin-top:0}
+.omh-pane-page-verdict{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 10px;font-size:11.5px;color:var(--omh-text-readable)}
+.omh-pane-page-verdict .omh-pane-page-cap{margin:0}
+.omh-pane-page-verdict-w{font-family:${MONO};font-weight:600}
+.omh-pane-page-crit{display:grid;grid-template-columns:14px auto minmax(0,1fr) auto;gap:0 8px;align-items:baseline;padding:4px 0;border-top:1px solid var(--omh-edge);font-size:11.5px}
+.omh-pane-page-crit-id{font-family:${MONO};font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-crit-text{min-width:0;color:var(--ui-text-secondary);overflow-wrap:anywhere}
+.omh-pane-page-crit-w{font-family:${MONO};font-size:10.5px;color:var(--omh-text-readable);white-space:nowrap}
+.omh-pane-page-work{display:grid;grid-template-columns:minmax(0,1fr);gap:16px 24px;align-items:start;margin-top:14px;padding-top:10px;border-top:1px solid var(--omh-edge)}
+.omh-pane-page-graph{min-width:0;padding-bottom:32px}
+/* A picked node's detail stays in view while its graph scrolls: a sheet at the foot of the run's column, and a
+   column of its own beside the graph where there is room for both. */
+.omh-pane-page-node{position:sticky;bottom:0;z-index:3;box-sizing:border-box;min-width:0;max-height:min(46vh,420px);margin:0 calc(-1*var(--omh-pg-pad));padding:10px var(--omh-pg-pad) 16px;overflow-y:auto;overscroll-behavior:contain;border-top:1px solid var(--omh-edge);background:var(--background)}
+@container (min-width:880px){.omh-pane-page-work[data-node=true]{grid-template-columns:minmax(0,1fr) minmax(300px,380px)}.omh-pane-page-work[data-node=true] .omh-pane-page-node{top:0;bottom:auto;z-index:auto;max-height:none;margin:0;padding:0 0 0 20px;overflow:visible;border-top:0;border-left:1px solid var(--omh-edge);background:none}}
+/* The run route carries no usage for a node, so a card on the page has no bar to fill. */
+.omh-pane-page-graph .omh-pane-dv-stack{display:none}
+.omh-pane-page-facts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px;margin-top:10px}
+.omh-pane-page-att{display:grid;grid-template-columns:auto auto minmax(0,1fr);gap:1px 8px;align-items:baseline;padding:5px 0;border-top:1px solid var(--omh-edge);font-size:11px}
+.omh-pane-page-att-n{font-family:${MONO};color:var(--omh-text-readable)}
+.omh-pane-page-att-state{font-family:${MONO};font-weight:600;color:var(--omh-text-readable)}
+.omh-pane-page-att-when{font-family:${MONO};text-align:right;color:var(--omh-text-readable);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.omh-pane-page-att-text{grid-column:1/-1;color:var(--ui-text-secondary);overflow-wrap:anywhere}
+.omh-pane-page-handoff{box-sizing:border-box;max-height:320px;margin:0;padding:8px 10px;overflow:auto;border:1px solid var(--omh-box-edge);border-radius:var(--omh-r-card);background:var(--omh-box-fill);font-family:${MONO};font-size:11px;line-height:1.5;color:var(--ui-text-secondary);white-space:pre-wrap;overflow-wrap:anywhere}
+.omh-pane-page-note{margin:4px 0 0;font-size:11px;color:var(--omh-text-readable)}
+.omh-pane-page-link{display:block;max-width:100%;margin:0;padding:3px 0;border:0;background:none;font-family:${MONO};font-size:11px;text-align:left;color:var(--omh-run);cursor:pointer;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+button.omh-pane-page-link:hover{text-decoration:underline}
+.omh-pane-page-link-off{color:var(--omh-text-readable);cursor:text;white-space:normal;overflow-wrap:anywhere}
+.omh-pane-page-act{margin:14px 0 0;padding:3px 10px;font:inherit;font-size:11.5px;color:var(--ui-text-primary);background:none;border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);cursor:pointer}
+.omh-pane-page-act:hover{background:var(--omh-row-hover)}
+.omh-pane-dag-open{flex:none;margin:0;padding:1px 5px;font:inherit;font-size:11px;line-height:1.3;color:var(--omh-text-readable);background:none;border:1px solid var(--omh-edge);border-radius:var(--omh-r-ctl);cursor:pointer}
+.omh-pane-dag-open:hover,.omh-pane-dag-open:focus-visible{color:var(--ui-text-primary);background:var(--omh-row-hover);outline:none}
+@container (max-width:720px){.omh-pane-page-body{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(96px,34%) minmax(0,1fr)}.omh-pane-page-list{border-right:0;border-bottom:1px solid var(--omh-edge)}}
+/* A chat row's chip: OMH's item in the app's own chrome, as the status bar's is, so it takes that root's roles and
+   resets what a row does not want of a bar item. */
+.omh-bar-run{height:auto;gap:0;padding:0 5px;border-radius:var(--omh-r-pill);font-family:${MONO};font-size:10px;line-height:15px;color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 14%,transparent);cursor:pointer}
+.omh-bar-run-bad{margin-right:5px;color:var(--omh-bad)}
+.omh-bar-run:hover{color:var(--omh-run);background:color-mix(in srgb,var(--omh-run) 24%,transparent)}
 /* Tone classes last: a tone on a cell wins over the cell's own resting colour. */
 .omh-pane-accent{color:var(--omh-run)}\n.omh-pane-ok{color:var(--omh-ok)}
 .omh-pane-warn{color:var(--omh-warn)}
@@ -3037,6 +3773,79 @@ button.omh-pane-section-toggle:focus-visible{outline:2px solid var(--omh-brand);
 .omh-pane-secondary{color:var(--ui-text-secondary)}
 .omh-pane-primary{color:var(--ui-text-primary)}
 .omh-pane-mark{color:var(--omh-mark)}
+
+/* The redesigned shell (data-shell='portal' on the root): the pane takes that shell's own roles, so it reads as one
+   of its side panes: its body and mono fonts, hairlines for every rule, ink for labels and what is picked, its one
+   brand blue for what runs, its status family, radius by role (chip, control, card, floating), fills where the
+   classic look draws a box, and a plain edge where it animates one. Classic reads the rules above unchanged. */
+:root[data-shell='portal'] :is(.omh-pane,.omh-bar,.omh-pane-tip){--omh-text-readable:var(--portal-text-tertiary);--omh-edge:var(--portal-stroke-hairline);--omh-brand:var(--portal-text-primary);--omh-pick:var(--portal-text-primary);--omh-label:var(--portal-text-quaternary);--omh-run:var(--portal-text-brand);--omh-ok:var(--portal-text-tertiary);--omh-warn:var(--portal-text-secondary);--omh-bad:var(--portal-status-error-ink);--omh-row-hover:var(--portal-surface-row-hover);--omh-row-active:var(--portal-surface-selected);--omh-mono:var(--portal-font-mono);--omh-r-pill:var(--portal-radius-chip);--omh-r-card:var(--portal-radius-card);--omh-r-row:var(--portal-radius-control);--omh-r-ctl:var(--portal-radius-control);--omh-r-node:var(--portal-radius-card);--omh-box-edge:transparent;--omh-box-fill:transparent}
+:root[data-shell='portal'] .omh-pane{font-family:var(--portal-font-body)}
+:root[data-shell='portal'] .omh-pane-dv-detail{padding:10px 0 0;border:0;border-top:1px solid var(--omh-edge);border-radius:0;background:none}
+:root[data-shell='portal'] :is(.omh-pane-dag-pick,.omh-pane-seg,.omh-pane-pick-opt){border-radius:var(--portal-radius-control)}
+:root[data-shell='portal'] .omh-pane-pick-menu{border-radius:var(--portal-radius-floating);background:var(--portal-surface-elevated)}
+:root[data-shell='portal'] .omh-pane-tip.tooltip-bubble{border-radius:var(--portal-radius-floating);background:var(--portal-surface-elevated)}
+:root[data-shell='portal'] .omh-pane-tip.tooltip-bubble [data-slot=tooltip-arrow]{fill:var(--portal-surface-elevated)}
+:root[data-shell='portal'] :is(.omh-pane-dv-card[data-state=running],.omh-pane-dv-card[data-state=dispatched]){border:1px solid var(--dv-c)}
+:root[data-shell='portal'] :is(.omh-pane-dv-card[data-state=running],.omh-pane-dv-card[data-state=dispatched])::before{content:none}
+:root[data-shell='portal'] :is(.omh-pane-dv-card,button.omh-pane-section-toggle):focus-visible{outline:var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);outline-offset:var(--portal-focus-ring-offset)}
+:root[data-shell='portal'] :is(.omh-pane-ub-c0,.omh-pane-dv-cr){--dv-k:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
+:root[data-shell='portal'] .omh-pane-dv-cw{--dv-k:color-mix(in srgb,var(--portal-text-primary) 38%,transparent)}
+:root[data-shell='portal'] .omh-pane-dv-in{--dv-k:color-mix(in srgb,var(--portal-text-primary) 22%,transparent)}
+:root[data-shell='portal'] .omh-pane-dv-out{--dv-k:color-mix(in srgb,var(--portal-text-primary) 85%,transparent)}
+:root[data-shell='portal'] .omh-pane-dv-bar i{background:color-mix(in srgb,var(--portal-text-primary) 62%,transparent)}
+:root[data-shell='portal'] .omh-pane-dv-card[data-tone=ok]{--dv-c:var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-page{--omh-pg-pad:var(--page-content-inset,1.5rem);--omh-pg-top:var(--portal-page-top);--omh-pg-title-font:var(--portal-font-display);--omh-pg-title-size:var(--portal-type-display-lg-size);--omh-pg-title-weight:var(--portal-weight-light)}
+:root[data-shell='portal'] :is(.omh-pane-page-run,.omh-pane-page-link,.omh-pane-page-act,.omh-pane-page-handoff,.omh-pane-dag-open):focus-visible{outline:var(--portal-focus-ring-width) solid var(--portal-focus-ring-color);outline-offset:var(--portal-focus-ring-offset)}
+/* Quiet. In the redesigned shell the pane is text on the panel's own surface: no filled box inside the panel, no pill,
+   no picture glyph, no tracked capitals, and one typeface (figures keep tabular digits). Colour says two things only:
+   the shell's brand for what runs now, its error ink for what failed. Done, waiting and parked are shades of ink. */
+:root[data-shell='portal'] .omh-pane-brand{display:none}
+:root[data-shell='portal'] .omh-pane-head{height:auto;padding:10px 10px 0}
+:root[data-shell='portal'] :is(.omh-pane-state,.omh-pane-state[data-tone]){margin-left:0;padding:0;border-radius:0;font-size:12px;color:var(--portal-text-secondary);background:none}
+:root[data-shell='portal'] .omh-pane-chips{gap:0 10px}
+:root[data-shell='portal'] .omh-pane-chips [data-slot=badge]{padding:0;border-radius:0;font-size:11px;font-weight:400;color:var(--portal-text-tertiary);background:none}
+:root[data-shell='portal'] :is(.omh-pane-section-label,.omh-pane-page-cap){font-family:inherit;font-size:11.5px;font-weight:500;text-transform:none;letter-spacing:0;color:var(--portal-text-tertiary)}
+:root[data-shell='portal'] .omh-pane-section-count{font-size:11px}
+:root[data-shell='portal'] .omh-pane-notice{padding:0;border-radius:0;background:none}
+:root[data-shell='portal'] :is(.omh-pane-catch,.omh-pane-catch[data-tone=warn]){display:block;margin:0;padding:2px 0;border:0;border-radius:0;color:var(--portal-text-secondary);background:none}
+:root[data-shell='portal'] .omh-pane-catch[data-tone=warn]{color:var(--portal-text-primary)}
+:root[data-shell='portal'] .omh-pane-catch-icon{display:none}
+:root[data-shell='portal'] .omh-pane-catch-text{display:block}
+:root[data-shell='portal'] .omh-pane-state [data-slot=status-dot]{display:none}
+:root[data-shell='portal'] .omh-pane-state-seg+.omh-pane-state-seg::before{content:',';margin:0 4px 0 0;color:inherit}
+:root[data-shell='portal'] :is(.omh-pane,.omh-bar,.omh-pane-tip) .omh-pane-mono{font-family:inherit;font-variant-numeric:tabular-nums}
+:root[data-shell='portal'] :is(.omh-pane-dv-chip,.omh-pane-dv-legend,.omh-pane-dv-mrow,.omh-pane-dv-layer-name,.omh-pane-dv-tallies){font-family:inherit;font-variant-numeric:tabular-nums}
+:root[data-shell='portal'] .omh-pane-bar{height:2px;margin:2px 0 6px;border-radius:0}
+:root[data-shell='portal'] :is(.omh-pane-bar-fill,.omh-pane-bar-fill[data-done=true]){border-radius:0;background:var(--portal-text-secondary)}
+:root[data-shell='portal'] :is(.omh-pane-phase-count,.omh-pane-phase[data-current=true] .omh-pane-phase-count){padding:0;border-radius:0;font-weight:400;color:var(--portal-text-tertiary);background:none}
+:root[data-shell='portal'] .omh-pane-item[data-state=active]{background:none}
+:root[data-shell='portal'] .omh-pane-item:not(:last-child)::after{content:none}
+:root[data-shell='portal'] .omh-pane-item .omh-pane-item-glyph{background:none;box-shadow:inset 0 0 0 1px var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-item[data-state=done] .omh-pane-item-glyph{color:var(--portal-text-tertiary);background:none;box-shadow:none}
+:root[data-shell='portal'] .omh-pane-item[data-state=active] .omh-pane-item-glyph{color:var(--omh-run);box-shadow:inset 0 0 0 1px currentColor}
+:root[data-shell='portal'] .omh-pane-item[data-state=done] .omh-pane-item-label{color:var(--portal-text-tertiary);text-decoration:none}
+:root[data-shell='portal'] :is(.omh-pane-item-note,.omh-pane-item-note.omh-pane-warn){padding:0;border-radius:0;background:none}
+:root[data-shell='portal'] :is(.omh-pane-dv-runhead,.omh-pane-tok[data-size=big]){margin:0 0 6px;padding:0;border:0;border-radius:0}
+:root[data-shell='portal'] .omh-pane-tok[data-size=big] .omh-pane-tok-v{font-size:15px;font-weight:600}
+:root[data-shell='portal'] .omh-pane-tok-v{font-size:13px;font-weight:600}
+:root[data-shell='portal'] :is(.omh-pane-tok[data-size=big] .omh-pane-dv-stack,.omh-pane-tok .omh-pane-dv-stack){height:2px;border-radius:0}
+:root[data-shell='portal'] .omh-pane-dv-card{--dv-c:var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-dv-card:is([data-tone=ok],[data-tone=warn],[data-tone=error]){--dv-c:var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-dv-card .omh-pane-dv-title{color:var(--portal-text-primary)}
+:root[data-shell='portal'] .omh-pane-dv-card .omh-pane-dv-stack{display:none}
+:root[data-shell='portal'] .omh-agent .omh-agent-key{display:none}
+:root[data-shell='portal'] .omh-pane-dv-fact-l{font-size:11.5px;text-transform:none;letter-spacing:0;color:var(--portal-text-tertiary)}
+:root[data-shell='portal'] .omh-pane-dv-fact-v{font-family:inherit;font-size:13px}
+:root[data-shell='portal'] .omh-pane-dv-badge{font-family:inherit;font-weight:500}
+:root[data-shell='portal'] .omh-pane-dv-card[data-state=done] .omh-pane-dv-title{color:var(--portal-text-secondary)}
+:root[data-shell='portal'] :is(.omh-pane-dv-edge,.omh-pane-dv-tip){--dv-e:var(--portal-stroke-strong)}
+:root[data-shell='portal'] :is(.omh-pane-dv-edge,.omh-pane-dv-tip):is([data-tone=done],[data-tone=error]){--dv-e:var(--portal-stroke-strong)}
+:root[data-shell='portal'] .omh-pane-dv-layer-tag{font-family:inherit;background:none}
+:root[data-shell='portal'] .omh-pane-dv-line{font-family:inherit;font-variant-numeric:tabular-nums}
+:root[data-shell='portal'] :is(.omh-pane-page-state,.omh-pane-page-meta,.omh-pane-page-verdict-w,.omh-pane-page-crit-id,.omh-pane-page-crit-w,.omh-pane-page-att-n,.omh-pane-page-att-state,.omh-pane-page-att-when){font-family:inherit;font-variant-numeric:tabular-nums}
+:root[data-shell='portal'] .omh-pane-page-handoff{padding:0 0 0 12px;border:0;border-left:1px solid var(--omh-edge);border-radius:0;background:none}
+:root[data-shell='portal'] :is(.omh-bar-run,.omh-bar-run:hover){padding:0;border-radius:0;font-family:inherit;font-size:11px;font-variant-numeric:tabular-nums;color:var(--portal-text-tertiary);background:none}
+:root[data-shell='portal'] .omh-bar-run:hover{color:var(--portal-text-primary)}
 `
 
 // Appends the pane's stylesheet once and returns its remover. A host with no
@@ -3077,6 +3886,24 @@ function div(className, children, key) {
 }
 function toneClass(tone) {
   return tone ? `omh-pane-${tone}` : ''
+}
+
+// A model's mark, before its name. Nothing for a model with no known mark: a placeholder dot would be one more
+// thing to read that says nothing.
+export function ModelMark({ model, provider, named }) {
+  const id = modelMarkId(model, provider)
+  if (!id) return null
+  const mark = MODEL_MARKS[id]
+  // Beside a model's full name the mark is decoration: read aloud it would say the company twice. `named` is for
+  // the one place the name is cut to its last part.
+  const said = named ? { role: 'img', 'aria-label': mark.title } : { 'aria-hidden': 'true' }
+  return node(
+    'svg',
+    { className: 'omh-pane-mark', viewBox: '0 0 24 24', fill: 'currentColor', fillRule: mark.rule || 'evenodd', 'data-mark': id, ...said },
+    mark.d.map(function (d, index) {
+      return node('path', { d }, null, `p${index}`)
+    })
+  )
 }
 
 // Every hover in the pane, and the status-bar item's, is one card in the app's tooltip layer: a line of text, or a
@@ -3326,7 +4153,8 @@ function SectionHeader({ label, title, count, countClass, column, control, open,
 // Whether the person keeps a section open, remembered across polls and windows.
 function useFold(id) {
   const [open, setOpen] = useState(function () {
-    return readStore(FOLD_STORE)[id] !== false
+    const kept = readStore(FOLD_STORE)[id]
+    return typeof kept === 'boolean' ? kept : startsOpen(id, redesignedShell())
   })
   return [
     open,
@@ -3349,7 +4177,7 @@ function EmptyLine({ title, description, tone }) {
 // is `pending` while this chat's poll has not landed, `unavailable` where the
 // reader cannot answer; both draw the same line in every section, in place of
 // a body built from data the pane cannot vouch for.
-function Section({ id, label, title, count, countClass, control, state, empty, children }) {
+function Section({ id, label, title, count, countClass, control, state, empty, summary, children }) {
   const [open, setOpen] = useFold(id)
   let body = null
   if (open) {
@@ -3364,9 +4192,10 @@ function Section({ id, label, title, count, countClass, control, state, empty, c
       {
         label,
         title: state ? '' : title,
-        count: state === 'pending' ? t('sectionPending') : state ? '' : count,
+        // Folded, a section that has a summary says it where its count stands, and keeps its control for when it is open.
+        count: state === 'pending' ? t('sectionPending') : state ? '' : !open && summary ? summary : count,
         countClass,
-        control: state ? null : control,
+        control: state || (!open && summary) ? null : control,
         open,
         onFold: setOpen
       },
@@ -3681,7 +4510,7 @@ function OutsideRow({ dag, lane, picked, onPick }) {
       span('omh-agent-title', lane.title),
       span('omh-agent-id omh-pane-mono', output),
       node('div', { className: 'omh-agent-sub' }, [
-        span('omh-agent-route omh-pane-mono', routeText(lane)),
+        span('omh-agent-route omh-pane-mono', [jsx(ModelMark, { model: lane.model }, 'mark'), routeText(lane)]),
         span(`omh-agent-state ${toneClass(lane.tone)}`, quietWord(lane.state, lane.word)),
         span('omh-agent-figure omh-pane-mono', lane.elapsed === null ? '' : elapsedText(lane.elapsed))
       ])
@@ -3703,6 +4532,7 @@ function LaneCard({ dag, lane, picked, dim, compact, onPick }) {
         'data-lane': lane.id,
         'data-tone': lane.border,
         'data-state': lane.state,
+        'data-marked': modelMarkId(lane.model) ? 'true' : undefined,
         'aria-pressed': picked,
         onClick: function () {
           onPick(picked ? '' : lane.id)
@@ -3711,6 +4541,8 @@ function LaneCard({ dag, lane, picked, dim, compact, onPick }) {
       [
         span(`omh-pane-dv-title ${named}`, lane.title),
         span(`omh-pane-dv-line omh-pane-dv-wrap ${toneClass(lane.tone)}`, laneStatus(lane)),
+        // the model the node went out on, in the card's corner: the route is OMH's choice, and the card says it
+        lane.model ? jsx(ModelMark, { model: lane.model }, 'mark') : null,
         compact ? null : jsx(UsageStack, { usage: lane.usage })
       ]
     )
@@ -4325,7 +5157,7 @@ function DagStats({ dag, mark, onMark, onPick, open, onOpen }) {
         }
       },
       [
-        span('omh-pane-dv-cell', entry.model, 'm'),
+        span('omh-pane-dv-cell', [jsx(ModelMark, { model: entry.model }, 'mark'), entry.model], 'm'),
         span('omh-pane-dv-cell omh-pane-dv-num', `${entry.count}`, 'n'),
         span('omh-pane-dv-cell omh-pane-dv-num', tokensText(allTokens(entry.total)), 't'),
         span(
@@ -4778,14 +5610,17 @@ function DagTimeline({ dag, receivedAt, pick, onPick, open, onOpen }) {
 
 // The DAG view's settings, as stored or as the defaults: fold finished and
 // far-off layers of a large run, show the figures and the stats, leave implied edges out, full cards.
-export function dagViewOptions(stored) {
+// In the redesigned shell the figures and the stats start off: the usage section and the DAG page hold them, and
+// the View menu turns them on.
+export function dagViewOptions(stored, redesigned) {
   const value = stored && typeof stored === 'object' ? stored : {}
+  const quiet = redesigned === true
   return {
     fold: FOLD_MODES.indexOf(value.fold) === -1 ? 'auto' : value.fold,
-    figures: value.figures !== false,
-    stats: value.stats !== false,
+    figures: quiet ? value.figures === true : value.figures !== false,
+    stats: quiet ? value.stats === true : value.stats !== false,
     implied: value.implied === true,
-    compact: value.compact === true
+    compact: quiet ? value.compact !== false : value.compact === true
   }
 }
 
@@ -4901,8 +5736,13 @@ function DagOptions({ options, onChange }) {
   )
 }
 
-function DagView({ dag, summary, options, onOptions, onOpen, receivedAt }) {
-  const [pick, setPick] = useState('')
+// `onPicked` hands the open lane to the caller: the DAG page holds it (`picked`) and draws its own detail beside the
+// graph, so the view draws none; the pane's view holds the lane itself and draws the detail under the cards.
+function DagView({ dag, summary, options, onOptions, onOpen, receivedAt, picked, onPicked }) {
+  const [ownPick, setOwnPick] = useState('')
+  const held = typeof onPicked === 'function'
+  const pick = held ? picked || '' : ownPick
+  const setPick = held ? onPicked : setOwnPick
   const [mark, setMark] = useState(null)
   const [statsOpen, setStatsOpen] = useState(true)
   const [timelineOpen, setTimelineOpen] = useState(false)
@@ -4968,7 +5808,7 @@ function DagView({ dag, summary, options, onOptions, onOpen, receivedAt }) {
       // Four levels, each drawn its own way (owner, 2026-11-22): the section; the run's head card, its name and
       // figures; its blocks (stats, timeline, graph, outside lanes) under one kind of heading, each body on a rail;
       // the layers and cards inside the graph.
-      div('omh-pane-dv-runhead', [div('omh-pane-run', summary, 'run'), options.figures ? jsx(DagFigures, { dag }, 'figures') : null], 'head'),
+      summary || options.figures ? div('omh-pane-dv-runhead', [div('omh-pane-run', summary, 'run'), options.figures ? jsx(DagFigures, { dag }, 'figures') : null], 'head') : null,
       options.stats ? jsx(DagStats, { dag, mark, onMark: toggle, onPick: setPick, open: statsOpen, onOpen: setStatsOpen }, 'stats') : null,
       jsx(DagTimeline, { dag, receivedAt, pick, onPick: setPick, open: timelineOpen, onOpen: setTimelineOpen }, 'timeline'),
       div('omh-pane-dv-graph', [
@@ -4989,7 +5829,7 @@ function DagView({ dag, summary, options, onOptions, onOpen, receivedAt }) {
             }), 'body')
           ], 'outside')
         : null,
-      lane ? jsx(LaneDetail, { dag, lane, onPick: setPick, seat: setSeat, receivedAt }, 'detail') : null
+      lane && !held ? jsx(LaneDetail, { dag, lane, onPick: setPick, seat: setSeat, receivedAt }, 'detail') : null
     ]
   )
 }
@@ -5070,19 +5910,35 @@ function DagRunPicker({ choices, onPick }) {
   )
 }
 
+// The DAG view's options as the pane and the page both hold them: read from the app's local storage once, written
+// back on every change.
+// Where the View menu's choices are kept. Each shell has its own: they start from different defaults and a stored
+// choice holds every switch, so one store would carry a shell's defaults into the other as if they were chosen.
+export function dagViewStore(redesigned) {
+  return redesigned ? `${DAG_VIEW_STORE}-portal` : DAG_VIEW_STORE
+}
+
+function useDagOptions() {
+  const [options, setOptionsState] = useState(function () {
+    return dagViewOptions(readStore(dagViewStore(redesignedShell())), redesignedShell())
+  })
+  return [
+    options,
+    function (next) {
+      const merged = dagViewOptions({ ...options, ...next }, redesignedShell())
+      setOptionsState(merged)
+      writeStore(dagViewStore(redesignedShell()), merged)
+    }
+  ]
+}
+
 // The one DAG block. Whatever the graph -- a dag-ulw run, running or settled,
 // a fanout, the native delegation tree, the runtime graph -- it is the same
 // view: the run's line, then its cards, folded by layer as the view options
 // say. With no graph it says so, and still offers the session's earlier runs.
-function DagSection({ payload, state, named, picked, onPick, onOpen, receivedAt }) {
-  const [options, setOptionsState] = useState(function () {
-    return dagViewOptions(readStore(DAG_VIEW_STORE))
-  })
-  const setOptions = function (next) {
-    const merged = dagViewOptions({ ...options, ...next })
-    setOptionsState(merged)
-    writeStore(DAG_VIEW_STORE, merged)
-  }
+function DagSection({ payload, state, session, picked, onPick, onOpen, receivedAt }) {
+  const named = !!session
+  const [options, setOptions] = useDagOptions()
   const choices = payload ? dagRunChoices(payload, picked) : null
   const graph = payload ? sectionGraph(payload, named) : null
   // The run drawn: the one picked, else the newest the reader lists; a run that replaces it is a new view.
@@ -5091,7 +5947,26 @@ function DagSection({ payload, state, named, picked, onPick, onOpen, receivedAt 
   const dag = view ? dagModel(graph) : null
   const controls = [
     choices ? jsx(DagRunPicker, { choices, onPick }, 'pick') : null,
-    dag ? jsx(DagOptions, { options, onChange: setOptions }, 'options') : null
+    dag ? jsx(DagOptions, { options, onChange: setOptions }, 'options') : null,
+    // The same run with a page's room, where the host has one to open.
+    pageReachable
+      ? withTip(
+          t('pgOpenPage'),
+          node(
+            'button',
+            {
+              type: 'button',
+              className: 'omh-pane-dag-open',
+              'aria-label': t('pgOpenPage'),
+              onClick: function () {
+                openDagPage({ session: session || '', run })
+              }
+            },
+            '↗'
+          ),
+          'page'
+        )
+      : null
   ].filter(Boolean)
   return jsx(Section, {
     id: 'dag',
@@ -5111,7 +5986,12 @@ function DagSection({ payload, state, named, picked, onPick, onOpen, receivedAt 
 
 const ROUTE_TONE = { route: 'tertiary', 'route-fallback': 'warn', maestro: 'tertiary', kanban: 'tertiary' }
 
-function RouteRow({ row, extraSeconds }) {
+// A subagent Hermes started itself (`native`) is also the host's to show: while it runs, the composer lists it with
+// its goal, a ticking clock, its transcript and its controls. Its row here leads with what the host does not say:
+// the route it went out on, in full (it wraps, where every other row cuts it), and its tokens where a second clock
+// would tick beside the host's (its time, where Hermes has counted no token for it yet). A finished one has left the
+// composer's list, so its row keeps its time. The hover card has every figure either way.
+function RouteRow({ row, extraSeconds, native }) {
   const id = (safeText(row.task_id) || safeText(row.role)).slice(0, 8)
   const title = longText(row.action) || id || t('untitled')
   const route = routeIdentity(row)
@@ -5137,14 +6017,14 @@ function RouteRow({ row, extraSeconds }) {
   }
   return withTip(
     card,
-    node('div', { className: 'omh-agent', 'data-lane': route.kind }, [
+    node('div', { className: 'omh-agent', 'data-lane': route.kind, 'data-native': native ? 'true' : undefined }, [
       span(`omh-agent-glyph ${toneClass(mark.tone)}`, mark.spinning ? jsx(GlyphSpinner, { spinner: 'braille', ariaLabel: t('spinnerLabel') }) : mark.glyph),
       span('omh-agent-title', collapsePaths(title)),
-      span('omh-agent-id omh-pane-mono', id),
+      span('omh-agent-id omh-agent-key omh-pane-mono', id),
       node('div', { className: 'omh-agent-sub' }, [
-        span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, route.text),
+        span(`omh-agent-route omh-pane-mono ${toneClass(ROUTE_TONE[route.kind])}`, [jsx(ModelMark, { model: row.model }, 'mark'), route.text]),
         span(`omh-agent-state ${toneClass(figures.stateTone)}`, figures.state),
-        span('omh-agent-figure omh-pane-mono', figures.elapsed)
+        span('omh-agent-figure omh-pane-mono', (native && isRunningRow(row) && figures.tokens) || figures.elapsed)
       ])
     ])
   )
@@ -5174,7 +6054,7 @@ function AgentsSection({ payload, state, receivedAt }) {
     empty: subagents.length || routes.length ? null : { title: summary || t('agentsEmpty') },
     children: [
       ...subagents.map(function (row, index) {
-        return jsx(RouteRow, { row, extraSeconds }, `sub-${safeText(row.task_id)}-${index}`)
+        return jsx(RouteRow, { row, extraSeconds, native: true }, `sub-${safeText(row.task_id)}-${index}`)
       }),
       exceeds(past, 0) ? div('omh-pane-more', t('subagentsMore', { count: past }), 'subs-past') : null,
       ...routes.map(function (row, index) {
@@ -5323,6 +6203,8 @@ function UsageBoard({ saved, stored, graph }) {
     label: t('sectionUsage'),
     title: board.model,
     count: board.calls ? t('ubCalls', { count: board.calls }) : '',
+    // Folded, the redesigned shell's usage is its one line; the classic shell's keeps its call count and its control.
+    summary: board.empty || !redesignedShell() ? '' : [`${tokensText(board.dial.total)} ${t('figTokens')}`, board.cost].filter(Boolean).join(', '),
     control: node('span', { className: 'omh-pane-controls' }, [scope]),
     children: [
       node('div', { className: 'omh-pane-dv' }, [
@@ -5342,13 +6224,16 @@ function HudPane() {
   // lands, or while the gateway is still connecting, they read as pending;
   // where the reader answered with an error, as unavailable.
   const state = payload ? '' : model.loading || hud.gateway !== 'open' ? 'pending' : 'unavailable'
-  const sections = [
-    jsx(UsageBoard, { saved: payload ? payload.session_usage : null, stored: hud.sessionId, graph: payload ? payload.delegation_graph : null }, 'usage'),
-    jsx(CatchesSection, { payload, state }, 'catches'),
-    jsx(PlanSection, { payload, state }, 'plan'),
-    jsx(DagSection, { payload, state, named: !!hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
-    jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt }, 'agents')
-  ]
+  const drawn = {
+    usage: jsx(UsageBoard, { saved: payload ? payload.session_usage : null, stored: hud.sessionId, graph: payload ? payload.delegation_graph : null }, 'usage'),
+    catches: jsx(CatchesSection, { payload, state }, 'catches'),
+    plan: jsx(PlanSection, { payload, state }, 'plan'),
+    dag: jsx(DagSection, { payload, state, session: hud.sessionId, picked: hud.dagRun, onPick: hud.pickDagRun, onOpen: hud.openDagLayers, receivedAt: hud.receivedAt }, 'dag'),
+    agents: jsx(AgentsSection, { payload, state, receivedAt: hud.receivedAt }, 'agents')
+  }
+  const sections = sectionOrder(redesignedShell()).map(function (id) {
+    return drawn[id]
+  })
   return div('omh-pane', [
     jsx(Header, { model }),
     div('omh-pane-scope', scopeLabel(hud.sessionId)),
@@ -5378,6 +6263,614 @@ function StatusItem() {
   )
 }
 
+// ---------------------------------------------------------------------------
+// The runs feed: `/runs`, read by one poll for the whole window. The DAG
+// page's list and every chat row's chip subscribe to it, so a sidebar of two
+// hundred rows is still one read. It polls as the pane does (the floor at
+// rest, faster while a run is moving), only while somebody reads it and the
+// window is visible: a hidden window holds no timer, and the read starts
+// again the moment it shows.
+// ---------------------------------------------------------------------------
+
+const runsFeed = { data: null, error: null }
+const runsListeners = new Set()
+let runsTimer = null
+let runsReading = false
+// An event arrived while a read was out: that read may predate the write, so one more follows it at once.
+let runsStale = false
+// Moves when the plugin is disposed, so an answer still in flight is dropped.
+let runsEpoch = 0
+
+// What one read answered: the list on success; on a transport failure the error beside the last list.
+export function noteRuns(data, error) {
+  if (error) {
+    runsFeed.error = error
+  } else {
+    runsFeed.data = data
+    runsFeed.error = null
+  }
+  runsListeners.forEach(function (listen) {
+    listen()
+  })
+}
+
+function windowHidden() {
+  return typeof document !== 'undefined' && document.visibilityState === 'hidden'
+}
+
+// One read, then the timer for the next: neither while nobody reads the feed or the window is hidden.
+function readRuns() {
+  runsTimer = null
+  if (runsReading || !runsListeners.size || windowHidden()) return
+  const epoch = runsEpoch
+  const after = function () {
+    if (epoch !== runsEpoch) return
+    runsReading = false
+    if (runsStale) {
+      runsStale = false
+      if (runsTimer === null) {
+        readRuns()
+        return
+      }
+    }
+    if (runsListeners.size && !windowHidden() && runsTimer === null) {
+      runsTimer = setTimeout(readRuns, pagePollInterval(runsBusy(runsFeed.data)))
+    }
+  }
+  if (!rest || host.state.gateway.get() !== 'open') {
+    after()
+    return
+  }
+  runsReading = true
+  Promise.resolve()
+    .then(function () {
+      return rest('/runs')
+    })
+    .then(
+      function (data) {
+        if (epoch === runsEpoch) noteRuns(data, null)
+      },
+      function (error) {
+        if (epoch === runsEpoch) noteRuns(null, error)
+      }
+    )
+    .then(after)
+}
+
+// `omh_dag` wrote a run: every read that shows one looks again now, not at its next tick. The pane's and the status
+// item's `/hud` and the picked run's `/run` are the host's queries, so the host's client is told they are stale (it
+// reads the mounted ones again and leaves the rest for their next mount); the list is this module's own feed. The
+// event's payload names the run, and nothing here trusts it: each read asks the backend as it always did.
+export function onDagChanged() {
+  pushSeen = true
+  const client = sdk.queryClient
+  if (client && typeof client.invalidateQueries === 'function') {
+    // A hidden window marks what it holds as old and reads nothing: its timers are stopped, and it reads when shown.
+    const refetchType = windowHidden() ? 'none' : 'active'
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'hud'], refetchType })
+    client.invalidateQueries({ queryKey: [PLUGIN_ID, 'run'], refetchType })
+  }
+  // Nobody reads the list, or the window is hidden: the next reader's first read, or the window's return, is fresh.
+  if (!runsListeners.size || windowHidden()) return
+  if (runsReading) {
+    runsStale = true
+    return
+  }
+  if (runsTimer !== null) clearTimeout(runsTimer)
+  readRuns()
+}
+
+function onWindowVisibility() {
+  if (!windowHidden()) {
+    if (runsTimer === null) readRuns()
+  } else if (runsTimer !== null) {
+    clearTimeout(runsTimer)
+    runsTimer = null
+  }
+}
+
+function stopRuns() {
+  if (runsTimer !== null) clearTimeout(runsTimer)
+  runsTimer = null
+  if (typeof document !== 'undefined' && typeof document.removeEventListener === 'function') {
+    document.removeEventListener('visibilitychange', onWindowVisibility)
+  }
+}
+
+// The first reader starts the poll and the last one to leave stops it. Returns the reader's own leave.
+export function subscribeRuns(listen) {
+  runsListeners.add(listen)
+  if (runsListeners.size === 1) {
+    if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+      document.addEventListener('visibilitychange', onWindowVisibility)
+    }
+    if (runsTimer === null) readRuns()
+  }
+  return function () {
+    runsListeners.delete(listen)
+    if (!runsListeners.size) stopRuns()
+  }
+}
+
+function useRuns() {
+  const [, setSeen] = useState(0)
+  useEffect(function () {
+    return subscribeRuns(function () {
+      setSeen(function (count) {
+        return count + 1
+      })
+    })
+  }, [])
+  return runsFeed
+}
+
+// The run the page shows and the node open in it. One record for the module, so a chip pressed in the sidebar or
+// the pane's link picks the run before the page mounts, and the page keeps its place when it is left and reopened.
+// `key` and `run` name a run as `/runs` listed it; `session` (with or without `run`) names a chat's run where the
+// caller knows only the chat.
+const pagePick = { key: '', run: '', session: '', node: '' }
+const pagePickListeners = new Set()
+
+export function setPagePick(next) {
+  const want = { key: '', run: '', session: '', node: '', ...next }
+  if (pagePick.key === want.key && pagePick.run === want.run && pagePick.session === want.session && pagePick.node === want.node) return
+  Object.assign(pagePick, want)
+  pagePickListeners.forEach(function (listen) {
+    listen()
+  })
+}
+
+function usePagePick() {
+  const [, setSeen] = useState(0)
+  useEffect(function () {
+    const sync = function () {
+      setSeen(function (count) {
+        return count + 1
+      })
+    }
+    pagePickListeners.add(sync)
+    return function () {
+      pagePickListeners.delete(sync)
+    }
+  }, [])
+  return pagePick
+}
+
+// Opens the DAG page on a run: the pick first, so the page mounts already showing it.
+export function openDagPage(want) {
+  setPagePick(want)
+  if (typeof host.navigate === 'function') host.navigate(PAGE_PATH)
+}
+
+// One run in full, polled as the pane polls its own route: the floor at rest, faster while the run is moving, and
+// not at all while the window is hidden (the app's query client holds interval reads then).
+function useRun(key, run, moving) {
+  const gateway = useValue(host.state.gateway)
+  const query = useQuery({
+    queryKey: [PLUGIN_ID, 'run', key, run],
+    queryFn: function () {
+      return fetchRun(key, run)
+    },
+    refetchInterval: pagePollInterval(moving),
+    enabled: gateway === 'open' && !!key && !!run,
+    // The last answer stays up across a refetch of the same run; another run's is never shown under this one.
+    placeholderData: function (previous, before) {
+      return before && before.queryKey[2] === key && before.queryKey[3] === run ? previous : undefined
+    }
+  })
+  return { data: query.data, error: query.error, receivedAt: Number.isFinite(query.dataUpdatedAt) ? query.dataUpdatedAt : 0 }
+}
+
+// ---------------------------------------------------------------------------
+// The DAG page
+// ---------------------------------------------------------------------------
+
+function pageCaption(label, count, key) {
+  return div('omh-pane-page-cap', [span('', label, 'label'), count ? span('omh-pane-page-cap-n omh-pane-mono', count, 'count') : null], key)
+}
+
+// Which chat a run belongs to: the focused one by name, any other by the short id the pane's cards use.
+function chatLabel(session, focused) {
+  if (!session) return ''
+  return session === focused ? t('scopeSession') : t('dgSession', { tail: session.split('_').pop().slice(0, 8) })
+}
+
+// A run as a row, in the AGENTS rows' shape: glyph, title, done/total; its chat, its state, when.
+function RunRow({ entry, current, focused, now }) {
+  return node(
+    'button',
+    {
+      type: 'button',
+      className: 'omh-agent omh-pane-page-run',
+      'data-run': entry.run,
+      'data-state': entry.state,
+      'aria-current': current ? 'true' : undefined,
+      onClick: function () {
+        setPagePick({ key: entry.key, run: entry.run })
+      }
+    },
+    [
+      span(`omh-agent-glyph ${toneClass(entry.tone)}`, entry.glyph),
+      span('omh-agent-title', entry.title),
+      span('omh-agent-id omh-pane-mono', `${entry.counts.done}/${entry.counts.total}`),
+      node('div', { className: 'omh-agent-sub' }, [
+        span('omh-agent-route', chatLabel(entry.session, focused)),
+        span(`omh-agent-state ${toneClass(entry.tone)}`, quietWord(entry.state, entry.word)),
+        span('omh-agent-figure omh-pane-mono', runWhen(entry, now))
+      ])
+    ]
+  )
+}
+
+// The list column: one plain line where there is nothing to list (`line` says why, `pending` until the first read
+// lands), else the live runs, then the earlier ones, then whether the backend cut the list.
+function RunList({ model, pending, line, notice, current, focused }) {
+  const now = Date.now() / 1000
+  const group = function (label, entries) {
+    if (!entries.length) return []
+    return [pageCaption(label, `${entries.length}`, `cap-${label}`)].concat(
+      entries.map(function (entry) {
+        return jsx(RunRow, { entry, current: !!current && current.key === entry.key && current.run === entry.run, focused, now }, `${entry.key}|${entry.run}`)
+      })
+    )
+  }
+  let body
+  if (pending) body = [jsx(Skeleton, { className: 'omh-pane-skeleton', style: { width: '60%' } }, 'skeleton'), node('p', { className: 'omh-pane-page-line' }, t('sectionPending'), 'pending')]
+  else if (line) body = [node('p', { className: 'omh-pane-page-line' }, line, 'state')]
+  else if (!model.live.length && !model.earlier.length) body = [jsx(EmptyLine, { title: t('pgEmptyTitle'), description: t('pgEmptyDescription') }, 'empty')]
+  else body = group(t('pgLive'), model.live).concat(group(t('pgEarlier'), model.earlier))
+  return node('div', { className: 'omh-pane-page-list' }, [
+    ...body,
+    !pending && !line && model.truncated ? node('p', { className: 'omh-pane-page-line' }, t('pgTruncated'), 'truncated') : null,
+    notice ? node('p', { className: 'omh-pane-page-line' }, notice, 'notice') : null
+  ])
+}
+
+const VERDICT_TONES = { verified: 'ok', verify_failed: 'error' }
+const CRITERION_MARKS = { met: ['✓', 'ok', 'pgCriterionMet'], unmet: ['✕', 'error', 'pgCriterionUnmet'], unobserved: ['?', 'warn', 'pgCriterionUnobserved'] }
+
+// The run's verdict (`dag_run.goal_verdict`) with why it is not verified, and each criterion as a row.
+function RunVerdict({ run }) {
+  const verdict = safeText(run.verdict)
+  const criteria = rows(run.criteria)
+  if (!verdict && !criteria.length) return null
+  const reasons = verdictReasons(run.verdict_reasons, verdict)
+  return [
+    verdict
+      ? div('omh-pane-page-sec omh-pane-page-verdict', [
+          span('omh-pane-page-cap', t('pgVerdict'), 'label'),
+          span(`omh-pane-page-verdict-w ${toneClass(VERDICT_TONES[verdict] || 'warn')}`, enumWord('pgVerdict', verdict), 'word'),
+          ...reasons.map(function (reason, index) {
+            return span('omh-pane-mono', reason, `why-${index}`)
+          })
+        ], 'verdict')
+      : null,
+    criteria.length
+      ? div('omh-pane-page-sec', [
+          pageCaption(t('pgCriteria'), `${criteria.length}`, 'cap'),
+          ...criteria.map(function (item, index) {
+            const mark = own(CRITERION_MARKS, item.verdict) ? CRITERION_MARKS[item.verdict] : ['○', 'muted', 'pgCriterionOpen']
+            return div('omh-pane-page-crit', [
+              span(toneClass(mark[1]), mark[0], 'mark'),
+              span('omh-pane-page-crit-id', safeText(item.id), 'id'),
+              span('omh-pane-page-crit-text', sanitizeText(item.text).slice(0, GOAL_CHARS), 'text'),
+              span(`omh-pane-page-crit-w ${toneClass(mark[1])}`, t(mark[2]), 'word')
+            ], `crit-${index}`)
+          })
+        ], 'criteria')
+      : null
+  ].filter(Boolean)
+}
+
+// The picked run's head: its name and state, its counts, whose chat it is and when it ran, then its goal.
+function RunHead({ entry, focused }) {
+  const counts = entry.counts
+  const said = [
+    ['running', counts.running],
+    ['dispatched', counts.out - counts.running],
+    ['failed', counts.failed],
+    ['parked', counts.parked],
+    ['waiting', counts.waiting]
+  ]
+    .filter(function (item) {
+      return exceeds(item[1], 0)
+    })
+    .map(function (item) {
+      return t('dagStateCount', { count: item[1], state: stateWord(item[0]) })
+    })
+  return div('omh-pane-page-runhead', [
+    div('omh-pane-page-runline', [
+      node('h2', { className: 'omh-pane-page-name' }, entry.title, 'name'),
+      span(`omh-pane-page-state ${toneClass(entry.tone)}`, `${entry.glyph} ${entry.word}`, 'state')
+    ], 'line'),
+    div('omh-pane-page-meta', [
+      span('', t('dagDone', { done: counts.done, total: counts.total }), 'done'),
+      ...said.map(function (text, index) {
+        return span('', text, `count-${index}`)
+      }),
+      entry.session ? withTip(entry.session, span('', chatLabel(entry.session, focused)), 'chat') : null,
+      entry.started === null ? null : span('', `${t('dgStartedAt')} ${clockText(entry.started, true)}`, 'started'),
+      entry.ended === null ? null : span('', `${t('dgEndedAt')} ${clockText(entry.ended, true)}`, 'ended')
+    ], 'meta'),
+    entry.goal ? node('p', { className: 'omh-pane-page-goal' }, entry.goal, 'goal') : null
+  ])
+}
+
+const ATTEMPT_TONES = { open: 'accent', accepted: 'ok', carried: 'ok', failed: 'error', blocked: 'error', parked: 'warn' }
+
+// `12/3 14:02:11–12/3 14:10:42`; an attempt still out ends `now`.
+function attemptSpan(attempt) {
+  if (attempt.started === null) return ''
+  return `${clockText(attempt.started, true)}–${attempt.ended === null ? t('dgNow') : clockText(attempt.ended, true)}`
+}
+
+function parkLine(park) {
+  return [park.handle ? `${t('pgParkHandle')} ${park.handle}` : '', park.wakeAt === null ? '' : `${t('pgParkWake')} ${clockText(park.wakeAt, true)}`, park.wakeAsked === null ? '' : `${t('pgParkAsked')} ${clockText(park.wakeAsked, true)}`]
+    .filter(Boolean)
+    .join(' · ')
+}
+
+function pageFact(label, value, lead) {
+  // A node with no provider on record has no provider line: a dash is a row to read that says nothing.
+  if (!value) return null
+  return node('div', { className: 'omh-pane-dv-fact' }, [span('omh-pane-dv-fact-l', label), span('omh-pane-dv-fact-v', lead ? [lead, value] : value)], label)
+}
+
+// A pull or merge request the node wrote down. It is a link only where its address passed `safeLink` and the host
+// has its external-link door; anything else is the address as plain text. The address is checked again at the press.
+function RunLink({ item }) {
+  if (!item.link || !openExternal) return span('omh-pane-page-link omh-pane-page-link-off', item.link ? item.link.href : item.text)
+  return withTip(
+    item.link.href,
+    node(
+      'button',
+      {
+        type: 'button',
+        className: 'omh-pane-page-link',
+        'data-kind': item.kind,
+        onClick: function () {
+          const checked = safeLink(item.link.href)
+          if (checked && openExternal) openExternal(checked.href)
+        }
+      },
+      item.link.label
+    )
+  )
+}
+
+// The open node, beside the graph or under it: what it is, each attempt, what it is parked on, what it handed back,
+// the pull requests it named, and the way into its child's chat.
+function RunNode({ view, lane, onClose }) {
+  const canOpen = !!view.childSession && typeof host.openSession === 'function'
+  const status = lane.status && lane.status !== lane.state ? ` · ${stateWord(lane.status)}` : ''
+  // The close button's tip names Esc, and the sheet is not inside the graph that listens for it: a press with the
+  // focus on the handoff, a link or the child's button closes it here.
+  const onKey = function (event) {
+    if (event.key !== 'Escape') return
+    event.stopPropagation()
+    onClose()
+  }
+  return node('div', { className: 'omh-pane-page-node', 'data-node': view.id, onKeyDown: onKey }, [
+    node('div', { className: 'omh-pane-dv-head' }, [
+      span(`omh-pane-dv-badge ${toneClass(lane.tone)}`, `${lane.glyph} ${lane.word}${status}`),
+      span('omh-pane-dv-name', view.label),
+      withTip(
+        'Esc',
+        node(
+          'button',
+          {
+            type: 'button',
+            className: 'omh-pane-dv-x',
+            onClick: function () {
+              onClose()
+            }
+          },
+          t('dgClose')
+        ),
+        'close'
+      )
+    ]),
+    node('div', { className: 'omh-pane-page-facts' }, [
+      pageFact(t('pgRole'), view.role),
+      // The model's own name, as every other row of the pane writes it: the provider has its cell.
+      pageFact(t('pgModel'), view.model.split('/').pop(), jsx(ModelMark, { model: view.model, provider: view.provider, named: true }, 'mark')),
+      pageFact(t('pgProvider'), view.provider),
+      pageFact(t('pgRoute'), [view.route || view.category, view.routeWhy].filter(Boolean).join(' · '))
+    ]),
+    div('omh-pane-page-sec', [
+      pageCaption(t('pgAttempts'), view.attempts.length ? `${view.attempts.length}` : '', 'cap'),
+      view.attempts.length
+        ? view.attempts.map(function (attempt) {
+            return div('omh-pane-page-att', [
+              span('omh-pane-page-att-n', `#${attempt.n}`, 'n'),
+              span(`omh-pane-page-att-state ${toneClass(ATTEMPT_TONES[attempt.state] || '')}`, attempt.state === 'open' ? t('pgAttemptOpen') : stateWord(attempt.state), 'state'),
+              span('omh-pane-page-att-when', attemptSpan(attempt), 'when'),
+              attempt.summary ? div('omh-pane-page-att-text', attempt.summary, 'summary') : null,
+              attempt.parked && parkLine(attempt.parked) ? div('omh-pane-page-att-text omh-pane-mono', parkLine(attempt.parked), 'park') : null
+            ], `att-${attempt.n}`)
+          })
+        : node('p', { className: 'omh-pane-page-note' }, t('pgAttemptNone'), 'none')
+    ], 'attempts'),
+    view.parked
+      ? div('omh-pane-page-sec', [
+          pageCaption(t('pgParked'), '', 'cap'),
+          node('div', { className: 'omh-pane-page-facts' }, [
+            pageFact(t('pgParkHandle'), view.parked.handle),
+            pageFact(t('pgParkWake'), view.parked.wakeAt === null ? '' : clockText(view.parked.wakeAt, true)),
+            view.parked.wakeAsked === null ? null : pageFact(t('pgParkAsked'), clockText(view.parked.wakeAsked, true)),
+            view.parked.parksLeft === null ? null : pageFact(t('pgParksLeft'), `${view.parked.parksLeft}`)
+          ])
+        ], 'parked')
+      : null,
+    div('omh-pane-page-sec', [
+      pageCaption(t('pgHandoff'), '', 'cap'),
+      view.handoff.present && view.handoff.text ? node('pre', { className: 'omh-pane-page-handoff', tabIndex: 0 }, view.handoff.text, 'text') : null,
+      view.handoff.present
+        ? view.handoff.text
+          ? null
+          : node('p', { className: 'omh-pane-page-note' }, t('pgHandoffEmpty'), 'empty')
+        : node('p', { className: 'omh-pane-page-note' }, t('pgHandoffAbsent'), 'absent'),
+      view.handoff.truncated ? node('p', { className: 'omh-pane-page-note' }, t('pgHandoffCut'), 'cut') : null
+    ], 'handoff'),
+    view.links.length
+      ? div('omh-pane-page-sec', [
+          pageCaption(t('pgLinks'), `${view.links.length}`, 'cap'),
+          ...view.links.map(function (item, index) {
+            return jsx(RunLink, { item }, `link-${index}`)
+          })
+        ], 'links')
+      : null,
+    canOpen
+      ? node(
+          'button',
+          {
+            type: 'button',
+            className: 'omh-pane-page-act',
+            onClick: function () {
+              // The open is the host's and can fail (a child pruned since, a profile that is gone): say so.
+              Promise.resolve()
+                .then(function () {
+                  return host.openSession(view.childSession)
+                })
+                .catch(function (error) {
+                  if (typeof host.notify === 'function') host.notify({ kind: 'error', message: t('pgOpenChildFailed', { message: error ? errorText(error) : '' }) })
+                })
+            }
+          },
+          t('pgOpenChild'),
+          'child'
+        )
+      : null
+  ])
+}
+
+// The picked run: its head from the list at once, then what `/run` adds: the verdict and criteria, the graph drawn
+// by the pane's own view, and the open node's detail.
+function RunMain({ entry, focused, nodeId }) {
+  const run = useRun(entry ? entry.key : '', entry ? entry.run : '', !!entry && entry.state === 'running')
+  const [options, setOptions] = useDagOptions()
+  if (!entry) return node('div', { className: 'omh-pane-page-main' }, [])
+  const failed = run.data && run.data.error ? safeText(run.data.error) : ''
+  const detail = run.data && !run.data.error && run.data.run ? run.data : null
+  const head = detail ? runEntry(detail.run) : entry
+  const graph = detail ? runGraph(detail) : null
+  const dag = graph ? dagModel(graph) : null
+  const record = dag && nodeId && dag.index[nodeId]
+    ? rows(detail.nodes).find(function (item) {
+        return safeText(item.id) === nodeId
+      })
+    : null
+  const pickNode = function (id) {
+    setPagePick({ key: entry.key, run: entry.run, node: id })
+  }
+  const dropped = detail ? supersededCount(detail) : 0
+  let work
+  if (failed) work = jsx(EmptyLine, { title: t('pgRunUnreadable'), description: failed }, 'failed')
+  else if (!detail) work = run.error ? jsx(EmptyLine, { title: t('sectionUnavailable'), tone: 'quiet' }, 'unavailable') : jsx(Skeleton, { className: 'omh-pane-skeleton', style: { width: '60%' } }, 'pending')
+  else if (!dag) work = node('p', { className: 'omh-pane-page-line' }, t('pgNoNodes'), 'none')
+  else {
+    work = node('div', { className: 'omh-pane-page-work', 'data-node': record ? 'true' : 'false' }, [
+      div('omh-pane-page-graph', [
+        // The page's head already names the run and `/run` carries no usage, so the view draws no head, figures or stats.
+        jsx(DagView, { dag, summary: '', options: { ...options, figures: false, stats: false }, onOptions: setOptions, receivedAt: run.receivedAt, picked: record ? nodeId : '', onPicked: pickNode }, `dag-${entry.key}|${entry.run}`),
+        dropped ? node('p', { className: 'omh-pane-page-note' }, t('pgSuperseded', { count: dropped }), 'superseded') : null,
+        record ? null : node('p', { className: 'omh-pane-page-note' }, t('pgNodeHint'), 'hint')
+      ], 'graph'),
+      record
+        ? jsx(
+            RunNode,
+            {
+              view: runNodeView(record),
+              lane: dag.index[nodeId],
+              onClose: function () {
+                pickNode('')
+              }
+            },
+            `node-${nodeId}`
+          )
+        : null
+    ], 'work')
+  }
+  return node('div', { className: 'omh-pane-page-main', 'data-run': entry.run }, [
+    jsx(RunHead, { entry: head, focused }, 'head'),
+    detail ? jsx(RunVerdict, { run: detail.run }, 'verdict') : null,
+    work,
+    detail && run.error ? node('p', { className: 'omh-pane-page-line' }, t('noticeBackend', { message: errorText(run.error) }), 'notice') : null
+  ])
+}
+
+// The page: a title line, the runs of every chat on the left, the picked run beside them.
+function DagPage() {
+  const gateway = useValue(host.state.gateway)
+  const focused = useValue(host.state.focusedStoredSessionId) || ''
+  const feed = useRuns()
+  const want = usePagePick()
+  const answered = feed.data && !feed.data.error ? feed.data : null
+  const model = runsModel(answered)
+  // What stands in for the list: the gateway's state while it is not open, the pane's own words where the backend
+  // did not answer, and a pending line until the first read lands.
+  const failure = feed.data && feed.data.error ? safeText(feed.data.error) : feed.error ? errorText(feed.error) : ''
+  const line = gateway !== 'open' ? t('stateGateway', { state: gatewayWord(gateway) }) : answered ? '' : failure ? t('sectionUnavailable') : ''
+  const pending = gateway === 'open' && !answered && !failure
+  const entry = line || pending ? null : pickedRun(model, want)
+  const listed = model.live.length + model.earlier.length
+  return node('div', { className: 'omh-pane omh-pane-page' }, [
+    node('header', { className: 'omh-pane-page-head' }, [
+      node('h1', { className: 'omh-pane-page-title' }, t('pgTitle'), 'title'),
+      entry ? span('omh-pane-page-sub omh-pane-mono', t('pgSummary', { live: model.live.length, total: listed }), 'sub') : null
+    ], 'head'),
+    node('div', { className: 'omh-pane-page-body' }, [
+      jsx(RunList, { model, pending, line, notice: gateway === 'open' && failure ? t('noticeBackend', { message: failure }) : '', current: entry, focused }, 'list'),
+      jsx(RunMain, { entry, focused, nodeId: entry && want.key === entry.key && want.run === entry.run ? want.node : '' }, 'main')
+    ], 'body')
+  ])
+}
+
+// What a chat row's chip says: how many nodes failed, first and in the error ink, then done/total. Two chats at 2/8
+// are not in the same place when one of them has two failed nodes waiting on a person.
+export function runChipParts(counts) {
+  const parts = []
+  if (exceeds(counts.failed, 0)) parts.push({ failed: true, text: `${LANE_GLYPHS.failed}${counts.failed}` })
+  parts.push({ failed: false, text: `${counts.done}/${counts.total}` })
+  return parts
+}
+
+export function runChipLabel(entry) {
+  return joinParts([t('pgBadgeTip', { title: entry.title, state: entry.word }), exceeds(entry.counts.failed, 0) ? t('stateFailed', { count: entry.counts.failed }) : '', `${entry.counts.done}/${entry.counts.total}`], true)
+}
+
+// A chat row's chip: the failed count and done/total of the chat's newest live run, which opens the DAG page on it.
+// Nothing for a chat with no live run, so its row keeps its exact geometry.
+function RunBadge({ sessionId }) {
+  const feed = useRuns()
+  const entry = feed.data && !feed.data.error ? liveRunOf(feed.data, sessionId) : null
+  if (!entry) return null
+  return withTip(
+    runChipLabel(entry),
+    node(
+      'span',
+      {
+        className: 'omh-bar omh-bar-run',
+        role: 'button',
+        // The chip's text is a mark and two figures; its name says them in words.
+        'aria-label': runChipLabel(entry),
+        // Not a tab stop of its own: the redesigned shell's row is one button, and the page has its rail entry.
+        tabIndex: -1,
+        'data-run': entry.run,
+        onClick: function (event) {
+          // The press is the chip's, not the row's: without this it would also open the chat.
+          if (event && typeof event.stopPropagation === 'function') event.stopPropagation()
+          if (event && typeof event.preventDefault === 'function') event.preventDefault()
+          openDagPage({ key: entry.key, run: entry.run })
+        }
+      },
+      runChipParts(entry.counts).map(function (part, index) {
+        return span(part.failed ? 'omh-bar-run-bad' : '', part.text, `p${index}`)
+      })
+    )
+  )
+}
+
 export default {
   id: PLUGIN_ID,
   name: 'oh-my-hermes',
@@ -5389,9 +6882,17 @@ export default {
     // locale bundles, `t` answers in the app's language. Older hosts lack
     // it, and the English table answers there.
     if (ctx.i18n && typeof ctx.i18n.register === 'function' && typeof ctx.i18n.t === 'function') {
-      ctx.i18n.register({ en: EN, ko: KO, zh: ZH })
+      // The second argument is the redesigned shell's wording layer; a host from before it reads one argument.
+      ctx.i18n.register({ en: EN, ko: KO, zh: ZH }, { redesign: REDESIGN_WORDING })
       pluginI18n = ctx.i18n
     }
+    // The door a pull-request link opens through; a host without it shows the address as text.
+    openExternal =
+      ctx.os && typeof ctx.os.openExternal === 'function'
+        ? function (url) {
+            return ctx.os.openExternal(url)
+          }
+        : null
     const removeStyle = injectStyle()
     // The usage board's TTFT: a turn starts at `message.start`, its wait ends
     // at the first streamed text.
@@ -5407,6 +6908,8 @@ export default {
           }
         })
       })
+      // On a Hermes without the plugin event API nothing sends this, and the timers stay as they are.
+      ctx.onEvent(DAG_CHANGED_EVENT, onDagChanged)
     }
     ctx.onDispose(function () {
       removeStyle()
@@ -5416,8 +6919,19 @@ export default {
       turnListeners.clear()
       setDagOpen('', '')
       dagOpenListeners.clear()
+      openExternal = null
+      pageReachable = false
+      runsEpoch += 1
+      runsReading = false
+      runsStale = false
+      pushSeen = false
+      runsListeners.clear()
+      stopRuns()
+      Object.assign(runsFeed, { data: null, error: null })
+      pagePickListeners.clear()
+      Object.assign(pagePick, { key: '', run: '', session: '', node: '' })
     })
-    ctx.registerMany([
+    const contributions = [
       {
         id: 'status',
         area: STATUSBAR_AREAS.right,
@@ -5429,12 +6943,41 @@ export default {
       {
         id: PANE_ID,
         area: PANES_AREA,
-        title: 'omh',
+        title: 'OMH',
         data: { placement: 'right', width: PANE_WIDTH },
         render: function () {
           return jsx(HudPane, {})
         }
       }
-    ])
+    ]
+    // The DAG page and its rail entry, on a host whose SDK has both areas; an older host keeps the pane alone.
+    if (typeof sdk.ROUTES_AREA === 'string' && typeof sdk.SIDEBAR_NAV_AREA === 'string') {
+      contributions.push(
+        {
+          id: PAGE_ID,
+          area: sdk.ROUTES_AREA,
+          data: { path: PAGE_PATH },
+          render: function () {
+            return jsx(DagPage, {})
+          }
+        },
+        { id: `${PAGE_ID}-nav`, area: sdk.SIDEBAR_NAV_AREA, data: { path: PAGE_PATH, label: t('pgTitle'), codicon: 'git-merge' } }
+      )
+      pageReachable = typeof host.navigate === 'function'
+    }
+    // The chat rows' chip opens the page, so it is contributed only where the page can be opened.
+    const rowArea = sdk.SESSION_ROW_AREAS && typeof sdk.SESSION_ROW_AREAS.trailing === 'string' ? sdk.SESSION_ROW_AREAS.trailing : ''
+    if (pageReachable && rowArea) {
+      contributions.push({
+        id: `${PAGE_ID}-row`,
+        area: rowArea,
+        data: {
+          render: function (props) {
+            return jsx(RunBadge, { sessionId: props ? props.sessionId : '' })
+          }
+        }
+      })
+    }
+    ctx.registerMany(contributions)
   }
 }

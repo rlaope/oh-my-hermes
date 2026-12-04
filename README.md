@@ -392,5 +392,5 @@ in place, and no measured run is published yet:
 
 ## License
 
-MIT, see [LICENSE](LICENSE).<br>
+MIT, see [LICENSE](LICENSE). The Kami mascot and the oh-my-hermes and omher logos are brand assets of the project and are not covered by the MIT licence; see [Trademarks](apps/omher/THIRD_PARTY_NOTICES.md#trademarks).<br>
 Built in the open with [our contributors](https://github.com/rlaope/oh-my-hermes/graphs/contributors) as part of [Team Art & Engineering](https://rlaope.github.io/artengine-lab/).
