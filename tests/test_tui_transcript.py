@@ -12,6 +12,7 @@ none goes missing, and nothing already in scrollback would need a repaint.
 from __future__ import annotations
 
 from dataclasses import fields, replace
+import json
 import time
 from typing import get_origin, get_type_hints
 import unicodedata
@@ -1617,3 +1618,27 @@ class ToolOutputTests(LoopTestCase):
         self.run_tool({"output": "\n".join(f"row {number}" for number in range(10)), "exit_code": 0})
         detailed = self.history(details=True)
         self.assertIn("┃      row 9", detailed)
+
+    def test_a_result_left_as_text_with_a_note_after_its_json_shows_its_lines(self) -> None:
+        # #3396: Hermes' `json.loads` refuses a result with text after its JSON and hands the text on; its output was
+        # drawn as one escaped line (`{"status": "success", "output": "total 8\\ndrwx…`) followed by the note.
+        result = json.dumps({"status": "success", "output": "total 8\na\nb\nc", "exit_code": 0})
+        flushed = self.run_tool(result + "\n\n[Note: 12 of 90 iterations left]")
+        self.assertEqual(flushed[1:], ["┃   ⎿  … +1 line · ctrl+o shows all", "┃      a", "┃      b", "┃      c"])
+
+    def test_a_result_encoded_twice_reads_as_the_object_inside(self) -> None:
+        inner = json.dumps({"content": "1|{\n2|  \"id\": 1\n3|}", "total_lines": 3})
+        flushed = self.run_tool(json.dumps(inner), name="read_file")
+        self.assertEqual(flushed[1:], ["┃   ⎿  Read 3 lines"])
+
+    def test_a_result_left_as_text_keeps_its_failure(self) -> None:
+        result = json.dumps({"output": "boom", "exit_code": 2, "error": None}) + "\n[Note]"
+        self.run_tool(result)
+        (tool,) = [tool for block in self.transcript.blocks for tool in getattr(block, "tools", ())]
+        self.assertEqual((tool.status, tool.output), ("error", ("boom",)))
+
+    def test_plain_text_and_broken_json_stay_text(self) -> None:
+        for text in ("plain words\nsecond", '{"output": "cut'):
+            with self.subTest(text=text):
+                self.assertEqual(transcript_module._decoded_result(text), text)
+        self.assertEqual(transcript_module._decoded_result(json.dumps([1, 2])), json.dumps([1, 2]))
