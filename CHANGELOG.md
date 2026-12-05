@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: resuming a session restores saved DAG snapshots inline.** On main-session resume, switch, or rewind, a
+  bounded background reader checks local DAG records and Hermes `state.db` lineage for structured run-changing
+  `omh_dag` calls and inserts non-live `Saved DAG snapshot` blocks under their latest tool group, with no gateway RPC.
+  Missing, cross-session, ambiguous, or unreadable records fail closed, and insertion defers while a turn is active or
+  a pager or subagent view is open. (#3403 by @DanRioDev)
+
 - **TUI: a tool's output reads as lines again, not as one escaped line of JSON.** Hermes' gateway decodes a tool
   result with `json.loads` and passes the raw text on when that fails, so a result with a note after its JSON, or one
   encoded twice, reached the transcript as a string. Every call then showed
