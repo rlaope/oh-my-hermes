@@ -698,6 +698,7 @@ const restartTimers = new Set();
 // Every ask event sent, by request id: chat.open sends the ones still pending again, as the bridge does.
 let asked;
 let threadHistory = new Map(); // thread id -> its messages (as thread.open returns them)
+let herHistory = new Map(); // oh-my-her separate companion session id -> its KakaoTalk messages
 let prStates = new Map(); // "<owner>/<repo>#<n>" -> {state, checks, head?} (what `gh` would say; mock.prs)
 let threadsShown = new Set(); // bots whose threads the app read (thread.list): their main-chat turns carry the note
 // bot -> the person's input the running main-chat turn answers (the bridge's split_asked): {text, id?, input?}, the
@@ -1179,6 +1180,7 @@ function reset() {
   queues = {};
   avatars = {};
   threadHistory = new Map();
+  herHistory = new Map();
   prStates = new Map();
   threadsShown = new Set();
   lastAsked = {};
@@ -1818,6 +1820,24 @@ const OPS = {
       .sort((x, y) => y.started_at - x.started_at);
     return { threads };
   },
+  "her.open": (p) => {
+    const b = needBot(p);
+    const sid = `her-${b.name}`;
+    if (!folders.has(sid)) {
+      folders.set(sid, { bot: b.name, cwd: "/home/me", open: true, her: true, started: now() });
+      herHistory.set(sid, []);
+    } else {
+      folders.get(sid).open = true;
+    }
+    const key = folderTurnKey(b.name, sid);
+    return {
+      session: sid,
+      session_id: sid,
+      messages: [...(herHistory.get(sid) ?? [])],
+      running: Boolean(turns[key]),
+      lost: lostTurns.get(key) ?? [],
+    };
+  },
   "thread.open": (p) => {
     // mock.threadOpen: the read takes a while, as a slow session.resume does (the answer is what it is by then)
     if (threadOpenDelay) return new Promise((resolve, reject) => setTimeout(() => {
@@ -1919,6 +1939,9 @@ const OPS = {
         q.push({ id: `q-${nextId("adm")}`, text, ts: now() });
         lostQueue.set(key, q);
         return { input_id, paused: true };
+      }
+      if (f.her) {
+        herHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text, ts: now() });
       }
       if (f.thread) {
         threadHistory.get(p.session)?.push({ id: nextId("u"), role: "user", text, ts: now() });
@@ -3410,6 +3433,26 @@ function startTurn(bot, text, folder) {
   if (folder) {
     ev(bot, "turn.start");
     if (manual.has(bot.split("\u0000")[0])) return;
+    if (folder.her) {
+      const sid = bot.split("\u0000")[1];
+      const ko = hangul.test(text);
+      const reply = ko
+        ? "방금 로그랑 현재 작업 상태 읽어봤어요. 지금 열려 있는 쪽은 문제없이 잘 돌고 있어요."
+        : "I checked the recent logs and workspace state in the background. Everything looks steady right now.";
+      return schedule(bot, [
+        [150, () => ev(bot, "thinking")],
+        ...tool(bot, "h-tool-1", "read_file", "state.db", 350, 1100),
+        ...tool(bot, "h-tool-2", "search_files", "recent logs", 1200, 1950),
+        [2050, () => ev(bot, "delta", { text: reply.slice(0, 28) })],
+        [2220, () => ev(bot, "delta", { text: reply.slice(28) })],
+        [2380, () => {
+          const id = nextId("a");
+          herHistory.get(sid)?.push({ id, role: "assistant", text: reply, ts: now() });
+          ev(bot, "message", { id, text: reply });
+        }],
+        [2500, () => endTurn(bot, "done")],
+      ]);
+    }
     if (text.startsWith("/approve")) return scriptApproval(bot);
     if (text.startsWith("/delegate")) return scriptDelegate(bot); // a fan-out in a thread or a folder chat
     return schedule(bot, [

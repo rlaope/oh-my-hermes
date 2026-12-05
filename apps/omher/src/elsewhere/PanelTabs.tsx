@@ -20,7 +20,7 @@ import { addComment, clearComments, commentsKey, commentsOf, diffBundle, diffSta
 import { CommentBox, CommentNote, DiffNoteBar, DiffSendMenu, placedLine, termTargets, type TermTarget } from "./DiffNotes";
 import "./panel.css";
 
-export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
+export type PanelTab = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
 
 const TAB_KEY: Record<PanelTab, Key> = {
   details: "pn.details",
@@ -30,6 +30,7 @@ const TAB_KEY: Record<PanelTab, Key> = {
   diff: "pn.diff",
   runs: "plans.tab",
   needs: "nd.tab",
+  her: "her.name",
 };
 /** The tabs in order; each label is read in the current language. */
 export const TABS: { id: PanelTab; readonly label: string }[] = (Object.keys(TAB_KEY) as PanelTab[]).map((id) => ({
@@ -82,6 +83,13 @@ export const TAB_ICON: Record<PanelTab, ReactElement> = {
     </svg>
   ),
   needs: NEEDS_ICON,
+  // oh-my-her: a face with a fringe
+  her: (
+    <svg viewBox="0 0 24 24" {...I}>
+      <circle cx="12" cy="12" r="8.5" />
+      <path d="M4.5 9.5c3.5 1 8-.5 10-4 1 2 3 3.5 5 4M9 13.5v.01M15 13.5v.01M9.5 16.5c1.5 1 3.5 1 5 0" />
+    </svg>
+  ),
 };
 
 /** The tab row's maximise / restore control: the panel grows in place to every pixel right of the sidebar and

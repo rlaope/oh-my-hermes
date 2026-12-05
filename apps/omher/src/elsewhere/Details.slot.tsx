@@ -1,6 +1,6 @@
 // Details panel: who the bot is, where it is right now (this chat + read-only sessions elsewhere),
 // and its routines from cron. Nothing here writes to another session.
-import { useEffect, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import type { SlotProps } from "../features";
 import type { ReactNode as JSXChild } from "react";
 import type { Away, Bot, Routine } from "../lib/protocol";
@@ -26,9 +26,13 @@ import {
 import { useNow } from "./useNow";
 import { RunsTab } from "../runs/RunsTab";
 import { NeedsTab, useNeedsCount } from "../needs/NeedsTab";
+import { useHerPrefs } from "../her/prefs";
 import { markTabPicked } from "../chat/parts/PanelButton";
 import "./elsewhere.css";
 import { t as tr } from "../i18n";
+
+// oh-my-her's tab: its own chunk (three.js loads inside it, the first time she is drawn)
+const HerTab = lazy(() => import("../her/HerDock").then((m) => ({ default: m.HerTab })));
 
 export const slot = "detailsPanel";
 
@@ -36,9 +40,14 @@ const SHOW = 6;
 
 export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsPanel"]) {
   const s = useStore();
+  const her = useHerPrefs();
   const tab = s.ui.panelTab;
   const [diffPath, setDiffPath] = useState<string | null>(null);
   useEffect(() => setDiffPath(null), [bot.name]);
+  // If oh-my-her is hidden from Settings while its tab is open, switch cleanly back to Details
+  useEffect(() => {
+    if (her.hidden && tab === "her") s.setPanelTab("details");
+  }, [her.hidden, tab, s.setPanelTab]);
   const row = useRef<HTMLDivElement>(null);
   usePanelRowSweep(() => row.current, s.ui.panelMax);
   // Needs you is a tab only while a question waits (or while it is the one open)
@@ -53,7 +62,7 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
       onDoubleClick={onPanelRowDoubleClick}
       data-testid="panel-tabs"
     >
-      {TABS.filter((t) => t.id !== "needs" || needs > 0 || tab === "needs").map((t) => (
+      {TABS.filter((t) => (t.id !== "needs" || needs > 0 || tab === "needs") && (t.id !== "her" || !her.hidden)).map((t) => (
         <button
           key={t.id}
           type="button"
@@ -92,6 +101,11 @@ export default function DetailsPanel({ bot, open, onClose }: SlotProps["detailsP
           {open && tab === "diff" && <DiffTab bot={bot} path={diffPath} onPick={setDiffPath} />}
           {open && tab === "runs" && <RunsTab bot={bot} />}
           {open && tab === "needs" && <NeedsTab bot={bot} />}
+          {open && tab === "her" && !her.hidden && (
+            <Suspense fallback={null}>
+              <HerTab bot={bot} open={open} />
+            </Suspense>
+          )}
         </div>
       </div>
     );

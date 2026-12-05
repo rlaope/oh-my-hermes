@@ -15,6 +15,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@pixiv/three-vrm": "^3.6.1",
     "@tauri-apps/api": "^2",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-notification": "^2.8.0",
@@ -33,7 +34,8 @@
     "react-dom": "^19",
     "react-markdown": "^10.1.0",
     "refractor": "5.0.0",
-    "remark-gfm": "^4.0.1"
+    "remark-gfm": "^4.0.1",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@playwright/test": "^1",
@@ -41,6 +43,7 @@
     "@types/node": "^26.6.6",
     "@types/react": "^19",
     "@types/react-dom": "^19",
+    "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^5",
     "typescript": "^5",
     "vite": "^7",

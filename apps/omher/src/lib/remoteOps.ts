@@ -43,6 +43,7 @@ export const REMOTE_OPS: Record<PageOp, OpRule> = {
   "folder.open": { send: "never", key: FOLDER, why: "cwd is a folder of this computer" },
   "folder.close": { send: "never", key: FOLDER, why: "closes a folder chat, which only a folder.open from here makes" },
   "folder.resume": { send: "never", key: FOLDER, why: "cwd is a folder of this computer, stored a session made for it" },
+  "her.open": ok("bot name only"),
   "elsewhere.list": ok("bot name only"),
   "routines.list": ok("bot name only"),
   "tasks.linear": ok("bot name only"),

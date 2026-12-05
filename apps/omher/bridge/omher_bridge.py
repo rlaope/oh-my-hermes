@@ -9534,7 +9534,7 @@ PEER_PLATFORMS_TIMEOUT = OMH_READ_TIMEOUT + PEER_LIST_TIMEOUT
 PEER_FORWARD = frozenset({
     "chat.open", "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "approval.respond", "clarify.respond", "chat.attach",
     "chat.set_model", "models.options", "bots.ready", "bots.rename", "bots.avatar", "bots.set_avatar", "bots.info", "skills.list",
-    "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove",
+    "commands.list", "bots.page", "thread.create", "thread.list", "thread.open", "thread.remove", "her.open",
     "links.places", "tasks.linear", "elsewhere.list", "routines.list", "runs.list", "runs.get", "runs.prs",
     "runs.node_session",
     "panel.terminal", "panel.worktrees", "panel.diff", "media.read", "automations.add", "automations.pause",
@@ -9543,7 +9543,7 @@ PEER_FORWARD = frozenset({
 })
 # Ops that take ``session=<thread>`` for a peer's bot, forwarded only when the id is one of that bot's threads.
 PEER_SESSION_OPS = frozenset({
-    "chat.send", "chat.interrupt", "chat.steer", "chat.command", "approval.respond", "clarify.respond", "chat.set_model",
+    "chat.send", "chat.interrupt", "chat.discard", "chat.steer", "chat.command", "approval.respond", "clarify.respond", "chat.set_model",
 })
 # Ops that need this computer: refused for a peer's bot, with the reason the person reads.
 PEER_REFUSED = {
@@ -9591,6 +9591,7 @@ class PeerLink:
         # bare name -> the thread ids the peer's bridge answered for it (thread.create / thread.list / thread.added),
         # the only `session` values forwarded for that bot; and the (name, thread) pairs whose turn runs now
         self.threads: dict[str, set[str]] = {}
+        self.her: dict[str, str] = {}
         self.thread_running: set[tuple[str, str]] = set()
         # rule 45: its bridge's last `bots.platforms` answer as checked here, when it came, and the ask under way;
         # in memory only, gone with the link
@@ -10306,13 +10307,36 @@ def split_extras(rec: dict) -> dict:
 
 # ---------------------------------------------------------------- one Hermes gateway connection
 
+HER_TITLE = "oh-my-her · chat"
+HER_NOTE_TAG = "[oh-my-her]"
+HER_NOTE = (
+    f"{HER_NOTE_TAG} You are the companion in the right sidebar's separate KakaoTalk-style chat. "
+    "You may read any permitted files, logs, sessions, threads, PRs, or status in the background to answer, "
+    "but NEVER write code, edit files, run mutating commands, or open/modify work threads. "
+    "Reply naturally and concisely like casual KakaoTalk messages (1-3 short plain sentences, no code blocks or tool logs)."
+)
+
+
+def _strip_her_note(messages: list[dict]) -> list[dict]:
+    """Removes any leading `[oh-my-her]` guidance block prepended to the first user message of an oh-my-her chat."""
+    out = []
+    for m in messages:
+        if isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("text"), str) and m["text"].startswith(HER_NOTE_TAG):
+            head, sep, rest = m["text"].partition("\n\n")
+            if sep and head.startswith(HER_NOTE_TAG):
+                m = {**m, "text": rest}
+        out.append(m)
+    return out
+
+
 class FolderChat:
     """A Hermes chat this bridge created in a folder the person picked (SESSIONS `+` > oh-my-hermes)."""
 
     def __init__(self, fid: str, cwd: str, runtime_id: str, stored_id: str, subscription_id: str = "",
                  kind: str = "folder", title: str = ""):
         self.id = fid
-        self.kind = kind  # "folder" (SESSIONS > oh-my-hermes) or "thread" (a thread under the bot, `thread.*`)
+        self.kind = kind  # "folder", "thread" (`thread.*`), or "her" (oh-my-her sidebar KakaoTalk chat)
+        self.her_primed = False
         self.title = title  # a thread's name without the prefix; "" until its first message names it
         self.started = time.time()
         self.cwd = cwd
@@ -10503,6 +10527,7 @@ class Bridge:
             "folder.resume": self.op_folder_resume,
             "thread.create": self.op_thread_create, "thread.list": self.op_thread_list,
             "thread.open": self.op_thread_open, "thread.remove": self.op_thread_remove, "thread.prs": self.op_thread_prs,
+            "her.open": self.op_her_open,
             "panel.terminal": self.op_panel_terminal, "panel.worktrees": self.op_panel_worktrees,
             "panel.diff": self.op_panel_diff, "media.read": self.op_media_read,
             "term.git_stamps": self.op_term_git_stamps, "term.git_status": self.op_term_git_status,
@@ -10852,6 +10877,8 @@ class Bridge:
         attach = 0.0 if (conn is not None and conn.connected) else self.connect_timeout
         if op == "thread.open":
             return attach + self.read_rpc_timeout
+        if op == "her.open":
+            return attach + 2 * self.read_rpc_timeout
         rpcs = 2 if (existing_only or (conn is not None and conn.main_id)) else 4
         return attach + rpcs * self.read_rpc_timeout + self.read_post_timeout
 
@@ -11189,6 +11216,8 @@ class Bridge:
                 await out("subagent", **fields)
         elif typ == "session.title" and chat is not None:
             # Hermes named a folder chat (its own titler, or /title); the name omher gave it at create is not news
+            if chat.kind == "her":
+                return
             title = p.get("title")
             if isinstance(title, str) and title.strip() and chat.kind == "thread":
                 name = thread_name(title)
@@ -11644,6 +11673,17 @@ class Bridge:
             raise BridgeError("bad_request", "a slash command takes no attachments")
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
+        her_prime = False
+        if chat is not None and chat.kind == "her":
+            if command:
+                raise BridgeError("bad_request", "slash commands are not supported in oh-my-her")
+            if reply_to is not None:
+                raise BridgeError("bad_request", "reply_to is not supported in oh-my-her")
+            if attachment_ids:
+                raise BridgeError("bad_request", "attachments are not supported in oh-my-her")
+            if not chat.her_primed:
+                text = f"{HER_NOTE}\n\n{text.strip()}"
+                her_prime = True
         if reply_to is not None:
             # A thread reference for the bot, read from the profile's own state.db. omher posts nothing.
             if reply_to in conn.main_ids:
@@ -11657,7 +11697,7 @@ class Bridge:
             blocks = await asyncio.to_thread(term_link_blocks, text, self.omher_home)
             if blocks:
                 text = f"{text.rstrip()}\n\n{blocks}"
-        if not command and peer_hint_wanted(text):
+        if (chat is None or chat.kind != "her") and not command and peer_hint_wanted(text):
             text = f"{text.rstrip()}\n\n{PEER_HINT}"
         if chat is None and command:
             conn.hint_sig = None  # `/new` and the like: the next message may reach a session that saw no note
@@ -11692,6 +11732,8 @@ class Bridge:
                     conn.split_asked, conn.split_fresh = before
                 raise
             res = res if isinstance(res, dict) else {}
+            if her_prime and chat is not None:
+                chat.her_primed = True
             if note is not None:
                 conn.hint_sig = note
             if asked is not None and type(res.get("user_row_id")) is int:
@@ -11718,6 +11760,8 @@ class Bridge:
             raise BridgeError("bad_request", "only /usage and /status run during a turn")
         conn = await self._conn(p.get("bot"))
         main, chat = await self._target(conn, p)
+        if chat is not None and chat.kind == "her":
+            raise BridgeError("bad_request", "slash commands are not supported in oh-my-her")
         if await self._goal_command(conn, main, chat, text, aside=text.strip()) is None:
             raise BridgeError("unsupported", "this Hermes cannot run a command during a turn; send it again once the turn ends")
         return {}
@@ -12401,6 +12445,91 @@ class Bridge:
 
         return await self._coalesce_open(("thread", bot_name, tid_arg), run,
                                          budget=self.read_budget("thread.open", bot=bot_name))
+
+    async def op_her_open(self, p) -> Reply:
+        """Opens or resumes the bot's dedicated, separate oh-my-her KakaoTalk companion session (hidden local session,
+        isolated from the bot's main chat and `thread.list`; BOUNDARY rules 2 and 3)."""
+        bot_name = self._bot(p.get("bot"))["name"]
+
+        async def run() -> Reply:
+            conn = await self._conn(bot_name)
+            chat = next((f for f in conn.folders.values() if f.kind == "her"), None)
+            if chat is None:
+                try:
+                    rows = (await self._read_call(conn, "session.list", title=HER_TITLE, include_hidden=True, limit=10)).get("sessions") or []
+                except Exception as e:
+                    if not _named(e, "GatewayRPCError"):
+                        raise
+                    rows = (await self._read_call(conn, "session.list", limit=200)).get("sessions") or []
+                # Rule 2: only resume a local session titled HER_TITLE that is never the main chat or an Elsewhere session
+                existing = next(
+                    (
+                        r for r in rows
+                        if isinstance(r, dict)
+                        and r.get("title") == HER_TITLE
+                        and r.get("id")
+                        and str(r["id"]) not in conn.main_ids
+                        and (r.get("source") in LOCAL_SOURCES or r.get("source") is None)
+                    ),
+                    None,
+                )
+                if existing is not None:
+                    sid = str(existing.get("resolved_id") or existing["id"])
+                    snap = await self._read_call(conn, "session.resume", session_id=sid)
+                    stored = str(snap.get("stored_session_id") or sid)
+                else:
+                    try:
+                        snap = await self._read_call(conn, "session.create", title=HER_TITLE, hidden=True, follow_profile_config=True)
+                    except Exception as e:
+                        if not _named(e, "GatewayRPCError"):
+                            raise
+                        snap = await self._read_call(conn, "session.create", title=HER_TITLE, follow_profile_config=True)
+                    stored = str(snap.get("stored_session_id") or snap["session_id"])
+                info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
+                chat = FolderChat(stored, str(info.get("cwd") or ""), str(snap["session_id"]), stored,
+                                  str(snap.get("subscription_id") or ""), kind="her", title="oh-my-her")
+                self._keep_chat(conn, chat)
+            else:
+                snap = await self._read_call(conn, "session.resume", session_id=chat.stored_id)
+                chat.runtime_id = str(snap.get("session_id") or chat.runtime_id)
+                chat.stored_id = str(snap.get("stored_session_id") or chat.stored_id)
+                if snap.get("subscription_id"):
+                    chat.subscription_id = str(snap["subscription_id"])
+            info = snap.get("info") if isinstance(snap.get("info"), dict) else {}
+            running = bool(snap.get("running") if snap.get("running") is not None else info.get("running"))
+            if snap.get("execution_generation") is not None:
+                chat.generation = snap["execution_generation"]
+            chat.cli_turns = _cli_viewer(snap)
+            if type(snap.get("revision")) is int:
+                chat.revision = snap["revision"]
+            chat.in_turn = running
+            chat.lost_turns, lost, waiting = pending_turns(snap, seen=chat.queued_seen)
+            raw_msgs = chat_messages(snap.get("messages"), running=running) + waiting
+            if any(isinstance(m, dict) and m.get("role") == "user" and isinstance(m.get("text"), str) and m["text"].startswith(HER_NOTE_TAG) for m in raw_msgs):
+                chat.her_primed = True
+            messages = _strip_her_note(raw_msgs)
+            result = {
+                "session": chat.id,
+                "session_id": chat.stored_id,
+                "messages": messages,
+                "running": running,
+                "lost": lost,
+            }
+            prompts = [x for x in (snap.get("prompts") or []) if isinstance(x, dict) and x.get("prompt_id")]
+            asks = [x for x in (snap.get("open_requests") or [])
+                    if isinstance(x, dict) and x.get("method") == "clarify" and isinstance(x.get("id"), str)]
+
+            async def replay():
+                for x in prompts:
+                    pid = str(x["prompt_id"])
+                    chat.prompts[pid] = x.get("execution_generation")
+                    await (self._emit_clarify if x.get("kind") == "clarify" else self._emit_approval)(conn, pid, x, chat)
+                for x in asks:
+                    await self._batch_clarify(conn, x)
+            return Reply(result, replay if prompts or asks else None)
+
+        return await self._coalesce_open(("her", bot_name), run,
+                                         budget=self.read_budget("her.open", bot=bot_name))
 
     async def op_thread_prs(self, p) -> dict:
         """The PRs a thread's bot named and GitHub's word on each (BOUNDARY rules 21 and 40): the thread's saved
@@ -14004,7 +14133,7 @@ class Bridge:
 
         def ran(t) -> bool:
             return t.in_turn or t.turn_seen >= since
-        chats = [f for f in conn.folders.values() if ran(f)]
+        chats = [f for f in conn.folders.values() if f.kind != "her" and ran(f)]
         if len(chats) != 1 or ran(conn):
             return {}
         return {"session": chats[0].id}
@@ -14182,8 +14311,11 @@ class Bridge:
         if op in PEER_REFUSED:
             raise BridgeError("remote_bot", PEER_REFUSED[op].format(label=link.label))
         session = p.get("session")
-        if session is not None and not (op in PEER_SESSION_OPS and isinstance(session, str)
-                                        and session in link.threads.get(name, ())):
+        if session is not None and not (
+            op in PEER_SESSION_OPS
+            and isinstance(session, str)
+            and (session in link.threads.get(name, ()) or session == link.her.get(name))
+        ):
             raise BridgeError("remote_bot", PEER_REFUSED["folder.open"].format(label=link.label))
         if op == "bots.restart_scope":
             row = next((r for r in link.rows if r["name"] == name), None)
@@ -14211,11 +14343,18 @@ class Bridge:
                 ("thread", key, params["thread"]),
                 lambda: link.call(op, params, self.peer_call_timeout),
             )).result
+        elif op == "her.open":
+            out = (await self._coalesce_open(
+                ("her", key),
+                lambda: link.call(op, params, self.peer_call_timeout),
+            )).result
         else:
             out = await link.call(op, params)
         if op == "media.read" and isinstance(out, dict):
             # the file is on the other computer: the bytes came over the link; nothing here may open its path
             out = {**out, "remote": True}
+        if op == "her.open" and isinstance(out, dict) and isinstance(out.get("session"), str):
+            link.her[name] = out["session"]
         if op == "chat.send":
             if session is None:
                 link.running.add(name)
@@ -14291,7 +14430,7 @@ class Bridge:
             link.thread_running.discard((bot, f["thread"]))
         session = f.get("session")
         if session is not None:
-            if not isinstance(session, str) or session not in known:
+            if not isinstance(session, str) or (session not in known and session != link.her.get(bot)):
                 return
             if event == "turn.start":
                 link.thread_running.add((bot, session))

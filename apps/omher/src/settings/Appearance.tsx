@@ -5,6 +5,7 @@ import { useStore, PALETTES, BUBBLE_STYLES, type BubbleStyle, type Palette, type
 import { Seg } from "../chat/model/Seg";
 import { Toggle } from "../pages/kit";
 import { t, tx, type Key } from "../i18n";
+import { setHerPrefs, useHerPrefs } from "../her/prefs";
 
 // OMH is the brand's own set and Hermes is a product's name: both keep it in every language
 const BRAND_NAME = { omh: "OMH", hermes: "Hermes" } as const;
@@ -35,6 +36,7 @@ const opts = <V extends string>(list: { value: V; label: Key }[]) => list.map((o
 export function Appearance() {
   const s = useStore();
   const look = s.ui.look;
+  const her = useHerPrefs();
   return (
     <div className="ap" data-testid="appearance">
       <div className="ap-preview" aria-hidden="true" data-testid="appearance-preview">
@@ -127,6 +129,23 @@ export function Appearance() {
           </div>
           <div className="st-v">
             <Toggle on={look.blobs} label={t("look.blobs")} onChange={(on) => s.setLook({ blobs: on })} testId="look-blobs" />
+          </div>
+        </div>
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("look.her")}</b>
+            <span>{t("look.herHint")}</span>
+          </div>
+          <div className="st-v">
+            <Toggle
+              on={!her.hidden}
+              label={t("look.her")}
+              onChange={(on) => {
+                setHerPrefs({ hidden: !on });
+                if (!on && s.ui.panelTab === "her") s.setPanelTab("details");
+              }}
+              testId="look-her"
+            />
           </div>
         </div>
       </div>

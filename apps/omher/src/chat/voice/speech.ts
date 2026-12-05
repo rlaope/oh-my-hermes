@@ -18,6 +18,21 @@ export function stopSpeech(): void {
   p?.stop();
 }
 
+/** The part that plays now, for anything in the page that moves with the voice (oh-my-her's mouth): the element, for
+ *  its clock, and the bytes it plays; null when the part ends. One listener, in this page only: nothing is sent. */
+export type SpeechTap = (playing: { audio: HTMLAudioElement; bytes: Blob } | null) => void;
+let tap: SpeechTap | null = null;
+export function setSpeechTap(fn: SpeechTap | null): void {
+  tap = fn;
+}
+const tell = (playing: Parameters<SpeechTap>[0]) => {
+  try {
+    tap?.(playing);
+  } catch {
+    // a listener's fault never stops the voice
+  }
+};
+
 function base64Blob(b64: string, mime: string): Blob {
   const bin = atob(b64);
   const bytes = new Uint8Array(bin.length);
@@ -27,8 +42,10 @@ function base64Blob(b64: string, mime: string): Blob {
 
 /** Play one part to its end; resolves early when `stopped` turns true (the element is paused and let go). */
 function playPart(r: VoiceSpeech, live: { stopped: boolean; halt?: () => void }): Promise<void> {
-  const url = URL.createObjectURL(base64Blob(r.data_base64 ?? "", r.mime ?? "audio/mpeg"));
+  const bytes = base64Blob(r.data_base64 ?? "", r.mime ?? "audio/mpeg");
+  const url = URL.createObjectURL(bytes);
   const audio = new Audio(url);
+  tell({ audio, bytes });
   return new Promise<void>((resolve, reject) => {
     let stall: ReturnType<typeof setTimeout> | null = null;
     const done = (err?: Error) => {
@@ -37,6 +54,7 @@ function playPart(r: VoiceSpeech, live: { stopped: boolean; halt?: () => void })
       audio.removeEventListener("error", onError);
       audio.removeEventListener("timeupdate", arm);
       live.halt = undefined;
+      tell(null);
       audio.pause();
       audio.removeAttribute("src");
       URL.revokeObjectURL(url);

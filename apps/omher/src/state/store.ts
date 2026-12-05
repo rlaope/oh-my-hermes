@@ -78,7 +78,7 @@ import type { KanbanBoardRead } from "../lib/kanbanBoard";
 import { firstWords, hideSplitBlocks, threadEvent, threadKey, type ThreadOps, type ThreadRow } from "../threads/types";
 import { doneOf, sleptFor, type LastDone } from "./workStatus";
 
-export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs";
+export type PanelTabId = "details" | "terminal" | "schedule" | "worktrees" | "diff" | "runs" | "needs" | "her";
 
 // ---- view model types -----------------------------------------------------------------------
 
@@ -737,6 +737,8 @@ export interface AppState {
   replyTo: Record<string, ReplyChip | null>;
   /** Per bot: its threads (bridge `thread.list`), newest first; absent until read. */
   threads: Record<string, ThreadRow[]>;
+  /** Per bot: oh-my-her's dedicated separate KakaoTalk companion session id (`her.open`), absent until opened. */
+  herSession: Record<string, string>;
   ui: Ui;
 }
 
@@ -979,6 +981,7 @@ export function initialState(): AppState {
     models: {},
     replyTo: {},
     threads: {},
+    herSession: {},
     ui: {
       panelOpen: false,
       panelTab: "details",
@@ -1507,7 +1510,8 @@ export type Action =
   /** A thread the bot opened: its task's turn is on its way (`pendingTurn` = `id`), so a message typed there waits. */
   | { type: "thread.splitWait"; bot: string; id: string }
   /** The person answered a route card. */
-  | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string; openError?: string };
+  | { type: "thread.routed"; bot: string; id: string; done?: "sent" | "kept"; error?: string; openError?: string }
+  | { type: "her.session"; bot: string; session: string };
 
 // ---- chats that are not a bot's main chat ------------------------------------------------------
 //
@@ -2091,7 +2095,8 @@ function reduceAction(state: AppState, a: Action): AppState {
         // is read again too (rereadThreads), after thread.list: what it holds waits for that read like the main chat
         const { bot: owner, session } = chatTarget(b, botNames(state));
         const thread = !!session && !!state.threads[owner]?.some((r) => r.thread === session);
-        chats[b] = isSessionChat(b) && !thread ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
+        const her = !!session && state.herSession[owner] === session;
+        chats[b] = isSessionChat(b) && !thread && !her ? ended : { ...ended, stale: true, pendingTurn: null, steeredUnread: undefined, steerAck: null };
       }
       return { ...state, conn: a.status, chats };
     }
@@ -2106,6 +2111,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, bots: a.bots, botsRead: true };
     case "select":
       return { ...state, selectedBot: a.bot, unread: { ...state.unread, [a.bot]: 0 }, ui: { ...state.ui, view: a.keepView ? state.ui.view : "chat", thread: null } };
+    case "her.session":
+      return state.herSession[a.bot] === a.session ? state : { ...state, herSession: { ...state.herSession, [a.bot]: a.session } };
     case "ui.thread":
       return {
         ...state,
@@ -2919,6 +2926,10 @@ export interface Actions {
   openThread(bot: string, thread: string | null): Promise<void>;
   /** Send in a thread; the first message names it. */
   threadSend(bot: string, thread: string, text: string): Promise<void>;
+  /** Open or resume `bot`'s dedicated separate oh-my-her KakaoTalk companion chat. */
+  openHer(bot: string): Promise<string | null>;
+  /** Send a message in oh-my-her's separate KakaoTalk chat (never touches the bot's main chat). Returns false if open failed. */
+  sendHer(bot: string, text: string): Promise<boolean>;
   /** Send in a thread with files (paste, +, drop): each is attached in that thread (`chat.attach` with its session),
    *  then sent; rejects, sending nothing, if any attach fails. */
   threadSendWithFiles(bot: string, thread: string, text: string, files: OutFile[]): Promise<void>;
@@ -3218,7 +3229,13 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     if (on) return on.job;
     const n = ++reads;
     newestRead.set(key, n);
-    const work = key.startsWith("fold:") ? rereadThreads(chatTarget(key, botNames(state)).bot) : loadChat(key, () => newestRead.get(key) === n);
+    const target = key.startsWith("fold:") ? chatTarget(key, botNames(state)) : null;
+    const isHer = !!target?.session && state.herSession[target.bot] === target.session;
+    const work = target
+      ? isHer
+        ? actions.openHer(target.bot).then(() => {})
+        : rereadThreads(target.bot)
+      : loadChat(key, () => newestRead.get(key) === n);
     let timer: ReturnType<typeof setTimeout> | undefined;
     const job = new Promise<void>((resolve, reject) => {
       timer = setTimeout(() => {
@@ -3479,11 +3496,21 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       if (state.bots.some((b) => b.host && (!before.has(b.name) || (b.status === "offline" && was.get(b.name) !== "offline"))))
         void loadPlatforms();
       const stale = Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && names.has(n)).map(([n]) => n);
-      // and the bots whose threads it left unread (stale), thread.list first
-      const staleThreads = new Set(
-        Object.entries(state.chats).filter(([n, c]) => c.stale && c.loaded && n.startsWith("fold:")).map(([n]) => chatTarget(n, names).bot),
-      );
-      await Promise.allSettled([...stale.map(readChat), ...[...staleThreads].filter((b) => names.has(b)).map(rereadThreads)]);
+      // and the bots whose threads or oh-my-her chat it left unread (stale)
+      const staleThreads = new Set<string>();
+      const staleHer = new Set<string>();
+      for (const [n, c] of Object.entries(state.chats)) {
+        if (!c.stale || !c.loaded || !n.startsWith("fold:")) continue;
+        const t = chatTarget(n, names);
+        if (!names.has(t.bot)) continue;
+        if (t.session && state.herSession[t.bot] === t.session) staleHer.add(t.bot);
+        else staleThreads.add(t.bot);
+      }
+      await Promise.allSettled([
+        ...stale.map(readChat),
+        ...[...staleThreads].map(rereadThreads),
+        ...[...staleHer].map((b) => actions.openHer(b)),
+      ]);
       // a profile that appeared since: ask it too (only new names, so a bots.update storm asks nobody twice)
       await Promise.allSettled(
         selectUnlisted(state).filter((b) => !before.has(b.name) && !state.chats[b.name]?.loaded).map((b) => peekAsks(b.name)),
@@ -3506,10 +3533,14 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
     const names = new Set(state.bots.map((b) => b.name));
     const loaded = Object.entries(state.chats).filter(([n, c]) => c.loaded && names.has(n)).map(([n]) => n);
     const threaded = Object.keys(state.threads).filter((n) => names.has(n));
+    const herBots = Object.entries(state.herSession)
+      .filter(([b, sid]) => names.has(b) && state.chats[folderKey(b, sid)]?.loaded)
+      .map(([b]) => b);
     await Promise.allSettled([
       // through readChat: a chat the quiet watch is already reading is not read twice
       ...loaded.map(readChat),
       ...threaded.map(rereadThreads),
+      ...herBots.map((b) => actions.openHer(b)),
       ...peekUnlisted(),
       loadElsewhere(),
       loadRoutines(),
@@ -3524,6 +3555,34 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
   const rereadThreads = async (bot: string) => {
     await loadThreads(bot);
     await Promise.allSettled(loadedThreads(bot).map((t) => openOnce(bot, t)));
+  };
+
+  /** Per bot: an in-flight `her.open` request so concurrent callers share one open instead of racing. */
+  const herOpens = new Map<string, Promise<string | null>>();
+  const herRoute = (bot: string, session: string) => {
+    const key = folderKey(bot, session);
+    setChatRoute(key, {
+      label: `${tr("her.name")} · ${state.bots.find((b) => b.name === bot)?.display_name ?? bot}`,
+      open: () => {
+        void actions.selectBot(bot);
+        actions.togglePanel(true);
+        actions.setPanelTab("her");
+      },
+      send: (text) => actions.sendHer(bot, text).then(() => {}),
+      interrupt: async () => {
+        await bridge.request("chat.interrupt", { bot, session });
+      },
+      approve: async (request_id, choice) => {
+        await bridge.request("approval.respond", { bot, session, request_id, choice });
+      },
+      clarify: async (request_id, answer) => {
+        await bridge.request(
+          "clarify.respond",
+          typeof answer === "string" ? { bot, session, request_id, answer } : { bot, session, request_id, answers: answer },
+        );
+      },
+    });
+    return key;
   };
 
   // ---- threads under a bot (bridge `thread.*`) ----
@@ -3765,6 +3824,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
           else if (selectUnlisted(state).some((b) => b.name === ev.bot)) void peekAsks(ev.bot);
           // its threads that were read are read again too (a turn lost in the restart shows there as well)
           if (state.threads[ev.bot]) void rereadThreads(ev.bot);
+          if (state.herSession[ev.bot] && state.chats[folderKey(ev.bot, state.herSession[ev.bot])]?.loaded) void actions.openHer(ev.bot);
         }
       });
       await bridge.connect();
@@ -4266,10 +4326,74 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
         dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
       }
     },
+    async openHer(bot) {
+      const inflight = herOpens.get(bot);
+      if (inflight) return inflight;
+      const since = now();
+      const job = (async (): Promise<string | null> => {
+        try {
+          const res = await bridge.request("her.open", { bot });
+          const prev = state.herSession[bot];
+          if (prev && prev !== res.session) setChatRoute(folderKey(bot, prev), null);
+          const key = herRoute(bot, res.session);
+          dispatch({ type: "her.session", bot, session: res.session });
+          dispatch({ type: "chat.opened", bot: key, res: { ...res, session_id: res.session_id ?? res.session }, now: now(), since });
+          return res.session;
+        } catch (e) {
+          const msg = errText(e);
+          const prev = state.herSession[bot];
+          if (prev) dispatch({ type: "chat.failed", bot: folderKey(bot, prev), message: msg });
+          console.warn("oh-my-her: openHer failed:", e);
+          return null;
+        }
+      })().finally(() => {
+        if (herOpens.get(bot) === job) herOpens.delete(bot);
+      });
+      herOpens.set(bot, job);
+      return job;
+    },
+    async sendHer(bot, text) {
+      const t = text.trim();
+      if (!t) return false;
+      const existing = state.herSession[bot];
+      const existingChat = existing ? state.chats[folderKey(bot, existing)] : undefined;
+      let session = existing && !existingChat?.stale && !existingChat?.openError ? existing : await actions.openHer(bot);
+      if (!session) return false;
+      let key = herRoute(bot, session);
+      const id = `local-${++localSeq}`;
+      if (holdIfBusy(key, id, { text: t, wire: t }, { type: "local.user", bot: key, id, text: t, now: now(), sent: t })) return true;
+      dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
+      try {
+        const r = await bridge.request("chat.send", { bot, session, text: t });
+        dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+        return true;
+      } catch (e) {
+        if ((e as { code?: string })?.code === "not_found") {
+          const fresh = await actions.openHer(bot);
+          if (fresh) {
+            try {
+              if (fresh !== session) {
+                key = herRoute(bot, fresh);
+                dispatch({ type: "local.user", bot: key, id, text: t, now: now(), sent: t });
+              }
+              const r = await bridge.request("chat.send", { bot, session: fresh, text: t });
+              dispatch({ type: "send.ok", bot: key, id, now: now(), paused: r?.paused, inputId: r?.input_id });
+              return true;
+            } catch (retryErr) {
+              dispatch({ type: "send.failed", bot: key, id, error: errText(retryErr) });
+              return true;
+            }
+          }
+        }
+        dispatch({ type: "send.failed", bot: key, id, error: errText(e) });
+        return true;
+      }
+    },
     async discardLost(bot, session) {
       await bridge.request("chat.discard", session ? { bot, session } : { bot });
       if (!session) await loadChat(bot).catch(() => {});
       else if ((state.threads[bot] ?? []).some((r) => r.thread === session)) await loadThread(bot, session);
+      else if (state.herSession[bot] === session) await actions.openHer(bot);
       else dispatch({ type: "chat.lost", bot: folderKey(bot, session), lost: [] });
     },
     async threadInterrupt(bot, thread) {
@@ -4411,6 +4535,10 @@ export function getStore(): Store {
  *  thread open: that thread's, not the bot's main chat). */
 function watchingChat(state: AppState, key: string): boolean {
   if (!windowWatched()) return false;
+  if (state.ui.panelOpen && state.ui.panelTab === "her" && state.selectedBot) {
+    const sid = state.herSession[state.selectedBot];
+    if (sid && folderKey(state.selectedBot, sid) === key) return true;
+  }
   if (state.ui.view === "session") return sessionChatShown(state) === key;
   return state.ui.view === "chat" && openChatKey(state) === key;
 }

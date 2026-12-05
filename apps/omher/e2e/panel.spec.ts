@@ -34,10 +34,10 @@ test.beforeEach(async () => {
   await mock("mock.reset");
 });
 
-test("the panel header is six tabs; the header keeps one control", async ({ page }) => {
+test("the panel header is seven tabs; the header keeps one control", async ({ page }) => {
   await open(page);
   const tabs = page.getByRole("tablist", { name: "Panel" }).getByRole("tab");
-  await expect(tabs).toHaveCount(6);
+  await expect(tabs).toHaveCount(7);
   expect(await tabs.evaluateAll((els) => els.map((e) => e.getAttribute("title")))).toEqual([
     "Details",
     "Terminal",
@@ -45,6 +45,7 @@ test("the panel header is six tabs; the header keeps one control", async ({ page
     "Worktrees",
     "Diff",
     "Plans",
+    "oh-my-her",
   ]);
   await expect(page.getByTestId("panel-tab-details")).toHaveAttribute("aria-selected", "true");
   await expect(page.getByTestId("head-right").locator(":scope > *")).toHaveCount(2);
