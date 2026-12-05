@@ -377,7 +377,10 @@ beyond the call's `✗` row, and the model gets the reason back. Because
 `omh_ui` is a plugin tool outside Hermes's `_TOOL_LIFECYCLE_UI_TOOLS`, Hermes
 suppresses its `tool.start` and successful `tool.complete` events when
 `display.tool_progress` is `"off"`, so rendering the panel requires tool
-progress to be enabled (not `"off"`).
+progress to be enabled (not `"off"`) for live rendering. On resume, OMH pairs
+projected calls with their saved tool results and redraws accepted panels.
+Without an unambiguous success result, history shows the tool name, not the
+raw arguments.
 
 Chart is an OMH extension, not an A2UI Basic Catalog component.
 The tool accepts a standalone `Chart` with `id: "root"`, a `title`, and 1–30
@@ -391,7 +394,8 @@ are available only in zoom. If a new chart arrives while zoomed, the previous
 chart keeps its selected range in a snapshot and the pager closes. Esc in the
 dock, sending a prompt, or a `clarify` request also leaves one static snapshot
 of the selected range (showing up to seven bars). Filtering never contacts
-Hermes. Charts are not restored from saved history.
+Hermes. Resumed charts are static previews of the last seven points (or all
+points if fewer); the live dock and selected range are not restored.
 
 Two keys in the agent list, and in the tree on the highlighted node's
 child, act on that agent, and only on the person's keypress: `x` interrupts it

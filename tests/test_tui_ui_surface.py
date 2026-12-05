@@ -11,6 +11,7 @@ load_local_package()
 from omh.plugin_bundle.omh.tools.ui_tool import omh_ui_handler, surface_tree  # noqa: E402
 from omh.tui.a2ui_surface import surface_rows  # noqa: E402
 from omh.tui.app import Notification  # noqa: E402
+from omh.tui.attach.gateway_attach import Adapter  # noqa: E402
 from omh.tui.gateway import Event, ServerRequest  # noqa: E402
 from omh.tui.keys import BUTTON_LEFT, CHAR, ENTER, ESCAPE, LEFT, RIGHT, Key, Mouse  # noqa: E402
 from omh.tui.width import line_width  # noqa: E402
@@ -167,6 +168,68 @@ def deliver_chart(app, components, *, sid=None, tool_id="chart", result=None):
     app._on_event(Event("tool.start", sid, {"tool_id": tool_id, "name": "omh_ui", "args": {"components": components}}))
     app._on_event(Event("tool.complete", sid, {"tool_id": tool_id, "name": "omh_ui",
                                               "result": result if result is not None else {"shown": True}}))
+
+
+class ResumeSurfaceTests(unittest.TestCase):
+    def replay(self, components, receipts, *, display_overrides=None, duplicate_display=False):
+        args = {"components": components}
+        call = {"id": "ui-1", "type": "function", "function": {"name": "omh_ui", "arguments": json.dumps(args)}}
+        stored = [{"role": "assistant", "content": None, "tool_calls": [call]}, *receipts]
+        # The owner sends the stored conversation separately from its compact display projection.
+        row = {"role": "tool", "name": "omh_ui", "tool_call_id": "ui-1", "args": args,
+               "context": '{"components": [raw preview]}', **(display_overrides or {})}
+        display = [row, dict(row)] if duplicate_display else [row]
+        adapter = Adapter({})
+        [(_, request)] = adapter.from_client({"id": 1, "method": "session.resume", "params": {"session_id": "saved"}})
+        self.assertTrue(request["params"]["display_projection"])
+        [(_, reply)] = adapter.from_owner({"id": 1, "result": {
+            "session_id": "saved", "messages": stored, "display_messages": display,
+        }})
+        app, client = make_app()
+        app._draw_history(reply["result"]["messages"])
+        self.assertIsNone(app.transcript.chart_view)
+        self.assertIsNone(app.pager)
+        self.assertEqual(client.calls, [])
+        text = "\n".join(lines_text(app.transcript.history_lines(80, THEME, details=False)))
+        return text
+
+    @staticmethod
+    def receipt(content='{"shown": true}', **fields):
+        return {"role": "tool", "tool_name": "omh_ui", "tool_call_id": "ui-1", "content": content, **fields}
+
+    def test_resume_draws_the_accepted_card_and_static_chart(self):
+        for components, marker in ((PANEL, "Left cell"), (chart(), "Day 12")):
+            with self.subTest(marker=marker):
+                text = self.replay(components, [self.receipt()])
+                self.assertIn(marker, text)
+                self.assertNotIn("components", text)
+                self.assertNotIn("^O zoom", text)
+                self.assertNotIn("http", text)
+                if marker == "Day 12":
+                    self.assertIn("Deploy latency", text)
+                    self.assertNotIn("Day 11", text)
+
+    def test_resume_never_guesses_acceptance_or_prints_the_payload(self):
+        for receipts in (
+            [], [self.receipt('{"shown": 1}')], [self.receipt("not json")],
+            [self.receipt('{"shown": true, "error": "refused"}')],
+            [self.receipt('{"shown": true, "status": "blocked"}')],
+            [self.receipt(tool_name="other")], [self.receipt(tool_call_id="other")],
+            [self.receipt(), self.receipt('{"error": "same ID"}')],
+        ):
+            with self.subTest(receipts=receipts):
+                text = self.replay(PANEL, receipts)
+                self.assertIn("omh_ui", text)
+                self.assertNotIn("Left cell", text)
+                self.assertNotIn("components", text)
+
+    def test_resume_ignores_ambiguous_or_unmatched_projected_results(self):
+        ambiguous = self.replay(PANEL, [self.receipt()], duplicate_display=True)
+        unmatched = self.replay(PANEL, [], display_overrides={"content": '{"shown": true}'})
+        for text in (ambiguous, unmatched):
+            self.assertIn("omh_ui", text)
+            self.assertNotIn("Left cell", text)
+            self.assertNotIn("components", text)
 
 
 class ChartTests(unittest.TestCase):
