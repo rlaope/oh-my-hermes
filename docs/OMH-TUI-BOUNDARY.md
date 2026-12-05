@@ -113,7 +113,8 @@ sessions (`client.capabilities`, `session.create`, `session.resume`,
 picker, only on the person's keys, `session.list` (Ctrl+G loads older authorized
 conversations through the shared-gateway child when a continuation is offered),
 `session.title` (the highlighted session's new title, after Ctrl+R and Enter),
-`session.delete` (after a second Ctrl+D; never the session it is in) and
+`session.delete` (after a second Ctrl+D, and again on a third press if the
+row asks to discard a lost turn; never the session it is in) and
 `session.transcript` (after Enter on a row Hermes lists as not resumable, a read
 that writes nothing). The gateway child sends `session.title` and `session.delete`
 to a shared gateway as the owner's revision-fenced `session.mutate rename` and
@@ -131,9 +132,17 @@ input, and the TUI then says the change was not confirmed. Discarding
 a lost turn never replays it, but Hermes may run another input already queued
 behind it. OMH keeps new prompts in the composer while a lost turn holds the
 queue and does not auto-continue a session with recoverable pending inputs. The
-session picker and model switch tell the person to use `/queue` if a lost turn
-blocks the operation; recovery does not delete a session, retry the model
-switch, or bypass Hermes' mutation checks. The local queue and Hermes' list are
+session picker can offer a third Ctrl+D when Hermes refuses deletion for a
+single identifiable lost turn and the snapshot shows no other pending work.
+Another picker key cancels that confirmation. The shared-gateway child rereads
+the row without switching the TUI to it, sends `prompt.resolve_unknown` only
+for that admission and generation, then reads the revision again and attempts
+the fenced delete if the same session and generation are idle. The two writes
+are separate; Hermes can still refuse the deletion, and OMH keeps the row if
+it cannot confirm it. It never cancels queued work or submits a prompt. If
+other work is already queued or the lost turn cannot be identified, the row
+points to `/queue` instead. A blocked model switch still points to `/queue`
+and is not retried automatically. The local queue and Hermes' list are
 numbered separately, each from 1; a number in `/queue cancel N` or
 `/queue discard N` is always Hermes' list. When no turn runs,
 it sends a steer Hermes refused as an ordinary prompt. It also immediately sends

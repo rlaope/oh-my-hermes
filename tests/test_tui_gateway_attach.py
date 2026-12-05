@@ -634,6 +634,7 @@ class PickerEditTests(AdapterCase):
     and `delete`, read and sent as Ink's `mutateCanonical` and `useSessionDelete.ts` send them."""
 
     STORED = "20261012_090000_aaaaaa"
+    LOST = {"session_id": STORED, "admission_id": "lost-1", "execution_generation": 2}
 
     def read(self, adapter: Adapter, method: str, params: dict) -> dict:
         read = self.own_call(adapter.from_client(_call(31, method, params)), "session.resume")
@@ -679,6 +680,92 @@ class PickerEditTests(AdapterCase):
         [(_, detach), (target, refusal)] = adapter.from_owner(_error(mutate["id"], "stale_revision"))
         self.assertEqual(detach["params"], {"session_id": self.STORED, "subscription_id": "sub-9"})
         self.assertEqual((target, refusal["id"], refusal["error"]["data"]["reason"]), (TO_CLIENT, 31, "stale_revision"))
+
+    def lost_snapshot(self, **overrides: object) -> dict:
+        return {"session_id": self.STORED, "subscription_id": "sub-9", "revision": 4, "execution_generation": 2,
+                "running": False, "pending": [self.lost_receipt(status="unknown", text="do not return this")],
+                **overrides}
+
+    def lost_receipt(self, **overrides: object) -> dict:
+        return {"ref": {"session_id": self.STORED, "profile_id": "night"}, "admission_id": "lost-1",
+                "execution_generation": 2, "status": "terminal", "outcome": "interrupted", **overrides}
+
+    def discard_read(self, adapter: Adapter, **lost_overrides: object) -> dict:
+        call = _call(32, "session.delete", {"session_id": self.STORED,
+                                          "discard_lost_turn": {**self.LOST, **lost_overrides}})
+        read = self.own_call(adapter.from_client(call), "session.resume")
+        self.assertEqual(read["params"], {"session_id": self.STORED, "omit_messages": True})
+        return read
+
+    def test_ordinary_lost_turn_refusal_returns_only_the_admission_identity(self) -> None:
+        for pending, eligible in (([self.lost_receipt(status="unknown", text="do not return this")], True),
+                                  ([self.lost_receipt(status="unknown"), {"status": "queued"}], False),
+                                  ([], False)):
+            with self.subTest(eligible=eligible, pending=len(pending)):
+                adapter = self.adapter()
+                read = self.read(adapter, "session.delete", {"session_id": self.STORED})
+                mutate = self.own_call(adapter.from_owner(_answer(read["id"], self.lost_snapshot(pending=pending))),
+                                       "session.mutate")
+                [(peer, detach), (target, reply)] = adapter.from_owner(_error(mutate["id"], "unknown_execution"))
+                self.assertEqual((peer, detach["method"]), (TO_OWNER, "session.detach"))
+                self.assertEqual((target, reply["error"]["data"]), (TO_CLIENT, {
+                    "reason": "unknown_execution", **({"lost_turn": self.LOST} if eligible else {}),
+                }))
+
+    def test_confirmed_discard_settles_the_exact_turn_then_uses_a_fresh_delete_fence(self) -> None:
+        adapter = self.adapter()
+        self.opened(adapter)
+        read = self.discard_read(adapter)
+        resolve = self.own_call(adapter.from_owner(_answer(read["id"], self.lost_snapshot())),
+                                "prompt.resolve_unknown")
+        self.assertEqual(resolve["params"], self.LOST)
+        fresh = self.own_call(adapter.from_owner(_answer(resolve["id"], self.lost_receipt())), "session.resume")
+        self.assertEqual(fresh["params"], {"session_id": self.STORED, "omit_messages": True})
+        mutate = self.own_call(adapter.from_owner(_answer(fresh["id"], self.lost_snapshot(revision=7, pending=[]))),
+                               "session.mutate")
+        self.assertEqual(mutate["params"], {"session_id": self.STORED, "request_id": "id-2", "expected_revision": 7,
+                                            "expected_generation": 2, "operation": "delete", "payload": {}})
+        self.assertEqual(adapter.from_owner(_answer(mutate["id"], {"deleted_ids": [self.STORED]})),
+                         [(TO_CLIENT, _answer(32, {"deleted": self.STORED}))])
+        self.assertEqual(adapter.current, SID)
+        self.assertFalse(adapter.waiting())
+
+    def test_discard_refuses_a_changed_turn_or_a_session_with_other_pending_work(self) -> None:
+        lost = self.lost_receipt(status="unknown")
+        for changes in ({"pending": [{**lost, "admission_id": "replacement"}]},
+                        {"pending": [lost, {"status": "queued"}]},
+                        {"pending": [lost, {"status": "started"}]},
+                        {"running": True}, {"pending": []}):
+            with self.subTest(changes=changes):
+                adapter = self.adapter()
+                read = self.discard_read(adapter)
+                [(peer, detach), (target, reply)] = adapter.from_owner(
+                    _answer(read["id"], self.lost_snapshot(**changes)))
+                self.assertEqual((peer, detach["method"], target), (TO_OWNER, "session.detach", TO_CLIENT))
+                self.assertIn("error", reply)
+
+    def test_failed_or_unconfirmed_resolution_never_sends_delete(self) -> None:
+        for settled in (_error("", "stale_generation"), _answer("", self.lost_receipt(status="unknown")),
+                        _answer("", self.lost_receipt(admission_id="replacement"))):
+            with self.subTest(settled=settled):
+                adapter = self.adapter()
+                read = self.discard_read(adapter)
+                resolve = self.own_call(adapter.from_owner(_answer(read["id"], self.lost_snapshot())),
+                                        "prompt.resolve_unknown")
+                [(peer, detach), (target, reply)] = adapter.from_owner({**settled, "id": resolve["id"]})
+                self.assertEqual((peer, detach["method"], target), (TO_OWNER, "session.detach", TO_CLIENT))
+                self.assertIn("error", reply)
+
+    def test_a_new_execution_after_discard_is_not_deleted_even_if_it_already_finished(self) -> None:
+        adapter = self.adapter()
+        read = self.discard_read(adapter)
+        resolve = self.own_call(adapter.from_owner(_answer(read["id"], self.lost_snapshot())),
+                                "prompt.resolve_unknown")
+        fresh = self.own_call(adapter.from_owner(_answer(resolve["id"], self.lost_receipt())), "session.resume")
+        [(peer, detach), (target, reply)] = adapter.from_owner(_answer(
+            fresh["id"], self.lost_snapshot(revision=8, execution_generation=3, pending=[])))
+        self.assertEqual((peer, detach["method"], target), (TO_OWNER, "session.detach", TO_CLIENT))
+        self.assertIn("Lost turn settled", reply["error"]["message"])
 
     def test_a_session_this_connection_already_views_keeps_its_view(self) -> None:
         adapter = self.adapter()

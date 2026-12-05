@@ -168,8 +168,19 @@ class ClientMethodTests(unittest.TestCase):
         self.assertEqual(contract.CLIENT_METHODS["session.transcript"],
                          {"session_id", "order", "limit", "subagent_id", "cursor"})
         self.assertEqual(contract.CLIENT_METHODS["session.title"], {"session_id", "title"})
-        self.assertEqual(contract.CLIENT_METHODS["session.delete"], {"session_id"})
+        self.assertEqual(contract.CLIENT_METHODS["session.delete"], {"session_id", "discard_lost_turn"})
         self.assertLessEqual(contract.OPTIONAL_METHODS, set(contract.CLIENT_METHODS))
+
+    def test_delete_with_discard_requires_the_complete_lost_turn_identity(self) -> None:
+        target = {"session_id": "stored-1"}
+        lost = {"session_id": "owner-1", "admission_id": "lost-1", "execution_generation": 7}
+        self.assertEqual(contract.call_problem("session.delete", target), "")
+        self.assertEqual(contract.call_problem("session.delete", {**target, "discard_lost_turn": lost}), "")
+        for invalid in (True, {"admission_id": "lost-1"}, {**lost, "execution_generation": True},
+                        {**lost, "text": "unused"}):
+            with self.subTest(invalid=invalid):
+                self.assertIn("exact lost admission", contract.call_problem(
+                    "session.delete", {**target, "discard_lost_turn": invalid}))
 
     def test_pending_queue_controls_need_an_admission_and_only_discard_takes_a_generation(self) -> None:
         target = {"session_id": "live-1", "admission_id": "adm-1"}
