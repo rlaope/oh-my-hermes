@@ -685,7 +685,7 @@ export interface Ui {
   look: Look;
   /** "session" = a terminal session (SESSIONS in the sidebar) fills the main column; `session` names it.
    *  "automations", "plugins" and "apps" are the pages of the sidebar's foot. */
-  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks";
+  view: "chat" | "settings" | "session" | "automations" | "plugins" | "apps" | "tasks" | "threads";
   /** Where a page's back arrow (and Settings' ×) returns: the chat or the session the page was opened from. */
   back: "chat" | "session";
   /** Automations: the job the detail panel shows (`<bot>:<id>`); Plugins: the bot whose plugins the page shows. */
@@ -1466,6 +1466,7 @@ export type Action =
   | { type: "ui.plugins"; bot?: string | null }
   | { type: "ui.apps"; bot?: string | null }
   | { type: "ui.tasks" }
+  | { type: "ui.threads" }
   | { type: "ui.lang"; lang: Lang }
   | { type: "models"; bot: string; options: ModelOptions }
   | { type: "model.set"; bot: string; current: ModelCurrent & { reasoning_levels?: string[] } }
@@ -2300,6 +2301,8 @@ function reduceAction(state: AppState, a: Action): AppState {
       return { ...state, ui: { ...state.ui, view: "apps", back: backOf(state.ui), ...(a.bot ? { appsBot: a.bot } : {}) } };
     case "ui.tasks":
       return { ...state, ui: { ...state.ui, view: "tasks", back: backOf(state.ui) } };
+    case "ui.threads":
+      return { ...state, ui: { ...state.ui, view: "threads", back: backOf(state.ui) } };
     case "ui.lang":
       return { ...state, ui: { ...state.ui, lang: a.lang } };
     case "models":
@@ -2760,6 +2763,8 @@ export interface Actions {
   openApps(bot?: string | null): void;
   /** Open the Tasks page (src/tasks: issues and pull requests, read-only). */
   openTasks(): void;
+  /** Open the at-a-glance overview of all bots' threads (read-only over store state). */
+  openThreads(): void;
   /** Tasks › Linear: whether `bot`'s config names a Linear MCP server (bridge `tasks.linear`, config only). */
   tasksLinear(bot: string): Promise<{ configured: boolean; server: string }>;
   /** Tasks › Start in thread: a new thread under `bot` titled `title`, opened, whose first message is `text`. */
@@ -3951,6 +3956,7 @@ export function createStore(bridge: BridgeLike, opts: StoreOptions = {}): Store 
       void loadAutomations();
     },
     openTasks: () => dispatch({ type: "ui.tasks" }),
+    openThreads: () => dispatch({ type: "ui.threads" }),
     tasksLinear: (bot) => bridge.request("tasks.linear", { bot }),
     async startTaskThread(bot, title, text) {
       const thread = await createThread(bot, title);

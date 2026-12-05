@@ -54,10 +54,29 @@
   transition: color 0.12s, opacity 0.12s;
 }
 .tk-bar-ic:hover,
-.tk-bar-ic:focus-visible {
+.tk-bar-ic:focus-visible,
+.tk-bar-ic.on {
   color: var(--ink);
   opacity: 1;
   outline: 0;
+}
+.tk-bar-ic.on {
+  background: var(--raise2);
+}
+.tk-bar-threads {
+  position: relative;
+}
+.tk-bar-dot {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+.tk-bar-dot.needs {
+  background: #d39b2a;
 }
 
 /* ---- page ---- */

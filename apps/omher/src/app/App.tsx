@@ -18,6 +18,7 @@ import { AutomationsPage } from "../pages/Automations";
 import { PluginsPage } from "../pages/Plugins";
 import { AppsPage } from "../apps/AppsPage";
 import { TasksPage } from "../tasks/TasksPage";
+import { ThreadsOverview } from "../threads/ThreadsOverview";
 import { useLookAttributes, useThemeAttribute } from "./theme";
 import { useShortcuts } from "./shortcuts";
 import { useAsksBadge } from "./badge";
@@ -95,6 +96,8 @@ export function App() {
           <AppsPage />
         ) : s.ui.view === "tasks" ? (
           <TasksPage />
+        ) : s.ui.view === "threads" ? (
+          <ThreadsOverview />
         ) : s.ui.view === "session" ? (
           <Suspense fallback={null}>
             <SessionView />
