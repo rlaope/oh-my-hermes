@@ -380,7 +380,8 @@ function NewSessionMenu({
   // the default is the folder of the terminal open now (a new one goes under the folder the person works in), else
   // the last folder used, else home; never a folder found gone (nothing starts there)
   const goneNow = useGoneFolders();
-  const openId = getStore().getSnapshot().ui.session;
+  const ui = getStore().getSnapshot().ui;
+  const openId = ui.view === "session" ? ui.session : null;
   const openCwd = openId ? ss.list.find((r) => r.id === openId && isTerminalRec(ss.agents, r) && !isRemote(r))?.cwd : undefined;
   const at = folder ?? (openCwd && !goneNow.includes(pathKey(openCwd)) ? openCwd : undefined) ?? draftFolder(ss.recent, ss.home);
   const pick = (id: AgentId) => {

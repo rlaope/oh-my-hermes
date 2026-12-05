@@ -703,6 +703,7 @@ class Adapter:
             "config.set": self._config_set,
             "shell.exec": self._shell,
             "session.list": self._list,
+            "session.active_list": self._active_list,
             "session.title": self._rename,
             "session.delete": self._delete,
             "image.attach": self._attach,
@@ -720,6 +721,13 @@ class Adapter:
         if translated:
             self.calls[request_id] = method
         return TO_OWNER, {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+
+    def _active_list(self, request_id: object, params: dict[str, Any]) -> list[Action]:
+        # Older shared owners may fall back to a sidecar that lists live sessions across profiles.
+        # The newer cursor-capable session authority owns this verb and enforces the profile scope.
+        if "session-list-cursor-v1" not in self.capabilities:
+            return [_reply(request_id, {"sessions": []})]
+        return [self._forward(request_id, "session.active_list", params, translated=False)]
 
     def _create(self, request_id: object, params: dict[str, Any]) -> list[Action]:
         if self.contract is None:

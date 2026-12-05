@@ -1810,9 +1810,13 @@ class Transcript:
         self._waits: list[tuple[float, float]] = []  # questions' waits on the person that ended: (began, ended)
         self._waiting_since: float | None = None  # when the wait open now began
         self._turn_start = 0
+        self._turn_active = False
         self._cursor = 0  # first block not fully taken
         self._cursor_lines = 0  # source lines of blocks[_cursor] already taken (assistant text)
         self._cursor_state = MarkdownState()  # markdown state after those lines
+        self.last_taken_blocks: tuple[Block, ...] = ()
+        self.painted_block_ids: set[int] = set()
+        self.last_completed_assistant: AssistantBlock | None = None
         self._taken_any = under_output  # whether any line has been taken (a spacer goes above the next block)
         self._left_out = 0  # blocks `retake_tail` left out: the next take opens with LEFT_OUT_NOTICE
         # The rows `retake_tail` measured for the blocks it keeps, from `_cursor` on, so the take after it does not
@@ -2271,6 +2275,8 @@ class Transcript:
         if drop > 0:
             if drop > self._cursor:  # offscreen: blocks never taken go too, and the take starts over after them
                 self._cursor, self._cursor_lines, self._cursor_state = drop, 0, MarkdownState()
+            if self.painted_block_ids:
+                self.painted_block_ids.difference_update(id(b) for b in self.blocks[:drop])
             del self.blocks[:drop]
             self._cursor -= drop
             self._turn_start = max(self._turn_start - drop, 0)
@@ -2345,6 +2351,8 @@ class Transcript:
         self.freeze_chart()
         self._close_live()
         self._turn_start = len(self.blocks)
+        self._turn_active = True
+        self.last_completed_assistant = None
         self._steered = False
         self.running = True
 
@@ -2371,11 +2379,15 @@ class Transcript:
             self._append(AssistantBlock(text, done=True))
 
     def _on_message_complete(self, payload: dict[str, Any]) -> None:
+        self.last_completed_assistant = None
+        turn_active = self._turn_active
+        self._turn_active = False
         text = as_text(payload.get("text"))
         status = as_text(payload.get("status")) or "complete"
         error = as_text(payload.get("error"))
         bare_error = status == "error" and _is_bare_error(text, error)
         block = self._live(AssistantBlock)
+        completed_block: AssistantBlock | None = None
         if status == "interrupted":
             # Hermes' cancellation sentinel as the whole reply, sent as the final text or streamed: never prose.
             if is_interrupt_sentinel(text):
@@ -2394,9 +2406,25 @@ class Transcript:
             pass
         elif block is not None and not bare_error:
             self._settle_reply(block, text)
-        elif block is None and not bare_error and text.strip() and not self._repeats_turn_answer(text):
-            self._append(AssistantBlock(text))
+            completed_block = block
+        elif block is None and not bare_error and text.strip():
+            if not self._repeats_turn_answer(text):
+                completed_block = AssistantBlock(text)
+                self._append(completed_block)
+            elif turn_active:
+                lines = _display_lines(text)
+                completed_block = next(
+                    (
+                        b for b in reversed(self.blocks[self._turn_start :])
+                        if isinstance(b, AssistantBlock) and _display_lines(b.text) == lines
+                    ),
+                    None,
+                )
         self._close_live()
+        if (status == "complete" and not payload.get("partial") and not payload.get("paused")
+                and completed_block is not None and completed_block.done
+                and completed_block.text.strip() and not is_interrupt_sentinel(completed_block.text)):
+            self.last_completed_assistant = completed_block
         if status == "interrupted" and not (self.cut_in_stop and not self.hermes_interrupted):
             # A cut-in's stop says nothing (the prompt it sent goes next, as Claude Code's send-now); any other stop
             # the person asked for says `Interrupted.`, and Hermes' own its notice.
@@ -2535,6 +2563,7 @@ class Transcript:
         recompute them over the whole table.
         """
         taken: list[Line] = []
+        taken_blocks: list[Block] = []
         start = (self._cursor, self._cursor_lines)
         measured, self._measured = self._measured, None
         held = measured[3] if measured and measured[:2] == (self._version, width) and measured[2] is theme else []
@@ -2554,20 +2583,31 @@ class Transcript:
             index = self._cursor - first
             if isinstance(block, UserBlock) and block.waiting and not final:
                 break  # it and what follows stay live until its previews answer (`stop_waiting`); at exit it goes
+            rendered = False
             if isinstance(block, AssistantBlock) and not (block.done and index < len(held)):
-                taken.extend(self._take_assistant(block, width, theme, final, live_rows))
+                had_prior = self._cursor_lines > 0
+                chunk = self._take_assistant(block, width, theme, final, live_rows)
+                taken.extend(chunk)
+                rendered = had_prior or bool(chunk)
             elif block.done:
                 # A done reply taken from its first line is the rows `block_rows` gives it, as measured.
                 rows = held[index] if index < len(held) else block_rows(block, width, theme)
-                taken.extend(self._spaced(rows, opens_block=True))
+                chunk = self._spaced(rows, opens_block=True)
+                taken.extend(chunk)
+                rendered = bool(chunk)
             if not block.done:
                 break
+            if rendered:
+                taken_blocks.append(block)
             self._cursor += 1
             self._cursor_lines = 0
             self._cursor_state = MarkdownState()
         if (self._cursor, self._cursor_lines) != start:
             self._version += 1
         self._drop_past_cap()
+        self.last_taken_blocks = tuple(taken_blocks)
+        if taken_blocks and width > 0 and (live_rows is None or live_rows > 0):
+            self.painted_block_ids.update(id(b) for b in taken_blocks)
         return taken
 
     def _take_assistant(
@@ -2624,7 +2664,21 @@ class Transcript:
         self._cursor_state = MarkdownState()
         self._taken_any = False
         self._left_out = 0
+        self.last_taken_blocks = ()
+        self.painted_block_ids.clear()
         self._version += 1
+
+    def turn_blocks_up_to(self, target: Block) -> list[Block]:
+        """Current-turn blocks from `_turn_start` through `target` (inclusive), or empty if absent."""
+        end_idx = next((i for i in range(len(self.blocks) - 1, -1, -1) if self.blocks[i] is target), -1)
+        if end_idx < 0:
+            return []
+        start = min(self._turn_start, end_idx)
+        return list(self.blocks[start : end_idx + 1])
+
+    def live_block_ids(self) -> frozenset[int]:
+        """IDs of blocks not yet fully taken into the terminal scrollback."""
+        return frozenset(id(b) for b in self.blocks[self._cursor :])
 
     @property
     def taken_any(self) -> bool:

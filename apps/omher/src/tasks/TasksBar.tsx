@@ -4,12 +4,13 @@
 // GitHub accounts chosen, a badge counts the reviews asked of me (summed over the accounts the "나" chip shows); the
 // row keeps their lists read while omher runs (me.ts startMePolling). With a github.com account chosen, a GitHub row
 // under it opens the Tasks page on the GitHub dashboard (DashView.tsx) in one click.
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { setBar, setScope, setSource, useTasks } from "./state";
 import { reviewBadge, shownAccounts, startMePolling, useMeData } from "./me";
-import { ListIcon, SourceMark } from "./marks";
+import { ListIcon, SourceMark, ThreadsGridIcon } from "./marks";
+import { threadsBadgeState } from "../threads/overviewModel";
 import { SOURCES, type TaskSource } from "./types";
 import "./tasks.css";
 
@@ -31,8 +32,14 @@ export function TasksBar() {
     document.addEventListener("mousedown", down);
     return () => document.removeEventListener("mousedown", down);
   }, [menu]);
+  const threadsState = useMemo(
+    () => threadsBadgeState(s),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [s.bots, s.ui.roster, s.threads, s.chats],
+  );
   if (!tk.bar) return null;
   const on = s.ui.view === "tasks" && tk.scope !== "gh";
+  const threadsOn = s.ui.view === "threads";
   const reviews = tk.accounts.length ? reviewBadge(me.lists, shownAccounts(tk.accounts, tk.meAccount)) : 0;
   const open = (src?: TaskSource) => {
     if (src) {
@@ -70,6 +77,19 @@ export function TasksBar() {
         </button>
       )}
       <span className="tk-bar-src">
+        <button
+          type="button"
+          className={`tk-bar-ic tk-bar-threads${threadsOn ? " on" : ""}`}
+          data-activity={threadsState}
+          aria-current={threadsOn ? "page" : undefined}
+          aria-label={t("threads.ov.openBar")}
+          title={t("threads.ov.openBar")}
+          onClick={() => s.openThreads()}
+          data-testid="tasks-bar-threads"
+        >
+          <ThreadsGridIcon />
+          {threadsState !== "idle" && <span className={`tk-bar-dot ${threadsState}`} aria-hidden="true" />}
+        </button>
         {SOURCES.map((src) => (
           <button key={src} type="button" className="tk-bar-ic" aria-label={t("tasks.openSource", { source: NAME[src] })} title={t("tasks.openSource", { source: NAME[src] })} onClick={() => open(src)} data-testid={`tasks-bar-${src}`}>
             <SourceMark source={src} />
