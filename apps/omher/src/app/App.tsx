@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import "../theme/tokens.css";
 import "../theme/base.css";
 import "../theme/hermes.css";
 import "./app.css";
+import "../layout/layout.css";
 import { getStore, useStore } from "../state/store";
 import { MentionContext, type Mentions } from "../chat/parts/Mention";
 import { botResolver } from "../chat/parts/mentions";
@@ -29,6 +30,10 @@ import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 import { RestorePicker } from "./RestorePicker";
 import { useNeedsAutoOpen } from "../needs/NeedsTab";
+import { t } from "../i18n";
+import { useLayoutConfig } from "../layout/layoutConfig";
+import { OpsTopBar } from "../layout/OpsTopBar";
+import { KanbanView } from "../layout/KanbanView";
 import { usePreview } from "../preview/state";
 import { onTermSettings, readTermSettings } from "../sessions/term/settings";
 
@@ -42,6 +47,8 @@ const PreviewPane = lazy(() => import("../preview/PreviewPane").then((m) => ({ d
 
 export function App() {
   const s = useStore();
+  const layout = useLayoutConfig();
+  const [kanbanFocusChat, setKanbanFocusChat] = useState(false);
   const remote = useServerMode().mode === "remote";
   useThemeAttribute(s.ui.theme);
   useLookAttributes(s.ui.look);
@@ -51,6 +58,27 @@ export function App() {
   const preview = usePreview();
   const termSettings = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
   const previewOpen = !!preview && termSettings.preview;
+  const focusTerminals = layout.config.view === "focus-terminals";
+  useEffect(() => {
+    setKanbanFocusChat(false);
+    if (layout.config.view === "focus-terminals") {
+      const st = getStore();
+      if (st.getState().ui.panelMax) st.actions.setPanelMax(false);
+      if (st.getState().ui.panelOpen) st.actions.togglePanel(false);
+    }
+  }, [layout.config.view]);
+  const prevCustomSideW = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const win = document.querySelector<HTMLElement>('[data-testid="window"]');
+    if (!win) return;
+    const nextW = layout.config.sidebar.width;
+    if (nextW !== undefined) {
+      win.style.setProperty("--side-w", `${nextW}px`);
+    } else if (prevCustomSideW.current !== undefined) {
+      win.style.removeProperty("--side-w");
+    }
+    prevCustomSideW.current = nextW;
+  }, [layout.config.sidebar.width]);
   useEffect(() => {
     void s.init();
     void startPeers();
@@ -84,19 +112,87 @@ export function App() {
   // a bot's chat shows its Details and Plans; a SESSIONS chat shows Plans for that session alone
   // on a server (rule 47) a session of this computer has no Plans panel: its agent's records are here, not there
   const onSession = s.ui.view === "session" && !!s.ui.session;
-  const panelOpen = s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && !remote));
+  const panelOpen = !focusTerminals && s.ui.panelOpen && ((s.ui.view === "chat" && !!bot) || (onSession && !remote));
   // maximised in place: the panel takes the chat column's room; the chat stays mounted (draft, scroll, stream)
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
+  const exitFocusTerminals = () => void layout.writeLayout({ ...layout.config, view: "default" });
+  const showSidebarAgain = () =>
+    void layout.writeLayout({ ...layout.config, sidebar: { ...layout.config.sidebar, hidden: false } });
+  const showKanban = layout.config.view === "kanban" && s.ui.view === "chat" && !kanbanFocusChat;
+  const showKanbanReturn = layout.config.view === "kanban" && s.ui.view === "chat" && kanbanFocusChat;
+  const showFocusBar = focusTerminals && !layout.config.topBar.enabled;
+  const showSidebarEscape = layout.config.sidebar.hidden && !layout.config.topBar.enabled;
+  const winStyle: CSSProperties | undefined = layout.config.accent
+    ? ({ "--omher-custom-accent": layout.config.accent } as CSSProperties)
+    : undefined;
 
   return (
     <MentionContext.Provider value={mentions}>
-    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
+    <div
+      className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`}
+      data-testid="window"
+      data-layout-view={layout.config.view}
+      data-sidebar-compact={layout.config.sidebar.compact ? "true" : undefined}
+      data-sidebar-hidden={layout.config.sidebar.hidden ? "true" : undefined}
+      data-custom-accent={layout.config.accent ? "true" : undefined}
+      style={winStyle}
+      lang={s.ui.lang}
+    >
       <Sidebar />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+        {layout.error && (
+          <div className="layout-err-banner" role="alert" data-testid="layout-error-banner">
+            <span className="layout-err-text">{t("layout.errBanner", { error: layout.error })}</span>
+            <button
+              type="button"
+              className="layout-err-reset"
+              onClick={() => void layout.resetLayout()}
+              data-testid="layout-error-reset"
+            >
+              {t("layout.resetShort")}
+            </button>
+          </div>
+        )}
+        {layout.config.topBar.enabled && (
+          <OpsTopBar
+            config={layout.config}
+            onReset={() => void layout.resetLayout()}
+            onJumpChat={() => setKanbanFocusChat(true)}
+            onExitFocus={exitFocusTerminals}
+          />
+        )}
+        {showFocusBar && (
+          <div className="focus-bar" role="region" aria-label={t("layout.viewFocus")} data-testid="focus-terminals-bar">
+            <span className="focus-bar-label">
+              <span className="ops-bar-dot" aria-hidden="true" />
+              {t("layout.viewFocus")}
+            </span>
+            <button
+              type="button"
+              className="focus-bar-exit"
+              onClick={exitFocusTerminals}
+              data-testid="focus-terminals-exit"
+            >
+              {t("layout.focusExit")}
+            </button>
+          </div>
+        )}
         <div className="main-split">
           <div className="main-primary">
+            {showKanbanReturn && (
+              <div className="kb-return-bar" data-testid="kanban-return-bar">
+                <button
+                  type="button"
+                  className="kb-return-btn"
+                  onClick={() => setKanbanFocusChat(false)}
+                  data-testid="kanban-return-btn"
+                >
+                  {t("layout.kanbanBack")}
+                </button>
+              </div>
+            )}
             {s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
               <AutomationsPage />
             ) : s.ui.view === "plugins" ? (
@@ -111,6 +207,16 @@ export function App() {
               <Suspense fallback={null}>
                 <SessionView />
               </Suspense>
+            ) : showKanban ? (
+              <KanbanView
+                config={layout.config}
+                onOpenCard={(botName, threadId) => {
+                  if (threadId) void s.openThread(botName, threadId);
+                  else void s.selectBot(botName);
+                  setKanbanFocusChat(true);
+                }}
+                onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
+              />
             ) : <Chat />}
           </div>
           {previewOpen && (
@@ -130,6 +236,26 @@ export function App() {
         {/* after an unclean end: which saved terminals come back (restoreAsk.ts) */}
         <RestorePicker />
       </main>
+      {showSidebarEscape && (
+        <div className="layout-escape" data-testid="layout-escape-pill">
+          <button
+            type="button"
+            className="layout-escape-btn"
+            onClick={showSidebarAgain}
+            data-testid="layout-escape-sidebar"
+          >
+            {t("layout.showSidebar")}
+          </button>
+          <button
+            type="button"
+            className="layout-escape-btn"
+            onClick={() => void layout.resetLayout()}
+            data-testid="layout-escape-reset"
+          >
+            {t("layout.resetShort")}
+          </button>
+        </div>
+      )}
       {/* inert while closed: the off-screen panel takes no focus and no clicks */}
       <aside className="details" aria-hidden={!panelOpen} inert={!panelOpen} data-testid="details">
         <PanelResizer open={panelOpen} tab={onSession ? "runs" : s.ui.panelTab} max={panelMax} />

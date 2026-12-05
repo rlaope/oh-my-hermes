@@ -18,7 +18,7 @@ use serde_json::json;
 use crate::term_share::{self, StatusFile};
 
 /// The first arguments this module takes; every other one goes to the app.
-pub const COMMANDS: [&str; 6] = ["ls", "status", "open", "help", "--help", "--skill"];
+pub const COMMANDS: [&str; 7] = ["ls", "status", "open", "help", "--help", "--skill", "--layout-skill"];
 
 /// Bytes of a status file read at most (as the OMH tool reads them, omher_terminal_tool.py STATUS_MAX).
 const STATUS_MAX: u64 = 16 * 1024;
@@ -42,6 +42,7 @@ omher open <id|omher://terminal/<id>>
                         asks the OS to open that terminal in omher.
                         An id is 10 characters of a-z and 2-7.
 omher --skill           this text.
+omher --layout-skill    schema manual for customizing ~/.omher/layout.json.
 omher help | --help     short usage.
 
 Exit codes: 0 ok, 1 read error, 2 usage error (unknown option, bad link id).
@@ -59,8 +60,8 @@ omh_omher_terminal tool, and only the person's Allow on the card types it.
 ";
 
 const HELP: &str = "\
-usage: omher ls [--json] | omher status [--json] | omher open <link id> | omher --skill | omher help
-Read-only. `omher --skill` prints the full manual for agents.
+usage: omher ls [--json] | omher status [--json] | omher open <link id> | omher --skill | omher --layout-skill | omher help
+Read-only. `omher --skill` prints the full manual for agents; `omher --layout-skill` prints the layout schema.
 ";
 
 /// Opens one URL with the OS (a stub in tests, so tests never open anything).
@@ -95,6 +96,10 @@ pub fn run(args: &[OsString], home: Option<&Path>, running: fn() -> Option<bool>
         }
         ["--skill"] => {
             let _ = out.write_all(SKILL.as_bytes());
+            OK
+        }
+        ["--layout-skill"] => {
+            let _ = out.write_all(crate::layout::LAYOUT_GUIDE.as_bytes());
             OK
         }
         ["ls"] | ["ls", "--json"] => ls(home, running, words.len() == 2, out, err),
@@ -523,5 +528,17 @@ mod tests {
             assert!(out.contains(field), "{field}");
         }
         assert!(call(&["help"], None, unknown, never_open).1.starts_with("usage: omher ls"));
+    }
+
+    #[test]
+    fn cli_layout_skill_prints_schema_and_exits_ok() {
+        let (code, out, err) = call(&["--layout-skill"], None, unknown, never_open);
+        assert_eq!(code, OK);
+        assert!(err.is_empty());
+        for word in ["~/.omher/layout.json", "topBar", "kanban", "sidebar", "quickLinks", "accent", "focus-terminals", "omher://"] {
+            assert!(out.contains(word), "missing {word}");
+        }
+        assert_eq!(cli_main(&args(&["omher", "--layout-skill"])), Some(OK));
+        assert_eq!(cli_main(&args(&["omher", "--layout-skill", "extra"])), Some(USAGE));
     }
 }
