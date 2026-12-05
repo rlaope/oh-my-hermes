@@ -11,7 +11,7 @@ from _local_package import load_local_package
 load_local_package()
 
 from omh.workflows.browser_adapter import RawCapabilities
-from _module_patch import patch_modules
+from _module_patch import patch_module_stubs
 
 
 class HostContext:
@@ -48,9 +48,9 @@ def host_session(owner="owner", message="request", principal="principal"):
     session._BROWSER_CONTROL_TRANSPORT_FAMILY.set("local-api")
     registry = SimpleNamespace(CHECK_FN_CACHE_BYPASS="", check_fn_cache_scope=lambda: "",
                                no_cache_check_fn=lambda fn: fn)
-    with patch_modules({"gateway": SimpleNamespace(session_context=session),
-                                   "gateway.session_context": session,
-                                   "tools.registry": registry}):
+    with patch_module_stubs({"gateway": SimpleNamespace(session_context=session),
+                             "gateway.session_context": session,
+                             "tools.registry": registry}):
         yield session
 
 

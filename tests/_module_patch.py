@@ -66,3 +66,46 @@ class patch_modules:
 
     def stop(self) -> None:
         self.__exit__(None, None, None)
+
+
+class patch_module_stubs:
+    """Replace only the named `sys.modules` entries, leaving other imports intact.
+
+    Use this for host-module stubs when unrelated code (such as plugin import
+    warm-up) may import real `omh.*` modules while the stub is active. Restoring
+    the entire `sys.modules` dictionary on exit would evict a module mid-import
+    while another thread already bound a class from it.
+    """
+
+    def __init__(self, values: Mapping[str, Any]) -> None:
+        self._values = dict(values)
+        self._previous: dict[str, Any] = {}
+
+    def __enter__(self) -> None:
+        self._previous = {name: sys.modules.get(name, _ABSENT) for name in self._values}
+        sys.modules.update(self._values)
+
+    def __exit__(
+        self,
+        exc_type: type[BaseException] | None,
+        exc: BaseException | None,
+        traceback: TracebackType | None,
+    ) -> None:
+        for name, previous in self._previous.items():
+            if previous is _ABSENT:
+                removed = sys.modules.pop(name, _ABSENT)
+                if removed is _ABSENT:
+                    continue
+                parent_name, _, child = name.rpartition(".")
+                parent = sys.modules.get(parent_name)
+                if isinstance(parent, ModuleType) and vars(parent).get(child, _ABSENT) is removed:
+                    delattr(parent, child)
+            else:
+                sys.modules[name] = previous
+        self._previous = {}
+
+    def start(self) -> None:
+        self.__enter__()
+
+    def stop(self) -> None:
+        self.__exit__(None, None, None)
