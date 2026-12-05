@@ -602,3 +602,73 @@ Product and company marks in `src/assets/agents/` belong to their owners. They a
 Hermes Agent is a product of Nous Research. The Hermes colour set carries its name only to say which app it follows, and that does not imply endorsement by or affiliation with Nous Research.
 
 The oh-my-hermes name, the Kami mascot and the oh-my-hermes and omher logos are brand assets of the project. They are not licensed under the MIT License. Forks should use their own name and icon.
+
+## oh-my-her (the character in the side panel)
+
+The character in the right panel's oh-my-her tab is a VRM model drawn with three.js and read through pixiv's
+three-vrm. Both are MIT-licensed and are bundled into the page.
+
+The model itself, `public/her/nous.vrm`, is a changed copy of "千駄ヶ谷篠" (Sendagaya Shino), a sample model of VRoid
+Studio by the VRoid Project (pixiv Inc.). Its conditions of use, recorded in the file's own VRM meta, allow anyone to
+use it, including commercially, to change it and to redistribute it, and ask for no credit:
+https://vroid.pixiv.help/hc/en-us/articles/4402614652569 . The changes (shoulder bob with angel-ring gloss, refined face
+proportions and spherical anime normals, monochrome ink textures, retro-futuristic over-ear headphones, standing mock-neck
+collar and white graphic tech jacket, smaller textures) are made by `scripts/her-model.py`.
+
+The second character, `public/her/kami.vrm`, is a changed copy of "桜田 史利矢" (Sakurada Fumiriya), another sample
+model of VRoid Studio by the VRoid Project (pixiv Inc.), under the same conditions, also recorded in that file's VRM
+meta. Its changes (black and white with green eyes, spiked hair, a larger head, a black coat, smaller textures) are
+made by the same script.
+
+### three 0.187.0
+
+```
+The MIT License
+
+Copyright © 2010-2026 three.js authors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
+### @pixiv/three-vrm 3.6.1
+
+```
+Copyright (c) 2019-2026 pixiv Inc.
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```

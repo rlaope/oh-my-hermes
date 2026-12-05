@@ -1680,7 +1680,7 @@ class DocPins(unittest.TestCase):
         # files, writes nothing, opens only `omher://terminal/<id>` with no shell, starts no app process).
         # 81: rule 81 (the Diff tab's line comments: page memory only, a printable() bundle under 8,192, the bot's composer
         # draft never sent, a terminal agent's input as one paste through rule 34's delivery and never an Enter).
-        self.assertTrue(6 <= len(rules) <= 81, len(rules))
+        self.assertTrue(6 <= len(rules) <= 82, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -8796,3 +8796,47 @@ class DiffCommentsNeverSubmit(unittest.TestCase):
         self.assertIn("export const LINE_TEXT_CHARS = 160;", src)
         for word in ("localStorage", "sessionStorage", "invoke(", "bridge.request", "writeFile"):
             self.assertNotIn(word, src, word)
+
+
+class OhMyHerCompanionChat(unittest.TestCase):
+    """Rule 82: oh-my-her uses a dedicated hidden local session (`her.open`), never attaches to an elsewhere or main
+    session, stays out of `thread.list` and `_maker`, refuses slash/reply/attachments, forwards peer her sessions only
+    from `PeerLink.her`, and keeps user VRM files locally in IndexedDB."""
+
+    def test_the_rule_documents_her_open_and_local_vrm_storage(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        rule = doc.split("82. oh-my-her", 1)[1].split("\n\n", 1)[0]
+        for part in ("`her.open`", "`LOCAL_SOURCES`", "`conn.main_ids`", "prompt-level", "`PeerLink.her`", "IndexedDB (`omher-her`)"):
+            self.assertIn(part, rule, part)
+
+    def test_bridge_enforces_local_source_and_isolation_for_her(self) -> None:
+        src = BRIDGE.read_text(encoding="utf-8")
+        self.assertIn('HER_TITLE = "oh-my-her · chat"', src)
+        self.assertIn('HER_NOTE_TAG = "[oh-my-her]"', src)
+        # op_her_open guards against elsewhere sources and main chat ids
+        op_open = src.split("async def op_her_open(", 1)[1].split("\n    async def ", 1)[0]
+        self.assertIn('r.get("source") in LOCAL_SOURCES', op_open)
+        self.assertIn("not in conn.main_ids", op_open)
+        self.assertIn("hidden=True", op_open)
+        # her sessions excluded from thread.list (title does not start with THREAD_PREFIX) and _maker
+        self.assertFalse("oh-my-her · chat".startswith("omher · "))
+        self.assertIn('if f.kind != "her" and ran(f)', src)
+        # op_chat_send refuses slash commands, reply_to, attachments on her
+        op_send = src.split("async def op_chat_send(", 1)[1].split("\n    async def ", 1)[0]
+        self.assertIn('chat.kind == "her"', op_send)
+        self.assertIn("slash commands are not supported in oh-my-her", op_send)
+        self.assertIn("reply_to is not supported in oh-my-her", op_send)
+        self.assertIn("attachments are not supported in oh-my-her", op_send)
+        # op_chat_command rejects her
+        op_cmd = src.split("async def op_chat_command(", 1)[1].split("\n    async def ", 1)[0]
+        self.assertIn('chat.kind == "her"', op_cmd)
+        # peer link tracks her sessions separately and forwards chat.discard
+        self.assertIn("her: dict[str, str]", src)
+        self.assertIn('"chat.discard"', src)
+        self.assertIn('if op == "her.open"', src)
+
+    def test_user_vrm_files_stay_local_and_capped(self) -> None:
+        own = (ROOT / "apps" / "omher" / "src" / "her" / "own.ts").read_text(encoding="utf-8")
+        self.assertIn("MAX_OWN_BYTES = 50 * 1024 * 1024", own)
+        for banned in ("fetch(", "bridge.request", "invoke(", "WebSocket"):
+            self.assertNotIn(banned, own, banned)

@@ -714,6 +714,11 @@ export interface FolderResumeResult extends FolderOpenResult {
   lost?: LostTurn[];
 }
 
+/** oh-my-her's own separate read-only KakaoTalk companion session (`her.open`). */
+export interface HerOpenResult extends ChatOpenResult {
+  session: string;
+}
+
 /** op name -> { params, result }. `bot` is always the profile name. `session` (optional) names a folder chat
  *  the bridge created with `folder.open`; without it an op acts on the bot's main chat. `id` is the frame's
  *  own request id, so no op takes a param named `id` (accounts use `account`). */
@@ -749,6 +754,8 @@ export interface OpMap {
   "folder.close": { params: { bot: string; session: string }; result: Record<string, never> };
   /** Only a session the bridge made for that folder (its saved title `omher · <folder name>`); any other: not_found. */
   "folder.resume": { params: { bot: string; cwd: string; stored: string }; result: FolderResumeResult };
+  /** oh-my-her's dedicated read-only KakaoTalk chat session, separate from the bot's main chat and threads. */
+  "her.open": { params: { bot: string }; result: HerOpenResult };
   "elsewhere.list": { params: { bot: string }; result: { sessions: Away[] } };
   "routines.list": { params: { bot: string }; result: { routines: Routine[] } };
   /** Tasks › Linear: whether the bot's config has a Linear MCP server (read from its config.yaml; rule 33). */

@@ -215,6 +215,34 @@ UI (React in a Tauri window)  ⇄  bridge (Python, loopback WebSocket)  ⇄  the
   GitLab (`gitlab.com`); another page on an Atlassian site is a generic Atlassian chip. A self-hosted Jira or GitLab,
   or a lookalike host, stays a plain link named by its real host.
   An `obsidian://` note link is named the same way but is text: omher opens only web links and messenger threads.
+- **oh-my-her, the character's tab in the side panel** (`src/her/`): the right panel's last tab, with its own icon.
+  On top, a 3D character, the same one for every bot; under her, her own separate KakaoTalk-style chat room
+  (`her.open` + `chat.send` on a dedicated hidden companion session, completely isolated from the bot's main
+  chat and thread list). Guided by a companion prompt note, she reads allowed context in the background and replies in
+  short casual bubbles with no tool logs rather than editing files or opening work threads. Two models ship beside the page: Nous by
+  default (`public/her/nous.vrm`, jet-black bob with angel-ring gloss, retro-futuristic white/black over-ear headphones,
+  standing mock-neck collar and white graphic tech jacket) and Kami
+  (`public/her/kami.vrm`, spiky jet-black manga hair with white highlights, draped black-and-white layered scarf, dark coat). Both files are built by `scripts/her-model.py`
+  from sample models the VRoid Project released for anyone to use, change and redistribute (THIRD_PARTY_NOTICES.md);
+  run the script again only to change them. three.js draws the character on a transparent
+  canvas that takes no clicks, and loads with the model the first time she is shown. The name at her feet opens the
+  character picker (`Picker.tsx`): a search by name over the shipped characters (`characters.ts`, one entry each) and
+  the person's own VRM files, which Add a VRM file keeps in this page's IndexedDB (`omher-her`, name and bytes, on
+  this computer only, `own.ts`) until they are removed there; a pick switches her at once (the old model's geometry,
+  materials and textures are freed) and is kept as `character` in `omher.her` (an older `model` address is read
+  until then). A file that cannot load leaves Nous with a short line saying so, and no model at all, or a machine with
+  no WebGL, leaves one quiet line in her place and the chat and the app as they were (`vrmRig.ts`, `stage.ts`). Her eyes follow the pointer first, the head later and by less, the chest least, each within its own
+  limit; a tremble is ignored, a sweep across the window does not swing the head, and a pointer that rests or leaves
+  the window lets her settle back (`motion.ts`). What she does comes from what the app already knows and asks no
+  model: resting, listening while you type or the composer's microphone records, thinking while the open bot's turn
+  runs, a smile and one nod when it ends, a worried look when it fails, and a look at the chat when something waits on
+  you, which a bubble beside her also says (a click opens Needs you) (`mood.ts`). Her mouth moves only with a voice
+  that really plays: an answer read aloud (rule 54), from that audio's own loudness (`lipsync.ts`); text alone never
+  moves it. Two small buttons fold her away, leaving the chat, and open her options (follow the pointer, reduce
+  motion, hide); hiding takes the tab away and Settings › General › Appearance brings it back. Nothing is drawn while
+  she is folded, another tab is open, the panel is closed or the window is hidden; at rest she is drawn 15 times a
+  second, 60 while something moves (pointer tracking, turns, or TTS lip-sync), at no more than 1.5 device pixels a CSS pixel; and the system's "reduce motion"
+  is her default. Her choices live in this computer's `localStorage` (`omher.her`) (`e2e/her.spec.ts`).
 - **Remote machines over SSH** (`src-tauri/src/peers.rs`, `src/peers/`): the sidebar `+` › Connect over SSH (or the
   chip under a bot's `omher-peer` reply, or Settings › Remote machines) takes a host from `~/.ssh/config` or
   `user@host`, checks it and shows the exact `ssh` command, the Hermes found there and its bots; only Connect saves it

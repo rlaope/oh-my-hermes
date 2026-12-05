@@ -1771,6 +1771,15 @@
       "params": {},
       "result": "HelloResult"
     },
+    "her.open": {
+      "params": {
+        "bot": {
+          "optional": false,
+          "type": "string"
+        }
+      },
+      "result": "HerOpenResult"
+    },
     "links.places": {
       "params": {
         "bot": {

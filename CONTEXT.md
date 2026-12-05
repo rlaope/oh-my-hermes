@@ -461,6 +461,14 @@ picks, as a chat over the agent's structured mode or as a terminal. Boundary:
 _Avoid_: counting omher as an OMH execution surface, the OMH TUI, a Hermes
 Desktop plugin, "OMH desktop" or "omher" for the harness
 
+**oh-my-her**:
+omher's character tab: the right panel's tab that shows a 3D model reacting to what the open bot does (resting,
+listening, thinking, done, error, something waits on the person) above its own separate KakaoTalk-style companion chat
+(`her.open` on a dedicated hidden local session, completely isolated from the bot's main chat and thread list, with
+prompt-guided read-only companion replies). One character for the whole app, drawn in the page; the 3D character itself
+asks no model and is not an OMH or Hermes feature. Code: `apps/omher/src/her/`.
+_Avoid_: "her" or "Nous" for the app or for a bot, an avatar per bot, mixing her companion chat with the bot's main chat
+
 **Elsewhere**:
 A session of a bot's Hermes profile whose source is not one of `tui`, `cli`,
 `local`, `desktop`, `acp`, `api_server`, `omher` and which is not the bot's
