@@ -1676,11 +1676,16 @@ class DocPins(unittest.TestCase):
         # back or injected; state, wait kind and one 200-character line kept in memory only; Claude Code and Codex rows
         # keep rule 58's sources, the report fills only their silence; a blocked report is a Needs-you ask with no
         # answer buttons).
-        # 80: rule 80 (the read-only `omher` command line: ls, status, open, --skill, help; reads omher's own owner-only
-        # files, writes nothing, opens only `omher://terminal/<id>` with no shell, starts no app process).
+        # 80: rule 80 (the read-only `omher` command line: ls, status, open, --skill, --layout-skill, help; reads omher's
+        # own owner-only files, writes nothing, opens only `omher://terminal/<id>` with no shell, starts no app process).
         # 81: rule 81 (the Diff tab's line comments: page memory only, a printable() bundle under 8,192, the bot's composer
         # draft never sent, a terminal agent's input as one paste through rule 34's delivery and never an Enter).
-        self.assertTrue(6 <= len(rules) <= 82, len(rules))
+        # 82: rule 82 (oh-my-her dedicated hidden local session via `her.open`, prompt-level companion note, local IndexedDB VRM).
+        # 83: rule 83 (Shape by Asking: ~/.omher/layout.json & ~/.omher/LAYOUT_AGENTS.md only, refusing symlinks on dir and
+        # files, O_NOFOLLOW | O_NONBLOCK, 64 KiB cap, validated URLs/accent/width, 0600 atomic writes, no exec/network/kanban.db).
+        # 84: rule 84 (opt-in built-in localhost preview & Design Mode: off by default, loopback-only authenticated proxy
+        # refusing omher's bridge port, strict CSP frame-ancestors + external bridge script, strict postMessage origins).
+        self.assertTrue(6 <= len(rules) <= 84, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -6670,7 +6675,15 @@ class KanbanItemsThroughHermesOwnCli(unittest.TestCase):
                          .replace("omher never opens kanban.db", ""))
         self.assertNotIn("kanban_db", code)
         for rs in SHELL.rglob("*.rs"):
-            self.assertNotIn("kanban", rs.read_text(encoding="utf-8"), rs.name)
+            text = rs.read_text(encoding="utf-8")
+            if rs.name == "layout.rs":
+                # Rule 83's workspace layout schema has a UI `kanban` view preset; it never touches Hermes' kanban.db or CLI.
+                self.assertNotIn("kanban.db", text, rs.name)
+                self.assertNotIn("kanban_db", text, rs.name)
+                self.assertNotIn("Command::new", text, rs.name)
+                continue
+            prod = text.split("#[cfg(test)]\nmod tests", 1)[0] if rs.name == "cli.rs" else text
+            self.assertNotIn("kanban", prod, rs.name)
         client = (UI_SRC / "items" / "client.ts").read_text(encoding="utf-8")
         self.assertEqual(sorted(set(re.findall(r'request\("([a-z.]+)"', client))),
                          ["kanban.comment", "kanban.list", "kanban.show", "kanban.unblock"])
@@ -8741,13 +8754,13 @@ class ReadOnlyCommandLine(unittest.TestCase):
     def test_the_rule_names_the_command_line(self) -> None:
         doc = DOC.read_text(encoding="utf-8")
         rule = doc.split("The omher binary has a read-only command line for agents and scripts (`cli.rs`, `cli_main`)", 1)[1].split("\n", 1)[0]
-        for part in ("`ls`, `status`, `open`, `help`, `--help` or `--skill`", "never its last printed line, `last_request`", "never a shell string",
+        for part in ("`ls`, `status`, `open`, `help`, `--help`, `--skill` or `--layout-skill`", "`layout::LAYOUT_GUIDE`", "never its last printed line, `last_request`", "never a shell string",
                      "writes nothing, uses no network, starts no app process, bridge, daemon or socket"):
             self.assertIn(part, rule, part)
 
     def test_only_its_own_words_and_only_before_the_app(self) -> None:
         self.assertIn(
-            'pub const COMMANDS: [&str; 13] = [\n    "ls", "status", "open", "help", "--help", "--skill",\n    "daemon", "run", "wait", "read", "send", "attach", "kill",\n];',
+            'pub const COMMANDS: [&str; 14] = [\n    "ls", "status", "open", "help", "--help", "--skill", "--layout-skill",\n    "daemon", "run", "wait", "read", "send", "attach", "kill",\n];',
             self.code,
         )
         # Every opt-in daemon subcommand checks require_agent_cli_opt_in before acting.
@@ -8862,3 +8875,83 @@ class OhMyHerCompanionChat(unittest.TestCase):
         self.assertIn("MAX_OWN_BYTES = 50 * 1024 * 1024", own)
         for banned in ("fetch(", "bridge.request", "invoke(", "WebSocket"):
             self.assertNotIn(banned, own, banned)
+
+
+class ShapeByAskingLayout(unittest.TestCase):
+    """Rule 83: Shape by Asking reads/writes only `~/.omher/layout.json` and `~/.omher/LAYOUT_AGENTS.md`,
+    refusing symlinks on both `~/.omher` and the target files, opening with `O_NOFOLLOW | O_NONBLOCK`,
+    capping size at 64 KiB, validating URLs/accent/width, and spawning no processes or network calls."""
+
+    def setUp(self) -> None:
+        text = (SHELL / "layout.rs").read_text(encoding="utf-8")
+        self.prod = text.split("#[cfg(test)]\nmod tests", 1)[0]
+
+    def test_the_rule_documents_layout_boundaries(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        rule = doc.split("83. Shape by Asking", 1)[1].split("\n\n", 1)[0]
+        for part in (
+            "`~/.omher/layout.json`",
+            "`~/.omher/LAYOUT_AGENTS.md`",
+            "64 KiB",
+            "`O_NOFOLLOW | O_NONBLOCK`",
+            "`0600`",
+            "never touches Hermes' `kanban.db`",
+            "spawns no child processes",
+        ):
+            self.assertIn(part, rule, part)
+
+    def test_layout_rs_enforces_symlink_no_follow_size_and_no_exec(self) -> None:
+        self.assertIn("pub const MAX_FILE: u64 = 64 * 1024;", self.prod)
+        self.assertIn("libc::O_NOFOLLOW | libc::O_NONBLOCK", self.prod)
+        self.assertIn("meta.file_type().is_symlink()", self.prod)
+        self.assertIn("open.mode(0o600).custom_flags(libc::O_NOFOLLOW);", self.prod)
+        self.assertIn("if !meta.is_file()", self.prod)
+        for banned in ("Command::new", "TcpStream", "UdpSocket", "reqwest", "kanban.db", "kanban_db"):
+            self.assertNotIn(banned, self.prod, banned)
+
+
+class BuiltInPreviewDesignMode(unittest.TestCase):
+    """Rule 84: opt-in built-in localhost preview & Design Mode (off by default) runs a loopback-only authenticated
+    proxy in `preview.rs` with strict CSP, external bridge script, strict postMessage origins, tunnel shutdown on
+    stop/quit, and bridge-port refusal."""
+
+    def test_the_rule_documents_preview_proxy_and_design_mode_limits(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        rule = doc.split("84. Settings › Terminal › Built-in preview", 1)[1].split("\n\n", 1)[0]
+        for part in (
+            "off by default",
+            "`preview.rs`",
+            "`getrandom`",
+            "`ALLOWED_FRAME_ANCESTORS`",
+            "/__omher_design_bridge_<token>.js",
+            "`PreviewPane.tsx`",
+            "`Shutdown::Write`",
+            "`quit_cleanup`",
+        ):
+            self.assertIn(part, rule, part)
+
+    def test_preview_is_off_by_default_and_proxy_hardening_is_in_place(self) -> None:
+        settings_ts = (ROOT / "apps" / "omher" / "src" / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("preview: false,", settings_ts)
+
+        preview_rs = (SHELL / "preview.rs").read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
+        self.assertIn("getrandom::fill", preview_rs)
+        self.assertIn('TcpListener::bind(("127.0.0.1", 0))', preview_rs)
+        self.assertIn("pub const ALLOWED_FRAME_ANCESTORS", preview_rs)
+        self.assertIn("validate_parent_origin", preview_rs)
+        self.assertIn("extract_script_nonce_csp", preview_rs)
+        self.assertIn("413 Payload Too Large", preview_rs)
+        self.assertIn("411 Length Required", preview_rs)
+        self.assertIn("Shutdown::Write", preview_rs)
+        self.assertIn("tunnels.shutdown_all()", preview_rs)
+        self.assertNotIn(',"*")', preview_rs)
+
+        lib_rs = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("PreviewProxies::with_forbidden_check", lib_rs)
+        self.assertIn("proxies.stop_all()", lib_rs)
+
+        pane_tsx = (ROOT / "apps" / "omher" / "src" / "preview" / "PreviewPane.tsx").read_text(encoding="utf-8")
+        self.assertIn("if (!proxyOrigin || e.origin !== proxyOrigin) return;", pane_tsx)
+        self.assertIn("stopPreviewProxy(target.port)", pane_tsx)
+        self.assertIn('"pointercancel"', pane_tsx)
+        self.assertNotIn(', "*")', pane_tsx)

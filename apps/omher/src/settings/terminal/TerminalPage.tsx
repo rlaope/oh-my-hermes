@@ -355,6 +355,9 @@ export function TerminalPage() {
         <Row title={t("term.ports")} hints={[t("term.portsHint")]} testId="term-ports-row">
           <Seg small label={t("term.ports")} value={term.ports ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ ports: v === "on" })} testId="term-ports" />
         </Row>
+        <Row title={t("term.portPreview")} hints={[t("term.portPreviewHint")]} testId="term-port-preview-row">
+          <Seg small label={t("term.portPreview")} value={term.preview ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ preview: v === "on" })} testId="term-port-preview" />
+        </Row>
         <Row title={t("term.folderGit")} hints={[t("term.folderGitHint")]} testId="term-folder-git-row">
           <Seg small label={t("term.folderGit")} value={term.folderGit ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ folderGit: v === "on" })} testId="term-folder-git" />
         </Row>
@@ -367,14 +370,14 @@ export function TerminalPage() {
         <Row title={t("term.fileLinks")} hints={[t("term.fileLinksHint")]} testId="term-file-links-row">
           <Seg small label={t("term.fileLinks")} value={term.fileLinks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ fileLinks: v === "on" })} testId="term-file-links" />
         </Row>
-        <Row title={t("term.agentCli")} hints={[t("term.agentCliHint")]} testId="term-agent-cli-row">
-          <Seg small label={t("term.agentCli")} value={term.agentCli ? "on" : "off"} options={ON_OFF()} onChange={(v) => setAgentCli(v === "on")} testId="term-agent-cli" />
-        </Row>
         <Row title={t("term.remoteTerms")} hints={[t("term.remoteTermsHint")]} testId="term-remote-terms-row">
           <Seg small label={t("term.remoteTerms")} value={term.remoteTerms ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ remoteTerms: v === "on" })} testId="term-remote-terms" />
         </Row>
         <Row title={t("term.moveConv")} hints={[t("term.moveConvHint")]} testId="term-move-conv-row">
           <Seg small label={t("term.moveConv")} value={term.moveConv ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ moveConv: v === "on" })} testId="term-move-conv" />
+        </Row>
+        <Row title={t("term.agentCli")} hints={[t("term.agentCliHint")]} testId="term-agent-cli-row">
+          <Seg small label={t("term.agentCli")} value={term.agentCli ? "on" : "off"} options={ON_OFF()} onChange={(v) => setAgentCli(v === "on")} testId="term-agent-cli" />
         </Row>
       </div>
 

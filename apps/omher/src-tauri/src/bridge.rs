@@ -794,6 +794,15 @@ impl Bridge {
         self.served.lock().unwrap().contains(path)
     }
 
+    /// The loopback port the local bridge currently listens on, if ready.
+    pub fn ready_port(&self) -> Option<u16> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        match g.phase {
+            Phase::Ready { port } => Some(port),
+            _ => None,
+        }
+    }
+
     pub fn status(self: &Arc<Self>) -> BridgeStatus {
         let mut g = self.inner.lock().unwrap();
         // A bridge that died after it was ready is started again (or, after too many quick deaths, shown).

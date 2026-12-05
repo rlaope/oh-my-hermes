@@ -36,6 +36,7 @@ import { DiskChip } from "./DiskChip";
 import { CpuChip } from "./CpuChip";
 import { PLATFORMS_POLL_MS } from "../platforms/platforms";
 import { matchesSearch, searchKey } from "../lib/textMatch";
+import { useLayoutConfig } from "../layout/layoutConfig";
 
 const sessionBackground = (target: EventTarget) => target instanceof Element && !target.closest(".ss-row, .tg-h, button, input, textarea, select, a, [contenteditable], [role=menu], [role=menuitem]");
 
@@ -116,11 +117,12 @@ export function Sidebar() {
   const botSec = useRef<HTMLElement>(null);
   const termSec = useRef<HTMLElement>(null);
   const split = useSideSplit(botSec, termSec);
-  // auto (nothing dragged, no search): each region as tall as its rows, or cut on a whole row (autoSplit.ts)
-  useAutoSplit(botSec, termSec, SESSIONS_ENTRY && !needle && split.share === null);
+  const focusTerminals = useLayoutConfig().config.view === "focus-terminals";
+  // auto (nothing dragged, no search, not in focus-terminals): each region as tall as its rows, or cut on a whole row
+  useAutoSplit(botSec, termSec, SESSIONS_ENTRY && !needle && !focusTerminals && split.share === null);
 
   return (
-    <aside className="side" data-testid="sidebar">
+    <aside className="side" data-testid="sidebar" data-searching={needle ? "true" : undefined}>
       <div className="side-top">
         <div className="brand">
           <img src={logo} alt="" />
@@ -150,7 +152,7 @@ export function Sidebar() {
       <TasksBar />
       <GhDashBar />
       <NeedsStrip asks={asks} prs={failing} />
-      <section ref={botSec} className={`side-sec${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={needle ? undefined : split.bots}>
+      <section ref={botSec} className={`side-sec${needle && bots.length === 0 ? " side-sec-fit" : ""}`} data-testid="side-bots" style={needle || focusTerminals ? undefined : split.bots}>
         {/* the overview (working · quiet) sits on the BOTS header's right: it adds no height, so the sidebar's two
             regions keep the sizes their rows give them (autoSplit) */}
         <div className="side-sh side-sh-bots">
@@ -215,7 +217,7 @@ export function Sidebar() {
         ref={termSec}
         className="side-sec"
         data-testid="side-sessions"
-        style={needle ? undefined : split.terms}
+        style={needle || focusTerminals ? undefined : split.terms}
         tabIndex={-1}
         onPointerDown={(e) => {
           // Keep the previous focus available for Escape, before the right press can blur it.
