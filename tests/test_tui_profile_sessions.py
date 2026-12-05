@@ -698,3 +698,4 @@ class ProfileSessionsTests(unittest.TestCase):
         reply(app, client, {"sessions": [{"id": "s-1", "title": "Older waiting"}]})
         app._on_response(Response(pending_id, {"sessions": [{"id": "s-1", "status": "waiting"}]}, None))
         self.assertFalse(any(row.needs_you for row in reopened.rows))
+        self.take_inventory(app)
