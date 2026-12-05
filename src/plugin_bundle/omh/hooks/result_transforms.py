@@ -182,6 +182,7 @@ def transform_tool_result(**kwargs: Any) -> str | None:
     # it is handed and adds its own key. It reads the disk, not the result.
     round_end = annotate_shell_round_end(
         tool_name=kwargs.get("tool_name"),
+        args=kwargs.get("args"),
         result=kwargs.get("result"),
         session_id=session_id,
         turn_id=kwargs.get("turn_id"),

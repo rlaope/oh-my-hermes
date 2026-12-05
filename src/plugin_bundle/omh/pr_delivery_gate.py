@@ -298,7 +298,12 @@ _STORE_DIR: Final = pr_delivery.STORE_DIRNAME
 _GLOB_CLASS: Final = re.compile(r"\[[^\]]*\]")  # a `[...]` class: its letters are alternatives, not literals
 _RUNTIME_DIR: Final = "runtime"  # the store's parent, `<omh_home>/runtime/pr_delivery`
 # A command naming one of these is near the store, so a bare glob in it may expand to the store (folded, lowercase).
-_NEAR_STORE_WORDS: Final = (_RUNTIME_DIR, ".omh", "omh_home")
+# Matched at identifier/path boundaries rather than raw substrings so unrelated names like
+# `.omh-benchmark-answer.json` or `test_runtime.py` do not flag every `*` in the command, while
+# shell separators (`;`, `&&`, `"${OMH_HOME}"`, `${OMH_HOME}/*/*`) still match.
+_NEAR_STORE_RE: Final = re.compile(r"(?<![a-z0-9_.-])(?:\.omh|omh_home|runtime)(?![a-z0-9_.-])")
+_SINGLE_CHAR_CLASS: Final = re.compile(r"\[([a-z0-9_])\]")
+_MIN_STORE_GLOB_STEM: Final = 3
 
 _BLOCK_SUFFIX: Final = "A blocked call did not run."
 
@@ -924,15 +929,36 @@ def _process_data(tool_input: object) -> str | None:
     return None
 
 
+def _expand_glob_literals(part: str) -> str:
+    """Expand single-literal `[x]` classes to `x` and replace multi-char `[...]` classes with spaces."""
+    return _GLOB_CLASS.sub(" ", _SINGLE_CHAR_CLASS.sub(r"\1", part))
+
+
+def _has_store_glob_stem(part: str, target: str) -> bool:
+    """Whether a glob carries a recognizable literal stem of ``target`` (not a 1-2 char coincidence like ``p*`` or ``*e*``)."""
+    literal = _expand_glob_literals(part)
+    runs = [run for run in re.split(r"[*?{},\s]+", literal) if run]
+    matched = 0
+    pos = 0
+    for run in runs:
+        idx = target.find(run, pos)
+        if idx < 0:
+            continue
+        matched += len(run)
+        pos = idx + len(run)
+    return matched >= _MIN_STORE_GLOB_STEM or ("_" in literal and matched >= 2)
+
+
 def _glob_names_store(part: str, parent: str, near_store: bool) -> bool:
     """Whether one glob path part would expand to the store's directory.
 
-    `pr_*`, `pr_deliver?`, `*y` and a brace list naming it (`{pr_delivery,x}`)
-    always do. A part with no literal letter of the store's name (`*`, `?`,
-    `[a-z]*` -- SQL `count(*)`, `ls *`) does only where the store can be under
-    it: its parent part is `runtime` or a glob `runtime` matches (`*/*`,
-    `r*/*`), or the command names `runtime`, `.omh` or `$OMH_HOME`
-    (`cd ~/.omh && rm -rf */*`, `find ~/.omh -name '*' -delete`).
+    `pr_*`, `pr_deliver?`, `*delivery`, `pr_[d]elivery`, `pr?de?iv?ry`, `p*_d*`,
+    and a brace list naming it (`{pr_delivery,x}`) always do. A generic glob
+    (`*`, `?`, `p*`, `*e*`, `[a-z]*` -- SQL `count(*)`, `ls p*`, `grep "*e*"`)
+    does only where the store can be under it: its parent part is `runtime` (or
+    a glob matching `runtime` with at least one literal letter of `runtime`,
+    such as `r*/*` or `r[u]ntime/*`), or the command names `runtime`, `.omh`, or
+    `$OMH_HOME` (`cd ~/.omh && rm -rf */*`, `find ~/.omh -name '*' -delete`).
     """
     if not any(mark in part for mark in _STORE_GLOB):
         return False
@@ -940,16 +966,22 @@ def _glob_names_store(part: str, parent: str, near_store: bool) -> bool:
         return True
     if not fnmatch.fnmatchcase(_STORE_DIR, part):
         return False
-    literal = _GLOB_CLASS.sub("", part)
-    if any(ch in _STORE_DIR for ch in literal if ch not in _STORE_GLOB):
+    if _has_store_glob_stem(part, _STORE_DIR):
         return True
-    under_runtime = parent == _RUNTIME_DIR or (
-        any(mark in parent for mark in _STORE_GLOB) and fnmatch.fnmatchcase(_RUNTIME_DIR, parent))
-    return near_store or under_runtime
+    parent_literal = _expand_glob_literals(parent)
+    parent_matches_runtime = (
+        parent == _RUNTIME_DIR
+        or (
+            any(mark in parent for mark in _STORE_GLOB)
+            and fnmatch.fnmatchcase(_RUNTIME_DIR, parent)
+            and any(ch in _RUNTIME_DIR for ch in parent_literal if ch.isalnum())
+        )
+    )
+    return near_store or parent_matches_runtime
 
 
 def _names_store(token: str, near_store: bool = False) -> bool:
-    lowered = token.lower()
+    lowered = token.replace("\\", "/").lower()
     if "pr_delivery/" in lowered or lowered.endswith("/pr_delivery") or _STORE_PATH.search(lowered):
         return True
     # A glob that the shell would expand to the store's directory (`pr_deliver?/`, `pr_*`, `runtime/*`).
@@ -1000,11 +1032,17 @@ def _names_grant_change(command: str, depth: int = 0) -> bool:
         lowered = command.lower()
         return _GRANT_COMMAND in lowered or "pr_delivery" in lowered
     # `cd ~/.omh/runtime && rm -rf *`, `cd ~/.omh && rm -rf */*`: a bare glob there still names the store.
-    near_store = any(word in folded for word in _NEAR_STORE_WORDS)
+    near_store = _NEAR_STORE_RE.search(folded) is not None
     # Redirection targets included. `_may_name_store` only drops tokens whose
     # answer is False either way; a token it keeps is judged as before.
     if any(_names_store(token, near_store) for token in tokens if _may_name_store(token)):
         return True
+    # Windows backslash paths (`del C:\Users\u\.omh\runtime\*`) are unescaped by
+    # POSIX shlex above, so also check tokens tokenized from `folded`.
+    if "\\" in command:
+        folded_tokens = _tokens(folded)
+        if any(_names_store(token, near_store) for token in folded_tokens if _may_name_store(token)):
+            return True
     for segment in _segments(tokens):
         lowered = [token.lower() for token in segment]
         if _GRANT_GROUP in lowered and (_GRANT_COMMAND in lowered or any("$" in t or "`" in t for t in lowered)):

@@ -74,6 +74,8 @@ from . import runtime_paths
 
 import hashlib
 import json
+import os
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -377,6 +379,69 @@ WRITE_FAILURE_CLAIM_BOUNDARY = (
 # next writer that does take the lock carries them in. Process-local, which
 # is why the boundary above calls the number a lower bound.
 _PENDING_WRITE_FAILURES: dict[str, int] = {kind: 0 for kind in WRITE_FAILURE_KINDS}
+# Bounded stat-keyed cache of the parsed ledger JSON to eliminate redundant
+# disk reads and full JSON parses across consecutive pre_tool_call / post_tool_call
+# invocations when no external writer modified the file. Keyed by
+# `(st_dev, st_ino, st_mtime_ns, st_size)`: atomic rename writes rotate `st_ino`,
+# in-place edits bump `st_mtime_ns` or `st_size`, and mutating writers copy the
+# single row they touch rather than mutating cached dicts in place.
+_RAW_CACHE_LOCK = threading.Lock()
+_RAW_CACHE_MAX = 8
+_RAW_CACHE: dict[str, tuple[tuple[int, int, int, int], dict[str, Any]]] = {}
+
+
+def _stat_sig(path: Path) -> tuple[int, int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+
+
+def _read_raw_cached(path: Path) -> dict[str, Any] | None:
+    """Stat-cached parse of ``path``; returns ``None`` when missing or corrupt."""
+    key = str(path)
+    sig = _stat_sig(path)
+    if sig is None:
+        with _RAW_CACHE_LOCK:
+            _RAW_CACHE.pop(key, None)
+        return None
+    with _RAW_CACHE_LOCK:
+        cached = _RAW_CACHE.get(key)
+        if cached is not None and cached[0] == sig:
+            return cached[1]
+    try:
+        with path.open("r", encoding="utf-8") as handle:
+            st = os.fstat(handle.fileno())
+            read_sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
+            raw = json.loads(handle.read())
+    except (OSError, ValueError):
+        with _RAW_CACHE_LOCK:
+            _RAW_CACHE.pop(key, None)
+        return None
+    if not isinstance(raw, dict):
+        with _RAW_CACHE_LOCK:
+            _RAW_CACHE.pop(key, None)
+        return None
+    with _RAW_CACHE_LOCK:
+        if len(_RAW_CACHE) >= _RAW_CACHE_MAX and key not in _RAW_CACHE:
+            _RAW_CACHE.pop(next(iter(_RAW_CACHE)))
+        _RAW_CACHE[key] = (read_sig, raw)
+    return raw
+
+
+def _cache_written_record(
+    path: Path, payload: dict[str, Any], sig: tuple[int, int, int, int] | None = None
+) -> None:
+    """Cache ``payload`` under the exact inode signature written by `_write_delivery_record`."""
+    key = str(path)
+    with _RAW_CACHE_LOCK:
+        if not (isinstance(sig, tuple) and len(sig) == 4):
+            _RAW_CACHE.pop(key, None)
+            return
+        if len(_RAW_CACHE) >= _RAW_CACHE_MAX and key not in _RAW_CACHE:
+            _RAW_CACHE.pop(next(iter(_RAW_CACHE)))
+        _RAW_CACHE[key] = (sig, payload)
 
 
 def _note_write_failure(exc: BaseException) -> None:
@@ -1166,21 +1231,23 @@ def record_tool_call(
                 now=tick,
                 escalation_allowed=escalation_allowed,
             )
-            _write_delivery_record(
+            payload = {
+                "schema_version": TOOL_BURSTS_SCHEMA_VERSION,
+                "entries": entries,
+                "open_calls": open_calls,
+                "repeat_streaks": repeat_streaks,
+                "post_tool_call_observed_at": record["post_tool_call_observed_at"],
+                JEV_TOOL_OBSERVED_KEY: jev_observed_at,
+                "write_failures": _merged_write_failures(record["write_failures"]),
+            }
+            written_sig = _write_delivery_record(
                 path,
-                {
-                    "schema_version": TOOL_BURSTS_SCHEMA_VERSION,
-                    "entries": entries,
-                    "open_calls": open_calls,
-                    "repeat_streaks": repeat_streaks,
-                    "post_tool_call_observed_at": record["post_tool_call_observed_at"],
-                    JEV_TOOL_OBSERVED_KEY: jev_observed_at,
-                    "write_failures": _merged_write_failures(record["write_failures"]),
-                },
+                payload,
                 # The one ledger written on every tool call, and the only
                 # one holding a per-session call history. See the writer.
                 compact=True,
             )
+            _cache_written_record(path, payload, written_sig)
             _clear_pending_write_failures()
     except (OSError, ValueError, TypeError) as exc:
         # The swallow stays exactly as wide as it was -- this hook must not
@@ -1258,21 +1325,23 @@ def record_repeat_refusal(
                 # window and hand the model a fresh budget.
                 "ts": tick,
             }
-            _write_delivery_record(
+            payload = {
+                "schema_version": TOOL_BURSTS_SCHEMA_VERSION,
+                "entries": record["entries"],
+                "open_calls": _prune_expired_opens(record["open_calls"], now=tick),
+                "repeat_streaks": streaks,
+                "post_tool_call_observed_at": record["post_tool_call_observed_at"],
+                JEV_TOOL_OBSERVED_KEY: record["jev_tool_observed_at"],
+                "write_failures": _merged_write_failures(record["write_failures"]),
+            }
+            written_sig = _write_delivery_record(
                 path,
-                {
-                    "schema_version": TOOL_BURSTS_SCHEMA_VERSION,
-                    "entries": record["entries"],
-                    "open_calls": _prune_expired_opens(record["open_calls"], now=tick),
-                    "repeat_streaks": streaks,
-                    "post_tool_call_observed_at": record["post_tool_call_observed_at"],
-                    JEV_TOOL_OBSERVED_KEY: record["jev_tool_observed_at"],
-                    "write_failures": _merged_write_failures(record["write_failures"]),
-                },
+                payload,
                 # The one ledger written on every tool call, and the only
                 # one holding a per-session call history. See the writer.
                 compact=True,
             )
+            _cache_written_record(path, payload, written_sig)
             _clear_pending_write_failures()
     except (OSError, ValueError, TypeError) as exc:
         # Same width, same failing-open contract; the drop is counted now.
@@ -1336,21 +1405,23 @@ def record_tool_call_close(
                 args_digest=str(args_digest or "")[:_MAX_DIGEST_CHARS],
                 result_digest=str(result_digest or "")[:_MAX_DIGEST_CHARS],
             )
-            _write_delivery_record(
+            payload = {
+                "schema_version": TOOL_BURSTS_SCHEMA_VERSION,
+                "entries": record["entries"],
+                "open_calls": open_calls,
+                "repeat_streaks": streaks,
+                "post_tool_call_observed_at": observed_at,
+                JEV_TOOL_OBSERVED_KEY: record["jev_tool_observed_at"],
+                "write_failures": _merged_write_failures(record["write_failures"]),
+            }
+            written_sig = _write_delivery_record(
                 path,
-                {
-                    "schema_version": TOOL_BURSTS_SCHEMA_VERSION,
-                    "entries": record["entries"],
-                    "open_calls": open_calls,
-                    "repeat_streaks": streaks,
-                    "post_tool_call_observed_at": observed_at,
-                    JEV_TOOL_OBSERVED_KEY: record["jev_tool_observed_at"],
-                    "write_failures": _merged_write_failures(record["write_failures"]),
-                },
+                payload,
                 # The one ledger written on every tool call, and the only
                 # one holding a per-session call history. See the writer.
                 compact=True,
             )
+            _cache_written_record(path, payload, written_sig)
             _clear_pending_write_failures()
     except (OSError, ValueError, TypeError) as exc:
         # A close that loses the lock strands its entry open until the TTL
@@ -1391,11 +1462,16 @@ def _fill_result_digest(
         return
     row = streaks.get(session)
     history = row.get("history") if isinstance(row, dict) else None
-    for entry in history if isinstance(history, list) else []:
+    if not isinstance(history, list):
+        return
+    for idx, entry in enumerate(history):
         if not isinstance(entry, dict) or entry.get(_HISTORY_RESULT_KEY):
             continue
         if entry.get(_HISTORY_TOOL_KEY) == tool and entry.get(_HISTORY_ARGS_KEY) == args_digest:
-            entry[_HISTORY_RESULT_KEY] = result_digest
+            # Copy only the touched row and entry so cached snapshots stay immutable.
+            new_history = list(history)
+            new_history[idx] = {**entry, _HISTORY_RESULT_KEY: result_digest}
+            streaks[session] = {**row, "history": new_history}
             return
 
 
@@ -1414,11 +1490,10 @@ def _read_one_repeat_streak(path: Path, session: str) -> dict[str, Any] | None:
     call). A hand-edited file whose key needs normalizing is missed, and
     a missed row reads as no history, which allows.
     """
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+    raw = _read_raw_cached(path)
+    if raw is None:
         return None
-    source = raw.get("repeat_streaks") if isinstance(raw, dict) else None
+    source = raw.get("repeat_streaks")
     item = source.get(session) if isinstance(source, dict) else None
     if not isinstance(item, dict):
         return None
@@ -1426,12 +1501,7 @@ def _read_one_repeat_streak(path: Path, session: str) -> dict[str, Any] | None:
 
 
 def _read_record(path: Path) -> dict[str, Any]:
-    try:
-        raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        raw = {}
-    if not isinstance(raw, dict):
-        raw = {}
+    raw = _read_raw_cached(path) or {}
     return {
         "entries": _sanitized_entries(raw),
         "open_calls": _sanitized_open_calls(raw),

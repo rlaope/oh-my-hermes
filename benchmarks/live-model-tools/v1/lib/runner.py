@@ -256,6 +256,8 @@ def execute_one(
             observation = dict(trial["observation"])
             raw_session_id = trial.get("session_id")
             session_id = raw_session_id if isinstance(raw_session_id, str) else None
+            raw_hm = trial.get("harness_metrics")
+            harness_metrics = dict(raw_hm) if isinstance(raw_hm, dict) else None
         elif harness == "omp":
             if model is None:
                 raise ValueError("the omp harness requires a model")
