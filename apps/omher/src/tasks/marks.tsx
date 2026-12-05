@@ -33,6 +33,18 @@ export function ListIcon() {
   );
 }
 
+/** A 2x2 overview grid mark for the at-a-glance multi-bot threads view. */
+export function ThreadsGridIcon() {
+  return (
+    <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.45" strokeLinejoin="round" aria-hidden="true">
+      <rect x="2" y="2" width="4.8" height="4.8" rx="1" />
+      <rect x="9.2" y="2" width="4.8" height="4.8" rx="1" />
+      <rect x="2" y="9.2" width="4.8" height="4.8" rx="1" />
+      <rect x="9.2" y="9.2" width="4.8" height="4.8" rx="1" />
+    </svg>
+  );
+}
+
 /** An issue's state mark (Octicons issue-opened / issue-closed shapes, drawn as circles here). */
 export function IssueMark({ state }: { state: string }) {
   return (

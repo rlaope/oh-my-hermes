@@ -9,7 +9,8 @@ import { useStore } from "../state/store";
 import { t } from "../i18n";
 import { setBar, setScope, setSource, useTasks } from "./state";
 import { reviewBadge, shownAccounts, startMePolling, useMeData } from "./me";
-import { ListIcon, SourceMark } from "./marks";
+import { ListIcon, SourceMark, ThreadsGridIcon } from "./marks";
+import { threadsBadgeState } from "../threads/overviewModel";
 import { SOURCES, type TaskSource } from "./types";
 import "./tasks.css";
 
@@ -33,6 +34,8 @@ export function TasksBar() {
   }, [menu]);
   if (!tk.bar) return null;
   const on = s.ui.view === "tasks" && tk.scope !== "gh";
+  const threadsOn = s.ui.view === "threads";
+  const threadsState = threadsBadgeState(s);
   const reviews = tk.accounts.length ? reviewBadge(me.lists, shownAccounts(tk.accounts, tk.meAccount)) : 0;
   const open = (src?: TaskSource) => {
     if (src) {
@@ -70,6 +73,19 @@ export function TasksBar() {
         </button>
       )}
       <span className="tk-bar-src">
+        <button
+          type="button"
+          className={`tk-bar-ic tk-bar-threads${threadsOn ? " on" : ""}`}
+          data-activity={threadsState}
+          aria-current={threadsOn ? "page" : undefined}
+          aria-label={t("threads.ov.openBar")}
+          title={t("threads.ov.openBar")}
+          onClick={() => s.openThreads()}
+          data-testid="tasks-bar-threads"
+        >
+          <ThreadsGridIcon />
+          {threadsState !== "idle" && <span className={`tk-bar-dot ${threadsState}`} aria-hidden="true" />}
+        </button>
         {SOURCES.map((src) => (
           <button key={src} type="button" className="tk-bar-ic" aria-label={t("tasks.openSource", { source: NAME[src] })} title={t("tasks.openSource", { source: NAME[src] })} onClick={() => open(src)} data-testid={`tasks-bar-${src}`}>
             <SourceMark source={src} />
