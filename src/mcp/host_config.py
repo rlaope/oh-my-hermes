@@ -27,46 +27,70 @@ def install_mcp_host_config(
     config_path: str | Path | None = None,
     scope: str = "user",
     dry_run: bool = False,
+    portable: bool | None = None,
+    include_absolute_homes: bool | None = None,
 ) -> dict[str, object]:
     from .bridge import build_mcp_host_config_recipe
 
-    recipe = build_mcp_host_config_recipe(paths, host=host, command=command)
+    normalized_command = str(command or "").strip()
+    if not normalized_command:
+        raise ValueError("mcp host config install requires a non-empty --command")
+    normalized_scope = _normalized_scope(scope)
+    if include_absolute_homes is not None and portable is not None:
+        if bool(include_absolute_homes) == bool(portable):
+            raise ValueError("portable and include_absolute_homes cannot conflict")
+    if include_absolute_homes is not None:
+        resolved_include_homes = bool(include_absolute_homes)
+    elif portable is not None:
+        resolved_include_homes = not bool(portable)
+    else:
+        resolved_include_homes = normalized_scope != "project"
+
+    recipe = build_mcp_host_config_recipe(
+        paths,
+        host=host,
+        command=normalized_command,
+        include_absolute_homes=resolved_include_homes,
+    )
     normalized_host = str(recipe["host"])
     if normalized_host == "generic":
         return _skipped_result(
             host=normalized_host,
             reason="generic host recipes are copy-paste only",
-            command=command,
+            command=normalized_command,
             config_path=config_path,
-            scope=scope,
+            scope=normalized_scope,
             dry_run=dry_run,
+            portable=not resolved_include_homes,
         )
     if normalized_host not in MCP_HOST_CONFIG_INSTALL_HOSTS:
         return _skipped_result(
             host=normalized_host,
             reason="host is not supported by automatic config install",
-            command=command,
+            command=normalized_command,
             config_path=config_path,
-            scope=scope,
+            scope=normalized_scope,
             dry_run=dry_run,
+            portable=not resolved_include_homes,
         )
 
-    target_path = _target_config_path(normalized_host, config_path=config_path, scope=scope)
+    target_path = _target_config_path(normalized_host, config_path=config_path, scope=normalized_scope)
     args = list(recipe["server"]["args"]) if isinstance(recipe.get("server"), dict) else ["mcp", "serve"]
+    tools = list(recipe["server"]["tools"]) if isinstance(recipe.get("server"), dict) else []
     before = target_path.read_text(encoding="utf-8") if target_path.exists() else ""
     if normalized_host == "codex":
-        after = _ensure_codex_toml_server(before, command=command, args=args)
+        after = _ensure_codex_toml_server(before, command=normalized_command, args=args, tools=tools)
     elif normalized_host == "opencode":
         after = _ensure_json_server(
             before,
             normalized_host,
-            {"type": "local", "command": [command, *args], "enabled": True},
+            {"type": "local", "command": [normalized_command, *args], "enabled": True},
         )
     else:
         after = _ensure_json_server(
             before,
             normalized_host,
-            {"command": command, "args": args, "type": "stdio"},
+            {"command": normalized_command, "args": args, "type": "stdio"},
         )
 
     changed = before != after
@@ -83,15 +107,16 @@ def install_mcp_host_config(
         "changed": bool(changed),
         "written": bool(changed and not dry_run),
         "dry_run": bool(dry_run),
-        "scope": _normalized_scope(scope),
+        "scope": normalized_scope,
+        "portable": not resolved_include_homes,
         "path": str(target_path),
-        "command": command,
+        "command": normalized_command,
         "server_args": args,
         "tools": list(recipe["server"]["tools"]) if isinstance(recipe.get("server"), dict) else [],
         "host_config_observed": bool(target_path.exists() if not dry_run else False),
         "host_runtime_observed": False,
         "host_observation_command": (
-            f"{command} mcp observe-host --host {normalized_host} --session <session-id> "
+            f"{normalized_command} mcp observe-host --host {normalized_host} --session <session-id> "
             "--event host_load --status observed --evidence-ref <host-log-or-session-ref>"
         ),
         "claim_boundary": (
@@ -134,7 +159,10 @@ def _skipped_result(
     config_path: str | Path | None,
     scope: str,
     dry_run: bool,
+    portable: bool = False,
 ) -> dict[str, object]:
+    from .bridge import mcp_tool_definitions
+
     return {
         "schema_version": MCP_HOST_CONFIG_INSTALL_SCHEMA_VERSION,
         "host": host,
@@ -143,10 +171,11 @@ def _skipped_result(
         "written": False,
         "dry_run": bool(dry_run),
         "scope": _normalized_scope(scope),
+        "portable": bool(portable),
         "path": str(expand_path(config_path)) if config_path else "",
         "command": command,
         "server_args": ["mcp", "serve"],
-        "tools": ["omh_status", "omh_recommend", "omh_probe"],
+        "tools": [tool["name"] for tool in mcp_tool_definitions()],
         "host_config_observed": False,
         "host_runtime_observed": False,
         "reason": reason,
@@ -211,14 +240,24 @@ def _read_json_config(config_text: str) -> dict[str, Any]:
     return loaded
 
 
-def _ensure_codex_toml_server(config_text: str, *, command: str, args: list[str]) -> str:
+def _ensure_codex_toml_server(
+    config_text: str,
+    *,
+    command: str,
+    args: list[str],
+    tools: list[str] | None = None,
+) -> str:
+    if tools is None:
+        from .bridge import mcp_tool_definitions
+
+        tools = [tool["name"] for tool in mcp_tool_definitions()]
     block = "\n".join(
         [
             "[mcp_servers.omh]",
             f"command = {_toml_string(command)}",
             f"args = {_toml_array(args)}",
             "enabled = true",
-            'enabled_tools = ["omh_status", "omh_recommend", "omh_probe"]',
+            f"enabled_tools = {_toml_array(tools)}",
         ]
     )
     lines = config_text.splitlines()

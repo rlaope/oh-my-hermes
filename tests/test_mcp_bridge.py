@@ -8,6 +8,17 @@ from tempfile import TemporaryDirectory
 from _cli_harness import run_cli
 
 
+EXPECTED_MCP_TOOLS = {
+    "omh_status",
+    "omh_recommend",
+    "omh_probe",
+    "omh_dag_plan",
+    "omh_dag_status",
+    "omh_worktree_list",
+    "omh_evidence_summary",
+}
+
+
 class McpBridgeTests(unittest.TestCase):
     def test_mcp_manifest_exposes_stdio_server_and_allowlisted_tools(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -24,9 +35,10 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(payload["server"]["command"], "/tmp/omh")
             self.assertEqual(payload["server"]["args"][-2:], ["mcp", "serve"])
             tools = {tool["name"] for tool in payload["tools"]}
-            self.assertEqual(tools, {"omh_status", "omh_recommend", "omh_probe"})
+            self.assertEqual(tools, EXPECTED_MCP_TOOLS)
             self.assertIn("observe-host", payload["setup"]["host_observation_command"])
             self.assertEqual(payload["setup"]["host_config_recipes_command"], "/tmp/omh mcp config-recipe --host <host>")
+            self.assertEqual(payload["setup"]["host_config_install_command"], "/tmp/omh mcp install --host <host>")
             self.assertIn("allowlisted local status", payload["claim_boundary"])
 
     def test_mcp_config_recipe_outputs_host_specific_snippets(self) -> None:
@@ -64,7 +76,10 @@ class McpBridgeTests(unittest.TestCase):
             self.assertIn("[mcp_servers.omh]", codex["snippet_text"])
             self.assertIn('command = "omh"', codex["snippet_text"])
             self.assertIn('args = ["mcp", "serve"]', codex["snippet_text"])
-            self.assertIn('enabled_tools = ["omh_status", "omh_recommend", "omh_probe"]', codex["snippet_text"])
+            self.assertIn(
+                'enabled_tools = ["omh_status", "omh_recommend", "omh_probe", "omh_dag_plan", "omh_dag_status", "omh_worktree_list", "omh_evidence_summary"]',
+                codex["snippet_text"],
+            )
             self.assertIn("https://developers.openai.com/codex/config-reference", codex["source_urls"])
 
             status, stdout, stderr = run_cli(base + ["mcp", "config-recipe", "--host", "opencode"])
@@ -136,7 +151,7 @@ class McpBridgeTests(unittest.TestCase):
             self.assertEqual(lines[0]["result"]["protocolVersion"], "2025-06-18")
             listed_tools = lines[1]["result"]["tools"]
             tools = {tool["name"] for tool in listed_tools}
-            self.assertEqual(tools, {"omh_status", "omh_recommend", "omh_probe"})
+            self.assertEqual(tools, EXPECTED_MCP_TOOLS)
             probe_tool = next(tool for tool in listed_tools if tool["name"] == "omh_probe")
             self.assertIn("capability roadmap", probe_tool["description"])
             self.assertIn("include_roadmap", probe_tool["inputSchema"]["properties"])
