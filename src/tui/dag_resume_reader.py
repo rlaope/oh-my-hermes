@@ -455,10 +455,13 @@ class DagResumeReader:
             self._active = active
             self._dirty_request = active
             gen = self._generation
+            start_thread: threading.Thread | None = None
+            if active and self._thread is None:
+                start_thread = threading.Thread(target=self._run, name="omh-dag-resume", daemon=True)
+                self._thread = start_thread
+        if start_thread is not None:
+            start_thread.start()
         if active:
-            if self._thread is None:
-                self._thread = threading.Thread(target=self._run, name="omh-dag-resume", daemon=True)
-                self._thread.start()
             self._wake.set()
         return gen
 
@@ -472,11 +475,15 @@ class DagResumeReader:
             self._pending = None
             return self._generation
 
-    def close(self) -> None:
+    def close(self, *, timeout: float = 2.0) -> None:
         """Shut down the background worker and drop any pending result."""
         self.cancel()
-        self._closing.set()
+        with self._lock:
+            self._closing.set()
+            thread = self._thread
         self._wake.set()
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=timeout)
 
     def take(
         self,
