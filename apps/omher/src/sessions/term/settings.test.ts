@@ -136,6 +136,18 @@ describe("terminal settings", () => {
     expect(parseTermSettings({ shellIntegration: 0 }).shellIntegration).toBe(dflt);
   });
 
+  it("built-in preview & Design Mode: off by default; only a boolean turns it on", () => {
+    expect(TERM_DEFAULTS.preview).toBe(false);
+    expect(parseTermSettings({}).preview).toBe(false);
+    expect(parseTermSettings({ preview: true }).preview).toBe(true);
+    expect(parseTermSettings({ preview: false }).preview).toBe(false);
+    for (const bad of ["yes", 1, null, [], {}]) expect(parseTermSettings({ preview: bad }).preview).toBe(false);
+    expect(parseTermSettings(JSON.stringify({ ports: true })).preview).toBe(false);
+    expect(writeTermSettings({ preview: true }).preview).toBe(true);
+    expect(readTermSettings().preview).toBe(true);
+    expect(writeTermSettings({ preview: false }).preview).toBe(false);
+  });
+
   it("a change is saved, read back after a restart, and handed to listeners until they leave", () => {
     const seen: number[] = [];
     const off = onTermSettings((s) => seen.push(s.fontSize));

@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
 import "../theme/tokens.css";
 import "../theme/base.css";
 import "../theme/hermes.css";
@@ -34,12 +34,16 @@ import { t } from "../i18n";
 import { useLayoutConfig } from "../layout/layoutConfig";
 import { OpsTopBar } from "../layout/OpsTopBar";
 import { KanbanView } from "../layout/KanbanView";
+import { usePreview } from "../preview/state";
+import { onTermSettings, readTermSettings } from "../sessions/term/settings";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
 const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ default: m.SessionView })));
 const SessionPanel = lazy(() => import("../sessions/SessionPlans").then((m) => ({ default: m.SessionPanel })));
 // The bottom terminal panel (Ctrl+`) loads the first time it opens, then stays mounted so hidden shells keep running.
 const TerminalPanel = lazy(() => import("../terminal/Panel").then((m) => ({ default: m.TerminalPanel })));
+// Opt-in Built-in Preview & Design Mode pane (default OFF): loads only when enabled and a local port chip is opened.
+const PreviewPane = lazy(() => import("../preview/PreviewPane").then((m) => ({ default: m.PreviewPane })));
 
 export function App() {
   const s = useStore();
@@ -51,6 +55,9 @@ export function App() {
   useShortcuts();
   useAsksBadge();
   const term = useTermPanel();
+  const preview = usePreview();
+  const termSettings = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
+  const previewOpen = !!preview && termSettings.preview;
   const focusTerminals = layout.config.view === "focus-terminals";
   useEffect(() => {
     setKanbanFocusChat(false);
@@ -172,43 +179,52 @@ export function App() {
             </button>
           </div>
         )}
-        {showKanbanReturn && (
-          <div className="kb-return-bar" data-testid="kanban-return-bar">
-            <button
-              type="button"
-              className="kb-return-btn"
-              onClick={() => setKanbanFocusChat(false)}
-              data-testid="kanban-return-btn"
-            >
-              {t("layout.kanbanBack")}
-            </button>
+        <div className="main-split">
+          <div className="main-primary">
+            {showKanbanReturn && (
+              <div className="kb-return-bar" data-testid="kanban-return-bar">
+                <button
+                  type="button"
+                  className="kb-return-btn"
+                  onClick={() => setKanbanFocusChat(false)}
+                  data-testid="kanban-return-btn"
+                >
+                  {t("layout.kanbanBack")}
+                </button>
+              </div>
+            )}
+            {s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
+              <AutomationsPage />
+            ) : s.ui.view === "plugins" ? (
+              <PluginsPage />
+            ) : s.ui.view === "apps" ? (
+              <AppsPage />
+            ) : s.ui.view === "tasks" ? (
+              <TasksPage />
+            ) : s.ui.view === "threads" ? (
+              <ThreadsOverview />
+            ) : s.ui.view === "session" ? (
+              <Suspense fallback={null}>
+                <SessionView />
+              </Suspense>
+            ) : showKanban ? (
+              <KanbanView
+                config={layout.config}
+                onOpenCard={(botName, threadId) => {
+                  if (threadId) void s.openThread(botName, threadId);
+                  else void s.selectBot(botName);
+                  setKanbanFocusChat(true);
+                }}
+                onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
+              />
+            ) : <Chat />}
           </div>
-        )}
-        {s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
-          <AutomationsPage />
-        ) : s.ui.view === "plugins" ? (
-          <PluginsPage />
-        ) : s.ui.view === "apps" ? (
-          <AppsPage />
-        ) : s.ui.view === "tasks" ? (
-          <TasksPage />
-        ) : s.ui.view === "threads" ? (
-          <ThreadsOverview />
-        ) : s.ui.view === "session" ? (
-          <Suspense fallback={null}>
-            <SessionView />
-          </Suspense>
-        ) : showKanban ? (
-          <KanbanView
-            config={layout.config}
-            onOpenCard={(botName, threadId) => {
-              if (threadId) void s.openThread(botName, threadId);
-              else void s.selectBot(botName);
-              setKanbanFocusChat(true);
-            }}
-            onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
-          />
-        ) : <Chat />}
+          {previewOpen && (
+            <Suspense fallback={null}>
+              <PreviewPane target={preview} />
+            </Suspense>
+          )}
+        </div>
         {term.mounted && (
           <Suspense fallback={null}>
             <TerminalPanel />

@@ -1,0 +1,234 @@
+// Pure helpers for the Built-in Preview & Design Mode element picker:
+// - Strict localhost-only URL parsing and validation
+// - Untrusted postMessage payload sanitization (`parseDesignPick`)
+// - Compact, readable context formatting for the agent/chat composer
+
+export interface DesignPickRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export interface DesignPickPayload {
+  tag: string;
+  id?: string;
+  classes?: string[];
+  selector: string;
+  text?: string;
+  styles?: Record<string, string>;
+  rect?: DesignPickRect;
+  sourceHint?: string;
+  url?: string;
+}
+
+const MAX_TAG = 32;
+const MAX_ID = 128;
+const MAX_CLASS = 64;
+const MAX_CLASSES = 24;
+const MAX_SELECTOR = 256;
+const MAX_TEXT = 200;
+const MAX_SOURCE = 260;
+const MAX_STYLE_KEY = 40;
+const MAX_STYLE_VAL = 120;
+const MAX_STYLES = 20;
+
+const STYLE_ORDER = [
+  "display",
+  "position",
+  "flexDirection",
+  "gap",
+  "color",
+  "backgroundColor",
+  "fontSize",
+  "fontWeight",
+  "fontFamily",
+  "padding",
+  "margin",
+  "borderRadius",
+  "width",
+  "height",
+] as const;
+
+const NOISE_STYLE_VALUES = new Set(["none", "normal", "auto", "static", "rgba(0, 0, 0, 0)", "transparent", "0px"]);
+
+/** Strip ASCII control characters and collapse whitespace. */
+function cleanInline(raw: string, max: number): string {
+  // eslint-disable-next-line no-control-regex
+  return raw.replace(/[\u0000-\u001f\u007f-\u009f]+/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+}
+
+/** Sanitize a CSS selector string: strip control chars, collapse spaces, cap length. */
+export function sanitizeSelector(raw: string): string {
+  return cleanInline(raw, MAX_SELECTOR);
+}
+
+/** Convert camelCase style property names to kebab-case for readable CSS output. */
+function toKebab(prop: string): string {
+  return prop.replace(/[A-Z]/g, (m) => `-${m.toLowerCase()}`);
+}
+
+/** Sanitize computed style key/value pairs, keeping clean CSS entries and filtering empty or noise values. */
+export function sanitizeStyles(raw: unknown): Record<string, string> {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return {};
+  const src = raw as Record<string, unknown>;
+  const out: Record<string, string> = {};
+  let count = 0;
+  const keys = [
+    ...STYLE_ORDER.filter((k) => k in src),
+    ...Object.keys(src).filter((k) => !(STYLE_ORDER as readonly string[]).includes(k)),
+  ];
+  for (const key of keys) {
+    if (count >= MAX_STYLES) break;
+    const v = src[key];
+    if (typeof v !== "string") continue;
+    const cleanKey = key.replace(/[^a-zA-Z0-9-]/g, "").slice(0, MAX_STYLE_KEY);
+    const cleanVal = cleanInline(v, MAX_STYLE_VAL);
+    if (!cleanKey || !cleanVal) continue;
+    if (NOISE_STYLE_VALUES.has(cleanVal.toLowerCase())) continue;
+    out[toKebab(cleanKey)] = cleanVal;
+    count += 1;
+  }
+  return out;
+}
+
+/** Validate and sanitize an untrusted `omher-design-pick` payload from the preview iframe. */
+export function parseDesignPick(raw: unknown): DesignPickPayload | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  if (typeof o.tag !== "string") return null;
+  const tag = o.tag.toLowerCase().replace(/[^a-z0-9:-]/g, "").slice(0, MAX_TAG);
+  if (!tag) return null;
+
+  const id = typeof o.id === "string" ? cleanInline(o.id, MAX_ID) : "";
+  const classes = Array.isArray(o.classes)
+    ? o.classes
+        .filter((c): c is string => typeof c === "string")
+        .map((c) => cleanInline(c, MAX_CLASS))
+        .filter(Boolean)
+        .slice(0, MAX_CLASSES)
+    : [];
+
+  const selectorRaw = typeof o.selector === "string" ? sanitizeSelector(o.selector) : "";
+  const selector = selectorRaw || (id ? `#${id}` : classes.length ? `${tag}.${classes.slice(0, 2).join(".")}` : tag);
+
+  const text = typeof o.text === "string" ? cleanInline(o.text, MAX_TEXT) : "";
+  const sourceHint = typeof o.sourceHint === "string" ? cleanInline(o.sourceHint, MAX_SOURCE) : "";
+  const url = typeof o.url === "string" ? cleanInline(o.url, 400) : "";
+  const styles = sanitizeStyles(o.styles);
+
+  let rect: DesignPickRect | undefined;
+  if (o.rect && typeof o.rect === "object" && !Array.isArray(o.rect)) {
+    const r = o.rect as Record<string, unknown>;
+    if (
+      typeof r.x === "number" &&
+      Number.isFinite(r.x) &&
+      typeof r.y === "number" &&
+      Number.isFinite(r.y) &&
+      typeof r.width === "number" &&
+      Number.isFinite(r.width) &&
+      typeof r.height === "number" &&
+      Number.isFinite(r.height)
+    ) {
+      rect = {
+        x: Math.round(r.x),
+        y: Math.round(r.y),
+        width: Math.max(0, Math.round(r.width)),
+        height: Math.max(0, Math.round(r.height)),
+      };
+    }
+  }
+
+  return {
+    tag,
+    ...(id ? { id } : {}),
+    ...(classes.length ? { classes } : {}),
+    selector,
+    ...(text ? { text } : {}),
+    ...(Object.keys(styles).length ? { styles } : {}),
+    ...(rect ? { rect } : {}),
+    ...(sourceHint ? { sourceHint } : {}),
+    ...(url ? { url } : {}),
+  };
+}
+
+/** Short one-line element summary such as `button#save.btn.primary`. */
+export function summarizeElement(pick: DesignPickPayload): string {
+  let out = pick.tag;
+  if (pick.id) out += `#${pick.id}`;
+  if (pick.classes?.length) out += `.${pick.classes.slice(0, 3).join(".")}`;
+  return out;
+}
+
+/** Format a picked DOM element as a compact, readable context block for the chat/agent composer. */
+export function formatDesignPickContext(pick: DesignPickPayload): string {
+  const lines: string[] = ["[UI Element from Preview]"];
+  lines.push(`- Element: \`<${summarizeElement(pick)}>\``);
+  if (pick.selector) lines.push(`- Selector: \`${sanitizeSelector(pick.selector)}\``);
+  if (pick.sourceHint) lines.push(`- Source: \`${cleanInline(pick.sourceHint, MAX_SOURCE)}\``);
+  if (pick.text) lines.push(`- Text: "${cleanInline(pick.text, MAX_TEXT).replace(/"/g, '\\"')}"`);
+  if (pick.rect) lines.push(`- Bounds: \`${pick.rect.width}×${pick.rect.height} @ (${pick.rect.x}, ${pick.rect.y})\``);
+  if (pick.styles && Object.keys(pick.styles).length > 0) {
+    const clean = sanitizeStyles(pick.styles);
+    const pairs = Object.entries(clean).map(([k, v]) => `${k}: ${v}`);
+    if (pairs.length) lines.push(`- Styles: \`${pairs.join("; ")}\``);
+  }
+  return lines.join("\n");
+}
+
+/** Append formatted element context to an existing composer draft without duplicating it. */
+export function appendContextToDraft(existing: string, context: string): string {
+  const ctx = context.trim();
+  if (!ctx) return existing;
+  const trimmed = existing.trim();
+  if (!trimmed) return `${ctx}\n`;
+  if (trimmed.includes(ctx)) return existing;
+  return `${existing.trimEnd()}\n\n${ctx}\n`;
+}
+
+export interface LocalPreviewTarget {
+  port: number;
+  path: string;
+  displayUrl: string;
+}
+
+/** Strictly parse and validate a preview URL or relative path against loopback only.
+ *  Returns null for any non-localhost host, non-http scheme, or invalid port. */
+export function validatePreviewUrl(input: string, fallbackPort: number): LocalPreviewTarget | null {
+  const raw = input.trim();
+  if (!raw) {
+    if (!Number.isInteger(fallbackPort) || fallbackPort < 1 || fallbackPort > 65_535) return null;
+    return { port: fallbackPort, path: "/", displayUrl: `http://localhost:${fallbackPort}/` };
+  }
+
+  // Relative path such as `/dashboard?tab=1`
+  if (raw.startsWith("/") && !raw.startsWith("//")) {
+    if (!Number.isInteger(fallbackPort) || fallbackPort < 1 || fallbackPort > 65_535) return null;
+    return { port: fallbackPort, path: raw, displayUrl: `http://localhost:${fallbackPort}${raw}` };
+  }
+
+  const withScheme = /^https?:\/\//i.test(raw) ? raw : /^[a-z0-9.:\[\]-]+(?::\d+)?(?:[/?#].*)?$/i.test(raw) ? `http://${raw}` : "";
+  if (!withScheme) return null;
+
+  let parsed: URL;
+  try {
+    parsed = new URL(withScheme);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== "http:") return null;
+  if (parsed.username || parsed.password) return null;
+  const host = parsed.hostname.toLowerCase();
+  if (host !== "localhost" && host !== "127.0.0.1" && host !== "[::1]" && host !== "::1") return null;
+
+  const port = parsed.port ? Number(parsed.port) : fallbackPort;
+  if (!Number.isInteger(port) || port < 1 || port > 65_535) return null;
+
+  const path = `${parsed.pathname || "/"}${parsed.search}${parsed.hash}`;
+  return {
+    port,
+    path,
+    displayUrl: `http://localhost:${port}${path}`,
+  };
+}
