@@ -44,7 +44,8 @@ const textareaOf = (id: string) => document.querySelector<HTMLElement>(`[data-te
 
 /** Give the keyboard to session `id`'s pane: its session opens (header, row, Plans follow) and its terminal is focused. */
 export function focusSplitPane(id: string): void {
-  if (getStore().getState().ui.session !== id) getStore().actions.openSession(id);
+  const ui = getStore().getState().ui;
+  if (ui.view !== "session" || ui.session !== id) getStore().actions.openSession(id);
   // on the next frame, unless the keyboard went to a menu, a dialog or a field meanwhile (a cell's menu opened right
   // after a drop): the pane does not take it from there
   requestAnimationFrame(() => {
@@ -76,8 +77,8 @@ export function dropPane(drag: string, d: DropTarget): void {
   const groups = d.edge ? edgeIn(before, drag, d.side) : splitIn(before, d.at, d.side, drag);
   if (groups === before) return;
   setSplit({ groups });
-  const open = getStore().getState().ui.session;
-  const shown = open ? groupOf(groups, open) : null;
+  const { view, session: open } = getStore().getState().ui;
+  const shown = view === "session" && open ? groupOf(groups, open) : null;
   if (shown && shown === groupOf(groups, drag)) focusSplitPane(drag);
 }
 
@@ -109,7 +110,8 @@ export function splitNewShell(at: string, dir: SplitDirName): void {
 export function leaveSplit(id: string): void {
   const r = leaveIn(getSplit().groups, id);
   setSplit({ groups: r.groups });
-  if (getStore().getState().ui.session === id && r.heir) focusSplitPane(r.heir);
+  const ui = getStore().getState().ui;
+  if (ui.view === "session" && ui.session === id && r.heir) focusSplitPane(r.heir);
 }
 
 /** A pane key pressed in TERMINALS session `id`'s terminal. True when it was the split's (the program never sees it). */

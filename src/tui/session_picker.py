@@ -138,6 +138,7 @@ class SessionRow:
     lineage: frozenset[str] = frozenset()
     local: object | None = None  # picker-local capability; local rows never carry a gateway id
     running: bool = False  # gateway-reported turn activity, not whether another viewer has the session open
+    unseen: bool = False  # OMH-only unseen visible conversation activity in a verified local store
     needs_you: bool = False  # authoritative `session.active_list` status == "waiting"
 
     @property
@@ -470,7 +471,8 @@ class SessionPicker:
                 claimed.add(local.key)
                 row = replace(row, title=row.title or local.title, preview=row.preview or local.preview,
                               source=row.source or local.source, activity_at=max(row.activity_at, local.activity_at),
-                              lineage=row.lineage | local.lineage, running=row.running or local.running)
+                              lineage=row.lineage | local.lineage, running=row.running or local.running,
+                              unseen=row.unseen or local.unseen)
             same = {gateway_by_name[(row.profile, name)] for name in row.lineage if (row.profile, name) in gateway_by_name}
             if incoming_id in existing:
                 same.add(existing[incoming_id])
@@ -488,7 +490,8 @@ class SessionPicker:
                 row = replace(previous, title=previous.title or row.title, preview=previous.preview or row.preview,
                               source=previous.source or row.source, activity_at=max(previous.activity_at, row.activity_at),
                               lineage=previous.lineage | row.lineage, resumable=not read_only,
-                              running=previous.running or row.running or any(self.rows[i].running for i in same))
+                              running=previous.running or row.running or any(self.rows[i].running for i in same),
+                              unseen=previous.unseen or row.unseen or any(self.rows[i].unseen for i in same))
                 self.rows[index] = row
             else:
                 index = len(self.rows)
@@ -782,16 +785,32 @@ class SessionPicker:
             columns.append(("Last active" if width >= 48 else "Active", 11 if width >= 48 else (9 if has_needs_you else 8)))
         title_width = width - inset - sum(size + 2 for _, size in columns)
 
-        def cells(label: str, facts: list[tuple[str, Style]], style: Style, highlighted: bool = False) -> Line:
-            value = truncate(label, max(title_width, 1))
+        def cells(
+            label: str,
+            facts: list[tuple[str, Style]],
+            style: Style,
+            highlighted: bool = False,
+            *,
+            unseen: bool = False,
+        ) -> Line:
+            badge_text = "New"
+            badge_space = cell_width(badge_text) + 1
+            show_badge = unseen and title_width >= badge_space + 4
+            label_room = max(title_width - badge_space, 1) if show_badge else max(title_width, 1)
+            value = truncate(label, label_room)
             parts = [Span(value, style)]
-            for (fact, fact_style), (_, size) in zip(facts, columns):
-                value = truncate(fact, size)
-                padding = max(title_width - cell_width(parts[0].text), 0) if len(parts) == 1 else 0
+            used = cell_width(value)
+            if show_badge:
+                badge_style = replace(style, fg=theme.ok.fg, bold=True) if highlighted else replace(theme.ok, bold=True)
+                parts.append(Span(" " + badge_text, badge_style))
+                used += badge_space
+            for idx, ((fact, fact_style), (_, size)) in enumerate(zip(facts, columns)):
+                fact_value = truncate(fact, size)
+                padding = max(title_width - used, 0) if idx == 0 else 0
                 parts.append(Span(" " * (padding + 2), style if highlighted else theme.muted))
                 if highlighted:
                     fact_style = replace(style, fg=fact_style.fg) if fact_style == theme.warn else style
-                parts.append(Span(value + " " * (size - cell_width(value)), fact_style))
+                parts.append(Span(fact_value + " " * (size - cell_width(fact_value)), fact_style))
             return tuple(parts)
 
         # the list: a session row, or a bot's heading (its name), or the blank row between two bots
@@ -839,7 +858,8 @@ class SessionPicker:
                 active = (age_text(row.activity_at or row.started_at, now) or "—", theme.muted)
             facts = {"Source": (row.source or "—", theme.muted)}
             return (pointer(on, theme), Span(f"{mark} ", style),
-                    *cells(row.label, [facts.get(name, active) for name, _ in columns], style, on))
+                    *cells(row.label, [facts.get(name, active) for name, _ in columns], style, on,
+                           unseen=row.unseen and not self._current(row)))
 
         headers = max_rows >= 5
         extra_status = bool(status and max_rows >= 6)
