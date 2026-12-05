@@ -80,6 +80,8 @@ class Pager:
     title: str
     lines: Sequence[Line]
     top: int = 0
+    on_paint: Callable[[int, int, int], None] | None = field(default=None, repr=False, compare=False)
+    last_viewport: tuple[int, int, int] | None = field(default=None, init=False, repr=False, compare=False)
     note: Line = field(default=(), init=False, repr=False, compare=False)  # the footer's last row while it is set
     # What the last frame left on each screen row (the line and its bytes), and the size it was drawn at.
     _painted: dict[int, tuple[Line, str]] = field(default_factory=dict, init=False, repr=False, compare=False)
@@ -188,6 +190,8 @@ class Pager:
         for at, line in enumerate(footer):
             if rows - len(footer) + at >= 0:  # a screen shorter than the footer keeps its last rows, over the page
                 self._paint(rows - len(footer) + at, line, cols, parts)
+        visible_body = min(len(shown), max(rows - len(footer), 0))
+        self.last_viewport = (self.top, self.top + visible_body, cols) if cols > 0 and visible_body > 0 else None
         return SYNC_BEGIN + HIDE_CURSOR + "".join(parts) + SYNC_END if parts else ""
 
     def footer(self, position: str, theme: Theme) -> list[Line]:
