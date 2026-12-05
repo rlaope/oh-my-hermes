@@ -43,8 +43,8 @@ METHOD_BLOCK: Final[str] = (
     "3. Before calling it fixed, feed other valid variants of the same input through the public entry "
     "point (other formats the input may arrive in, edge and boundary values) with a one-off check you "
     "do not commit.\n"
-    "4. Run the whole test suite, not only the named test, and compare against the failures that were "
-    "there before your edit.\n"
+    "4. Iterate on impacted tests first, then run the whole test suite (or fast package suite) "
+    "and compare against pre-edit failures.\n"
     "A patch that only makes the named check pass where the symptom showed is a symptom mask, not a fix."
 )
 

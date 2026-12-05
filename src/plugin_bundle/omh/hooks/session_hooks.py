@@ -17,6 +17,7 @@ from ..delegation_ledger import observe_subagent_start, observe_subagent_stop
 from ..delegation_route_restore import restore_delegation_baseline
 from ..engagement_nudges import record_engagement_observer_failure
 from ..host_observation import host_session_id, observe_plugin_hook_call
+from ..run_records import RUN_FILE
 from ..team_observer import observe_team_dispatch, observe_team_return
 from .nudge_budget import (
     DELEGATION_LATCH_FIELD,
@@ -169,7 +170,7 @@ def on_session_end(**kwargs) -> dict[str, object] | None:
         _attach_restore_degradation(payload, restore)
         return payload
     runs_dir = runtime_dir / "runs"
-    run_count = len(list(runs_dir.glob("*/run.json"))) if runs_dir.exists() else 0
+    run_count = _count_runs(runs_dir)
     state = _read_json(runtime_dir / "state.json")
     if not state and run_count == 0:
         payload = {"status": "no_runtime_state", "route_restore": restore}
@@ -271,6 +272,22 @@ def _attach_restore_degradation(payload: dict[str, object], restore: dict[str, o
 
 def _expand_path(value: str) -> Path:
     return Path(os.path.expandvars(value)).expanduser().resolve()
+
+
+def _count_runs(runs_dir: Path) -> int:
+    """Count `<runs_dir>/*/<RUN_FILE>` via `os.scandir` instead of `Path.glob` (hot per-turn path)."""
+    count = 0
+    try:
+        with os.scandir(runs_dir) as entries:
+            for entry in entries:
+                try:
+                    if entry.is_dir() and os.path.isfile(os.path.join(entry.path, RUN_FILE)):
+                        count += 1
+                except OSError:
+                    continue
+    except OSError:
+        return 0
+    return count
 
 
 def _read_json(path: Path) -> dict[str, object]:

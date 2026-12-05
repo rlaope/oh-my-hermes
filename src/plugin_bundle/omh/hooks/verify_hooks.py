@@ -12,11 +12,13 @@ from typing import Final, TypeGuard
 from .. import runtime_paths
 from ..caller_check import round_end_note as caller_note
 from ..catch_log import PLAN_CONTINUED, record_catch
-from ..consistency_trigger import (discard_snapshots, note_tool_batch, round_end_trigger, shell_changed_files,
-                                   shell_spent_kinds, spend_shell_round_end, turn_root)
+from ..consistency_trigger import (discard_snapshots, has_deferred_shell_call, is_readonly_shell_command,
+                                   note_tool_batch, round_end_trigger, shell_changed_files, shell_spent_kinds,
+                                   spend_shell_round_end, turn_lang_snapshots, turn_removed_symbols, turn_root)
 from ..export_check import round_end_note as export_note
 from ..host_observation import observe_plugin_hook_call
 from ..impact_check import round_end_note
+from ..lang_check import round_end_note as lang_export_note
 from ..test_expectation_check import round_end_note as test_note
 from ..todo_reconciliation import plan_continuation_parts
 from .nudge_budget import plan_nudge_allowed
@@ -145,8 +147,31 @@ def pre_verify(
     # longer resolves -- a rename's leftover that no type error reports -- and is empty otherwise.
     # A line the impact note already names is not named again; its paths are relative to the same
     # workspace root, the one this turn's tools resolved against.
-    export_message = (export_note(session_id, changed_paths, impact_message, turn_root(session_id))
-                      if attempt_value == 0 else "")
+    root = turn_root(session_id)
+    export_message = (
+        export_note(
+            session_id,
+            changed_paths,
+            impact_message,
+            root,
+            removed_symbols=turn_removed_symbols(session_id),
+        )
+        if attempt_value == 0
+        else ""
+    )
+    lang_message = (
+        lang_export_note(
+            session_id,
+            changed_paths,
+            turn_lang_snapshots(session_id),
+            f"{impact_message}\n{export_message}",
+            root,
+        )
+        if attempt_value == 0
+        else ""
+    )
+    if lang_message:
+        export_message = f"{export_message}\n{lang_message}" if export_message else lang_message
     # The test check names an existing test whose expected values this turn changed, when the request
     # asked for behaviour to stay the same and did not ask for that test to change. Like the export
     # note it continues the turn on its own: putting the expectation back is the work.
@@ -300,13 +325,16 @@ def reset_stashed_answers() -> None:
 SHELL_ROUND_END_TOOLS: Final = frozenset({"terminal", "execute_code"})
 SHELL_ROUND_END_KEY: Final = "omh_round_end"
 _LOG = logging.getLogger("omh.verify_hooks")
+_is_readonly_shell_command = is_readonly_shell_command
 
 
 def annotate_shell_round_end(*, tool_name: object, result: object, session_id: object,
-                             turn_id: object, tool_call_id: object = "") -> str | None:
+                             turn_id: object, tool_call_id: object = "", args: object = None) -> str | None:
     """`transform_tool_result`: the command's result with the round-end notes for the Python files this
     turn changed, when the command just changed one and a note names something; None otherwise."""
     if tool_name not in SHELL_ROUND_END_TOOLS or not isinstance(result, str) or not result:
+        return None
+    if is_readonly_shell_command(tool_name, args) and not has_deferred_shell_call(session_id):
         return None
     try:
         parsed: object = json.loads(result)
@@ -338,7 +366,11 @@ def shell_round_end_note(session_id: object, turn_id: object, tool_call_id: obje
         return ""
     root = turn_root(session_id)
     spent = shell_spent_kinds(session_id)
-    export_message = export_note(session_id, list(paths), "", root) if "export" not in spent else ""
+    export_message = (
+        export_note(session_id, list(paths), "", root, removed_symbols=turn_removed_symbols(session_id))
+        if "export" not in spent
+        else ""
+    )
     test_message = test_note(session_id, root) if "test" not in spent else ""
     caller_message = caller_note(session_id, root, export_message) if "caller" not in spent else ""
     _LOG.info("shell_round_end session=%s files=%d export=%d test=%d caller=%d", session_id, len(paths),

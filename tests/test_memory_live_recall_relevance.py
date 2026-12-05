@@ -347,10 +347,11 @@ class ProviderLiveRecallTests(unittest.TestCase):
         self.assertIn("<memory_blocks>", pack)
         self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
         pack = hermes_turn(live, 2, "hello again")
-        self.assertIn("<memory_blocks>", pack, "the operator's blocks still ride every console turn")
+        self.assertNotIn("<memory_blocks>", pack, "unchanged standing blocks are omitted while Hermes replays Turn 1")
         self.assertIsNone(live.recall_status(), "unchanged blocks are not news")
         live.on_session_switch(SESSION, reset=False, reason="compression")
-        hermes_turn(live, 3, "hello")
+        pack = hermes_turn(live, 3, "hello")
+        self.assertIn("<memory_blocks>", pack, "compaction forgets recalled blocks so they return on the next turn")
         self.assertEqual(live.recall_status(), RecallStatus(provider_label="OMH", count=1))
 
 
