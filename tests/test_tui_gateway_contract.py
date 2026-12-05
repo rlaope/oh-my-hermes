@@ -160,7 +160,8 @@ class ClientMethodTests(unittest.TestCase):
         self.assertEqual(contract.undeclared_params("voice.toggle", {"on": True}), ["on"])
 
     def test_only_the_calls_a_session_does_without_are_optional(self) -> None:
-        optional = {"commands.catalog", "config.get", "image.render", "model.options", "session.list", "skills.reload",
+        optional = {"commands.catalog", "config.get", "image.render", "model.options", "session.active_list",
+                    "session.list", "skills.reload",
                     "session.title", "session.delete",  # these two only rename or delete a picker row
                     "prompt.cancel", "prompt.resolve_unknown",  # explicit edits of gateway-held queue rows
                     "session.transcript"}  # only reads a picker row Hermes lists as not resumable

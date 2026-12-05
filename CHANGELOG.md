@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/sessions` highlights sessions waiting for your input and puts them first.** Opening `/sessions` requests a
+  read-only `session.active_list` snapshot (including up to 16 sibling profiles with rows on profile-scoped shared
+  gateways). Confirmed `waiting` rows show `needs you` in the activity column and sort ahead of untagged rows while
+  preserving per-profile grouping; older gateways without profile-scoped listing fail closed. (#3402 by @DanRioDev)
+
 - **TUI: resumed sessions redraw saved `omh_ui` cards and static chart previews.** Reopening a session used to print
   raw `omh_ui` component JSON under the call row. The attach adapter now pairs projected `omh_ui` calls with their
   unambiguous stored tool results and the transcript redraws accepted cards and non-interactive 7-point chart previews;

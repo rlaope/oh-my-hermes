@@ -325,7 +325,7 @@ class SwitchWaitTests(unittest.TestCase):
         ctrl_x = Key(CHAR, "x", ctrl=True)
         app._on_input(ctrl_x)
         app._on_input(ctrl_x)
-        self.assertEqual([method for method, _params in client.calls], ["session.list"])
+        self.assertEqual([method for method, _params in client.calls], ["session.list", "session.active_list"])
         reply(app, client, sessions)
         type_text(app, "session 3")
         app._open_session_picker(sessions)  # a late answer over the open picker
