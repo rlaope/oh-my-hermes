@@ -65,7 +65,9 @@ the stdio entry's in a closed set of places. `Adapter` translates those, after
   session; unless this connection already viewed it, the attachment is
   handed back with a plain `session.detach` once the edit is answered (a
   deleted session excepted), as Ink's `useSessionDelete.ts` hands back a
-  refused delete's.
+  refused delete's. The extra Ctrl+D confirms the lost turn and any
+  counted queued inputs. Cancel those first, then `prompt.resolve_unknown`;
+  reread and use the same fenced delete. No prompt is submitted.
 * `session.steer` and `session.redirect` get the execution generation of the turn they steer,
   `shell.exec` the session it runs in, and `session.list` is the owner's live
   listing followed by its stored one.
@@ -558,6 +560,35 @@ def _refusal(error: dict[str, Any]) -> str:
     return str(data.get("reason") or error.get("message") or "")
 
 
+def _picker_lost_turn(snapshot: dict[str, Any]) -> dict[str, Any] | None:
+    """The exact paused FIFO: one lost head, then only identifiable queued inputs on that session."""
+    pending, session_id = snapshot.get("pending"), snapshot.get("session_id")
+    if (snapshot.get("running") is not False or not isinstance(pending, list) or not pending
+            or not isinstance(session_id, str) or not session_id.strip() or not isinstance(pending[0], dict)):
+        return None
+    row = pending[0]
+    ref, admission, generation = row.get("ref"), row.get("admission_id"), row.get("execution_generation")
+    if (row.get("status") != "unknown" or not isinstance(ref, dict) or ref.get("session_id") != session_id
+            or not isinstance(admission, str) or not admission.strip()
+            or not isinstance(generation, int) or isinstance(generation, bool) or generation < 1
+            or not _whole(snapshot.get("execution_generation")) or snapshot["execution_generation"] != generation):
+        return None
+    # Cancellation can wake the drain. Do not rely on an automated head staying paused when that happens.
+    if len(pending) > 1 and (row.get("automation") or row.get("display_kind") == "hidden"):
+        return None
+    queued: list[str] = []
+    for follower in pending[1:]:
+        if (not isinstance(follower, dict) or follower.get("status") != "queued" or follower.get("ref") != ref
+                or follower.get("execution_generation") is not None or follower.get("display_kind") == "hidden"):
+            return None
+        ticket = follower.get("admission_id")
+        if not isinstance(ticket, str) or not ticket.strip() or ticket == admission or ticket in queued:
+            return None
+        queued.append(ticket)
+    return {"session_id": session_id, "admission_id": admission, "execution_generation": generation,
+            **({"queued_admission_ids": queued} if queued else {})}
+
+
 def _reason(error: dict[str, Any]) -> str:
     """An owner refusal in words: its reason, and the detail it gave."""
     data = error.get("data") if isinstance(error.get("data"), dict) else {}
@@ -1038,10 +1069,18 @@ class Adapter:
         """`session.delete` is the owner's `session.mutate delete` (the shared gateway has no `session.delete`), at
         the revision and generation a `session.resume` reads, answered `{deleted: <id>}` as the stdio entry answers."""
         session_id = params.get("session_id")
-        return self._metadata_edit(request_id, session_id, "delete", {}, lambda _result: {"deleted": session_id})
+        discard = params.get("discard_lost_turn")
+        if "discard_lost_turn" in params and (
+            not isinstance(discard, dict) or not _whole(discard.get("execution_generation"))
+            or not isinstance(session_id, str) or not session_id.strip()
+        ):
+            return [_refuse(request_id, REFUSED, "Delete needs the confirmed lost turn")]
+        return self._metadata_edit(request_id, session_id, "delete", {}, lambda _result: {"deleted": session_id},
+                                   discard=discard)
 
     def _metadata_edit(self, request_id: object, session_id: object, operation: str, payload: dict[str, Any],
-                       answer: Callable[[dict[str, Any]], dict[str, Any]]) -> list[Action]:
+                       answer: Callable[[dict[str, Any]], dict[str, Any]], *,
+                       discard: dict[str, Any] | None = None) -> list[Action]:
         """A rename or delete of a session the picker lists, which this connection may not view.
 
         The `session.resume` that reads the revision (and, for a delete, the
@@ -1055,35 +1094,131 @@ class Adapter:
         nothing to hand back, and a view of it here is forgotten.
         """
 
+        views: dict[str, str] = {}
+
+        def remember_view(result: dict[str, Any]) -> None:
+            sid, subscription = result.get("session_id") or session_id, result.get("subscription_id")
+            if isinstance(sid, str) and isinstance(subscription, str) and subscription and sid not in self.sessions:
+                views[sid] = subscription
+
         def on_read(snapshot: dict[str, Any]) -> list[Action]:
             result = snapshot.get("result")
             if not isinstance(result, dict):
                 return [(TO_CLIENT, {**snapshot, "id": request_id})]
             resolved = result.get("session_id") or session_id
-            subscription = result.get("subscription_id")
-            release = ({"session_id": resolved, "subscription_id": subscription}
-                       if isinstance(subscription, str) and subscription and resolved not in self.sessions else None)
-            mutate = {"session_id": session_id, "request_id": self.new_id(), "expected_revision": result.get("revision"),
-                      "operation": operation, "payload": payload}
-            if operation != "rename":  # a metadata edit carries no generation fence (`mutateCanonical`)
-                mutate["expected_generation"] = result.get("execution_generation")
+            remember_view(result)
 
-            def on_mutated(reply: dict[str, Any]) -> list[Action]:
-                done = reply.get("result")
-                said: Action = (_reply(request_id, answer(done)) if isinstance(done, dict)
-                                else (TO_CLIENT, {**reply, "id": request_id}))
-                if isinstance(done, dict) and operation == "delete":
+            def finish(said: Action, *, deleted: bool = False) -> list[Action]:
+                if deleted:
                     if isinstance(resolved, str):
                         self.sessions.pop(resolved, None)
                     return [said]
-                adopted = self.sessions.get(resolved) if isinstance(resolved, str) else None
-                if release is None or (adopted is not None and adopted.subscription_id == release["subscription_id"]):
-                    return [said]  # decided now, not at the read: a resume since adopted this subscription
-                return [self._call("session.detach", release, lambda _gone: []), said]
+                # Decide now, not at the read: a resume since may have adopted one of these subscriptions.
+                release = [self._call("session.detach", {"session_id": sid, "subscription_id": sub}, lambda _gone: [])
+                           for sid, sub in views.items()
+                           if sid not in self.sessions or self.sessions[sid].subscription_id != sub]
+                return [*release, said]
 
-            return [self._call("session.mutate", mutate, on_mutated)]
+            def refused(message: str) -> list[Action]:
+                return finish(_refuse(request_id, REFUSED, message))
 
-        return [self._call("session.resume", {"session_id": session_id}, on_read)]
+            def mutate_at(read: dict[str, Any]) -> list[Action]:
+                mutate = {"session_id": resolved if discard is not None else session_id, "request_id": self.new_id(),
+                          "expected_revision": read.get("revision"), "operation": operation, "payload": payload}
+                if operation != "rename":  # a metadata edit carries no generation fence (`mutateCanonical`)
+                    mutate["expected_generation"] = read.get("execution_generation")
+
+                def on_mutated(reply: dict[str, Any]) -> list[Action]:
+                    done, error = reply.get("result"), reply.get("error")
+                    if discard is not None:
+                        if isinstance(error, dict):
+                            return refused(f"Lost turn settled; Hermes refused deletion ({_reason(error)})")
+                        deleted_ids = done.get("deleted_ids") if isinstance(done, dict) else None
+                        if not isinstance(deleted_ids, list) or resolved not in deleted_ids:
+                            return refused("Lost turn settled; Hermes did not confirm deletion")
+                    elif operation == "delete" and isinstance(error, dict) and _refusal(error) == "unknown_execution":
+                        lost = _picker_lost_turn(result)
+                        if lost is not None:
+                            data = error.get("data")
+                            reply = {**reply, "error": {**error, "data": {
+                                **(data if isinstance(data, dict) else {}), "lost_turn": lost,
+                            }}}
+                    if isinstance(done, dict):
+                        return finish(_reply(request_id, answer(done)), deleted=operation == "delete")
+                    return finish((TO_CLIENT, {**reply, "id": request_id}))
+
+                return [self._call("session.mutate", mutate, on_mutated)]
+
+            if operation == "delete" and self.current and self.current in (session_id, resolved):
+                return refused("The session you are in is not deleted from here")
+            if discard is None:
+                return mutate_at(result)
+            if discard != _picker_lost_turn(result) or not _whole(result.get("revision")):
+                return refused("Lost turn changed or other work is pending; session kept. Check /queue")
+            return self._discard_picker_turn(discard, remember_view, mutate_at, refused)
+
+        read = {"session_id": session_id, **({"omit_messages": True} if discard is not None else {})}
+        return [self._call("session.resume", read, on_read)]
+
+    def _discard_picker_turn(
+        self, lost: dict[str, Any], remember_view: Callable[[dict[str, Any]], None],
+        delete_at: Callable[[dict[str, Any]], list[Action]], refused: Callable[[str], list[Action]],
+    ) -> list[Action]:
+        """Cancel only confirmed followers while the lost head pauses them; settle it last, then fence deletion."""
+        sid, generation = lost["session_id"], lost["execution_generation"]
+        head = {"session_id": sid, "admission_id": lost["admission_id"], "execution_generation": generation}
+        read = {"session_id": sid, "omit_messages": True}
+
+        def reread(response: dict[str, Any]) -> list[Action]:
+            fresh = response.get("result")
+            if not isinstance(fresh, dict):
+                return refused("Lost turn settled; could not read the session again")
+            remember_view(fresh)
+            if (self.current == sid or fresh.get("session_id") != sid or fresh.get("running") is not False
+                    or fresh.get("pending") != [] or not _whole(fresh.get("revision"))
+                    or not _whole(fresh.get("execution_generation")) or fresh["execution_generation"] != generation):
+                return refused("Lost turn settled; the session changed and was kept")
+            return delete_at(fresh)
+
+        def settled(reply: dict[str, Any]) -> list[Action]:
+            receipt, error = reply.get("result"), reply.get("error")
+            if isinstance(error, dict):
+                return refused(f"Hermes did not settle the lost turn ({_reason(error)})")
+            ref = receipt.get("ref") if isinstance(receipt, dict) else None
+            if (not isinstance(receipt, dict) or not isinstance(ref, dict) or ref.get("session_id") != sid
+                    or receipt.get("admission_id") != lost["admission_id"] or receipt.get("status") != "terminal"
+                    or not _whole(receipt.get("execution_generation")) or receipt["execution_generation"] != generation):
+                return refused("Hermes did not confirm the lost turn was settled; session kept")
+            return [self._call("session.resume", read, reread)]
+
+        def discard(remaining: list[str]) -> list[Action]:
+            if not remaining:
+                return [self._call("prompt.resolve_unknown", head, settled)]
+            ticket, rest = remaining[-1], remaining[:-1]
+
+            def checked(response: dict[str, Any]) -> list[Action]:
+                fresh = response.get("result")
+                if isinstance(fresh, dict):
+                    remember_view(fresh)
+                    expected = {**head, **({"queued_admission_ids": rest} if rest else {})}
+                    if (self.current != sid and _whole(fresh.get("revision"))
+                            and _picker_lost_turn(fresh) == expected):
+                        return discard(rest)
+                return refused("Session kept; pending work changed during cancellation. Check /queue")
+
+            def cancelled(reply: dict[str, Any]) -> list[Action]:
+                receipt = reply.get("result")
+                ref = receipt.get("ref") if isinstance(receipt, dict) else None
+                if (reply.get("error") is not None or not isinstance(receipt, dict) or not isinstance(ref, dict)
+                        or ref.get("session_id") != sid or receipt.get("admission_id") != ticket
+                        or receipt.get("status") != "terminal" or receipt.get("outcome") != "cancelled"
+                        or receipt.get("execution_generation") is not None):
+                    return refused("Session kept; queue cancellation not confirmed. Check /queue")
+                return [self._call("session.resume", read, checked)]
+
+            return [self._call("prompt.cancel", {"session_id": sid, "admission_id": ticket}, cancelled)]
+
+        return discard(lost.get("queued_admission_ids", []))
 
     # ── the commands the owner runs through a verb of its own ──
 

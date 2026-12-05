@@ -5,15 +5,18 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
+from _tui_lines import line_text
 from test_tui_modes import SID, answer, make_app, notices, type_text
 from omh.tui.app import App
 from omh.tui.gateway import Event
-from omh.tui.keys import CHAR, ENTER, Key
+from omh.tui.keys import CHAR, DOWN, ENTER, Key, UP
 from omh.tui.session_picker import SessionPicker, SessionRow
+from omh.tui.theme import DEFAULT_THEME
 
 
 LOST = {"admission_id": "lost", "status": "unknown", "execution_generation": 7, "text": "interrupted input"}
 FOLLOWER = {"admission_id": "later", "status": "queued", "execution_generation": None, "text": "queued input"}
+CTRL_D = Key(CHAR, "d", ctrl=True)
 
 
 class PendingQueueTests(unittest.TestCase):
@@ -197,7 +200,87 @@ class PendingQueueTests(unittest.TestCase):
         self.assertEqual(self.client.calls, [("prompt.cancel", {"session_id": SID, "admission_id": "later"})])
         self.assertEqual(len(self.app.queued), 1, "the local line is untouched")
 
-    def test_delete_refusal_points_to_queue_recovery_instead_of_retrying(self) -> None:
+    def test_third_ctrl_d_confirms_discard_and_delete_without_switching(self) -> None:
+        self.resume()
+        row = SessionRow("stored-paused", "Paused session", "", 1, 5, profile="night")
+        picker = self.app.picker = SessionPicker([row], current=SID, profiles=("night",))
+        lost = {"session_id": row.id, "admission_id": "lost", "execution_generation": 7}
+
+        self.app._on_input(CTRL_D)
+        self.assertEqual(self.client.calls, [])
+        self.app._on_input(CTRL_D)
+        self.app._on_input(CTRL_D)  # a press before Hermes answers must not confirm the discard
+        ordinary = ("session.delete", {"session_id": row.id})
+        self.assertEqual(self.client.calls, [ordinary])
+        answer(self.app, self.client, error={"code": 4001, "message": "unknown_execution",
+                                             "data": {"reason": "unknown_execution", "lost_turn": lost}})
+        self.assertEqual(self.client.calls, [ordinary])
+        for width, height in ((80, 24), (120, 40)):
+            with self.subTest(width=width, height=height):
+                shown = "\n".join(map(line_text, picker.lines(width, DEFAULT_THEME, height, 450)))
+                self.assertIn("Ctrl+D to discard the lost turn and delete", shown)
+        self.app._on_input(CTRL_D)
+        self.app._on_input(CTRL_D)
+        self.assertEqual(self.client.calls, [ordinary, ("session.delete", {
+            "session_id": row.id, "discard_lost_turn": lost,
+        })])
+        self.assertEqual(picker.rows, [row])
+        answer(self.app, self.client, {"deleted": row.id})
+        self.assertEqual(picker.rows, [])
+        self.assertEqual(self.app.sid, SID)
+
+    def test_third_ctrl_d_names_two_queued_inputs_and_confirms_only_the_shown_batch(self) -> None:
+        self.resume()
+        row = SessionRow("stored-paused", "Paused session", "", 1, 5, profile="night")
+        picker = self.app.picker = SessionPicker([row], current=SID, profiles=("night",))
+        discard = {"session_id": row.id, "admission_id": "lost", "execution_generation": 7,
+                   "queued_admission_ids": ["first", "second"]}
+        self.app._on_input(CTRL_D)
+        self.app._on_input(CTRL_D)
+        ordinary = ("session.delete", {"session_id": row.id})
+        answer(self.app, self.client, error={"code": 4001, "message": "unknown_execution",
+                                             "data": {"reason": "unknown_execution", "lost_turn": discard}})
+        self.assertEqual(self.client.calls, [ordinary])
+        for width, height in ((80, 24), (120, 40)):
+            with self.subTest(width=width, height=height):
+                shown = "\n".join(map(line_text, picker.lines(width, DEFAULT_THEME, height, 450)))
+                self.assertIn("Ctrl+D: discard lost turn and 2 queued inputs; delete", shown)
+        self.app._on_input(CTRL_D)
+        self.assertEqual(self.client.calls, [ordinary, ("session.delete", {
+            "session_id": row.id, "discard_lost_turn": discard,
+        })])
+        self.assertEqual(picker.rows, [row])
+        answer(self.app, self.client, {"deleted": row.id})
+        self.assertEqual(picker.rows, [])
+        self.assertEqual(self.app.sid, SID)
+
+    def test_moving_away_and_back_drops_the_extra_delete_confirmation(self) -> None:
+        for move_before_refusal in (True, False):
+            with self.subTest(move_before_refusal=move_before_refusal):
+                self.app, self.client = make_app()
+                self.resume()
+                row = SessionRow("stored-paused", "Paused session", "", 1, 5)
+                other = SessionRow("other", "Other session", "", 1, 5)
+                self.app.picker = SessionPicker([row, other], current=SID)
+                self.app._on_input(CTRL_D)
+                self.app._on_input(CTRL_D)
+                if move_before_refusal:
+                    self.app._on_input(Key(DOWN))
+                    self.app._on_input(Key(UP))
+                answer(self.app, self.client, error={"code": 4001, "message": "unknown_execution", "data": {
+                    "reason": "unknown_execution",
+                    "lost_turn": {"session_id": row.id, "admission_id": "lost", "execution_generation": 7},
+                }})
+                if not move_before_refusal:
+                    self.app._on_input(Key(DOWN))
+                    self.app._on_input(Key(UP))
+                ordinary = ("session.delete", {"session_id": row.id})
+                self.app._on_input(CTRL_D)
+                self.assertEqual(self.client.calls, [ordinary])
+                self.app._on_input(CTRL_D)
+                self.assertEqual(self.client.calls, [ordinary, ordinary])
+
+    def test_delete_refusal_without_a_lost_admission_still_points_to_queue_recovery(self) -> None:
         self.resume()
         row = SessionRow("stored-paused", "Paused session", "", 1, 5)
         picker = self.app.picker = SessionPicker([row], current=SID)
