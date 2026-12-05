@@ -4,6 +4,11 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/sessions` highlights sessions waiting for your input and puts them first.** Opening `/sessions` requests a
+  read-only `session.active_list` snapshot (including up to 16 sibling profiles with rows on profile-scoped shared
+  gateways). Confirmed `waiting` rows show `needs you` in the activity column and sort ahead of untagged rows while
+  preserving per-profile grouping; older gateways without profile-scoped listing fail closed. (#3402 by @DanRioDev)
+
 - **TUI: a tool's output reads as lines again, not as one escaped line of JSON.** Hermes' gateway decodes a tool
   result with `json.loads` and passes the raw text on when that fails, so a result with a note after its JSON, or one
   encoded twice, reached the transcript as a string. Every call then showed
