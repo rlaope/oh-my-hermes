@@ -21,8 +21,10 @@ Ctrl+R renames the highlighted session: the filter row becomes its title,
 prefilled with the one it has, Enter asks for the rename (`RENAME`, an empty
 title is refused here) and Esc or Ctrl+C puts the filter back. Ctrl+D deletes
 it: the first press says on the row that a second deletes, the second asks for
-the delete (`DELETE`), and any other key takes the first back. The session
-this TUI is in is never deleted from here, and its row says so. The app sends
+the delete (`DELETE`), and any other key takes the first back. If a lost
+turn blocks the delete, the row can ask for a third Ctrl+D to discard that
+turn and any counted queued inputs, then delete. The session this TUI is in
+is never deleted here, and its row says so. The app sends
 the call and tells the picker how it went (`renamed`, `deleted`, `refused`):
 a refusal stays on the row until the next key, as opencode's session list
 does (`packages/tui/src/component/dialog-session-list.tsx`).
@@ -73,10 +75,13 @@ RENAME_KEYS = ("enter renames · esc cancels", "esc cancels")
 RENAME_PLACEHOLDER = "type the session's new title"
 # What a row says in place of its age and message count.
 DELETE_CONFIRM = "press ctrl+d again to delete"
+DISCARD_DELETE_CONFIRM = "Ctrl+D to discard the lost turn and delete"
+DISCARD_QUEUE_DELETE_CONFIRM = "Ctrl+D: discard lost turn and {count} queued {inputs}; delete"
 CURRENT_NOT_DELETED = "the session you are in is not deleted from here"
 EMPTY_TITLE = "a title cannot be empty"
 RENAMING = "renaming…"
 DELETING = "deleting…"
+DISCARDING = "discarding inputs and deleting…"
 # A row's note never takes more than this share of the row, so its name keeps some room.
 NOTE_SHARE = 0.6
 FILTER_PROMPT = PROMPT  # the composer's mark, on the row that stands where the composer was
@@ -162,6 +167,7 @@ class PickerAction:
     session_id: str = ""
     title: str = ""  # RENAME's new title
     local: object | None = None
+    lost_turn: dict[str, object] | None = None  # DELETE's optional, explicitly confirmed paused inputs
 
 
 def _number(value: object) -> float:
@@ -400,6 +406,8 @@ class SessionPicker:
     renaming: str = ""  # the id whose title the filter row holds (Ctrl+R); "" while it filters
     title: str = ""  # the title typed for `renaming`
     arming: str = ""  # the id a first Ctrl+D asked about; a second deletes it
+    awaiting_discard: str = ""  # a delete in flight whose refusal the person is still waiting on
+    discard: PickerAction | None = None  # armed by that refusal, consumed by the next picker key
     notes: dict[str, str] = field(default_factory=dict)  # id -> what its row says until the next key
     out: dict[str, str] = field(default_factory=dict)  # id -> RENAMING or DELETING while its call is out
     card_height: int = 0  # the tallest the cards have been drawn (`card_lines`), which they keep while open
@@ -585,11 +593,20 @@ class SessionPicker:
         """Apply one key; a `PickerAction` when the person picked a row, closed the picker, or asked for a rename or
         a delete (the picker stays open for those)."""
         self.notes.clear()  # what a row said lasts until the next key
+        deleting = _ctrl(event, "d")
+        if not deleting:
+            self.awaiting_discard = ""
+        discard, self.discard = self.discard, None
+        if discard is not None and deleting:
+            row = self.selected()
+            if row is not None and row.id == discard.session_id and not row.read_only and not self._current(row):
+                return discard
+            return None
         if self.renaming:
             return self._title_key(event)
         if self.arming:  # any key but a second Ctrl+D takes the first back, and does nothing more
             armed, self.arming = self.arming, ""
-            return PickerAction(DELETE, armed) if _ctrl(event, "d") else None
+            return PickerAction(DELETE, armed) if deleting else None
         if isinstance(event, Paste):
             self._filter(self.query + event.text.split("\n", 1)[0])
             return None
@@ -603,13 +620,15 @@ class SessionPicker:
             self._restore_selection(selected)
             return None
         shown = self.visible()
-        if (_ctrl(event, "r") or _ctrl(event, "d")) and shown:
+        if (_ctrl(event, "r") or deleting) and shown:
             self._edit(shown[min(self.index, len(shown) - 1)], rename=_ctrl(event, "r"))
             return None
         if event.name == ENTER:
             if not shown:
                 return None
             row = shown[min(self.index, len(shown) - 1)]
+            if self.out.get(row.id) == DISCARDING:
+                return None
             return PickerAction(LOCAL_HISTORY, local=row.local) if row.local is not None else PickerAction(PICK, row.id)
         steps = {UP: -1, DOWN: 1, PAGE_UP: -self.page, PAGE_DOWN: self.page}
         arc = list_nav_step(event)
@@ -691,7 +710,13 @@ class SessionPicker:
 
     def asked(self, action: PickerAction) -> None:
         """`action`'s call went out: its row says so until the answer (`renamed`, `deleted`, `refused`)."""
-        self.out[action.session_id] = RENAMING if action.kind == RENAME else DELETING
+        if action.kind == RENAME:
+            self.out[action.session_id] = RENAMING
+        elif action.lost_turn is not None:
+            self.out[action.session_id] = DISCARDING
+        else:
+            self.out[action.session_id] = DELETING
+            self.awaiting_discard = action.session_id
 
     def renamed(self, session_id: str, title: str) -> bool:
         """Hermes renamed `session_id` to `title`: its row says the new title. False when no row has that id."""
@@ -707,6 +732,8 @@ class SessionPicker:
         """Hermes deleted `session_id`: its row goes. False when no row had that id."""
         self._table_cache = None
         self.out.pop(session_id, None)
+        if self.awaiting_discard == session_id:
+            self.awaiting_discard = ""
         kept = []
         for row in self.rows:
             # An older page can fold the requested gateway id into another row before the reply arrives.
@@ -720,10 +747,21 @@ class SessionPicker:
             self.arming = ""
         return found
 
-    def refused(self, session_id: str, message: str) -> bool:
+    def refused(self, session_id: str, message: str, *, lost_turn: dict[str, object] | None = None) -> bool:
         """Hermes refused the call for `session_id`: its row says `message` until the next key. False when no row
         has that id."""
         self.out.pop(session_id, None)
+        if self.awaiting_discard == session_id:
+            self.awaiting_discard = ""
+            row = self.selected() if lost_turn is not None else None
+            if (lost_turn is not None and row is not None and row.id == session_id
+                    and not row.read_only and not self._current(row)):
+                self.discard = PickerAction(DELETE, session_id, lost_turn=lost_turn)
+                message = DISCARD_DELETE_CONFIRM
+                queued = lost_turn.get("queued_admission_ids")
+                if isinstance(queued, list) and queued:
+                    count = len(queued)
+                    message = DISCARD_QUEUE_DELETE_CONFIRM.format(count=count, inputs="input" if count == 1 else "inputs")
         if not any(row.id == session_id for row in self.rows):
             return False
         self.notes[session_id] = message

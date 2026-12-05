@@ -9577,8 +9577,16 @@ class App(ModesMixin, AgentViewMixin):
             self._edit_refused(picker, target, CURRENT_NOT_DELETED)
             return
         sent = self.sid if target == self.stored_id and self.sid else target
+        params: dict[str, Any]
         method, params = (("session.title", {"session_id": sent, "title": action.title}) if renaming
                           else ("session.delete", {"session_id": sent}))
+        if action.lost_turn is not None:
+            if not self.shared_gateway:
+                return
+            if action.lost_turn.get("session_id") in (self.sid, self.stored_id):
+                self._edit_refused(picker, target, CURRENT_NOT_DELETED)
+                return
+            params["discard_lost_turn"] = action.lost_turn
 
         def done(result: dict[str, Any]) -> None:
             title = " ".join(clean_text(as_text(result.get("title"))).split())
@@ -9597,10 +9605,17 @@ class App(ModesMixin, AgentViewMixin):
                 self.transcript.add_aside(NoticeBlock(said))
 
         def refused(error: dict[str, Any]) -> bool:
-            if not renaming and self.shared_gateway and refusal_reason(error) == "unknown_execution":
+            if (not renaming and action.lost_turn is None and self.shared_gateway
+                    and refusal_reason(error) == "unknown_execution"):
                 message = "Lost turn: open this session and run /queue before deleting"
-            else:
-                message = (refusal_sentence(error) or plain_sentence(as_text(error.get("message")))).rstrip(".")
+                data = error.get("data")
+                lost = data.get("lost_turn") if isinstance(data, dict) else None
+                if (self._front_picker() is picker and self.slot is None and self.pager is None
+                        and isinstance(lost, dict) and not contract.call_problem(
+                            "session.delete", {"session_id": sent, "discard_lost_turn": lost})):
+                    return picker.refused(target, message, lost_turn=lost)
+                return self._edit_refused(picker, target, message)
+            message = (refusal_sentence(error) or plain_sentence(as_text(error.get("message")))).rstrip(".")
             return self._edit_refused(picker, target, message)
 
         def unanswered(seconds: float) -> None:
