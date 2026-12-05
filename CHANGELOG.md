@@ -4,6 +4,13 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: `/sessions` marks previously opened sessions that have unseen replies with a `New` badge.** When a local
+  session receives new visible conversation text while you are away, its row shows a `New` badge next to the title
+  without changing picker order or Last active labels; metadata updates, tool output, compaction copies, and
+  interruption sentinels are excluded. Read receipts live in `<omh_home>/tui/session_seen.db` (opaque IDs only, no
+  transcript text) and clear only after foreground paint across live turns, resumed history, and the read-only pager.
+  (#3400 by @DanRioDev)
+
 - **TUI: a tool's output reads as lines again, not as one escaped line of JSON.** Hermes' gateway decodes a tool
   result with `json.loads` and passes the raw text on when that fails, so a result with a note after its JSON, or one
   encoded twice, reached the transcript as a string. Every call then showed
