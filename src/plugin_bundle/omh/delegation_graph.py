@@ -1342,24 +1342,24 @@ def _history_segments(hermes_home: Path, session_id: str) -> tuple[sqlite3.Conne
         return None, "", [], f"unreadable:{type(error).__name__}"
 
 
-def _read_segment_runs(
+def _read_segment_runs_checked(
     omh_home: Path,
     segment: str,
     *,
     limit: int = DAG_HISTORY_READ_LIMIT,
     scan_limit: int | None = None,
-) -> tuple[list[tuple[dict[str, Any], Path]], str, bool]:
+) -> tuple[list[tuple[dict[str, Any], Path]], str, bool, bool]:
     directory = session_dir(omh_home, segment)
     try:
         st_dir = directory.lstat()
     except FileNotFoundError:
-        return [], "", False
+        return [], "", False, False
     except OSError as error:
-        return [], f"unreadable:{type(error).__name__}", False
+        return [], f"unreadable:{type(error).__name__}", False, True
     if stat.S_ISLNK(st_dir.st_mode):
-        return [], "unreadable:symlink", False
+        return [], "unreadable:symlink", False, True
     if not stat.S_ISDIR(st_dir.st_mode):
-        return [], "unreadable:not_directory", False
+        return [], "unreadable:not_directory", False, True
     entries: list[tuple[float, str, Path]] = []
     unreadable = False
     truncated = False
@@ -1383,7 +1383,7 @@ def _read_segment_runs(
                 continue
             entries.append((st.st_mtime, path.name, path))
     except OSError as error:
-        return [], f"unreadable:{type(error).__name__}", False
+        return [], f"unreadable:{type(error).__name__}", False, True
     entries.sort(key=lambda item: (item[0], item[1]), reverse=True)
     cap = max(1, limit)
     if len(entries) > cap:
@@ -1397,8 +1397,21 @@ def _read_segment_runs(
             continue
         runs.append((record, path))
     if not runs and unreadable:
-        return [], "unreadable:record", truncated
-    return runs, "", truncated
+        return [], "unreadable:record", truncated, True
+    return runs, "", truncated, unreadable
+
+
+def _read_segment_runs(
+    omh_home: Path,
+    segment: str,
+    *,
+    limit: int = DAG_HISTORY_READ_LIMIT,
+    scan_limit: int | None = None,
+) -> tuple[list[tuple[dict[str, Any], Path]], str, bool]:
+    runs, err, truncated, _unreadable = _read_segment_runs_checked(
+        omh_home, segment, limit=limit, scan_limit=scan_limit
+    )
+    return runs, err, truncated
 
 
 def _children_for_run(
@@ -1533,6 +1546,7 @@ def list_dag_history(
         return {
             "status": "unavailable", "error": "no_session", "omh_home": omh_root,
             "canonical_root": "", "session_id": "", "runs": [], "runs_truncated": False,
+            "complete": False,
         }
     moment = time.time() if now is None else now
     connection, canonical_root, segments, seg_error = _history_segments(Path(hermes_home), session_id)
@@ -1540,6 +1554,7 @@ def list_dag_history(
         return {
             "status": "unavailable", "error": seg_error, "omh_home": omh_root,
             "canonical_root": "", "session_id": session_id, "runs": [], "runs_truncated": False,
+            "complete": False,
         }
     try:
         seg_truncated = False
@@ -1550,12 +1565,18 @@ def list_dag_history(
         segment_runs: list[tuple[str, dict[str, Any]]] = []
         run_owners: dict[str, set[str]] = {}
         segment_errors: list[str] = []
+        incomplete_segments = False
         for segment in segments:
-            runs, err, sub_truncated = _read_segment_runs(omh_path, segment, limit=per_segment_limit)
+            runs, err, sub_truncated, sub_unreadable = _read_segment_runs_checked(
+                omh_path, segment, limit=per_segment_limit
+            )
             if sub_truncated:
                 seg_truncated = True
+            if sub_unreadable:
+                incomplete_segments = True
             if err:
                 segment_errors.append(err)
+                incomplete_segments = True
             for record, _path in runs:
                 run_id = str(record["run"])
                 run_owners.setdefault(run_id, set()).add(segment)
@@ -1564,6 +1585,7 @@ def list_dag_history(
             return {
                 "status": "unavailable", "error": segment_errors[0], "omh_home": omh_root,
                 "canonical_root": canonical_root, "session_id": session_id, "runs": [], "runs_truncated": False,
+                "complete": False,
             }
         choices: list[dict[str, Any]] = []
         for owner_session_id, record in segment_runs:
@@ -1593,6 +1615,7 @@ def list_dag_history(
                                       item["owner_session_id"], item["run"]))
         cap = max(1, limit)
         truncated = seg_truncated or len(choices) > cap
+        complete = not truncated and not incomplete_segments and not segment_errors
         return {
             "status": "ok",
             "error": "",
@@ -1601,11 +1624,13 @@ def list_dag_history(
             "session_id": session_id,
             "runs": choices[:cap],
             "runs_truncated": truncated,
+            "complete": complete,
         }
     except (OSError, ValueError, TypeError, KeyError, sqlite3.Error) as error:
         return {
             "status": "unavailable", "error": f"unreadable:{type(error).__name__}", "omh_home": omh_root,
             "canonical_root": canonical_root, "session_id": session_id, "runs": [], "runs_truncated": False,
+            "complete": False,
         }
     finally:
         if connection is not None:

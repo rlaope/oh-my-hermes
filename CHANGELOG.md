@@ -4,6 +4,12 @@ All notable changes will be documented here.
 
 ## Unreleased
 
+- **TUI: resuming a session restores saved DAG snapshots inline.** On main-session resume, switch, or rewind, a
+  bounded background reader checks local DAG records and Hermes `state.db` lineage for structured run-changing
+  `omh_dag` calls and inserts non-live `Saved DAG snapshot` blocks under their latest tool group, with no gateway RPC.
+  Missing, cross-session, ambiguous, or unreadable records fail closed, and insertion defers while a turn is active or
+  a pager or subagent view is open. (#3403 by @DanRioDev)
+
 - **TUI: `/sessions` marks previously opened sessions that have unseen replies with a `New` badge.** When a local
   session receives new visible conversation text while you are away, its row shows a `New` badge next to the title
   without changing picker order or Last active labels; metadata updates, tool output, compaction copies, and
