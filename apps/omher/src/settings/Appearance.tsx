@@ -1,11 +1,13 @@
 // Settings > General > Appearance: theme, colour set, bubble style, text size and the Plans panel's blobs, with a live
 // preview.
 // The choices only change how omher looks on this computer (saved in localStorage); nothing goes to Hermes.
+import { useState } from "react";
 import { useStore, PALETTES, BUBBLE_STYLES, type BubbleStyle, type Palette, type TextSize, type Theme } from "../state/store";
 import { Seg } from "../chat/model/Seg";
 import { Toggle } from "../pages/kit";
 import { t, tx, type Key } from "../i18n";
 import { setHerPrefs, useHerPrefs } from "../her/prefs";
+import { useLayoutConfig, type LayoutView } from "../layout/layoutConfig";
 
 // OMH is the brand's own set and Hermes is a product's name: both keep it in every language
 const BRAND_NAME = { omh: "OMH", hermes: "Hermes" } as const;
@@ -31,12 +33,49 @@ const SIZES: { value: TextSize; label: Key }[] = [
   { value: "medium", label: "look.medium" },
   { value: "large", label: "look.large" },
 ];
+const LAYOUT_VIEWS: { value: LayoutView; label: Key }[] = [
+  { value: "default", label: "layout.viewDefault" },
+  { value: "kanban", label: "layout.viewKanban" },
+  { value: "focus-terminals", label: "layout.viewFocus" },
+];
 const opts = <V extends string>(list: { value: V; label: Key }[]) => list.map((o) => ({ value: o.value, label: t(o.label) }));
 
 export function Appearance() {
   const s = useStore();
   const look = s.ui.look;
   const her = useHerPrefs();
+  const layout = useLayoutConfig();
+  const [guideSavedPath, setGuideSavedPath] = useState<string | null>(null);
+  const [layoutBusy, setLayoutBusy] = useState(false);
+
+  const saveLayout = async (next: typeof layout.config) => {
+    setLayoutBusy(true);
+    try {
+      await layout.writeLayout(next);
+    } finally {
+      setLayoutBusy(false);
+    }
+  };
+
+  const onResetLayout = async () => {
+    setLayoutBusy(true);
+    try {
+      await layout.resetLayout();
+      setGuideSavedPath(null);
+    } finally {
+      setLayoutBusy(false);
+    }
+  };
+
+  const onWriteGuide = async () => {
+    setLayoutBusy(true);
+    try {
+      const saved = await layout.writeGuide();
+      setGuideSavedPath(saved);
+    } finally {
+      setLayoutBusy(false);
+    }
+  };
   return (
     <div className="ap" data-testid="appearance">
       <div className="ap-preview" aria-hidden="true" data-testid="appearance-preview">
@@ -146,6 +185,102 @@ export function Appearance() {
               }}
               testId="look-her"
             />
+          </div>
+        </div>
+      </div>
+
+      <div className="st-gh">{t("layout.section")}</div>
+      <div className="st-grp" data-testid="layout-settings">
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("layout.view")}</b>
+            <span>{t("layout.viewHint")}</span>
+          </div>
+          <div className="st-v">
+            <Seg
+              small
+              label={t("layout.view")}
+              value={layout.config.view}
+              options={opts(LAYOUT_VIEWS)}
+              onChange={(v) => void saveLayout({ ...layout.config, view: v as LayoutView })}
+              testId="layout-view-seg"
+            />
+          </div>
+        </div>
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("layout.opsBar")}</b>
+            <span>{t("layout.opsBarHint")}</span>
+          </div>
+          <div className="st-v">
+            <Toggle
+              on={layout.config.topBar.enabled}
+              label={t("layout.opsBar")}
+              onChange={(on) =>
+                void saveLayout({
+                  ...layout.config,
+                  topBar: { ...layout.config.topBar, enabled: on },
+                })
+              }
+              testId="layout-ops-bar"
+            />
+          </div>
+        </div>
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("layout.sidebarCompact")}</b>
+            <span>{t("layout.sidebarCompactHint")}</span>
+          </div>
+          <div className="st-v">
+            <Toggle
+              on={layout.config.sidebar.compact}
+              label={t("layout.sidebarCompact")}
+              onChange={(on) =>
+                void saveLayout({
+                  ...layout.config,
+                  sidebar: { ...layout.config.sidebar, compact: on },
+                })
+              }
+              testId="layout-sidebar-compact"
+            />
+          </div>
+        </div>
+        <div className="st-row">
+          <div className="st-k">
+            <b>{t("layout.guide")}</b>
+            <span>{t("layout.guideHint")}</span>
+            {guideSavedPath && (
+              <div className="ap-layout-note" data-testid="layout-guide-saved">
+                {t("layout.guideSaved", { path: guideSavedPath })}
+              </div>
+            )}
+            {layout.error && (
+              <div className="ap-layout-err" data-testid="layout-settings-err">
+                {layout.error}
+              </div>
+            )}
+          </div>
+          <div className="st-v">
+            <div className="ap-layout-acts">
+              <button
+                type="button"
+                className="st-btn"
+                disabled={layoutBusy}
+                onClick={() => void onWriteGuide()}
+                data-testid="layout-write-guide"
+              >
+                {t("layout.writeGuide")}
+              </button>
+              <button
+                type="button"
+                className="st-btn"
+                disabled={layoutBusy || (!layout.custom && !layout.error)}
+                onClick={() => void onResetLayout()}
+                data-testid="layout-reset"
+              >
+                {t("layout.reset")}
+              </button>
+            </div>
           </div>
         </div>
       </div>

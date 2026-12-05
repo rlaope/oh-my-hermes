@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import "../theme/tokens.css";
 import "../theme/base.css";
 import "../theme/hermes.css";
 import "./app.css";
+import "../layout/layout.css";
 import { getStore, useStore } from "../state/store";
 import { MentionContext, type Mentions } from "../chat/parts/Mention";
 import { botResolver } from "../chat/parts/mentions";
@@ -29,6 +30,10 @@ import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 import { RestorePicker } from "./RestorePicker";
 import { useNeedsAutoOpen } from "../needs/NeedsTab";
+import { t } from "../i18n";
+import { useLayoutConfig } from "../layout/layoutConfig";
+import { OpsTopBar } from "../layout/OpsTopBar";
+import { KanbanView } from "../layout/KanbanView";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
 const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ default: m.SessionView })));
@@ -38,12 +43,29 @@ const TerminalPanel = lazy(() => import("../terminal/Panel").then((m) => ({ defa
 
 export function App() {
   const s = useStore();
+  const layout = useLayoutConfig();
+  const [kanbanFocusChat, setKanbanFocusChat] = useState(false);
   const remote = useServerMode().mode === "remote";
   useThemeAttribute(s.ui.theme);
   useLookAttributes(s.ui.look);
   useShortcuts();
   useAsksBadge();
   const term = useTermPanel();
+  useEffect(() => {
+    setKanbanFocusChat(false);
+  }, [layout.config.view]);
+  const prevCustomSideW = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const win = document.querySelector<HTMLElement>('[data-testid="window"]');
+    if (!win) return;
+    const nextW = layout.config.sidebar.width;
+    if (nextW !== undefined) {
+      win.style.setProperty("--side-w", `${nextW}px`);
+    } else if (prevCustomSideW.current !== undefined) {
+      win.style.removeProperty("--side-w");
+    }
+    prevCustomSideW.current = nextW;
+  }, [layout.config.sidebar.width]);
   useEffect(() => {
     void s.init();
     void startPeers();
@@ -82,12 +104,58 @@ export function App() {
   const panelMax = panelOpen && !onSession && s.ui.panelMax;
   const Details = slots.detailsPanel;
   const close = () => s.togglePanel(false);
+  const showKanban = layout.config.view === "kanban" && s.ui.view === "chat" && !kanbanFocusChat;
+  const showKanbanReturn = layout.config.view === "kanban" && s.ui.view === "chat" && kanbanFocusChat;
+  const winStyle: CSSProperties | undefined = layout.config.accent
+    ? ({ "--omher-custom-accent": layout.config.accent } as CSSProperties)
+    : undefined;
 
   return (
     <MentionContext.Provider value={mentions}>
-    <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
+    <div
+      className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`}
+      data-testid="window"
+      data-layout-view={layout.config.view}
+      data-sidebar-compact={layout.config.sidebar.compact ? "true" : undefined}
+      data-sidebar-hidden={layout.config.sidebar.hidden ? "true" : undefined}
+      data-custom-accent={layout.config.accent ? "true" : undefined}
+      style={winStyle}
+      lang={s.ui.lang}
+    >
       <Sidebar />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
+        {layout.error && (
+          <div className="layout-err-banner" role="alert" data-testid="layout-error-banner">
+            <span className="layout-err-text">{t("layout.errBanner", { error: layout.error })}</span>
+            <button
+              type="button"
+              className="layout-err-reset"
+              onClick={() => void layout.resetLayout()}
+              data-testid="layout-error-reset"
+            >
+              {t("layout.resetShort")}
+            </button>
+          </div>
+        )}
+        {layout.config.topBar.enabled && (
+          <OpsTopBar
+            config={layout.config}
+            onReset={() => void layout.resetLayout()}
+            onJumpChat={() => setKanbanFocusChat(true)}
+          />
+        )}
+        {showKanbanReturn && (
+          <div className="kb-return-bar" data-testid="kanban-return-bar">
+            <button
+              type="button"
+              className="kb-return-btn"
+              onClick={() => setKanbanFocusChat(false)}
+              data-testid="kanban-return-btn"
+            >
+              {t("layout.kanbanBack")}
+            </button>
+          </div>
+        )}
         {s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
           <AutomationsPage />
         ) : s.ui.view === "plugins" ? (
@@ -102,6 +170,16 @@ export function App() {
           <Suspense fallback={null}>
             <SessionView />
           </Suspense>
+        ) : showKanban ? (
+          <KanbanView
+            config={layout.config}
+            onOpenCard={(botName, threadId) => {
+              if (threadId) void s.openThread(botName, threadId);
+              else void s.selectBot(botName);
+              setKanbanFocusChat(true);
+            }}
+            onSwitchDefault={() => void layout.writeLayout({ ...layout.config, view: "default" })}
+          />
         ) : <Chat />}
         {term.mounted && (
           <Suspense fallback={null}>

@@ -23,6 +23,7 @@ mod gh_me;
 mod git_branch;
 mod hermes_auth;
 mod keep;
+mod layout;
 mod past_chats;
 mod peers;
 mod ports;
@@ -1717,7 +1718,11 @@ pub fn run() {
             report::report_system,
             updates::update_failed,
             session_end::session_end_state,
-            session_end::session_end_saved
+            session_end::session_end_saved,
+            layout::layout_read,
+            layout::layout_write,
+            layout::layout_reset,
+            layout::layout_write_guide
         ])
         .setup(|app| {
             // a keeper's terminals wait for this omher (rule 69): the old omher lets go of the run lock only as it ends,
@@ -1771,6 +1776,8 @@ pub fn run() {
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
             // another app keeping a CPU core busy, read every 5 s once the page turns it on (cpu.rs)
             app.manage(cpu::Cpu::start(app.handle().clone()));
+            // Shape by Asking: watch ~/.omher/layout.json for live edits (layout.rs)
+            app.manage(layout::LayoutWatcher::start(app.handle().clone(), user_home().ok()));
             // close = hide to the tray / menu bar, and the keep-awake assertion's worker (tray.rs, power.rs)
             app.manage(tray::TrayState::default());
             app.manage(updates::Updates::new(updates::this_mode()));
@@ -1857,6 +1864,9 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
     session_end::exiting();
     if let Some(power) = handle.try_state::<power::Power>() {
         power.quit();
+    }
+    if let Some(watcher) = handle.try_state::<layout::LayoutWatcher>() {
+        watcher.quit();
     }
     if let Some(shell) = handle.try_state::<Shell>() {
         // Restart to update with terminals kept (rule 69): the rows the keeper takes are not stopped; everything else
