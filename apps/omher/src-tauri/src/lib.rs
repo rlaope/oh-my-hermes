@@ -1289,12 +1289,16 @@ async fn daemon_list() -> Result<Vec<daemon::DaemonSessionInfo>, String> {
 }
 
 /// Ensure the local persistent PTY daemon is running (detached) and return its status.
+/// Refuses unless opt-in is enabled in `~/.omher/agent-cli.json`.
 #[tauri::command]
 async fn daemon_ensure() -> Result<daemon::DaemonStatus, String> {
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
+        if !daemon::is_agent_cli_enabled_in_file(&home) {
+            return Err("agent CLI control is disabled (opt-in off)".into());
+        }
         let sock = daemon::default_socket_path(&home);
-        daemon::ensure_running(&sock)?;
+        daemon::ensure_running(&sock, Some(&home))?;
         Ok(daemon::status(&home, Some(&sock)))
     })
     .await
@@ -1310,11 +1314,20 @@ async fn get_agent_cli_enabled() -> Result<bool, String> {
 }
 
 /// Write the opt-in toggle (`~/.omher/agent-cli.json`, mode 0600) from Settings › Terminal.
+/// When disabled, also shuts down any running local daemon (best-effort).
 #[tauri::command]
 async fn set_agent_cli_enabled(enabled: bool) -> Result<bool, String> {
-    tauri::async_runtime::spawn_blocking(move || daemon::set_agent_cli_enabled(&user_home()?, enabled))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        let res = daemon::set_agent_cli_enabled(&home, enabled)?;
+        if !enabled {
+            let sock = daemon::default_socket_path(&home);
+            let _ = daemon::shutdown(&sock);
+        }
+        Ok(res)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// The TCP ports the processes of each asked TERMINALS row's terminal listen on (rule 61): the page sends only the pty

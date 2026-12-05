@@ -148,11 +148,19 @@ export function TerminalPage() {
   const pick = (id: string) => writeTermSettings(slot === "light" ? { themeLight: id } : { themeDark: id });
   const set = (patch: Partial<TermSettings>) => void writeTermSettings(patch);
   const setAgentCli = (enabled: boolean) => {
+    const prev = readTermSettings().agentCli;
     set({ agentCli: enabled });
     if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
       void import("@tauri-apps/api/core")
-        .then(({ invoke }) => invoke("set_agent_cli_enabled", { enabled }))
-        .catch(() => {});
+        .then(({ invoke }) => invoke<boolean>("set_agent_cli_enabled", { enabled }))
+        .then((saved) => {
+          if (typeof saved === "boolean" && saved !== readTermSettings().agentCli) {
+            writeTermSettings({ agentCli: saved });
+          }
+        })
+        .catch(() => {
+          writeTermSettings({ agentCli: prev });
+        });
     }
   };
   useEffect(() => {
@@ -356,11 +364,11 @@ export function TerminalPage() {
         <Row title={t("term.claudeHooks")} hints={[t("term.claudeHooksHint")]} testId="term-claude-hooks-row">
           <Seg small label={t("term.claudeHooks")} value={term.claudeHooks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ claudeHooks: v === "on" })} testId="term-claude-hooks" />
         </Row>
-        <Row title={t("term.agentCli")} hints={[t("term.agentCliHint")]} testId="term-agent-cli-row">
-          <Seg small label={t("term.agentCli")} value={term.agentCli ? "on" : "off"} options={ON_OFF()} onChange={(v) => setAgentCli(v === "on")} testId="term-agent-cli" />
-        </Row>
         <Row title={t("term.fileLinks")} hints={[t("term.fileLinksHint")]} testId="term-file-links-row">
           <Seg small label={t("term.fileLinks")} value={term.fileLinks ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ fileLinks: v === "on" })} testId="term-file-links" />
+        </Row>
+        <Row title={t("term.agentCli")} hints={[t("term.agentCliHint")]} testId="term-agent-cli-row">
+          <Seg small label={t("term.agentCli")} value={term.agentCli ? "on" : "off"} options={ON_OFF()} onChange={(v) => setAgentCli(v === "on")} testId="term-agent-cli" />
         </Row>
         <Row title={t("term.remoteTerms")} hints={[t("term.remoteTermsHint")]} testId="term-remote-terms-row">
           <Seg small label={t("term.remoteTerms")} value={term.remoteTerms ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ remoteTerms: v === "on" })} testId="term-remote-terms" />

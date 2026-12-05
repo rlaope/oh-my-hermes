@@ -1657,7 +1657,7 @@ impl Sessions {
         Some((l.master.as_raw_fd()?, l.master.process_group_leader()))
     }
 
-    /// Latest OSC 7501 status event reported by the program running in session `id`.
+    /// Latest osc7501 status event reported by the program running in session `id`.
     pub fn osc7501_state(&self, id: u32) -> Option<crate::osc7501::Osc7501Event> {
         let out = self.live.lock().unwrap().get(&id)?.out.clone();
         let st = out.osc_state.lock().unwrap().clone();
@@ -1906,7 +1906,7 @@ struct Out {
     io: AtomicU64,
     /// Restart to update with terminals kept (rule 69): what the reader holds for the keeper instead of handing on.
     hold: Hold,
-    /// Latest OSC 7501 status event observed in this session's PTY output stream.
+    /// Latest osc7501 status event observed in this session's PTY output stream.
     osc_state: Mutex<Option<crate::osc7501::Osc7501Event>>,
 }
 

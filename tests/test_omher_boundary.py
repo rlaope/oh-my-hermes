@@ -1906,8 +1906,10 @@ class TheOneInstaller(unittest.TestCase):
         # conv_move.rs runs the check's and the copy's fixed `ssh` when a conversation moves to another computer (rule 70).
         # cli.rs asks the OS to open one checked `omher://terminal/<id>` for `omher open` (`open` / `xdg-open` /
         # `cmd /c start "" <url>`, each argument separate, no shell string; rule 80).
+        # daemon.rs starts omher's own binary as `omher daemon --socket <path>` only when opt-in `~/.omher/agent-cli.json`
+        # is enabled (rule 80).
         # Terminal sessions start theirs through the PTY's `spawn_command`, not `Command::new`.
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
     def test_the_install_command_takes_nothing_from_the_page(self) -> None:
         lib = (SHELL_SRC / "lib.rs").read_text(encoding="utf-8")
@@ -2932,8 +2934,9 @@ class AccountsNeverCarryAToken(unittest.TestCase):
         # `ss` / `netstat` read-only for a TERMINALS row's listening ports (rule 61); forward.rs runs the person's
         # own `ssh -G`, then `ssh -N` with loopback `-L`s for a peer bot's localhost link (rule 63); rterm.rs runs End
         # session's fixed `ssh` for a TERMINALS row on another computer (rule 68); conv_move.rs runs a moved
-        # conversation's check and copy `ssh` (rule 70).
-        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
+        # conversation's check and copy `ssh` (rule 70); daemon.rs starts omher's own binary as `omher daemon`
+        # only when opt-in `~/.omher/agent-cli.json` is enabled (rule 80).
+        self.assertEqual(spawns, {"accounts.rs": 2, "agent_chat.rs": 1, "agent_state.rs": 1, "bridge.rs": 1, "claude_usage.rs": 1, "cli.rs": 1, "conv_move.rs": 1, "daemon.rs": 1, "dsh_chat.rs": 1, "folder_open.rs": 1, "forward.rs": 2, "hermes_auth.rs": 2, "keep.rs": 1, "peers.rs": 1, "ports.rs": 1, "program_resume.rs": 1, "rterm.rs": 1, "setup.rs": 1, "tasks.rs": 1})
 
 
 
@@ -3312,15 +3315,19 @@ class SessionsStartOnlyAllowListedAgents(unittest.TestCase):
         (rule 17's status line relay running the person's own status line command) and in program_resume.rs (rule
         55's `omher --resume-exec`, a Shell row's resumed program with each element one argument) and in agent_state.rs
         (rule 58's read-only `claude agents --json`), in ports.rs (rule 61's read-only `lsof` / `ss` / `netstat`) and
-        in forward.rs (rule 63's `ssh -G` and one-port `ssh -N -L`), in rterm.rs (rule 68's End session) and in keep.rs
-        (rule 69's keeper, omher's own binary); `spawn_command` only in sessions.rs."""
+        in forward.rs (rule 63's `ssh -G` and one-port `ssh -N -L`), in rterm.rs (rule 68's End session), in keep.rs
+        (rule 69's keeper, omher's own binary), in conv_move.rs (rule 70), in cli.rs (rule 80's `omher open`), and in
+        daemon.rs (rule 80's opt-in `omher daemon`); `spawn_command` only in sessions.rs and opt-in daemon.rs."""
         for path in sorted(SHELL.glob("*.rs")):
             text = path.read_text(encoding="utf-8")
             prod = text.split("#[cfg(test)]", 1)[0]
-            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs"):
+            if path.name not in ("bridge.rs", "setup.rs", "agent_chat.rs", "dsh_chat.rs", "accounts.rs", "hermes_auth.rs", "folder_open.rs", "peers.rs", "tasks.rs", "claude_usage.rs", "program_resume.rs", "agent_state.rs", "ports.rs", "forward.rs", "rterm.rs", "keep.rs", "conv_move.rs", "cli.rs", "daemon.rs"):
                 self.assertNotIn("Command::new", prod, path.name)
-            if path.name != "sessions.rs":
+            if path.name not in ("sessions.rs", "daemon.rs"):
                 self.assertNotIn("spawn_command", text, path.name)
+        daemon_prod = (SHELL / "daemon.rs").read_text(encoding="utf-8").split("#[cfg(test)]", 1)[0]
+        self.assertEqual(daemon_prod.count("Command::new("), 1)
+        self.assertEqual(daemon_prod.count("spawn_command("), 1)
         self.assertEqual(self.prod.count("spawn_command("), 1)
         self.assertEqual(self.chat.count("Command::new("), 1)
 
@@ -8739,7 +8746,22 @@ class ReadOnlyCommandLine(unittest.TestCase):
             self.assertIn(part, rule, part)
 
     def test_only_its_own_words_and_only_before_the_app(self) -> None:
-        self.assertIn('pub const COMMANDS: [&str; 6] = ["ls", "status", "open", "help", "--help", "--skill"];', self.code)
+        self.assertIn(
+            'pub const COMMANDS: [&str; 13] = [\n    "ls", "status", "open", "help", "--help", "--skill",\n    "daemon", "run", "wait", "read", "send", "attach", "kill",\n];',
+            self.code,
+        )
+        # Every opt-in daemon subcommand checks require_agent_cli_opt_in before acting.
+        for fn_name in ("cmd_daemon", "cmd_run", "cmd_wait", "cmd_read", "cmd_send", "cmd_attach", "cmd_kill"):
+            body = self.code.split(f"fn {fn_name}(", 1)[1].split("\n}\n", 1)[0]
+            self.assertIn("require_agent_cli_opt_in(home, err)", body, fn_name)
+        # Inside daemon.rs, serve, ensure_running, and handle_client all enforce the owner-only file opt-in,
+        # and OMHER_AGENT_CLI env override is restricted to cfg!(test).
+        daemon_src = (SHELL / "daemon.rs").read_text(encoding="utf-8")
+        daemon_prod = daemon_src.split("#[cfg(test)]\nmod tests", 1)[0]
+        self.assertIn('if cfg!(test) && std::env::var("OMHER_AGENT_CLI")', daemon_prod)
+        self.assertIn("let privileged = !matches!(req, Request::Ping | Request::List | Request::Shutdown);", daemon_prod)
+        self.assertIn("if privileged && !reg.opt_in_enabled()", daemon_prod)
+        self.assertIn("crate::appimage::host_env(&mut cmd);", daemon_prod)
         main = (SHELL / "main.rs").read_text(encoding="utf-8")
         self.assertLess(main.index("omher_lib::claude_hook_relay(&args)"), main.index("omher_lib::cli_main(&args)"))
         self.assertLess(main.index("omher_lib::cli_main(&args)"), main.index("omher_lib::run()"))

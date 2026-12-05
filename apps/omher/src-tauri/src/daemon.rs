@@ -16,8 +16,11 @@
 use std::fs;
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
+
+static TMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Default ring buffer scrollback capacity per daemon session (256 KiB).
 pub const RING_CAP: usize = 256 * 1024;
@@ -70,7 +73,7 @@ pub fn is_agent_cli_enabled_in_file(home: &Path) -> bool {
     let Ok(meta) = fs::symlink_metadata(&path) else {
         return false;
     };
-    if !meta.is_file() {
+    if !meta.is_file() || meta.len() > 4096 {
         return false;
     }
     #[cfg(unix)]
@@ -90,9 +93,10 @@ pub fn is_agent_cli_enabled_in_file(home: &Path) -> bool {
     serde_json::from_slice::<AgentCliConfig>(&bytes).map(|c| c.enabled).unwrap_or(false)
 }
 
-/// Whether opt-in bidirectional agent CLI control is enabled (`OMHER_AGENT_CLI=1` or `~/.omher/agent-cli.json`).
+/// Whether opt-in bidirectional agent CLI control is enabled (`~/.omher/agent-cli.json`).
+/// In unit tests (`cfg!(test)`), `OMHER_AGENT_CLI=1` is also accepted.
 pub fn is_agent_cli_enabled(home: Option<&Path>) -> bool {
-    if std::env::var("OMHER_AGENT_CLI").ok().as_deref() == Some("1") {
+    if cfg!(test) && std::env::var("OMHER_AGENT_CLI").ok().as_deref() == Some("1") {
         return true;
     }
     home.is_some_and(is_agent_cli_enabled_in_file)
@@ -114,11 +118,12 @@ pub fn set_agent_cli_enabled(home: &Path, enabled: bool) -> Result<bool, String>
     if path.is_symlink() {
         return Err(format!("{} is a symlink", path.display()));
     }
-    let tmp = dir.join(format!(".agent-cli.json.{}.tmp", std::process::id()));
+    let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let tmp = dir.join(format!(".agent-cli.json.{}.{}.tmp", std::process::id(), seq));
     let body = serde_json::to_vec(&AgentCliConfig { enabled }).map_err(|e| e.to_string())?;
     {
         let mut opts = fs::OpenOptions::new();
-        opts.write(true).create(true).truncate(true);
+        opts.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
@@ -361,6 +366,8 @@ mod imp {
     // ---- session state --------------------------------------------------------------------------
 
     struct SessionInner {
+        pid: Option<u32>,
+        reaped: bool,
         status: Status,
         app: Option<String>,
         label: Option<String>,
@@ -399,8 +406,8 @@ mod imp {
 
     struct DaemonSession {
         id: String,
+        seq_num: u64,
         name: Option<String>,
-        pid: Option<u32>,
         cwd: String,
         argv: Vec<String>,
         created_at: u64,
@@ -421,7 +428,7 @@ mod imp {
             DaemonSessionInfo {
                 id: self.id.clone(),
                 name: self.name.clone(),
-                pid: self.pid,
+                pid: g.pid,
                 cwd: self.cwd.clone(),
                 argv: self.argv.clone(),
                 state: g.status.as_str().to_string(),
@@ -471,7 +478,15 @@ mod imp {
         }
 
         fn kill_process(&self) {
-            if let Some(pid) = self.pid.filter(|&p| p > 1) {
+            let pid = {
+                let mut g = self.inner.lock().unwrap();
+                if !g.alive || g.reaped {
+                    g.pid = None;
+                    return;
+                }
+                g.pid.take()
+            };
+            if let Some(pid) = pid.filter(|&p| p > 1) {
                 unsafe {
                     libc::kill(-(pid as i32), libc::SIGTERM);
                     libc::kill(pid as i32, libc::SIGTERM);
@@ -479,17 +494,26 @@ mod imp {
             }
             let deadline = Instant::now() + Duration::from_millis(400);
             loop {
-                if !self.inner.lock().unwrap().alive {
-                    break;
+                {
+                    let g = self.inner.lock().unwrap();
+                    if !g.alive || g.reaped {
+                        break;
+                    }
                 }
                 if Instant::now() >= deadline {
-                    if let Some(pid) = self.pid.filter(|&p| p > 1) {
-                        unsafe {
-                            libc::kill(-(pid as i32), libc::SIGKILL);
-                            libc::kill(pid as i32, libc::SIGKILL);
+                    let should_sigkill = {
+                        let g = self.inner.lock().unwrap();
+                        g.alive && !g.reaped
+                    };
+                    if should_sigkill {
+                        if let Some(pid) = pid.filter(|&p| p > 1) {
+                            unsafe {
+                                libc::kill(-(pid as i32), libc::SIGKILL);
+                                libc::kill(pid as i32, libc::SIGKILL);
+                            }
                         }
+                        let _ = self.killer.lock().unwrap().kill();
                     }
-                    let _ = self.killer.lock().unwrap().kill();
                     break;
                 }
                 thread::sleep(Duration::from_millis(15));
@@ -498,18 +522,24 @@ mod imp {
     }
 
     struct Registry {
+        home: Option<PathBuf>,
         sessions: Mutex<HashMap<String, Arc<DaemonSession>>>,
         next_id: AtomicU64,
         stop: AtomicBool,
     }
 
     impl Registry {
-        fn new() -> Arc<Self> {
+        fn new(home: Option<PathBuf>) -> Arc<Self> {
             Arc::new(Self {
+                home,
                 sessions: Mutex::new(HashMap::new()),
                 next_id: AtomicU64::new(1),
                 stop: AtomicBool::new(false),
             })
+        }
+
+        fn opt_in_enabled(&self) -> bool {
+            self.home.as_deref().is_some_and(is_agent_cli_enabled_in_file)
         }
 
         fn find(&self, target: &str) -> Option<Arc<DaemonSession>> {
@@ -518,8 +548,32 @@ mod imp {
                 return Some(Arc::clone(s));
             }
             g.values()
-                .find(|s| s.name.as_deref() == Some(target))
+                .filter(|s| s.name.as_deref() == Some(target))
+                .max_by_key(|s| {
+                    let alive = s.inner.lock().unwrap().alive;
+                    (alive, s.created_at, s.seq_num)
+                })
                 .cloned()
+        }
+
+        fn evict_exited_to_cap(g: &mut HashMap<String, Arc<DaemonSession>>, cap: usize) {
+            if g.len() < cap {
+                return;
+            }
+            let mut exited: Vec<(u64, u64, u64, String)> = g
+                .iter()
+                .filter_map(|(id, s)| {
+                    let inner = s.inner.lock().unwrap();
+                    (!inner.alive).then_some((inner.updated_at, s.created_at, s.seq_num, id.clone()))
+                })
+                .collect();
+            exited.sort();
+            for (_, _, _, id) in exited {
+                if g.len() < cap {
+                    break;
+                }
+                g.remove(&id);
+            }
         }
 
         fn spawn(
@@ -546,7 +600,8 @@ mod imp {
                 }
             }
             {
-                let g = self.sessions.lock().unwrap();
+                let mut g = self.sessions.lock().unwrap();
+                Self::evict_exited_to_cap(&mut g, MAX_SESSIONS);
                 if g.len() >= MAX_SESSIONS {
                     return Err(format!("maximum {MAX_SESSIONS} daemon sessions reached"));
                 }
@@ -597,12 +652,14 @@ mod imp {
             let (tx_in, rx_in) = mpsc::sync_channel::<Vec<u8>>(256);
             let session = Arc::new(DaemonSession {
                 id: id.clone(),
+                seq_num,
                 name: clean_name,
-                pid,
                 cwd: cwd_str,
                 argv,
                 created_at: now,
                 inner: Mutex::new(SessionInner {
+                    pid,
+                    reaped: false,
                     status: Status::Working,
                     app: None,
                     label: None,
@@ -695,9 +752,12 @@ mod imp {
                     Ok(st) if st.signal().is_none() => Some(st.exit_code()),
                     _ => None,
                 };
-                // Wait briefly for reader thread to drain any buffered PTY output before marking exit.
+                // Clear pid and mark reaped immediately once child.wait() returns so a dead/reaped
+                // session can never signal a reused PID while the reader drains buffered PTY output.
                 let mut g = s_wait.inner.lock().unwrap();
                 g.child_exited = true;
+                g.reaped = true;
+                g.pid = None;
                 g.exit_code = code;
                 let deadline = Instant::now() + Duration::from_millis(500);
                 while !g.reader_done {
@@ -894,13 +954,17 @@ mod imp {
         let det_in = Arc::clone(&detached);
         let s_in = Arc::clone(&session);
         let in_thread = thread::spawn(move || {
-            let mut line = String::new();
+            let mut buf = Vec::new();
             loop {
-                line.clear();
-                match reader.read_line(&mut line) {
+                buf.clear();
+                let mut limited = (&mut reader).take(MAX_REQ_BYTES as u64);
+                match limited.read_until(b'\n', &mut buf) {
                     Ok(0) | Err(_) => break,
                     Ok(_) => {
-                        let Ok(v) = serde_json::from_str::<Value>(&line) else { continue };
+                        if buf.len() == MAX_REQ_BYTES && !buf.ends_with(b"\n") {
+                            break;
+                        }
+                        let Ok(v) = serde_json::from_slice::<Value>(&buf) else { continue };
                         match v.get("type").and_then(Value::as_str) {
                             Some("input") => {
                                 if let Some(raw) = v.get("b64").and_then(Value::as_str).and_then(b64_decode) {
@@ -976,6 +1040,15 @@ mod imp {
                 return;
             }
         };
+
+        let privileged = !matches!(req, Request::Ping | Request::List | Request::Shutdown);
+        if privileged && !reg.opt_in_enabled() {
+            let _ = write_json_line(
+                &mut writer,
+                &json!({ "ok": false, "error": "agent CLI control is disabled (opt-in off)" }),
+            );
+            return;
+        }
 
         match req {
             Request::Ping => {
@@ -1111,9 +1184,12 @@ mod imp {
     }
 
     /// Run the daemon in the foreground until a `shutdown` request arrives.
-    pub fn serve(socket: &Path) -> Result<(), String> {
+    pub fn serve(socket: &Path, home: Option<&Path>) -> Result<(), String> {
+        if !home.is_some_and(is_agent_cli_enabled_in_file) {
+            return Err("agent CLI control is disabled (opt-in off)".into());
+        }
         let listener = bind_listener(socket)?;
-        let reg = Registry::new();
+        let reg = Registry::new(home.map(Path::to_path_buf));
         accept_loop(listener, socket.to_path_buf(), reg);
         Ok(())
     }
@@ -1128,9 +1204,9 @@ mod imp {
 
     #[allow(dead_code)]
     impl DaemonHandle {
-        pub fn start(socket: PathBuf) -> Result<Self, String> {
+        pub fn start(socket: PathBuf, home: Option<PathBuf>) -> Result<Self, String> {
             let listener = bind_listener(&socket)?;
-            let reg = Registry::new();
+            let reg = Registry::new(home);
             let r = Arc::clone(&reg);
             let s = socket.clone();
             let handle = thread::Builder::new()
@@ -1142,6 +1218,11 @@ mod imp {
 
         pub fn shutdown(mut self) {
             self.stop_inner();
+        }
+
+        pub fn evict_for_test(&self, cap: usize) {
+            let mut g = self.reg.sessions.lock().unwrap();
+            Registry::evict_exited_to_cap(&mut g, cap);
         }
 
         fn stop_inner(&mut self) {
@@ -1255,13 +1336,17 @@ mod imp {
     }
 
     /// Ensure a detached local daemon is listening on `socket`, starting `omher daemon --socket <socket>` if needed.
-    pub fn ensure_running(socket: &Path) -> Result<PingReply, String> {
+    pub fn ensure_running(socket: &Path, home: Option<&Path>) -> Result<PingReply, String> {
         crate::session_end::may_start()?;
+        if !home.is_some_and(is_agent_cli_enabled_in_file) {
+            return Err("agent CLI control is disabled (opt-in off)".into());
+        }
         if let Ok(p) = ping(socket) {
             return Ok(p);
         }
         let exe = std::env::current_exe().map_err(|e| format!("current_exe: {e}"))?;
         let mut cmd = std::process::Command::new(exe);
+        crate::appimage::host_env(&mut cmd);
         cmd.arg("daemon")
             .arg("--socket")
             .arg(socket)
@@ -1425,7 +1510,7 @@ mod imp {
 
     const UNSUPPORTED: &str = "local PTY daemon is only supported on macOS and Linux";
 
-    pub fn serve(_socket: &Path) -> Result<(), String> {
+    pub fn serve(_socket: &Path, _home: Option<&Path>) -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
     pub fn ping(_socket: &Path) -> Result<PingReply, String> {
@@ -1453,13 +1538,15 @@ mod imp {
     pub fn wait(_socket: &Path, _target: &str, _until: &str, _timeout_ms: u64) -> Result<WaitReply, String> {
         Err(UNSUPPORTED.into())
     }
+    #[allow(dead_code)]
     pub fn kill(_socket: &Path, _target: &str) -> Result<String, String> {
         Err(UNSUPPORTED.into())
     }
+    #[allow(dead_code)]
     pub fn shutdown(_socket: &Path) -> Result<(), String> {
         Err(UNSUPPORTED.into())
     }
-    pub fn ensure_running(_socket: &Path) -> Result<PingReply, String> {
+    pub fn ensure_running(_socket: &Path, _home: Option<&Path>) -> Result<PingReply, String> {
         Err(UNSUPPORTED.into())
     }
     pub fn attach_interactive(_socket: &Path, _target: &str) -> Result<(), String> {
@@ -1518,8 +1605,9 @@ mod tests {
         use std::os::unix::fs::MetadataExt;
 
         let dir = temp_dir("e2e");
+        set_agent_cli_enabled(&dir, true).unwrap();
         let sock = dir.join("daemon.sock");
-        let daemon = DaemonHandle::start(sock.clone()).expect("start daemon");
+        let daemon = DaemonHandle::start(sock.clone(), Some(dir.clone())).expect("start daemon");
 
         // Socket permissions must be owner-only 0600.
         let smeta = fs::symlink_metadata(&sock).unwrap();
@@ -1607,8 +1695,9 @@ mod tests {
         use std::os::unix::net::UnixStream;
 
         let dir = temp_dir("attach");
+        set_agent_cli_enabled(&dir, true).unwrap();
         let sock = dir.join("daemon.sock");
-        let daemon = DaemonHandle::start(sock.clone()).expect("start daemon");
+        let daemon = DaemonHandle::start(sock.clone(), Some(dir.clone())).expect("start daemon");
 
         let cat = spawn(
             &sock,
@@ -1666,6 +1755,121 @@ mod tests {
         assert!(sessions.iter().any(|s| s.id == cat.id && s.alive));
 
         kill(&sock, &cat.id).unwrap();
+        daemon.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn daemon_gates_privileged_rpcs_and_allows_ping_list_shutdown_when_disabled() {
+        let dir = temp_dir("rpc-gate");
+        let sock = dir.join("daemon.sock");
+
+        // serve and ensure_running refuse when opt-in file is absent/off.
+        assert!(serve(&sock, Some(&dir)).unwrap_err().contains("disabled"));
+        assert!(ensure_running(&sock, Some(&dir)).unwrap_err().contains("disabled"));
+        assert!(serve(&sock, None).unwrap_err().contains("disabled"));
+
+        // Even if a daemon is already running when opt-in is OFF, privileged RPCs are rejected
+        // while ping, list and shutdown continue to work cleanly.
+        let daemon = DaemonHandle::start(sock.clone(), Some(dir.clone())).expect("start daemon");
+        assert!(ping(&sock).is_ok());
+        assert!(list(&sock).is_ok());
+        assert!(spawn(&sock, None, Some(dir.to_string_lossy().into_owned()), vec!["/bin/sh".into(), "-c".into(), "true".into()], None, None)
+            .unwrap_err()
+            .contains("disabled"));
+        assert!(read(&sock, "missing", Some(10)).unwrap_err().contains("disabled"));
+        assert!(send(&sock, "missing", "hi", true).unwrap_err().contains("disabled"));
+        assert!(wait(&sock, "missing", "exit", 100).unwrap_err().contains("disabled"));
+        assert!(kill(&sock, "missing").unwrap_err().contains("disabled"));
+
+        // Enable, spawn a session, then disable: privileged RPCs fail immediately, shutdown succeeds.
+        set_agent_cli_enabled(&dir, true).unwrap();
+        let s = spawn(
+            &sock,
+            Some("reused".into()),
+            Some(dir.to_string_lossy().into_owned()),
+            vec!["/bin/sh".into(), "-c".into(), "echo first".into()],
+            None,
+            None,
+        )
+        .expect("spawn first");
+        let w = wait(&sock, &s.id, "exit", 5_000).expect("wait exit");
+        assert!(w.exited);
+        assert_eq!(w.session.pid, None, "pid cleared on reap");
+
+        // Reusing the same name after exit resolves to the live session, never the dead one.
+        let live = spawn(
+            &sock,
+            Some("reused".into()),
+            Some(dir.to_string_lossy().into_owned()),
+            vec!["/bin/cat".into()],
+            None,
+            None,
+        )
+        .expect("spawn second with same name");
+        let r = read(&sock, "reused", Some(10)).expect("read reused");
+        assert_eq!(r.id, live.id);
+        assert!(r.alive);
+
+        // Toggle OFF: send/kill/read now blocked by daemon itself; shutdown still works!
+        set_agent_cli_enabled(&dir, false).unwrap();
+        assert!(send(&sock, "reused", "nope", true).unwrap_err().contains("disabled"));
+        assert!(kill(&sock, "reused").unwrap_err().contains("disabled"));
+        assert!(shutdown(&sock).is_ok());
+
+        daemon.shutdown();
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn oversized_agent_cli_file_is_rejected() {
+        let home = temp_dir("oversized");
+        let omher = home.join(".omher");
+        fs::create_dir_all(&omher).unwrap();
+        let path = agent_cli_config_path(&home);
+        let mut big = b"{\"enabled\":true}".to_vec();
+        big.resize(5000, b' ');
+        fs::write(&path, &big).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&path, fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert!(!is_agent_cli_enabled_in_file(&home));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn evict_exited_to_cap_removes_oldest_dead_and_keeps_live() {
+        let dir = temp_dir("evict");
+        set_agent_cli_enabled(&dir, true).unwrap();
+        let sock = dir.join("daemon.sock");
+        let daemon = DaemonHandle::start(sock.clone(), Some(dir.clone())).expect("start daemon");
+
+        let s1 = spawn(&sock, Some("dead1".into()), Some(dir.to_string_lossy().into_owned()), vec!["/bin/sh".into(), "-c".into(), "true".into()], None, None).unwrap();
+        let _ = wait(&sock, &s1.id, "exit", 5_000).unwrap();
+        let s2 = spawn(&sock, Some("dead2".into()), Some(dir.to_string_lossy().into_owned()), vec!["/bin/sh".into(), "-c".into(), "true".into()], None, None).unwrap();
+        let _ = wait(&sock, &s2.id, "exit", 5_000).unwrap();
+        let live = spawn(&sock, Some("alive1".into()), Some(dir.to_string_lossy().into_owned()), vec!["/bin/cat".into()], None, None).unwrap();
+
+        // Evict down to cap=3 -> oldest dead session (s1) is evicted; s2 and live stay.
+        daemon.evict_for_test(3);
+        let ids: Vec<String> = list(&sock).unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), 2);
+        assert!(!ids.contains(&s1.id));
+        assert!(ids.contains(&s2.id));
+        assert!(ids.contains(&live.id));
+
+        // Evict down to cap=2 -> second dead session (s2) is evicted; live stays.
+        daemon.evict_for_test(2);
+        let ids: Vec<String> = list(&sock).unwrap().into_iter().map(|s| s.id).collect();
+        assert_eq!(ids.len(), 1);
+        assert!(!ids.contains(&s2.id));
+        assert!(ids.contains(&live.id));
+
+        kill(&sock, &live.id).unwrap();
         daemon.shutdown();
         let _ = fs::remove_dir_all(&dir);
     }
