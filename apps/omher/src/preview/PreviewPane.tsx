@@ -8,7 +8,7 @@ import { openExternal } from "../lib/openExternal";
 import { CloseIcon } from "../ui";
 import { attachContextToActiveComposer } from "./attachToComposer";
 import { formatDesignPickContext, parseDesignPick, summarizeElement, validatePreviewUrl, type DesignPickPayload } from "./designPick";
-import { startPreviewProxy } from "./proxy";
+import { buildPreviewFrameUrl, startPreviewProxy, stopPreviewProxy } from "./proxy";
 import { closePreview, navigatePreview, type PreviewTarget } from "./state";
 
 const MIN_WIDTH = 320;
@@ -40,7 +40,7 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
   const paneRef = useRef<HTMLElement>(null);
   const frameRef = useRef<HTMLIFrameElement>(null);
 
-  const [proxyBase, setProxyBase] = useState<string | null>(null);
+  const [proxyUrl, setProxyUrl] = useState<string | null>(null);
   const [proxyErr, setProxyErr] = useState<string | null>(null);
   const [reloadNonce, setReloadNonce] = useState(0);
   const [urlInput, setUrlInput] = useState(`http://localhost:${target.port}${target.path}`);
@@ -54,23 +54,38 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
   const [feedback, setFeedback] = useState<"sent" | "copied" | "noChat" | null>(null);
   const [width, setWidth] = useState(DEFAULT_WIDTH);
   const [dragging, setDragging] = useState(false);
+  const resizeCleanupRef = useRef<(() => void) | null>(null);
 
   const displayUrl = `http://localhost:${target.port}${target.path}`;
+  const frame = proxyUrl ? buildPreviewFrameUrl(proxyUrl, target.path) : null;
+  const frameSrc = frame?.src ?? null;
+  const proxyOrigin = frame?.origin ?? null;
 
   useEffect(() => {
     setUrlInput(`http://localhost:${target.port}${target.path}`);
     setUrlErr(false);
   }, [target.port, target.path]);
 
+  // Clean up any in-progress pointer resize listeners on unmount.
+  useEffect(() => {
+    return () => {
+      resizeCleanupRef.current?.();
+    };
+  }, []);
+
   // Start (or reuse) the localhost-only reverse proxy whenever the target port changes.
   useEffect(() => {
     let alive = true;
-    setProxyBase(null);
+    setProxyUrl(null);
     setProxyErr(null);
     setPicked(null);
     void startPreviewProxy(target.port).then(
-      (base) => {
-        if (alive) setProxyBase(base);
+      (url) => {
+        if (alive) {
+          setProxyUrl(url);
+        } else {
+          void stopPreviewProxy(target.port).catch(() => {});
+        }
       },
       (err) => {
         if (alive) setProxyErr(err instanceof Error ? err.message : String(err));
@@ -81,23 +96,28 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
     };
   }, [target.port]);
 
-  const postDesignMode = useCallback((enabled: boolean) => {
-    try {
-      frameRef.current?.contentWindow?.postMessage({ type: "omher-design-mode", enabled }, "*");
-    } catch {
-      /* cross-origin fallback ignored */
-    }
-  }, []);
+  const postDesignMode = useCallback(
+    (enabled: boolean) => {
+      if (!proxyOrigin) return;
+      try {
+        frameRef.current?.contentWindow?.postMessage({ type: "omher-design-mode", enabled }, proxyOrigin);
+      } catch {
+        /* cross-origin fallback ignored */
+      }
+    },
+    [proxyOrigin],
+  );
 
   useEffect(() => {
     postDesignMode(designMode);
   }, [designMode, postDesignMode]);
 
-  // Listen for Design Mode bridge messages originating strictly from our preview iframe.
+  // Listen for Design Mode bridge messages originating strictly from our preview iframe and its exact proxy origin.
   useEffect(() => {
     const onMessage = (e: MessageEvent) => {
       const win = frameRef.current?.contentWindow;
       if (!win || e.source !== win) return;
+      if (!proxyOrigin || e.origin !== proxyOrigin) return;
       const data = e.data as { type?: unknown; payload?: unknown } | null;
       if (!data || typeof data !== "object") return;
       if (data.type === "omher-design-ready") {
@@ -114,7 +134,7 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [postDesignMode]);
+  }, [postDesignMode, proxyOrigin]);
 
   // Clear temporary feedback label.
   useEffect(() => {
@@ -157,6 +177,7 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
 
   const onResizeDown = (e: PointerEvent<HTMLDivElement>) => {
     e.preventDefault();
+    resizeCleanupRef.current?.();
     const startX = e.clientX;
     const startW = paneRef.current?.getBoundingClientRect().width ?? width;
     const parentW = paneRef.current?.parentElement?.getBoundingClientRect().width ?? 1200;
@@ -166,16 +187,20 @@ export function PreviewPane({ target }: { target: PreviewTarget }) {
       const next = Math.max(MIN_WIDTH, Math.min(maxW, Math.round(startW + (startX - ev.clientX))));
       setWidth(next);
     };
-    const onUp = () => {
+    const cleanup = () => {
       setDragging(false);
       window.removeEventListener("pointermove", onMove);
-      window.removeEventListener("pointerup", onUp);
+      window.removeEventListener("pointerup", cleanup);
+      window.removeEventListener("pointercancel", cleanup);
+      if (resizeCleanupRef.current === cleanup) {
+        resizeCleanupRef.current = null;
+      }
     };
+    resizeCleanupRef.current = cleanup;
     window.addEventListener("pointermove", onMove);
-    window.addEventListener("pointerup", onUp);
+    window.addEventListener("pointerup", cleanup);
+    window.addEventListener("pointercancel", cleanup);
   };
-
-  const frameSrc = proxyBase ? `${proxyBase}${target.path}` : null;
 
   return (
     <section

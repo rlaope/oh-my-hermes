@@ -293,6 +293,15 @@ impl Remote {
         }
     }
 
+    /// The loopback port of the active remote bridge forward, if connected.
+    pub fn ready_port(&self) -> Option<u16> {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        let url = g.url.as_deref()?;
+        let rest = url.strip_prefix("ws://127.0.0.1:")?;
+        let port_str = rest.split(['/', '?']).next()?;
+        port_str.parse::<u16>().ok().filter(|&p| p > 0)
+    }
+
     /// The link's loopback URL once connected; waits (bounded) while it connects or reconnects, as `Bridge::url`.
     pub fn url(&self, wait: Duration) -> Result<String, String> {
         let deadline = Instant::now() + wait;

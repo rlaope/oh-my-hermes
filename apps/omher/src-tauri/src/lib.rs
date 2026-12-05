@@ -1769,7 +1769,11 @@ pub fn run() {
                 }
             }
             app.manage(Arc::new(tasks::Tasks::default()));
-            app.manage(Arc::new(preview::PreviewProxies::default()));
+            let bridge_for_preview = Arc::clone(&bridge);
+            let remote_for_preview = Arc::clone(&remote);
+            app.manage(Arc::new(preview::PreviewProxies::with_forbidden_check(move |port| {
+                bridge_for_preview.ready_port() == Some(port) || remote_for_preview.ready_port() == Some(port)
+            })));
             app.manage(Arc::new(gh_me::Me::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));

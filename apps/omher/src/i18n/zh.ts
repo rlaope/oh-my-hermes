@@ -847,7 +847,7 @@ export const zh: Record<Key, string> = {
   "term.ports": "监听端口",
   "term.portsAlias": "listening ports port server localhost dev open stop 监听 端口 服务器 本机 打开 停止",
   "term.portsHint": "终端行显示其中程序监听的 TCP 端口；点击即在浏览器中打开。关闭后 omher 不再查看。",
-  "term.portPreview": "内置预览与 Design Mode",
+  "term.portPreview": "内置预览",
   "term.portPreviewAlias": "preview browser design mode inspect element localhost split 预览 浏览器 设计 模式 元素 检查 本机 分屏",
   "term.portPreviewHint": "默认关闭。开启后，点击本机端口芯片会在 omher 内打开实时分屏预览，并可用 Design Mode 点击界面元素将其详情插入聊天输入框。关闭后仍在系统浏览器中打开。",
   "preview.title": "预览",

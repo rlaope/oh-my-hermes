@@ -847,7 +847,7 @@ export const ko: Record<Key, string> = {
   "term.ports": "열린 포트",
   "term.portsAlias": "listening ports port server localhost dev open stop 열린 포트 서버 로컬호스트 개발 열기 종료",
   "term.portsHint": "터미널 행에 그 안의 프로그램이 연 TCP 포트를 보여 줘요. 누르면 브라우저에서 열려요. 끄면 omher가 확인하지 않아요.",
-  "term.portPreview": "내장 미리보기 및 Design Mode",
+  "term.portPreview": "내장 미리보기",
   "term.portPreviewAlias": "preview browser design mode inspect element localhost split 미리보기 브라우저 디자인 모드 요소 선택 로컬호스트 분할",
   "term.portPreviewHint": "기본은 꺼짐이에요. 켜면 열린 포트 칩을 눌렀을 때 omher 안에서 바로 분할 미리보기가 열리고, Design Mode로 화면 요소를 눌러 정보를 채팅 입력창에 넣을 수 있어요. 끄면 시스템 브라우저에서 열려요.",
   "preview.title": "미리보기",

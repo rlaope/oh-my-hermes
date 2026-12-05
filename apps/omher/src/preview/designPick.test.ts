@@ -9,6 +9,7 @@ import {
   summarizeElement,
   validatePreviewUrl,
 } from "./designPick";
+import { buildPreviewFrameUrl } from "./proxy";
 import { closePreview, getPreview, navigatePreview, openPreview } from "./state";
 
 describe("designPick helpers", () => {
@@ -158,5 +159,34 @@ describe("preview pane state (opt-in default OFF)", () => {
     // Turning the setting off closes the preview pane immediately.
     writeTermSettings({ preview: false });
     expect(getPreview()).toBeNull();
+  });
+
+  it("builds authenticated iframe URLs with strict expected proxy origin", () => {
+    const withToken = buildPreviewFrameUrl("http://127.0.0.1:54321/?__omher_token=abc123", "/settings?tab=ui#top");
+    expect(withToken).toEqual({
+      src: "http://127.0.0.1:54321/settings?tab=ui&__omher_token=abc123#top",
+      origin: "http://127.0.0.1:54321",
+    });
+
+    const rootWithToken = buildPreviewFrameUrl("http://127.0.0.1:54321/?__omher_token=abc123", "/");
+    expect(rootWithToken).toEqual({
+      src: "http://127.0.0.1:54321/?__omher_token=abc123",
+      origin: "http://127.0.0.1:54321",
+    });
+
+    const plainFallback = buildPreviewFrameUrl("http://127.0.0.1:3000", "/app");
+    expect(plainFallback).toEqual({
+      src: "http://127.0.0.1:3000/app",
+      origin: "http://127.0.0.1:3000",
+    });
+
+    // Protocol-relative path cannot escape the proxy origin.
+    const escaped = buildPreviewFrameUrl("http://127.0.0.1:54321/?__omher_token=abc123", "//evil.com/steal");
+    expect(escaped).toEqual({
+      src: "http://127.0.0.1:54321/?__omher_token=abc123",
+      origin: "http://127.0.0.1:54321",
+    });
+
+    expect(buildPreviewFrameUrl("javascript:alert(1)", "/")).toBeNull();
   });
 });

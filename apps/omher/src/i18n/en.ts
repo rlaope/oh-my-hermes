@@ -849,7 +849,7 @@ export const en = {
   "term.ports": "Listening ports",
   "term.portsAlias": "listening ports port server localhost dev open stop",
   "term.portsHint": "A terminal row shows the TCP ports its programs listen on; click one to open it in the browser. Off: omher never looks.",
-  "term.portPreview": "Built-in preview & Design Mode",
+  "term.portPreview": "Built-in preview",
   "term.portPreviewAlias": "preview browser design mode inspect element localhost split",
   "term.portPreviewHint": "Off by default. On: clicking a local port chip opens a live split preview inside omher with Design Mode to click any element and attach its details to the chat composer. Off: port chips open in the system browser.",
   "preview.title": "Preview",

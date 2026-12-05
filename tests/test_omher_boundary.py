@@ -1680,7 +1680,10 @@ class DocPins(unittest.TestCase):
         # files, writes nothing, opens only `omher://terminal/<id>` with no shell, starts no app process).
         # 81: rule 81 (the Diff tab's line comments: page memory only, a printable() bundle under 8,192, the bot's composer
         # draft never sent, a terminal agent's input as one paste through rule 34's delivery and never an Enter).
-        self.assertTrue(6 <= len(rules) <= 82, len(rules))
+        # 82: rule 82 (oh-my-her companion chat: dedicated hidden local session via `her.open`, local VRM in IndexedDB).
+        # 83: rule 83 (opt-in built-in localhost preview & Design Mode: off by default, loopback-only authenticated proxy
+        # refusing omher's bridge port, strict CSP frame-ancestors + external bridge script, strict postMessage origins).
+        self.assertTrue(6 <= len(rules) <= 83, len(rules))
         self.assertEqual([int(n) for n in rules], list(range(1, len(rules) + 1)))
 
     def test_hermes_progress_and_reasoning_projections_are_separate(self) -> None:
@@ -8840,3 +8843,51 @@ class OhMyHerCompanionChat(unittest.TestCase):
         self.assertIn("MAX_OWN_BYTES = 50 * 1024 * 1024", own)
         for banned in ("fetch(", "bridge.request", "invoke(", "WebSocket"):
             self.assertNotIn(banned, own, banned)
+
+
+class BuiltInPreviewDesignMode(unittest.TestCase):
+    """Rule 83: opt-in built-in localhost preview & Design Mode (off by default) runs a loopback-only authenticated
+    proxy in `preview.rs` with strict CSP, external bridge script, strict postMessage origins, tunnel shutdown on
+    stop/quit, and bridge-port refusal."""
+
+    def test_the_rule_documents_preview_proxy_and_design_mode_limits(self) -> None:
+        doc = DOC.read_text(encoding="utf-8")
+        rule = doc.split("83. Settings › Terminal › Built-in preview", 1)[1].split("\n\n", 1)[0]
+        for part in (
+            "off by default",
+            "`preview.rs`",
+            "`getrandom`",
+            "`ALLOWED_FRAME_ANCESTORS`",
+            "/__omher_design_bridge_<token>.js",
+            "`PreviewPane.tsx`",
+            "`Shutdown::Write`",
+            "`quit_cleanup`",
+        ):
+            self.assertIn(part, rule, part)
+
+    def test_preview_is_off_by_default_and_proxy_hardening_is_in_place(self) -> None:
+        settings_ts = (ROOT / "apps" / "omher" / "src" / "sessions" / "term" / "settings.ts").read_text(encoding="utf-8")
+        self.assertIn("preview: false,", settings_ts)
+
+        preview_rs = (SHELL / "preview.rs").read_text(encoding="utf-8").split("#[cfg(test)]\nmod tests", 1)[0]
+        self.assertIn("getrandom::fill", preview_rs)
+        self.assertIn('TcpListener::bind(("127.0.0.1", 0))', preview_rs)
+        self.assertIn("pub const ALLOWED_FRAME_ANCESTORS", preview_rs)
+        self.assertIn("validate_parent_origin", preview_rs)
+        self.assertIn("extract_script_nonce_csp", preview_rs)
+        self.assertIn("413 Payload Too Large", preview_rs)
+        self.assertIn("411 Length Required", preview_rs)
+        self.assertIn("Shutdown::Write", preview_rs)
+        self.assertIn("tunnels.shutdown_all()", preview_rs)
+        self.assertNotIn(',"*")', preview_rs)
+
+        lib_rs = (SHELL / "lib.rs").read_text(encoding="utf-8")
+        self.assertIn("PreviewProxies::with_forbidden_check", lib_rs)
+        self.assertIn("proxies.stop_all()", lib_rs)
+
+        pane_tsx = (ROOT / "apps" / "omher" / "src" / "preview" / "PreviewPane.tsx").read_text(encoding="utf-8")
+        self.assertIn("if (!proxyOrigin || e.origin !== proxyOrigin) return;", pane_tsx)
+        self.assertIn("stopPreviewProxy(target.port)", pane_tsx)
+        self.assertIn('"pointercancel"', pane_tsx)
+        self.assertNotIn(', "*")', pane_tsx)
+

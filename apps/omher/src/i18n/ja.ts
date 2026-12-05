@@ -847,7 +847,7 @@ export const ja: Record<Key, string> = {
   "term.ports": "待ち受けポート",
   "term.portsAlias": "listening ports port server localhost dev open stop 待ち受け ポート サーバー ローカルホスト 開く 停止",
   "term.portsHint": "ターミナルの行に、そのプログラムが待ち受ける TCP ポートを表示します。クリックでブラウザーで開きます。オフにすると omher は調べません。",
-  "term.portPreview": "内蔵プレビューと Design Mode",
+  "term.portPreview": "内蔵プレビュー",
   "term.portPreviewAlias": "preview browser design mode inspect element localhost split プレビュー ブラウザー デザイン モード 要素 選択 ローカルホスト 分割",
   "term.portPreviewHint": "既定はオフです。オンにすると、待ち受けポートのチップをクリックしたときに omher 内でライブ分割プレビューが開き、Design Mode で画面要素をクリックしてチャット入力欄へ送れます。オフにすると既定のブラウザーで開きます。",
   "preview.title": "プレビュー",
