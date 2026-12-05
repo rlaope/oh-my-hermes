@@ -112,6 +112,9 @@ sessions (`client.capabilities`, `session.create`, `session.resume`,
 `session.history` again when Hermes refuses a rewind; in the `/sessions`
 picker, only on the person's keys, `session.list` (Ctrl+G loads older authorized
 conversations through the shared-gateway child when a continuation is offered),
+`session.active_list` (a read-only snapshot on `/sessions` open, including up to
+16 other profiles with rows on shared gateways with a profile-scoped listing;
+only confirmed `waiting` rows get `needs you` and move first),
 `session.title` (the highlighted session's new title, after Ctrl+R and Enter),
 `session.delete` (after a second Ctrl+D; never the session it is in) and
 `session.transcript` (after Enter on a row Hermes lists as not resumable, a read

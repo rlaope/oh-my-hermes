@@ -49,7 +49,7 @@ DRIFT_ERROR_CODES = frozenset({PARAM_REJECTED, METHOD_NOT_FOUND})
 # notice, and no stock Hermes lists such a row. The two queue controls only act on a pending row Hermes showed.
 OPTIONAL_METHODS = frozenset({
     "commands.catalog", "config.get", "image.render", "model.options", "prompt.cancel", "prompt.resolve_unknown",
-    "session.delete", "session.list", "session.title", "session.transcript", "skills.reload",
+    "session.active_list", "session.delete", "session.list", "session.title", "session.transcript", "skills.reload",
 })
 
 # Methods the TUI calls, with the only keys it ever sends. Sending a key outside
@@ -85,6 +85,8 @@ CLIENT_METHODS: dict[str, frozenset[str]] = {
     # `incremental`: shared-gateway-only flag capping how many stored owner pages `gateway_attach._list` scans before
     # replying (older history stays reachable via `next_page`); never sent to Hermes' stdio entry (`extra="forbid"`).
     "session.list": frozenset({"limit", "title", "page", "incremental"}),
+    # Live-session status (`waiting`, `working`, `starting`, `idle`) for the open `/sessions` picker.
+    "session.active_list": frozenset({"profile", "current_session_id"}),
     # The session picker's Ctrl+R and second Ctrl+D, on the person's keys only (docs/OMH-TUI-BOUNDARY.md). The
     # stdio entry renames a session by its live id and deletes a stored one it does not hold open; attached to a
     # shared gateway the gateway child sends either as the owner's revision-fenced `session.mutate`.

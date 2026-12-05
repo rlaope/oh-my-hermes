@@ -122,7 +122,10 @@ class MenuTests(unittest.TestCase):
                 self.assertEqual(app.composer.text, completed)
                 self.assertEqual(client.calls, [])
                 app._on_input(Key(ENTER))
-                self.assertEqual(client.calls, [("session.list", {"limit": SESSION_LIST_LIMIT})])
+                self.assertEqual(client.calls, [
+                    ("session.list", {"limit": SESSION_LIST_LIMIT}),
+                    ("session.active_list", {}),
+                ])
 
 
 def looked_up(*rows: dict) -> dict:

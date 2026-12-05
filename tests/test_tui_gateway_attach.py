@@ -109,6 +109,20 @@ class AdapterCase(unittest.TestCase):
         return frame
 
 
+class ActiveListTests(AdapterCase):
+    def test_waiting_snapshot_uses_only_the_profile_scoped_owner(self) -> None:
+        adapter = self.adapter()
+        request = _call(2, "session.active_list", {"profile": "night"})
+        [(target, answer)] = adapter.from_client(request)
+        self.assertEqual((target, answer["id"], answer["result"]), (TO_CLIENT, 2, {"sessions": []}))
+
+        [(target, describe)] = adapter.describe()
+        self.assertEqual(target, TO_OWNER)
+        adapter.from_owner(_answer(describe["id"], {"session_create": CONTRACT,
+                                                    "capabilities": ["session-list-cursor-v1"]}))
+        self.assertEqual(adapter.from_client(request), [(TO_OWNER, request)])
+
+
 class LaunchPolicyTests(AdapterCase):
     """What the stdio entry read from its own environment rides session.create, as `canonicalGateway.ts` sends it."""
 

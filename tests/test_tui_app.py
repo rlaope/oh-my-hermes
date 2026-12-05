@@ -2719,6 +2719,7 @@ class SessionSwitchTests(AppTestCase):
         answers = (
             *startup_answers(),
             ("session.list", listed),
+            ("session.active_list", {"result": {"sessions": []}}),
             ("session.resume", resumed_other(history)),
             ("session.close", {"result": {"closed": True}}),
         )
