@@ -3175,7 +3175,7 @@ export const zh: Record<Key, string> = {
   "look.her": "侧边面板的角色标签页",
   "look.herAlias": "角色 头像 虚拟主播 侧边面板 吉祥物 动画 动态 character avatar 3d vtuber oh-my-her side panel mascot animation motion",
   "look.herHint": "右侧面板标签页中的 3D 角色（对机器人工作做出反应）和独立聊天。",
-  "layout.section": "工作区布局 (Shape by Asking)",
+  "layout.section": "工作区布局（按需定制）",
   "layout.sectionAlias": "layout shape asking workspace kanban topbar agents 布局 工作区 看板 顶栏 智能体",
   "layout.view": "工作区视图",
   "layout.viewAlias": "view preset default kanban focus terminals layout 视图 预设 默认 看板 专注 终端 布局",
@@ -3213,4 +3213,9 @@ export const zh: Record<Key, string> = {
   "layout.kanbanDefault": "切换默认视图",
   "layout.kanbanBack": "返回看板",
   "layout.kanbanMainChat": "主聊天",
+  "layout.focusExit": "退出专注",
+  "layout.showSidebar": "显示侧边栏",
+  "layout.saveError": "无法保存布局：{error}",
+  "layout.resetError": "无法重置布局：{error}",
+  "layout.guideError": "无法写入布局指南：{error}",
 };

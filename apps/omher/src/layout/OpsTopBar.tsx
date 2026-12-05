@@ -17,9 +17,10 @@ interface OpsTopBarProps {
   config: LayoutConfig;
   onReset: () => void;
   onJumpChat?: () => void;
+  onExitFocus?: () => void;
 }
 
-export function OpsTopBar({ config, onReset, onJumpChat }: OpsTopBarProps) {
+export function OpsTopBar({ config, onReset, onJumpChat, onExitFocus }: OpsTopBarProps) {
   const s = useStore();
   const ss = useSessions();
   const { topBar, sidebar } = config;
@@ -111,6 +112,20 @@ export function OpsTopBar({ config, onReset, onJumpChat }: OpsTopBarProps) {
       <span className="ops-bar-title" data-testid="ops-top-bar-title">
         {topBar.title || t("layout.opsTitle")}
       </span>
+
+      {config.view === "focus-terminals" && (
+        <button
+          type="button"
+          className="ops-bar-pill focus"
+          title={t("layout.focusExit")}
+          onClick={onExitFocus}
+          data-testid="ops-focus-pill"
+        >
+          <span className="ops-bar-dot" aria-hidden="true" />
+          <span>{t("layout.viewFocus")}</span>
+          <span className="ops-bar-pill-x" aria-hidden="true">×</span>
+        </button>
+      )}
 
       {topBar.showWorkingCount && (
         <>

@@ -3175,7 +3175,7 @@ export const ko: Record<Key, string> = {
   "look.her": "사이드 패널의 캐릭터 탭",
   "look.herAlias": "캐릭터 아바타 버튜버 사이드 패널 마스코트 애니메이션 움직임 character avatar 3d vtuber oh-my-her side panel mascot animation motion",
   "look.herHint": "오른쪽 패널의 탭에서 봇의 작업에 반응하는 3D 캐릭터와 전용 채팅",
-  "layout.section": "작업 공간 레이아웃 (Shape by Asking)",
+  "layout.section": "작업 공간 레이아웃 (대화형 맞춤 설정)",
   "layout.sectionAlias": "layout shape asking workspace kanban topbar agents 레이아웃 작업 공간 칸반 상단바 에이전트",
   "layout.view": "작업 공간 보기",
   "layout.viewAlias": "view preset default kanban focus terminals layout 보기 프리셋 기본 칸반 터미널 집중 레이아웃",
@@ -3213,4 +3213,9 @@ export const ko: Record<Key, string> = {
   "layout.kanbanDefault": "기본 보기로",
   "layout.kanbanBack": "칸반으로 돌아가기",
   "layout.kanbanMainChat": "메인 채팅",
+  "layout.focusExit": "집중 종료",
+  "layout.showSidebar": "사이드바 표시",
+  "layout.saveError": "레이아웃을 저장할 수 없어요: {error}",
+  "layout.resetError": "레이아웃을 초기화할 수 없어요: {error}",
+  "layout.guideError": "안내서를 저장할 수 없어요: {error}",
 };

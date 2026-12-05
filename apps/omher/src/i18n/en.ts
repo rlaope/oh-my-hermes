@@ -3217,4 +3217,9 @@ export const en = {
   "layout.kanbanDefault": "Default view",
   "layout.kanbanBack": "Back to Kanban",
   "layout.kanbanMainChat": "Main chat",
+  "layout.focusExit": "Exit focus",
+  "layout.showSidebar": "Show sidebar",
+  "layout.saveError": "Could not save layout: {error}",
+  "layout.resetError": "Could not reset layout: {error}",
+  "layout.guideError": "Could not write layout guide: {error}",
 };

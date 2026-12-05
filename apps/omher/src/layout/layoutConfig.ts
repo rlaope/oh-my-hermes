@@ -280,9 +280,11 @@ function inTauri(): boolean {
 
 let state: LayoutState = DEFAULT_LAYOUT_STATE;
 let started = false;
+let stateVersion = 0;
 const subs = new Set<() => void>();
 
 function emitState(next: LayoutState): void {
+  stateVersion += 1;
   state = next;
   for (const fn of subs) fn();
 }
@@ -292,23 +294,35 @@ function subscribe(fn: () => void): () => void {
   return () => subs.delete(fn);
 }
 
-function ensureStarted(): void {
+/** Start initial read + live event subscription. Optional loaders allow deterministic unit testing. */
+export function ensureLayoutStarted(loaders?: {
+  read?: () => Promise<LayoutState>;
+  listen?: (cb: (payload: LayoutState) => void) => Promise<unknown>;
+}): void {
   if (started) return;
   started = true;
-  if (!inTauri()) return;
-  void import("@tauri-apps/api/core")
-    .then(({ invoke }) => invoke<LayoutState>("layout_read"))
-    .then((res) => emitState(normalizeStatePayload(res)))
+  if (!loaders && !inTauri()) return;
+  const readStartVersion = stateVersion;
+  const startListen = loaders?.listen
+    ? loaders.listen((payload) => emitState(normalizeStatePayload(payload)))
+    : import("@tauri-apps/api/event").then(({ listen }) =>
+        listen<LayoutState>(LAYOUT_EVENT, (ev) => {
+          emitState(normalizeStatePayload(ev.payload));
+        }),
+      );
+  void startListen.catch(() => {});
+  const startRead = loaders?.read
+    ? loaders.read()
+    : import("@tauri-apps/api/core").then(({ invoke }) => invoke<LayoutState>("layout_read"));
+  void startRead
+    .then((res) => {
+      // Never let a slow initial read overwrite a newer omher-layout-changed event or user write/reset.
+      if (stateVersion !== readStartVersion) return;
+      emitState(normalizeStatePayload(res));
+    })
     .catch(() => {
       /* older shell without layout commands: keep default */
     });
-  void import("@tauri-apps/api/event")
-    .then(({ listen }) =>
-      listen<LayoutState>(LAYOUT_EVENT, (ev) => {
-        emitState(normalizeStatePayload(ev.payload));
-      }),
-    )
-    .catch(() => {});
 }
 
 /** Validate and save a new layout config (atomic write in Tauri; in-memory update in plain browser). */
@@ -362,11 +376,16 @@ export async function writeLayoutGuide(): Promise<string> {
   return "~/.omher/LAYOUT_AGENTS.md";
 }
 
+/** Read current layout snapshot synchronously (useful for tests). */
+export function getLayoutSnapshot(): LayoutState {
+  return state;
+}
+
 /** Shared hook subscribing to live layout config changes from `~/.omher/layout.json`. */
 export function useLayoutConfig() {
   const snap = useSyncExternalStore(subscribe, () => state, () => state);
   useEffect(() => {
-    ensureStarted();
+    ensureLayoutStarted();
   }, []);
   return {
     ...snap,
@@ -380,5 +399,6 @@ export function useLayoutConfig() {
 export function resetLayoutStoreForTest(): void {
   state = DEFAULT_LAYOUT_STATE;
   started = false;
+  stateVersion = 0;
   subs.clear();
 }

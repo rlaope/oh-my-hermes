@@ -3175,7 +3175,7 @@ export const ja: Record<Key, string> = {
   "look.her": "サイドパネルのキャラクタータブ",
   "look.herAlias": "キャラクター アバター サイドパネル マスコット アニメーション 動き character avatar 3d vtuber oh-my-her side panel mascot animation motion",
   "look.herHint": "右パネルのタブでボットの作業に反応する 3D キャラクターと専用チャット",
-  "layout.section": "ワークスペースレイアウト (Shape by Asking)",
+  "layout.section": "ワークスペースレイアウト（対話カスタマイズ）",
   "layout.sectionAlias": "layout shape asking workspace kanban topbar agents レイアウト ワークスペース カンバン トップバー エージェント",
   "layout.view": "ワークスペース表示",
   "layout.viewAlias": "view preset default kanban focus terminals layout 表示 プリセット デフォルト カンバン ターミナル 集中 レイアウト",
@@ -3213,4 +3213,9 @@ export const ja: Record<Key, string> = {
   "layout.kanbanDefault": "標準表示へ",
   "layout.kanbanBack": "カンバンへ戻る",
   "layout.kanbanMainChat": "メインチャット",
+  "layout.focusExit": "集中モード終了",
+  "layout.showSidebar": "サイドバーを表示",
+  "layout.saveError": "レイアウトを保存できませんでした: {error}",
+  "layout.resetError": "レイアウトをリセットできませんでした: {error}",
+  "layout.guideError": "ガイドを書き出せませんでした: {error}",
 };

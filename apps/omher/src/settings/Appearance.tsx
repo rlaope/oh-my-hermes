@@ -46,12 +46,18 @@ export function Appearance() {
   const her = useHerPrefs();
   const layout = useLayoutConfig();
   const [guideSavedPath, setGuideSavedPath] = useState<string | null>(null);
+  const [layoutActionError, setLayoutActionError] = useState<string | null>(null);
   const [layoutBusy, setLayoutBusy] = useState(false);
+
+  const errMsg = (err: unknown) => (err instanceof Error ? err.message : String(err));
 
   const saveLayout = async (next: typeof layout.config) => {
     setLayoutBusy(true);
+    setLayoutActionError(null);
     try {
       await layout.writeLayout(next);
+    } catch (err) {
+      setLayoutActionError(t("layout.saveError", { error: errMsg(err) }));
     } finally {
       setLayoutBusy(false);
     }
@@ -59,9 +65,12 @@ export function Appearance() {
 
   const onResetLayout = async () => {
     setLayoutBusy(true);
+    setLayoutActionError(null);
     try {
       await layout.resetLayout();
       setGuideSavedPath(null);
+    } catch (err) {
+      setLayoutActionError(t("layout.resetError", { error: errMsg(err) }));
     } finally {
       setLayoutBusy(false);
     }
@@ -69,9 +78,12 @@ export function Appearance() {
 
   const onWriteGuide = async () => {
     setLayoutBusy(true);
+    setLayoutActionError(null);
     try {
       const saved = await layout.writeGuide();
       setGuideSavedPath(saved);
+    } catch (err) {
+      setLayoutActionError(t("layout.guideError", { error: errMsg(err) }));
     } finally {
       setLayoutBusy(false);
     }
@@ -254,9 +266,9 @@ export function Appearance() {
                 {t("layout.guideSaved", { path: guideSavedPath })}
               </div>
             )}
-            {layout.error && (
-              <div className="ap-layout-err" data-testid="layout-settings-err">
-                {layout.error}
+            {(layoutActionError || layout.error) && (
+              <div className="ap-layout-err" role="alert" data-testid="layout-settings-err">
+                {layoutActionError || layout.error}
               </div>
             )}
           </div>

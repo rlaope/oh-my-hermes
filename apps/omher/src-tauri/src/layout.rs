@@ -2,8 +2,8 @@
 //!
 //! Users or their coding agents (Hermes, Claude Code, Codex) can reshape omher's layout,
 //! Kanban view, top Live Ops bar, sidebar density, quick links, and accent color by editing
-//! `~/.omher/layout.json`. omher validates the file (64 KiB max, owner-only, rejecting symlinks
-//! outside the user's home folder), falls back safely to defaults on any error, and hot-reloads
+//! `~/.omher/layout.json`. omher validates the file (64 KiB max, owner-only, refusing symlinks
+//! on `~/.omher` and its layout files), falls back safely to defaults on any error, and hot-reloads
 //! the UI via the `omher-layout-changed` event with zero restart.
 
 use std::collections::HashSet;
@@ -15,6 +15,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter, State};
 
 /// Event emitted to the frontend whenever `~/.omher/layout.json` changes.
@@ -366,31 +367,63 @@ pub fn guide_path(home: &Path) -> PathBuf {
     config_dir(home).join("LAYOUT_AGENTS.md")
 }
 
-/// Reject symlinks whose target resolves outside the owner's `home` folder (or broken symlinks).
-fn ensure_safe_path(home: &Path, path: &Path) -> Result<(), String> {
-    let canon_home = fs::canonicalize(home).map_err(|e| format!("cannot resolve home: {e}"))?;
+/// Refuse symlinks (and non-directories) on `~/.omher` outright.
+fn ensure_safe_dir(home: &Path) -> Result<PathBuf, String> {
     let dir = config_dir(home);
-    if let Ok(dir_meta) = fs::symlink_metadata(&dir) {
-        if dir_meta.file_type().is_symlink() {
-            let canon_dir = fs::canonicalize(&dir).map_err(|_| "config directory symlink is invalid".to_string())?;
-            if !canon_dir.starts_with(&canon_home) {
-                return Err("config directory symlink points outside home".into());
+    match fs::symlink_metadata(&dir) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("config directory ~/.omher must not be a symlink".into());
             }
-        }
-    }
-    if let Ok(meta) = fs::symlink_metadata(path) {
-        if meta.file_type().is_symlink() {
-            let canon_target = fs::canonicalize(path).map_err(|_| "layout symlink is broken".to_string())?;
-            if !canon_target.starts_with(&canon_home) {
-                return Err("layout symlink points outside home".into());
+            if !meta.is_dir() {
+                return Err("config directory ~/.omher is not a directory".into());
             }
+            Ok(dir)
         }
-        let target_meta = fs::metadata(path).map_err(|e| format!("cannot stat layout file: {e}"))?;
-        if !target_meta.is_file() {
-            return Err("layout path is not a regular file".into());
-        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(dir),
+        Err(e) => Err(format!("cannot inspect config directory: {e}")),
     }
-    Ok(())
+}
+
+/// Refuse symlinks on both `~/.omher` and `path` (e.g. `layout.json` or `LAYOUT_AGENTS.md`) outright.
+fn ensure_safe_target(home: &Path, path: &Path) -> Result<(), String> {
+    ensure_safe_dir(home)?;
+    match fs::symlink_metadata(path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err("layout file must not be a symlink".into());
+            }
+            if !meta.is_file() {
+                return Err("layout path is not a regular file".into());
+            }
+            Ok(())
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(format!("cannot inspect layout file: {e}")),
+    }
+}
+
+/// Open a regular file without following symlinks or blocking on FIFOs/special files.
+fn open_regular_no_follow(path: &Path) -> Result<fs::File, String> {
+    let mut opts = fs::OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK);
+    }
+    let file = opts.open(path).map_err(|e| {
+        #[cfg(unix)]
+        if e.raw_os_error() == Some(libc::ELOOP) {
+            return "layout file must not be a symlink".to_string();
+        }
+        format!("could not read layout file: {e}")
+    })?;
+    let meta = file.metadata().map_err(|e| format!("cannot stat layout file: {e}"))?;
+    if !meta.is_file() {
+        return Err("layout path is not a regular file".into());
+    }
+    Ok(file)
 }
 
 /// Parse and validate a JSON string into a normalized [`LayoutConfig`].
@@ -403,6 +436,15 @@ pub fn parse_config(text: &str) -> Result<LayoutConfig, String> {
 pub fn read_state(home: &Path) -> LayoutState {
     let path = layout_path(home);
     let path_str = path.to_string_lossy().into_owned();
+
+    if let Err(err) = ensure_safe_dir(home) {
+        return LayoutState {
+            config: LayoutConfig::default(),
+            custom: true,
+            path: path_str,
+            error: Some(err),
+        };
+    }
 
     // Missing file: clean default state.
     let meta = match fs::symlink_metadata(&path) {
@@ -425,17 +467,46 @@ pub fn read_state(home: &Path) -> LayoutState {
         }
     };
 
-    if let Err(err) = ensure_safe_path(home, &path) {
+    if meta.file_type().is_symlink() {
         return LayoutState {
             config: LayoutConfig::default(),
             custom: true,
             path: path_str,
-            error: Some(err),
+            error: Some("layout file must not be a symlink".into()),
+        };
+    }
+    if !meta.is_file() {
+        return LayoutState {
+            config: LayoutConfig::default(),
+            custom: true,
+            path: path_str,
+            error: Some("layout path is not a regular file".into()),
         };
     }
 
-    // Check size on resolved metadata (handles valid in-home symlinks and plain files).
-    let file_len = fs::metadata(&path).map(|m| m.len()).unwrap_or(meta.len());
+    let file = match open_regular_no_follow(&path) {
+        Ok(f) => f,
+        Err(err) => {
+            return LayoutState {
+                config: LayoutConfig::default(),
+                custom: true,
+                path: path_str,
+                error: Some(err),
+            };
+        }
+    };
+
+    let file_len = match file.metadata() {
+        Ok(m) => m.len(),
+        Err(e) => {
+            return LayoutState {
+                config: LayoutConfig::default(),
+                custom: true,
+                path: path_str,
+                error: Some(format!("cannot stat layout file: {e}")),
+            };
+        }
+    };
     if file_len > MAX_FILE {
         return LayoutState {
             config: LayoutConfig::default(),
@@ -446,8 +517,7 @@ pub fn read_state(home: &Path) -> LayoutState {
     }
 
     let mut buf = Vec::new();
-    let read_res = fs::File::open(&path).and_then(|f| f.take(MAX_FILE + 1).read_to_end(&mut buf));
-    if let Err(e) = read_res {
+    if let Err(e) = file.take(MAX_FILE + 1).read_to_end(&mut buf) {
         return LayoutState {
             config: LayoutConfig::default(),
             custom: true,
@@ -494,8 +564,8 @@ pub fn read_state(home: &Path) -> LayoutState {
 
 /// Write `body` atomically to `target` (temp file + rename, mode `0o600` on Unix).
 fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<(), String> {
+    ensure_safe_target(home, target)?;
     let dir = config_dir(home);
-    ensure_safe_path(home, target)?;
     if !dir.exists() {
         fs::create_dir_all(&dir).map_err(|e| format!("could not create {}: {e}", dir.display()))?;
         #[cfg(unix)]
@@ -503,18 +573,19 @@ fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<()
             use std::os::unix::fs::PermissionsExt;
             let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
         }
+        ensure_safe_dir(home)?;
     }
     let name = target.file_name().and_then(|n| n.to_str()).unwrap_or("layout.json");
     let seq = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
     let tmp = dir.join(format!(".{name}.tmp.{}.{seq}", std::process::id()));
     let _ = fs::remove_file(&tmp);
     let mut open = fs::OpenOptions::new();
-    // create_new prevents following a pre-existing symlink at the temp path.
+    // create_new + O_NOFOLLOW prevents following a pre-existing symlink at the temp path.
     open.write(true).create_new(true);
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        open.mode(0o600);
+        open.mode(0o600).custom_flags(libc::O_NOFOLLOW);
     }
     let written = open.open(&tmp).and_then(|mut f| f.write_all(body).and_then(|_| f.sync_all()));
     if let Err(e) = written {
@@ -526,6 +597,9 @@ fn atomic_write_owner_only(home: &Path, target: &Path, body: &[u8]) -> Result<()
         use std::os::unix::fs::PermissionsExt;
         let _ = fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600));
     }
+    ensure_safe_target(home, target).inspect_err(|_| {
+        let _ = fs::remove_file(&tmp);
+    })?;
     fs::rename(&tmp, target).map_err(|e| {
         let _ = fs::remove_file(&tmp);
         format!("could not save {}: {e}", target.display())
@@ -552,16 +626,7 @@ pub fn write_config(home: &Path, config: LayoutConfig) -> Result<LayoutState, St
 /// Remove `~/.omher/layout.json` and return the clean default [`LayoutState`].
 pub fn reset_config(home: &Path) -> Result<LayoutState, String> {
     let path = layout_path(home);
-    let canon_home = fs::canonicalize(home).map_err(|e| format!("cannot resolve home: {e}"))?;
-    let dir = config_dir(home);
-    if let Ok(dir_meta) = fs::symlink_metadata(&dir) {
-        if dir_meta.file_type().is_symlink() {
-            let canon_dir = fs::canonicalize(&dir).map_err(|_| "config directory symlink is invalid".to_string())?;
-            if !canon_dir.starts_with(&canon_home) {
-                return Err("config directory symlink points outside home".into());
-            }
-        }
-    }
+    ensure_safe_target(home, &path)?;
     match fs::remove_file(&path) {
         Ok(()) => {}
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
@@ -583,15 +648,71 @@ pub fn write_guide(home: &Path) -> Result<String, String> {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Lightweight file mtime + len poller (zero external crates)
+// Lightweight file stamp (mtime + len + Unix ino/ctime + SHA-256 content hash) poller
 // ---------------------------------------------------------------------------------------------
 
-type FileStamp = Option<(Option<SystemTime>, u64)>;
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum FileStamp {
+    Missing,
+    Rejected(String),
+    File {
+        modified: Option<SystemTime>,
+        len: u64,
+        unix_meta: Option<(u64, i64, i64)>,
+        digest: Option<[u8; 32]>,
+    },
+}
 
-fn file_stamp(path: &Path) -> FileStamp {
-    // Check symlink_metadata first, then resolved metadata so symlink target changes are noticed too.
-    let meta = fs::metadata(path).or_else(|_| fs::symlink_metadata(path)).ok()?;
-    Some((meta.modified().ok(), meta.len()))
+fn file_stamp(home: &Path) -> FileStamp {
+    if let Err(err) = ensure_safe_dir(home) {
+        return FileStamp::Rejected(err);
+    }
+    let path = layout_path(home);
+    let meta = match fs::symlink_metadata(&path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return FileStamp::Missing,
+        Err(e) => return FileStamp::Rejected(e.to_string()),
+    };
+    if meta.file_type().is_symlink() {
+        return FileStamp::Rejected("layout file must not be a symlink".into());
+    }
+    if !meta.is_file() {
+        return FileStamp::Rejected("layout path is not a regular file".into());
+    }
+    let file = match open_regular_no_follow(&path) {
+        Ok(f) => f,
+        Err(err) => return FileStamp::Rejected(err),
+    };
+    let fmeta = match file.metadata() {
+        Ok(m) => m,
+        Err(e) => return FileStamp::Rejected(e.to_string()),
+    };
+    let len = fmeta.len();
+    #[cfg(unix)]
+    let unix_meta = {
+        use std::os::unix::fs::MetadataExt;
+        Some((fmeta.ino(), fmeta.ctime(), fmeta.ctime_nsec()))
+    };
+    #[cfg(not(unix))]
+    let unix_meta = None;
+    let digest = if len <= MAX_FILE {
+        let mut buf = Vec::with_capacity(len as usize);
+        match file.take(MAX_FILE + 1).read_to_end(&mut buf) {
+            Ok(_) if buf.len() as u64 <= MAX_FILE => {
+                let hash: [u8; 32] = Sha256::digest(&buf).into();
+                Some(hash)
+            }
+            _ => None,
+        }
+    } else {
+        None
+    };
+    FileStamp::File {
+        modified: fmeta.modified().ok(),
+        len,
+        unix_meta,
+        digest,
+    }
 }
 
 struct WatchState {
@@ -611,11 +732,11 @@ impl LayoutWatcher {
         let stop = Arc::new(AtomicBool::new(false));
         let initial = match &home {
             Some(h) => WatchState {
-                stamp: file_stamp(&layout_path(h)),
+                stamp: file_stamp(h),
                 last: read_state(h),
             },
             None => WatchState {
-                stamp: None,
+                stamp: FileStamp::Missing,
                 last: LayoutState {
                     config: LayoutConfig::default(),
                     custom: false,
@@ -629,13 +750,12 @@ impl LayoutWatcher {
             let stop_flag = Arc::clone(&stop);
             let shared = Arc::clone(&state);
             let _ = std::thread::Builder::new().name("omher-layout".into()).spawn(move || {
-                let path = layout_path(&home);
                 while !stop_flag.load(Ordering::Relaxed) {
                     std::thread::sleep(POLL_EVERY);
                     if stop_flag.load(Ordering::Relaxed) {
                         break;
                     }
-                    let next_stamp = file_stamp(&path);
+                    let next_stamp = file_stamp(&home);
                     let changed = {
                         let guard = shared.lock().unwrap();
                         guard.stamp != next_stamp
@@ -662,7 +782,7 @@ impl LayoutWatcher {
 
     /// Record a write/reset initiated by the app so the poller does not re-emit the same snapshot.
     pub fn sync_written(&self, home: &Path, next: &LayoutState) {
-        let stamp = file_stamp(&layout_path(home));
+        let stamp = file_stamp(home);
         let mut guard = self.state.lock().unwrap();
         guard.stamp = stamp;
         guard.last = next.clone();
@@ -888,7 +1008,7 @@ mod tests {
     }
 
     #[test]
-    fn oversize_file_and_outside_symlink_are_rejected() {
+    fn oversize_file_and_symlinks_are_rejected() {
         let home = temp_home("guards");
         fs::create_dir_all(config_dir(&home)).unwrap();
         fs::write(layout_path(&home), vec![b' '; (MAX_FILE as usize) + 16]).unwrap();
@@ -899,16 +1019,83 @@ mod tests {
 
         #[cfg(unix)]
         {
+            // Outside-home symlink at layout.json is rejected on read, write, and reset.
             let outside = temp_home("outside");
             let secret = outside.join("secret.json");
             fs::write(&secret, r#"{"version":1,"view":"kanban"}"#).unwrap();
             std::os::unix::fs::symlink(&secret, layout_path(&home)).unwrap();
             let linked = read_state(&home);
             assert_eq!(linked.config, LayoutConfig::default());
-            assert!(linked.error.as_deref().unwrap_or("").contains("outside home"));
+            assert!(linked.error.as_deref().unwrap_or("").contains("symlink"));
+            assert!(write_config(&home, LayoutConfig::default()).is_err());
+            assert!(reset_config(&home).is_err());
+            let _ = fs::remove_file(layout_path(&home));
             let _ = fs::remove_dir_all(&outside);
+
+            // Even an in-home symlink at layout.json or LAYOUT_AGENTS.md is refused outright.
+            let in_home_target = home.join("other.json");
+            fs::write(&in_home_target, r#"{"version":1,"view":"kanban"}"#).unwrap();
+            std::os::unix::fs::symlink(&in_home_target, layout_path(&home)).unwrap();
+            let in_home_read = read_state(&home);
+            assert_eq!(in_home_read.config, LayoutConfig::default());
+            assert!(in_home_read.error.as_deref().unwrap_or("").contains("symlink"));
+            assert!(write_config(&home, LayoutConfig::default()).is_err());
+            assert!(reset_config(&home).is_err());
+            let _ = fs::remove_file(layout_path(&home));
+
+            let guide_target = home.join("guide.md");
+            fs::write(&guide_target, "old").unwrap();
+            std::os::unix::fs::symlink(&guide_target, guide_path(&home)).unwrap();
+            assert!(write_guide(&home).is_err());
+            assert_eq!(fs::read_to_string(&guide_target).unwrap(), "old");
         }
 
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_config_dir_is_rejected_on_read_write_guide_and_reset() {
+        let home = temp_home("symlink-dir");
+        let real_target = home.join("real-omher");
+        fs::create_dir_all(&real_target).unwrap();
+        let target_layout = real_target.join("layout.json");
+        fs::write(&target_layout, r#"{"version":1,"view":"kanban"}"#).unwrap();
+        std::os::unix::fs::symlink(&real_target, config_dir(&home)).unwrap();
+
+        let read = read_state(&home);
+        assert_eq!(read.config, LayoutConfig::default());
+        assert!(read.custom);
+        assert!(read.error.as_deref().unwrap_or("").contains("symlink"));
+
+        let write_err = write_config(&home, LayoutConfig::default()).unwrap_err();
+        assert!(write_err.contains("symlink"), "unexpected write err: {write_err}");
+
+        let guide_err = write_guide(&home).unwrap_err();
+        assert!(guide_err.contains("symlink"), "unexpected guide err: {guide_err}");
+
+        let reset_err = reset_config(&home).unwrap_err();
+        assert!(reset_err.contains("symlink"), "unexpected reset err: {reset_err}");
+        // Target file inside symlinked directory was never touched or deleted.
+        assert!(target_layout.is_file());
+
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn file_stamp_detects_same_length_same_second_edits() {
+        let home = temp_home("stamp");
+        fs::create_dir_all(config_dir(&home)).unwrap();
+        let path = layout_path(&home);
+
+        fs::write(&path, r##"{"version":1,"accent":"#111111"}"##).unwrap();
+        let stamp_a = file_stamp(&home);
+
+        // Overwrite in place with exact same byte length inside the same second.
+        fs::write(&path, r##"{"version":1,"accent":"#222222"}"##).unwrap();
+        let stamp_b = file_stamp(&home);
+
+        assert_ne!(stamp_a, stamp_b);
         let _ = fs::remove_dir_all(&home);
     }
 }

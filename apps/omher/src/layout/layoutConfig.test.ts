@@ -5,6 +5,8 @@ import {
   SIDEBAR_MAX,
   SIDEBAR_MIN,
   defaultLayoutConfig,
+  ensureLayoutStarted,
+  getLayoutSnapshot,
   isValidAccent,
   isValidQuickLinkUrl,
   normalizeLayoutConfig,
@@ -12,6 +14,7 @@ import {
   resetLayoutStoreForTest,
   writeLayout,
   writeLayoutGuide,
+  type LayoutState,
 } from "./layoutConfig";
 
 describe("layoutConfig validator & normalizer", () => {
@@ -135,5 +138,39 @@ describe("layoutConfig validator & normalizer", () => {
     const reset = await resetLayout();
     expect(reset.custom).toBe(false);
     expect(reset.config).toEqual(DEFAULT_LAYOUT);
+  });
+
+  it("ignores a stale initial layout_read that resolves after a newer omher-layout-changed event", async () => {
+    let resolveRead!: (v: LayoutState) => void;
+    let onEvent: ((payload: LayoutState) => void) | null = null;
+
+    ensureLayoutStarted({
+      read: () =>
+        new Promise<LayoutState>((res) => {
+          resolveRead = res;
+        }),
+      listen: async (cb) => {
+        onEvent = cb;
+      },
+    });
+    expect(onEvent).not.toBeNull();
+
+    const newer = defaultLayoutConfig();
+    newer.view = "focus-terminals";
+    newer.accent = "#222222";
+    onEvent!({ config: newer, custom: true, path: "~/.omher/layout.json", error: null });
+    expect(getLayoutSnapshot().config.view).toBe("focus-terminals");
+    expect(getLayoutSnapshot().config.accent).toBe("#222222");
+
+    // Now the slower initial layout_read resolves with stale data — must be ignored!
+    const stale = defaultLayoutConfig();
+    stale.view = "kanban";
+    stale.accent = "#111111";
+    resolveRead({ config: stale, custom: true, path: "~/.omher/layout.json", error: null });
+    await Promise.resolve();
+    await Promise.resolve();
+
+    expect(getLayoutSnapshot().config.view).toBe("focus-terminals");
+    expect(getLayoutSnapshot().config.accent).toBe("#222222");
   });
 });
