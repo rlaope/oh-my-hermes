@@ -675,6 +675,9 @@ pub struct Facts {
     /// The latest hook event of the row's conversation (claude_hooks.rs, rule 66), only when asked (`Ask::hooks`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hook: Option<crate::claude_hooks::Hook>,
+    /// Latest OSC 7501 open status event observed in this PTY's output stream (`osc7501.rs`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub osc_state: Option<crate::osc7501::Osc7501Event>,
 }
 
 /// A row's live terminal as sessions.rs knows it: the CLI home its account uses, its foreground process tree.
@@ -796,6 +799,29 @@ fn tail_for(home: &Path, agent: &str, id: &str, edits: bool) -> Option<Tail> {
     }
     m.files.insert(key, FileMemo::Found { path, size: meta.len(), mtime: meta.modified().unwrap_or(UNIX_EPOCH), tail: tail.clone() });
     tail
+}
+
+/// Attach a live OSC 7501 status event to a row's [`Facts`]. When the CLI's own sources gave no
+/// status yet, fill `status` from the OSC 7501 mapping (`working` -> `busy`, `blocked` -> `waiting`,
+/// `done`/`idle` -> `idle`) so any agent or script lights up terminal badges natively.
+pub fn apply_osc7501(facts: &mut Facts, ev: Option<crate::osc7501::Osc7501Event>) {
+    let Some(ev) = ev else { return };
+    if ev.clear {
+        facts.osc_state = None;
+        return;
+    }
+    if facts.status.is_none() {
+        facts.status = match ev.state {
+            crate::osc7501::Status::Working => Some("busy"),
+            crate::osc7501::Status::Waiting => Some("waiting"),
+            crate::osc7501::Status::Done | crate::osc7501::Status::Idle => Some("idle"),
+            crate::osc7501::Status::Error => None,
+        };
+        if facts.waiting_for.is_none() && ev.state == crate::osc7501::Status::Waiting {
+            facts.waiting_for = ev.kind.clone();
+        }
+    }
+    facts.osc_state = Some(ev);
 }
 
 /// What the shell knows for each asked row; `seen` gives a row's live terminal (none: ended or unknown, so nothing is
@@ -1350,5 +1376,27 @@ mod tests {
         let sent = serde_json::to_value(read_tail(&f, "claude", false).unwrap()).unwrap();
         assert!(sent.get("edits").is_none(), "{sent}");
         let _ = std::fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn osc7501_event_fills_fallback_status_and_preserves_cli_priority() {
+        let mut f = Facts { pty: 7, ..Facts::default() };
+        let blocked = crate::osc7501::parse_sequence(b"\x1b]7501;state=blocked:kind=permission:app=myagent:label=Approve deploy\x1b\\").unwrap();
+        apply_osc7501(&mut f, Some(blocked.clone()));
+        assert_eq!(f.status, Some("waiting"));
+        assert_eq!(f.waiting_for.as_deref(), Some("permission"));
+        assert_eq!(f.osc_state, Some(blocked));
+
+        // Higher-priority CLI status is preserved when already present.
+        let mut f2 = Facts { pty: 8, status: Some("busy"), ..Facts::default() };
+        let done = crate::osc7501::parse_sequence(b"\x1b]7501;state=done:app=myagent\x07").unwrap();
+        apply_osc7501(&mut f2, Some(done.clone()));
+        assert_eq!(f2.status, Some("busy"));
+        assert_eq!(f2.osc_state, Some(done));
+
+        // Clear removes osc_state.
+        let clear = crate::osc7501::parse_sequence(b"\x1b]7501;state=clear\x1b\\").unwrap();
+        apply_osc7501(&mut f2, Some(clear));
+        assert_eq!(f2.osc_state, None);
     }
 }

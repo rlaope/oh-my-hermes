@@ -147,6 +147,37 @@ export function TerminalPage() {
   const kinds: Mode[] = slot === "light" ? ["light", "dark"] : ["dark", "light"];
   const pick = (id: string) => writeTermSettings(slot === "light" ? { themeLight: id } : { themeDark: id });
   const set = (patch: Partial<TermSettings>) => void writeTermSettings(patch);
+  const setAgentCli = (enabled: boolean) => {
+    const prev = readTermSettings().agentCli;
+    set({ agentCli: enabled });
+    if (typeof window !== "undefined" && "__TAURI_INTERNALS__" in window) {
+      void import("@tauri-apps/api/core")
+        .then(({ invoke }) => invoke<boolean>("set_agent_cli_enabled", { enabled }))
+        .then((saved) => {
+          if (typeof saved === "boolean" && saved !== readTermSettings().agentCli) {
+            writeTermSettings({ agentCli: saved });
+          }
+        })
+        .catch(() => {
+          writeTermSettings({ agentCli: prev });
+        });
+    }
+  };
+  useEffect(() => {
+    if (typeof window === "undefined" || !("__TAURI_INTERNALS__" in window)) return;
+    let live = true;
+    void import("@tauri-apps/api/core")
+      .then(({ invoke }) => invoke<boolean>("get_agent_cli_enabled"))
+      .then((enabled) => {
+        if (live && typeof enabled === "boolean" && enabled !== readTermSettings().agentCli) {
+          writeTermSettings({ agentCli: enabled });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      live = false;
+    };
+  }, []);
   // Default shell: this computer's shells; the default one is stored as "" (the login shell, as before)
   const shells = useShells();
   const shellDefault = shells?.find((s) => s.default) ?? shells?.[0];
@@ -344,6 +375,9 @@ export function TerminalPage() {
         </Row>
         <Row title={t("term.moveConv")} hints={[t("term.moveConvHint")]} testId="term-move-conv-row">
           <Seg small label={t("term.moveConv")} value={term.moveConv ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ moveConv: v === "on" })} testId="term-move-conv" />
+        </Row>
+        <Row title={t("term.agentCli")} hints={[t("term.agentCliHint")]} testId="term-agent-cli-row">
+          <Seg small label={t("term.agentCli")} value={term.agentCli ? "on" : "off"} options={ON_OFF()} onChange={(v) => setAgentCli(v === "on")} testId="term-agent-cli" />
         </Row>
       </div>
 
