@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo } from "react";
+import { lazy, Suspense, useEffect, useMemo, useSyncExternalStore } from "react";
 import "../theme/tokens.css";
 import "../theme/base.css";
 import "../theme/hermes.css";
@@ -29,12 +29,16 @@ import { startPower } from "../lib/power";
 import { setTerminalCwd, useTermPanel } from "../terminal/state";
 import { RestorePicker } from "./RestorePicker";
 import { useNeedsAutoOpen } from "../needs/NeedsTab";
+import { usePreview } from "../preview/state";
+import { onTermSettings, readTermSettings } from "../sessions/term/settings";
 
 // The terminal view (and xterm with it) loads when a session is first opened.
 const SessionView = lazy(() => import("../sessions/SessionView").then((m) => ({ default: m.SessionView })));
 const SessionPanel = lazy(() => import("../sessions/SessionPlans").then((m) => ({ default: m.SessionPanel })));
 // The bottom terminal panel (Ctrl+`) loads the first time it opens, then stays mounted so hidden shells keep running.
 const TerminalPanel = lazy(() => import("../terminal/Panel").then((m) => ({ default: m.TerminalPanel })));
+// Opt-in Built-in Preview & Design Mode pane (default OFF): loads only when enabled and a local port chip is opened.
+const PreviewPane = lazy(() => import("../preview/PreviewPane").then((m) => ({ default: m.PreviewPane })));
 
 export function App() {
   const s = useStore();
@@ -44,6 +48,9 @@ export function App() {
   useShortcuts();
   useAsksBadge();
   const term = useTermPanel();
+  const preview = usePreview();
+  const termSettings = useSyncExternalStore(onTermSettings, readTermSettings, readTermSettings);
+  const previewOpen = !!preview && termSettings.preview;
   useEffect(() => {
     void s.init();
     void startPeers();
@@ -88,21 +95,30 @@ export function App() {
     <div className={`window${panelOpen ? " panel-open" : ""}${panelMax ? " panel-max" : ""}`} data-testid="window" lang={s.ui.lang}>
       <Sidebar />
       <main className="main" inert={panelMax} aria-hidden={panelMax || undefined}>
-        {s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
-          <AutomationsPage />
-        ) : s.ui.view === "plugins" ? (
-          <PluginsPage />
-        ) : s.ui.view === "apps" ? (
-          <AppsPage />
-        ) : s.ui.view === "tasks" ? (
-          <TasksPage />
-        ) : s.ui.view === "threads" ? (
-          <ThreadsOverview />
-        ) : s.ui.view === "session" ? (
-          <Suspense fallback={null}>
-            <SessionView />
-          </Suspense>
-        ) : <Chat />}
+        <div className="main-split">
+          <div className="main-primary">
+            {s.ui.view === "settings" ? <SettingsView /> : s.ui.view === "automations" ? (
+              <AutomationsPage />
+            ) : s.ui.view === "plugins" ? (
+              <PluginsPage />
+            ) : s.ui.view === "apps" ? (
+              <AppsPage />
+            ) : s.ui.view === "tasks" ? (
+              <TasksPage />
+            ) : s.ui.view === "threads" ? (
+              <ThreadsOverview />
+            ) : s.ui.view === "session" ? (
+              <Suspense fallback={null}>
+                <SessionView />
+              </Suspense>
+            ) : <Chat />}
+          </div>
+          {previewOpen && (
+            <Suspense fallback={null}>
+              <PreviewPane target={preview} />
+            </Suspense>
+          )}
+        </div>
         {term.mounted && (
           <Suspense fallback={null}>
             <TerminalPanel />

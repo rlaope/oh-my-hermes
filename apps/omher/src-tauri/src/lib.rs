@@ -27,6 +27,7 @@ mod past_chats;
 mod peers;
 mod ports;
 mod power;
+mod preview;
 mod program_resume;
 #[cfg(all(test, unix))]
 mod pty_bench;
@@ -1669,6 +1670,8 @@ pub fn run() {
             agent_state,
             term_ports,
             term_port_stop,
+            preview::preview_proxy_start,
+            preview::preview_proxy_stop,
             codex_conversation,
             claude_conversation,
             agy_conversation,
@@ -1766,6 +1769,7 @@ pub fn run() {
                 }
             }
             app.manage(Arc::new(tasks::Tasks::default()));
+            app.manage(Arc::new(preview::PreviewProxies::default()));
             app.manage(Arc::new(gh_me::Me::default()));
             // free space on the home folder's volume, read once a minute (disk.rs)
             app.manage(disk::Disk::start(app.handle().clone(), user_home().ok()));
@@ -1857,6 +1861,9 @@ pub(crate) fn quit_cleanup<R: tauri::Runtime>(handle: &AppHandle<R>) {
     session_end::exiting();
     if let Some(power) = handle.try_state::<power::Power>() {
         power.quit();
+    }
+    if let Some(proxies) = handle.try_state::<Arc<preview::PreviewProxies>>() {
+        proxies.stop_all();
     }
     if let Some(shell) = handle.try_state::<Shell>() {
         // Restart to update with terminals kept (rule 69): the rows the keeper takes are not stopped; everything else

@@ -324,6 +324,9 @@ export function TerminalPage() {
         <Row title={t("term.ports")} hints={[t("term.portsHint")]} testId="term-ports-row">
           <Seg small label={t("term.ports")} value={term.ports ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ ports: v === "on" })} testId="term-ports" />
         </Row>
+        <Row title={t("term.portPreview")} hints={[t("term.portPreviewHint")]} testId="term-port-preview-row">
+          <Seg small label={t("term.portPreview")} value={term.preview ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ preview: v === "on" })} testId="term-port-preview" />
+        </Row>
         <Row title={t("term.folderGit")} hints={[t("term.folderGitHint")]} testId="term-folder-git-row">
           <Seg small label={t("term.folderGit")} value={term.folderGit ? "on" : "off"} options={ON_OFF()} onChange={(v) => set({ folderGit: v === "on" })} testId="term-folder-git" />
         </Row>

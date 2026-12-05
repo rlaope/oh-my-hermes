@@ -116,6 +116,7 @@ export const SETTING_ROWS: Record<"accounts" | "bot" | "general" | "terminal" | 
     { title: "term.images", alias: "term.imagesAlias" },
     { title: "term.agentAsks", alias: "term.agentAsksAlias" },
     { title: "term.ports", alias: "term.portsAlias" },
+    { title: "term.portPreview", alias: "term.portPreviewAlias" },
     { title: "term.folderGit", alias: "term.folderGitAlias" },
     { title: "term.overlapWarn", alias: "term.overlapWarnAlias" },
     { title: "term.claudeHooks", alias: "term.claudeHooksAlias" },
