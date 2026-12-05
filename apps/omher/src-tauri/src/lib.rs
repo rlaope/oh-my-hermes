@@ -11,6 +11,7 @@ mod claude_usage;
 mod cli;
 mod cpu;
 mod custom_agents;
+mod daemon;
 mod disk;
 mod dsh_chat;
 mod fg;
@@ -23,6 +24,7 @@ mod gh_me;
 mod git_branch;
 mod hermes_auth;
 mod keep;
+mod osc7501;
 mod past_chats;
 mod peers;
 mod ports;
@@ -1257,10 +1259,62 @@ async fn agent_state(shell: State<'_, Shell>, asks: Vec<agent_state::Ask>) -> Re
     let sessions = shell.sessions.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let home = user_home()?;
-        Ok(agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home)))
+        let mut out = agent_state::facts(&asks, &|a| sessions.agent_seen(a.pty, &a.agent, &home));
+        for f in &mut out {
+            agent_state::apply_osc7501(f, sessions.osc7501_state(f.pty));
+        }
+        Ok(out)
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Local persistent PTY daemon status (`~/.omher/daemon.sock`, opt-in state, session count).
+#[tauri::command]
+async fn daemon_status() -> Result<daemon::DaemonStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(daemon::status(&user_home()?, None)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// List surviving sessions held by the local persistent PTY daemon (empty if the daemon is not running).
+#[tauri::command]
+async fn daemon_list() -> Result<Vec<daemon::DaemonSessionInfo>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let sock = daemon::default_socket_path(&user_home()?);
+        Ok(daemon::list(&sock).unwrap_or_default())
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Ensure the local persistent PTY daemon is running (detached) and return its status.
+#[tauri::command]
+async fn daemon_ensure() -> Result<daemon::DaemonStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let home = user_home()?;
+        let sock = daemon::default_socket_path(&home);
+        daemon::ensure_running(&sock)?;
+        Ok(daemon::status(&home, Some(&sock)))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Read the opt-in state of bidirectional agent CLI control (`~/.omher/agent-cli.json`, default OFF).
+#[tauri::command]
+async fn get_agent_cli_enabled() -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || Ok(daemon::is_agent_cli_enabled_in_file(&user_home()?)))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+/// Write the opt-in toggle (`~/.omher/agent-cli.json`, mode 0600) from Settings › Terminal.
+#[tauri::command]
+async fn set_agent_cli_enabled(enabled: bool) -> Result<bool, String> {
+    tauri::async_runtime::spawn_blocking(move || daemon::set_agent_cli_enabled(&user_home()?, enabled))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// The TCP ports the processes of each asked TERMINALS row's terminal listen on (rule 61): the page sends only the pty
@@ -1667,6 +1721,11 @@ pub fn run() {
             session_open_terminal,
             conversation_state,
             agent_state,
+            daemon_status,
+            daemon_list,
+            daemon_ensure,
+            get_agent_cli_enabled,
+            set_agent_cli_enabled,
             term_ports,
             term_port_stop,
             codex_conversation,

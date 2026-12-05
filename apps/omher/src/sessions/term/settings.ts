@@ -117,6 +117,9 @@ export interface TermSettings {
    *  hooks key and no hook record is read. Off by default: that Claude Code adds these hooks beside the person's own is
    *  from its documentation, not observed in a session (review S4). */
   claudeHooks: boolean;
+  /** Opt-in bidirectional agent CLI control and local persistent PTY daemon (`~/.omher/agent-cli.json`, mode 0600;
+   *  `omher run/wait/read/send/attach` over `~/.omher/daemon.sock`). Off by default. */
+  agentCli: boolean;
 }
 
 /** Colour slots a custom theme keeps: the sixteen ANSI ones and the four of the screen. */
@@ -221,6 +224,7 @@ export const TERM_DEFAULTS: TermSettings = {
   folderGit: true,
   overlapWarn: true,
   claudeHooks: false,
+  agentCli: false,
 };
 
 /** A shell id as `shells_available` makes them: a Windows name or `unix:<absolute path>`; anything else is "". */
@@ -300,6 +304,7 @@ export function parseTermSettings(raw: unknown): TermSettings {
     folderGit: bool(o.folderGit, d.folderGit),
     overlapWarn: bool(o.overlapWarn, d.overlapWarn),
     claudeHooks: bool(o.claudeHooks, d.claudeHooks),
+    agentCli: bool(o.agentCli, d.agentCli),
   };
 }
 

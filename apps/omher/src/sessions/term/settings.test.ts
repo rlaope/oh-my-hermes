@@ -147,4 +147,12 @@ describe("terminal settings", () => {
     expect(JSON.parse(localStorage.getItem(TERM_KEY) ?? "{}")).toMatchObject({ fontSize: 15, gpu: "off" });
     expect(readTermSettings()).toMatchObject({ fontSize: 15, gpu: "off" });
   });
+
+  it("agent CLI control & local PTY daemon defaults to off and parses booleans only", () => {
+    expect(TERM_DEFAULTS.agentCli).toBe(false);
+    expect(parseTermSettings({}).agentCli).toBe(false);
+    expect(parseTermSettings({ agentCli: true }).agentCli).toBe(true);
+    expect(parseTermSettings({ agentCli: false }).agentCli).toBe(false);
+    for (const bad of ["yes", 1, null, {}]) expect(parseTermSettings({ agentCli: bad }).agentCli).toBe(false);
+  });
 });
