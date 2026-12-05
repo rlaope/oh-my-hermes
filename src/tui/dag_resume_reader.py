@@ -5,11 +5,11 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import threading
 import time
 from typing import Any, Final
 
-from ..plugin_bundle.omh.delegation_graph import _valid_dag_id
 from .dag_history import (
     DagHistoryContext,
     DagRunPin,
@@ -24,6 +24,12 @@ from .dag_history import (
 DAG_RESUME_TOOL_NAME: Final = "omh_dag"
 DAG_RUN_CHANGING_ACTIONS: Final = frozenset({"define", "repair", "extend", "settle", "cancel"})
 DAG_RESUME_MAX_CANDIDATES: Final = 16
+# Matches `omh.plugin_bundle.omh.dag_run._ID` without eagerly importing `plugin_bundle` on TUI import.
+_DAG_ID_RE: Final = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+
+
+def _valid_dag_id(value: object) -> bool:
+    return isinstance(value, str) and bool(_DAG_ID_RE.fullmatch(value))
 
 
 @dataclass(frozen=True)
@@ -439,14 +445,17 @@ class DagResumeReader:
             self.on_snapshot = wake
         bounded, _ = _dedupe_and_bound_anchors(anchors, max_candidates=self._max_candidates)
         with self._lock:
+            if self._closing.is_set():
+                return 0
             self._context = context
             self._anchors = bounded
             self._generation += 1
             self._pending = None
-            self._active = bool(bounded) and context_valid(context)
-            self._dirty_request = self._active
+            active = bool(bounded) and context_valid(context)
+            self._active = active
+            self._dirty_request = active
             gen = self._generation
-        if self._active:
+        if active:
             if self._thread is None:
                 self._thread = threading.Thread(target=self._run, name="omh-dag-resume", daemon=True)
                 self._thread.start()

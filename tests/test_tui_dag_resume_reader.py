@@ -393,6 +393,17 @@ class AsyncReaderTests(unittest.TestCase):
         self.assertEqual(snap.error, "invalid_context")
         self.assertEqual(snap.items, ())
 
+    def test_run_id_regex_matches_dag_run_and_request_after_close_is_noop(self) -> None:
+        from omh.plugin_bundle.omh import dag_run
+        from omh.tui import dag_resume_reader
+
+        self.assertEqual(dag_resume_reader._DAG_ID_RE.pattern, dag_run._ID.pattern)
+        reader = DagResumeReader()
+        reader.close()
+        ctx = DagHistoryContext("/tmp/omh", "/tmp/hermes", "sess-1")
+        self.assertEqual(reader.request(ctx, (DagResumeAnchor("a1", "a1", "define", "r1"),)), 0)
+        self.assertIsNone(reader._thread)
+
 
 if __name__ == "__main__":
     unittest.main()

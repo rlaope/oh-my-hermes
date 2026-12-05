@@ -338,6 +338,14 @@ a run pins its owner segment and run ID. If the record is missing or unreadable,
 the pager does not substitute another run. Saved graphs remain browsable after
 the live HUD entry expires; missing child telemetry is labeled separately.
 
+On main-session resume, switch, or rewind, a bounded background reader
+(`src/tui/dag_resume_reader.py`) checks the same local DAG records and Hermes
+`state.db` conversation lineage for structured run-changing `omh_dag` calls in
+the replayed history and inserts non-live `Saved DAG snapshot` blocks inline
+under their latest tool group, with no gateway RPC. Missing, cross-session,
+ambiguous, or unreadable records fail closed and render no block; insertion
+defers while a turn is running or a pager or subagent view is open.
+
 `e` opens the highlighted node’s attempt-scoped evidence and returns to the graph;
 `r` refreshes the current view, and while the evidence view remains open on an
 authorized, valid node in the same session, it rereads local run files on a

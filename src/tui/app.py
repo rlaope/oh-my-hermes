@@ -9822,8 +9822,7 @@ class App(ModesMixin, AgentViewMixin):
         if pending is None or reader is None:
             return
         if (
-            self.viewing is not None
-            or pending.transcript is not self.transcript
+            pending.transcript is not self.transcript
             or pending.authority_epoch != self.authority_epoch
             or pending.context != self._dag_resume_context()
         ):
@@ -9835,7 +9834,7 @@ class App(ModesMixin, AgentViewMixin):
             if snapshot is None or snapshot.generation != pending.generation:
                 return
             pending.deferred = snapshot
-        if self.pager is not None or self._busy():
+        if self.viewing is not None or self.pager is not None or self._busy():
             return
         self.dag_resume_pending = None
         if snapshot.status != "ok" or not snapshot.items:

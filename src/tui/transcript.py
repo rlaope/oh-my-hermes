@@ -2192,6 +2192,8 @@ class Transcript:
 
         inserted = 0
         for anchor_id, block in deduped:
+            if not anchor_id:
+                continue
             cand_id = _identity(block)
             if any(_same_run(ex_id, cand_id) for ex_id in existing_ids):
                 continue
@@ -2209,6 +2211,8 @@ class Transcript:
             self.blocks.insert(insert_at, block)
             if insert_at <= self._turn_start:
                 self._turn_start += 1
+            if insert_at <= self._cursor:
+                self._cursor += 1
             existing_ids.append(cand_id)
             inserted += 1
 

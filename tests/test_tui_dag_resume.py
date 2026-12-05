@@ -180,7 +180,6 @@ class DagResumeAppTests(unittest.TestCase):
 
             gate_a = threading.Event()
             started_a = threading.Event()
-            real_reader = DagResumeReader()
 
             def gated_build(omh_home, hermes_home, session_id, **kwargs):
                 if kwargs.get("run_id") == "r-a":
@@ -235,7 +234,6 @@ class DagResumeAppTests(unittest.TestCase):
                 self.assertEqual(dag_blocks[0].owner_session_id, sess_b)
             finally:
                 gate_a.set()
-                real_reader.close()
                 if app.dag_resume_reader is not None:
                     app.dag_resume_reader.close()
 
@@ -457,6 +455,67 @@ class DagResumeAppTests(unittest.TestCase):
         self.assertIn(dag_block.SAVED_PREFIX, joined)
         self.assertIn(dag_block.MORE_NOTE, joined)
         self.assertNotIn("dag-ulw", joined)
+
+    def test_subagent_view_defers_rather_than_discards_saved_dag_resume(self) -> None:
+        with homes() as home:
+            home.session(PARENT, "claude-opus-5-5")
+            _write_dag_record(home.omh, PARENT, "r-view", name="Deferred View")
+
+            app, _client = make_app(
+                rows=40,
+                cols=110,
+                environ={"OMH_HOME": str(home.omh), "HERMES_HOME": str(home.hermes)},
+            )
+            try:
+                app._on_session_resumed(
+                    PARENT,
+                    {
+                        "session_id": "live-view-1",
+                        "stored_session_id": PARENT,
+                        "messages": [
+                            {"role": "user", "text": "Turn 1"},
+                            _dag_tool_msg("tc-1", "define", "r-view", owner_session_id=PARENT),
+                        ],
+                        "info": {"cwd": str(home.omh.parent)},
+                    },
+                )
+                assert app.dag_resume_reader is not None
+                app.viewing = object()
+                deadline = time.monotonic() + 2.0
+                while time.monotonic() < deadline:
+                    app._take_dag_resume()
+                    if app.dag_resume_pending is not None and app.dag_resume_pending.deferred is not None:
+                        break
+                    time.sleep(0.01)
+                self.assertIsNotNone(app.dag_resume_pending)
+                self.assertIsNotNone(app.dag_resume_pending.deferred)
+                self.assertFalse(any(isinstance(b, dag_block.DagBlock) for b in app.transcript.blocks))
+
+                app.viewing = None
+                app._take_dag_resume()
+                dag_blocks = [b for b in app.transcript.blocks if isinstance(b, dag_block.DagBlock)]
+                self.assertEqual([b.run_id for b in dag_blocks], ["r-view"])
+            finally:
+                if app.dag_resume_reader is not None:
+                    app.dag_resume_reader.close()
+
+    def test_insert_saved_dag_blocks_ignores_empty_anchor_and_advances_cursor(self) -> None:
+        transcript = Transcript(time.monotonic)
+        transcript.add_recorded_tools([{"role": "tool", "name": "omh_dag", "tool_call_id": ""}])
+        transcript.add_recorded_tools([{"role": "tool", "name": "omh_dag", "tool_call_id": "tc-1"}])
+        transcript.add_assistant("Done")
+        transcript._cursor = 2
+        graph = dag_export_run()
+        empty_block = dag_block.DagBlock(
+            dag_block.saved_title(graph, run_id="r-empty"), graph, saved=True, run_id="r-empty"
+        )
+        valid_block = dag_block.DagBlock(
+            dag_block.saved_title(graph, run_id="r-ok"), graph, saved=True, run_id="r-ok"
+        )
+        inserted = transcript.insert_saved_dag_blocks([("", empty_block), ("tc-1", valid_block)])
+        self.assertEqual(inserted, 1)
+        self.assertEqual([b.run_id for b in transcript.blocks if isinstance(b, dag_block.DagBlock)], ["r-ok"])
+        self.assertEqual(transcript._cursor, 3)
 
 
 if __name__ == "__main__":
