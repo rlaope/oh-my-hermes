@@ -16,7 +16,10 @@ parser has is here, and each entry builds the same subparser.
 from __future__ import annotations
 
 import argparse
+import difflib
+import re
 import sys
+from typing import NoReturn
 
 # subcommand -> (module under omh.commands, registrar function)
 SUBCOMMAND_REGISTRARS: dict[str, tuple[str, str]] = {
@@ -236,6 +239,307 @@ def _command_module(module: str):
     raise LookupError(f"no command module {module!r}")
 
 
+_GLOBAL_VALUE_OPTIONS = frozenset({"--omh-home", "--hermes-home", "--scope"})
+_GLOBAL_FLAG_OPTIONS = frozenset({"--pretty"})
+_HOISTABLE_GLOBAL_OPTIONS = _GLOBAL_VALUE_OPTIONS | _GLOBAL_FLAG_OPTIONS
+_NEGATIVE_NUMBER_RE = re.compile(r"^-\d+$|^-\d*\.\d+$")
+_INVALID_CHOICE_RE = re.compile(r"^(.*?)invalid choice: '([^']*)' \(choose from (.+)\)$")
+_UNRECOGNIZED_ARGS_RE = re.compile(r"^unrecognized arguments: (.+)$")
+_REQUIRED_ARGS_RE = re.compile(r"^the following arguments are required: (.+)$")
+
+
+def _looks_like_option(token: str) -> bool:
+    if not token.startswith("-") or token == "-":
+        return False
+    return _NEGATIVE_NUMBER_RE.match(token) is None
+
+
+def action_for_option(parser: argparse.ArgumentParser, token: str) -> tuple[argparse.Action | None, bool]:
+    """Return the option action and inline-value flag, including legacy unique prefixes."""
+    if token == "--" or not _looks_like_option(token):
+        return None, False
+    if token.startswith("--"):
+        opt_name, sep, _ = token.partition("=")
+        options = parser._option_string_actions
+        if opt_name in options:
+            return options[opt_name], bool(sep)
+        if parser.allow_abbrev:
+            matches = [action for name, action in options.items() if name.startswith(opt_name)]
+            if len(matches) == 1:
+                return matches[0], bool(sep)
+        return None, False
+    for action in parser._actions:
+        if token in action.option_strings:
+            return action, False
+    if len(token) > 2:
+        short_opt = token[:2]
+        for action in parser._actions:
+            if short_opt in action.option_strings and action.nargs != 0:
+                return action, True
+    return None, False
+
+
+def consumed_value_count(action: argparse.Action, has_inline: bool, argv: list[str], idx: int) -> int:
+    """Number of following tokens in `argv` consumed as values by `action` at `idx`."""
+    if has_inline or action.nargs == 0:
+        return 0
+    if action.nargs is None or action.nargs == 1 or action.nargs == "?":
+        if idx + 1 < len(argv) and argv[idx + 1] != "--" and not _looks_like_option(argv[idx + 1]):
+            return 1
+        return 0
+    if isinstance(action.nargs, int) and action.nargs > 1:
+        consumed = 0
+        while (
+            consumed < action.nargs
+            and idx + 1 + consumed < len(argv)
+            and argv[idx + 1 + consumed] != "--"
+            and not _looks_like_option(argv[idx + 1 + consumed])
+        ):
+            consumed += 1
+        return consumed
+    if action.nargs in ("+", "*"):
+        consumed = 0
+        while (
+            idx + 1 + consumed < len(argv)
+            and argv[idx + 1 + consumed] != "--"
+            and not _looks_like_option(argv[idx + 1 + consumed])
+        ):
+            consumed += 1
+        return consumed
+    return 0
+
+
+def _minimum_option_values(action: argparse.Action) -> int:
+    if isinstance(action.nargs, int):
+        return action.nargs
+    return int(action.nargs in (None, "+"))
+
+
+def _resolve_parser_chain(
+    parser: argparse.ArgumentParser,
+    argv: list[str],
+) -> tuple[list[argparse.ArgumentParser], int | None]:
+    """Walk `argv` from `parser`, resolving the matched subcommand parser chain.
+
+    Consumes recognized options' values (and unambiguous global options between
+    nested subcommands), and stops at `--`. Existing argparse prefixes are
+    recognized on the current parser; only exact global names can be moved.
+    Returns `(chain, first_subcommand_index)` where `chain[0]` is `parser`.
+    """
+    chain: list[argparse.ArgumentParser] = [parser]
+    first_subcommand_idx: int | None = None
+    current: argparse.ArgumentParser = parser
+    idx = 0
+    while idx < len(argv):
+        token = argv[idx]
+        if token == "--":
+            break
+        if _looks_like_option(token):
+            action, has_inline = action_for_option(current, token)
+            if action is None and current is not parser:
+                root_action, root_inline = action_for_option(parser, token)
+                if root_action is not None and token.split("=", 1)[0] in _HOISTABLE_GLOBAL_OPTIONS:
+                    action, has_inline = root_action, root_inline
+            if action is not None:
+                idx += 1 + consumed_value_count(action, has_inline, argv, idx)
+                continue
+            idx += 1
+            continue
+        sub_action = next((a for a in current._actions if isinstance(a, argparse._SubParsersAction)), None)
+        if sub_action is not None:
+            if token not in sub_action.choices:
+                break
+            current = sub_action.choices[token]
+            chain.append(current)
+            if first_subcommand_idx is None:
+                first_subcommand_idx = idx
+        idx += 1
+    return chain, first_subcommand_idx
+
+
+class OmhArgumentParser(argparse.ArgumentParser):
+    """ArgumentParser with narrowly scoped typo suggestions and incomplete-group help."""
+
+    def parse_known_args(self, args=None, namespace=None):
+        self._last_argv = list(sys.argv[1:] if args is None else args)
+        return super().parse_known_args(args, namespace)
+
+    def _target_parser_for_last_argv(self) -> argparse.ArgumentParser:
+        argv = getattr(self, "_last_argv", None) or []
+        chain, _ = _resolve_parser_chain(self, argv)
+        return chain[-1]
+
+    def _subparser_action(self) -> argparse._SubParsersAction | None:
+        for action in self._actions:
+            if isinstance(action, argparse._SubParsersAction):
+                return action
+        return None
+
+    def _option_strings(self) -> list[str]:
+        options: list[str] = []
+        for action in self._actions:
+            if action.help is argparse.SUPPRESS:
+                continue
+            for opt in action.option_strings:
+                if opt not in options:
+                    options.append(opt)
+        return options
+
+    def _choice_values(self) -> list[str]:
+        sub_action = self._subparser_action()
+        if sub_action is not None:
+            return list(sub_action.choices.keys())
+        values: list[str] = []
+        for action in self._actions:
+            if action.choices:
+                for item in action.choices:
+                    text = str(item)
+                    if text not in values:
+                        values.append(text)
+        return values
+
+    def error(self, message: str) -> NoReturn:
+        choice_match = _INVALID_CHOICE_RE.match(message)
+        if choice_match:
+            prefix, bad_value, _choices_raw = choice_match.groups()
+            choices = self._choice_values()
+            suggestions = difflib.get_close_matches(bad_value, choices, n=3, cutoff=0.55)
+            rendered_message = message
+            if len(choices) > 12:
+                rendered_message = f"{prefix}invalid choice: {bad_value!r} (see 'omh --help' or 'omh --help-all')"
+            self.print_usage(sys.stderr)
+            print(f"{self.prog}: error: {rendered_message}", file=sys.stderr)
+            if suggestions:
+                print(f"Did you mean: {', '.join(suggestions)}?", file=sys.stderr)
+            self.exit(2)
+
+        unrecognized_match = _UNRECOGNIZED_ARGS_RE.match(message)
+        if unrecognized_match:
+            bad_tokens = unrecognized_match.group(1).split()
+            target_parser = self._target_parser_for_last_argv()
+            suggestions: list[str] = []
+            option_strings = (
+                target_parser._option_strings()
+                if isinstance(target_parser, OmhArgumentParser)
+                else self._option_strings()
+            )
+            for token in bad_tokens:
+                if token == "--":
+                    break
+                if token.startswith("-"):
+                    flag = token.split("=", 1)[0]
+                    suggestions = difflib.get_close_matches(flag, option_strings, n=3, cutoff=0.6)
+                    if suggestions:
+                        break
+            target_parser.print_usage(sys.stderr)
+            print(f"{target_parser.prog}: error: {message}", file=sys.stderr)
+            if suggestions:
+                print(f"Did you mean: {', '.join(suggestions)}?", file=sys.stderr)
+            self.exit(2)
+
+        required_match = _REQUIRED_ARGS_RE.match(message)
+        if required_match:
+            sub_action = self._subparser_action()
+            missing = {item.strip() for item in required_match.group(1).split(",")}
+            if sub_action is not None and sub_action.dest in missing:
+                choices = list(sub_action.choices.keys())
+                self.print_usage(sys.stderr)
+                print(
+                    f"{self.prog}: error: missing subcommand (choose from: {', '.join(choices)}).",
+                    file=sys.stderr,
+                )
+                print(f"Run '{self.prog} --help' for subcommand details.", file=sys.stderr)
+                self.exit(2)
+
+        super().error(message)
+
+
+def hoist_unambiguous_global_options(raw_argv: list[str], parser: argparse.ArgumentParser) -> list[str]:
+    """Move unambiguous global options placed after a subcommand before it, preserving order.
+
+    Stops at `--`, never consumes `--` or an option as a value, never matches
+    prefix abbreviations, and never hoists an option declared by any subparser
+    in the matched command chain (such as subcommand-owned `--scope`).
+    """
+    if not raw_argv:
+        return raw_argv
+    chain, subcommand_idx = _resolve_parser_chain(parser, raw_argv)
+    if subcommand_idx is None:
+        return raw_argv
+
+    owned: set[str] = set()
+    for subparser in chain[1:]:
+        for action in subparser._actions:
+            owned.update(action.option_strings)
+
+    root_prefix = list(raw_argv[:subcommand_idx])
+    hoisted: list[str] = []
+    remaining: list[str] = []
+
+    current = chain[1]
+    chain_pos = 1
+    idx = subcommand_idx
+    while idx < len(raw_argv):
+        token = raw_argv[idx]
+        if token == "--":
+            remaining.extend(raw_argv[idx:])
+            break
+
+        if chain_pos + 1 < len(chain) and not _looks_like_option(token):
+            sub_action = next((a for a in current._actions if isinstance(a, argparse._SubParsersAction)), None)
+            if sub_action is not None and sub_action.choices.get(token) is chain[chain_pos + 1]:
+                chain_pos += 1
+                current = chain[chain_pos]
+                remaining.append(token)
+                idx += 1
+                continue
+
+        if _looks_like_option(token):
+            sub_opt_action, sub_inline = action_for_option(current, token)
+            if sub_opt_action is not None:
+                consumed = consumed_value_count(sub_opt_action, sub_inline, raw_argv, idx)
+                if sub_opt_action.nargs in ("?", "*", "+") and not sub_inline:
+                    # These options can absorb more positional tokens if the next
+                    # flag moves away. Leave that invocation for argparse.
+                    stop = idx + 1 + consumed
+                    if (
+                        stop + 1 < len(raw_argv)
+                        and raw_argv[stop].partition("=")[0] in _HOISTABLE_GLOBAL_OPTIONS
+                    ):
+                        return raw_argv
+                if not sub_inline and consumed < _minimum_option_values(sub_opt_action):
+                    return raw_argv
+                remaining.extend(raw_argv[idx : idx + 1 + consumed])
+                idx += 1 + consumed
+                continue
+
+            opt_name = token.partition("=")[0] if token.startswith("--") else token
+            if opt_name in _GLOBAL_FLAG_OPTIONS and opt_name not in owned and token == opt_name:
+                hoisted.append(token)
+                idx += 1
+                continue
+            if opt_name in _GLOBAL_VALUE_OPTIONS and opt_name not in owned:
+                if token.startswith("--") and "=" in token:
+                    hoisted.append(token)
+                    idx += 1
+                    continue
+                if (
+                    token == opt_name
+                    and idx + 1 < len(raw_argv)
+                    and raw_argv[idx + 1] != "--"
+                    and not _looks_like_option(raw_argv[idx + 1])
+                ):
+                    hoisted.append(token)
+                    hoisted.append(raw_argv[idx + 1])
+                    idx += 2
+                    continue
+
+        remaining.append(token)
+        idx += 1
+
+    return [*root_prefix, *hoisted, *remaining] if hoisted else raw_argv
+
+
 def build_fast_parser(registrar) -> argparse.ArgumentParser:
     """The full parser's top level (prog, options, `<command>` slot) holding only `registrar`'s subcommands.
 
@@ -243,7 +547,7 @@ def build_fast_parser(registrar) -> argparse.ArgumentParser:
     """
     from .bare_launch import add_top_level_options
 
-    parser = argparse.ArgumentParser(prog="omh", formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser = OmhArgumentParser(prog="omh", formatter_class=argparse.RawDescriptionHelpFormatter)
     add_top_level_options(parser)
     sub = parser.add_subparsers(dest="command", metavar="<command>")
     registrar(sub)
@@ -284,5 +588,7 @@ def fast_main(raw_argv: list[str]) -> int | None:
     registrar = registrar_for(raw_argv)
     if registrar is None:
         return None
-    args = build_fast_parser(registrar).parse_args(raw_argv)
+    parser = build_fast_parser(registrar)
+    normalized_argv = hoist_unambiguous_global_options(raw_argv, parser)
+    args = parser.parse_args(normalized_argv)
     return run_command(args, raw_argv)

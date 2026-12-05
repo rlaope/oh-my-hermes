@@ -20,14 +20,16 @@ from .keys import CHAR, DOWN, ENTER, ESCAPE, UP, Key, Paste, list_nav_step
 from .session_picker import CURRENT_MARK, pointer
 from .style import Line, Span, Style
 from .theme import LAUNCH_PRESETS, Theme
-from .width import truncate_line
+from .width import truncate_line, wrap_line
 
 MOVE = "move"
 PICK = "pick"
 CLOSE = "close"
+DETAIL = "detail"
 # Its keys, longest first: on the info line while it is open.
-KEYS = ("↑↓ or a click previews · enter keeps it · esc puts the last one back", "↑↓ enter keeps · esc puts it back",
-        "esc puts it back")
+KEYS = ("↑↓ or a click previews · d detail · enter keeps it · esc puts the last one back",
+        "↑↓ d detail · enter keeps · esc puts it back",
+        "d detail · esc puts it back")
 TITLE = " Launch look"
 SUMMARIES = {
     "spectrum": "the five tool-kind hues swept across the logo · a box per section",
@@ -50,6 +52,7 @@ class LaunchPicker:
     index: int = 0
     first_row: int = 1  # the last render's row of the first look it showed, under the preview and the header
     top: int = 0  # the last render's first look shown: the list scrolls when the slot is shorter than it
+    detail: bool = False  # whether the highlighted look's full description is expanded below the list
 
     def __post_init__(self) -> None:
         self.index = LAUNCH_PRESETS.index(self.current) if self.current in LAUNCH_PRESETS else 0
@@ -59,15 +62,18 @@ class LaunchPicker:
         return LAUNCH_PRESETS[self.index]
 
     def handle_key(self, event: Key | Paste) -> str | None:
-        """Apply one key: MOVE when the highlight moved, PICK on Enter, CLOSE on Esc or Ctrl+C, else None."""
+        """Apply one key: MOVE when the highlight moved, PICK on Enter, DETAIL on d/?, CLOSE on Esc or Ctrl+C."""
         if isinstance(event, Paste):
             return None
         if event.name == ESCAPE or (event.name == CHAR and event.ctrl and event.char == "c"):
             return CLOSE
         if event.name == ENTER:
             return PICK
-        step = list_nav_step(event)
         plain = event.name == CHAR and not (event.ctrl or event.alt)
+        if plain and event.char in ("d", "?"):
+            self.detail = not self.detail
+            return DETAIL
+        step = list_nav_step(event)
         if step != 0 or event.name in (UP, DOWN) or (plain and event.char in ("j", "k")):
             delta = step if step != 0 else (1 if event.name == DOWN or (plain and event.char == "j") else -1)
             return self.move_to(self.index + delta)
@@ -81,16 +87,27 @@ class LaunchPicker:
         self.index = index
         return MOVE
 
+    def _detail_lines(self, width: int, theme: Theme) -> list[Line]:
+        """Wrapped full description of the highlighted look, shown when detail mode is toggled on."""
+        name = self.highlighted
+        summary = SUMMARIES[name]
+        head = (Span(f"  {name}: ", theme.heading), Span(summary, theme.text))
+        return wrap_line(head, max(width, 1))
+
     def lines(self, width: int, theme: Theme, max_rows: int, swatches: Mapping[str, Sequence[Style]],
               preview: Sequence[Line] = ()) -> list[Line]:
         """`preview` (when the rest still fits under it), a header row, then a row per look (its name, its colours,
         what it is), as many as `max_rows` holds, scrolled so the highlighted one shows."""
-        shown = list(preview) if len(preview) + 1 + len(LAUNCH_PRESETS) <= max_rows else []
+        detail_rows = self._detail_lines(width, theme) if self.detail else []
+        shown = list(preview) if len(preview) + 1 + len(LAUNCH_PRESETS) + len(detail_rows) <= max_rows else []
         rows: list[Line] = [*shown, truncate_line((Span(TITLE, theme.heading),), width)]
         self.first_row = len(rows)
         widest = max((len(swatches.get(name, ())) for name in LAUNCH_PRESETS), default=0)  # one summary column
         name_width = max(map(len, LAUNCH_PRESETS)) + 2  # the longest name, then the gap the others had
-        room = max(max_rows - len(rows), 0)
+        room = max(max_rows - len(rows) - len(detail_rows), 0)
+        if room == 0 and detail_rows:
+            room = max(max_rows - len(rows), 0)
+            detail_rows = detail_rows[: max(max_rows - len(rows) - room, 0)]
         # The list moves only when the highlight would leave it, and never past its last look.
         top = max(min(self.top, self.index), self.index - room + 1)
         self.top = min(max(top, 0), max(len(LAUNCH_PRESETS) - room, 0))
@@ -104,4 +121,5 @@ class LaunchPicker:
             row.append(Span(" " * (widest - len(swatches.get(name, ())))))
             row.append(Span(f"  {SUMMARIES[name]}", theme.text if highlighted else theme.muted))
             rows.append(truncate_line(tuple(row), width))
+        rows.extend(detail_rows)
         return rows[: max(max_rows, 0)]

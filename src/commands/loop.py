@@ -27,7 +27,17 @@ from ..goal_loop import (
 from ..installer import OmhError
 from ..workflows.loop_observation_input import read_loop_observation_json
 from ..workflows.loop_operations import LoopOperationRequest, run_loop_operation
-from .common import _chat_message, _paths, _print_json, add_revision_guard_arguments
+from .common import (
+    _chat_message,
+    _paths,
+    _print_json,
+    _print_label_value,
+    _print_wrapped,
+    _terminal_columns,
+    _wants_legacy_pipe_json,
+    add_revision_guard_arguments,
+    add_text_or_json_arguments,
+)
 from .loop_driver import add_driver_commands
 
 
@@ -101,11 +111,90 @@ def cmd_loop_start(args: argparse.Namespace) -> int:
     return 0
 
 
+def _print_loop_status_text(payload: dict[str, object]) -> None:
+    width = _terminal_columns()
+    if "loop" in payload and isinstance(payload["loop"], dict):
+        loop = payload["loop"]
+        card = payload.get("status_card", {})
+        if not isinstance(card, dict):
+            card = {}
+        loop_id = str(loop.get("loop_id", "unknown"))
+        phase = str(loop.get("phase", "unknown"))
+        wait_reason = str(loop.get("wait_reason", "") or "none")
+        next_action = str(loop.get("next_action", "") or "none")
+        authority = loop.get("authority_envelope", {})
+        perm = str(authority.get("permission_profile", "unknown")) if isinstance(authority, dict) else "unknown"
+        runtime = loop.get("runtime", {})
+        heartbeats = runtime.get("heartbeat_count", 0) if isinstance(runtime, dict) else 0
+        completion_allowed = bool(card.get("completion_claim_allowed", False))
+        _print_wrapped("OMH loop status (recorded state)", width=width)
+        _print_label_value("Loop ID", loop_id, width=width)
+        _print_label_value("Phase", phase, width=width)
+        _print_label_value("Wait reason", wait_reason, width=width)
+        _print_label_value("Permission", perm, width=width)
+        _print_label_value("Heartbeats", str(heartbeats), width=width)
+        _print_label_value("Completion claim allowed", "yes" if completion_allowed else "no", width=width)
+        _print_label_value("Next action", next_action, width=width)
+        _print_wrapped(
+            "Next: run `omh loop status --json` (read-only) for the full loop payload.",
+            width=width,
+            indent="  ",
+        )
+        return
+
+    loops = payload.get("loops", [])
+    invalid = payload.get("invalid_loops", [])
+    if not isinstance(loops, list):
+        loops = []
+    if not isinstance(invalid, list):
+        invalid = []
+    _print_wrapped("OMH loop status (recorded loops)", width=width)
+    _print_label_value("Recorded loops", f"{len(loops)} valid, {len(invalid)} invalid", width=width)
+    if not loops and not invalid:
+        _print_wrapped("No loop cycles recorded.", width=width, indent="  ")
+        _print_wrapped(
+            'Next: run `omh loop assess "<goal>"` (read-only) to assess a goal before starting a loop.',
+            width=width,
+            indent="  ",
+        )
+        return
+    for item in loops:
+        if not isinstance(item, dict):
+            continue
+        lid = str(item.get("loop_id", "unknown"))
+        phase = str(item.get("phase", "unknown"))
+        wait_reason = str(item.get("wait_reason", "") or "none")
+        next_action = str(item.get("next_action", "") or "none")
+        _print_wrapped(f"- {lid} ({phase})", width=width, indent="  ", subsequent_indent="    ")
+        _print_label_value("Wait", wait_reason, width=width, indent="    ", subsequent_indent="      ")
+        _print_label_value("Next action", next_action, width=width, indent="    ", subsequent_indent="      ")
+    for item in invalid:
+        if not isinstance(item, dict):
+            continue
+        lid = str(item.get("loop_id", "unknown"))
+        errs = item.get("errors", [])
+        _print_wrapped(
+            f"- {lid} (invalid: {len(errs) if isinstance(errs, list) else 0} error(s))",
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
+    _print_wrapped(
+        "Next: run `omh loop status --loop <loop_id>` (read-only) to inspect one loop, or `--json` for machine output.",
+        width=width,
+        indent="  ",
+    )
+
+
 def cmd_loop_status(args: argparse.Namespace) -> int:
     try:
-        _print_json(_run(args, "status", loop_id=args.loop_id))
+        payload = _run(args, "status", loop_id=args.loop_id)
     except (FileNotFoundError, ValueError) as exc:
         raise OmhError(str(exc)) from exc
+    if _wants_legacy_pipe_json(args):
+        _print_json(payload)
+    else:
+        _print_loop_status_text(payload)
     return 0
 
 
@@ -400,8 +489,9 @@ def _add_loop_commands(sub) -> None:
     assess.add_argument("--include-goal", action="store_true", help="Include the raw goal text in stdout.")
     assess.set_defaults(func=cmd_loop_assess)
 
-    status = loop_sub.add_parser("status")
+    status = loop_sub.add_parser("status", help="Inspect recorded loop cycles.")
     status.add_argument("--loop", dest="loop_id", default="")
+    add_text_or_json_arguments(status)
     status.set_defaults(func=cmd_loop_status)
 
     feedback = loop_sub.add_parser("feedback")

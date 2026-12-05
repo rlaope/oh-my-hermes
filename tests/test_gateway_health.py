@@ -501,7 +501,10 @@ class Fleet(unittest.TestCase):
             text = "\n".join(report.lines)
             self.assertIn("PID 5100 runs `hermes gateway run` (`--profile default` on its command line)", text)
             self.assertIn("same profile name as PID 4100 here", text)
-            self.assertIn("find what started PID 5100, 5200", "\n".join(report.next_actions))
+            actions_text = "\n".join(report.next_actions)
+            self.assertIn("find what started PID 5100, 5200", actions_text)
+            self.assertNotIn("hermes gateway stop", actions_text.lower())
+            self.assertNotIn("end that process", actions_text.lower())
 
     def test_an_unrecorded_process_is_never_called_stale_or_this_homes(self) -> None:
         with TemporaryDirectory() as tmp:
@@ -856,6 +859,149 @@ class DoctorRow(unittest.TestCase):
             self.assertIn("gateway_health", names)
             self.assertIn("hermes_gateway", names)  # the rows around it still ran
             self.assertIn("plugin_delegation_protocol", names)
+
+    def test_ownership_matrix_same_root_other_root_stale_and_unknown_never_recommends_stop(self) -> None:
+        with TemporaryDirectory() as tmp:
+            root_a = Fleet().home(str(Path(tmp) / "home-a"))
+            root_b = Fleet().home(str(Path(tmp) / "home-b"))
+            # Same-root: PID 4100 positively owned by root_a (live=True, no elsewhere), started before build.
+            same_root_report = Fleet().run_health(
+                root_a,
+                {".hermes": Gateway("running", True, 4100, served=("default",), started=BUILT_EPOCH - 86400)},
+                listed=(True, [(4100, "default")]),
+            )
+            self.assertEqual(same_root_report.schema_version, health.GATEWAY_HEALTH_SCHEMA)
+            self.assertIn(FINDING_STALE_GATEWAY, same_root_report.findings)
+            self.assertNotIn(FINDING_UNRECORDED, same_root_report.findings)
+            same_actions = "\n".join(same_root_report.next_actions)
+            self.assertIn("hermes -p default gateway restart", same_actions)
+            self.assertNotIn("hermes gateway stop", same_actions.lower())
+
+            # Other-root: root_b owns PID 5200; root_a has an elsewhere pointer to root_b.
+            other_root_report = Fleet().run_health(
+                root_a,
+                {".hermes": Gateway("running", False, 5200, elsewhere=str(root_b))},
+                listed=(True, [(5200, "default")]),
+                starts={5200: BUILT_EPOCH + 10},
+            )
+            self.assertIn(FINDING_UNRECORDED, other_root_report.findings)
+            other_actions = "\n".join(other_root_report.next_actions)
+            self.assertIn("find what started PID 5200:", other_actions)
+            self.assertNotIn("stop", other_actions.lower())
+            self.assertNotIn("end that process", other_actions.lower())
+
+            # Stale ownership: root_a record names PID 5300, but live=False (e.g. reused/dead PID).
+            stale_report = Fleet().run_health(
+                root_a,
+                {".hermes": Gateway("running", False, 5300)},
+                listed=(True, [(5300, "default")]),
+                starts={5300: BUILT_EPOCH + 10},
+            )
+            self.assertIn(FINDING_UNRECORDED, stale_report.findings)
+            stale_actions = "\n".join(stale_report.next_actions)
+            self.assertIn("find what started PID 5300:", stale_actions)
+            self.assertNotIn("stop", stale_actions.lower())
+
+            # Unknown ownership: PID 5400 has no profile and no record in root_a or root_b.
+            unknown_report = Fleet().run_health(
+                root_a,
+                {},
+                listed=(True, [(5400, "")]),
+                starts={5400: BUILT_EPOCH + 10},
+            )
+            self.assertIn(FINDING_UNRECORDED, unknown_report.findings)
+            unknown_actions = "\n".join(unknown_report.next_actions)
+            self.assertIn("find what started PID 5400:", unknown_actions)
+            self.assertNotIn("stop", unknown_actions.lower())
+
+    def test_doctor_summary_separates_blocking_warnings_and_prompt_cache_and_marks_mutations(self) -> None:
+        from argparse import Namespace
+        from omh.commands.setup import _print_doctor_summary, cmd_doctor
+
+        with TemporaryDirectory() as tmp:
+            omh_home = Path(tmp) / "omh"
+            hermes_home = Path(tmp) / "hermes"
+            args = Namespace(
+                omh_home=str(omh_home),
+                hermes_home=str(hermes_home),
+                json=False,
+                pretty=False,
+                language="en",
+                no_personal_files=True,
+                no_state_write=True,
+                profile_isolation=None,
+            )
+            human_out = io.StringIO()
+            with (
+                redirect_stdout(human_out),
+                mock.patch.dict(os.environ, {"NO_COLOR": "1"}),
+                mock.patch("omh.system.process_listing.hermes_gateway_processes", return_value=health.GatewayListing(True, [], (), ())),
+            ):
+                rc_human = cmd_doctor(args)
+            self.assertEqual(rc_human, 1)
+            text = human_out.getvalue()
+            self.assertIn("Blocking issues\n", text)
+            self.assertIn("Warnings\n", text)
+            self.assertIn("Hermes gateways (read-only)\n", text)
+            self.assertIn("Prompt cache (read-only)\n", text)
+            blocking_section = text.split("Blocking issues\n", 1)[1].split("Warnings\n", 1)[0]
+            warnings_section = text.split("Warnings\n", 1)[1].split("Hermes gateways (read-only)\n", 1)[0]
+            prompt_cache_section = text.split("Prompt cache (read-only)\n", 1)[1].split("Advice (", 1)[0]
+            self.assertIn("- manifest:", blocking_section)
+            self.assertNotIn("- manifest:", warnings_section)
+            self.assertNotIn("- manifest:", prompt_cache_section)
+            self.assertIn("- omh_tui_runtime:", warnings_section)
+            self.assertNotIn("- omh_tui_runtime:", blocking_section)
+            self.assertNotIn("- omh_tui_runtime:", prompt_cache_section)
+            self.assertIn("mutates", blocking_section)
+            self.assertIn("launches", warnings_section)
+
+            args.json = True
+            json_out = io.StringIO()
+            with (
+                redirect_stdout(json_out),
+                mock.patch("omh.system.process_listing.hermes_gateway_processes", return_value=health.GatewayListing(True, [], (), ())),
+            ):
+                rc_json = cmd_doctor(args)
+            self.assertEqual(rc_json, 1)
+            payload = json.loads(json_out.getvalue())
+            self.assertFalse(payload["ok"])
+            self.assertIn("checks", payload)
+            self.assertIn("summary", payload)
+            self.assertIn("recommended_next_action", payload)
+
+        # Configured-home shape: no blocking issues, one warning + prompt cache section.
+        configured_payload = {
+            "ok": True,
+            "checks": [
+                {"name": "manifest", "ok": True, "severity": "blocking", "message": "ok"},
+                {
+                    "name": "omh_tui_runtime",
+                    "ok": True,
+                    "severity": "warning",
+                    "message": "not built yet",
+                    "remediation": "",
+                    "next_action": "run `omh` (bare) once (launches the TUI) or `omh update` (mutates TUI runtime)",
+                },
+                {
+                    "name": "prompt_cache_route",
+                    "ok": True,
+                    "severity": "ok",
+                    "message": "ok",
+                    "detail": {"lines": ["route TTL ok"]},
+                },
+            ],
+            "summary": {"passing": 3, "total": 3, "blocking": 0, "warnings": 1, "groups": []},
+            "recommended_next_action": "Open Hermes Agent",
+        }
+        cfg_out = io.StringIO()
+        with redirect_stdout(cfg_out), mock.patch.dict(os.environ, {"NO_COLOR": "1"}):
+            _print_doctor_summary(configured_payload)
+        cfg_text = cfg_out.getvalue()
+        self.assertNotIn("Blocking issues\n", cfg_text)
+        self.assertIn("Warnings\n", cfg_text)
+        self.assertIn("Prompt cache (read-only)\n", cfg_text)
+        self.assertIn("- omh_tui_runtime:", cfg_text.split("Warnings\n", 1)[1].split("Prompt cache (read-only)\n", 1)[0])
 
 
 if __name__ == "__main__":
