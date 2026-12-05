@@ -220,6 +220,13 @@ match, or for a local row from a different profile, Enter opens the newest
 user and assistant messages in a read-only pager. That local read uses an
 in-memory handle and rechecks the registered profile, store identity and row
 eligibility; it writes no transcript and cannot resume or change the session.
+For previously opened local sessions with a verified receipt in
+`<omh_home>/tui/session_seen.db`, `/sessions` also checks the newest active
+user and assistant rows in `state.db` against that receipt and adds a `New`
+badge to the title without changing row order or activity labels. Receipts
+record only opaque IDs, `message_uid`, and `display_identity` (no message
+text), advance monotonically on a background worker only after foreground
+paint, and fail closed for remote gateways or unverified layouts.
 Bare `/resume` and Ctrl+X use this table; the launcher's resume picker keeps
 its gateway-only scope. Exact-title lookups still go through the gateway.
 
@@ -592,7 +599,11 @@ and model-chain picker already write under the OMH home (the HUD fan-out cache
 and its lock, and the chains `/omh-model` saves); the models the person last
 switched to, `<omh_home>/tui/recent-models.json` (the model and provider of
 each switch Hermes confirmed, at most five, nothing else, written atomically;
-bare `/model` lists them first, and without an OMH home nothing is kept); the open dag-ulw run's record, only on
+bare `/model` lists them first, and without an OMH home nothing is kept); local
+`/sessions` read receipts in `<omh_home>/tui/session_seen.db` (`src/tui/session_seen_store.py`:
+scoped by OS user, Hermes root, profile, store identity, and conversation
+lineage, holding only opaque row/message IDs and `display_identity` hashes,
+never message text); the open dag-ulw run's record, only on
 the person's pause, single-child stop or resume key on its tree ([Agent views](#agent-views): the pause and the
 children asked to stop, under the record's own lock, and with no OMH home or stored session nothing is read or
 written); and a fallback marker at the

@@ -16,6 +16,7 @@ from typing import Any, TypeVar
 from ..plugin_bundle.omh.live_session import conversation_segments
 from ..plugin_bundle.omh.sqlite_readonly import connect_readonly
 from .bot_board import _columns, _no_connection_open, board_homes
+from .gateway_contract import STRIPPED_GATEWAY_ENV
 from .history import history_path
 from .markdown import clean_text
 from .session_picker import SessionRow, session_rows
@@ -42,6 +43,7 @@ _ROW_LIMIT = 500
 _PAGE_LIMIT = 500
 _TEXT_LIMIT = 8192
 _TIP_PROBE_LIMIT = 64
+_TIP_PROBE_MAX_BATCHES = 128
 _T = TypeVar("_T")
 
 _REQUIRED_MESSAGE_COLUMNS = frozenset({
@@ -419,33 +421,25 @@ def _mark_unseen_rows(
 
         lineage_json = json.dumps(sorted(row.lineage))
         cursor_id: int | None = None
-        while True:
-            if cursor_id is None:
-                tip_rows = db.execute(
-                    "SELECT id, role, content, display_kind, display_metadata,"
-                    "       _compressed_summary, active, compacted, display_identity"
-                    " FROM messages"
-                    " WHERE session_id = ? AND active = 1 AND id > ?"
-                    "   AND role IN ('user', 'assistant')"
-                    "   AND content IS NOT NULL"
-                    "   AND COALESCE(display_kind, '') != 'hidden'"
-                    "   AND COALESCE(_compressed_summary, 0) = 0"
-                    " ORDER BY id DESC LIMIT ?",
-                    (sid, receipt.first_id, _TIP_PROBE_LIMIT),
-                ).fetchall()
-            else:
-                tip_rows = db.execute(
-                    "SELECT id, role, content, display_kind, display_metadata,"
-                    "       _compressed_summary, active, compacted, display_identity"
-                    " FROM messages"
-                    " WHERE session_id = ? AND active = 1 AND id > ? AND id < ?"
-                    "   AND role IN ('user', 'assistant')"
-                    "   AND content IS NOT NULL"
-                    "   AND COALESCE(display_kind, '') != 'hidden'"
-                    "   AND COALESCE(_compressed_summary, 0) = 0"
-                    " ORDER BY id DESC LIMIT ?",
-                    (sid, receipt.first_id, cursor_id, _TIP_PROBE_LIMIT),
-                ).fetchall()
+        for _ in range(_TIP_PROBE_MAX_BATCHES):
+            upper_sql = " AND id < ?" if cursor_id is not None else ""
+            params: tuple[Any, ...] = (
+                (sid, receipt.first_id, cursor_id, _TIP_PROBE_LIMIT)
+                if cursor_id is not None
+                else (sid, receipt.first_id, _TIP_PROBE_LIMIT)
+            )
+            tip_rows = db.execute(
+                "SELECT id, role, content, display_kind, display_metadata,"
+                "       _compressed_summary, active, compacted, display_identity"
+                " FROM messages"
+                f" WHERE session_id = ? AND active = 1 AND id > ?{upper_sql}"
+                "   AND role IN ('user', 'assistant')"
+                "   AND content IS NOT NULL"
+                "   AND COALESCE(display_kind, '') != 'hidden'"
+                "   AND COALESCE(_compressed_summary, 0) = 0"
+                " ORDER BY id DESC LIMIT ?",
+                params,
+            ).fetchall()
             if not tip_rows:
                 break
             found_unseen = False
@@ -486,6 +480,9 @@ def ack_rendered_rows(
     require_active_home: bool = True,
     expected_identity: tuple[int, int] | None = None,
     seen_store: SessionSeenStore | None = None,
+    requested_session_id: str | None = None,
+    window_start_id: int | None = None,
+    turn_candidates: Sequence[tuple[Sequence[int], Sequence[RenderedRowProof]]] | None = None,
 ) -> bool:
     """Resolve exact rendered `row_id`s to their canonical `first_id` in a verified local store and ack them."""
     if not isinstance(profile, str) or not profile.strip():
@@ -533,8 +530,7 @@ def ack_rendered_rows(
             return False
 
         if require_active_home:
-            if ((environ.get("HERMES_TUI_GATEWAY_URL") or "").strip()
-                    or (environ.get("HERMES_TUI_SIDECAR_URL") or "").strip()):
+            if any((environ.get(key) or "").strip() for key in STRIPPED_GATEWAY_ENV):
                 return False
             history = history_path(environ)
             if history is None or os.path.realpath(history.parent) != os.path.realpath(home):
@@ -556,6 +552,14 @@ def ack_rendered_rows(
                 lineage = _session_lineage(db, session_id, receipt_ids=receipt_ids)
                 if not lineage:
                     lineage = {session_id}
+                if (
+                    requested_session_id
+                    and requested_session_id != session_id
+                    and requested_session_id not in lineage
+                    and db.execute("SELECT 1 FROM sessions WHERE id = ? LIMIT 1", (requested_session_id,)).fetchone()
+                    is not None
+                ):
+                    return False
                 lineage_json = json.dumps(sorted(lineage))
                 ids_json = json.dumps(valid_ids)
                 candidates = db.execute(
@@ -610,6 +614,56 @@ def ack_rendered_rows(
                 if not proved_by_id:
                     return False
 
+                if turn_candidates:
+                    for mid_ids, mid_proofs in turn_candidates:
+                        clean_mid = sorted({
+                            rid for rid in mid_ids
+                            if isinstance(rid, int) and not isinstance(rid, bool) and rid > 0 and rid not in proved_by_id
+                        })
+                        if not clean_mid or not mid_proofs:
+                            continue
+                        mid_rows = db.execute(
+                            "SELECT id, role, content, display_kind, display_metadata,"
+                            "       _compressed_summary, active, compacted, display_identity, message_uid"
+                            " FROM messages"
+                            " WHERE session_id = ? AND active = 1"
+                            "   AND id IN (SELECT value FROM json_each(?))"
+                            " ORDER BY id ASC",
+                            (session_id, json.dumps(clean_mid)),
+                        ).fetchall()
+                        proof_idx = 0
+                        for (msg_id, role, content, display_kind, display_metadata,
+                             compressed_summary, active, compacted, raw_identity, message_uid) in mid_rows:
+                            projected = project_stock_row(
+                                int(msg_id),
+                                role,
+                                content,
+                                display_kind=display_kind,
+                                display_metadata=display_metadata,
+                                compressed_summary=compressed_summary,
+                                active=active,
+                                compacted=compacted,
+                            )
+                            if projected is None:
+                                continue
+                            msg_identity = _coerce_display_identity(raw_identity)
+                            if msg_identity is None or not isinstance(message_uid, str) or not message_uid.strip():
+                                break
+                            while proof_idx < len(mid_proofs) and not proof_matches_projected_row(mid_proofs[proof_idx], projected):
+                                proof_idx += 1
+                            if proof_idx >= len(mid_proofs):
+                                break
+                            proof_idx += 1
+                            first_id = _first_id_for_identity(db, lineage_json, msg_identity, int(msg_id))
+                            candidate = SeenWatermark(
+                                row_id=int(msg_id),
+                                first_id=first_id,
+                                message_uid=message_uid,
+                                display_identity=msg_identity,
+                            )
+                            proved_by_id[int(msg_id)] = candidate
+                            proved_identities.add((first_id, type(msg_identity), msg_identity))
+
                 scope = SeenScope(
                     os_user=current_os_user(environ),
                     authority_root=authority_root,
@@ -635,15 +689,22 @@ def ack_rendered_rows(
                 chosen: SeenWatermark | None = None
                 hit_gap = False
                 cursor_id = prior_first_id
+                if (
+                    isinstance(window_start_id, int)
+                    and not isinstance(window_start_id, bool)
+                    and window_start_id > 0
+                    and (window_start_id - 1) > cursor_id
+                ):
+                    cursor_id = window_start_id - 1
                 while cursor_id < max_proved_id:
                     batch = db.execute(
                         "SELECT id, role, content, display_kind, display_metadata,"
                         "       _compressed_summary, active, compacted, display_identity, message_uid"
                         " FROM messages"
-                        " WHERE session_id IN (SELECT value FROM json_each(?))"
+                        " WHERE session_id = ? AND active = 1"
                         "   AND id > ? AND id <= ?"
                         " ORDER BY id ASC LIMIT ?",
-                        (lineage_json, cursor_id, max_proved_id, _TIP_PROBE_LIMIT),
+                        (session_id, cursor_id, max_proved_id, _TIP_PROBE_LIMIT),
                     ).fetchall()
                     if not batch:
                         break

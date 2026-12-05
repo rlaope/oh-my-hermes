@@ -1813,7 +1813,6 @@ class Transcript:
         self.last_taken_blocks: tuple[Block, ...] = ()
         self.painted_block_ids: set[int] = set()
         self.last_completed_assistant: AssistantBlock | None = None
-        self.generation: int = 0
         self._taken_any = under_output  # whether any line has been taken (a spacer goes above the next block)
         self._left_out = 0  # blocks `retake_tail` left out: the next take opens with LEFT_OUT_NOTICE
         # The rows `retake_tail` measured for the blocks it keeps, from `_cursor` on, so the take after it does not
@@ -2658,8 +2657,15 @@ class Transcript:
         self._left_out = 0
         self.last_taken_blocks = ()
         self.painted_block_ids.clear()
-        self.generation += 1
         self._version += 1
+
+    def turn_blocks_up_to(self, target: Block) -> list[Block]:
+        """Current-turn blocks from `_turn_start` through `target` (inclusive), or empty if absent."""
+        end_idx = next((i for i in range(len(self.blocks) - 1, -1, -1) if self.blocks[i] is target), -1)
+        if end_idx < 0:
+            return []
+        start = min(self._turn_start, end_idx)
+        return list(self.blocks[start : end_idx + 1])
 
     def live_block_ids(self) -> frozenset[int]:
         """IDs of blocks not yet fully taken into the terminal scrollback."""

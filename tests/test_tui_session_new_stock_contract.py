@@ -712,13 +712,17 @@ class StockContractRedTests(unittest.TestCase):
                 ],
             }
             app_mm, _ = make_app(environ=env)
-            app_mm.launch_profile = "default"
-            app_mm._on_session_resumed("sess-mm-resume", mm_resume_payload)
-            self.assertTrue(_row_for("sess-mm-resume").unseen, "Pre-paint resume must not clear New")
-            app_mm._render()
-            self.assertIsNotNone(app_mm.last_seen_ack)
-            self.assertTrue(app_mm.last_seen_ack.result(timeout=5))
-            self.assertFalse(_row_for("sess-mm-resume").unseen, "Foreground paint must clear New for stock multimodal")
+            try:
+                app_mm.launch_profile = "default"
+                app_mm._on_session_resumed("sess-mm-resume", mm_resume_payload)
+                self.assertTrue(_row_for("sess-mm-resume").unseen, "Pre-paint resume must not clear New")
+                app_mm._render()
+                self.assertIsNotNone(app_mm.last_seen_ack)
+                self.assertTrue(app_mm.last_seen_ack.result(timeout=5))
+                self.assertFalse(_row_for("sess-mm-resume").unseen, "Foreground paint must clear New for stock multimodal")
+            finally:
+                if app_mm.seen_store is not None:
+                    app_mm.seen_store.close(wait=True)
 
             # 2. Literal \x00json: (double-encoded) and \x00hermes_content_v1: strings stay literal, not decoded
             self.assertTrue(_row_for("sess-lit-prefix").unseen)
@@ -737,13 +741,17 @@ class StockContractRedTests(unittest.TestCase):
                 ],
             }
             app_lit, _ = make_app(environ=env)
-            app_lit.launch_profile = "default"
-            app_lit._on_session_resumed("sess-lit-prefix", lit_resume_payload)
-            self.assertTrue(_row_for("sess-lit-prefix").unseen)
-            app_lit._render()
-            self.assertIsNotNone(app_lit.last_seen_ack)
-            self.assertTrue(app_lit.last_seen_ack.result(timeout=5))
-            self.assertFalse(_row_for("sess-lit-prefix").unseen)
+            try:
+                app_lit.launch_profile = "default"
+                app_lit._on_session_resumed("sess-lit-prefix", lit_resume_payload)
+                self.assertTrue(_row_for("sess-lit-prefix").unseen)
+                app_lit._render()
+                self.assertIsNotNone(app_lit.last_seen_ack)
+                self.assertTrue(app_lit.last_seen_ack.result(timeout=5))
+                self.assertFalse(_row_for("sess-lit-prefix").unseen)
+            finally:
+                if app_lit.seen_store is not None:
+                    app_lit.seen_store.close(wait=True)
 
             # 3. Corrupt/unsupported \x00json: rows stay conservative (not ackable)
             self.assertFalse(

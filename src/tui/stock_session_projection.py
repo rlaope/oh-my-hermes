@@ -15,6 +15,7 @@ import re
 from typing import Any
 
 from .markdown import clean_text
+from .transcript import is_interrupt_sentinel
 
 _CONTENT_JSON_PREFIX = "\x00json:"
 _HISTORY_TEXT_KINDS = frozenset({"text", "input_text", "output_text"})
@@ -272,6 +273,8 @@ def project_stock_row(
             variants = (invocation,)
 
     if not raw_text.strip():
+        return None
+    if role == "assistant" and is_interrupt_sentinel(raw_text):
         return None
 
     return ProjectedRow(

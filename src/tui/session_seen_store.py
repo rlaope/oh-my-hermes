@@ -30,7 +30,8 @@ from ..plugin_bundle.omh import sqlite_readonly
 from .bot_board import _no_connection_open
 from .history import history_path
 
-DEFAULT_DB_NAME = "tui_session_seen.db"
+DEFAULT_DB_SUBDIR = "tui"
+DEFAULT_DB_NAME = "session_seen.db"
 _BUSY_TIMEOUT_MS = 2000
 _SQLITE_TIMEOUT_S = 2.0
 _SQLITE_INT_MAX = (1 << 63) - 1
@@ -220,14 +221,14 @@ def seen_db_path(omh_home: Path | str | None) -> Path | None:
     text = str(omh_home).strip()
     if not text:
         return None
-    return Path(text) / DEFAULT_DB_NAME
+    return Path(text) / DEFAULT_DB_SUBDIR / DEFAULT_DB_NAME
 
 
 def _safe_regular_target(path: Path, *, create_parent: bool) -> bool:
     if path.is_symlink():
         return False
     parent = path.parent
-    if parent.is_symlink():
+    if parent.is_symlink() or parent.parent.is_symlink():
         return False
     if create_parent and not parent.exists():
         parent.mkdir(parents=True, exist_ok=True, mode=0o700)
@@ -238,26 +239,46 @@ def _safe_regular_target(path: Path, *, create_parent: bool) -> bool:
     return True
 
 
+def _has_wal_sidecar(path: Path) -> bool:
+    return (
+        path.with_name(path.name + "-wal").exists()
+        or path.with_name(path.name + "-shm").exists()
+    )
+
+
 def _connect_rw(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(
         path,
         timeout=_SQLITE_TIMEOUT_S,
         isolation_level=None,
     )
-    conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
-    conn.execute("PRAGMA journal_mode = WAL")
-    conn.execute("PRAGMA synchronous = NORMAL")
+    ok = False
+    try:
+        conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+        conn.execute("PRAGMA journal_mode = WAL")
+        conn.execute("PRAGMA synchronous = NORMAL")
+        ok = True
+    finally:
+        if not ok:
+            conn.close()
     return conn
 
 
-def _connect_ro(path: Path) -> sqlite3.Connection:
+def _connect_ro(path: Path, *, immutable: bool | None = None) -> sqlite3.Connection:
+    use_immutable = (_no_connection_open(path) and not _has_wal_sidecar(path)) if immutable is None else immutable
     conn = sqlite_readonly.connect_readonly(
         path,
         timeout=_SQLITE_TIMEOUT_S,
-        immutable=_no_connection_open(path),
+        immutable=use_immutable,
     )
-    conn.isolation_level = None
-    conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+    ok = False
+    try:
+        conn.isolation_level = None
+        conn.execute(f"PRAGMA busy_timeout = {_BUSY_TIMEOUT_MS}")
+        ok = True
+    finally:
+        if not ok:
+            conn.close()
     return conn
 
 
@@ -313,6 +334,8 @@ class SessionSeenStore:
         self._lock = threading.Lock()
         self._executor: ThreadPoolExecutor | None = None
         self._closed = False
+        self._coalesced_gen: dict[object, int] = {}
+        self._coalesced_fn: dict[object, Callable[[], Any]] = {}
 
     @property
     def path(self) -> Path | None:
@@ -362,51 +385,60 @@ class SessionSeenStore:
         try:
             if not self._path.exists() or not _safe_regular_target(self._path, create_parent=False):
                 return {}
-            out: dict[_T, SeenReceipt] = {}
-            with closing(_connect_ro(self._path)) as conn:
-                conn.execute("BEGIN")
+            use_immutable = _no_connection_open(self._path) and not _has_wal_sidecar(self._path)
+            attempts = (True, False) if use_immutable else (False,)
+            for attempt_idx, immutable_flag in enumerate(attempts):
+                out: dict[_T, SeenReceipt] = {}
                 try:
-                    if not _has_current_schema(conn):
-                        return {}
-                    all_ids = sorted({cid for _, ids in entries for cid in ids})
-                    ids_json = json.dumps(all_ids)
-                    alias_to_conv: dict[str, str] = {}
-                    for alias_id, conv_id in conn.execute(
-                        "SELECT alias_id, conversation_id FROM seen_aliases"
-                        " WHERE os_user = ? AND authority_root = ? AND profile = ?"
-                        " AND store_dev = ? AND store_ino = ?"
-                        " AND alias_id IN (SELECT value FROM json_each(?))",
-                        (os_user, authority_root, norm_profile, dev_text, ino_text, ids_json),
-                    ):
-                        alias_to_conv[str(alias_id)] = str(conv_id)
+                    with closing(_connect_ro(self._path, immutable=immutable_flag)) as conn:
+                        conn.execute("BEGIN")
+                        try:
+                            if not _has_current_schema(conn):
+                                return {}
+                            all_ids = sorted({cid for _, ids in entries for cid in ids})
+                            ids_json = json.dumps(all_ids)
+                            alias_to_conv: dict[str, str] = {}
+                            for alias_id, conv_id in conn.execute(
+                                "SELECT alias_id, conversation_id FROM seen_aliases"
+                                " WHERE os_user = ? AND authority_root = ? AND profile = ?"
+                                " AND store_dev = ? AND store_ino = ?"
+                                " AND alias_id IN (SELECT value FROM json_each(?))",
+                                (os_user, authority_root, norm_profile, dev_text, ino_text, ids_json),
+                            ):
+                                alias_to_conv[str(alias_id)] = str(conv_id)
 
-                    conv_ids = sorted(set(all_ids) | set(alias_to_conv.values()))
-                    receipts_by_conv: dict[str, SeenReceipt] = {}
-                    for row in conn.execute(
-                        "SELECT conversation_id, store_dev, store_ino, seen_row_id, seen_first_id,"
-                        " seen_message_uid, seen_display_identity, seen_at"
-                        " FROM seen_receipts"
-                        " WHERE os_user = ? AND authority_root = ? AND profile = ?"
-                        " AND store_dev = ? AND store_ino = ?"
-                        " AND conversation_id IN (SELECT value FROM json_each(?))",
-                        (os_user, authority_root, norm_profile, dev_text, ino_text, json.dumps(conv_ids)),
-                    ):
-                        receipt = _receipt_from_row(row)
-                        receipts_by_conv[receipt.conversation_id] = receipt
+                            conv_ids = sorted(set(all_ids) | set(alias_to_conv.values()))
+                            receipts_by_conv: dict[str, SeenReceipt] = {}
+                            for row in conn.execute(
+                                "SELECT conversation_id, store_dev, store_ino, seen_row_id, seen_first_id,"
+                                " seen_message_uid, seen_display_identity, seen_at"
+                                " FROM seen_receipts"
+                                " WHERE os_user = ? AND authority_root = ? AND profile = ?"
+                                " AND store_dev = ? AND store_ino = ?"
+                                " AND conversation_id IN (SELECT value FROM json_each(?))",
+                                (os_user, authority_root, norm_profile, dev_text, ino_text, json.dumps(conv_ids)),
+                            ):
+                                receipt = _receipt_from_row(row)
+                                receipts_by_conv[receipt.conversation_id] = receipt
 
-                    for key, ids in entries:
-                        best: SeenReceipt | None = None
-                        for cid in ids:
-                            target = alias_to_conv.get(cid, cid)
-                            receipt = receipts_by_conv.get(target) or receipts_by_conv.get(cid)
-                            if receipt is not None and (best is None or receipt.first_id > best.first_id):
-                                best = receipt
-                        if best is not None:
-                            out[key] = best
-                finally:
-                    if conn.in_transaction:
-                        conn.rollback()
-            return out
+                            for key, ids in entries:
+                                best: SeenReceipt | None = None
+                                for cid in ids:
+                                    target = alias_to_conv.get(cid, cid)
+                                    receipt = receipts_by_conv.get(target) or receipts_by_conv.get(cid)
+                                    if receipt is not None and (best is None or receipt.first_id > best.first_id):
+                                        best = receipt
+                                if best is not None:
+                                    out[key] = best
+                        finally:
+                            if conn.in_transaction:
+                                conn.rollback()
+                    return out
+                except sqlite3.Error:
+                    if attempt_idx + 1 < len(attempts):
+                        continue
+                    raise
+            return {}
         except (OSError, sqlite3.Error, ValueError, OverflowError):
             return {}
 
@@ -591,6 +623,37 @@ class SessionSeenStore:
             if self._executor is None:
                 self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="omh-seen-store")
             future = self._executor.submit(fn)
+        if wake is not None:
+            future.add_done_callback(lambda _finished: wake())
+        return future
+
+    def submit_coalesced(
+        self,
+        key: object,
+        fn: Callable[[], _T],
+        *,
+        wake: Callable[[], None] | None = None,
+    ) -> Future[_T] | None:
+        """Coalesce queued operations sharing `key` so rapid bursts run only the latest call."""
+        with self._lock:
+            if self._closed:
+                return None
+            if self._executor is None:
+                self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="omh-seen-store")
+            gen = self._coalesced_gen.get(key, 0) + 1
+            self._coalesced_gen[key] = gen
+            self._coalesced_fn[key] = fn
+
+            def _run_latest() -> Any:
+                with self._lock:
+                    if self._coalesced_gen.get(key) != gen:
+                        return False
+                    latest = self._coalesced_fn.pop(key, None)
+                if latest is None:
+                    return False
+                return latest()
+
+            future = self._executor.submit(_run_latest)
         if wake is not None:
             future.add_done_callback(lambda _finished: wake())
         return future

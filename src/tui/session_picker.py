@@ -751,7 +751,7 @@ class SessionPicker:
             parts = [Span(value, style)]
             used = cell_width(value)
             if show_badge:
-                badge_style = style if highlighted else replace(theme.ok, bold=True)
+                badge_style = replace(style, fg=theme.ok.fg, bold=True) if highlighted else replace(theme.ok, bold=True)
                 parts.append(Span(" " + badge_text, badge_style))
                 used += badge_space
             for idx, ((fact, fact_style), (_, size)) in enumerate(zip(facts, columns)):

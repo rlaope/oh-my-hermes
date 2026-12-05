@@ -751,14 +751,25 @@ class SessionNewActivityTests(unittest.TestCase):
         self.assertFalse(self._row_for(Inventory.read(self.env), "default", "sc").unseen)
         app._leave_pager()
 
-        # 4) Clipped wide line at cols=40 must not ack; widening terminal + app to cols=140 acks.
-        self._set_size(app, 40, 24)
+        # 4) Wide line opened at cols=40 wraps cleanly and acks; narrowing an already-open pager
+        # (140 -> 40) clips lines and withholds ack until widened back to cols=140.
+        self._set_size(app, 140, 24)
         row_d = self._row_for(inv, "default", "sd")
         prev_ack = app.last_seen_ack
         app._show_session_history(row_d, inv.transcript(self.env, row_d.local), local=True)
+        self._set_size(app, 40, 24)
         app._render()
         self.assertIs(app.last_seen_ack, prev_ack)
         self._set_size(app, 140, 24)
+        app._render()
+        self.assertIsNot(app.last_seen_ack, prev_ack)
+        self.assertTrue(app.last_seen_ack.result(5))
+        app._leave_pager()
+
+        # Reopening at cols=40 wraps the long paragraph to fit 40 columns and acks cleanly.
+        self._set_size(app, 40, 24)
+        prev_ack = app.last_seen_ack
+        app._show_session_history(row_d, inv.transcript(self.env, row_d.local), local=True)
         app._render()
         self.assertIsNot(app.last_seen_ack, prev_ack)
         self.assertTrue(app.last_seen_ack.result(5))
@@ -1477,3 +1488,193 @@ class SessionNewActivityTests(unittest.TestCase):
                 self.assertFalse(future.result(timeout=5.0))
         finally:
             app.seen_store.close(wait=True)
+
+    def test_carry_tool_calling_live_turns_with_and_without_commentary_ack_cleanly(self) -> None:
+        with closing(create_stock_store(self.default_db)) as db:
+            insert_session(db, "s-tools", "Tool Turn", activity=200)
+            insert_message(db, "s-tools", "user", "initial", msg_id=1, timestamp=101)
+            insert_message(db, "s-tools", "assistant", "ready", msg_id=2, timestamp=102)
+            db.commit()
+        self.assertTrue(ack_rendered_rows(self.env, profile="default", session_id="s-tools", row_ids=[1, 2]))
+
+        # Turn 1: tool call without commentary -> 4 rows [user=3, empty-assistant=4, tool=5, final=6]
+        with closing(sqlite3.connect(self.default_db)) as db:
+            insert_message(db, "s-tools", "user", "check files", msg_id=3, timestamp=103)
+            insert_message(db, "s-tools", "assistant", "", msg_id=4, timestamp=104)
+            insert_message(db, "s-tools", "tool", "file1.py", msg_id=5, timestamp=105)
+            insert_message(db, "s-tools", "assistant", "Found file1.py", msg_id=6, timestamp=106)
+            db.commit()
+        self.assertTrue(self._row_for(Inventory.read(self.env), "default", "s-tools").unseen)
+
+        app, _ = self._make_app()
+        app.launch_profile = "default"
+        app.stored_id = "s-tools"
+        app.transcript.add_user("check files")
+        app._on_event(Event("message.start", app.sid, {}))
+        app._render()
+        app._on_event(Event("message.delta", app.sid, {"text": "Found file1.py"}))
+        app._on_event(Event("message.complete", app.sid, {
+            "text": "Found file1.py",
+            "status": "complete",
+            "persisted_turn": {"row_ids": [3, 4, 5, 6], "final_assistant_row_id": 6, "complete": True},
+        }))
+        app._render()
+        self.assertIsNotNone(app.last_seen_ack)
+        self.assertTrue(app.last_seen_ack.result(5))
+        self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-tools").unseen)
+
+        # Turn 2: tool call WITH intermediate commentary -> [user=7, commentary=8, tool=9, final=10]
+        with closing(sqlite3.connect(self.default_db)) as db:
+            insert_message(db, "s-tools", "user", "run tests", msg_id=7, timestamp=107)
+            insert_message(db, "s-tools", "assistant", "Running pytest now", msg_id=8, timestamp=108)
+            insert_message(db, "s-tools", "tool", "10 passed", msg_id=9, timestamp=109)
+            insert_message(db, "s-tools", "assistant", "All 10 tests pass", msg_id=10, timestamp=110)
+            db.commit()
+        self.assertTrue(self._row_for(Inventory.read(self.env), "default", "s-tools").unseen)
+
+        app.transcript.add_user("run tests")
+        app._on_event(Event("message.start", app.sid, {}))
+        app._on_event(Event("message.interim", app.sid, {"text": "Running pytest now"}))
+        app._render()
+        app._on_event(Event("message.delta", app.sid, {"text": "All 10 tests pass"}))
+        app._on_event(Event("message.complete", app.sid, {
+            "text": "All 10 tests pass",
+            "status": "complete",
+            "persisted_turn": {"row_ids": [7, 8, 9, 10], "final_assistant_row_id": 10, "complete": True},
+        }))
+        app._render()
+        self.assertTrue(app.last_seen_ack.result(5))
+        self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-tools").unseen)
+
+    def test_carry_compacted_and_rotated_sessions_first_open_ack_without_gap(self) -> None:
+        # 1) In-place compaction: rows 1,2 compacted (active=0, compacted=1); active rows are 4,5.
+        with closing(create_stock_store(self.default_db)) as db:
+            insert_session(db, "s-cmp", "Compacted", activity=300)
+            insert_message(db, "s-cmp", "user", "old q", msg_id=1, timestamp=101, active=0, compacted=1, display_identity="c1")
+            insert_message(db, "s-cmp", "assistant", "old a", msg_id=2, timestamp=102, active=0, compacted=1, display_identity="c2")
+            insert_message(db, "s-cmp", "assistant", "old a", msg_id=4, timestamp=104, active=1, compacted=0, display_identity="c2")
+            insert_message(db, "s-cmp", "assistant", "fresh", msg_id=5, timestamp=105, active=1, compacted=0, display_identity="c5")
+            # 2) Compression-rotated child s-rot-2 whose parent s-rot-1 kept active=1 rows 10,11.
+            insert_session(db, "s-rot-1", "Rotated", activity=200)
+            db.execute("UPDATE sessions SET end_reason = 'compression', ended_at = 250 WHERE id = 's-rot-1'")
+            insert_message(db, "s-rot-1", "user", "p-q", msg_id=10, timestamp=200, active=1, display_identity="r10")
+            insert_message(db, "s-rot-1", "assistant", "p-a", msg_id=11, timestamp=201, active=1, display_identity="r11")
+            insert_session(db, "s-rot-2", "Rotated", activity=350, parent="s-rot-1")
+            insert_message(db, "s-rot-2", "assistant", "p-a", msg_id=12, timestamp=202, active=1, display_identity="r11")
+            insert_message(db, "s-rot-2", "assistant", "child reply", msg_id=13, timestamp=203, active=1, display_identity="r13")
+            db.commit()
+
+        # First open of compacted s-cmp only receives active rows [4, 5].
+        self.assertTrue(ack_rendered_rows(
+            self.env,
+            profile="default",
+            session_id="s-cmp",
+            row_ids=[4, 5],
+            row_proofs=[
+                RenderedRowProof(row_id=4, role="assistant", text="old a"),
+                RenderedRowProof(row_id=5, role="assistant", text="fresh"),
+            ],
+        ))
+        self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-cmp").unseen)
+
+        # First open of rotated child s-rot-2 only receives child rows [12, 13].
+        self.assertTrue(ack_rendered_rows(
+            self.env,
+            profile="default",
+            session_id="s-rot-2",
+            row_ids=[12, 13],
+            row_proofs=[
+                RenderedRowProof(row_id=12, role="assistant", text="p-a"),
+                RenderedRowProof(row_id=13, role="assistant", text="child reply"),
+            ],
+        ))
+        self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-rot-2").unseen)
+
+    def test_carry_long_resumed_session_and_interrupt_sentinel_and_highlight_and_conn_close(self) -> None:
+        from omh.tui.session_seen_store import _connect_ro, _connect_rw
+        from omh.tui.transcript import INTERRUPT_SENTINEL_FIXED, INTERRUPT_SENTINEL_TAIL
+
+        sentinel = f"{INTERRUPT_SENTINEL_FIXED}12.5{INTERRUPT_SENTINEL_TAIL}"
+        with closing(create_stock_store(self.default_db)) as db:
+            insert_session(db, "s-long", "Long Chat", activity=900)
+            for idx in range(1, 141):
+                role = "user" if idx % 2 else "assistant"
+                insert_message(db, "s-long", role, f"line-{idx}\nextra-{idx}", msg_id=idx, timestamp=100 + idx)
+            insert_session(db, "s-sent", "Sentinel", activity=400)
+            insert_message(db, "s-sent", "user", "hello", msg_id=201, timestamp=301)
+            insert_message(db, "s-sent", "assistant", sentinel, msg_id=202, timestamp=302)
+            insert_message(db, "s-sent", "assistant", "real reply", msg_id=203, timestamp=303)
+            db.commit()
+
+        # Baseline receipt on s-long at row 1, then resume all 140 messages (exceeds REDRAW_TAIL_ROWS).
+        self.assertTrue(ack_rendered_rows(self.env, profile="default", session_id="s-long", row_ids=[1]))
+        self.assertTrue(self._row_for(Inventory.read(self.env), "default", "s-long").unseen)
+
+        app, _ = self._make_app()
+        # Verify lazy session.create (launch_profile == "") adopts profile_name on resume.
+        app.launch_profile = ""
+        long_msgs = [
+            {"role": "user" if idx % 2 else "assistant", "text": f"line-{idx}\nextra-{idx}", "row_id": idx}
+            for idx in range(1, 141)
+        ]
+        app._on_session_resumed("s-long", {
+            "session_id": "live-long",
+            "stored_session_id": "s-long",
+            "messages": long_msgs,
+            "info": {"profile_name": "default"},
+        })
+        self.assertEqual(app.launch_profile, "default")
+        app._render()
+        self.assertIsNotNone(app.last_seen_ack)
+        self.assertTrue(app.last_seen_ack.result(5))
+        self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-long").unseen)
+
+        # Interrupt sentinel does not trigger unseen or misbind proofs on resume.
+        self.assertTrue(ack_rendered_rows(self.env, profile="default", session_id="s-sent", row_ids=[201]))
+        # Sentinel alone is ineligible; only 203 makes it unseen, and resuming [201, 202(sentinel), 203] clears it.
+        app._on_session_resumed("s-sent", {
+            "session_id": "live-sent",
+            "stored_session_id": "s-sent",
+            "messages": [
+                {"role": "user", "text": "hello", "row_id": 201},
+                {"role": "assistant", "text": sentinel, "row_id": 202},
+                {"role": "assistant", "text": "real reply", "row_id": 203},
+            ],
+            "info": {"profile_name": "default"},
+        })
+        app._render()
+        self.assertTrue(app.last_seen_ack.result(5))
+        self.assertFalse(self._row_for(Inventory.read(self.env), "default", "s-sent").unseen)
+
+        # Highlighted New badge preserves theme.ok.fg so it stays distinct from the highlighted title.
+        r1 = SessionRow("s1", "Selected Unseen", "", 100, 1, 300, profile="default", unseen=True)
+        picker = SessionPicker([r1], current="other", profiles=("default",))
+        lines = picker.lines(80, DEFAULT_THEME, 10, 400)
+        selected_line = next(line for line in lines if "Selected Unseen" in line_text(line))
+        badge_span = next(span for span in selected_line if "New" in span.text)
+        self.assertEqual(badge_span.style.fg, DEFAULT_THEME.ok.fg)
+        self.assertTrue(badge_span.style.bold)
+
+        # Connection leak guard: PRAGMA failure closes the underlying sqlite3 connection.
+        class _FailPragmaConn:
+            def __init__(self) -> None:
+                self.closed = False
+                self.isolation_level = None
+
+            def execute(self, _sql: str) -> None:
+                raise sqlite3.OperationalError("pragma failed")
+
+            def close(self) -> None:
+                self.closed = True
+
+        fake_rw = _FailPragmaConn()
+        with mock.patch("omh.tui.session_seen_store.sqlite3.connect", return_value=fake_rw):
+            with self.assertRaises(sqlite3.OperationalError):
+                _connect_rw(self.omh_home / "tui" / "session_seen.db")
+        self.assertTrue(fake_rw.closed)
+
+        fake_ro = _FailPragmaConn()
+        with mock.patch("omh.tui.session_seen_store.sqlite_readonly.connect_readonly", return_value=fake_ro):
+            with self.assertRaises(sqlite3.OperationalError):
+                _connect_ro(self.omh_home / "tui" / "session_seen.db")
+        self.assertTrue(fake_ro.closed)
