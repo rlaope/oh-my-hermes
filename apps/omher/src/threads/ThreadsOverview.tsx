@@ -1,19 +1,20 @@
 // At-a-glance multi-bot threads overview: every bot's threads grouped side-by-side with live progress, hover peek,
 // right-side detail inspector on click, and direct jump into the thread conversation on double-click / Enter / Open.
-// Read-only over existing store state (no new bridge RPCs).
-import { useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
+// Read-only over existing store state (no new bridge RPCs). Elapsed timers are isolated so the board never recomputes on 1s ticks.
+import { memo, useCallback, useEffect, useMemo, useState, type KeyboardEvent, type MouseEvent } from "react";
 import { useStore } from "../state/store";
 import { shortTime } from "../app/time";
 import { liveSpan } from "../lib/runs";
 import { useNow } from "../elsewhere/useNow";
 import { DoneMark } from "../sidebar/BotRow";
-import { doneMark } from "../state/workStatus";
+import { doneMark, isStalled, quietMinutes } from "../state/workStatus";
 import { t } from "../i18n";
 import { Avatar, CloseIcon, IconButton } from "../ui";
 import { HarnessStack } from "../harness/HarnessMark";
 import { StatusGlyph } from "./StatusGlyph";
 import { PrMark, shownPrs, useThreadPrs } from "./ThreadPrs";
-import { buildOverview, folderLeaf, type OverviewFilter, type ThreadOverviewEntry } from "./overviewModel";
+import type { ThreadPr } from "./prs";
+import { buildOverview, folderLeaf, type OverviewCounts, type OverviewFilter, type ThreadOverviewEntry } from "./overviewModel";
 import type { ThreadStatus } from "./status";
 import "../pages/pages.css";
 import "../tasks/tasks.css";
@@ -26,6 +27,21 @@ const FILTERS = [
   { id: "unread", label: "threads.ov.filterUnread" },
   { id: "done", label: "threads.ov.filterDone" },
 ] as const satisfies readonly { id: OverviewFilter; label: Parameters<typeof t>[0] }[];
+
+function filterCount(counts: OverviewCounts, id: OverviewFilter): number {
+  switch (id) {
+    case "all":
+      return counts.total;
+    case "active":
+      return counts.working + counts.needs;
+    case "needs_you":
+      return counts.needs;
+    case "unread":
+      return counts.unread;
+    case "done":
+      return counts.done;
+  }
+}
 
 function statusLabel(st: ThreadStatus): string {
   switch (st) {
@@ -64,7 +80,136 @@ function PlusIcon() {
   );
 }
 
+/** Isolated 1-second timer so live ticking never re-renders sibling cards or rebuilds the overview model. */
+const ElapsedSpan = memo(function ElapsedSpan({ startedAt, className }: { startedAt: number; className?: string }) {
+  const nowMs = useNow(true, 1_000);
+  return <span className={className}>{liveSpan(Math.max(0, (nowMs - startedAt) / 1000))}</span>;
+});
+
+/** Isolated stall badge ticking every 30s only for running threads. */
+const StallNote = memo(function StallNote({ chat }: { chat: ThreadOverviewEntry["chat"] }) {
+  const nowMs = useNow(!!chat?.turn, 30_000);
+  if (!chat || !isStalled(chat, nowMs)) return null;
+  return <span className="th-ov-stalled">{t("work.nowQuiet", { m: quietMinutes(chat, nowMs) })}</span>;
+});
+
 type HoverState = { key: string; x: number; y: number };
+
+interface ThreadCardProps {
+  entry: ThreadOverviewEntry;
+  pr: ThreadPr | undefined;
+  remote: boolean;
+  isSelected: boolean;
+  onSelect: (key: string) => void;
+  onOpen: (entry: ThreadOverviewEntry) => void;
+  onHover: (entry: ThreadOverviewEntry, e: MouseEvent<HTMLElement>) => void;
+  onLeave: (key: string) => void;
+}
+
+const ThreadCard = memo(function ThreadCard({
+  entry,
+  pr,
+  remote,
+  isSelected,
+  onSelect,
+  onOpen,
+  onHover,
+  onLeave,
+}: ThreadCardProps) {
+  const title = entry.row.title || t("thread.untitled");
+  const done = entry.status === "needs_you" || entry.startedAtMs !== null ? null : doneMark(entry.chat, Date.now());
+  const leaf = folderLeaf(entry.row.cwd);
+  const subText =
+    entry.status === "needs_you" && entry.ask
+      ? entry.ask
+      : entry.status === "running" && entry.liveStep
+        ? entry.liveStep
+        : entry.previewText;
+  const subCls = entry.status === "needs_you" ? "ask" : entry.status === "running" ? "live" : "";
+
+  const onKeyDown = (e: KeyboardEvent<HTMLElement>) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      onOpen(entry);
+    }
+  };
+
+  return (
+    <li>
+      <div
+        role="button"
+        tabIndex={0}
+        className={`th-ov-card${isSelected ? " selected" : ""}`}
+        data-state={entry.status}
+        data-testid={`threads-ov-card-${entry.row.thread}`}
+        onClick={() => onSelect(entry.key)}
+        onDoubleClick={() => onOpen(entry)}
+        onKeyDown={onKeyDown}
+        onMouseEnter={(e) => onHover(entry, e)}
+        onMouseLeave={() => onLeave(entry.key)}
+      >
+        <div className="th-ov-card-top">
+          <StatusGlyph status={entry.status} />
+          <span className="th-ov-card-title">{title}</span>
+          {entry.status === "needs_you" ? (
+            <span className="th-ov-needs-pill">{t("thread.st.needs")}</span>
+          ) : entry.unread > 0 ? (
+            <span className="th-ov-unread" aria-label={t("thread.unread", { n: entry.unread })}>
+              {entry.unread}
+            </span>
+          ) : null}
+          {entry.status !== "needs_you" && entry.startedAtMs !== null ? (
+            <ElapsedSpan startedAt={entry.startedAtMs} className="th-ov-card-time" />
+          ) : done ? (
+            <DoneMark
+              done={done}
+              testId={`threads-ov-done-${entry.row.thread}`}
+              slotId={`ov:${entry.key}`}
+              className="th-ov-card-time"
+            />
+          ) : entry.status !== "needs_you" && entry.previewTs > 0 ? (
+            <span className="th-ov-card-time">{shortTime(entry.previewTs)}</span>
+          ) : null}
+          <button
+            type="button"
+            className="th-ov-jump"
+            aria-label={t("threads.ov.openChat")}
+            title={t("threads.ov.openChat")}
+            data-testid={`threads-ov-jump-${entry.row.thread}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpen(entry);
+            }}
+          >
+            <ArrowRightIcon />
+          </button>
+        </div>
+
+        <div className={`th-ov-card-sub ${subCls}`}>{subText}</div>
+
+        {(leaf || entry.plan || pr || entry.harnesses.length > 0 || entry.startedAtMs !== null) && (
+          <div className="th-ov-card-foot">
+            {leaf && <span className="th-ov-folder" title={entry.row.cwd}>{leaf}</span>}
+            {entry.plan && (
+              <span className="th-ov-plan" data-testid={`threads-ov-plan-${entry.row.thread}`}>
+                <span className="th-ov-plan-track" aria-hidden="true">
+                  <span
+                    className="th-ov-plan-fill"
+                    style={{ width: `${Math.round((entry.plan.done / Math.max(entry.plan.total, 1)) * 100)}%` }}
+                  />
+                </span>
+                <span>{entry.plan.done}/{entry.plan.total}</span>
+              </span>
+            )}
+            {entry.startedAtMs !== null && <StallNote chat={entry.chat} />}
+            {entry.harnesses.length > 0 && <HarnessStack items={entry.harnesses} />}
+            {pr && <PrMark pr={pr} remote={remote} />}
+          </div>
+        )}
+      </div>
+    </li>
+  );
+});
 
 export function ThreadsOverview() {
   const s = useStore();
@@ -74,15 +219,11 @@ export function ThreadsOverview() {
   const [selectedKey, setSelectedKey] = useState<string | null>(null);
   const [hover, setHover] = useState<HoverState | null>(null);
 
-  const anyBusyRaw = useMemo(
-    () =>
-      Object.entries(s.threads).some(([bot, rows]) =>
-        rows.some((r) => !!s.chats[`fold:${bot}:${r.thread}`]?.turn || r.running),
-      ),
-    [s.threads, s.chats],
+  const data = useMemo(
+    () => buildOverview(s, filter, query),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [s.bots, s.ui.roster, s.threads, s.chats, s.unread, filter, query],
   );
-  const nowMs = useNow(anyBusyRaw, 1_000);
-  const data = useMemo(() => buildOverview(s, nowMs, filter, query), [s, nowMs, filter, query]);
 
   const entriesByKey = useMemo(() => {
     const map = new Map<string, ThreadOverviewEntry>();
@@ -90,12 +231,14 @@ export function ThreadsOverview() {
     return map;
   }, [data.groups]);
 
-  // Trigger PR lookups for visible threads (same read-only cache as ThreadTree).
+  // Trigger PR cache reads only when the set of visible threads actually changes.
   useEffect(() => {
+    if (!data.visibleKey) return;
     for (const g of data.groups) {
       for (const e of g.entries) prs.show(g.bot.name, e.row.thread);
     }
-  }, [data.groups, prs]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.visibleKey, prs]);
 
   const selected = selectedKey ? (entriesByKey.get(selectedKey) ?? null) : null;
   const hovered = hover && hover.key !== selectedKey ? (entriesByKey.get(hover.key) ?? null) : null;
@@ -115,46 +258,72 @@ export function ThreadsOverview() {
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedKey, s]);
 
-  const openThread = (entry: ThreadOverviewEntry) => {
-    setHover(null);
-    void s.openThread(entry.bot.name, entry.row.thread);
-  };
+  const handleSelect = useCallback((key: string) => {
+    setSelectedKey((prev) => (prev === key ? null : key));
+  }, []);
 
-  const onCardHover = (entry: ThreadOverviewEntry, e: MouseEvent<HTMLElement>) => {
+  const openThread = useCallback(
+    (entry: ThreadOverviewEntry) => {
+      setHover(null);
+      void s.openThread(entry.bot.name, entry.row.thread);
+    },
+    [s],
+  );
+
+  const onCardHover = useCallback((entry: ThreadOverviewEntry, e: MouseEvent<HTMLElement>) => {
     const rect = e.currentTarget.getBoundingClientRect();
-    const peekW = 310;
+    const peekW = 320;
     const x = rect.right + 12 + peekW < window.innerWidth ? rect.right + 10 : Math.max(12, rect.left - peekW - 10);
-    const y = Math.min(Math.max(12, rect.top), Math.max(12, window.innerHeight - 240));
+    const y = Math.min(Math.max(12, rect.top), Math.max(12, window.innerHeight - 250));
     setHover({ key: entry.key, x, y });
+  }, []);
+
+  const onCardLeave = useCallback((key: string) => {
+    setHover((h) => (h?.key === key ? null : h));
+  }, []);
+
+  const toggleStatFilter = (target: OverviewFilter) => {
+    setFilter((prev) => (prev === target ? "all" : target));
   };
 
-  const onCardKeyDown = (entry: ThreadOverviewEntry, e: KeyboardEvent<HTMLElement>) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      openThread(entry);
-    }
-  };
+  const selectedMsgCount = selected ? Math.max(selected.row.message_count, selected.recent.length) : 0;
 
   return (
     <section className="pg" data-testid="threads-overview">
       <header className="head pg-head th-ov-head">
         <span className="head-name">{t("threads.ov.title")}</span>
         <span className="th-ov-stats">
-          <span className="th-ov-stat">{t("threads.ov.count", { n: data.counts.total })}</span>
+          <button
+            type="button"
+            className={`th-ov-stat${filter === "all" ? " active" : ""}`}
+            onClick={() => setFilter("all")}
+          >
+            {t("threads.ov.count", { n: data.counts.total })}
+          </button>
           {data.counts.working > 0 && (
-            <span className="th-ov-stat working" data-testid="threads-ov-working">
+            <button
+              type="button"
+              className={`th-ov-stat working${filter === "active" ? " active" : ""}`}
+              onClick={() => toggleStatFilter("active")}
+              data-testid="threads-ov-working"
+            >
               <span className="th-ov-dot" aria-hidden="true" />
               {t("threads.ov.workingCount", { n: data.counts.working })}
-            </span>
+            </button>
           )}
           {data.counts.needs > 0 && (
-            <span className="th-ov-stat needs" data-testid="threads-ov-needs">
+            <button
+              type="button"
+              className={`th-ov-stat needs${filter === "needs_you" ? " active" : ""}`}
+              onClick={() => toggleStatFilter("needs_you")}
+              data-testid="threads-ov-needs"
+            >
               <span className="th-ov-dot" aria-hidden="true" />
               {t("threads.ov.needsCount", { n: data.counts.needs })}
-            </span>
+            </button>
           )}
         </span>
-        <span className="head-gap" />
+        <span className="th-ov-head-spacer" />
         <IconButton label={t("tasks.close")} onClick={() => s.closeSettings()} data-testid="threads-ov-close">
           <CloseIcon />
         </IconButton>
@@ -162,19 +331,23 @@ export function ThreadsOverview() {
 
       <div className="th-ov-bar">
         <div className="tk-seg" role="tablist" aria-label={t("threads.ov.title")}>
-          {FILTERS.map((f) => (
-            <button
-              key={f.id}
-              type="button"
-              role="tab"
-              aria-selected={filter === f.id}
-              className={filter === f.id ? "on" : ""}
-              onClick={() => setFilter(f.id)}
-              data-testid={`threads-ov-filter-${f.id}`}
-            >
-              {t(f.label)}
-            </button>
-          ))}
+          {FILTERS.map((f) => {
+            const n = filterCount(data.counts, f.id);
+            return (
+              <button
+                key={f.id}
+                type="button"
+                role="tab"
+                aria-selected={filter === f.id}
+                className={filter === f.id ? "on" : ""}
+                onClick={() => setFilter(f.id)}
+                data-testid={`threads-ov-filter-${f.id}`}
+              >
+                {t(f.label)}
+                {n > 0 && <span className="th-ov-tab-n">{n}</span>}
+              </button>
+            );
+          })}
         </div>
         <input
           type="search"
@@ -228,107 +401,53 @@ export function ThreadsOverview() {
                       )}
                     </div>
 
-                    {group.entries.length === 0 ? (
-                      <div className="th-ov-bot-empty">{t("threads.ov.botEmpty")}</div>
-                    ) : (
-                      <ul className="th-ov-list">
-                        {group.entries.map((entry) => {
-                          const title = entry.row.title || t("thread.untitled");
-                          const isSelected = selectedKey === entry.key;
-                          const done = entry.status === "needs_you" ? null : doneMark(entry.chat, nowMs);
-                          const pr = shownPrs(entry.chat?.items, prs.get(group.bot.name, entry.row.thread))[0];
-                          const leaf = folderLeaf(entry.row.cwd);
-                          const subText =
-                            entry.status === "needs_you" && entry.ask
-                              ? entry.ask
-                              : entry.status === "running" && entry.liveStep
-                                ? entry.liveStep
-                                : entry.preview.text;
-                          const subCls =
-                            entry.status === "needs_you"
-                              ? "ask"
-                              : entry.status === "running"
-                                ? "live"
-                                : "";
-                          return (
-                            <li key={entry.key}>
-                              <div
-                                role="button"
-                                tabIndex={0}
-                                className={`th-ov-card${isSelected ? " selected" : ""}`}
-                                data-state={entry.status}
-                                data-testid={`threads-ov-card-${entry.row.thread}`}
-                                onClick={() => setSelectedKey(isSelected ? null : entry.key)}
-                                onDoubleClick={() => openThread(entry)}
-                                onKeyDown={(e) => onCardKeyDown(entry, e)}
-                                onMouseEnter={(e) => onCardHover(entry, e)}
-                                onMouseLeave={() => setHover((h) => (h?.key === entry.key ? null : h))}
-                              >
-                                <div className="th-ov-card-top">
-                                  <StatusGlyph status={entry.status} />
-                                  <span className="th-ov-card-title">{title}</span>
-                                  {entry.unread > 0 && (
-                                    <span className="th-ov-unread" aria-label={t("thread.unread", { n: entry.unread })}>
-                                      {entry.unread}
-                                    </span>
-                                  )}
-                                  {entry.elapsedSec !== null ? (
-                                    <span className="th-ov-card-time">{liveSpan(entry.elapsedSec)}</span>
-                                  ) : done ? (
-                                    <DoneMark
-                                      done={done}
-                                      testId={`threads-ov-done-${entry.row.thread}`}
-                                      slotId={`ov:${entry.key}`}
-                                      className="th-ov-card-time"
-                                    />
-                                  ) : entry.preview.ts > 0 ? (
-                                    <span className="th-ov-card-time">{shortTime(entry.preview.ts)}</span>
-                                  ) : null}
-                                  <button
-                                    type="button"
-                                    className="th-ov-jump"
-                                    aria-label={t("threads.ov.openChat")}
-                                    title={t("threads.ov.openChat")}
-                                    data-testid={`threads-ov-jump-${entry.row.thread}`}
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      openThread(entry);
-                                    }}
-                                  >
-                                    <ArrowRightIcon />
-                                  </button>
-                                </div>
-
-                                <div className={`th-ov-card-sub ${subCls}`}>{subText}</div>
-
-                                {(leaf || entry.plan || pr || entry.harnesses.length > 0 || entry.stalled) && (
-                                  <div className="th-ov-card-foot">
-                                    {leaf && <span className="th-ov-folder" title={entry.row.cwd}>{leaf}</span>}
-                                    {entry.plan && (
-                                      <span className="th-ov-plan">
-                                        <span className="th-ov-plan-track" aria-hidden="true">
-                                          <span
-                                            className="th-ov-plan-fill"
-                                            style={{ width: `${Math.round((entry.plan.done / Math.max(entry.plan.total, 1)) * 100)}%` }}
-                                          />
-                                        </span>
-                                        <span>{entry.plan.done}/{entry.plan.total}</span>
-                                      </span>
-                                    )}
-                                    {entry.stalled && (
-                                      <span className="th-ov-stalled">{t("work.nowQuiet", { m: entry.quietMin })}</span>
-                                    )}
-                                    {entry.harnesses.length > 0 && <HarnessStack items={entry.harnesses} />}
-                                    {pr && <PrMark pr={pr} remote={remote} />}
-                                  </div>
-                                )}
-                              </div>
-                            </li>
-                          );
-                        })}
-                      </ul>
-                    )}
+                    <ul className="th-ov-list">
+                      {group.entries.map((entry) => (
+                        <ThreadCard
+                          key={entry.key}
+                          entry={entry}
+                          pr={shownPrs(entry.chat?.items, prs.get(group.bot.name, entry.row.thread))[0]}
+                          remote={remote}
+                          isSelected={selectedKey === entry.key}
+                          onSelect={handleSelect}
+                          onOpen={openThread}
+                          onHover={onCardHover}
+                          onLeave={onCardLeave}
+                        />
+                      ))}
+                    </ul>
                   </div>
+                );
+              })}
+            </div>
+          )}
+
+          {data.emptyBots.length > 0 && (
+            <div className="th-ov-idle-strip" data-testid="threads-ov-idle-bots">
+              <span className="th-ov-idle-label">{t("threads.ov.idleBots")}</span>
+              {data.emptyBots.map((b) => {
+                const name = b.display_name || b.name;
+                return (
+                  <span key={b.name} className="th-ov-idle-chip">
+                    <button
+                      type="button"
+                      className="th-ov-idle-chip-btn"
+                      title={t("threads.ov.openMain")}
+                      onClick={() => void s.selectBot(b.name)}
+                    >
+                      <Avatar bot={b.name} size={16} />
+                      <span>{name}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="th-ov-add"
+                      aria-label={t("thread.newWith", { name })}
+                      title={t("thread.newWith", { name })}
+                      onClick={() => void s.newThread(b.name)}
+                    >
+                      <PlusIcon />
+                    </button>
+                  </span>
                 );
               })}
             </div>
@@ -347,10 +466,10 @@ export function ThreadsOverview() {
                     <span>{selected.bot.display_name || selected.bot.name}</span>
                     <span>·</span>
                     <span>{statusLabel(selected.status)}</span>
-                    {selected.elapsedSec !== null && (
+                    {selected.startedAtMs !== null && (
                       <>
                         <span>·</span>
-                        <span>{liveSpan(selected.elapsedSec)}</span>
+                        <ElapsedSpan startedAt={selected.startedAtMs} />
                       </>
                     )}
                   </div>
@@ -396,8 +515,12 @@ export function ThreadsOverview() {
                     <dd>{selected.chat?.model || selected.bot.model}</dd>
                   </>
                 )}
-                <dt>{t("threads.ov.recent")}</dt>
-                <dd>{t("threads.ov.messages", { n: selected.row.message_count })}</dd>
+                {selectedMsgCount > 0 && (
+                  <>
+                    <dt>{t("threads.ov.messageCount")}</dt>
+                    <dd>{t("threads.ov.messages", { n: selectedMsgCount })}</dd>
+                  </>
+                )}
               </dl>
 
               {selected.status === "needs_you" && selected.ask && (
@@ -409,9 +532,17 @@ export function ThreadsOverview() {
 
               {selected.plan && (
                 <div className="th-ov-sec">
-                  <span className="th-ov-sec-h">
-                    {t("threads.ov.planProgress", { done: selected.plan.done, total: selected.plan.total })}
-                  </span>
+                  <div className="th-ov-sec-row">
+                    <span className="th-ov-sec-h">
+                      {t("threads.ov.planProgress", { done: selected.plan.done, total: selected.plan.total })}
+                    </span>
+                    <span className="th-ov-plan-track" aria-hidden="true">
+                      <span
+                        className="th-ov-plan-fill"
+                        style={{ width: `${Math.round((selected.plan.done / Math.max(selected.plan.total, 1)) * 100)}%` }}
+                      />
+                    </span>
+                  </div>
                   <ul className="th-ov-plan-list">
                     {selected.plan.items.map((item, idx) => (
                       <li key={idx} className={`th-ov-plan-item${item.status === "completed" ? " done" : ""}`}>
@@ -485,10 +616,10 @@ export function ThreadsOverview() {
             <span>{hovered.bot.display_name || hovered.bot.name}</span>
             <span>·</span>
             <span>{statusLabel(hovered.status)}</span>
-            {hovered.elapsedSec !== null && (
+            {hovered.startedAtMs !== null && (
               <>
                 <span>·</span>
-                <span>{liveSpan(hovered.elapsedSec)}</span>
+                <ElapsedSpan startedAt={hovered.startedAtMs} />
               </>
             )}
             {hovered.row.cwd && (
@@ -498,10 +629,21 @@ export function ThreadsOverview() {
               </>
             )}
           </div>
+          {hovered.plan && (
+            <div className="th-ov-plan">
+              <span className="th-ov-plan-track" aria-hidden="true">
+                <span
+                  className="th-ov-plan-fill"
+                  style={{ width: `${Math.round((hovered.plan.done / Math.max(hovered.plan.total, 1)) * 100)}%` }}
+                />
+              </span>
+              <span>{t("threads.ov.planProgress", { done: hovered.plan.done, total: hovered.plan.total })}</span>
+            </div>
+          )}
           <div className={`th-ov-peek-line${hovered.status === "needs_you" ? " ask" : ""}`}>
             {hovered.status === "needs_you" && hovered.ask
               ? hovered.ask
-              : hovered.liveStep || hovered.preview.text}
+              : hovered.liveStep || hovered.previewText}
           </div>
           {hovered.steps.length > 0 && (
             <div className="th-ov-peek-steps">

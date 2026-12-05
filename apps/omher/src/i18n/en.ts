@@ -3148,4 +3148,6 @@ export const en = {
   "threads.ov.dblClickHint": "Double-click or press Enter to open",
   "threads.ov.notLoaded": "Open this thread to load its full conversation history.",
   "threads.ov.mainLive": "Main chat working",
+  "threads.ov.messageCount": "Messages",
+  "threads.ov.idleBots": "Other bots",
 };

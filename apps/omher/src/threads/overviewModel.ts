@@ -1,11 +1,11 @@
 import { askText, selectAsks, selectSidebarBots, type AppState, type Chat, type Step } from "../state/store";
 import type { Bot, PlanItem } from "../lib/protocol";
 import { matchesSearch, searchKey } from "../lib/textMatch";
-import { isStalled, quietMinutes } from "../state/workStatus";
 import { plain } from "../sidebar/BotRow";
+import { t } from "../i18n";
 import type { HarnessFacts } from "../harness/registry";
-import { rowPreview, rowStatus, threadHarness } from "./ThreadTree";
-import type { ThreadStatus } from "./status";
+import { threadHarness } from "./ThreadTree";
+import { threadStatus, type ThreadStatus } from "./status";
 import { threadKey, type ThreadRow } from "./types";
 
 export type OverviewFilter = "all" | "active" | "needs_you" | "unread" | "done";
@@ -32,10 +32,10 @@ export type ThreadOverviewEntry = {
   unread: number;
   ask: string | null;
   liveStep: string | null;
-  elapsedSec: number | null;
-  stalled: boolean;
-  quietMin: number;
-  preview: { text: string; kind: "ask" | "live" | "said" | "none"; ts: number };
+  /** Epoch ms when the running turn started; null when idle. Drives an isolated 1s timer component. */
+  startedAtMs: number | null;
+  previewText: string;
+  previewTs: number;
   plan: PlanSummary | null;
   steps: Step[];
   recent: OverviewMessage[];
@@ -61,8 +61,9 @@ export type OverviewCounts = {
 
 export type OverviewData = {
   groups: BotOverviewGroup[];
+  emptyBots: Bot[];
   counts: OverviewCounts;
-  anyRunning: boolean;
+  visibleKey: string;
 };
 
 const STATUS_RANK: Record<ThreadStatus, number> = {
@@ -95,12 +96,14 @@ function currentLiveStep(chat: Chat | undefined): string | null {
 function planSummary(chat: Chat | undefined): PlanSummary | null {
   const plan = chat?.turn?.plan ?? chat?.lastTurn?.plan;
   if (!plan?.length) return null;
-  const done = plan.filter((p) => p.status === "completed").length;
+  let done = 0;
+  for (const p of plan) if (p.status === "completed") done += 1;
   return { done, total: plan.length, items: plan };
 }
 
 function recentMessages(chat: Chat | undefined, limit = 5): OverviewMessage[] {
-  const items = chat?.items ?? [];
+  const items = chat?.items;
+  if (!items?.length) return [];
   const out: OverviewMessage[] = [];
   for (let i = items.length - 1; i >= 0 && out.length < limit; i -= 1) {
     const it = items[i]!;
@@ -116,6 +119,28 @@ function recentMessages(chat: Chat | undefined, limit = 5): OverviewMessage[] {
     }
   }
   return out.reverse();
+}
+
+function previewFrom(
+  botName: string,
+  row: ThreadRow,
+  recent: OverviewMessage[],
+  ask: string | null,
+): { text: string; ts: number } {
+  const lastMsg = recent.length ? recent[recent.length - 1]! : undefined;
+  const ts = Math.max(row.last ?? 0, row.started_at ?? 0, lastMsg?.ts ?? 0);
+  if (ask) return { text: ask, ts };
+  if (lastMsg) {
+    return {
+      text: t("thread.said", { name: lastMsg.role === "user" ? t("thread.you") : botName, text: lastMsg.text }),
+      ts,
+    };
+  }
+  const preview = row.preview ? plain(row.preview) : "";
+  if (preview) {
+    return { text: t("thread.said", { name: row.split ? botName : t("thread.you"), text: preview }), ts };
+  }
+  return { text: t("thread.empty"), ts };
 }
 
 function matchesFilter(entry: ThreadOverviewEntry, filter: OverviewFilter): boolean {
@@ -142,45 +167,52 @@ function matchesQuery(entry: ThreadOverviewEntry, needle: string): boolean {
     entry.row.title,
     entry.row.cwd,
     entry.row.preview,
-    entry.preview.text,
+    entry.previewText,
     entry.ask,
     entry.liveStep,
   );
 }
 
-/** Quick sidebar status across all bots' threads: drives the tiny indicator dot on the overview icon. */
+/** O(A + B*T) sidebar status across all bots' threads: drives the tiny dot on the TasksBar overview icon. */
 export function threadsBadgeState(state: AppState): "needs" | "running" | "idle" {
+  const askKeys = new Set<string>();
+  for (const a of selectAsks(state)) askKeys.add(a.bot);
   let running = false;
   for (const bot of selectSidebarBots(state)) {
-    for (const row of state.threads[bot.name] ?? []) {
-      const st = rowStatus(state, bot.name, row);
-      if (st === "needs_you") return "needs";
-      if (st === "running") running = true;
+    const rows = state.threads[bot.name];
+    if (!rows?.length) continue;
+    for (const row of rows) {
+      const key = threadKey(bot.name, row.thread);
+      const chat = state.chats[key];
+      const hasAsk = chat ? askKeys.has(key) : row.needs;
+      if (hasAsk) return "needs";
+      if (chat ? !!chat.turn : row.running) running = true;
     }
   }
   return running ? "running" : "idle";
 }
 
-/** Build the grouped, filtered, priority-sorted at-a-glance overview across every listed bot. */
+/** Build the grouped, filtered, priority-sorted at-a-glance overview across every listed bot in O(A + N log N).
+ *  Independent of wall-clock ticks: elapsed timers live in an isolated component so the board never recomputes every second. */
 export function buildOverview(
   state: AppState,
-  nowMs: number,
   filter: OverviewFilter,
   query: string,
 ): OverviewData {
   const bots = selectSidebarBots(state);
-  const allAsks = selectAsks(state);
   const asksByKey = new Map<string, string>();
-  for (const a of allAsks) asksByKey.set(a.bot, plain(askText(a.item)));
+  for (const a of selectAsks(state)) asksByKey.set(a.bot, plain(askText(a.item)));
 
   const needle = searchKey(query.trim());
   const counts: OverviewCounts = { total: 0, working: 0, needs: 0, unread: 0, done: 0 };
-  let anyRunning = false;
   const groups: BotOverviewGroup[] = [];
+  const emptyBots: Bot[] = [];
 
   for (const bot of bots) {
     const rows = state.threads[bot.name] ?? [];
-    const mainRunning = !!state.chats[bot.name]?.turn || bot.running;
+    const botDisplay = bot.display_name || bot.name;
+    // Only mark main chat working when the bot's main chat itself has an active turn (not because a thread runs).
+    const mainRunning = !!state.chats[bot.name]?.turn;
     let workingCount = 0;
     let needsCount = 0;
     const allEntries: ThreadOverviewEntry[] = [];
@@ -188,19 +220,23 @@ export function buildOverview(
     for (const row of rows) {
       const key = threadKey(bot.name, row.thread);
       const chat = state.chats[key];
-      const status = rowStatus(state, bot.name, row);
+      const ask = asksByKey.get(key) ?? null;
+      const status = threadStatus({
+        running: chat ? !!chat.turn : row.running,
+        asks: chat ? (ask !== null ? 1 : 0) : row.needs ? 1 : 0,
+        lastOutcome: chat?.lastTurn?.outcome ?? null,
+      });
       const unread = status === "needs_you" ? 0 : (state.unread[key] ?? 0);
-      const preview = rowPreview(state, bot.name, row, nowMs);
-      const elapsedSec = chat?.turn ? Math.max(0, (nowMs - chat.turn.startedAt) / 1000) : null;
-      if (status === "running") {
-        workingCount += 1;
-        anyRunning = true;
-      }
+      const recent = recentMessages(chat);
+      const pv = previewFrom(botDisplay, row, recent, ask);
+      const startedAtMs = chat?.turn ? chat.turn.startedAt : null;
+
+      if (status === "running") workingCount += 1;
       if (status === "needs_you") needsCount += 1;
       counts.total += 1;
       if (status === "running") counts.working += 1;
       else if (status === "needs_you") counts.needs += 1;
-      else if (status === "done" || status === "failed" || status === "idle") counts.done += 1;
+      else counts.done += 1;
       if (unread > 0 || status === "needs_you") counts.unread += 1;
 
       allEntries.push({
@@ -210,15 +246,14 @@ export function buildOverview(
         status,
         chat,
         unread,
-        ask: asksByKey.get(key) ?? null,
+        ask,
         liveStep: currentLiveStep(chat),
-        elapsedSec,
-        stalled: chat ? isStalled(chat, nowMs) : false,
-        quietMin: chat ? quietMinutes(chat, nowMs) : 0,
-        preview,
+        startedAtMs,
+        previewText: pv.text,
+        previewTs: pv.ts,
         plan: planSummary(chat),
         steps: latestSteps(chat),
-        recent: recentMessages(chat),
+        recent,
         harnesses: threadHarness(chat),
       });
     }
@@ -228,12 +263,13 @@ export function buildOverview(
       .sort((a, b) => {
         const rank = STATUS_RANK[a.status] - STATUS_RANK[b.status];
         if (rank !== 0) return rank;
-        if ((b.unread > 0 ? 1 : 0) !== (a.unread > 0 ? 1 : 0)) return (b.unread > 0 ? 1 : 0) - (a.unread > 0 ? 1 : 0);
-        return b.preview.ts - a.preview.ts;
+        const au = a.unread > 0 ? 1 : 0;
+        const bu = b.unread > 0 ? 1 : 0;
+        if (bu !== au) return bu - au;
+        return b.previewTs - a.previewTs;
       });
 
-    const botMatchesQuery = !needle || matchesSearch(needle, bot.display_name || bot.name, bot.name);
-    if (filtered.length > 0 || (filter === "all" && botMatchesQuery && (rows.length > 0 || bot.status !== "offline"))) {
+    if (filtered.length > 0) {
       groups.push({
         bot,
         mainRunning,
@@ -242,17 +278,22 @@ export function buildOverview(
         workingCount,
         needsCount,
       });
+    } else if (filter === "all" && rows.length === 0 && bot.status !== "offline") {
+      if (!needle || matchesSearch(needle, botDisplay, bot.name)) emptyBots.push(bot);
     }
   }
 
   groups.sort((a, b) => {
-    const aHot = a.needsCount > 0 ? 0 : a.workingCount > 0 ? 1 : a.entries.length > 0 ? 2 : 3;
-    const bHot = b.needsCount > 0 ? 0 : b.workingCount > 0 ? 1 : b.entries.length > 0 ? 2 : 3;
+    const aHot = a.needsCount > 0 ? 0 : a.workingCount > 0 ? 1 : 2;
+    const bHot = b.needsCount > 0 ? 0 : b.workingCount > 0 ? 1 : 2;
     if (aHot !== bHot) return aHot - bHot;
     return b.entries.length - a.entries.length;
   });
 
-  return { groups, counts, anyRunning };
+  const visibleParts: string[] = [];
+  for (const g of groups) for (const e of g.entries) visibleParts.push(e.key);
+
+  return { groups, emptyBots, counts, visibleKey: visibleParts.join("\n") };
 }
 
 export function folderLeaf(cwd: string | undefined): string {

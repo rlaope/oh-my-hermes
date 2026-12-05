@@ -3144,4 +3144,6 @@ export const ja: Record<Key, string> = {
   "threads.ov.dblClickHint": "ダブルクリックまたはEnterで会話を開きます",
   "threads.ov.notLoaded": "このスレッドを開くと会話履歴を読み込みます。",
   "threads.ov.mainLive": "メインチャット作業中",
+  "threads.ov.messageCount": "メッセージ",
+  "threads.ov.idleBots": "他のボット",
 };

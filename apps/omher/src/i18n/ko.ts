@@ -3144,4 +3144,6 @@ export const ko: Record<Key, string> = {
   "threads.ov.dblClickHint": "더블클릭하거나 Enter를 누르면 대화창으로 이동해요",
   "threads.ov.notLoaded": "이 스레드를 열면 전체 대화 내용을 불러와요.",
   "threads.ov.mainLive": "메인 채팅 작업 중",
+  "threads.ov.messageCount": "메시지",
+  "threads.ov.idleBots": "스레드 없는 봇",
 };

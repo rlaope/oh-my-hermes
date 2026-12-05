@@ -3144,4 +3144,6 @@ export const zh: Record<Key, string> = {
   "threads.ov.dblClickHint": "双击或按 Enter 打开对话",
   "threads.ov.notLoaded": "打开此线程即可加载完整对话记录。",
   "threads.ov.mainLive": "主对话工作中",
+  "threads.ov.messageCount": "消息",
+  "threads.ov.idleBots": "其他机器人",
 };
