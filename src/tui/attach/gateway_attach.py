@@ -373,6 +373,33 @@ def _row_text(content: object) -> object:
     return "\n".join(part for part in parts if part)
 
 
+def _unique_tool_rows(rows: list[Any]) -> dict[str, dict[str, Any] | None]:
+    by_id: dict[str, dict[str, Any] | None] = {}
+    for row in rows:
+        if not isinstance(row, dict) or row.get("role") != "tool":
+            continue
+        call_id = row.get("tool_call_id")
+        if isinstance(call_id, str) and call_id:
+            by_id[call_id] = None if call_id in by_id else row
+    return by_id
+
+
+def _restore_ui_results(display: list[Any], stored: list[Any]) -> list[Any]:
+    """The compact projection carries arguments but omits the result of `omh_ui`. Restore only its matching result."""
+    if not any(isinstance(row, dict) and row.get("role") == "tool" and row.get("name") == "omh_ui" for row in display):
+        return display
+    projected, receipts = _unique_tool_rows(display), _unique_tool_rows(stored)
+    rows = []
+    for row in display:
+        if isinstance(row, dict) and row.get("role") == "tool" and row.get("name") == "omh_ui":
+            call_id = row.get("tool_call_id")
+            receipt = receipts.get(call_id) if isinstance(call_id, str) and projected.get(call_id) is row else None
+            result = receipt.get("content") if receipt is not None and receipt.get("tool_name") == "omh_ui" else None
+            row = {**row, "content": result}
+        rows.append(row)
+    return rows
+
+
 def snapshot_result(value: dict[str, Any]) -> dict[str, Any]:
     """A create or resume answer as the stdio entry shaped it: `messages` are display rows."""
     stored = value.get("messages")
@@ -383,6 +410,8 @@ def snapshot_result(value: dict[str, Any]) -> dict[str, Any]:
         ]
     result = {key: item for key, item in value.items() if key != "display_messages"}
     display = value.get("display_messages")
+    if isinstance(display, list):
+        display = _restore_ui_results(display, stored if isinstance(stored, list) else [])
     result["messages"] = display if isinstance(display, list) else stored
     result["stored_messages"] = stored
     return result
@@ -674,6 +703,7 @@ class Adapter:
             "config.set": self._config_set,
             "shell.exec": self._shell,
             "session.list": self._list,
+            "session.active_list": self._active_list,
             "session.title": self._rename,
             "session.delete": self._delete,
             "image.attach": self._attach,
@@ -691,6 +721,13 @@ class Adapter:
         if translated:
             self.calls[request_id] = method
         return TO_OWNER, {"jsonrpc": "2.0", "id": request_id, "method": method, "params": params}
+
+    def _active_list(self, request_id: object, params: dict[str, Any]) -> list[Action]:
+        # Older shared owners may fall back to a sidecar that lists live sessions across profiles.
+        # The newer cursor-capable session authority owns this verb and enforces the profile scope.
+        if "session-list-cursor-v1" not in self.capabilities:
+            return [_reply(request_id, {"sessions": []})]
+        return [self._forward(request_id, "session.active_list", params, translated=False)]
 
     def _create(self, request_id: object, params: dict[str, Any]) -> list[Action]:
         if self.contract is None:

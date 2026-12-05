@@ -278,7 +278,7 @@ from .screen import (
 )
 from .session_picker import DELETE as SESSION_DELETE
 from .session_picker import (CURRENT_NOT_DELETED, LOAD_OLDER, LOCAL_HISTORY, PICK, RENAME, PickerAction, SessionPicker,
-                             SessionRow, pointer, session_rows)
+                             SessionRow, active_waiting_ids, pointer, session_rows)
 from .rewind_picker import KEYS as REWIND_PICKER_KEYS
 from .rewind_picker import PICK as REWIND_PICK
 from .rewind_picker import RewindPicker, rewind_rows
@@ -1241,6 +1241,7 @@ COPY_DROPPED_NOTE = "not copied ({why})"  # a copy herdr drops (`clipboard.HERDR
 # `omh-*` and `ulw-*` slugs) up to half the terminal; a name longer than that pushes only its own summary.
 MENU_NAME_CELLS = 16
 SESSION_LIST_LIMIT = 100  # visible rows per picker page; Ctrl+G extends the search to older pages
+MAX_ACTIVE_LIST_PROFILES = 16  # cap sibling profile `session.active_list` probes per shared-gateway /sessions open
 LOCAL_RESUME_PAGE_LIMIT = 5  # Ctrl+G can still load more
 LOCAL_RESUME_WAIT_SECONDS = 4.0  # one budget for the whole lookup; then show read-only history
 # The launcher resume picker has no echo; until Hermes answers, its loading row stands where the picker opens.
@@ -9069,6 +9070,28 @@ class App(ModesMixin, AgentViewMixin):
         if self._request("session.list", params, done, refused,
                          lambda _seconds: problem("Gateway list did not answer")) is None:
             problem("Gateway list unavailable")
+        elif self.picker is picker and self.sid:
+            self._ask_active_waiting(picker, profile, include_profile=self.shared_gateway and bool(profile))
+
+    def _ask_active_waiting(self, picker: SessionPicker, profile: str, *, include_profile: bool) -> None:
+        params: dict[str, Any] = {}
+        if self.stored_id:
+            params["current_session_id"] = self.stored_id
+        if include_profile and profile:
+            params["profile"] = profile
+
+        def done(result: dict[str, Any]) -> None:
+            if self.picker is picker:
+                picker.set_waiting(profile, active_waiting_ids(result))
+                self.dirty = True
+
+        self._request(
+            "session.active_list",
+            params,
+            done,
+            lambda _error: True,
+            lambda _seconds: None,
+        )
 
     def _take_profile_sessions(self) -> None:
         reading = self.profile_read
@@ -9084,6 +9107,11 @@ class App(ModesMixin, AgentViewMixin):
                     picker.add_local(inventory.profiles, inventory.rows)
                     problems = ", ".join(inventory.problems)
                     picker.inventory_status = f"Partial local history · {problems}" if problems else ""
+                    if self.shared_gateway and self.sid:
+                        sibling_profiles = {row.profile for row in inventory.rows} - {"", picker.gateway_profile}
+                        candidates = [name for name in inventory.profiles if name in sibling_profiles]
+                        for other_profile in candidates[:MAX_ACTIVE_LIST_PROFILES]:
+                            self._ask_active_waiting(picker, other_profile, include_profile=True)
                 self.dirty = True
         picker = self.picker
         if picker is not None and picker.opening_local is not None and self.clock() >= picker.open_deadline:

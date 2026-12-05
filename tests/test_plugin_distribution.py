@@ -43,7 +43,7 @@ from omh.plugin_bundle.omh.tools import evidence_tool
 from omh.plugin_bundle.omh.metadata import PROVIDED_HOOKS, PROVIDED_TOOLS, TOOL_FILE_STEMS
 from omh.release_smoke_core import CommandResult
 from omh.version import __version__
-from _module_patch import patch_modules
+from _module_patch import patch_module_stubs, patch_modules
 
 
 class FakeHermesContext:
@@ -303,7 +303,7 @@ class PluginHermesAdmissionTests(unittest.TestCase):
                 self.assertIsNone(admission_error(version, self.bundle / "plugin.yaml"))
         host = ModuleType("hermes_cli")
         host.__version__ = "0.21.1"
-        with patch_modules({"hermes_cli": host}):
+        with patch_module_stubs({"hermes_cli": host}):
             plugin = load_installed_plugin(self.bundle)
             context = FakeHermesContext()
             plugin.register(context)
@@ -1222,7 +1222,7 @@ print(json.dumps(observed, ensure_ascii=False))
                 {"on_session_end", "pre_llm_call", "pre_tool_call"},
             )
 
-            with patch_modules({"hermes_cli": hermes_cli, "hermes_cli.plugins": hermes_plugins},
+            with patch_module_stubs({"hermes_cli": hermes_cli, "hermes_cli.plugins": hermes_plugins},
             ):
                 status, stdout, stderr = run_cli(
                     [
