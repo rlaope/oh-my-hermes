@@ -22,6 +22,7 @@ from ..routing.chat import recommend_route_summary
 from ..routing.recommend import recommend_skills
 from ..routing.route_plan import build_workflow_route_plan, public_workflow_identifier
 from ..runtime.artifacts import list_runs, read_state_result, show_run, update_state
+from ..skills.catalog_types import omh_skill_display_name
 from ..version import __version__
 
 MCP_PROTOCOL_VERSION = "2025-06-18"
@@ -822,23 +823,45 @@ def _infer_category_for_skills(skills: list[str], *, default: str = "deep") -> s
     return _canonical_dag_category(default)
 
 
-def _dedupe_skills(skills: list[str]) -> list[str]:
+def _disabled_skill_identifiers(disabled: dict[str, str]) -> frozenset[str]:
+    names: set[str] = set()
+    for skill in disabled:
+        cleaned = str(skill or "").strip()
+        if not cleaned:
+            continue
+        names.add(cleaned)
+        for alias in (omh_skill_display_name(cleaned), public_workflow_identifier(cleaned)):
+            alias_cleaned = str(alias or "").strip()
+            if alias_cleaned:
+                names.add(alias_cleaned)
+    return frozenset(names)
+
+
+def _dedupe_skills(skills: list[str], *, disabled: frozenset[str] = frozenset()) -> list[str]:
     seen: set[str] = set()
     ordered: list[str] = []
     for skill in skills:
         cleaned = str(skill or "").strip()
-        if cleaned and cleaned not in seen:
-            seen.add(cleaned)
-            ordered.append(cleaned)
+        if not cleaned or cleaned in seen:
+            continue
+        if disabled and (
+            cleaned in disabled
+            or public_workflow_identifier(cleaned) in disabled
+            or omh_skill_display_name(cleaned) in disabled
+        ):
+            continue
+        seen.add(cleaned)
+        ordered.append(cleaned)
     return ordered
 
 
 def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> dict[str, Any]:
     disabled = disabled_skill_families(getattr(paths, "omh_home", None))
+    disabled_names = _disabled_skill_identifiers(disabled)
     recommendations = [
         row
         for row in recommend_skills(goal, limit=12 + len(disabled))
-        if str(row.get("skill") or "") not in disabled
+        if str(row.get("skill") or "") not in disabled_names
     ][:12]
     route = recommend_route_summary(goal, disabled_skills=disabled or None)
     route_plan = build_workflow_route_plan(
@@ -849,7 +872,8 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
     )
 
     public_top_skills = _dedupe_skills(
-        [public_workflow_identifier(str(row.get("skill") or "")) for row in recommendations]
+        [public_workflow_identifier(str(row.get("skill") or "")) for row in recommendations],
+        disabled=disabled_names,
     )
     if not public_top_skills:
         public_top_skills = ["oh-my-hermes"]
@@ -860,8 +884,9 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
             if not isinstance(step, dict):
                 continue
             stage = str(step.get("stage") or "").strip()
-            skill = public_workflow_identifier(str(step.get("skill") or "").strip())
-            if stage and skill:
+            raw_skill = str(step.get("skill") or "").strip()
+            skill = public_workflow_identifier(raw_skill)
+            if stage and skill and raw_skill not in disabled_names and skill not in disabled_names:
                 stage_skills.setdefault(stage, [])
                 if skill not in stage_skills[stage]:
                     stage_skills[stage].append(skill)
@@ -872,7 +897,8 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
         if skill not in _STAGE_SKILLS_EXCLUDED_FROM_PARALLEL_IMPL
     ]
     primary_impl_skills = _dedupe_skills(
-        stage_skills.get("deliver", []) + domain_impl_skills[:2] + (public_top_skills[:2] if not domain_impl_skills else [])
+        stage_skills.get("deliver", []) + domain_impl_skills[:2] + (public_top_skills[:2] if not domain_impl_skills else []),
+        disabled=disabled_names,
     )[:3] or [public_top_skills[0]]
 
     if max_lanes == 1:
@@ -881,7 +907,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                 "id": "execute-and-verify",
                 "title": "Plan, implement, and verify scoped goal",
                 "category": _infer_category_for_skills(primary_impl_skills, default="deep"),
-                "recommended_skills": _dedupe_skills(primary_impl_skills + ["verification-gate"])[:3],
+                "recommended_skills": _dedupe_skills(
+                    primary_impl_skills + ["verification-gate"],
+                    disabled=disabled_names,
+                )[:3],
                 "depends_on": [],
                 "write_scope_hint": "isolated worktree (bounded target files only)",
                 "verification_gate": _STAGE_LANE_TEMPLATES["verify"]["verification_gate"],
@@ -901,7 +930,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                         "id": lane_id,
                         "title": template["title"],
                         "category": _canonical_dag_category(template["category"]),
-                        "recommended_skills": _dedupe_skills(stage_skills[pre_stage])[:3],
+                        "recommended_skills": _dedupe_skills(
+                            stage_skills[pre_stage],
+                            disabled=disabled_names,
+                        )[:3],
                         "depends_on": list(pre_ids[-1:]),
                         "write_scope_hint": template["write_scope_hint"],
                         "verification_gate": template["verification_gate"],
@@ -912,7 +944,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
         # Include explicit planning lane when max_lanes >= 3 (or route_plan asked for plan).
         if max_lanes >= 3 or "plan" in stage_skills:
             if len(lanes) + 3 <= max_lanes:
-                plan_skills = _dedupe_skills(stage_skills.get("plan", []) + ["ulw-plan"])[:3]
+                plan_skills = _dedupe_skills(
+                    stage_skills.get("plan", []) + ["ulw-plan"],
+                    disabled=disabled_names,
+                )[:3]
                 plan_template = _STAGE_LANE_TEMPLATES["plan"]
                 lanes.append(
                     {
@@ -939,7 +974,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
             for idx in range(parallel_count):
                 skill = domain_impl_skills[idx]
                 lane_id = f"implement-{idx + 1}"
-                lane_skills = _dedupe_skills([skill] + stage_skills.get("deliver", []))[:3]
+                lane_skills = _dedupe_skills(
+                    [skill] + stage_skills.get("deliver", []),
+                    disabled=disabled_names,
+                )[:3]
                 lanes.append(
                     {
                         "id": lane_id,
@@ -959,7 +997,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
                     "id": deliver_template["id"],
                     "title": deliver_template["title"],
                     "category": _infer_category_for_skills(primary_impl_skills, default="deep"),
-                    "recommended_skills": primary_impl_skills,
+                    "recommended_skills": _dedupe_skills(
+                        primary_impl_skills,
+                        disabled=disabled_names,
+                    )[:3],
                     "depends_on": list(impl_deps),
                     "write_scope_hint": deliver_template["write_scope_hint"],
                     "verification_gate": deliver_template["verification_gate"],
@@ -970,7 +1011,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
         verify_deps = list(impl_ids)
         if include_review and len(lanes) + 2 <= max_lanes:
             review_template = _STAGE_LANE_TEMPLATES["review"]
-            review_skills = _dedupe_skills(stage_skills.get("review", []) + ["code-review"])[:3]
+            review_skills = _dedupe_skills(
+                stage_skills.get("review", []) + ["code-review"],
+                disabled=disabled_names,
+            )[:3]
             lanes.append(
                 {
                     "id": review_template["id"],
@@ -985,7 +1029,10 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
             verify_deps = [review_template["id"]]
 
         verify_template = _STAGE_LANE_TEMPLATES["verify"]
-        verify_skills = _dedupe_skills(stage_skills.get("verify", []) + ["verification-gate", "ulw-qa"])[:3]
+        verify_skills = _dedupe_skills(
+            stage_skills.get("verify", []) + ["verification-gate", "ulw-qa"],
+            disabled=disabled_names,
+        )[:3]
         lanes.append(
             {
                 "id": verify_template["id"],
@@ -1012,7 +1059,7 @@ def _build_dag_plan_payload(paths: OmhPaths, *, goal: str, max_lanes: int) -> di
 
 def _build_dag_status_payload(paths: OmhPaths, *, limit: int) -> dict[str, Any]:
     dag_root = paths.runtime_dir / dag_run.DAG_DIRNAME
-    if not dag_root.exists() or not dag_root.is_dir():
+    if not dag_root.exists() or dag_root.is_symlink() or not dag_root.is_dir():
         return {
             "state": "idle",
             "active_count": 0,
@@ -1275,14 +1322,6 @@ def _record_tool_call(paths: OmhPaths, tool: str) -> None:
 def _params(message: dict[str, Any]) -> dict[str, Any]:
     params = message.get("params")
     return params if isinstance(params, dict) else {}
-
-
-def _bounded_int(value: Any, *, default: int, minimum: int, maximum: int) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError):
-        parsed = default
-    return min(max(parsed, minimum), maximum)
 
 
 def _result_response(request_id: Any, result: dict[str, Any]) -> dict[str, Any]:

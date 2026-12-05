@@ -43,14 +43,19 @@ def cmd_mcp_config_recipe(args: argparse.Namespace) -> int:
 
 
 def cmd_mcp_install(args: argparse.Namespace) -> int:
+    raw_command = getattr(args, "server_command", getattr(args, "command", ""))
+    command = str(raw_command or "").strip()
+    if not command:
+        raise OmhError("mcp install requires a non-empty --command")
     try:
         payload = install_mcp_host_config(
             _paths(args),
             host=args.host,
-            command=args.command,
+            command=command,
             config_path=args.config_path,
             scope=args.scope,
             dry_run=bool(args.dry_run),
+            portable=args.portable,
         )
     except (ValueError, OSError, json.JSONDecodeError) as exc:
         raise OmhError(str(exc)) from exc
@@ -156,6 +161,7 @@ def _add_mcp_commands(sub) -> None:
     )
     install.add_argument(
         "--command",
+        dest="server_command",
         default="omh",
         help="Command path the MCP host should launch. Use an absolute installed omh path when needed.",
     )
@@ -169,6 +175,15 @@ def _add_mcp_commands(sub) -> None:
         choices=("user", "project"),
         default="user",
         help="Config scope when --config-path is omitted (user or project).",
+    )
+    install.add_argument(
+        "--portable",
+        action=argparse.BooleanOptionalAction,
+        default=None,
+        help=(
+            "Omit absolute --omh-home/--hermes-home args so the host inherits its environment. "
+            "Defaults to true for --scope project and false for --scope user."
+        ),
     )
     install.add_argument(
         "--dry-run",
