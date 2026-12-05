@@ -53,9 +53,10 @@ def install_mcp_host_config(
 
     target_path = _target_config_path(normalized_host, config_path=config_path, scope=scope)
     args = list(recipe["server"]["args"]) if isinstance(recipe.get("server"), dict) else ["mcp", "serve"]
+    tools = list(recipe["server"]["tools"]) if isinstance(recipe.get("server"), dict) else []
     before = target_path.read_text(encoding="utf-8") if target_path.exists() else ""
     if normalized_host == "codex":
-        after = _ensure_codex_toml_server(before, command=command, args=args)
+        after = _ensure_codex_toml_server(before, command=command, args=args, tools=tools)
     elif normalized_host == "opencode":
         after = _ensure_json_server(
             before,
@@ -135,6 +136,8 @@ def _skipped_result(
     scope: str,
     dry_run: bool,
 ) -> dict[str, object]:
+    from .bridge import mcp_tool_definitions
+
     return {
         "schema_version": MCP_HOST_CONFIG_INSTALL_SCHEMA_VERSION,
         "host": host,
@@ -146,7 +149,7 @@ def _skipped_result(
         "path": str(expand_path(config_path)) if config_path else "",
         "command": command,
         "server_args": ["mcp", "serve"],
-        "tools": ["omh_status", "omh_recommend", "omh_probe"],
+        "tools": [tool["name"] for tool in mcp_tool_definitions()],
         "host_config_observed": False,
         "host_runtime_observed": False,
         "reason": reason,
@@ -211,14 +214,24 @@ def _read_json_config(config_text: str) -> dict[str, Any]:
     return loaded
 
 
-def _ensure_codex_toml_server(config_text: str, *, command: str, args: list[str]) -> str:
+def _ensure_codex_toml_server(
+    config_text: str,
+    *,
+    command: str,
+    args: list[str],
+    tools: list[str] | None = None,
+) -> str:
+    if tools is None:
+        from .bridge import mcp_tool_definitions
+
+        tools = [tool["name"] for tool in mcp_tool_definitions()]
     block = "\n".join(
         [
             "[mcp_servers.omh]",
             f"command = {_toml_string(command)}",
             f"args = {_toml_array(args)}",
             "enabled = true",
-            'enabled_tools = ["omh_status", "omh_recommend", "omh_probe"]',
+            f"enabled_tools = {_toml_array(tools)}",
         ]
     )
     lines = config_text.splitlines()

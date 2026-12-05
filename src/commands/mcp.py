@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import argparse
+import json
 
 from ..installer import OmhError
+from ..mcp.host_config import MCP_HOST_CONFIG_INSTALL_HOSTS, install_mcp_host_config
 from ..mcp_bridge import (
     MCP_HOST_CONFIG_RECIPE_HOSTS,
     MCP_HOST_SESSION_EVENTS,
@@ -35,6 +37,22 @@ def cmd_mcp_config_recipe(args: argparse.Namespace) -> int:
             include_absolute_homes=not args.portable,
         )
     except ValueError as exc:
+        raise OmhError(str(exc)) from exc
+    _print_json(payload)
+    return 0
+
+
+def cmd_mcp_install(args: argparse.Namespace) -> int:
+    try:
+        payload = install_mcp_host_config(
+            _paths(args),
+            host=args.host,
+            command=args.command,
+            config_path=args.config_path,
+            scope=args.scope,
+            dry_run=bool(args.dry_run),
+        )
+    except (ValueError, OSError, json.JSONDecodeError) as exc:
         raise OmhError(str(exc)) from exc
     _print_json(payload)
     return 0
@@ -125,6 +143,39 @@ def _add_mcp_commands(sub) -> None:
         help="Omit absolute --omh-home/--hermes-home args so the host inherits its environment.",
     )
     config_recipe.set_defaults(func=cmd_mcp_config_recipe)
+
+    install = mcp_sub.add_parser(
+        "install",
+        help="Write or preview the OMH MCP stdio server entry in a supported host config.",
+    )
+    install.add_argument(
+        "--host",
+        choices=MCP_HOST_CONFIG_INSTALL_HOSTS,
+        required=True,
+        help=f"Target MCP host ({', '.join(MCP_HOST_CONFIG_INSTALL_HOSTS)}).",
+    )
+    install.add_argument(
+        "--command",
+        default="omh",
+        help="Command path the MCP host should launch. Use an absolute installed omh path when needed.",
+    )
+    install.add_argument(
+        "--config-path",
+        default=None,
+        help="Explicit host config path to update instead of the host's default scope path.",
+    )
+    install.add_argument(
+        "--scope",
+        choices=("user", "project"),
+        default="user",
+        help="Config scope when --config-path is omitted (user or project).",
+    )
+    install.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Preview the install result without writing the target config file.",
+    )
+    install.set_defaults(func=cmd_mcp_install)
 
     serve = mcp_sub.add_parser(
         "serve",
