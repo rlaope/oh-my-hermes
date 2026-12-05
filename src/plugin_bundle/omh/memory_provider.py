@@ -1194,6 +1194,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
         facts (`_work_state_facts`), never the blocks.
         """
         self._observe_lens()
+        self._recalled_blocks = ""
         if self._attended:
             self._mutate_state(record_compaction)
             self._evaluate_if_due("compaction", messages_at_risk=len(messages or []))
@@ -1415,9 +1416,30 @@ class OmhMemoryProvider(_MemoryProviderBase):
             if not digest_withheld and self._digest_pending and self._attended
             else ""
         )
+        # Check whether rendered memory system/index blocks changed since the last
+        # serve in this live session (dsh standing-digest pattern). Hermes replays
+        # prior turn context verbatim until compaction (which clears `_recalled_blocks`),
+        # so re-emitting byte-identical system blocks on every turn only bloats history.
+        probed_system, _ = render_memory_blocks_within(
+            system_blocks, total_chars=SYSTEM_BLOCKS_PACK_MAX_CHARS, evaluations=selection.evaluations
+        )
+        probed_index = render_block_index(
+            reference_blocks, evaluations=selection.evaluations, budget_chars=REFERENCE_INDEX_PACK_MAX_CHARS
+        )
+        probed_blocks_text = f"{probed_system}\n{probed_index}" if probed_system or probed_index else ""
+        probed_blocks_digest = hashlib.sha256(probed_blocks_text.encode("utf-8")).hexdigest() if probed_blocks_text else ""
+        blocks_unchanged = bool(probed_blocks_digest) and probed_blocks_digest == self._recalled_blocks
         fitted = fit_prefetch_pack(
-            render_system=lambda budget: render_memory_blocks_within(system_blocks, total_chars=budget, evaluations=selection.evaluations),
-            render_index=lambda budget: render_block_index(reference_blocks, evaluations=selection.evaluations, budget_chars=budget),
+            render_system=(
+                (lambda _budget: ("", 0))
+                if blocks_unchanged
+                else (lambda budget: render_memory_blocks_within(system_blocks, total_chars=budget, evaluations=selection.evaluations))
+            ),
+            render_index=(
+                (lambda _budget: "")
+                if blocks_unchanged
+                else (lambda budget: render_block_index(reference_blocks, evaluations=selection.evaluations, budget_chars=budget))
+            ),
             render_brief=lambda rows: render_consolidation_brief(
                 brief, hermes_home=self._hermes_home, max_demote_rows=rows, record_summaries=summaries
             ),
@@ -1430,9 +1452,13 @@ class OmhMemoryProvider(_MemoryProviderBase):
         # The count is what the renderer emitted, never what selection chose,
         # and only what the conversation did not already hold: the records
         # are new by selection, the blocks only when their text changed.
-        blocks_text = f"{fitted.system}\n{fitted.index}" if fitted.system or fitted.index else ""
-        self._pack_blocks_digest = hashlib.sha256(blocks_text.encode("utf-8")).hexdigest() if blocks_text else ""
-        blocks_new = bool(blocks_text) and self._pack_blocks_digest != self._recalled_blocks
+        if blocks_unchanged:
+            self._pack_blocks_digest = probed_blocks_digest
+            blocks_new = False
+        else:
+            blocks_text = f"{fitted.system}\n{fitted.index}" if fitted.system or fitted.index else ""
+            self._pack_blocks_digest = hashlib.sha256(blocks_text.encode("utf-8")).hexdigest() if blocks_text else ""
+            blocks_new = bool(blocks_text) and self._pack_blocks_digest != self._recalled_blocks
         self._pack_count = (fitted.block_count if blocks_new else 0) + len(prepared.section.rendered)
         self._pack_has_memory = blocks_new or bool(fitted.records)
         self._prepared_reminder = reminder if fitted.reminder else None
@@ -1457,7 +1483,11 @@ class OmhMemoryProvider(_MemoryProviderBase):
         self._prepared_record_revisions = {record_id: recall_revision(by_id[record_id]) for record_id in self._prepared_record_ids}
         self._prepared_listed = {record_id: f"listed:{recall_revision(by_id[record_id])}" for record_id in prepared.section.indexed}
         counts = prepared.selection.exclusion_reason_counts
-        self._pack_held = bool(counts.get("served_this_session") or counts.get("listed_this_session"))
+        self._pack_held = bool(
+            counts.get("served_this_session")
+            or counts.get("listed_this_session")
+            or blocks_unchanged
+        )
         # A digest the budget left out stays pending for a later render.
         self._pack_digest_evaluated, self._pack_digest = (
             not digest_withheld and self._digest_pending and fitted.digest == digest,
@@ -1467,7 +1497,7 @@ class OmhMemoryProvider(_MemoryProviderBase):
 
     def _forget_recalled(self) -> None:
         """The conversation no longer holds what was served: the next turns may serve it again."""
-        self._recalled, self._recalled_blocks = {}, ""
+        self._recalled, self._recalled_blocks, self._pack_blocks_digest = {}, "", ""
 
     def _recall_policy(self) -> tuple[dict[str, object], bool]:
         """The project memory policy, and whether `setup-profile.json` could not be read.

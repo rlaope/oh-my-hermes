@@ -332,15 +332,17 @@ def _awareness_delivery_lock_at(
             _release_delivery_lock(handle, mechanism)
 
 
-def _write_delivery_record(path: Path, data: dict[str, Any], *, compact: bool = False) -> None:
-    """Atomically replace a ledger. `compact` drops the pretty-printing.
+def _write_delivery_record(
+    path: Path, data: dict[str, Any], *, compact: bool = False
+) -> tuple[int, int, int, int]:
+    """Atomically replace a ledger and return its `(st_dev, st_ino, st_mtime_ns, st_size)`.
 
-    The default stays indented because these files are read by people
-    debugging a session. `compact` exists for the one ledger that is
-    rewritten on every single tool call and holds a per-session call
-    history: indentation put each of its fields on its own line, which
-    multiplied the bytes that hot path parses and writes. Nothing reads
-    any of these files as text -- every reader is `json.loads` -- so the
+    `compact` drops the pretty-printing. The default stays indented because
+    these files are read by people debugging a session. `compact` exists for
+    the one ledger that is rewritten on every single tool call and holds a
+    per-session call history: indentation put each of its fields on its own
+    line, which multiplied the bytes that hot path parses and writes. Nothing
+    reads any of these files as text -- every reader is `json.loads` -- so the
     only cost is legibility, and only for that one file.
     """
     tmp = path.with_name(f".{path.name}.{os.getpid()}-{secrets.token_hex(8)}.tmp")
@@ -354,9 +356,13 @@ def _write_delivery_record(path: Path, data: dict[str, Any], *, compact: bool = 
         with tmp.open("x", encoding="utf-8") as handle:
             created = True
             handle.write(encoded + "\n")
+            handle.flush()
+            st = os.fstat(handle.fileno())
+            sig = (st.st_dev, st.st_ino, st.st_mtime_ns, st.st_size)
         tmp.chmod(0o600)
         _with_windows_retry(lambda: tmp.replace(path))
         _with_windows_retry(lambda: path.chmod(0o600))
+        return sig
     except OSError:
         if created and tmp.exists() and not tmp.is_symlink():
             tmp.unlink()
