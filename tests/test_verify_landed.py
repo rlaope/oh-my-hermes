@@ -21,6 +21,7 @@ SPEC.loader.exec_module(verify_landed)
 class VerifyLandedTest(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
         self.base = Path(self.temp.name)
         self.remote = self.base / "remote.git"
         self.work = self.base / "work"
@@ -42,9 +43,6 @@ class VerifyLandedTest(unittest.TestCase):
         self.git(self.work, "push", "-u", "origin", "feature")
         self.git(self.work, "remote", "set-url", "origin", "https://github.com/example/widgets.git")
         self.git(self.work, "remote", "set-url", "--push", "origin", str(self.remote))
-
-    def tearDown(self):
-        self.temp.cleanup()
 
     def git(self, cwd: Path, *args: str):
         return subprocess.run(
