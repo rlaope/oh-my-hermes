@@ -122,6 +122,7 @@ class SiteCategoryHubTests(unittest.TestCase):
                 self.assertEqual(items[-1]["item"], canonical)
 
     def test_internal_links_are_root_absolute_and_resolve(self) -> None:
+        generated = {**self.skill_pages, **self.case_pages}
         for path, text in self.new_pages.items():
             with self.subTest(page=path.relative_to(SITE).as_posix()):
                 for href in re.findall(r'href="([^"]+)"', _body(text)):
@@ -131,9 +132,30 @@ class SiteCategoryHubTests(unittest.TestCase):
                     route, _, anchor = href.partition("#")
                     target = SITE / route.lstrip("/")
                     target = target / "index.html" if route.endswith("/") else target
-                    self.assertTrue(target.is_file(), href)
+                    self.assertTrue(target in generated or target.is_file(), href)
                     if anchor:
-                        self.assertIn(f'id="{anchor}"', target.read_text(encoding="utf-8"), href)
+                        target_text = generated[target] if target in generated else target.read_text(encoding="utf-8")
+                        self.assertIn(f'id="{anchor}"', target_text, href)
+
+    def test_internal_links_accept_new_skills_before_committed_pages_refresh(self) -> None:
+        addition = dict(next(r for r in self.records if r['name'] == 'omh-app-debugging'))
+        addition.update(name='omh-review-fixture', hook='Review fixture')
+        records = [*self.records, addition]
+        checker = type(self)('test_internal_links_are_root_absolute_and_resolve')
+        checker.skill_pages = self.skills.pages(records)
+        checker.case_pages = self.cases.pages(records)
+        lane_pages = {p: t for p, t in checker.skill_pages.items() if p != self.skills.PAGE}
+        checker.new_pages = {**lane_pages, **checker.case_pages, self.dag: self.new_pages[self.dag]}
+        lane = self.skills.lane_path(self.skills.lane_key(addition))
+        target = SITE / lane.lstrip('/') / 'index.html'
+        anchor = f'id="{addition["name"]}"'
+        self.assertIn(anchor, checker.skill_pages[target])
+        self.assertNotIn(anchor, target.read_text(encoding='utf-8'))
+        self.assertIn(
+            f'href="{lane}#{addition["name"]}"',
+            checker.case_pages[self.cases.OUT / 'coding' / 'index.html'],
+        )
+        checker.test_internal_links_are_root_absolute_and_resolve()
 
     def test_use_case_skill_links_name_real_skills(self) -> None:
         for path, text in self.case_pages.items():

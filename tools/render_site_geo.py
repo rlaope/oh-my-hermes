@@ -172,6 +172,8 @@ class _Page(HTMLParser):
             (tag in self.DROP and not (tag == "header" and self._in_main))
             or values.get("aria-hidden") == "true"
         )
+        if not dropped and self._table_boundary(tag):
+            self._emit(" ")
         self._stack.append((tag, dropped))
         if dropped:
             self._drop += 1
@@ -200,8 +202,22 @@ class _Page(HTMLParser):
                 self._in_main -= 1
             if open_tag in self.BLOCK:
                 self._emit("\n")
+            elif not dropped and self._table_boundary(open_tag):
+                self._emit(" ")
             if open_tag == tag:
                 break
+
+    def _table_boundary(self, tag: str) -> bool:
+        # Separate cells and their inline labels, not prose or code internals.
+        ancestors = {open_tag for open_tag, _ in self._stack}
+        return not self._drop and (
+            tag in {"th", "td"}
+            or (
+                tag in {"span", "code"}
+                and bool(ancestors & {"th", "td"})
+                and not ancestors & {"pre", "code"}
+            )
+        )
 
     def handle_data(self, data: str) -> None:
         if self._in_title:
