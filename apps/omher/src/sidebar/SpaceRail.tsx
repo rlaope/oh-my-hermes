@@ -164,11 +164,11 @@ function SpaceRailItem({
       title={hint}
       onClick={() => jumpToSpace(index)}
     >
+      <span className="sr-badge" data-tone={badge.tone} aria-hidden="true">
+        {badge.initials.slice(0, 1)}
+      </span>
       <span className="sr-num" aria-hidden="true">
         {index + 1}
-      </span>
-      <span className="sr-badge" data-tone={badge.tone} aria-hidden="true">
-        {badge.initials}
       </span>
       {needs ? (
         <span className="sr-dot needs" aria-hidden="true" />

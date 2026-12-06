@@ -149,37 +149,32 @@
 }
 
 .goto-badge {
+  --sp-tone: var(--sp-0);
   flex: none;
   width: 18px;
   height: 18px;
-  border-radius: 4px;
   display: inline-grid;
   place-items: center;
-  font-size: 9.5px;
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  color: var(--ink);
-  background: var(--raise2);
-  border: 1px solid var(--line);
+  color: color-mix(in srgb, var(--sp-tone) 76%, var(--muted));
 }
 
 .goto-badge.tone-0 {
-  background: color-mix(in srgb, var(--ansi-4, #7aa7f5) 18%, var(--raise));
+  --sp-tone: var(--sp-0);
 }
 .goto-badge.tone-1 {
-  background: color-mix(in srgb, var(--ansi-6, #6fd0d8) 18%, var(--raise));
+  --sp-tone: var(--sp-1);
 }
 .goto-badge.tone-2 {
-  background: color-mix(in srgb, var(--ansi-5, #d68ae0) 18%, var(--raise));
+  --sp-tone: var(--sp-2);
 }
 .goto-badge.tone-3 {
-  background: color-mix(in srgb, var(--ansi-2, #7fd6a4) 18%, var(--raise));
+  --sp-tone: var(--sp-3);
 }
 .goto-badge.tone-4 {
-  background: color-mix(in srgb, var(--link, #b9b0ff) 18%, var(--raise));
+  --sp-tone: var(--sp-4);
 }
 .goto-badge.tone-5 {
-  background: var(--raise2);
+  --sp-tone: var(--sp-5);
 }
 
 .goto-text {
