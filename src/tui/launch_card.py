@@ -65,6 +65,7 @@ COLUMN = 26  # the narrowest column a name gets; a longer name spans two
 # What the card offers to type, in this order; the first is OMH's own lane.
 KEYS = (("/dag-ulw", "run a goal as a graph of subagents"), ("/resume", "reopen a stored session"),
         ("/theme", "switch the launch look"), ("?", "every shortcut"))
+SHORT_KEYS = (("/dag-ulw", "graph"), ("/resume", "resume"), ("/theme", "look"), ("?", "keys"))
 LOADING = "loading…"
 LAST_KNOWN = "last-known"  # the skills drawn are the last launch's, until this session's arrive
 # The card warns when Hermes lists fewer OMH skills than this share of the ones installed. What hid OMH's skills
@@ -284,6 +285,12 @@ def grid(groups: Sequence[tuple[str, Sequence[str]]], width: int, per_group: int
         while left:
             span = min(-(-(cell_width(left[0]) + 2) // cell), columns)
             last = len(rows) == per_group
+            if columns == 1 and last and len(left) > 1 and used == 0:
+                more = f"  +{len(left) - 1} more"
+                name_line = _name(left.pop(0), max(cell - len(more), 3), p.theme)
+                rows[-1] += (*name_line, Span(more, p.theme.faint))
+                left.clear()
+                break
             keep = 1 if last and len(left) > 1 else 0  # a column for "+N more"
             if used + span + keep > columns:
                 if last:
@@ -331,16 +338,25 @@ def hermes_rows(s: Skills, width: int, p: Paint) -> list[Line]:
     return grid([("hermes", s.hermes_categories)], width, 1, p) if s.hermes_categories else []
 
 
-def keys_line(p: Paint, width: int, gap: str = "   ") -> Line:
-    """The keys, as many whole ones as fit `width`."""
+def _build_keys_line(items: tuple[tuple[str, str], ...], p: Paint, width: int, gap: str) -> tuple[Line, bool]:
     spans: list[Span] = []
-    for index, (key, words) in enumerate(KEYS):
-        entry = ([Span(gap)] if index else []) + [Span(key, p.theme.slash if key.startswith("/") else p.theme.user),
-                                                  Span(" " + words, p.theme.muted)]
+    for index, (key, words) in enumerate(items):
+        key_style = p.theme.slash if key.startswith("/") else p.theme.user
+        entry = ([Span(gap)] if index else []) + ([Span(key, key_style), Span(" " + words, p.theme.muted)]
+                                                  if words else [Span(key, key_style)])
         if line_width((*spans, *entry)) > width:
-            break
+            return tuple(spans), False
         spans += entry
-    return tuple(spans)
+    return tuple(spans), True
+
+
+def keys_line(p: Paint, width: int, gap: str = "   ") -> Line:
+    """The keys, as many whole ones as fit `width`; falls back to short labels so essential actions stay visible."""
+    for items, sep in ((KEYS, gap), (SHORT_KEYS, "  "), (tuple((key, "") for key, _ in KEYS), " · ")):
+        line, whole = _build_keys_line(items, p, width, sep)
+        if whole:
+            return line
+    return _build_keys_line(SHORT_KEYS, p, width, "  ")[0]
 
 
 def key_rows(p: Paint) -> list[Line]:
@@ -356,7 +372,7 @@ def last_line(f: Facts, p: Paint, width: int, label: str = "last  ") -> Line:
     tail = (Span(" · ", p.theme.dim), Span(f"{f.last_count} messages", p.theme.muted), Span(" · ", p.theme.dim),
             Span("/resume ", p.theme.slash), Span(f.last_id, p.theme.muted))
     if width - line_width(head) - line_width(tail) < 12:
-        tail = tail[3:]  # the count goes before the title gets too short
+        tail = (tail[2], *tail[3:])  # the count goes before the title gets too short, keeping " · " before /resume
     room = max(width - line_width(head) - line_width(tail), 1)
     return truncate_line((*head, Span(truncate(f.last_title, room), p.theme.text), *tail), width)
 
@@ -399,11 +415,30 @@ def _kept(s: Skills | None, drop: int) -> tuple[tuple[str, tuple[str, ...]], ...
     return s.groups[: max(len(s.groups) - drop, 2)] if s is not None else ()
 
 
-def _skills_body(s: Skills | None, width: int, per_group: int, drop: int, p: Paint) -> list[Line]:
+def _omitted_groups(s: Skills | None, drop: int) -> int:
+    return max(len(s.groups) - len(_kept(s, drop)), 0) if s is not None else 0
+
+
+def _omitted_line(s: Skills | None, drop: int, width: int, p: Paint) -> list[Line]:
+    hidden = _omitted_groups(s, drop)
+    if hidden <= 0:
+        return []
+    noun = "group" if hidden == 1 else "groups"
+    line = (Span("+", p.theme.faint), Span(f"{hidden} more {noun}", p.theme.faint),
+            Span(" · ", p.theme.dim), *find_hint(p))
+    if line_width(line) > width:
+        line = (Span(f"+{hidden} {noun} · type ", p.theme.faint), Span("/", p.theme.slash))
+    return [truncate_line(line, width)]
+
+
+def _skills_body(s: Skills | None, width: int, per_group: int, drop: int, p: Paint,
+                 include_omitted: bool = True) -> list[Line]:
     if s is None:
         return []
     rows = [_pad(row, width) for row in visibility_warning(s, p)]
     rows += grid(_kept(s, drop), width, per_group, p)
+    if include_omitted:
+        rows += _omitted_line(s, drop, width, p)
     return rows + (hermes_rows(s, width, p) if drop == 0 else [])
 
 
@@ -470,14 +505,18 @@ def _rules(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
         body: list[Line] = [()]
         if f.last_id and drop < 6:
             body += [last_line(f, p, inner, label="last".ljust(GUTTER)), ()]
-        body += _skills_body(s, inner, per_group, drop, p) or [skills_header(s, p)]
+        body += _skills_body(s, inner, per_group, drop, p, include_omitted=False) or [skills_header(s, p)]
         if drop < 7:
             body += [(), (Span("keys".ljust(GUTTER), p.look.label), *keys_line(p, inner - GUTTER))]
         foot: Line = (Span(f"skills {LOADING}", p.theme.muted),)
         if s is not None:
             count = Span(f"{s.omh + s.hermes} skills", p.theme.muted)
-            foot = (count, *known(s, p), Span(" · ", p.theme.dim), *find_hint(p))
-            if line_width(foot) > width - 8:  # a narrow foot drops the mark first, so the hint stays whole
+            hidden = _omitted_groups(s, drop)
+            more = (Span(f" · +{hidden} {'group' if hidden == 1 else 'groups'}", p.theme.faint),) if hidden else ()
+            foot = (count, *known(s, p), *more, Span(" · ", p.theme.dim), *find_hint(p))
+            if line_width(foot) > width - 8:  # a narrow foot drops the mark first, then omitted count, keeping hint whole
+                foot = (count, *more, Span(" · ", p.theme.dim), *find_hint(p))
+            if line_width(foot) > width - 8:
                 foot = (count, Span(" · ", p.theme.dim), *find_hint(p))
         return ruled(model_spans(f, p), [*body, ()], foot, width, p)
     return build
@@ -486,21 +525,39 @@ def _rules(f: Facts, s: Skills | None, p: Paint, width: int) -> Build:
 FORMS = ((2, 0), (1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (1, 7))  # (rows per family, drop)
 
 
+def _compact_card(f: Facts, s: Skills | None, p: Paint, width: int, room: int) -> list[Line]:
+    """Plain unboxed discovery lines when the boxed forms exceed `room` rows, preserving last-session and /skills."""
+    rows: list[Line] = []
+    if f.last_id:
+        rows.append(last_line(f, p, width))
+    if room >= 2 and s is not None:
+        rows.append(truncate_line((*skills_header(s, p)[:2], *known(s, p), Span(" · ", p.theme.dim), *find_hint(p)), width))
+    elif room >= 2:
+        rows.append(truncate_line((Span("workflows ", p.look.label), *find_hint(p)), width))
+    if room >= 3:
+        rows.append(keys_line(p, width))
+    if not rows:
+        return []
+    return rows[:room]
+
+
 def launch_card(preset: str, f: Facts, p: Paint, width: int, room: int, skills: Skills | None = None) -> list[Line]:
     """The card for launch look `preset`, `width` wide, in the fullest form that fits `room` rows.
 
-    Past every boxed form, the last session's one row (when there is a last
-    session and a row); [] when not even that fits.
+    Past every boxed form, compact unboxed discovery lines (and the last session when present);
+    [] when `room <= 0` or nothing can be shown.
     """
-    if room <= 0 or width < 40:
-        return [last_line(f, p, width)] if room > 0 and f.last_id else []
+    if room <= 0:
+        return []
+    if width < 40:
+        return [last_line(f, p, width)] if f.last_id else []
     layout = {"tiles": _tiles, "stack": _stack, "split": _split, "rules": _rules}[LAYOUTS.get(preset, "tiles")]
     build = layout(f, skills, p, width)
     for per_group, drop in FORMS:
         lines = build(per_group, drop)
         if len(lines) <= room:
             return lines
-    return [last_line(f, p, width)] if f.last_id else []
+    return _compact_card(f, skills, p, width, room)
 
 
 def preview(preset: str, f: Facts, p: Paint, wordmark: Line, width: int, skills: Skills | None = None) -> list[Line]:

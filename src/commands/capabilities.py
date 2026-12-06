@@ -22,7 +22,7 @@ from ..runtime.context_budget import (
     record_context_emission,
     run_context_budget,
 )
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _print_wrapped, _terminal_columns, _wants_json
 
 
 def cmd_capabilities_export(args: argparse.Namespace) -> int:
@@ -41,15 +41,21 @@ def cmd_capabilities_list(args: argparse.Namespace) -> int:
     if _wants_json(args):
         _print_json(payload)
         return 0
-    print("OMH capabilities")
+    width = _terminal_columns()
+    _print_wrapped("OMH capabilities", width=width)
     for section in payload["sections"]:
         ids = section["ids"]
-        print(f"- {section['section']}: {len(ids)}")
+        _print_wrapped(f"- {section['section']}: {len(ids)}", width=width)
         if ids:
-            print(f"  {', '.join(str(item) for item in ids[:12])}")
+            _print_wrapped(
+                ", ".join(str(item) for item in ids[:12]),
+                width=width,
+                indent="  ",
+                subsequent_indent="  ",
+            )
             if len(ids) > 12:
-                print(f"  ... {len(ids) - 12} more")
-    print("For machine-readable output, rerun with `--json`.")
+                _print_wrapped(f"... {len(ids) - 12} more", width=width, indent="  ")
+    _print_wrapped("For machine-readable output, rerun with `--json`.", width=width)
     return 0
 
 
@@ -58,31 +64,71 @@ def cmd_capabilities_summary(args: argparse.Namespace) -> int:
     if _wants_json(args):
         _print_json(payload)
         return 0
-    print("OMH capability summary")
-    print("Use this when Hermes needs to explain what OMH can do without shell catalog approval.")
+    width = _terminal_columns()
+    _print_wrapped("OMH capability summary", width=width)
+    _print_wrapped(
+        "Use this when Hermes needs to explain what OMH can do without shell catalog approval.",
+        width=width,
+    )
     families = payload.get("capability_families", [])
     if isinstance(families, list) and families:
-        print("Capability families")
-        print("Families are the user-facing front door; legacy lanes remain compatibility context.")
+        _print_wrapped("Capability families", width=width)
+        _print_wrapped(
+            "Families are the user-facing front door; legacy lanes remain compatibility context.",
+            width=width,
+        )
         for family in families:
             if not isinstance(family, dict):
                 continue
             workflows = family.get("primary_workflows", [])
             workflow_text = ", ".join(str(item) for item in workflows[:5]) if isinstance(workflows, list) else ""
-            print(f"- {family.get('label', '')} ({family.get('owner_role', '')})")
-            print(f"  Use for: {family.get('use_for', '')}")
-            print(f"  Workflows: {workflow_text}")
-        print("Legacy lanes")
+            _print_wrapped(
+                f"- {family.get('label', '')} ({family.get('owner_role', '')})",
+                width=width,
+                subsequent_indent="  ",
+            )
+            _print_wrapped(
+                f"Use for: {family.get('use_for', '')}",
+                width=width,
+                indent="  ",
+                subsequent_indent="    ",
+            )
+            _print_wrapped(
+                f"Workflows: {workflow_text}",
+                width=width,
+                indent="  ",
+                subsequent_indent="    ",
+            )
+        _print_wrapped("Legacy lanes", width=width)
     for lane in payload["lanes"]:
         skills = lane["primary_skills"]
         playbooks = lane["representative_playbooks"]
-        print(f"- {lane['label']} ({lane['owner_role']})")
-        print(f"  Use for: {lane['use_for']}")
-        print(f"  Skills: {', '.join(str(item) for item in skills[:8])}")
+        _print_wrapped(
+            f"- {lane['label']} ({lane['owner_role']})",
+            width=width,
+            subsequent_indent="  ",
+        )
+        _print_wrapped(
+            f"Use for: {lane['use_for']}",
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
+        _print_wrapped(
+            f"Skills: {', '.join(str(item) for item in skills[:8])}",
+            width=width,
+            indent="  ",
+            subsequent_indent="    ",
+        )
         if playbooks:
-            print(f"  Playbooks: {', '.join(str(item['id']) for item in playbooks[:4])}")
-    print("Boundary: capability summary is routing context, not execution evidence.")
-    print("For machine-readable output, rerun with `--json`.")
+            _print_wrapped(
+                f"Playbooks: {', '.join(str(item['id']) for item in playbooks[:4])}",
+                width=width,
+                indent="  ",
+                subsequent_indent="    ",
+            )
+    _print_wrapped("Boundary: capability summary is routing context, not execution evidence.", width=width)
+    _print_wrapped("For machine-readable output, rerun with `--json`.", width=width)
     return 0
 
 
@@ -94,14 +140,19 @@ def cmd_capabilities_inspect(args: argparse.Namespace) -> int:
     if _wants_json(args):
         _print_json(payload)
         return 0
+    width = _terminal_columns()
     capability = payload["capability"]
-    print(f"OMH capability: {payload['id']}")
-    print(f"Section: {payload['section']}")
+    _print_wrapped(f"OMH capability: {payload['id']}", width=width, subsequent_indent="  ")
+    _print_wrapped(f"Section: {payload['section']}", width=width, subsequent_indent="  ")
     if isinstance(capability, dict):
         for key in ("schema_version", "display_name", "category", "phase", "runtime_claim", "evidence_boundary"):
             if capability.get(key):
-                print(f"{key.replace('_', ' ').title()}: {capability[key]}")
-    print("For machine-readable output, rerun with `--json`.")
+                _print_wrapped(
+                    f"{key.replace('_', ' ').title()}: {capability[key]}",
+                    width=width,
+                    subsequent_indent="  ",
+                )
+    _print_wrapped("For machine-readable output, rerun with `--json`.", width=width)
     return 0
 
 

@@ -663,9 +663,9 @@ def _report(
     if strays:
         pids = ", ".join(str(process.pid) for process in strays)
         actions.append(
-            f"find what started PID {pids}: a gateway of another Hermes home (a scratch or test home) or one left "
-            "running. Stop it from the home that started it with `hermes gateway stop`, or end that process; "
-            "OMH stops nothing"
+            f"find what started PID {pids}: its owning Hermes home is not verified under this root "
+            "(it may belong to another Hermes home, a scratch home, or a test run); inspect it from the "
+            "environment that started it (read-only; OMH takes no process action)"
         )
     for label in unverified:
         lines.append(f"{label}: a gateway record exists, but whether its process still runs cannot be checked on "

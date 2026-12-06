@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import argparse
 import os
-import shutil
 import sys
 import time
 from typing import Any
@@ -17,7 +16,7 @@ from ..tui.style import NO_COLOR, color_depth
 from ..tui.terminal import background_from_colorfgbg, colorfgbg_names_dark
 from ..tui.theme import build_theme
 from ..tui.width import line_width
-from .common import _paths, _print_json, _wants_json
+from .common import _paths, _print_json, _terminal_columns, _wants_json, _wrap_plain
 
 # Every glyph and line character the Unicode drawing can use: an output that cannot encode them gets ASCII.
 DELEGATION_VIEW_PROBE = "┌┐└┘╭╮╰╯─│╎┬┴├┤┼▼▽◆●◌○◇✓✗▪·…!←→↻↓"
@@ -40,20 +39,49 @@ def cmd_hud(args: argparse.Namespace) -> int:
             _print_text(payload, args)
 
 
+def _inactive_graph_note(graph: Any) -> str:
+    if not isinstance(graph, dict):
+        return "Delegation graph: no active graph recorded."
+    reason = str(graph.get("reason") or "").strip()
+    if reason == "no_session":
+        return "Delegation graph: no active graph (no Hermes session recorded in this home)."
+    if reason == "no_delegation":
+        return "Delegation graph: no active graph (no delegation activity recorded for this session)."
+    if reason == "settled":
+        return "Delegation graph: no active graph (recorded delegation has settled; nothing currently active)."
+    if reason == "empty_fanout":
+        return "Delegation graph: no active graph (recorded fanout has no nodes)."
+    if reason in {"explicit_off", "not_requested"}:
+        return "Delegation graph: disabled for this request."
+    if reason == "missing_pinned_run":
+        return "Delegation graph: no active graph (pinned run record is missing)."
+    if reason == "identity_mismatch":
+        return "Delegation graph: no active graph (pinned run identity did not match current session)."
+    if reason == "unreadable_pinned_run" or reason.startswith("unreadable"):
+        return f"Delegation graph: unavailable ({reason})."
+    if reason:
+        return f"Delegation graph: no active graph ({reason})."
+    return "Delegation graph: no active graph recorded."
+
+
 def _print_text(payload: dict[str, Any], args: argparse.Namespace) -> None:
     """The HUD line; with ``--graph``, the delegation view under it, sized to the terminal."""
     lines = [payload["display"]["line"]]
     if getattr(args, "graph", False):
+        width = _terminal_columns(100)
         graph = payload.get("delegation_graph")
         active = isinstance(graph, dict) and graph.get("status") == "active"
         view = render_delegation_view(
             graph if active else None,
-            width=shutil.get_terminal_size((100, 24)).columns,
+            width=width,
             charset="unicode" if _encodes(DELEGATION_VIEW_PROBE) else "ascii",
         )
-        if view.lines and graph.get("scope") == "global":
-            lines.append("[global] the newest conversation with delegated work")
-        lines += _view_lines(view, args)
+        if view.lines:
+            if isinstance(graph, dict) and graph.get("scope") == "global":
+                lines.append("[global] the newest conversation with delegated work")
+            lines += _view_lines(view, args)
+        else:
+            lines.extend(_wrap_plain(_inactive_graph_note(graph), width))
     print("\n".join(lines), flush=True)
 
 
@@ -118,21 +146,25 @@ def _token_metadata(args: argparse.Namespace) -> dict[str, Any]:
     }
 
 
-def _add_hud_commands(sub) -> None:
-    hud = sub.add_parser("hud", help="Print the compact OMH status line that the OMH TUI and plugin surfaces can render.")
-    hud.add_argument("--preset", choices=("minimal", "focused", "full"), default="focused")
-    hud.add_argument("--limit", type=int, default=3, help="Maximum recent runtime runs to inspect.")
-    hud.add_argument("--tokens-remaining", type=float, default=None, help="Optional host-provided token metadata.")
-    hud.add_argument("--token-budget", type=float, default=None, help="Optional host-provided token budget metadata.")
-    hud.add_argument("--input-tokens", type=float, default=None, help="Optional host-provided input token metadata.")
-    hud.add_argument("--output-tokens", type=float, default=None, help="Optional host-provided output token metadata.")
-    hud.add_argument("--context-remaining-percent", type=float, default=None, help="Optional host-provided context remaining percentage.")
-    hud.add_argument("--watch", action="store_true", help="Keep printing the HUD line until interrupted.")
-    hud.add_argument("--interval", type=float, default=2.0, help="Seconds between --watch refreshes.")
-    hud.add_argument(
+def _add_hud_arguments(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument("--preset", choices=("minimal", "focused", "full"), default="focused")
+    parser.add_argument("--limit", type=int, default=3, help="Maximum recent runtime runs to inspect.")
+    parser.add_argument("--tokens-remaining", type=float, default=None, help="Optional host-provided token metadata.")
+    parser.add_argument("--token-budget", type=float, default=None, help="Optional host-provided token budget metadata.")
+    parser.add_argument("--input-tokens", type=float, default=None, help="Optional host-provided input token metadata.")
+    parser.add_argument("--output-tokens", type=float, default=None, help="Optional host-provided output token metadata.")
+    parser.add_argument("--context-remaining-percent", type=float, default=None, help="Optional host-provided context remaining percentage.")
+    parser.add_argument("--watch", action="store_true", help="Keep printing the HUD line until interrupted.")
+    parser.add_argument("--interval", type=float, default=2.0, help="Seconds between --watch refreshes.")
+    parser.add_argument(
         "--graph",
         action="store_true",
         help="Print the delegation graph under the HUD line: recorded delegations, team parts or a fanout.",
     )
-    hud.add_argument("--json", action="store_true", help="Print the full machine-readable HUD payload.")
-    hud.set_defaults(func=cmd_hud)
+    parser.add_argument("--json", action="store_true", help="Print the full machine-readable HUD payload.")
+    parser.set_defaults(func=cmd_hud)
+
+
+def _add_hud_commands(sub) -> None:
+    hud = sub.add_parser("hud", help="Print the compact OMH status line that the OMH TUI and plugin surfaces can render.")
+    _add_hud_arguments(hud)

@@ -799,5 +799,50 @@ class KeptPathTests(unittest.TestCase):
             self.assertEqual(self.kept(home, alias / ".omh"), "Launch look violet, kept in ~/.omh/tui/theme.json.")
 
 
+class NarrowDiscoveryAndThemeDetailTests(unittest.TestCase):
+    """D05: narrow launch views keep workflows/keys discoverable and /theme detail reveals full descriptions."""
+
+    def test_narrow_launch_cards_keep_discovery_at_planned_sizes(self) -> None:
+        facts = CardTests.FACTS
+        skills = skill_rows(SKILLS, members=lambda: MEMBERS)
+        for width, height in ((120, 30), (80, 24), (60, 20), (40, 15)):
+            room = max(height - 11, 1)
+            for look in ("spectrum", "graphite"):
+                with self.subTest(look=look, width=width, height=height):
+                    lines = launch_card(look, facts, paint(look), width, room, skills)
+                    self.assertTrue(lines)
+                    self.assertLessEqual(len(lines), room)
+                    self.assertTrue(all(line_width(line) <= width for line in lines))
+                    joined = "\n".join(texts(lines))
+                    self.assertIn("type / to find one", joined)
+                    if look == "graphite" or width != 60:
+                        for key in ("/dag-ulw", "/resume", "/theme", "?"):
+                            self.assertIn(key, joined)
+                    if width <= 60 and room >= 8:
+                        self.assertIn("+1 more", joined)  # single-column shows first item + overflow count
+
+    def test_launch_picker_detail_toggle_reveals_full_description_at_narrow_widths(self) -> None:
+        from omh.tui.keys import CHAR, Key
+        from omh.tui.launch_picker import DETAIL, LaunchPicker, SUMMARIES
+
+        picker = LaunchPicker("spectrum")
+        picker.move_to(LAUNCH_PRESETS.index("kanagawa-wave"))
+        self.assertEqual(picker.handle_key(Key(CHAR, "d")), DETAIL)
+        self.assertTrue(picker.detail)
+        theme = paint("spectrum").theme
+        swatches = {name: () for name in LAUNCH_PRESETS}
+        for width, max_rows in ((60, 12), (40, 9)):
+            with self.subTest(width=width, max_rows=max_rows):
+                rows = picker.lines(width, theme, max_rows, swatches)
+                self.assertLessEqual(len(rows), max_rows)
+                self.assertTrue(all(line_width(row) <= width for row in rows))
+                joined = " ".join(texts(rows))
+                for word in SUMMARIES["kanagawa-wave"].split():
+                    if word != "·":
+                        self.assertIn(word, joined)
+        self.assertEqual(picker.handle_key(Key(CHAR, "?")), DETAIL)
+        self.assertFalse(picker.detail)
+
+
 if __name__ == "__main__":
     unittest.main()
