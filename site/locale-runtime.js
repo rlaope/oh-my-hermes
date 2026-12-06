@@ -48,7 +48,7 @@
       close();
       button.addEventListener("click", function () { if (menu.hidden) open(false); else close(); });
       button.addEventListener("keydown", function (event) {
-        if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); open(event.key === "ArrowUp"); }
+        if (event.key === "ArrowDown" || event.key === "ArrowUp") { event.preventDefault(); event.stopPropagation(); open(event.key === "ArrowUp"); }
       });
       root.addEventListener("keydown", function (event) {
         if (event.key === "Escape") { event.preventDefault(); close(); button.focus(); return; }

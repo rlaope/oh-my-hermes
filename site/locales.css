@@ -12,3 +12,11 @@
 .locale-fallback{font-size:.8em;opacity:.8}
 .locale-breadcrumb{display:flex;flex-wrap:wrap;align-items:center;gap:.4em;margin:0 0 24px;font-size:.9rem;color:var(--ink-2,inherit)}
 :lang(ko){word-break:keep-all}
+/* Expanded fallback links need flow space, not a fixed, centered header slot. */
+.topbar:has(.locale-picker > button[hidden]){position:relative;height:auto}
+.topbar:has(.locale-picker > button[hidden]) .top__in{height:auto;min-height:68px;flex-wrap:wrap;gap:12px;padding-top:12px;padding-bottom:12px}
+.nav:has(.locale-picker){min-width:0;max-width:100%;flex-wrap:wrap;justify-content:flex-end}
+.locale-picker:has(> button[hidden]){flex:1 0 100%;max-width:100%}
+@media(max-width:760px){
+  .top__in:has(.locale-picker){height:auto;min-height:68px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}
+}
