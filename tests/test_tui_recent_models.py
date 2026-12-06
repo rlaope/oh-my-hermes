@@ -172,7 +172,7 @@ class PickerTests(HomeTests):
     def opened(self) -> ModelPicker:
         app, client = self.app()
         send(app, "/model")
-        self.assertEqual(client.calls, [("model.options", {"session_id": SID})])
+        self.assertEqual(client.calls, [("model.options", {"session_id": SID, "include_unconfigured": True})])
         answer(app, client, OPTIONS)
         picker = app.model_picker
         assert picker is not None

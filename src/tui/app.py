@@ -235,9 +235,17 @@ from .modes import (
 )
 from .pager import ALT_SCREEN_OFF, ALT_SCREEN_ON, ROW_END, HistoryPager, Pager, Selection, forget_cells, reversed_cells
 from .pending_queue import PendingInput, PendingQueue
+from .model_picker import EXPLORER_KEYS as MODEL_EXPLORER_KEYS
 from .model_picker import KEYS as MODEL_PICKER_KEYS
 from .model_picker import PICK as MODEL_PICK
-from .model_picker import ModelPicker, model_rows, read_recent, record_recent, typed_switch_value
+from .model_picker import (
+    ModelPicker,
+    model_rows,
+    provider_entries,
+    read_recent,
+    record_recent,
+    typed_switch_value,
+)
 from . import dag_block
 from .dag_history import DagHistoryContext, context_valid
 from .dag_resume_reader import (
@@ -6567,11 +6575,13 @@ class App(ModesMixin, AgentViewMixin):
             self.transcript.add_notice(NO_SESSION_NOTICE, NOTICE_WARN)
         else:
             sid = self.sid
-            params: dict[str, Any] = {"session_id": sid, "refresh": True} if refresh else {"session_id": sid}
+            params: dict[str, Any] = {"session_id": sid, "include_unconfigured": True}
+            if refresh:
+                params["refresh"] = True
             typed = f"/model {MODEL_REFRESH_ARG}" if refresh else "/model"
             asked = self._ask_list(
                 "model", typed, "model.options", params, lambda result: self._model_list_came(sid, result),
-                lambda _error: self._model_list_failed(), self._model_list_unanswered,
+                lambda error: self._model_list_failed(sid, error, params, typed), self._model_list_unanswered,
             )
             if asked and self.model_picker is None and self._front_picker() is None:
                 # Open at once, loading: what is typed while the list is out is its filter, not a prompt.
@@ -6939,8 +6949,31 @@ class App(ModesMixin, AgentViewMixin):
         self.model_picker = None
         self._open_model_picker(sid, result, picker.query)
 
-    def _model_list_failed(self) -> bool:
-        """The list was refused: a loading picker closes, and the refusal is said as for any call."""
+    def _model_list_failed(
+        self, sid: str = "", error: dict[str, Any] | None = None, params: dict[str, Any] | None = None,
+        typed: str = "/model",
+    ) -> bool:
+        """The list was refused: if an older Hermes rejected `include_unconfigured` (4000), retry once without it
+        (or stay silent if the loading picker was already closed); otherwise close a loading picker and report
+        the refusal as for any call."""
+        if (
+            params is not None
+            and params.get("include_unconfigured")
+            and error is not None
+            and error.get("code") == contract.PARAM_REJECTED
+        ):
+            if sid != self.sid or self.model_picker is None or not self.model_picker.loading:
+                return True
+            fallback = {key: value for key, value in params.items() if key != "include_unconfigured"}
+            self.list_asked.pop(("model", sid), None)
+            asked = self._ask_list(
+                "model", typed, "model.options", fallback, lambda result: self._model_list_came(sid, result),
+                lambda err: self._model_list_failed(sid, err, fallback, typed), self._model_list_unanswered,
+            )
+            if asked:
+                return True
+            self.model_picker = None
+            return False
         if self.model_picker is not None and self.model_picker.loading:
             self.model_picker = None
         return False
@@ -6959,8 +6992,13 @@ class App(ModesMixin, AgentViewMixin):
         if self._picker_taken("/model"):
             return
         home = self._omh_home()
-        self.model_picker = ModelPicker(model_rows(result), current=as_text(result.get("model")) or self.model,
-                                        recent=read_recent(home) if home is not None else [])
+        rows = model_rows(result)
+        self.model_picker = ModelPicker(
+            rows,
+            current=as_text(result.get("model")) or self.model,
+            recent=read_recent(home) if home is not None else [],
+            providers=provider_entries(result, rows),
+        )
         if query:
             self.model_picker.query = query
             self.model_picker.index = 0
@@ -11669,7 +11707,7 @@ class App(ModesMixin, AgentViewMixin):
             aura_depth=self.color_depth,
             text_question=self.slot is not None and not self.slot.picking,
             slot_caret=self._slot_caret(),  # read after `_slot_lines` drew the picker it comes from
-            slot_limit=tall_cap(rows, cols) if self._picker_cards() else 0,
+            slot_limit=tall_cap(rows, cols) if (self._picker_cards() or self._model_explorer()) else 0,
             theme=self.theme,
             mode=self._display_mode(),
             placeholder=self._placeholder() if self._composer_open() else "",
@@ -11970,6 +12008,8 @@ class App(ModesMixin, AgentViewMixin):
             return self.picker.keys()
         if picker is self.search:
             return SEARCH_HINTS
+        if picker is self.model_picker:
+            return MODEL_EXPLORER_KEYS if self._model_explorer() else MODEL_PICKER_KEYS
         return REWIND_PICKER_KEYS if picker is self.rewind_picker else MODEL_PICKER_KEYS
 
     def _interrupt_hint(self) -> str:
@@ -12377,7 +12417,7 @@ class App(ModesMixin, AgentViewMixin):
         """The rows the slot may take; with the composer hidden it has the composer frame's rows too
         (`layout.choice_cap`)."""
         cap = choice_cap(rows, cols) if self._composer_hidden() else slot_cap(rows, cols)
-        if self._picker_cards():
+        if self._picker_cards() or self._model_explorer():
             cap = max(cap, tall_cap(rows, cols))
         if self.slot is not None:
             cap = max(cap, 1)  # on a tiny terminal a question answered with text keeps a row for its label (`allocate`)
@@ -12390,6 +12430,14 @@ class App(ModesMixin, AgentViewMixin):
             return False
         cols, rows = self.size
         return self.picker.fits_cards(cols, tall_cap(rows, cols))
+
+    def _model_explorer(self) -> bool:
+        """Whether `/model` is drawn as the 2-pane Model Explorer (`ModelPicker.explorer_lines`), taking most of the
+        screen (`layout.tall_cap`): it has the keys, no question is over it, and the terminal has room."""
+        if self.slot is not None or self.model_picker is None or self._front_picker() is not self.model_picker:
+            return False
+        cols, rows = self.size
+        return self.model_picker.fits_explorer(cols, tall_cap(rows, cols))
 
     def _chart_dock(self, room: int | None = None) -> tuple[ChartView, int] | None:
         chart = self._screen_transcript().chart_view
@@ -12464,6 +12512,8 @@ class App(ModesMixin, AgentViewMixin):
         if front is not None and front is self.rewind_picker:
             return self.rewind_picker.lines(cols, self.theme, cap, self.wall_clock())
         if self.model_picker is not None:
+            if self._model_explorer():
+                return self.model_picker.explorer_lines(cols, self.theme, cap)
             return self.model_picker.lines(cols, self.theme, cap)
         status = self._slot_status_lines(cols, cap)
         room = cap - len(status)
