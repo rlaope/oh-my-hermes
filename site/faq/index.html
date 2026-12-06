@@ -92,7 +92,7 @@
               "name": "What does omher touch on my machine? Does it send my keys or code anywhere?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "omher holds no API key and makes no model or provider API call itself; it talks only to your own Hermes gateway on the same machine, over loopback. Every model call is Hermes', to the provider your Hermes config names. Its bridge listens on 127.0.0.1 and requires a launch token. In a Hermes profile, omher writes only the bot's display name and picture, with a few named exceptions listed in the omher boundary."
+                "text": "omher holds no model-provider API key and makes no model call itself; Hermes handles those calls. Local bot chats use a token-protected loopback bridge; optional remote bots use your SSH connection. App updates and GitHub/GitLab features have separate network paths. Profile changes are limited to the display name and picture plus documented gateway-mediated exceptions. The omher boundary lists these operations, local files, and approvals."
               }
             },
             {
@@ -211,7 +211,7 @@
 
         <section class="faq-page__item" id="omher-privacy">
           <h2>What does omher touch on my machine? Does it send my keys or code anywhere?</h2>
-          <p>omher holds no API key and makes no model or provider API call itself; it talks only to your own Hermes gateway on the same machine, over loopback. Every model call is Hermes', to the provider your Hermes config names. Its bridge listens on 127.0.0.1 and requires a launch token. In a Hermes profile, omher writes only the bot's display name and picture, with a few named exceptions listed in the <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md">omher boundary</a>.</p>
+          <p>omher holds no model-provider API key and makes no model call itself; Hermes handles those calls. Local bot chats use a token-protected loopback bridge; optional remote bots use your SSH connection. App updates and GitHub/GitLab features have separate network paths. Profile changes are limited to the display name and picture plus documented gateway-mediated exceptions. The <a href="https://github.com/rlaope/oh-my-hermes/blob/main/docs/OMHER-BOUNDARY.md">omher boundary</a> lists these operations, local files, and approvals.</p>
         </section>
 
         <section class="faq-page__item" id="platforms">

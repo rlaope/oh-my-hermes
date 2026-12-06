@@ -142,7 +142,7 @@ class SiteFaqTests(unittest.TestCase):
 
     def test_page_is_listed_and_linked(self) -> None:
         self.assertIn(f"<loc>{CANONICAL}</loc>", (SITE / "sitemap.xml").read_text(encoding="utf-8"))
-        self.assertIn('href="../faq/"', (SITE / "docs" / "index.html").read_text(encoding="utf-8"))
+        self.assertIn('href="/faq/"', (SITE / "docs" / "index.html").read_text(encoding="utf-8"))
         footer = (SITE / "index.html").read_text(encoding="utf-8").split("<footer>", 1)[1]
         self.assertIn('href="faq/"', footer)
 
