@@ -1158,3 +1158,139 @@
   font-size: 11px;
   color: var(--muted);
 }
+
+/* Design Mode compact element chips inside a user bubble (Bubble.tsx) */
+.msg.u .b.has-design {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.b-design-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  white-space: normal;
+  min-width: 0;
+}
+.b-design-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  min-width: 0;
+}
+.b-design-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--line));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--ink);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+  min-width: 0;
+  transition: background 0.12s, border-color 0.12s;
+}
+.b-design-chip:hover,
+.b-design-chip.open {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-color: color-mix(in srgb, var(--accent) 50%, var(--line));
+}
+.b-design-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.b-design-chip .bdc-ic {
+  flex: none;
+  color: var(--accent);
+}
+.b-design-chip .bdc-el {
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.b-design-chip .bdc-src {
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 160px;
+  min-width: 0;
+}
+.b-design-chip .bdc-chev {
+  flex: none;
+  font-size: 10px;
+  color: var(--muted);
+  margin-left: 1px;
+}
+.b-design-details {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--r-sm);
+  border: 1px solid color-mix(in srgb, var(--ink) 12%, transparent);
+  background: color-mix(in srgb, var(--ink) 5%, transparent);
+  display: grid;
+  gap: 3px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  line-height: 1.4;
+  color: var(--body);
+}
+.bdd-row {
+  display: grid;
+  grid-template-columns: 58px minmax(0, 1fr);
+  gap: 6px;
+  align-items: baseline;
+}
+.bdd-row dt {
+  color: var(--muted);
+  font-weight: 500;
+}
+.bdd-row dd {
+  margin: 0;
+  color: var(--ink);
+  overflow-wrap: anywhere;
+}
+.b-design-body {
+  white-space: pre-wrap;
+}
+
+/* Solid-accent user bubble theme: maintain crisp contrast on gradient background */
+[data-bubbles="solid"] .msg.u .b .b-design-chip {
+  border-color: rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.16);
+  color: var(--on-accent);
+}
+[data-bubbles="solid"] .msg.u .b .b-design-chip:hover,
+[data-bubbles="solid"] .msg.u .b .b-design-chip.open {
+  background: rgba(255, 255, 255, 0.24);
+  border-color: rgba(255, 255, 255, 0.42);
+}
+[data-bubbles="solid"] .msg.u .b .b-design-chip .bdc-ic {
+  color: var(--on-accent);
+}
+[data-bubbles="solid"] .msg.u .b .b-design-chip .bdc-src,
+[data-bubbles="solid"] .msg.u .b .b-design-chip .bdc-chev {
+  color: rgba(255, 255, 255, 0.8);
+}
+[data-bubbles="solid"] .msg.u .b .b-design-details {
+  border-color: rgba(255, 255, 255, 0.22);
+  background: rgba(0, 0, 0, 0.18);
+  color: var(--on-accent);
+}
+[data-bubbles="solid"] .msg.u .b .bdd-row dt {
+  color: rgba(255, 255, 255, 0.78);
+}
+[data-bubbles="solid"] .msg.u .b .bdd-row dd {
+  color: var(--on-accent);
+}

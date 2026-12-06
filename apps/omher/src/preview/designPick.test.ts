@@ -1,13 +1,26 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { resetTermSettings, writeTermSettings } from "../sessions/term/settings";
+import { getStore } from "../state/store";
+import {
+  attachDesignElement,
+  clearDesignElements,
+  getDesignElements,
+  getDesignFocusTick,
+  MAX_DESIGN_ELEMENTS,
+  removeDesignElement,
+  restoreDesignElements,
+} from "./attachedElements";
 import {
   appendContextToDraft,
+  composeMessageWithDesignElements,
+  extractDesignContexts,
   formatDesignPickContext,
   parseDesignPick,
   sanitizeSelector,
   sanitizeStyles,
   summarizeElement,
   validatePreviewUrl,
+  type DesignPickPayload,
 } from "./designPick";
 import { buildPreviewFrameUrl } from "./proxy";
 import { closePreview, getPreview, navigatePreview, openPreview } from "./state";
@@ -188,5 +201,167 @@ describe("preview pane state (opt-in default OFF)", () => {
     });
 
     expect(buildPreviewFrameUrl("javascript:alert(1)", "/")).toBeNull();
+  });
+});
+
+const HERO_CTA: DesignPickPayload = {
+  tag: "button",
+  id: "hero-cta",
+  classes: ["btn", "primary"],
+  selector: "#hero-cta",
+  sourceHint: "src/Hero.tsx:29",
+  text: 'Deploy "now"',
+  rect: { x: 48, y: 312, width: 160, height: 44 },
+  styles: { display: "inline-flex", backgroundColor: "#ec4899", borderRadius: "10px" },
+};
+
+const NAV_TITLE: DesignPickPayload = {
+  tag: "h1",
+  classes: ["title"],
+  selector: "header > h1.title",
+  sourceHint: "src/Header.tsx:12",
+  text: "Welcome",
+  rect: { x: 20, y: 16, width: 220, height: 32 },
+  styles: { fontSize: "24px", fontWeight: "700" },
+};
+
+describe("composeMessageWithDesignElements & extractDesignContexts", () => {
+  it("returns original text unchanged when no elements are attached", () => {
+    expect(composeMessageWithDesignElements("hello world", [])).toBe("hello world");
+    expect(composeMessageWithDesignElements("  spaced  ", [])).toBe("  spaced  ");
+  });
+
+  it("composes and round-trip parses a single element with user prompt", () => {
+    const composed = composeMessageWithDesignElements("Make this button more rounded", [HERO_CTA]);
+    expect(composed.startsWith("Make this button more rounded\n\n[UI Element from Preview]\n")).toBe(true);
+
+    const extracted = extractDesignContexts(composed);
+    expect(extracted.body).toBe("Make this button more rounded");
+    expect(extracted.elements).toHaveLength(1);
+    expect(extracted.elements[0]).toEqual({
+      element: "button#hero-cta.btn.primary",
+      selector: "#hero-cta",
+      source: "src/Hero.tsx:29",
+      text: 'Deploy "now"',
+      bounds: "160×44 @ (48, 312)",
+      styles: "display: inline-flex; background-color: #ec4899; border-radius: 10px",
+      raw: formatDesignPickContext(HERO_CTA),
+    });
+  });
+
+  it("composes and parses multiple elements and element-only messages", () => {
+    const both = composeMessageWithDesignElements("Align these two", [HERO_CTA, NAV_TITLE]);
+    const parsedBoth = extractDesignContexts(both);
+    expect(parsedBoth.body).toBe("Align these two");
+    expect(parsedBoth.elements.map((e) => e.element)).toEqual(["button#hero-cta.btn.primary", "h1.title"]);
+    expect(parsedBoth.elements.map((e) => e.source)).toEqual(["src/Hero.tsx:29", "src/Header.tsx:12"]);
+
+    const onlyEl = composeMessageWithDesignElements("   ", [HERO_CTA]);
+    expect(onlyEl.startsWith("[UI Element from Preview]\n")).toBe(true);
+    const parsedOnly = extractDesignContexts(onlyEl);
+    expect(parsedOnly.body).toBe("");
+    expect(parsedOnly.elements).toHaveLength(1);
+    expect(parsedOnly.elements[0].selector).toBe("#hero-cta");
+  });
+
+  it("handles legacy appendContextToDraft output and user text around blocks without losing paragraphs", () => {
+    const legacy = appendContextToDraft("Fix spacing:\n- top\n- bottom", formatDesignPickContext(NAV_TITLE));
+    const parsedLegacy = extractDesignContexts(legacy);
+    expect(parsedLegacy.body).toBe("Fix spacing:\n- top\n- bottom");
+    expect(parsedLegacy.elements).toHaveLength(1);
+    expect(parsedLegacy.elements[0].element).toBe("h1.title");
+
+    const surrounded = `First paragraph\n\n${formatDesignPickContext(HERO_CTA)}\n\nSecond paragraph`;
+    const parsedSurrounded = extractDesignContexts(surrounded);
+    expect(parsedSurrounded.body).toBe("First paragraph\n\nSecond paragraph");
+    expect(parsedSurrounded.elements).toHaveLength(1);
+  });
+
+  it("has zero false positives on normal messages", () => {
+    const normals = [
+      "Just a regular message with no preview context.",
+      "We parse [UI Element from Preview] blocks in Bubble.tsx.",
+      "[UI Element from Preview]\nThis line is not an Element field.",
+      "Look at this:\n- Element: `<button#foo>`\n- Selector: `#foo`",
+      "  [UI Element from Preview]\n- Element: `<div#indented>`",
+      "[UI Element from Preview]\n- Element: `<>`",
+    ];
+    for (const msg of normals) {
+      expect(extractDesignContexts(msg), msg).toEqual({ elements: [], body: msg });
+    }
+  });
+});
+
+describe("attachedElements reactive store", () => {
+  beforeEach(() => {
+    clearDesignElements("kami");
+    clearDesignElements("other");
+  });
+
+  it("attaches, deduplicates by selector in place, and bumps focus tick", () => {
+    const startTick = getDesignFocusTick("kami");
+    expect(getDesignElements("kami")).toEqual([]);
+    // Referentially stable empty snapshot for useSyncExternalStore.
+    expect(getDesignElements("kami")).toBe(getDesignElements("kami"));
+
+    expect(attachDesignElement(HERO_CTA, "kami")).toBe(true);
+    expect(getDesignElements("kami")).toEqual([HERO_CTA]);
+    expect(getDesignFocusTick("kami")).toBe(startTick + 1);
+
+    const updatedHero: DesignPickPayload = { ...HERO_CTA, text: "Launch now" };
+    expect(attachDesignElement(updatedHero, "kami")).toBe(true);
+    expect(getDesignElements("kami")).toHaveLength(1);
+    expect(getDesignElements("kami")[0].text).toBe("Launch now");
+    expect(getDesignFocusTick("kami")).toBe(startTick + 2);
+
+    // Other composer keys remain completely isolated.
+    expect(getDesignElements("other")).toEqual([]);
+  });
+
+  it("caps at 4 elements per composer key, keeping the latest picks", () => {
+    const makePick = (n: number): DesignPickPayload => ({
+      tag: "div",
+      id: `el-${n}`,
+      selector: `#el-${n}`,
+    });
+    for (let i = 1; i <= 5; i += 1) {
+      attachDesignElement(makePick(i), "kami");
+    }
+    expect(MAX_DESIGN_ELEMENTS).toBe(4);
+    expect(getDesignElements("kami").map((p) => p.selector)).toEqual(["#el-2", "#el-3", "#el-4", "#el-5"]);
+  });
+
+  it("removes individual elements, clears all, and restores on failure", () => {
+    attachDesignElement(HERO_CTA, "kami");
+    attachDesignElement(NAV_TITLE, "kami");
+    removeDesignElement("kami", "#missing");
+    expect(getDesignElements("kami")).toHaveLength(2);
+
+    removeDesignElement("kami", HERO_CTA.selector);
+    expect(getDesignElements("kami")).toEqual([NAV_TITLE]);
+
+    const snapshot = getDesignElements("kami");
+    clearDesignElements("kami");
+    expect(getDesignElements("kami")).toEqual([]);
+
+    restoreDesignElements("kami", [HERO_CTA, ...snapshot]);
+    expect(getDesignElements("kami").map((p) => p.selector)).toEqual([HERO_CTA.selector, NAV_TITLE.selector]);
+  });
+
+  it("resolves activeComposerKey when key is omitted", () => {
+    const store = getStore();
+    const prevSelected = store.getState().selectedBot;
+    try {
+      store.dispatch({ type: "bots", bots: [] });
+      expect(attachDesignElement(HERO_CTA)).toBe(false);
+
+      store.dispatch({ type: "select", bot: "kami" });
+      expect(attachDesignElement(HERO_CTA)).toBe(true);
+      expect(getDesignElements("kami")).toEqual([HERO_CTA]);
+    } finally {
+      if (prevSelected) store.dispatch({ type: "select", bot: prevSelected });
+      else store.dispatch({ type: "bots", bots: [] });
+      clearDesignElements("kami");
+    }
   });
 });

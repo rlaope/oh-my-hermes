@@ -16,6 +16,24 @@ import { composing as imeComposing } from "../../lib/ime";
 import { newer, older, onFirstLine, onLastLine, type Recall, type Step } from "./promptHistory";
 import { useVoiceMic } from "../voice/useVoiceMic";
 import { insertTranscript } from "../voice/voice";
+import {
+  clearDesignElements,
+  removeDesignElement,
+  restoreDesignElements,
+  useDesignElements,
+  useDesignFocusTick,
+} from "../../preview/attachedElements";
+import { composeMessageWithDesignElements, summarizeElement } from "../../preview/designPick";
+
+const CrosshairIcon = () => (
+  <svg className="dc-ic" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+    <circle cx="12" cy="12" r="7" />
+    <line x1="12" y1="2" x2="12" y2="6" />
+    <line x1="12" y1="18" x2="12" y2="22" />
+    <line x1="2" y1="12" x2="6" y2="12" />
+    <line x1="18" y1="12" x2="22" y2="12" />
+  </svg>
+);
 
 const MAX_H = 200;
 
@@ -110,8 +128,10 @@ export function Composer({
   const mirror = useRef<HTMLDivElement>(null);
   const anchor = useRef<HTMLSpanElement>(null);
   const pop = useRef<HTMLDivElement>(null);
+  const designElements = useDesignElements(bot.name);
+  const designFocusTick = useDesignFocusTick(bot.name);
   const good = chips.filter((c) => !c.reason);
-  const has = text.trim().length > 0 || good.length > 0;
+  const has = text.trim().length > 0 || good.length > 0 || designElements.length > 0;
   const store = useStore();
   // where an ArrowUp/ArrowDown walk through `history` stands (promptHistory.ts)
   const recall = useRef<Recall>(null);
@@ -297,6 +317,19 @@ export function Composer({
     ref.current?.focus();
   }, [bot.name, reply?.session_id]);
 
+  // Focus composer immediately when a Design Mode element chip is attached to this chat.
+  const lastFocusTick = useRef({ bot: bot.name, tick: designFocusTick });
+  useEffect(() => {
+    if (lastFocusTick.current.bot !== bot.name) {
+      lastFocusTick.current = { bot: bot.name, tick: designFocusTick };
+      return;
+    }
+    if (designFocusTick !== lastFocusTick.current.tick) {
+      lastFocusTick.current = { bot: bot.name, tick: designFocusTick };
+      ref.current?.focus();
+    }
+  }, [bot.name, designFocusTick]);
+
   // "Ask in chat" from the Runs drawer: the text lands here for the person to edit and send. Each one lands once: a
   // composer mounted again later (back from Settings) does not put an old one back over what the person typed since.
   const draft = store.ui.draft;
@@ -362,31 +395,45 @@ export function Composer({
 
   const send = async () => {
     if (!has || offline || sending) return;
+    const sentDesign = designElements;
     if (threadCmd && onNewThread) {
       if (good.length) return setErr(t("thread.cmdFiles"));
       const typed = text;
+      const firstMsg = sentDesign.length > 0
+        ? composeMessageWithDesignElements(threadCmd.first.trim(), sentDesign)
+        : threadCmd.first;
       edit("");
-      void Promise.resolve(onNewThread(threadCmd.first)).then((made) => {
-        if (made === null) setText((cur) => (cur ? cur : typed)); // refused: the task is not lost (unless new text is already typed)
+      if (sentDesign.length > 0) clearDesignElements(bot.name);
+      void Promise.resolve(onNewThread(firstMsg)).then((made) => {
+        if (made === null) {
+          setText((cur) => (cur ? cur : typed)); // refused: the task is not lost (unless new text is already typed)
+          if (sentDesign.length > 0) restoreDesignElements(bot.name, sentDesign);
+        }
       });
       return;
     }
     // a `$skill` goes out as `/skill`, and Hermes takes no files with a slash command: say so here, before anything
     // is attached or sent (the main chat, a thread and a held message all start from this box)
     if (good.length && onSendFiles && tokens.length) return setErr(t("cmp.skillFiles"));
+    const outText = sentDesign.length > 0
+      ? composeMessageWithDesignElements(text.trim(), sentDesign)
+      : text;
     if (!good.length || !onSendFiles) {
       setErr(null);
-      onSend(text);
+      if (sentDesign.length > 0) clearDesignElements(bot.name);
+      onSend(outText);
       edit("");
       return;
     }
     setSending(true);
     setErr(null);
+    if (sentDesign.length > 0) clearDesignElements(bot.name);
     try {
-      await onSendFiles(text, good);
+      await onSendFiles(outText, good);
       edit("");
       setChips((cur) => cur.filter((c) => c.reason)); // red chips stay: they were never sent
     } catch (e) {
+      if (sentDesign.length > 0) restoreDesignElements(bot.name, sentDesign);
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
       setSending(false);
@@ -443,26 +490,59 @@ export function Composer({
             {err}
           </div>
         )}
-        {reply && (
-          <span className="reply-chip" data-testid="reply-chip" data-session={reply.session_id}>
-            <SourceIcon source={reply.source} size={12} />
-            <span className="rc-t">
-              {reply.place} <span className="rc-k">· {reply.kind}</span>
-            </span>
-            <button
-              type="button"
-              className="rc-x"
-              aria-label={t("cmp.removeReply")}
-              title={t("cmp.remove")}
-              onClick={() => {
-                onClearReply?.();
-                ref.current?.focus();
-              }}
-              data-testid="reply-chip-remove"
-            >
-              <CloseIcon />
-            </button>
-          </span>
+        {(reply || designElements.length > 0) && (
+          <div className="composer-chips">
+            {reply && (
+              <span className="reply-chip" data-testid="reply-chip" data-session={reply.session_id}>
+                <SourceIcon source={reply.source} size={12} />
+                <span className="rc-t">
+                  {reply.place} <span className="rc-k">· {reply.kind}</span>
+                </span>
+                <button
+                  type="button"
+                  className="rc-x"
+                  aria-label={t("cmp.removeReply")}
+                  title={t("cmp.remove")}
+                  onClick={() => {
+                    onClearReply?.();
+                    ref.current?.focus();
+                  }}
+                  data-testid="reply-chip-remove"
+                >
+                  <CloseIcon />
+                </button>
+              </span>
+            )}
+            {designElements.map((el) => {
+              const summary = summarizeElement(el);
+              return (
+                <span
+                  key={el.selector}
+                  className="design-chip"
+                  data-testid="design-element-chip"
+                  data-selector={el.selector}
+                  title={el.sourceHint ? `${summary} · ${el.sourceHint} (${el.selector})` : el.selector}
+                >
+                  <CrosshairIcon />
+                  <span className="dc-el">&lt;{summary}&gt;</span>
+                  {el.sourceHint && <span className="dc-src">{el.sourceHint}</span>}
+                  <button
+                    type="button"
+                    className="dc-x"
+                    aria-label={t("cmp.remove")}
+                    title={t("cmp.remove")}
+                    onClick={() => {
+                      removeDesignElement(bot.name, el.selector);
+                      ref.current?.focus();
+                    }}
+                    data-testid="design-element-chip-remove"
+                  >
+                    <CloseIcon />
+                  </button>
+                </span>
+              );
+            })}
+          </div>
         )}
         <div className="composer-row">
           {onSendFiles && (
@@ -594,6 +674,9 @@ export function Composer({
                 if (e.key === "Enter" && !e.shiftKey && !composing) {
                   e.preventDefault();
                   void send();
+                } else if (e.key === "Backspace" && !text && designElements.length > 0) {
+                  e.preventDefault();
+                  removeDesignElement(bot.name, designElements[designElements.length - 1].selector);
                 } else if (e.key === "Backspace" && !text && reply) {
                   e.preventDefault();
                   onClearReply?.();

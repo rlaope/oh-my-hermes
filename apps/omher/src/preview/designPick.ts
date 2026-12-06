@@ -186,6 +186,125 @@ export function appendContextToDraft(existing: string, context: string): string 
   return `${existing.trimEnd()}\n\n${ctx}\n`;
 }
 
+const DESIGN_BLOCK_HEADER = "[UI Element from Preview]";
+
+export interface ParsedDesignContext {
+  /** Short element summary without surrounding angle brackets, e.g. `button#hero-cta`. */
+  element: string;
+  selector?: string;
+  source?: string;
+  text?: string;
+  bounds?: string;
+  styles?: string;
+  /** Exact raw `[UI Element from Preview]` block text as present in the message. */
+  raw: string;
+}
+
+export interface ExtractedDesignContexts {
+  elements: ParsedDesignContext[];
+  body: string;
+}
+
+function stripBackticks(raw: string): string {
+  const t = raw.trim();
+  return t.length >= 2 && t.startsWith("`") && t.endsWith("`") ? t.slice(1, -1).trim() : t;
+}
+
+function unquoteField(raw: string): string {
+  const t = raw.trim();
+  if (t.length >= 2 && t.startsWith('"') && t.endsWith('"')) {
+    return t.slice(1, -1).replace(/\\"/g, '"');
+  }
+  return t;
+}
+
+function trimBlankEdgeLines(lines: string[]): string {
+  let start = 0;
+  let end = lines.length;
+  while (start < end && lines[start].trim() === "") start += 1;
+  while (end > start && lines[end - 1].trim() === "") end -= 1;
+  return lines.slice(start, end).join("\n");
+}
+
+/** Compose an outgoing chat message from the user's prompt and attached Design Mode element picks so the agent
+ *  receives full selector/source/bounds/styles while the chat bubble can render compact chips. */
+export function composeMessageWithDesignElements(userText: string, picks: readonly DesignPickPayload[]): string {
+  if (!picks.length) return userText;
+  const blocks = picks.map((p) => formatDesignPickContext(p)).join("\n\n");
+  const trimmed = userText.trim();
+  if (!trimmed) return blocks;
+  return `${trimmed}\n\n${blocks}`;
+}
+
+/** Parse `[UI Element from Preview]` context blocks out of a chat message, returning the structured element metadata
+ *  and the clean remaining user prompt body. Leaves normal messages untouched with zero false positives. */
+export function extractDesignContexts(text: string): ExtractedDesignContexts {
+  if (!text.includes(DESIGN_BLOCK_HEADER)) return { elements: [], body: text };
+
+  const lines = text.split(/\r?\n/);
+  const elements: ParsedDesignContext[] = [];
+  const chunks: string[][] = [];
+  let curChunk: string[] = [];
+
+  let i = 0;
+  while (i < lines.length) {
+    if (
+      lines[i].trimEnd() === DESIGN_BLOCK_HEADER &&
+      i + 1 < lines.length &&
+      /^- Element:\s+\S/.test(lines[i + 1])
+    ) {
+      const elRaw = stripBackticks(lines[i + 1].replace(/^- Element:\s+/, ""));
+      const element = elRaw.replace(/^<(.*)>$/, "$1").trim();
+      if (element) {
+        let selector: string | undefined;
+        let source: string | undefined;
+        let textVal: string | undefined;
+        let bounds: string | undefined;
+        let styles: string | undefined;
+        let j = i + 2;
+        while (j < lines.length) {
+          const line = lines[j];
+          let m: RegExpExecArray | null;
+          if ((m = /^- Selector:\s+(.+)$/.exec(line))) {
+            selector = stripBackticks(m[1]);
+          } else if ((m = /^- Source:\s+(.+)$/.exec(line))) {
+            source = stripBackticks(m[1]);
+          } else if ((m = /^- Text:\s+(.+)$/.exec(line))) {
+            textVal = unquoteField(m[1]);
+          } else if ((m = /^- Bounds:\s+(.+)$/.exec(line))) {
+            bounds = stripBackticks(m[1]);
+          } else if ((m = /^- Styles:\s+(.+)$/.exec(line))) {
+            styles = stripBackticks(m[1]);
+          } else {
+            break;
+          }
+          j += 1;
+        }
+        elements.push({
+          element,
+          ...(selector ? { selector } : {}),
+          ...(source ? { source } : {}),
+          ...(textVal ? { text: textVal } : {}),
+          ...(bounds ? { bounds } : {}),
+          ...(styles ? { styles } : {}),
+          raw: lines.slice(i, j).join("\n"),
+        });
+        chunks.push(curChunk);
+        curChunk = [];
+        i = j;
+        continue;
+      }
+    }
+    curChunk.push(lines[i]);
+    i += 1;
+  }
+  chunks.push(curChunk);
+
+  if (!elements.length) return { elements: [], body: text };
+  const body = chunks.map(trimBlankEdgeLines).filter(Boolean).join("\n\n");
+  return { elements, body };
+}
+
 export interface LocalPreviewTarget {
   port: number;
   path: string;
