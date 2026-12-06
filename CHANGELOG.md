@@ -16,6 +16,15 @@ All notable changes will be documented here.
   unlisted name such as `gemma3:27b` stays unknown. Written-out local spellings of this model (the Ollama tags listed
   on 2026-12-06, MLX `-4bit`, GGUF quants and file names, `-fp8`) reach its contract and calibration with no suffix
   guessing, and they never borrow the QwenCloud price: a local run shows only the cost Hermes recorded.
+- **omher: pictures the bot sends show sooner, and Open and Show in Finder wait for hover.** The bridge checked each file
+  against the whole message history before serving it; on a long history (a 1.5 GB `state.db`) that took about
+  110 ms per file, every tile, every time a chat opened. It now looks at the newest rows first (about 11 ms) and
+  reads the whole history only for an older file. The app keeps the files it already read, so a picture shown
+  again (the chat re-opened, a thread switched, the same file in two answers) appears at once without a new read.
+  Under a picture only its name and size show now; Open, Show in Finder and Copy path appear over the picture's top
+  right corner while the pointer is on it (or a button has keyboard focus), instead of a second row of buttons that
+  wrapped when two pictures sat side by side. A file row's Open waits for the pointer the same way.
+
 - **omher: a streamed answer no longer shows twice after the chat is read again.** When Hermes streamed an answer, the
   app kept the streamed words as a local bubble at the end of the turn. The next read of the chat (a reconnect, a
   gateway restart notice, a thread switch) brought the saved row under its own id, and the local copy stayed next to

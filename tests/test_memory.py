@@ -2331,13 +2331,21 @@ class CallerSuppliedQueryIntentTests(unittest.TestCase):
     def test_a_stated_intent_reaches_the_pack_in_any_language(self) -> None:
         with TemporaryDirectory() as tmp:
             paths = self._store(Path(tmp))
-            for query in ("어제 뭐 정했지", "最近の変更", "3일 전에 정한 거", ""):
+            for query in ("3일 전에 정한 거", "배포 결정", "qu'avons-nous décidé", ""):
                 with self.subTest(query):
                     derived = build_project_memory_recall_pack(paths, query)
                     self.assertEqual(derived["query_intent"], "default")
                     stated = build_project_memory_recall_pack(paths, query, query_intent="temporal")
                     self.assertEqual(stated["query_intent"], "temporal")
                     self.assertEqual(validate_project_memory_recall_pack(stated), [])
+            # Korean and Japanese explicit temporal cues now auto-detect temporal,
+            # while caller-supplied default still overrides them.
+            for query in ("어제 뭐 정했지", "最近の変更"):
+                with self.subTest(cjk_cue=query):
+                    derived = build_project_memory_recall_pack(paths, query)
+                    self.assertEqual(derived["query_intent"], "temporal")
+                    overridden = build_project_memory_recall_pack(paths, query, query_intent="default")
+                    self.assertEqual(overridden["query_intent"], "default")
 
     def test_the_english_cue_table_still_answers_when_nothing_is_stated(self) -> None:
         with TemporaryDirectory() as tmp:
