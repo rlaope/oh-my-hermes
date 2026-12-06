@@ -14,9 +14,10 @@ a derived, self-healing cache:
 - FTS5 indexing stores both ASCII (raw + stemmed) and CJK bigrams so Korean,
   Japanese, and Chinese queries work accurately. If this Python's SQLite build
   lacks FTS5, the index degrades gracefully without failing.
-- Embedding generation and vector cosine scoring are strictly opt-in: zero
-  network calls ever run unless ``OMH_MEMORY_EMBEDDING_URL`` is explicitly set
-  or an explicit ``embed_fn`` / ``semantic_scores`` is passed by the caller.
+- Embedding generation and vector cosine scoring are strictly opt-in and
+  offline-safe: core ``omh`` imports zero network client modules and makes
+  zero network calls; callers/hosts explicitly pass an injectable ``embed_fn``
+  or precomputed ``semantic_scores`` when hybrid semantic recall is desired.
 
 Stdlib only; no imports from the ``omh`` control plane (Hermes loads this
 directory with its own interpreter).
@@ -27,7 +28,6 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 import hashlib
-import http.client
 import json
 import math
 import os
@@ -37,9 +37,6 @@ import stat
 import struct
 import time
 from typing import Any
-import urllib.error
-import urllib.parse
-import urllib.request
 
 from .memory_recall_support import (
     _memory_index_terms,
@@ -55,12 +52,7 @@ from .sqlite_readonly import connect_readonly
 SQLITE_INDEX_FILENAME = "index.sqlite"
 SQLITE_INDEX_SCHEMA_VERSION = "omh_memory_sqlite_index/v2"
 SQLITE_BUSY_TIMEOUT_MS = 500
-EMBEDDING_URL_ENV = "OMH_MEMORY_EMBEDDING_URL"
-EMBEDDING_MODEL_ENV = "OMH_MEMORY_EMBEDDING_MODEL"
-EMBEDDING_API_KEY_ENV = "OMH_MEMORY_EMBEDDING_API_KEY"
-DEFAULT_EMBEDDING_MODEL = "text-embedding-3-small"
-EMBEDDING_TIMEOUT_SECONDS = 1.5
-MAX_EMBEDDING_TIMEOUT_SECONDS = 1.5
+DEFAULT_EMBEDDING_MODEL = "custom"
 DEFAULT_LIVE_MAX_UNCACHED_EMBEDS = 16
 DEFAULT_LIVE_EMBED_TIME_BUDGET_S = 2.0
 DEFAULT_SEMANTIC_THRESHOLD = 0.55
@@ -75,24 +67,6 @@ _CORRUPTION_MARKERS = (
     "corrupt",
     "file is encrypted",
 )
-
-
-class _NoRedirectHandler(urllib.request.HTTPRedirectHandler):
-    """Refuse HTTP 3xx redirects so configured embedding endpoints cannot bounce elsewhere."""
-
-    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
-        raise urllib.error.HTTPError(
-            req.full_url,
-            code,
-            f"embedding redirect refused ({code})",
-            headers,
-            fp,
-        )
-
-
-def _open_embedding_request(request: urllib.request.Request, *, timeout: float):
-    opener = urllib.request.build_opener(_NoRedirectHandler())
-    return opener.open(request, timeout=timeout)
 
 
 @dataclass(frozen=True)
@@ -127,10 +101,8 @@ def sqlite_index_path(memory_dir: Path) -> Path:
 
 
 def embedding_configured(embed_fn: EmbedFn | None = None) -> bool:
-    """True only when an explicit embedding provider or env endpoint is configured."""
-    if embed_fn is not None:
-        return True
-    return bool(os.environ.get(EMBEDDING_URL_ENV, "").strip())
+    """True only when an explicit caller-supplied ``embed_fn`` provider is present."""
+    return embed_fn is not None
 
 
 def pack_vector(vector: Sequence[float]) -> bytes:
@@ -173,69 +145,6 @@ def cosine_similarity(left: Sequence[float], right: Sequence[float]) -> float:
     return max(-1.0, min(1.0, score))
 
 
-def fetch_embedding(
-    text: str,
-    *,
-    url: str | None = None,
-    model: str | None = None,
-    api_key: str | None = None,
-    timeout: float = EMBEDDING_TIMEOUT_SECONDS,
-) -> tuple[float, ...] | None:
-    """Request one embedding vector via stdlib ``urllib.request``.
-
-    Strictly opt-in: returns ``None`` with zero network activity unless ``url``
-    or ``OMH_MEMORY_EMBEDDING_URL`` is explicitly configured. Refuses HTTP 3xx
-    redirects and treats all network/protocol failures as non-fatal ``None``.
-    """
-    endpoint = str(url if url is not None else os.environ.get(EMBEDDING_URL_ENV, "")).strip()
-    if not endpoint:
-        return None
-    parsed = urllib.parse.urlparse(endpoint)
-    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
-        return None
-    normalized_text = str(text or "").strip()
-    if not normalized_text:
-        return None
-    resolved_model = str(
-        model if model is not None else os.environ.get(EMBEDDING_MODEL_ENV, DEFAULT_EMBEDDING_MODEL)
-    ).strip() or DEFAULT_EMBEDDING_MODEL
-    resolved_key = str(api_key if api_key is not None else os.environ.get(EMBEDDING_API_KEY_ENV, "")).strip()
-    bounded_timeout = min(max(float(timeout), 0.1), MAX_EMBEDDING_TIMEOUT_SECONDS)
-    body = json.dumps({"input": normalized_text, "model": resolved_model}).encode("utf-8")
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if resolved_key:
-        headers["Authorization"] = f"Bearer {resolved_key}"
-    request = urllib.request.Request(endpoint, data=body, headers=headers, method="POST")
-    try:
-        with _open_embedding_request(request, timeout=bounded_timeout) as response:
-            raw = response.read(2 * 1024 * 1024)
-        payload = json.loads(raw.decode("utf-8"))
-    except (
-        OSError,
-        TimeoutError,
-        http.client.HTTPException,
-        urllib.error.URLError,
-        UnicodeDecodeError,
-        ValueError,
-    ):
-        return None
-    return _extract_embedding_vector(payload)
-
-
-def _extract_embedding_vector(payload: Any) -> tuple[float, ...] | None:
-    if not isinstance(payload, dict):
-        return None
-    raw_vector: Any = None
-    data = payload.get("data")
-    if isinstance(data, list) and data and isinstance(data[0], dict):
-        raw_vector = data[0].get("embedding")
-    elif isinstance(payload.get("embedding"), list):
-        raw_vector = payload.get("embedding")
-    elif isinstance(payload.get("embeddings"), list) and payload["embeddings"] and isinstance(payload["embeddings"][0], list):
-        raw_vector = payload["embeddings"][0]
-    return _normalize_vector(raw_vector)
-
-
 def _normalize_vector(value: Any) -> tuple[float, ...] | None:
     if not isinstance(value, Sequence) or isinstance(value, (str, bytes, bytearray)) or not value:
         return None
@@ -254,16 +163,13 @@ def _call_embed(
     text: str,
     *,
     embed_fn: EmbedFn | None = None,
-    url: str | None = None,
-    model: str | None = None,
-    timeout: float = EMBEDDING_TIMEOUT_SECONDS,
 ) -> tuple[float, ...] | None:
-    if embed_fn is not None:
-        try:
-            return _normalize_vector(embed_fn(text))
-        except Exception:
-            return None
-    return fetch_embedding(text, url=url, model=model, timeout=timeout)
+    if embed_fn is None:
+        return None
+    try:
+        return _normalize_vector(embed_fn(text))
+    except (ValueError, TypeError, RuntimeError, OSError, LookupError, ArithmeticError):
+        return None
 
 
 def build_fts_tokens(text: str) -> str:
@@ -1056,19 +962,16 @@ def ensure_record_embeddings(
     records: Sequence[Mapping[str, Any]],
     *,
     embed_fn: EmbedFn | None = None,
-    url: str | None = None,
     model: str | None = None,
-    timeout: float = EMBEDDING_TIMEOUT_SECONDS,
     write_cache: bool = True,
     prune_missing: bool = False,
     max_uncached: int | None = None,
     time_budget_s: float | None = None,
 ) -> dict[str, tuple[float, ...]]:
-    """Ensure float32 embeddings exist for ``records`` when embeddings are configured.
+    """Ensure float32 embeddings exist for ``records`` when ``embed_fn`` is supplied.
 
-    Only generates vectors for missing or content-changed records. Never makes
-    network calls unless ``embed_fn``, ``url``, or ``OMH_MEMORY_EMBEDDING_URL``
-    is explicitly provided.
+    Only generates vectors for missing or content-changed records. Core OMH
+    makes zero network calls; callers supply ``embed_fn`` explicitly.
 
     - ``write_cache=False``: strictly read-only cache lookup; never creates or
       mutates ``index.sqlite``.
@@ -1080,13 +983,9 @@ def ensure_record_embeddings(
     """
     if not records and not (prune_missing and write_cache and memory_dir is not None):
         return {}
-    if embed_fn is None and not (url or os.environ.get(EMBEDDING_URL_ENV, "").strip()):
+    if embed_fn is None:
         return {}
-    resolved_model = str(
-        model
-        if model is not None
-        else ("custom" if embed_fn is not None else os.environ.get(EMBEDDING_MODEL_ENV, DEFAULT_EMBEDDING_MODEL))
-    ).strip() or DEFAULT_EMBEDDING_MODEL
+    resolved_model = str(model if model is not None else DEFAULT_EMBEDDING_MODEL).strip() or DEFAULT_EMBEDDING_MODEL
 
     cached: dict[str, tuple[str, str, tuple[float, ...]]] = {}
     conn: sqlite3.Connection | None = None
@@ -1144,7 +1043,7 @@ def ensure_record_embeddings(
         if not text:
             continue
         uncached_count += 1
-        vec = _call_embed(text, embed_fn=embed_fn, url=url, model=resolved_model, timeout=timeout)
+        vec = _call_embed(text, embed_fn=embed_fn)
         if vec is None:
             continue
         vectors[record_id] = vec
@@ -1247,27 +1146,22 @@ def compute_semantic_scores(
     memory_dirs: Sequence[Path] = (),
     record_memory_dirs: Mapping[str, Path] | None = None,
     embed_fn: EmbedFn | None = None,
-    url: str | None = None,
     model: str | None = None,
-    timeout: float = EMBEDDING_TIMEOUT_SECONDS,
     write_cache: bool = True,
     max_uncached: int | None = DEFAULT_LIVE_MAX_UNCACHED_EMBEDS,
     time_budget_s: float | None = DEFAULT_LIVE_EMBED_TIME_BUDGET_S,
 ) -> dict[str, float]:
     """Compute cosine similarity between ``query`` and each record in ``records``.
 
-    Strictly opt-in: returns ``{}`` with zero network calls if neither
-    ``embed_fn``, ``url``, nor ``OMH_MEMORY_EMBEDDING_URL`` is configured.
-    Respects multi-home ownership (reading/writing each record's embedding only
-    in its own owning home's ``index.sqlite``), ``write_cache=False``, and live
+    Strictly opt-in: returns ``{}`` when no ``embed_fn`` is provided. Respects
+    multi-home ownership (reading/writing each record's embedding only in its
+    own owning home's ``index.sqlite``), ``write_cache=False``, and live
     latency/count caps.
     """
-    if not records or not str(query or "").strip():
-        return {}
-    if embed_fn is None and not (url or os.environ.get(EMBEDDING_URL_ENV, "").strip()):
+    if not records or not str(query or "").strip() or embed_fn is None:
         return {}
     started = time.monotonic()
-    query_vec = _call_embed(str(query), embed_fn=embed_fn, url=url, model=model, timeout=timeout)
+    query_vec = _call_embed(str(query), embed_fn=embed_fn)
     if query_vec is None:
         return {}
 
@@ -1289,9 +1183,7 @@ def compute_semantic_scores(
             normalized_dirs,
             records,
             embed_fn=embed_fn,
-            url=url,
             model=model,
-            timeout=timeout,
             max_uncached=max_uncached,
             time_budget_s=time_budget_s,
             started=started,
@@ -1313,9 +1205,7 @@ def compute_semantic_scores(
             owner_dir,
             group_records,
             embed_fn=embed_fn,
-            url=url,
             model=model,
-            timeout=timeout,
             write_cache=write_cache,
             prune_missing=False,
             max_uncached=remaining_uncached,
@@ -1358,18 +1248,12 @@ def _read_multi_home_embeddings(
     records: Sequence[Mapping[str, Any]],
     *,
     embed_fn: EmbedFn | None,
-    url: str | None,
     model: str | None,
-    timeout: float,
     max_uncached: int | None,
     time_budget_s: float | None,
     started: float,
 ) -> dict[str, tuple[float, ...]]:
-    resolved_model = str(
-        model
-        if model is not None
-        else ("custom" if embed_fn is not None else os.environ.get(EMBEDDING_MODEL_ENV, DEFAULT_EMBEDDING_MODEL))
-    ).strip() or DEFAULT_EMBEDDING_MODEL
+    resolved_model = str(model if model is not None else DEFAULT_EMBEDDING_MODEL).strip() or DEFAULT_EMBEDDING_MODEL
     cached: dict[str, tuple[str, str, tuple[float, ...]]] = {}
     for memory_dir in memory_dirs:
         conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir), no_disk_writes=True)
@@ -1412,7 +1296,7 @@ def _read_multi_home_embeddings(
         if not text:
             continue
         uncached_count += 1
-        vec = _call_embed(text, embed_fn=embed_fn, url=url, model=resolved_model, timeout=timeout)
+        vec = _call_embed(text, embed_fn=embed_fn)
         if vec is not None:
             vectors[rid] = vec
     return vectors
@@ -1573,10 +1457,6 @@ __all__ = [
     "DEFAULT_LIVE_EMBED_TIME_BUDGET_S",
     "DEFAULT_LIVE_MAX_UNCACHED_EMBEDS",
     "DEFAULT_SEMANTIC_THRESHOLD",
-    "EMBEDDING_API_KEY_ENV",
-    "EMBEDDING_MODEL_ENV",
-    "EMBEDDING_TIMEOUT_SECONDS",
-    "EMBEDDING_URL_ENV",
     "EmbedFn",
     "HybridQueryScores",
     "SQLITE_BUSY_TIMEOUT_MS",
@@ -1588,7 +1468,6 @@ __all__ = [
     "cosine_similarity",
     "embedding_configured",
     "ensure_record_embeddings",
-    "fetch_embedding",
     "fuse_rrf_scores",
     "load_cached_json_dir",
     "pack_vector",

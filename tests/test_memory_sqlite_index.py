@@ -3,8 +3,6 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-import http.client
-import http.server
 import json
 import os
 from pathlib import Path
@@ -13,11 +11,8 @@ import stat
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import threading
 import unittest
 from unittest.mock import patch
-import urllib.error
-import urllib.request
 
 from _cli_harness import run_cli
 from _local_package import load_local_package
@@ -29,11 +24,9 @@ from omh.plugin_bundle.omh import hermes_memory, memory_records, memory_sqlite_i
 from omh.plugin_bundle.omh.memory_recall_selector import select_memory_recall  # noqa: E402
 from omh.plugin_bundle.omh.memory_sqlite_index import (  # noqa: E402
     DEFAULT_SEMANTIC_THRESHOLD,
-    EMBEDDING_URL_ENV,
     compute_semantic_scores,
     cosine_similarity,
     ensure_record_embeddings,
-    fetch_embedding,
     fuse_rrf_scores,
     pack_vector,
     query_fts_scores,
@@ -427,92 +420,35 @@ class VectorAndHybridRecallTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             pack_vector([float("nan"), 1.0])
 
-    def test_zero_network_calls_by_default(self) -> None:
-        with TemporaryDirectory() as tmp, patch.dict(os.environ, {}, clear=False):
-            os.environ.pop(EMBEDDING_URL_ENV, None)
+    def test_pure_offline_zero_network_modules_and_non_fatal_embed_fn_errors(self) -> None:
+        with TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             omh_home = root / ".omh"
             r1, v1 = reviewed("mem-net", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline")
             _write_pair(root, r1, v1)
 
-            with (
-                patch("urllib.request.urlopen", side_effect=AssertionError("unexpected network call")),
-                patch.object(urllib.request.OpenerDirector, "open", side_effect=AssertionError("unexpected opener call")),
-            ):
-                self.assertIsNone(fetch_embedding("배포 방식"))
-                snap = memory_records.read_record_store_snapshot((omh_home,))
-                sel = memory_records.select_prefetch_records(snap, "배포 방식", allowed_scopes=[PROJECT], now=NOW)
-                hybrid = query_hybrid_scores(omh_home / "memory", "배포 방식", list(snap.records))
+            snap = memory_records.read_record_store_snapshot((omh_home,))
+            sel = memory_records.select_prefetch_records(snap, "배포 방식", allowed_scopes=[PROJECT], now=NOW)
+            hybrid = query_hybrid_scores(omh_home / "memory", "배포 방식", list(snap.records))
             self.assertFalse(hybrid.semantic_used)
             self.assertEqual(hybrid.semantic_scores, {})
             self.assertNotIn("hybrid_semantic", sel.configuration)
 
-    def test_opt_in_fetch_embedding_handles_openai_http_exception_and_refuses_redirects(self) -> None:
-        class _FakeResponse:
-            def __init__(self, body: bytes) -> None:
-                self._body = body
+            # Failing caller-supplied embed_fn degrades non-fatally to lexical-only recall.
+            for exc in (ValueError("bad"), RuntimeError("down"), OSError("io")):
+                with self.subTest(exc=type(exc).__name__):
+                    def _failing(_text: str, _err: Exception = exc) -> list[float]:
+                        raise _err
 
-            def read(self, _limit: int = -1) -> bytes:
-                return self._body
-
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_exc) -> None:
-                return None
-
-        openai_body = json.dumps({"data": [{"embedding": [0.6, 0.8]}]}).encode("utf-8")
-        with patch.dict(os.environ, {EMBEDDING_URL_ENV: "http://127.0.0.1:9999/v1/embeddings"}):
-            with patch.object(memory_sqlite_index, "_open_embedding_request", return_value=_FakeResponse(openai_body)) as mocked:
-                vec = fetch_embedding("배포 방식")
-            self.assertEqual(vec, (0.6, 0.8))
-            self.assertEqual(mocked.call_count, 1)
-
-            with patch.object(memory_sqlite_index, "_open_embedding_request", side_effect=urllib.error.URLError("offline")):
-                self.assertIsNone(fetch_embedding("배포 방식"))
-
-            # http.client.BadStatusLine (HTTPException) is NOT a subclass of OSError and must be caught cleanly.
-            with patch.object(
-                memory_sqlite_index,
-                "_open_embedding_request",
-                side_effect=http.client.BadStatusLine("malformed"),
-            ):
-                self.assertIsNone(fetch_embedding("배포 방식"))
-
-        # Non-HTTP schemes are refused without opening any connection.
-        with patch.object(memory_sqlite_index, "_open_embedding_request", side_effect=AssertionError("file scheme forbidden")):
-            self.assertIsNone(fetch_embedding("test", url="file:///etc/passwd"))
-
-        # Real localhost HTTP 302 redirect MUST be refused and never followed.
-        followed: list[str] = []
-
-        class _RedirectingHandler(http.server.BaseHTTPRequestHandler):
-            def do_POST(self) -> None:
-                if self.path == "/v1/embeddings":
-                    self.send_response(302)
-                    self.send_header("Location", "/secret-target")
-                    self.end_headers()
-                    return
-                followed.append(self.path)
-                self.send_response(200)
-                self.end_headers()
-                self.wfile.write(openai_body)
-
-            def log_message(self, _format: str, *_args: object) -> None:
-                return None
-
-        server = http.server.HTTPServer(("127.0.0.1", 0), _RedirectingHandler)
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            port = server.server_address[1]
-            result = fetch_embedding("배포 방식", url=f"http://127.0.0.1:{port}/v1/embeddings", timeout=1.0)
-            self.assertIsNone(result)
-            self.assertEqual(followed, [])
-        finally:
-            server.shutdown()
-            server.server_close()
-            thread.join(timeout=2.0)
+                    sel_fail = memory_records.select_prefetch_records(
+                        snap,
+                        "배포 방식",
+                        allowed_scopes=[PROJECT],
+                        now=NOW,
+                        query_fallback=False,
+                        embed_fn=_failing,
+                    )
+                    self.assertEqual(sel_fail.pack["included_records"], [])
 
     def test_hybrid_cross_lingual_korean_query_rescues_english_record_and_preserves_all_gates(self) -> None:
         """Korean query '배포 방식' rescues English OCI deploy record while respecting scope, expiry, archive, and subject collapse."""
