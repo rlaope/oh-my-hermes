@@ -4617,7 +4617,8 @@ class RouterContentTests(unittest.TestCase):
         self.assertIn("People ask. Agents orchestrate.", site_docs)
         self.assertIn("Agent and operator control plane", site_docs)
         self.assertIn("Agent / maintainer reference.", site_docs)
-        self.assertIn("One front door for 83 skills.", site_docs)
+        # The count is stamped from skills/*/SKILL.md by tools/render_site_geo.py.
+        self.assertRegex(site_docs, r"One front door for \d+ skills\.")
         self.assertIn('id="families"', site_docs)
         self.assertIn('id="wrappers"', site_docs)
         self.assertIn('id="memory"', site_docs)

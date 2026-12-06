@@ -179,7 +179,10 @@ class SiteSeoTests(unittest.TestCase):
         graph = json.loads(page.jsonld[0])["@graph"]
         kinds = {node["@type"]: node for node in graph}
         self.assertEqual(kinds["WebSite"]["url"], f"{ORIGIN}/")
-        software = kinds["SoftwareApplication"]
+        software = next(
+            node for node in graph
+            if node["@type"] == "SoftwareApplication" and node["name"] == "Oh My Hermes"
+        )
         self.assertEqual(software["name"], "Oh My Hermes")
         self.assertIn("https://github.com/rlaope/oh-my-hermes", software["sameAs"])
         self.assertEqual(software["image"], SHARE_IMAGE)

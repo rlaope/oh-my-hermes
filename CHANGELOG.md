@@ -154,6 +154,15 @@ All notable changes will be documented here.
   (`benchmarks/skill-lift/v1/grader.py`, `benchmarks/skill-lift/v1/bench.py`,
   `benchmarks/skill-lift/v1/corpus/tasks.json`, `benchmarks/skill-lift/v1/README.md`,
   `tests/test_skill_lift_benchmark.py`)
+- **omher.app tells search and answer engines what OMH and omher are, with one skill count everywhere.** The home
+  page description, its share descriptions and its JSON-LD now carry a plain definition ("Oh My Hermes (OMH) is an
+  open-source plugin for Hermes Agent … omher is its desktop app") instead of the tagline alone, and the footer shows
+  the same line in all four languages. The JSON-LD graph names omher as its own `SoftwareApplication` (part of OMH),
+  the author, and the Hermes Marketplace entry. The Pages build adds `/llms.txt` and `/llms-full.txt`, a `<lastmod>`
+  per sitemap entry from each page's last commit, and a `BreadcrumbList` on every page below the home page
+  (`tools/render_site_geo.py`). The skill count read 153 on the home page and 83 on the docs page; both are now stamped from `skills/*/SKILL.md` on every deploy (148, the ULW engine excluded, the same set the
+  skill guide lists). Hand-written docs pages link root-absolute, so `/docs` without its trailing slash no longer
+  resolves "skills/" to a 404 that search results were quoting.
 
 ## 5.0.3 - 2026-12-04
 
