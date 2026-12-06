@@ -193,7 +193,7 @@ Protocol version 1: 87 ops, 42 events. `?` marks an optional param. Types are Ty
 | `tasks.linear` | `bot` | `{ configured: boolean; server: string }` |
 | `term.git_stamps` | `folders` | `{ stamps: Record<string, string \| null> }` |
 | `term.git_status` | `folder` | `{ state: FolderGitState \| null; later?: boolean }` |
-| `usage.read` | none | `{ providers: UsageProvider[] }` |
+| `usage.read` | none | `UsageResult` |
 | `voice.info` | `bot` | `VoiceInfo` |
 | `voice.speak` | `bot`, `text`, `part` | `VoiceSpeech` |
 | `voice.transcribe` | `bot`, `data_base64`, `mime` | `{ transcript: string; provider: string }` |

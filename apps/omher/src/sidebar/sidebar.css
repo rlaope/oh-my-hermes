@@ -890,6 +890,17 @@ button.upd:hover {
   font-size: 11px;
   color: var(--muted);
 }
+.uc-model {
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: var(--raise2);
+  color: var(--body);
+  font-size: 10.5px;
+}
 .uc-w {
   margin-top: 8px;
 }

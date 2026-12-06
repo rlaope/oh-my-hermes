@@ -1,10 +1,30 @@
 // Text and colour rules for the sidebar usage meters. Pure, so vitest pins them: a % appears only when the
 // source gave one (Codex's session files; for Claude Code, omher's own record of what the CLI reported in a chat or a
 // TERMINALS status line), and a window whose reset time has passed says "stale" instead of a number.
-import type { UsageAccount, UsageProvider, UsageWindow } from "../lib/protocol";
+import type { ApiUsageProvider, ApiUsageWindow, UsageAccount, UsageActivity, UsageProvider, UsageWindow } from "../lib/protocol";
 import { locale, t } from "../i18n";
 
-export const PROVIDER_NAME: Record<string, string> = { codex: "Codex", claude: "Claude Code", grok: "Grok", gemini: "Gemini CLI" };
+export const PROVIDER_NAME: Record<string, string> = {
+  codex: "Codex",
+  claude: "Claude Code",
+  grok: "Grok",
+  gemini: "Gemini CLI",
+  agy: "Antigravity",
+};
+
+const API_PROVIDER_BRAND: Record<string, string> = {
+  og: "OpenGateway",
+  openai: "OpenAI",
+  anthropic: "Anthropic",
+  openrouter: "OpenRouter",
+  deepseek: "DeepSeek",
+  gemini: "Google",
+  google: "Google",
+  xai: "xAI",
+  grok: "xAI",
+  "claude-proxy": "Claude Proxy",
+  "openai-codex": "OpenAI Codex",
+};
 
 /** The largest percentage the source gave over the provider's live windows, or null when it gave none. */
 export function topPercent(p: UsageProvider): number | null {
@@ -91,10 +111,121 @@ export function meterDot(p: UsageProvider): "limited" | "near" | "stale" | null 
   return p.state === "near" || p.state === "stale" ? p.state : null;
 }
 
-/** Accessible name for a meter button: provider, then the % or the state. */
+/** Accessible name for a meter button: provider, then the % or the state (or local token activity). */
 export function meterLabel(p: UsageProvider): string {
   const pct = topPercent(p);
-  return t("use.meter", { name: PROVIDER_NAME[p.id] ?? p.id, value: pct === null ? stateText(p) : `${Math.round(pct)}%` });
+  if (pct !== null) return t("use.meter", { name: PROVIDER_NAME[p.id] ?? p.id, value: `${Math.round(pct)}%` });
+  if (p.activity && p.activity.week.tokens > 0) {
+    const tok = p.activity.day.tokens > 0 ? p.activity.day.tokens : p.activity.week.tokens;
+    return t("use.meter", { name: PROVIDER_NAME[p.id] ?? p.id, value: t("use.tokShort", { tokens: formatTokens(tok) }) });
+  }
+  return t("use.meter", { name: PROVIDER_NAME[p.id] ?? p.id, value: stateText(p) });
+}
+
+/** Compact token count: 420 -> "420", 1_500 -> "1.5K", 1_200_000 -> "1.2M", 6_600_000_000 -> "6.6B". */
+export function formatTokens(n: number): string {
+  const v = Number.isFinite(n) ? Math.max(0, n) : 0;
+  const trim = (x: number, unit: string) => `${x.toFixed(x >= 10 ? 0 : 1).replace(/\.0$/, "")}${unit}`;
+  if (v >= 1_000_000_000) return trim(v / 1_000_000_000, "B");
+  if (v >= 1_000_000) return trim(v / 1_000_000, "M");
+  if (v >= 1_000) return trim(v / 1_000, "K");
+  return String(Math.round(v));
+}
+
+/** Recorded USD spend, or "" when no positive cost was recorded (never fabricates "$0.00"). */
+export function formatUsd(usd: number | null | undefined): string {
+  if (typeof usd !== "number" || !Number.isFinite(usd) || usd <= 0) return "";
+  if (usd < 0.01) return "<$0.01";
+  return `$${usd.toFixed(2)}`;
+}
+
+/** Local activity rows for a CLI without percentage quota (Antigravity): 24h and 7d tokens + turns. */
+export function activityRows(a: UsageActivity): [string, string][] {
+  return [
+    [t("use.last24h"), t("use.tokensTurns", { tokens: formatTokens(a.day.tokens), calls: a.day.calls })],
+    [t("use.last7d"), t("use.tokensTurns", { tokens: formatTokens(a.week.tokens), calls: a.week.calls })],
+  ];
+}
+
+export function apiWindowTokens(w: ApiUsageWindow): number {
+  return Math.max(0, w.input_tokens || 0) + Math.max(0, w.output_tokens || 0) + Math.max(0, w.cache_read_tokens || 0);
+}
+
+export function apiProviderName(slug: string): string {
+  const key = slug.trim().toLowerCase();
+  if (key === "custom") return t("use.apiCustom");
+  return API_PROVIDER_BRAND[key] ?? slug;
+}
+
+/** Header and button summary across all API-key providers over the last 30 days. */
+export function apiSummary(providers: readonly ApiUsageProvider[]): {
+  totalUsd: number | null;
+  totalTokens30d: number;
+  headerTotal: string;
+  meterLabel: string;
+} {
+  let usd = 0;
+  let hasUsd = false;
+  let tokens = 0;
+  for (const p of providers) {
+    tokens += apiWindowTokens(p.month);
+    if (typeof p.month.cost_usd === "number" && Number.isFinite(p.month.cost_usd) && p.month.cost_usd > 0) {
+      usd += p.month.cost_usd;
+      hasUsd = true;
+    }
+  }
+  const value = hasUsd ? formatUsd(usd) : t("use.tokShort", { tokens: formatTokens(tokens) });
+  return {
+    totalUsd: hasUsd ? usd : null,
+    totalTokens30d: tokens,
+    headerTotal: t("use.api30dTotal", { value }),
+    meterLabel: t("use.apiMeter", { value }),
+  };
+}
+
+/** Per-provider rows for the API usage card, sorted by 30d cost then 30d tokens descending, with a proportional bar. */
+export function apiProviderRows(providers: readonly ApiUsageProvider[]): {
+  provider: string;
+  name: string;
+  primary: string;
+  note: string;
+  barPct: number;
+}[] {
+  const sorted = [...providers].sort((a, b) => {
+    const ca = typeof a.month.cost_usd === "number" && a.month.cost_usd > 0 ? a.month.cost_usd : 0;
+    const cb = typeof b.month.cost_usd === "number" && b.month.cost_usd > 0 ? b.month.cost_usd : 0;
+    if (cb !== ca) return cb - ca;
+    const ta = apiWindowTokens(a.month);
+    const tb = apiWindowTokens(b.month);
+    if (tb !== ta) return tb - ta;
+    return a.provider.localeCompare(b.provider);
+  });
+  const allPriced = sorted.length > 0 && sorted.every((p) => typeof p.month.cost_usd === "number" && p.month.cost_usd > 0);
+  const weightOf = (p: ApiUsageProvider) => (allPriced ? p.month.cost_usd! : apiWindowTokens(p.month));
+  const maxW = sorted.reduce((m, p) => Math.max(m, weightOf(p)), 0);
+  return sorted.map((p) => {
+    const monthTok = apiWindowTokens(p.month);
+    const dayTok = apiWindowTokens(p.day);
+    const monthUsd = formatUsd(p.month.cost_usd);
+    const dayUsd = formatUsd(p.day.cost_usd);
+    const monthTokText = t("use.tokShort", { tokens: formatTokens(monthTok) });
+    const primary = monthUsd ? `${monthUsd} · ${monthTokText}` : monthTokText;
+    const dayVal =
+      dayTok > 0 || dayUsd
+        ? dayUsd
+          ? `${dayUsd} · ${t("use.tokShort", { tokens: formatTokens(dayTok) })}`
+          : t("use.tokShort", { tokens: formatTokens(dayTok) })
+        : t("use.apiNone24h");
+    const w = weightOf(p);
+    const barPct = maxW > 0 && w > 0 ? Math.max(4, Math.min(100, Math.round((w / maxW) * 100))) : 0;
+    return {
+      provider: p.provider,
+      name: apiProviderName(p.provider),
+      primary,
+      note: t("use.apiDayNote", { value: dayVal }),
+      barPct,
+    };
+  });
 }
 
 /** One login under the Claude card: [who, what its own record says]. The email (or the person's name for it), then

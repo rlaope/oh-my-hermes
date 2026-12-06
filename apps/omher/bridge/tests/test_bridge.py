@@ -4757,7 +4757,7 @@ class Usage(unittest.TestCase):
         r = ob.read_usage(h, now=1.0, which=lambda c: f"/bin/{c}" if c in on_path else None)
         self.assertEqual([(p["id"], p["state"], p["windows"]) for p in r["providers"]],
                          [("claude", "connected", []), ("grok", "connected", [])])
-        self.assertEqual(ob.read_usage(h, now=1.0, which=lambda _: None), {"providers": []})
+        self.assertEqual(ob.read_usage(h, now=1.0, which=lambda _: None), {"providers": [], "api_providers": []})
 
     def test_tail_read_only_reads_the_end_of_a_big_file_and_drops_the_cut_line(self):
         h = self.home()
@@ -4948,6 +4948,221 @@ class Usage(unittest.TestCase):
         bridge = ob.Bridge(token=TOKEN, hermes_home=Path(tempfile.gettempdir()))
         self.assertIn("usage.read", bridge.ops)
 
+    def _agy_transcript(self, h: Path, conv_id: str, *lines: str, mtime: float | None = None) -> Path:
+        return self.write(
+            h / ".gemini" / "antigravity-cli" / "brain" / conv_id / ".system_generated" / "logs" / "transcript.jsonl",
+            *lines,
+            mtime=mtime,
+        )
+
+    def _make_state_db(self, path: Path, rows: list[tuple]) -> Path:
+        import sqlite3
+        path.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(path)
+        try:
+            con.execute("""
+                CREATE TABLE session_model_usage (
+                    session_id TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    billing_provider TEXT NOT NULL DEFAULT '',
+                    billing_base_url TEXT NOT NULL DEFAULT '',
+                    billing_mode TEXT NOT NULL DEFAULT '',
+                    task TEXT NOT NULL DEFAULT '',
+                    api_call_count INTEGER NOT NULL DEFAULT 0,
+                    input_tokens INTEGER NOT NULL DEFAULT 0,
+                    output_tokens INTEGER NOT NULL DEFAULT 0,
+                    cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+                    estimated_cost_usd REAL NOT NULL DEFAULT 0,
+                    actual_cost_usd REAL NOT NULL DEFAULT 0,
+                    last_seen REAL
+                )
+            """)
+            con.executemany(
+                "INSERT INTO session_model_usage VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                rows,
+            )
+            con.commit()
+        finally:
+            con.close()
+        return path
+
+    def test_agy_usage_aggregates_24h_and_7d_activity_with_no_fake_percent(self):
+        h = self.home()
+        # 2026-12-06T12:00:00Z = 1796558400
+        now = 1796558400.0
+        self._agy_transcript(
+            h, "conv-a",
+            json.dumps({"type": "SYSTEM_MESSAGE", "created_at": "2026-12-06T11:00:00Z", "content": "hi"}),
+            json.dumps({
+                "type": "PLANNER_RESPONSE", "created_at": "2026-12-06T11:30:00Z", "model": "gemini-4-neon-high",
+                "input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 300,
+            }),
+            json.dumps({
+                "type": "PLANNER_RESPONSE", "created_at": "2026-12-04T10:00:00Z", "model": "gemini-3-pro",
+                "input_tokens": 4000, "output_tokens": 500, "cache_read_tokens": 1000,
+            }),
+            # older than 7d: ignored
+            json.dumps({
+                "type": "PLANNER_RESPONSE", "created_at": "2026-11-20T10:00:00Z", "model": "old-model",
+                "input_tokens": 99999, "output_tokens": 1, "cache_read_tokens": 0,
+            }),
+            # malformed timestamp & hour-24 & non-numeric tokens: safely ignored without crashing
+            json.dumps({"created_at": "not-a-timestamp", "input_tokens": 500}),
+            json.dumps({"created_at": "2026-12-06T24:00:00Z", "input_tokens": 500}),
+            "{broken json",
+            mtime=now - 60,
+        )
+        r = ob.read_usage(h, now=now, which=lambda _: None)
+        self.assertEqual(len(r["providers"]), 1)
+        p = r["providers"][0]
+        self.assertEqual(p["id"], "agy")
+        self.assertEqual(p["state"], "ok")
+        self.assertEqual(p["windows"], [])
+        self.assertNotIn("used_percent", json.dumps(p))
+        self.assertEqual(p["activity"], {
+            "day": {"tokens": 1500, "input_tokens": 1000, "output_tokens": 200, "cache_read_tokens": 300, "calls": 1},
+            "week": {"tokens": 7000, "input_tokens": 5000, "output_tokens": 700, "cache_read_tokens": 1300, "calls": 2},
+            "model": "gemini-4-neon-high",
+        })
+
+    def test_agy_connected_when_on_path_without_activity_and_skips_symlinks(self):
+        h = self.home()
+        now = 1796558400.0
+        # Outside secret transcript linked into brain: must be skipped!
+        secret_file = self.write(
+            h / "outside.jsonl",
+            json.dumps({"created_at": "2026-12-06T11:30:00Z", "model": "secret-model", "input_tokens": 9999}),
+            mtime=now - 10,
+        )
+        logs_dir = h / ".gemini" / "antigravity-cli" / "brain" / "conv-link" / ".system_generated" / "logs"
+        logs_dir.mkdir(parents=True)
+        (logs_dir / "transcript.jsonl").symlink_to(secret_file)
+
+        self.assertIsNone(ob._agy_usage(h, now))
+        r = ob.read_usage(h, now=now, which=lambda c: "/usr/local/bin/agy" if c == "agy" else None)
+        self.assertEqual(r["providers"], [{"id": "agy", "windows": [], "state": "connected", "source_mtime": None}])
+        self.assertNotIn("activity", r["providers"][0])
+
+    def test_read_api_usage_aggregates_profiles_excludes_subscriptions_and_honors_unpriced_cost(self):
+        h = self.home()
+        hermes = h / ".hermes"
+        now = 1796558400.0
+        # Main state.db: og with actual cost, deepseek with estimated cost, subscription_included excluded,
+        # blank provider ignored, 0-token row ignored, >30d row ignored.
+        self._make_state_db(hermes / "state.db", [
+            ("s1", "deepseek-v4", "og", "https://secret-key@og.internal/v1", "chat_completions", "", 5, 1000, 500, 200, 0.02, 0.05, now - 3600),
+            ("s2", "deepseek-chat", "deepseek", "https://api.deepseek.com", "", "", 3, 2000, 1000, 0, 0.015, 0.0, now - 3 * 86400),
+            ("s3", "gpt-5", "openai-codex", "", "subscription_included", "", 10, 50000, 5000, 1000, 0.0, 0.0, now - 1000),
+            ("s4", "unknown", "", "", "", "", 1, 500, 100, 0, 0.0, 0.0, now - 1000),
+            ("s5", "zero", "openrouter", "", "", "", 0, 0, 0, 0, 0.0, 0.0, now - 1000),
+            ("s6", "old", "og", "", "", "", 9, 99999, 99999, 0, 9.99, 9.99, now - 35 * 86400),
+        ])
+        # Profile state.db: custom with NO recorded USD cost (must return cost_usd=None, never 0.0)
+        # plus duplicate primary key row for s1 (must not double count)
+        self._make_state_db(hermes / "profiles" / "kami" / "state.db", [
+            ("s1", "deepseek-v4", "og", "https://secret-key@og.internal/v1", "chat_completions", "", 5, 1000, 500, 200, 0.02, 0.05, now - 3600),
+            ("s7", "qwen-max", "custom", "https://custom.local", "", "", 4, 8000, 2000, 5000, 0.0, 0.0, now - 1200),
+        ])
+        # Symlinked profile state.db: must be skipped
+        outside_db = self._make_state_db(h / "outside.db", [
+            ("s9", "evil", "evilprov", "", "", "", 1, 1000, 1000, 0, 5.0, 5.0, now - 100),
+        ])
+        (hermes / "profiles" / "linked").mkdir(parents=True)
+        (hermes / "profiles" / "linked" / "state.db").symlink_to(outside_db)
+
+        rows = ob.read_api_usage(hermes, now=now)
+        self.assertEqual([r["provider"] for r in rows], ["og", "deepseek", "custom"])
+        by_p = {r["provider"]: r for r in rows}
+        self.assertEqual(by_p["og"], {
+            "provider": "og",
+            "day": {"calls": 5, "input_tokens": 1000, "output_tokens": 500, "cache_read_tokens": 200, "cost_usd": 0.05},
+            "month": {"calls": 5, "input_tokens": 1000, "output_tokens": 500, "cache_read_tokens": 200, "cost_usd": 0.05},
+            "models": ["deepseek-v4"],
+        })
+        self.assertEqual(by_p["deepseek"]["day"], {"calls": 0, "input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 0, "cost_usd": None})
+        self.assertEqual(by_p["deepseek"]["month"]["cost_usd"], 0.015)
+        self.assertIsNone(by_p["custom"]["day"]["cost_usd"])
+        self.assertIsNone(by_p["custom"]["month"]["cost_usd"])
+        self.assertEqual(by_p["custom"]["month"]["cache_read_tokens"], 5000)
+        self.assertNotIn("secret-key", json.dumps(rows))
+        self.assertNotIn("og.internal", json.dumps(rows))
+        self.assertNotIn("evilprov", json.dumps(rows))
+        # Integrated in read_usage
+        full = ob.read_usage(h, now=now, which=lambda _: None, hermes_home=hermes)
+        self.assertEqual(full["api_providers"], rows)
+
+    def test_agy_parse_hour_24_spellings_tiebreaker_and_huge_ints(self):
+        from datetime import datetime as real_datetime, timedelta
+        # Simulate Python 3.14 lenient hour-24 parsing so the post-parse guard is exercised on Python 3.11-3.13 too.
+        class LenientDatetime(real_datetime):
+            @classmethod
+            def fromisoformat(cls, s):
+                m = re.match(r"^(\d{4}-?\d{2}-?\d{2})[Tt _]24(?::?00(?::?00)?)?(.*)$", s)
+                if m:
+                    base = real_datetime.fromisoformat(m.group(1) + "T00:00:00" + m.group(2))
+                    return base + timedelta(days=1)
+                return real_datetime.fromisoformat(s)
+
+        bad_hour_24 = (
+            "2026-12-06T24:00:00Z",
+            "2026-12-06t24:00:00Z",
+            "2026-12-06T24",
+            "20261206T240000",
+            "2026-12-06_24:00:00Z",
+        )
+        with mock.patch.object(ob, "datetime", LenientDatetime):
+            for stamp in bad_hour_24:
+                self.assertIsNone(ob._parse_agy_ts(stamp), stamp)
+            # Real midnight is still accepted
+            self.assertIsNotNone(ob._parse_agy_ts("2026-12-07T00:00:00Z"))
+            self.assertIsNotNone(ob._parse_agy_ts("20261207T000000+00:00"))
+
+        # Huge JSON ints never raise OverflowError in _parse_agy_ts or _nonneg_int
+        huge = 10 ** 400
+        self.assertIsNone(ob._parse_agy_ts(huge))
+        self.assertEqual(ob._nonneg_int(huge), huge)
+        self.assertEqual(ob._nonneg_int(-5), 0)
+        self.assertEqual(ob._nonneg_int(True), 0)
+
+        # Tie-breaker: two lines with the same timestamp keep the newer (later-in-file) model
+        h = self.home()
+        now = 1796558400.0
+        self._agy_transcript(
+            h, "conv-tie",
+            json.dumps({"created_at": "2026-12-06T11:30:00Z", "model": "older-model", "input_tokens": 100}),
+            json.dumps({"created_at": "2026-12-06T11:30:00Z", "model": "newer-model", "input_tokens": 200}),
+            json.dumps({"created_at": huge, "model": "ignored-huge-ts", "input_tokens": 50}),
+            mtime=now - 10,
+        )
+        p = ob._agy_usage(h, now)
+        self.assertEqual(p["activity"]["model"], "newer-model")
+        self.assertEqual(p["activity"]["day"]["calls"], 2)
+
+    def test_read_api_usage_preserves_tiny_positive_cost_and_skips_symlinked_wal(self):
+        h = self.home()
+        hermes = h / ".hermes"
+        now = 1796558400.0
+        # Sub-$0.00005 cost ($0.00003) and tiny sub-microdollar cost (1e-7) must stay positive, never round to 0.0
+        self._make_state_db(hermes / "state.db", [
+            ("s1", "flash-lite", "og", "", "", "", 1, 500, 100, 0, 0.00003, 0.0, now - 600),
+            ("s2", "nano", "deepseek", "", "", "", 1, 50, 10, 0, 1e-7, 0.0, now - 600),
+        ])
+        # Profile whose -wal sidecar is a symlink: must be skipped cleanly
+        wal_target = h / "outside-wal"
+        wal_target.write_bytes(b"")
+        prof_db = self._make_state_db(hermes / "profiles" / "symwal" / "state.db", [
+            ("s3", "bad", "symprov", "", "", "", 1, 1000, 1000, 0, 1.0, 1.0, now - 100),
+        ])
+        Path(f"{prof_db}-wal").symlink_to(wal_target)
+
+        rows = {r["provider"]: r for r in ob.read_api_usage(hermes, now=now)}
+        self.assertEqual(set(rows), {"og", "deepseek"})
+        self.assertEqual(rows["og"]["day"]["cost_usd"], 0.00003)
+        self.assertEqual(rows["og"]["month"]["cost_usd"], 0.00003)
+        self.assertGreater(rows["deepseek"]["day"]["cost_usd"], 0.0)
+        self.assertAlmostEqual(rows["deepseek"]["month"]["cost_usd"], 1e-7)
+        self.assertNotIn("symprov", rows)
+
 
 TOKEN_KEYS = ("access_token", "refresh_token", "id_token", "api_key", "OPENAI_API_KEY")
 SECRET = "sk-ant-oat01-SECRET-never-shown"
@@ -5080,7 +5295,7 @@ class Accounts(unittest.TestCase):
         h3 = self.home()
         self.cpa(h3, n=1)
         self.assertNotIn("accounts", ob.read_usage(h3, now=1.0, which=lambda c: f"/bin/{c}")["providers"][0])
-        self.assertEqual(ob.read_usage(self.home(), now=1.0, which=lambda _: None), {"providers": []})
+        self.assertEqual(ob.read_usage(self.home(), now=1.0, which=lambda _: None), {"providers": [], "api_providers": []})
 
     def test_fuzzed_token_keys_never_reach_any_payload(self):
         import random
