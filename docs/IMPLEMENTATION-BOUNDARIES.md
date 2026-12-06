@@ -359,9 +359,11 @@ The one-line form of the same exceptions, formerly under What This Repo Is in
 - The `github-event-ops` toolkit scripts `toolkit/scripts/pr_watch.py` (a
   Hermes cron monitor script: one read-only `gh pr view` per tick) and
   `pr_event_guard.py` (a Hermes webhook filter: payload on stdin, no network or
-  process): package data the person's Hermes runs. OMH never imports or runs
-  them. `pr_watch.py` is in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST` and its argv
-  in INVARIANT 3's `GH_INVOCATION_EXCEPTIONS`.
+  process), plus `verify_landed.py` (a landed-claim read-back the person runs by
+  hand: local read-only git and one optional `gh pr view`): package data the
+  person's Hermes runs. OMH never imports or runs them. `pr_watch.py` and
+  `verify_landed.py` are in INVARIANT 1's `PROCESS_SPAWN_ALLOWLIST` and their
+  `gh` argv in INVARIANT 3's `GH_INVOCATION_EXCEPTIONS`.
 - The `automation-blueprint` toolkit scripts `toolkit/monitors/scripts/api_watch.py`
   (Notion, Linear, Jira and Sentry reads to each platform's fixed host, the
   credential from one environment name), `google_watch.py` (Hermes'

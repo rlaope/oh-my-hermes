@@ -2387,11 +2387,11 @@ GIT_ARGV_ALLOWLIST: dict[tuple[str, tuple[str, ...]], str] = {
     ),
 }
 
-# The executed forge invocations in `src/`. Neither is repository authority:
+# The executed forge invocations in `src/`. None is repository authority:
 # one stars the project on the operator's own account, from an interactive
-# prompt in `omh setup`; the other is the PR watch monitor's read-only
-# `gh pr view`, run only by the person's Hermes. Neither can push code or merge
-# anything. Each is pinned by exact argv so that widening it to any other `gh`
+# prompt in `omh setup`; the others are the PR watch monitor's and the
+# landed-claim read-back's read-only `gh pr view`, run only by the person or
+# their Hermes. None can push code or merge anything. Each is pinned by exact argv so that widening it to any other `gh`
 # call fails here.
 GH_INVOCATION_EXCEPTIONS: dict[tuple[str, tuple[str, ...]], str] = {
     (

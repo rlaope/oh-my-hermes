@@ -256,8 +256,8 @@ moved back does not reopen it: a time from the future counts as now.
 
 ## Platforms
 
-Both scripts use only `pathlib`, `json`, `os.replace` and, for the monitor,
-`subprocess` with a list argv, so nothing in them is POSIX-only; state files
+The scripts use only `pathlib`, `json`, `os.replace` and, for the monitor and
+`verify_landed.py`, `subprocess` with a list argv, so nothing in them is POSIX-only; state files
 are created with mode 600 where the platform has mode bits. They are tested on
 macOS and Linux; on Windows they are tested in-process and as child processes,
 except the monitor's real `gh` spawn.
