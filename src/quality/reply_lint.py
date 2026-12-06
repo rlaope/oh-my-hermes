@@ -210,6 +210,7 @@ _SCHEMA_ID_TERMS: tuple[str, ...] = (
     "omh_memory_drawer/v1",
     "omh_memory_dreaming_state/v1",
     "omh_memory_eviction_plan/v1",
+    "omh_memory_graph/v1",
     "omh_memory_identity/v1",
     "omh_memory_index/v1",
     "omh_memory_open_reminders/v1",
