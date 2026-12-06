@@ -224,7 +224,7 @@ All notable changes will be documented here.
   task nouns; an article or a question prefix alone is not evidence of a definition. Awareness
   withholds phrase hints as well as token hints for explicit definitions and comparisons. "What is threat modeling?"
   no longer prepares a threat model, and "claude code가 뭐야" no longer prepares coding delivery. On the shipped
-  1,632-case negative corpus, turns with preparation hints fall from 292 to 280; this is not a claim that all remaining
+  1,632-case negative corpus, turns with preparation hints fall from 292 to 281; this is not a claim that all remaining
   hints are errors, since negatives forbid a particular candidate and may ask for other legitimate work. Both bundle
   import modes retain every hint and nonempty candidate line over 1,337 dispatch positives, 20 new task-shaped
   requests and 25 separate adversarial requests; the deterministic router's 3,128 verdicts are unchanged. Live/status
