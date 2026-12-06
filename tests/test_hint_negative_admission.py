@@ -107,6 +107,34 @@ class HintNegativeAdmissionTest(unittest.TestCase):
                 self.assertFalse(definition_question(message))
                 self.assertIn(workflow, [h["workflow"] for h in awareness_route_hint(message)["hints"]])
 
+    def test_independent_review_preserves_actual_work_and_live_values(self) -> None:
+        for message, workflow in (
+            ("What is failing in the CI pipeline?", "ulw-work"),
+            ("What is the CI pipeline outcome?", "ulw-work"),
+            ("What is the CI pipeline output?", "ulw-work"),
+            ("What is queued for code review?", "ulw-work"),
+            ("What is overdue in code review?", "ulw-work"),
+            ("What is the USD KRW exchange rate?", "live-info-operator"),
+            ("현재 환율은 뭐야?", "live-info-operator"),
+            ("What is this application's trust boundary?", "application-threat-model"),
+            ("What is the design system for this checkout application?", "frontend"),
+            ("Define the design system for this appointment dashboard", "frontend"),
+            ("첨부한 코드의 trust boundary가 뭐야?", "application-threat-model"),
+            ("내코드의 trust boundary가 뭐야?", "application-threat-model"),
+            ("진행중인 CI 파이프라인은 뭐야?", "ulw-work"),
+        ):
+            with self.subTest(message=message):
+                self.assertFalse(definition_question(message))
+                self.assertIn(workflow, [h["workflow"] for h in awareness_route_hint(message)["hints"]])
+        for message in (
+            "첨부한 서버 코드의 배포 파이프라인은 뭐예요?",
+            "내코드의 배포 파이프라인은 뭔가요?",
+            "진행중인 CI 파이프라인은 뭐야?",
+        ):
+            with self.subTest(message=message):
+                candidates = skill_candidates_for_turn(message)
+                self.assertIn("omh-build-failure-triage", [name for name, _ in candidates])
+
     def test_bare_named_concepts_are_not_setup_or_delivery_requests(self) -> None:
         for message in (
             "claude code가 뭐야",

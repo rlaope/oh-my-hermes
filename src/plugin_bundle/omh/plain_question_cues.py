@@ -130,6 +130,43 @@ _HANGUL_WORK_NOUNS = (
     "서버", "빌드", "배포",
 )
 _HANGUL_DEICTIC_RE = re.compile(r"(?:^|\s)(?:이|저|그|우리|내|제)(?:\s|$)|(?:^|\s)(?:우리|내가|제가)")
+_HANGUL_CONCRETE_RE = re.compile(
+    r"첨부|진행\s*중|현재|오늘|(?:^|\s)(?:내|제|우리)(?:코드|파일|서버|레포|프로젝트)"
+)
+
+# A bare tool/term can be a definition without an article. Do not admit an
+# arbitrary remainder after "what is": "the CI pipeline outcome" is work.
+_BARE_DEFINITION_TERMS = frozenset({
+    "ci", "claude code", "codex", "code review", "cron job", "threat modeling",
+    "threat model", "stride analysis", "trust boundary", "incident commander",
+    "war room", "design system", "media input", "empty catch",
+})
+
+
+def _definition_subject(subject: str) -> bool:
+    """A generic indefinite noun or a closed bare term, optionally in a domain."""
+    if re.fullmatch(r"(?:a|an) [\w -]+", subject):
+        return True
+    term = re.split(r" (?:in|on|during) ", subject, maxsplit=1)[0]
+    return term in _BARE_DEFINITION_TERMS
+
+
+def _english_definition_shape(text: str) -> bool:
+    text = text.rstrip("?.!")
+    match = re.fullmatch(r"(?:what is |what's |define )([\w -]+)", text)
+    if match:
+        return _definition_subject(match[1])
+    match = re.fullmatch(r"explain what ([\w -]+) (?:is|does)", text)
+    if match:
+        return _definition_subject(match[1])
+    match = re.fullmatch(r"what does ([\w -]+?) do(?: (?:in|on|during) [\w -]+)?", text)
+    if match:
+        return _definition_subject(match[1])
+    match = re.fullmatch(r"(?:explain|describe) the meaning of ([\w -]+)", text)
+    if match:
+        return _definition_subject(match[1])
+    match = re.fullmatch(r"(?:explain|describe) the difference between ([\w -]+) and ([\w -]+)", text)
+    return bool(match)
 
 
 def plain_question(message: str) -> bool:
@@ -166,16 +203,14 @@ def _bare_concept_definition(text: str, words: list[str]) -> bool:
     if set(words) & (_NON_DEFINITION_WORDS | {"and", "then", "can", "could", "would", "to"}):
         return False
     if _HANGUL_RE.search(text):
-        if len(text) > _MAX_HANGUL_CHARS or _HANGUL_DEICTIC_RE.search(text):
+        if len(text) > _MAX_HANGUL_CHARS or _HANGUL_DEICTIC_RE.search(text) or _HANGUL_CONCRETE_RE.search(text):
             return False
         if any(cue in text for cue in _HANGUL_STATUS_CUES):
             return False
         return bool(re.fullmatch(
             r"[\w -]+(?:이|가|은|는)\s*(?:뭐야|뭐예요|뭐에요|뭔가요|무엇인가요)[?？.!]*", text
         ))
-    return bool(re.fullmatch(
-        r"(?:what is |what's )[\w -]+[?.!]*|explain what [\w -]+ (?:is|does)[?.!]*", text
-    ))
+    return _english_definition_shape(text)
 
 
 def definition_question(message: str) -> bool:
@@ -186,20 +221,19 @@ def definition_question(message: str) -> bool:
     """
     if not plain_question(message):
         return False
-    words = _WORD_RE.findall(message.lower())
-    if set(words) & _NON_DEFINITION_WORDS:
+    text = message.strip().lower().replace("\u2019", "'")
+    words = _WORD_RE.findall(text)
+    if set(words) & (_NON_DEFINITION_WORDS | _DEICTICS | _WORK_OWNERS):
         return False
-    text = message.strip().lower()
+    if _HANGUL_CONCRETE_RE.search(text):
+        return False
     # "Define a design system for the checkout page" names a deliverable.
     # Ambiguous qualified definitions keep the existing phrase hint.
     if words[:1] == ["define"] and set(words) & {"for", "in", "on", "with", "using", "to"}:
         return False
     if _bare_concept_definition(text, words):
         return True
-    return bool(re.match(
-        r"(?:what is |what's |what does |explain what |define |"
-        r"(?:explain|describe) the (?:meaning|difference) )", text
-    ))
+    return _english_definition_shape(text)
 
 
 def _plain_hangul(text: str) -> bool:
@@ -207,7 +241,7 @@ def _plain_hangul(text: str) -> bool:
         return False
     if any(noun in text for noun in _HANGUL_WORK_NOUNS) or any(cue in text for cue in _HANGUL_STATUS_CUES):
         return False
-    if _HANGUL_DEICTIC_RE.search(text):
+    if _HANGUL_DEICTIC_RE.search(text) or _HANGUL_CONCRETE_RE.search(text):
         return False
     return any(cue in text for cue in _HANGUL_QUESTION_CUES)
 
