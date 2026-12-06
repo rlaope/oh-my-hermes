@@ -117,7 +117,20 @@ const server=http.createServer((req,res)=>{
       await evaluate("document.querySelector('[data-locale-picker] button').click()");
       check(!(await measure()).menuHidden,label+' click open');
       const openRect=await measure();
+      r.open=openRect;
+      r.layout=await evaluate(`(()=>{
+        const root=document.querySelector('[data-locale-picker]');
+        return [root,root.querySelector('ul'),root.closest('.nav'),root.closest('.top__in')].filter(Boolean).map(e=>{
+          const b=e.getBoundingClientRect(),s=getComputedStyle(e);
+          return {element:e.className,left:b.left,right:b.right,width:b.width,
+            flexWrap:s.flexWrap,minWidth:s.minWidth,justifyContent:s.justifyContent,
+            position:s.position,leftInset:s.left,rightInset:s.right};});})()`);
+      if(process.env.OMH_TEST_EVIDENCE){
+        const shot=await cmd('Page.captureScreenshot',{format:'png'});
+        fs.writeFileSync(path.join(process.env.OMH_TEST_EVIDENCE,label+'-open.png'),Buffer.from(shot.data,'base64'));
+      }
       check(openRect.links.every(a=>a.rect.left>=0&&a.rect.right<=width&&a.rect.top>=0),label+' open link geometry');
+      check(openRect.overflow<=width,label+' open document overflow '+openRect.overflow);
       check(openRect.links.every(a=>a.href.endsWith('?keep=1#controls')),label+' query/hash');
       await evaluate("document.querySelector('h1').click()");check((await measure()).menuHidden,label+' outside click');
       await evaluate("document.querySelector('[data-locale-picker] button').click();document.querySelector('a').focus()");

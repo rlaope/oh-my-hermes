@@ -19,4 +19,5 @@
 .locale-picker:has(> button[hidden]){flex:1 0 100%;max-width:100%}
 @media(max-width:760px){
   .top__in:has(.locale-picker){height:auto;min-height:68px;flex-wrap:wrap;gap:8px;padding-top:8px;padding-bottom:8px}
+  .top__in > .nav:has(.locale-picker > button:not([hidden])){margin-inline-start:auto}
 }
