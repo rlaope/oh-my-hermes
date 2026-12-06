@@ -1013,6 +1013,36 @@ const USAGE = {
         { label: "Weekly", resets_at: now() - 2 * 24 * 3600, stale: true },
       ] },
   ],
+  many: () => ({
+    providers: [
+      ...USAGE.default(),
+      {
+        id: "agy",
+        state: "ok",
+        source_mtime: now() - 45,
+        windows: [],
+        activity: {
+          day: { tokens: 12_400_000, input_tokens: 4_000_000, output_tokens: 400_000, cache_read_tokens: 8_000_000, calls: 24 },
+          week: { tokens: 84_000_000, input_tokens: 24_000_000, output_tokens: 2_000_000, cache_read_tokens: 58_000_000, calls: 142 },
+          model: "gemini-4-neon-high",
+        },
+      },
+    ],
+    api_providers: [
+      {
+        provider: "og",
+        day: { calls: 12, input_tokens: 100_000, output_tokens: 40_000, cache_read_tokens: 0, cost_usd: 1.2 },
+        month: { calls: 120, input_tokens: 1_000_000, output_tokens: 400_000, cache_read_tokens: 0, cost_usd: 12.4 },
+        models: ["deepseek-v4"],
+      },
+      {
+        provider: "custom",
+        day: { calls: 0, input_tokens: 0, output_tokens: 0, cache_read_tokens: 0, cost_usd: null },
+        month: { calls: 40, input_tokens: 300_000, output_tokens: 50_000, cache_read_tokens: 350_000, cost_usd: null },
+        models: ["qwen-max"],
+      },
+    ],
+  }),
 };
 
 // Accounts (accounts.*), shaped like the real bridge: every coding CLI, the CLI's own login first ("default").
@@ -2639,7 +2669,10 @@ const OPS = {
     // the levels of the route the chat now runs on, so the picker shows a switched model's at once
     return { ...current(b.name), reasoning_levels: routeLevels(b.name, models[b.name]) };
   },
-  "usage.read": () => ({ providers: USAGE[usageFixture]() }),
+  "usage.read": () => {
+    const data = USAGE[usageFixture]();
+    return Array.isArray(data) ? { providers: data } : data;
+  },
   "term.git_stamps": (p) => {
     if (!Array.isArray(p.folders) || p.folders.length > 32) throw new OpError("bad_request", "folders");
     return { stamps: Object.fromEntries(p.folders.map((f) => [f, gitFolders[f]?.stamp ?? null])) };

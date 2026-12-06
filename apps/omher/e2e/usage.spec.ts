@@ -196,6 +196,57 @@ test("a record past its reset time says No recent record, with no number and no 
   await expect(page.getByTestId("usage-card")).not.toContainText("%");
 });
 
+test("many providers collapse into a calm +N pill that opens an interactive overview card without overflowing", async ({ page }) => {
+  await mock("mock.usage", { fixture: "many" });
+  await open(page);
+  const usage = page.getByTestId("usage");
+  // default 248px sidebar keeps 2 highest-signal meters inline + 1 '+3' pill (never overflows foot-row)
+  await expect(usage.locator(".usage-m")).toHaveCount(3);
+  await expect(page.getByTestId("usage-codex")).toBeVisible();
+  await expect(page.getByTestId("usage-claude")).toBeVisible();
+  const more = page.getByTestId("usage-more");
+  await expect(more).toBeVisible();
+  await expect(more).toHaveText("+3");
+  const [uBox, rowBox, gearBox] = await Promise.all([
+    usage.boundingBox(),
+    page.getByTestId("foot-row").boundingBox(),
+    page.getByTestId("nav-settings").boundingBox(),
+  ]);
+  expect(uBox!.x).toBeGreaterThanOrEqual(gearBox!.x + gearBox!.width);
+  expect(uBox!.x + uBox!.width).toBeLessThanOrEqual(rowBox!.x + rowBox!.width + 0.5);
+
+  // hovering +3 opens the overview card and moving straight up into the card stays open across the gap
+  await more.hover();
+  const card = page.getByTestId("usage-card");
+  await expect(card).toHaveAttribute("data-view", "more");
+  const items = card.getByTestId("usage-more-item");
+  await expect(items).toHaveCount(3);
+  await expect(items.nth(0)).toContainText("Antigravity");
+  await expect(items.nth(0)).toContainText("12M tok");
+  await expect(items.nth(1)).toContainText("API usage");
+  await expect(items.nth(1)).toContainText("$12.40 · 30d");
+  await expect(items.nth(2)).toContainText("Grok");
+
+  // drill into Antigravity detail card from the hovered overview (pins automatically), then navigate back
+  const agyBox = await items.nth(0).boundingBox();
+  const moreBox = await more.boundingBox();
+  await page.mouse.move(moreBox!.x + moreBox!.width / 2, moreBox!.y - 2, { steps: 3 });
+  await page.mouse.move(agyBox!.x + agyBox!.width / 2, agyBox!.y + agyBox!.height / 2, { steps: 3 });
+  await expect(card).toBeVisible();
+  await items.nth(0).click();
+  await expect(card.getByTestId("usage-model")).toHaveText("gemini-4-neon-high");
+  await expect(card.getByTestId("usage-activity")).toHaveCount(2);
+  await card.getByTestId("usage-back").click();
+  await expect(card).toHaveAttribute("data-view", "more");
+
+  // drill into API usage breakdown card, then dismiss with Escape
+  await card.locator('[data-meter="__api__"]').click();
+  await expect(card.getByTestId("usage-api-total")).toHaveText("$12.40 · 30d");
+  await expect(card.getByTestId("usage-api-row")).toHaveCount(2);
+  await page.keyboard.press("Escape");
+  await expect(page.getByTestId("usage-card")).toHaveCount(0);
+});
+
 test("screenshots: the agent marks and the usage card, dark and light", async ({ page }) => {
   mkdirSync(SHOTS, { recursive: true });
   for (const theme of ["dark", "light"] as const) {
