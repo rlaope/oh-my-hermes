@@ -482,17 +482,22 @@ def _unlink_corrupt_sidecars(db_path: Path) -> bool:
     return removed_any
 
 
-def _open_readonly_safe(memory_dir: Path, db_path: Path) -> sqlite3.Connection | None:
+def _open_readonly_safe(
+    memory_dir: Path,
+    db_path: Path,
+    *,
+    no_disk_writes: bool = False,
+) -> sqlite3.Connection | None:
     """Open ``db_path`` read-only after guarding ``memory_dir`` and all WAL/SHM sidecars.
 
-    Falls back to ``immutable=True`` when the directory is read-only and no WAL
-    file is pending, so SQLite never tries to create ``-shm`` in a read-only dir.
+    Uses ``immutable=True`` (never creating ``-shm``) when ``no_disk_writes=True``
+    or the directory is read-only and no ``-wal`` file is pending.
     """
     if not _sidecars_safe_for_read(memory_dir, db_path):
         return None
     wal_path = db_path.with_name(f"{db_path.name}-wal")
     readonly_dir = not os.access(memory_dir, os.W_OK | os.X_OK)
-    if readonly_dir:
+    if no_disk_writes or readonly_dir:
         if wal_path.exists():
             return None
         try:
@@ -664,7 +669,7 @@ def _try_readonly_cached_dir(
     Used both for intentionally read-only directories and for callers that
     explicitly request ``write_cache=False`` (e.g. read-only recall tools).
     """
-    conn = _open_readonly_safe(memory_dir, db_path)
+    conn = _open_readonly_safe(memory_dir, db_path, no_disk_writes=True)
     if conn is None:
         return None
     try:
@@ -1096,7 +1101,7 @@ def ensure_record_embeddings(
                 conn, _, _ = opened
                 writable = True
         if conn is None:
-            conn = _open_readonly_safe(resolved_dir, db_path)
+            conn = _open_readonly_safe(resolved_dir, db_path, no_disk_writes=not write_cache)
             writable = False
         if conn is not None:
             try:
@@ -1327,7 +1332,7 @@ def compute_semantic_scores(
 def _count_existing_cached(memory_dir: Path | None, records: Sequence[Mapping[str, Any]]) -> int:
     if memory_dir is None or not records:
         return 0
-    conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir))
+    conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir), no_disk_writes=True)
     if conn is None:
         return 0
     try:
@@ -1367,7 +1372,7 @@ def _read_multi_home_embeddings(
     ).strip() or DEFAULT_EMBEDDING_MODEL
     cached: dict[str, tuple[str, str, tuple[float, ...]]] = {}
     for memory_dir in memory_dirs:
-        conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir))
+        conn = _open_readonly_safe(memory_dir, sqlite_index_path(memory_dir), no_disk_writes=True)
         if conn is None:
             continue
         try:

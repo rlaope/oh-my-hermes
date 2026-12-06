@@ -471,11 +471,11 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             with patch.object(memory_sqlite_index, "_open_embedding_request", side_effect=urllib.error.URLError("offline")):
                 self.assertIsNone(fetch_embedding("배포 방식"))
 
-            # http.client.HTTPException is NOT a subclass of OSError and must be caught cleanly.
+            # http.client.BadStatusLine (HTTPException) is NOT a subclass of OSError and must be caught cleanly.
             with patch.object(
                 memory_sqlite_index,
                 "_open_embedding_request",
-                side_effect=http.client.RemoteDisconnected("closed"),
+                side_effect=http.client.BadStatusLine("malformed"),
             ):
                 self.assertIsNone(fetch_embedding("배포 방식"))
 
@@ -687,6 +687,7 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             r1, v1 = reviewed("mem-ro-embed", scope=PROJECT, summary="Deploy via OCI auto-deploy pipeline")
             _write_pair(root, r1, v1)
 
+            # Part 1: no index.sqlite yet -> write_cache=False creates nothing at all.
             before = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
             snap = memory_records.read_record_store_snapshot((omh_home,), write_cache=False)
             sel = memory_records.select_prefetch_records(
@@ -701,6 +702,46 @@ class VectorAndHybridRecallTests(unittest.TestCase):
             self.assertEqual([item["record_id"] for item in sel.pack["included_records"]], ["mem-ro-embed"])
             self.assertEqual(after, before)
             self.assertFalse(sqlite_index_path(memory_dir).exists())
+
+            # Part 2: pre-existing warm WAL index.sqlite -> write_cache=False uses immutable=True
+            # and never creates -shm/-wal files even while the connection is open!
+            sync_record_store_index(memory_dir, rebuild=True)
+            db_path = sqlite_index_path(memory_dir)
+            shm_path = db_path.with_name(f"{db_path.name}-shm")
+            wal_path = db_path.with_name(f"{db_path.name}-wal")
+            self.assertTrue(db_path.is_file())
+            self.assertFalse(shm_path.exists())
+            self.assertFalse(wal_path.exists())
+
+            shm_seen_during_open = False
+            real_connect_ro = memory_sqlite_index.connect_readonly
+
+            def spy_connect_ro(path: str | Path, *, timeout: float, immutable: bool = False) -> sqlite3.Connection:
+                nonlocal shm_seen_during_open
+                self.assertTrue(immutable, "write_cache=False must open with immutable=True to prevent -shm creation")
+                conn = real_connect_ro(path, timeout=timeout, immutable=immutable)
+                conn.execute("SELECT 1 FROM index_meta").fetchall()
+                if shm_path.exists() or wal_path.exists():
+                    shm_seen_during_open = True
+                return conn
+
+            before_warm = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
+            with patch.object(memory_sqlite_index, "connect_readonly", side_effect=spy_connect_ro):
+                snap_warm = memory_records.read_record_store_snapshot((omh_home,), write_cache=False)
+                sel_warm = memory_records.select_prefetch_records(
+                    snap_warm,
+                    "배포 방식",
+                    allowed_scopes=[PROJECT],
+                    now=NOW,
+                    query_fallback=False,
+                    embed_fn=lambda _text: [1.0, 0.0],
+                )
+            after_warm = {str(p.relative_to(memory_dir)): p.read_bytes() for p in sorted(memory_dir.rglob("*")) if p.is_file()}
+            self.assertEqual([item["record_id"] for item in sel_warm.pack["included_records"]], ["mem-ro-embed"])
+            self.assertFalse(shm_seen_during_open)
+            self.assertFalse(shm_path.exists())
+            self.assertFalse(wal_path.exists())
+            self.assertEqual(after_warm, before_warm)
 
     def test_multi_home_embeddings_write_only_to_each_records_owning_home(self) -> None:
         with TemporaryDirectory() as tmp:
